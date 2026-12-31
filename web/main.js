@@ -313,6 +313,7 @@ const EFFECT = {
   waitQuiet: 451,
   stackTakes: 452,
   room: 378,
+  loudGuard: 933,
   catchIdea: 309,
   video: 80,
   drumSteps: 121,
@@ -596,6 +597,14 @@ function trouble(part, text, passing = false) {
   takeBack(troubles.get(part))
   troubles.set(part, text)
   if (text) (passing ? inform : show)(text)
+}
+/** Says that the sound was far too loud and has faded out, with a button to bring it back, or takes that back. */
+function onTooLoud(on) {
+  if (!on) return trouble('loud', '')
+  const name = ui && !appFailed ? new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_loudest(ui.handle, ptr, length))) : ''
+  const text = `The sound was far too loud, so it was faded out. ${name ? `The loudest track is “${name}”` : 'The loudest is Main'}. Turn it down or look at its effects first.`
+  offers.set(text, ['Go on', () => audio.goOn()])
+  trouble('loud', text)
 }
 function takeBack(text) {
   if (!lines.delete(text)) return
@@ -937,7 +946,9 @@ const audio = createAudio({
   },
   onRenew: renewed,
   onLoading: () => songLoading.check(),
+  onTooLoud,
 })
+audio.guard(settings.get('loudGuard') !== false)
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
@@ -1801,6 +1812,7 @@ try {
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
   opened.exports.app_room(opened.handle, rooms.state())
+  opened.exports.app_loud_guard(opened.handle, settings.get('loudGuard') === false ? 0 : 1)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -2332,6 +2344,10 @@ function perform(effect, argument) {
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
+    case EFFECT.loudGuard:
+      settings.set('loudGuard', argument === 1)
+      audio.guard(argument === 1)
+      return trouble('loud', '')
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())

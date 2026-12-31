@@ -553,6 +553,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Save your ears from a sudden loud noise.** If an effect runs away and Main gets far too loud, the sound fades out at once
+  and a line names the loudest track. **Go on** brings it back. Exports stay as they are. Read more in
+  [Sound problems](sound.md#when-a-sudden-loud-noise-is-faded-out).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
   Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.

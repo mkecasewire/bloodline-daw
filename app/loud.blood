@@ -1,0 +1,64 @@
+/// What the app does when the sound was far too loud and `web/guard.js` has faded it out: it names the loudest track, and has the
+/// switch in the preferences.
+namespace app;
+
+/// Request to the host: 1 lets such a sound fade out, 0 does not.
+pub const LOUD_GUARD: u32 = 933
+/// Stands above the switch.
+pub const LOUD_GUARD_NOTE: str = "Fades out a sudden sound over +12 dB, for your ears. Never in exports."
+// +12 dBFS.
+priv const FAR_TOO_LOUD: f64 = 4.0
+
+/// Turns the switch, for this person and browser.
+pub fn Model.switch_loud_guard(mut m: Model) {
+    m.prefs.loud_guard = !m.prefs.loud_guard
+    m.ask(LOUD_GUARD, if m.prefs.loud_guard { 1.0 } else { 0.0 })
+    m.stale = true
+}
+
+/// Draws the switch in the preferences.
+pub fn loud_guard_button(mut v: ui.View<Msg>, p: Prefs, x: f64, y: f64) {
+    let on = p.loud_guard
+    placed(mut v, "loud", x, y) { mut v =>
+        button(mut v, "press", if on { "Loud noise fades out" } else { "Loud noise is let through" }, if on { .On } else { .Plain }, 170.0, 24.0, false, Msg.LoudGuard)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, LOUD_GUARD_NOTE)
+    }
+}
+
+/// The name of the track that is far too loud by its meter: the loudest one, or else the loudest group or return. None if it
+/// is only their sum.
+pub fn Model.loudest(m: Model) -> str {
+    let tracks = m.song.project().tracks.view_of()
+    let best: Option<u64> = .None
+    let most = 0.0
+    for busses in [false, true] {
+        for i in 0..std.num.min(tracks.len(), m.levels.len() / 2) {
+            if (tracks[i].kind != session.TRACK) != busses || 2 * i + 3 >= m.levels.len() { continue }
+            let level = std.f64.max(m.levels[2 * i + 2].now, m.levels[2 * i + 3].now)
+            if level > FAR_TOO_LOUD && level > most {
+                best = .Some(i)
+                most = level
+            }
+        }
+        if best is .Some(i) { return tracks[i].name.clone() }
+    }
+    ""
+}
+
+/// Writes the name of the track that is far too loud, if `out` holds it. Returns the bytes it needs, 0 if it is only the sum.
+@export("app_loudest")
+pub fn app_loudest(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.loudest(), mut out[0..len])
+}
+
+/// Says whether the host lets a sound that is far too loud fade out: 0 for no.
+@export("app_loud_guard")
+pub fn app_loud_guard(handle: u64, on: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.prefs.loud_guard = on != 0
+    s.model.stale = true
+}

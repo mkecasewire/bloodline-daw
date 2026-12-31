@@ -577,6 +577,8 @@ pub enum Msg {
     FolderCopies { action: CopiesAction }
     SettingsFile { bring: bool }
     SettingsBack
+    /// Lets a sound that is far too loud fade out, or not.
+    LoudGuard
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.

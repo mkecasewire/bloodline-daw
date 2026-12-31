@@ -54,6 +54,8 @@ pub struct Prefs {
     pub copies: FolderCopies = FolderCopies {}
     /// Whether there are settings from before a file was brought in.
     pub settings_kept: bool = false
+    /// Whether a sound that is far too loud fades out.
+    pub loud_guard: bool = true
     pub companion: Companion = .Looking
     pub system: System = .Unknown
     /// Whether the browser is Firefox, which keeps some keys for itself.
@@ -119,7 +121,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => { audio_page(mut v, m.prefs, preferences_h(m)); loud_guard_button(mut v, m.prefs, TEXT_X, preferences_h(m) - 38.0) }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
@@ -166,9 +168,10 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
     write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
 }
 
-priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, h: f64) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
+    note(mut v, LOUD_GUARD_NOTE, h - 58.0)
     placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
     match p.outputs {
         .Fixed => {
