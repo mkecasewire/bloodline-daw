@@ -1,6 +1,7 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
+import { openDriverOutput } from './driver-output.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
@@ -186,6 +187,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  */
 export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
+  let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
   let rate
   let opening = null
@@ -266,21 +268,54 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
+    if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
-      if (made.state === 'closed') return renew()
+      if (made.state === 'closed') return driver ? useDriver(null) : renew()
       resume()
       onSound()
     })
     return made
   }
 
+  /** Use the same restart as a device change, including giving the engine its samples again. */
+  async function useDriver(settings) {
+    const mine = ++switchNumber
+    const back = why => {
+      if (mine !== switchNumber) return
+      useDriver(null)
+      report('The driver stopped, so sound is playing through the browser again.')
+      settings.onGone?.(why)
+    }
+    if (driver) {
+      driver.close()
+      driver = null
+      renew(undefined, true)
+    }
+    if (!settings) return null
+    // Other sounds use a worklet in this context, even when the driver runs the engine.
+    bridge ??= await import(new URL('./beside.js', import.meta.url)).catch(() => null)
+    if (mine !== switchNumber) return null
+    let output
+    try {
+      output = await openDriverOutput({ ...settings, onGone: back,
+        onReset: () => settings.onReset ? settings.onReset() : back('The driver asked to be restarted.') })
+    } catch (error) {
+      back(error.message)
+      return null
+    }
+    if (mine !== switchNumber) { output.close(); return null }
+    driver = output
+    renew(output.clock.sampleRate, true)
+    return output
+  }
+
   /** Lets go of an output that is of no use any more and opens a new one, at `wanted` Hz if given. The song stops where it was. */
-  function renew(wanted) {
+  function renew(wanted, switching = false) {
     const old = context
-    if (!old) return
-    rate = wanted
+    if (!old && !driver) return
+    rate = driver?.clock.sampleRate ?? wanted
     preview.stop()
     letGo()
     input = null
@@ -288,8 +323,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     secondTo = null
     lead = 0
     context = null
-    if (old.state !== 'closed') old.close().catch(() => {})
-    onRenew()
+    if (old && old.state !== 'closed') old.close().catch(() => {})
+    onRenew(switching)
     silence()
     open().catch((error) => report(error.message))
     resume()
@@ -317,10 +352,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   async function start() {
     const target = ensureContext()
-    if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
+    if (!driver && !target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
       loadEngine(),
-      arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
+      !driver && arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
     const [wasm] = await parts.catch((error) => {
@@ -328,7 +363,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return []
     })
     if (target !== context) return open()
-    const node = new AudioWorkletNode(target, 'bloodline-engine', {
+    const makeNode = driver ? driver.node : (name, options) => new AudioWorkletNode(target, name, options)
+    const node = makeNode('bloodline-engine', {
       // The input of the recorder. The worklet gets its channels as they are.
       numberOfInputs: 1,
       channelCount: 32,
@@ -347,7 +383,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     node.connect(target.destination)
     port = node.port
     engineNode = node
-    input?.connect(node)
+    if (!driver) input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
     if (outlets) port.postMessage(outlets)
     if (secondTo) node.connect(secondTo, 2)
@@ -698,7 +734,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
     connectInput(node) {
       input = node
-      if (engineNode) input.connect(engineNode)
+      if (!driver && engineNode) input.connect(engineNode)
     },
 
     /** Sends channels of the input through the effects of tracks: `{ track, left, right }` for each, or none. */
@@ -909,7 +945,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       uploads.clear()
     },
 
-    running: () => context?.state === 'running' && !failed,
+    running: () => (driver?.clock ?? context)?.state === 'running' && !failed,
+    useDriver,
+    driver: () => driver,
+    clock: () => driver?.clock ?? ensureContext(),
 
     context: ensureContext,
 
