@@ -333,7 +333,7 @@ priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
         return
     }
     for c in m.song.project().clips {
-        if c.track != by.of || beat < c.start || beat >= c.start + c.dur { continue }
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
         for n in m.song.clip_notes(c.id) ?? [] { if n.start >= c.offset { light_note(mut lit, n, by, beat - (c.start - c.offset) - n.start, long) } }
     }
 }

@@ -44,7 +44,8 @@ const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => v
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
-  navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
+  window.madeUpMidi ??= { inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null }
+  navigator.requestMIDIAccess = async () => madeUpMidi
 })()`
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
@@ -116,8 +117,10 @@ export const PANELS = [
   toggled('mixer', 'Mixer or arrangement'),
   { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
   { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, 'Mixer or arrangement'] },
+  { name: 'find an effect', open: ['Mixer or arrangement', { click: 'Add an effect to Drums' }, { type: 'comp' }], after: [{ press: 'Escape' }, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher several cells', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell fill', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Use instrument: Drum machine', { click: 'Replace instrument' }, 'Launcher: Add a fill to the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
@@ -220,6 +223,7 @@ export const PANELS = [
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
+  { name: 'preferences Sync without all messages', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { run: 'madeUpMidi.sysexEnabled = false' }, { click: '24' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, { run: 'delete madeUpMidi.sysexEnabled' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
@@ -313,6 +317,7 @@ export const PANELS = [
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
   { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
+  { name: 'preview of sheet music', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.musicxml', import.meta.url)) }], after: [] },
   { name: 'words of a karaoke file', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }, { drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }], after: ['Lyrics: Show or hide the lane', undo] },
   { name: 'tracks of a friend', open: ['Name this part', { press: 'Enter' }, { run: friendsTracks }], after: [undo] },
   { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },

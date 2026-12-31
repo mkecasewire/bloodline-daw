@@ -292,19 +292,31 @@ test "a track that comes back joins the group it was in, unless that is gone or 
     let s = nested()
     assert s.delete_track(2)
     let before = s.project().to_owned()
-    let made = s.bring_back(file, [], 2, false)?
+    let made = s.bring_back(file, [], old.ties(2), false)?
     assert made.len() == 1 && made[0].0 == 2
     let id = made[0].1
     assert tree(s) == "3 4 1<4 5<4 $id<5 6"
     assert s.undo() && s.project() == before
     // Without the inner group it brings that one, into the outer one that is still there.
     assert s.delete_track(5)
-    assert (s.bring_back(file, [], 2, false)?).len() == 2
+    assert (s.bring_back(file, [], old.ties(2), false)?).len() == 2
     let p = s.project()
     let at = track_index(p, 4) ?? 0
     assert p.tracks[at + 2].name == "Inner" && p.tracks[at + 2].group == 4 && p.tracks[at + 3].name == "B" && p.tracks[at + 3].group == p.tracks[at + 2].id
-    assert s.rename_track(4, "Other") && (s.bring_back(file, [], 2, false)?).len() == 3
+    assert s.rename_track(4, "Other") && (s.bring_back(file, [], old.ties(2), false)?).len() == 3
     // A group that is asked for itself comes as it was.
     let whole = nested()
-    assert (whole.bring_back(std.bytes.of_str(whole.export_tracks([5]) ?? ""), [], 5, false)?).len() == 2
+    assert (whole.bring_back(std.bytes.of_str(whole.export_tracks([5]) ?? ""), [], whole.ties(5), false)?).len() == 2
+}
+
+test "a track that comes back into its group also has its send and its place in a kept mix again" {
+    let s = nested()
+    let hall = s.add_return("Hall") ?? 0
+    assert s.set_send(2, hall, 0.25) && s.keep_mix("Night").is_some()
+    let old = Session.new()
+    old.load(std.bytes.of_str(s.save()))?
+    assert s.delete_track(2)
+    let made = s.bring_back(std.bytes.of_str(old.export_tracks([2]) ?? ""), [], old.ties(2), false)?
+    assert made.len() == 1 && s.track(made[0].1) is .Some(t) && t.group == 5 && [(x.to, x.gain) for x in t.sends] == [(hall, 0.25)]
+    assert s.project().mixes[0].tracks.view_of().any({ x => x.id == made[0].1 }) && !s.project().mixes[0].tracks.view_of().any({ x => x.id == 2 })
 }

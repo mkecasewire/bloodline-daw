@@ -123,7 +123,39 @@ test "a track brought back out of a group is heard and stands in that group agai
     assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [recording, recording])
     let p = r.m.song.project()
     assert [(t.name.clone(), t.group) for t in p.tracks] == [("Band", 0u32), ("B", band), ("A", band)]
-    assert r.m.notice == "Added 1 track in “Band”. Undo takes it back." && r.m.swap.back.is_none()
+    assert r.m.notice == "Added 1 track in “Band”. Undo takes it back." && r.m.swap.ties.is_none()
+}
+
+test "a track that is brought back sends to its return again, and a kept mix still knows it" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let hall = r.m.song.add_return("Hall") ?? 0
+    assert r.m.song.set_send(a, hall, 0.25)
+    let _ = r.m.song.add_effect(a, catalog.COMPRESSOR, 0)
+    r.m.song.set_track_gain(a, 0.5)
+    let mix = r.m.song.keep_mix("Night") ?? 0
+    let saved = r.m.song.save()
+    assert r.m.song.delete_track(a)
+    let tracks = r.m.song.project().tracks.len()
+    r.compares(saved)
+    r.m.on_changes(.Bring { track: a })
+    let recording = r.m.song.samples()[0].id
+    assert r.m.open_tracks("Night", std.bytes.of_str(r.m.swap.json), [recording])
+    r.redraw()
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [recording, recording])
+    let back = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].clone()
+    assert back.id != a && [(x.to, x.gain) for x in back.sends] == [(hall, 0.25)]
+    // The mix sets this track as it did, with its own effect and nothing beside it.
+    r.m.song.set_track_gain(back.id, 1.0)
+    let gaps = r.m.song.use_mix(mix, false, .None) ?? session.MixGaps {}
+    assert gaps.later.is_empty() && gaps.gone.is_empty()
+    assert r.m.song.track(back.id) is .Some(t) && t.gain == 0.5 && t.effects == back.effects && t.sends == back.sends
+    let steps = r.m.song.step_counts().0
+    assert r.m.song.undo() && r.m.song.undo() && r.m.song.undo() && r.m.song.step_counts().0 == steps - 3
+    assert r.m.song.project().tracks.len() == tracks
+    // The ties are not left over for tracks of another song.
+    assert r.m.swap.ties.is_none()
 }
 
 test "a file says what somebody made of the song, and a damaged one is refused in words" {

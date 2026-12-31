@@ -97,6 +97,24 @@ priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> 
     .Some(small.save())
 }
 
+/// What a track of another version of this song has to do with tracks that stay behind when it is exported.
+@derive(Eq)
+pub struct Ties {
+    // The track that comes back.
+    priv track: u32
+    // A track, a send of it, the name of the return, and the automation of the send.
+    priv sends: Vec<(u32, Send, str, Vec<Lane>)>
+}
+
+/// The ties of a track and of those that come with it, for `bring_back`.
+pub fn Session.ties(s: Session, track: u32) -> Ties {
+    let sends: Vec<(u32, Send, str, Vec<Lane>)> = []
+    for t in s.p.tracks {
+        for x in t.sends { if s.track(x.to) is .Some(to) { sends.push((t.id, x.clone(), to.name.clone(), [l.clone() for l in t.lanes if l.target == x.id])) } }
+    }
+    Ties { track, sends }
+}
+
 /// Says what `add_tracks` would add, and changes nothing. `audio` names the recordings of the file whose audio came with it.
 pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPreview fails { LoadError } {
     let other = read_tracks(file)?
@@ -163,11 +181,13 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
     [row.1 for row in bring(mut s, file, samples, false, .None)?]
 }
 
-/// Adds `track` and what comes with it from another version of this song. It joins the group it was in, by number and name, if that is
-/// still there and not frozen. `in_time` is as for `add_tracks_in_time`. Returns the id in the file and the new one of each new track.
-pub fn Session.bring_back(mut s: Session, file: [u8], samples: [(u32, u32)], track: u32, in_time: bool) -> Vec<(u32, u32)> fails { LoadError } {
+/// `add_tracks` for a track of another version of this song and what comes with it. It joins the group it was in, by number and name, if
+/// that is still there and not frozen. The tracks send to the returns of this song again, by number and name, and a kept mix counts for
+/// them again if the track it knew is gone. `in_time` is as for `add_tracks_in_time`. Returns the id in the file and the new one of each
+/// new track.
+pub fn Session.bring_back(mut s: Session, file: [u8], samples: [(u32, u32)], ties: Ties, in_time: bool) -> Vec<(u32, u32)> fails { LoadError } {
     check(!in_time || s.has_no_clips(), "this song has clips already")?
-    bring(mut s, file, samples, in_time, .Some(track))?
+    bring(mut s, file, samples, in_time, .Some(ties.clone()))?
 }
 
 // The nearest group around a track of `other` that is still in `p`, or 0, and the groups that the track therefore need not bring.
@@ -224,9 +244,37 @@ priv fn bring_along(mut s: Session, other: Project, rows: [(u32, u32)], empty: b
     }
 }
 
-priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, back: Option<u32>) -> Vec<(u32, u32)> fails { LoadError } {
+// Sends of `made`, which was `id`, to the returns that are still here.
+priv fn tie_sends(p: Project, mut made: Track, id: u32, ties: Ties) {
+    if made.kind == RETURN { return }
+    for (track, x, name, lanes) in ties.sends {
+        if track != id || made.sends.view_of().any({ y => y.id == x.id }) { continue }
+        let .Some(i) = track_index(p, x.to) else { continue }
+        if p.tracks[i].kind != RETURN || p.tracks[i].name != name { continue }
+        made.sends.push(x.clone())
+        for l in lanes { made.lanes.push(l.clone()) }
+    }
+}
+
+// The mixes know `t` by its new id, and its sends and devices by theirs, unless the old track is still here.
+priv fn tie_mixes(mut p: Project, t: Track, id: u32, parts: [(u32, u32)]) {
+    if track_index(p, t.id).is_some() { return }
+    let known = false
+    for m in mut p.mixes { for x in mut m.tracks {
+        if x.id != t.id || x.name != t.name { continue }
+        known = true
+        x.id = id
+        for y in mut x.sends { y.id = part_now(parts, y.id) }
+        for y in mut x.macros { for z in mut y.moves { z.target = part_now(parts, z.target) } }
+    } }
+    if known { for d in mut p.mix_devices { d.id = part_now(parts, d.id) } }
+}
+
+priv fn part_now(ids: [(u32, u32)], id: u32) -> u32 { if ids.find_index({ x => x.0 == id }) is .Some(k) { ids[k].1 } else { id } }
+
+priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, ties: Option<Ties>) -> Vec<(u32, u32)> fails { LoadError } {
     let other = read_tracks(file)?
-    let (home, there) = group_at_home(s.p, other.p, back ?? 0)
+    let (home, there) = group_at_home(s.p, other.p, if ties is .Some(x) { x.track } else { 0 })
     if home != 0 {
         other.p.tracks.retain { t => !has(there, t.id) }
         check(!other.p.tracks.is_empty(), "there are no tracks in the file")?
@@ -279,7 +327,9 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, 
         // The crossfader of the other song stays there.
         made.side = .None
         for x in mut made.sends { x.to = renamed(rows, x.to) }
-        renew_parts(mut s.p, mut made)
+        if ties is .Some(x) { tie_sends(s.p, mut made, t.id, x) }
+        let parts = renew_part_ids(mut s.p, mut made)
+        if ties.is_some() { tie_mixes(mut s.p, t, made.id, parts) }
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }

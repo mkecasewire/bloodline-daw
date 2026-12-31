@@ -276,7 +276,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
         alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })
@@ -352,6 +352,11 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
     if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
+        m.drag = .Some(move d)
+        return
+    }
+    // A press on a fader beside its handle changes nothing until the hand moves along it.
+    if !d.moved && (d.grab is .Knob { .. } && t.x == d.x || d.grab is .Fader { .. } && t.y == d.y) {
         m.drag = .Some(move d)
         return
     }
@@ -451,7 +456,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Part { id } => if m.song.marker(id) is .Some(x) {
-            let to = magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
+            let to = m.part_place(std.f64.max(0.0, x.beat + by), t.alt) ?? magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
             let _ = m.song.move_marker(id, std.f64.min(to, session.MAX_BEATS))
         }
         .Head { id } => {
@@ -465,7 +470,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .NotesEdge => m.set_notes_h(d.notes_h + d.y - t.y)
         .InstrumentEdge => m.set_instrument_h(d.notes_h + d.y - t.y)
         .Knob { knob } => {
-            let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
+            // From where the slider stands, wherever it was pressed.
+            let at = std.f64.clamp(slider_at(knob, d.stood) + (t.x - d.x) / std.f64.max(1.0, t.width), 0.0, 1.0)
             let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
@@ -481,13 +487,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
-            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
-            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
-            // The handle keeps its place under the pointer; a press on the rail brings it there.
-            let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
-            if held && t.y == d.y { return }
-            let to = if held { y + t.y - d.y } else { t.y }
-            let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
+            // From where the handle stands, wherever the rail was pressed.
+            let gain = fader_gain(std.f64.clamp(fader_at(d.stood) + (d.y - t.y) / long, 0.0, 1.0))
             let value = if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain }
             match knob {
                 .Volume { id } => { let _ = m.gain_along(id, value, t.alt) }
@@ -866,7 +867,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             if !sent { m.notice = m.no_send(track, to) }
             sent
         }
-        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
+        .Cell { row, track } => if m.launch.open && m.chosen_places().contains(Place { row, track }) { m.cells_gain(value) } else { m.song.set_cell_gain(row, track, value) }
         .Crossfader => m.song.set_crossfader(value)
         .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
@@ -894,6 +895,11 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
         .Way { .. } => m.way_end(knob)
     }
+}
+
+// Where a drag of a slider counts from. While it is written, that is the value of the hand, which a trim adds to its lane.
+priv fn Model.hand_at(m: Model, knob: Knob) -> f64 {
+    (if m.control_of(knob) is .Some(of) { m.hand_value(of) } else { Option<f64>.None }) ?? m.knob(knob)
 }
 
 /// Steps a slider from the keyboard: 1 dB, or a twentieth of the pan range.
