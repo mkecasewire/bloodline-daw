@@ -1,0 +1,298 @@
+/// The plain waves of early computers: a pulse, a triangle in steps, noise and a drawn wave, moved by quick lists.
+///
+/// Every wave is a staircase. Each change of its height is spread over the frames around it by a short kernel, and the sum
+/// of all changes is the sound. The sharp kernel is the mean over one frame. The smooth one is a windowed sine cardinal
+/// (as in Stilson and Smith, "Alias-free digital synthesis of classic analog waveforms", 1996), which leaves out what would
+/// fold back.
+namespace synth
+
+priv const CHIP_VOICES: u64 = 16
+/// Places in a cycle of the pulse, and of the triangle and the drawn wave.
+priv const CHIP_PULSE_PLACES: u32 = 8
+priv const CHIP_PLACES: u32 = 32
+/// The short noise repeats after so many places.
+priv const CHIP_SHORT: f64 = 127.0
+/// The highest pitch, and the most places in a frame, as parts of the rate.
+priv const CHIP_HIGHEST: f64 = 0.45
+priv const CHIP_FASTEST: f64 = 16.0
+/// The smooth kernel: frames, places between two frames, and where it cuts, as a part of the rate.
+priv const CHIP_TAPS: u64 = 16
+priv const CHIP_FINE: u64 = 64
+priv const CHIP_CUT: f64 = 0.4
+/// Lets rounding errors in the sum fade away.
+priv const CHIP_LEAK_HZ: f64 = 0.05
+
+/// A list: its number of steps, the step after the last one (none if the last one stays), and for each step the semitones,
+/// the level from 0 to 15, and the pulse width as in the own list.
+@derive(Copy)
+priv struct ChipList {
+    count: u32 = 1
+    back: Option<u32> = .None
+    pitch: [i32; 16] = [0; 16]
+    level: [u32; 16] = [15; 16]
+    pulse: [u32; 16] = [0; 16]
+}
+
+/// Those of `catalog.CHIP_LISTS` from 1 to 12.
+priv fn chip_list(index: u32) -> ChipList {
+    match index {
+        1 => ChipList { count: 3, back: .Some(0), pitch: [0, 4, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        2 => ChipList { count: 3, back: .Some(0), pitch: [0, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        3 => ChipList { count: 4, back: .Some(0), pitch: [0, 4, 7, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        4 => ChipList { count: 3, back: .Some(0), pitch: [0, 7, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        5 => ChipList { count: 4, back: .Some(0), pitch: [0, 0, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        6 => ChipList { count: 8, back: .Some(0), pitch: [0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0] }
+        // An octave up for a moment, with a thin pulse.
+        7 => ChipList {
+            count: 4, pitch: [12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], pulse: [1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            level: [15, 15, 14, 12, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15]
+        }
+        8 => ChipList { count: 16, level: [15, 15, 13, 11, 4, 3, 9, 9, 7, 6, 2, 2, 5, 4, 3, 1] }
+        9 => ChipList { count: 16, back: .Some(0), pulse: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2, 2] }
+        10 => ChipList {
+            count: 12, pitch: [24, 14, 7, 2, -2, -5, -7, -9, -10, -11, -12, -12, 0, 0, 0, 0]
+            level: [15, 15, 15, 14, 13, 11, 9, 7, 5, 3, 1, 0, 0, 0, 0, 0]
+        }
+        11 => ChipList {
+            count: 14, pitch: [12, 5, 7, 7, 9, 9, 12, 12, 12, 12, 12, 12, 12, 12, 0, 0]
+            level: [15, 14, 13, 11, 9, 8, 6, 5, 4, 3, 2, 1, 1, 0, 0, 0]
+        }
+        12 => ChipList { count: 5, level: [13, 8, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+        _ => ChipList {}
+    }
+}
+
+/// The state of one voice besides its `Note`.
+@derive(Copy)
+struct ChipVoice {
+    motion: Motion = Motion {}
+    sway: f64 = 0.0
+    wave: u32 = 0
+    /// How far the wave is in its present place, the places in a frame, and which place it is.
+    way: f64 = 0.0
+    speed: f64 = 0.0
+    at: u32 = 0
+    /// The shift register of the noise.
+    bits: u32 = 1
+    short: bool = false
+    /// Up places of the pulse, and the level of the list.
+    up: u32 = 4
+    level: f32 = 1.0
+    /// The step of the list, and how much of it is over.
+    step: u32 = 0
+    spent: f64 = 0.0
+    /// The height of the staircase, the changes that are still to be heard, and the sum of those before.
+    height: f32 = 0.0
+    changes: [f32; 16] = [0.0; 16]
+    next: u64 = 0
+    sum: f32 = 0.0
+}
+
+struct Chip {
+    voices: Vec<ChipVoice>
+    /// The smooth kernel for each place between two frames.
+    kernel: Vec<f32>
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    sustain: f64 = 0.0
+    /// What all voices share in a tick: the list, how much of a step passes, and the drawn wave.
+    list: ChipList = ChipList {}
+    pace: f64 = 0.0
+    drawn: [f32; 32] = [0.0; 32]
+    smooth: bool = false
+    keep: f32
+    rate: f64
+}
+
+fn Chip.new(rate: f64, v: Values) -> Chip {
+    let c = Chip {
+        voices: Vec.filled(CHIP_VOICES * 2, ChipVoice {})
+        kernel: chip_kernel()
+        keep: std.f64.exp(-std.f64.TAU * CHIP_LEAK_HZ / rate).to_f32()
+        rate
+    }
+    c.read(v)
+    c
+}
+
+/// Rows of taps that add up to 1. Row `k` is for a change that lies `k / CHIP_FINE` of a frame back.
+priv fn chip_kernel() -> Vec<f32> {
+    let all: Vec<f32> = Vec.with_capacity((CHIP_FINE + 2) * CHIP_TAPS)
+    let half = CHIP_TAPS.to_f64() / 2.0
+    // The row after the last is only there to be read beside it.
+    for row in 0..CHIP_FINE + 2 {
+        let taps: [f64; 16] = [0.0; 16]
+        let total = 0.0f64
+        for k in 0..CHIP_TAPS {
+            let x = k.to_f64() + row.to_f64() / CHIP_FINE.to_f64() - half
+            if x.abs() >= half { continue }
+            let turn = std.f64.TAU * CHIP_CUT * x
+            let core = if turn == 0.0 { 1.0 } else { std.f64.sin(turn) / turn }
+            // Blackman's window.
+            taps[k] = core * (0.42 + 0.5 * std.f64.cos(std.f64.PI * x / half) + 0.08 * std.f64.cos(std.f64.TAU * x / half))
+            total += taps[k]
+        }
+        for x in taps { all.push((x / total).to_f32()) }
+    }
+    all
+}
+
+/// Reads the settings that all voices share.
+fn Chip.read(mut c: Chip, v: Values) {
+    c.amp = Rates.new(v.target(catalog.CHIP_ATTACK), v.target(catalog.CHIP_DECAY), v.target(catalog.CHIP_RELEASE), c.rate)
+    c.sustain = v.now(catalog.CHIP_SUSTAIN)
+    c.smooth = v.target(catalog.CHIP_SMOOTH) == 1.0
+    let clock = if v.target(catalog.CHIP_CLOCK) == 0.0 { 50.0f64 } else { 60.0f64 }
+    c.pace = clock / v.target(catalog.CHIP_HOLD) * TICK.to_f64() / c.rate
+    let which = v.target(catalog.CHIP_LIST).to_u32()
+    if which == catalog.CHIP_LISTS.len().to_u32() - 1 {
+        let back = v.target(catalog.CHIP_OWN_BACK).to_u32()
+        let own = ChipList { count: v.target(catalog.CHIP_OWN_STEPS).to_u32() }
+        // Going back to a step behind the end means the last one.
+        if back > 0 { own.back = .Some(std.num.min(back, own.count) - 1) }
+        for k in 0..16u32 {
+            own.pitch[k.to_u64()] = v.target(catalog.CHIP_OWN_PITCH + k).to_i32()
+            own.level[k.to_u64()] = v.target(catalog.CHIP_OWN_LEVEL + k).to_u32()
+            own.pulse[k.to_u64()] = v.target(catalog.CHIP_OWN_PULSE + k).to_u32()
+        }
+        c.list = own
+    } else {
+        c.list = chip_list(which)
+    }
+    let mean = 0.0f64
+    for k in 0..CHIP_PLACES { mean += v.target(catalog.CHIP_DRAWN + k) / CHIP_PLACES.to_f64() }
+    for k in 0..CHIP_PLACES { c.drawn[k.to_u64()] = ((v.target(catalog.CHIP_DRAWN + k) - mean) / 7.5).to_f32() }
+}
+
+fn Chip.start(mut c: Chip, slot: u64, n: Note, v: Values) {
+    c.read(v)
+    let t = ChipVoice {}
+    c.aim(mut t, n, v, 0)
+    c.voices[slot] = t
+}
+
+fn Chip.tick(mut c: Chip, mut notes: Notes, mut v: Values) {
+    c.read(v)
+    for i in 0..c.voices.len() {
+        if !notes.slots[i].used { continue }
+        let t = c.voices[i]
+        t.spent += c.pace
+        // The small part makes up for rounding, so that a step is not a tick late.
+        while t.spent >= 1.0 - 1.0e-9 {
+            t.spent = std.num.max(0.0, t.spent - 1.0)
+            if t.step + 1 < c.list.count { t.step += 1 } else if c.list.back is .Some(k) { t.step = k } else { t.step = c.list.count - 1 }
+        }
+        t.motion.slide = if t.motion.slide.abs() <= t.motion.slide_step.abs() { 0.0 } else { t.motion.slide - t.motion.slide_step }
+        v.enter(CHIP, notes.slots[i].pitch, notes.ages[i])
+        c.aim(mut t, notes.slots[i], v, notes.ages[i])
+        v.leave()
+        c.voices[i] = t
+        // A list that ends in silence, like that of a drum, gives the voice back.
+        if c.list.back is .None && t.step + 1 == c.list.count && t.level == 0.0 && !notes.slots[i].fading { notes.slots[i].fade_out() }
+    }
+}
+
+/// Sets where one voice is at this tick.
+priv fn Chip.aim(c: Chip, mut t: ChipVoice, n: Note, v: Values, age: u64) {
+    let seconds = TICK.to_f64() / c.rate
+    let step = std.num.min(t.step, c.list.count - 1).to_u64()
+    let vibrato = 0.0f64
+    if age.to_f64() * seconds > v.now(catalog.CHIP_VIBRATO_DELAY) {
+        t.sway = std.f64.fract(t.sway + v.now(catalog.CHIP_VIBRATO_SPEED) * seconds)
+        vibrato = v.now(catalog.CHIP_VIBRATO) / 100.0 * audio.fast_sin01(t.sway.to_f32()).to_f64()
+    }
+    let place = n.place + n.bend(v) + t.motion.slide + vibrato + c.list.pitch[step].to_f64()
+    let hz = std.num.min(440.0 * std.f64.exp2((place - 69.0) / 12.0), CHIP_HIGHEST * c.rate)
+    let wave = v.target(catalog.CHIP_WAVE).to_u32()
+    if wave != t.wave {
+        t.wave = wave
+        t.at %= t.places()
+    }
+    t.short = v.target(catalog.CHIP_NOISE) == 1.0
+    let places = if wave == 0 { CHIP_PULSE_PLACES.to_f64() } else if wave == 2 && t.short { CHIP_SHORT } else { CHIP_PLACES.to_f64() }
+    t.speed = std.num.min(hz * places / c.rate, CHIP_FASTEST)
+    let pulse = c.list.pulse[step]
+    if pulse == 0 { pulse = v.target(catalog.CHIP_PULSE).to_u32() + 1 }
+    t.up = [1u32, 2, 4, 6][(pulse - 1).to_u64()]
+    t.level = c.list.level[step].to_f32() / 15.0
+    // What the settings and the list change is a step of the staircase like any other.
+    t.move_to(c, 1.0)
+}
+
+priv fn ChipVoice.places(t: ChipVoice) -> u32 { if t.wave == 0 { CHIP_PULSE_PLACES } else { CHIP_PLACES } }
+
+/// How high the staircase is at the present place. The middle of a whole cycle is always 0.
+@inline
+priv fn ChipVoice.wanted(t: ChipVoice, drawn: [f32; 32]) -> f32 {
+    let x = match t.wave {
+        0 => (if t.at < t.up { 2.0f32 } else { 0.0f32 }) - t.up.to_f32() / 4.0
+        1 => (if t.at < 16 { t.at.to_f32() } else { (31 - t.at).to_f32() }) / 5.0 - 1.5
+        2 => if t.bits & 1 == 1 { 1.0 } else { -1.0 }
+        _ => drawn[t.at.to_u64()]
+    }
+    x * t.level
+}
+
+/// Goes to the wanted height. The change lies `back` of a frame before the next one, from 0 to 1.
+@inline
+priv fn ChipVoice.move_to(mut t: ChipVoice, c: Chip, back: f64) {
+    let to = t.wanted(c.drawn)
+    if to == t.height { return }
+    let by = to - t.height
+    t.height = to
+    if !c.smooth {
+        let now = by * back.to_f32()
+        t.changes[t.next] += now
+        t.changes[(t.next + 1) & 15] += by - now
+        return
+    }
+    let fine = back * CHIP_FINE.to_f64()
+    let row = fine.to_u64()
+    let part = (fine - row.to_f64()).to_f32()
+    let from = row * CHIP_TAPS
+    for k in 0..CHIP_TAPS {
+        let a = c.kernel[from + k]
+        t.changes[(t.next + k) & 15] += by * (a + part * (c.kernel[from + CHIP_TAPS + k] - a))
+    }
+}
+
+/// The next place of the wave.
+@inline
+priv fn ChipVoice.go_on(mut t: ChipVoice) {
+    if t.wave != 2 {
+        t.at += 1
+        if t.at >= t.places() { t.at = 0 }
+        return
+    }
+    // Shift registers with the longest patterns of 15 and of 7 bits: x^15 + x + 1 and x^7 + x + 1.
+    let bit = (t.bits ^ (t.bits >> 1)) & 1
+    t.bits = if t.short {
+        let left = (t.bits & 127) >> 1 | bit << 6
+        if left == 0 { 1 } else { left }
+    } else { t.bits >> 1 | bit << 14 }
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick.
+fn Chip.render(mut c: Chip, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for i in 0..c.voices.len() {
+        if !notes.slots[i].used { continue }
+        let t = c.voices[i]
+        let n = notes.slots[i]
+        for k in 0..left.len() {
+            t.way += t.speed
+            while t.way >= 1.0 {
+                t.way -= 1.0
+                t.go_on()
+                t.move_to(c, std.num.min(1.0, t.way / t.speed))
+            }
+            t.sum = t.sum * c.keep + t.changes[t.next]
+            t.changes[t.next] = 0.0
+            t.next = (t.next + 1) & 15
+            let y = t.sum * (n.step(c.amp, c.sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())).to_f32()
+            left[k] += y
+            right[k] += y
+            if !n.used { break }
+        }
+        c.voices[i] = t
+        notes.slots[i] = n
+    }
+}

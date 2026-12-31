@@ -803,6 +803,7 @@ export async function exportFiles({
   onProgress = () => {},
   signal,
   deferCompressed = false,
+  onMix,
 }) {
   signal?.throwIfAborted()
   const formats = [...new Set([settings.format ?? 'wav', ...(settings.also ?? [])])]
@@ -941,6 +942,7 @@ export async function exportFiles({
           parts.splice(1, 0, flacTags(tags[i]))
           files.push({ ...file, mime: 'audio/flac', parts })
         } else if (format === 'opus' || format === 'aac') {
+          onMix?.(mix)
           const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
           if (deferCompressed && typeof AudioEncoder === 'undefined') {
             files.push({ ...file, deferred: true, mix: scaled, bitrate, tags: tags[i] })

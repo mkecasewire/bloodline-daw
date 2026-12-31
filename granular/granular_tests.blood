@@ -36,11 +36,11 @@ priv fn rms(x: [f32]) -> f64 {
     std.f64.sqrt(energy / x.len().to_f64())
 }
 
-test "eight plain presets and their control ranges are valid" {
+test "the presets and their control ranges are valid" {
     let list = params()
     assert list.len() == 23
-    assert preset_count() == 8
-    assert preset(8) is .None
+    assert preset_count() == 20
+    assert preset(20) is .None
     assert param(23) is .None
     for rate in [7999.0f32, 192_001.0, std.f32.INFINITY, std.f32.NAN] { assert Instrument.new(rate) is .None }
     let i = instrument(48_000.0)

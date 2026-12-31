@@ -106,7 +106,7 @@ project, [save a copy](storage.md).
 
 Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
 
-1. Right-click a clip and choose **Time › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
 2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
    only those are in. A clip that repeats an earlier one on its track is listed once.
 3. Choose how the loops sound and what the files are called. The example shows the first name while you type.

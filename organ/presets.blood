@@ -9,12 +9,11 @@ pub struct Preset {
 }
 
 /// Number of entries in the preset menu.
-pub fn preset_count() -> u32 { catalog.KEY_SOUNDS.len().to_u32() }
+pub fn preset_count() -> u32 { (catalog.KEY_SOUNDS.len() + catalog.MORE_KEY_SOUNDS.len()).to_u32() }
 
 /// Returns a preset to inspect before construction.
 pub fn preset(index: u32) -> Option<Preset> {
-    if index >= preset_count() { return .None }
-    let p = catalog.KEY_SOUNDS[index.to_u64()]
+    let .Some(p) = catalog.key_sound(index) else { return .None }
     let kind: Kind = if p.kind == catalog.ORGAN { .Organ } else { .Piano }
     .Some(Preset { name: p.name.clone(), kind, values: p.values })
 }
