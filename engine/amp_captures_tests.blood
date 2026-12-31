@@ -1,0 +1,64 @@
+/// The amp capture with a capture that a person brought along, as a recording of the song.
+namespace engine
+
+// A clip through a capture in sample 5, at 8 kHz.
+priv fn amp_capture_plan(sample: f64) -> Vec<f64> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(9.0, 0.0, catalog.AMPCAP)])
+    words[settings_at(1) + catalog.AMPCAP_PARAMS] = sample
+    words
+}
+
+// The numbers of a capture that turns the sound down to `level`; see `captures/shape.blood`.
+priv fn amp_capture_quieter(level: f32) -> Vec<f32> {
+    let words: Vec<f32> = [captures.MAGIC, captures.VERSION, captures.WAVENET, 48_000.0, captures.NO_LOUDNESS, 1.0, 8.0, 19.0
+        1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, level]
+    words.append_copy(Vec.filled(100, 0.0f32))
+    words
+}
+
+priv fn amp_capture_engine(words: Vec<f64>) -> Engine {
+    let e = open()
+    let tone = [(0.3 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / 8000.0)).to_f32() for i in 0..16_000u64]
+    assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, tone)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+test "a capture of an amp plays once it has arrived and is made, and goes when it is taken away" {
+    let e = amp_capture_engine(amp_capture_plan(5.0))
+    finish_room(mut e)
+    assert e.play(0.0)
+    // The plain sound without the recording, and while only a part of it is there.
+    let plain = loudest(render(mut e, 1000, 128).0)
+    let words = amp_capture_quieter(0.25)
+    assert plain > 0.2 && e.begin_sample(5, 1, words.len().to_u32()) && e.write_sample(5, 0, 0, words[..50])
+    finish_room(mut e)
+    assert (loudest(render(mut e, 1000, 128).0) - plain).abs() < 0.01 && e.write_sample(5, 0, 50, words[50..])
+    assert e.room_step()
+    finish_room(mut e)
+    let _ = render(mut e, 1000, 128)
+    assert (loudest(render(mut e, 1000, 128).0) / plain - 0.25).abs() < 0.01
+    assert e.set_plan(amp_capture_plan(0.0)) == PLAN_OK
+    finish_room(mut e)
+    let _ = render(mut e, 1000, 128)
+    assert (loudest(render(mut e, 1000, 128).0) / plain - 1.0).abs() < 0.01
+}
+
+test "a lane moves the mix of an amp capture, the same in any block size" {
+    let words = amp_capture_plan(5.0)
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.AMPCAP_MIX.to_f64(), 2.0, 0.0, 0.0, 2.0, 100.0])
+    let first: Vec<f32> = []
+    for block in [128u64, 37, 4096] {
+        let e = amp_capture_engine(words)
+        let made = amp_capture_quieter(0.25)
+        assert e.begin_sample(5, 1, made.len().to_u32()) && e.write_sample(5, 0, 0, made)
+        finish_room(mut e)
+        assert e.play(0.0)
+        let l = render(mut e, 16_000, block).0
+        if first.is_empty() { first = l.clone() }
+        for i in 0..l.len() { assert (l[i] - first[i]).abs() < 0.001 }
+        assert loudest(l[..2000]) > 2.5 * loudest(l[14_500..])
+    }
+}

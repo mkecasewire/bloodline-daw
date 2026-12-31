@@ -58,6 +58,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SOFTEN => pick(SOFTEN_TEXTS, i)
         AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
+        AMPCAP => pick(AMP_CAPTURE_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
@@ -1297,6 +1298,16 @@ priv const AROUND_TEXTS: [str; 10] = [
     "How long one round takes, in beats of the song. 8 beats are two bars; long rounds are easier to follow.",
     "How many rounds the sound makes in a second when it does not follow the song. 0.1 takes ten seconds for one.",
     "Only moves the sound between two speakers, with the same settings. Switch it on to check the mix without headphones.",
+    MIX_TEXT,
+]
+
+priv const AMP_CAPTURE_TEXTS: [str; 7] = [
+    "How loud the sound goes into the captured amp. Up drives it harder, down cleans it up; try steps of 6 dB.",
+    "Turns the bass after the amp up or down. Down keeps heavy chords tight; start near \u{2212}3 dB.",
+    "Turns the middle after the amp up or down. Up brings a solo forward, down makes room for a voice; start near 3 dB.",
+    "Turns the treble after the amp up or down. Down softens a harsh amp, up opens a dull one; start near 2 dB.",
+    "Closes the pauses: what comes in quieter than this is turned down, and with it the noise that the amp makes loud. At \u{2212}90 dB it does nothing.",
+    "How loud the amp is at the end. Set it so that the track is as loud as you need; it does not change the drive.",
     MIX_TEXT,
 ]
 

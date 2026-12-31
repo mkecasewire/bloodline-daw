@@ -51,6 +51,7 @@ import { createSupport } from './support.js'
 import { createSimilar } from './similar.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
+import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
@@ -266,6 +267,7 @@ const EFFECT = {
   beatboxHear: 391,
   ownTable: 297,
   ownTableFile: 298,
+  ampCapture: 333,
   findPauses: 262,
   stopPauses: 263,
   findParts: 365,
@@ -748,6 +750,17 @@ const ownTables = createOwnTables({
   read: (id) => store.sample(id),
   keep: (id, sample) => store.putSample(id, sample),
   download,
+  report: show,
+})
+const ampCaptures = createAmpCaptures({
+  ui: () => ui,
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.nam' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  keep: (id, sample) => store.putSample(id, sample),
   report: show,
 })
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
@@ -2336,6 +2349,7 @@ function perform(effect, argument) {
     case EFFECT.beatboxHear: return beatbox.hear(argument)
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
+    case EFFECT.ampCapture: return ampCaptures.perform(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.findParts: return findParts.start(argument)
@@ -5610,6 +5624,7 @@ addEventListener('drop', (event) => {
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
+  if (ampCaptures.takes(files, surfacePoint(event))) return enqueue(() => ampCaptures.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 

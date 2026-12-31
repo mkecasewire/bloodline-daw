@@ -370,6 +370,8 @@ pub enum Msg {
     MidiIn { msg: MidiInMsg }
     /// For the tables that a person brings along; see `on_own_table`.
     OwnTable { msg: OwnTableMsg }
+    /// Asks for the file of an amp capture.
+    ChooseCapture
     PaintOut { msg: PaintMsg }
     Pencil { msg: PencilMsg }
     Voice { msg: VoiceMsg }
@@ -820,6 +822,7 @@ pub struct Model {
     pub similar: Similar = Similar {}
     pub beatboxing: Beatboxing = Beatboxing {}
     pub table: OwnTables = OwnTables {}
+    pub amp_capture: AmpCaptures = AmpCaptures {}
     pub paint: PaintOut = PaintOut {}
     pub pencil: Pencil = Pencil {}
     pub voice: VoicePanel = VoicePanel {}
@@ -1020,6 +1023,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.close_similar()
     end_beatbox(mut m)
     reset_own_tables(mut m)
+    m.amp_capture = AmpCaptures {}
     m.forget_harmony()
     m.forget_words()
     m.forget_swells()
