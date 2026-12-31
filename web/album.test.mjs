@@ -93,3 +93,20 @@ test('twelve songs wait for each encoder and retain only an independent overlap'
   })
   assert.equal(released, 12)
 })
+
+test('MP3 files are numbered, and a player finds their exact length', async (t) => {
+  const { fetch } = globalThis
+  t.after(() => { globalThis.fetch = fetch })
+  globalThis.fetch = async () => new Response(await readFile(new URL('../dist/mp3.wasm', import.meta.url)))
+  const album = { name: 'Pair', artist: 'Ada', format: 'mp3', tracks: [track('One')] }
+  const stop = new AbortController().signal
+  const files = albumFiles(album, stop)
+  await assemble(album, module, stop, () => signal(rate, i => 0.1 * Math.sin(i * Math.PI / 24)), row => files.add(row))
+  const [{ name, blob }] = files.finish()
+  assert.equal(name, '01 One.mp3')
+  const file = Buffer.from(await blob.arrayBuffer())
+  const info = file.indexOf('Info')
+  assert.ok(info > 0 && file.subarray(0, info).includes('TRCK'))
+  const cut = file.readUIntBE(info + 141, 3)
+  assert.equal(file.readUInt32BE(info + 8) * 1152 - (cut >> 12) - (cut & 4095), rate)
+})

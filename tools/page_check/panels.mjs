@@ -94,6 +94,7 @@ export const PANELS = [
   panel('listening page', 'A page to listen…'),
   panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'Compare' }),
   panel('export', 'Export song or tracks as WAV…'),
+  panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
   panel('pack of loops', 'Pack of loops to give away…'),
