@@ -216,10 +216,32 @@ function project(modules, seeds) {
   }
 }
 
+/** What a song can have or not have, for a song that lacks the ids from `id` on. Its undo steps say so in a way of their own. */
+const optionalFields = (id, tracks) => ({
+  tuning: { name: 'A', root: 0, keys: Array.from({ length: 128 }, (_, i) => i + 0.25) },
+  video: { name: 'Film', size: 1000, start: 0 },
+  key: { tonic: 2, scale: 0 },
+  crossfader: { place: 0.2, curve: 'Cut' },
+  links: [{ id, name: 'Both', colour: 1, tracks, gain: 0.5 }],
+  chords: [{ beat: 0, length: 4, root: 0, kind: 0, bass: 0 }],
+  lyrics: [{ text: 'La la', beat: 1 }, { text: 'Lo' }],
+  details: { title: 'One', number: 3, year: '2026', explicit: false },
+  credits: { artist: 'Me', people: [{ name: 'You', sang: true }], samples: [{ name: 'Tone', licence: 'CC0' }] },
+  to_dos: [{ id: id + 1, beat: 2, text: 'Louder' }],
+  sheet: { singer: tracks[0], letter: true },
+  imports: [{ name: 'Old.als', lines: [{ part: 'Came', text: 'All of it' }] }],
+})
+
 /** Gives a song damaged undo steps the way the page does, and uses all that the app takes of them. */
 function steps(modules) {
   const text = new TextEncoder()
   const run = (app, name) => app.call('app_run', app.handle, text.encode(name))
+  // Whether there was a step to take. The command itself is always there.
+  const moves = (app, name) => {
+    const revision = app.call('app_revision', app.handle)
+    run(app, name)
+    return app.call('app_revision', app.handle) !== revision
+  }
   const keep = (app) => {
     const bytes = new Uint8Array(app.call('app_steps_save', app.handle, new Uint8Array(0)) >>> 0)
     app.call('app_steps_save', app.handle, bytes)
@@ -236,6 +258,26 @@ function steps(modules) {
   seeds.push(keep(app))
   for (let i = 0; i < 9; i++) run(app, 'Undo')
   seeds.push(keep(app))
+  // A step for each optional field that takes it away, and the same steps to repeat.
+  const rich = JSON.parse(new TextDecoder().decode(seeds[0].song))
+  const fields = optionalFields(rich.project.next_id, rich.project.tracks.slice(0, 2).map(({ id }) => id))
+  Object.assign(rich.project, fields)
+  rich.project.next_id += 2
+  check(app.load(text.encode(JSON.stringify(rich))), 'a song with all optional fields is refused')
+  run(app, 'Metronome on or off')
+  const kept = JSON.parse(keep(app).steps)
+  const { metronome, ...nothing } = kept.undos[0].deltas[0]
+  kept.undos = Object.entries(fields).map(([name, value]) => ({ name: `Change ${name}`, deltas: [{ ...nothing, [name]: Array.isArray(value) ? [] : null }] }))
+  check(app.load(text.encode(JSON.stringify(rich))), 'a song with all optional fields is refused')
+  const whole = app.save()
+  check(app.call('app_steps_load', app.handle, text.encode(JSON.stringify(kept)), ids.slice()) === kept.undos.length, 'app_steps_load: refuses the step of an optional field')
+  seeds.push(keep(app))
+  while (moves(app, 'Undo')) {}
+  const { project: bare } = JSON.parse(new TextDecoder().decode(app.save()))
+  check(!Object.keys(fields).some((name) => bare[name]?.length ?? bare[name]), 'Undo: leaves an optional field')
+  seeds.push(keep(app))
+  while (moves(app, 'Redo')) {}
+  check(Buffer.compare(whole, app.save()) === 0, 'Redo: loses an optional field')
   return {
     extension: 'json',
     units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
@@ -254,8 +296,12 @@ function steps(modules) {
       check(app.call('app_revision', app.handle) === revision && Buffer.compare(song, app.save()) === 0, 'app_steps_load: changed the song')
       const other = new App(modules, beat)
       const sound = (name) => check(other.load(app.save()), `${name}: leads to a song that app_load refuses`)
-      for (let i = 0; i < count && run(app, 'Undo'); i++) sound('Undo')
-      for (let i = 0; i < count && run(app, 'Redo'); i++) sound('Redo')
+      let back = 0
+      for (; back < count && moves(app, 'Undo'); back++) sound('Undo')
+      for (let i = 0; i < count && moves(app, 'Redo'); i++) {
+        sound('Redo')
+        if (i + 1 === back) check(Buffer.compare(song, app.save()) === 0, 'Redo: does not lead back to the song')
+      }
       if (count) useProject(modules, app, beat)
       return count > 0
     },

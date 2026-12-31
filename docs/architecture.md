@@ -300,7 +300,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   the result what `load` asks of a file, and ends the list before the first step that fails or needs audio that is gone.
   Settings that wait behind devices are in no saved song, so they are not in the steps either.
   In `ProjectDelta` and `TrackPatch`, a field that can be nothing is a `FieldPatch`: an `Option` in an `Option` would not come back.
-- A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is; a new
+- A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is. The tests do not
+  compile until `session/every_field_tests.blood` has it too, which takes each field by itself through a kept step. A new
   sound-affecting field on `Clip` or `CellClip` needs a line in `same_clip_sound` or `same_cell_sound`, or the engine does not hear the change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
