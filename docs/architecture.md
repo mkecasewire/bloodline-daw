@@ -483,7 +483,8 @@ eight that say what it is, the shape of the network, then its weights. `app/amp_
 because a project can come from anywhere; with a recording that is no capture the sound passes through. `bl_room_step` makes the network in short
 steps, and a new one takes over in two fades of 20 ms. The network runs at the rate of its capture, between two filters if the song has another, and
 is late by 40 frames at up to 48,000 Hz, or as long at higher rates (`catalog.amp_capture_delay`), with every capture and without one.
-Both sides go in together. A file that says how loud it is comes out at −18 dB for ordinary playing.
+Both sides go in together. A file that says how loud it is comes out at −18 dB for ordinary playing. Without that, the levels of its input and
+output in dBu are used if it names both. Songs hold two versions of the numbers; the second one also has groups and FiLM.
 
 Harshness (45) works on windows of about 43 ms (2,048 frames at 44.1 and 48 kHz) and is late by a window and a quarter. It counts as an
 effect that turns down.
