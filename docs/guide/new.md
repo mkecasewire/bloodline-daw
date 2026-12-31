@@ -10,6 +10,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Start from forty more rhythms and melodies.** The effect on notes **Step pattern** now has 52 bass lines, arpeggios, chord rhythms
+  and melodies, each with a **Listen** button. They follow the chord you hold. [Effects of the track](app) Read more in
+  [Play and record](playing.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
@@ -263,7 +266,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   makes small differences in time, strength and length, the same each time the song plays.
   Read more in [Writing notes](notes.md).
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
-  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  rolls, before any instrument. Start from a ready pattern or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
   fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a

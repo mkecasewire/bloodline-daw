@@ -309,17 +309,17 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       return keep((id) => samples?.get(id), (count) => report(`The file lacks ${count} of the recordings, so parts of its sounds are silent.`))
     },
 
-    /** Plays the sound of the open file that the app wants to be heard. */
+    /** Plays what the app wants to be heard: a sound of the open file, or a pattern, which needs no recordings. */
     async hear() {
       hush()
       const mine = turn
       const plan = app.plan()
-      if (!plan.length || !offer) return
+      if (!plan.length) return
       try {
         const at = rate()
         const samples = []
         for (const id of planSamples(plan)) {
-          const sample = offer.get(id)
+          const sample = offer?.get(id)
           // The worker takes the audio with it, and the file still needs it.
           const channels = !sample ? [new Float32Array(1)]
             : needsConversion(sample, at) ? resampleChannels(sample.channels, sample.rate, at) : sample.channels.map((data) => data.slice())
