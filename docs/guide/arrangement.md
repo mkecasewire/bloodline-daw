@@ -390,7 +390,7 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 ## Match the timing of doubled voices
 
 Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
-clips that sing along, up to eight. Right-click one of them and choose **Edit audio › Match the timing…**. [Match the timing…](app)
+clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
 
 1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
 2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
