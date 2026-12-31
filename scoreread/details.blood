@@ -22,7 +22,7 @@ struct Wedge { at: f64, way: f64, number: u64 = 1, open: bool = false }
 priv struct Level { at: f64, level: f64, to: f64, then: f64 }
 
 priv fn Level.now(x: Level, at: f64) -> f64 {
-    if at >= x.to { x.then } else { x.level + (x.then - x.level) * (at - x.at) / (x.to - x.at) }
+    if at >= x.to || x.to <= x.at { x.then } else { x.level + (x.then - x.level) * (at - x.at) / (x.to - x.at) }
 }
 
 // ---- Loudness ----
