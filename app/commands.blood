@@ -274,6 +274,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Lyrics: Save as LRC", msg: .Lyrics { msg: .Save { kind: .Lrc } } },
         Command { name: "Lyrics: Save as SRT subtitles", msg: .Lyrics { msg: .Save { kind: .Srt } } },
         Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
+        Command { name: "Lyrics: Sheet with words and chords…", msg: .Lyrics { msg: .Sheet } },
         Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Repeat held keys", msg: .Live { msg: .Repeat { msg: .Toggle } } },

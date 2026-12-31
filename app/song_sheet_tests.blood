@@ -1,0 +1,105 @@
+/// Tests for the sheet with words and chords, and for ChordPro. All words are made up.
+namespace app;
+
+priv const SHEET_LINE: str = "[C]Paper [G]boats o[Am]n a cop[F]per sea"
+priv const SHEET_SECOND: str = "[C]Counting the [G/B]lights we pass"
+
+priv fn put_chords(mut r: Rig, xs: [(str, f64, f64)]) {
+    for (name, beat, length) in xs {
+        let c = session.parse_chord(name) ?? session.SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+        assert r.m.song.put_chord(session.SongChord { beat, length, ..c })
+    }
+}
+
+// An invented verse of two lines with six chords, behind an intro of four beats.
+priv fn sung_verse() -> Rig {
+    let r = Rig.new()
+    assert r.m.song.set_lyrics([
+        session.LyricLine { text: "Paper boats on a copper sea", beat: .Some(4.0) }, session.LyricLine { text: "Counting the lights we pass", beat: .Some(12.0) }
+        session.LyricLine { text: "", beat: .Some(20.0) },
+    ])
+    put_chords(mut r, [("Dm7", 0.0, 4.0), ("C", 4.0, 2.0), ("G", 6.0, 2.0), ("Am", 8.0, 2.0), ("F", 10.0, 2.0), ("C", 12.0, 4.0), ("G/B", 16.0, 4.0)])
+    assert r.m.song.add_marker(0.0, "Intro").is_some() && r.m.song.add_marker(4.0, "Verse 1").is_some()
+    r
+}
+
+// The sheet without its first lines, which tell about the song.
+priv fn sheet_body(m: Model, shift: i32, capo: u32) -> str {
+    let text = m.write_chordpro(shift, capo)
+    let parts = text.split("\n\n")
+    std.text.join(parts[1..parts.len()].to_vec(), "\n\n")
+}
+
+test "each chord stands before the letter that is sung when it begins" {
+    let r = sung_verse()
+    assert sheet_body(r.m, 0, 0) == "{comment: Intro}\n[Dm7]\n{comment: Verse 1}\n$SHEET_LINE\n$SHEET_SECOND\n"
+    // Of two lines on one beat the first has the chords.
+    let lines = r.m.song.lyrics().to_vec()
+    lines.insert(1, session.LyricLine { text: "(ooh)", beat: .Some(4.0) }) catch { NotFound { .. } => assert false }
+    assert r.m.song.set_lyrics(lines) && sheet_body(r.m, 0, 0).contains("$SHEET_LINE\n(ooh)\n")
+    // A line in brackets names a part, too, and a chord just before the next line belongs to that.
+    assert r.m.song.set_lyrics([session.LyricLine { text: "[Chorus]" }, session.LyricLine { text: "One", beat: .Some(4.0) }, session.LyricLine { text: "Two", beat: .Some(10.25) }])
+    let text = sheet_body(r.m, 0, 0)
+    assert text.contains("{comment: Chorus}\n") && text.contains("\n[F]") && !text.contains("e[F]")
+}
+
+test "a capo and another key change the paper and not the song" {
+    let r = sung_verse()
+    let before = r.m.song.save()
+    assert sheet_body(r.m, 0, 2).contains("[Bb]Paper [F]boats o[Gm]n a cop[Eb]per sea\n[Bb]Counting the [F/A]lights") && r.m.write_chordpro(0, 2).contains("{capo: 2}\n")
+    assert sheet_body(r.m, 2, 0).contains("[D]Paper [A]boats o[Bm]n a cop[G]per sea\n[D]Counting the [A/C#]lights")
+    // The capo takes back what the other key adds.
+    assert sheet_body(r.m, 2, 2) == sheet_body(r.m, 0, 0) && r.m.song.save() == before
+    for (name, moved) in [("C7(b9)/G", "D7(b9)/A"), ("Fmaj7#11", "Gmaj7#11"), ("N.C.", "N.C."), ("Bb6/9", "C6/9"), ("Eadd9", "F#add9")] { assert is_chord_name(name) && chord_moved(name, 2, .None) == moved }
+    for word in ["", "loud", "Bad", "2x", "Am/", "C/E/G", "Cat", "Amen"] { assert !is_chord_name(word) }
+}
+
+test "ChordPro out and in again gives the same, also with a capo" {
+    let r = sung_verse()
+    let (text, low) = (r.m.write_chordpro(0, 0), r.m.write_chordpro(0, 2))
+    for file in [text.clone(), low] {
+        let other = Rig.new()
+        assert other.m.import_lyrics("Boats.cho", std.bytes.of_str(file)) && other.m.song.lyrics().all({ x => x.beat.is_none() })
+        assert other.m.write_chordpro(0, 0).split("\n\n")[1] == text.split("\n\n")[1]
+        assert other.m.notice.starts_with("Imported 5 lines with 7 chords")
+        assert other.m.song.undo() && other.m.song.lyrics().is_empty()
+    }
+}
+
+test "ChordPro from other programs is read, and a hostile file is refused or cut" {
+    let r = Rig.new()
+    let file = "\u{feff}# made up\r\n{t:Boats}\r\n{start_of_verse: label=\"Verse 1\"}\r\n[Am]Tin [loud] [*slow]moon[C#m7b5]  \r\n{eov}\r\n\r\n\r\n{soc}\r\n[C]  [G7]\r\n [ and [[F]x\r\n{eoc}\r\n{sot}\r\ne|--0--|\r\n{eot}\r\n{unknown: x}\r\n {odd\r\n\r\n"
+    assert r.m.import_lyrics("a.ChordPro", std.bytes.of_str(file))
+    assert sheet_body(r.m, 0, 0) == "{comment: Verse 1}\n[Am]Tin [loud] moon[C#m7b5]\n\n{comment: Chorus}\n[C] [G7]\n [ and [[F]x\n {odd\n"
+    let saved = r.m.song.save()
+    assert !r.m.import_lyrics("a.cho", [0xff]) && !r.m.import_lyrics("a.cho", std.bytes.of_str("\n{t: x}\n"))
+    assert !r.m.import_lyrics("a.cho", std.bytes.of_str("x\n".repeat(session.MAX_LYRICS + 1))) && r.m.notice.contains("more than 2000") && r.m.song.save() == saved
+    // More chords than a line holds, and more words.
+    assert r.m.import_lyrics("a.cho", std.bytes.of_str("${"[C]".repeat(500)}${"a".repeat(3000)}[G]\n${"[".repeat(100000)}"))
+    assert r.m.song.lyrics()[0].chords.len() == session.MAX_LINE_CHORDS && r.m.song.lyrics()[0].text.len() == session.MAX_LYRIC && r.m.song.lyrics()[1].text.len() == session.MAX_LYRIC
+}
+
+test "a chord goes where somebody drags it, stays in the song and can follow the song again" {
+    let r = sung_verse()
+    let before = r.m.song.save()
+    assert !r.m.move_line_chord(0, 9, 0) && !r.m.move_line_chord(7, 0, 0) && r.m.move_line_chord(0, 2, 12)
+    assert sheet_body(r.m, 0, 0).contains("[C]Paper [G]boats [Am]on a cop[F]per sea\n$SHEET_SECOND")
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(r.m.song.save())) catch { session.LoadError { .. } => assert false }
+    assert copy.lyrics()[0].chords[2].at == 12 && copy.lyrics()[1].chords.is_empty()
+    assert r.m.song.undo() && r.m.song.save() == before && r.m.song.redo()
+    // Also past another chord and past the end.
+    assert r.m.move_line_chord(0, 0, 900) && sheet_body(r.m, 0, 0).contains("\nPaper [G]boats [Am]on a cop[F]per sea[C]\n")
+    assert r.m.song.clear_line_chords() && sheet_body(r.m, 0, 0).contains(SHEET_LINE)
+}
+
+test "the panel, the menu and the search ask for the sheet" {
+    let r = Rig.new()
+    let _ = on(mut r.m, .Lyrics { msg: .Sheet }, ui.Cmds.new())
+    assert r.m.notice.contains("no words and no chords yet")
+    r = sung_verse()
+    let _ = on(mut r.m, .Lyrics { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Sheet…")
+    assert r.m.effects.contains((SHOW_SONG_SHEET, 0.0))
+}
