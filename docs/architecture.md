@@ -1287,6 +1287,12 @@ app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no cha
 app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; 0 while no sound is tried
 app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
 app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
+app_kit_drop(h, x: f64, y: f64, folder: bool) -> u32    the drum machine that makes a kit of a folder, or of several files, let go at this point; 0 for none
+app_kit_files(h, device: u32, first: u32, json: [u8]) -> bool    a list of paths for a kit; the first is called `first`; device 0 for the open or a new drum machine
+app_kit_next(h) -> f64                           the next file that a kit has to hear, −1 for none
+app_kit_heard(h, file: u32, rate: f64, frames: u32, left: [f32], right: [f32]) -> bool    its beginning and whole length; no audio if it cannot be read
+app_kit_wants(h, mut out: [f64]) -> u32          the number of the work and the files that it needs in the song; 0 without work
+app_kit_place(h, turn: u32, pairs: [u32]) -> bool    those files with their samples; false if that work is no longer wanted
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
 app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for the key of a file in its sound
 app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
@@ -1577,6 +1583,7 @@ Idea effects: `55` make the idea and loop it, `56` stop that or an addition unde
 Built-in sounds: `75` play the chosen one, `76` stop it, `77` make the one of wish arg and place it.
 `228` copy the text of `app_import_text`.
 Own sample folders: `216` show what is kept (−1), choose a new folder (0) or open the one with id arg again, `217` forget the one with id arg, `218` keep the stars and the sounds used last (`app_samples_marks`).
+Kits from a folder: `305` choose a folder (0), take the one with id arg from the list of sounds, or read what a kit needs (−1).
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
 the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
@@ -2462,6 +2469,20 @@ until a sound is placed.
   app keeps the folder (`folder`, `samples`, `sample` and `piece` in [its design](design/companion.md)), or the names stay and
   the person chooses the folder again. A folder is read again at each start and compared with what was kept.
 - Stars and the sounds used last are kept by path, such as `Packs/Kicks/Boom.wav`, or `built-in:` and the id.
+
+### Kits from a folder
+
+`app/kit_from_folder.blood` makes a kit of the drum machine from a folder or from dropped files, and `web/kit-from-folder.js` reads for it.
+
+- The host sends only the paths. The words in the name of a file, then those in the names of its folders, say which part of a kit it is.
+  `KIT_PADS` has the part for each pad. The first kit takes the files in their order, and each later one shuffles them.
+- The app works out what it needs from what it knows so far. As long as a pad lacks a sound and there are files whose names say nothing, it asks for one of
+  those (`app_kit_next`), at most 40 for each kit. `kit_ear` measures its length, its low, middle and high share and the pitch of the
+  low part, and `drum_part_heard` decides. Every file that a pad gets is heard as well, because its level depends on its loudness.
+- Only the files on the pads come into the song (`app_kit_wants`, `app_kit_place`). All pads change in one undo step, after the end of
+  a drag, a menu or a take. Until then the old kit plays. Hats get choke group 1. Pads without a fitting sound keep theirs.
+- What an earlier kit brought leaves the song once no undo step needs it.
+- The files and the locks belong to the window. After a reload, a folder from the list of sounds can be used again.
 
 ### Edit audio
 

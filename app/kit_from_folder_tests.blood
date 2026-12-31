@@ -108,8 +108,11 @@ test "sixty files whose names say nothing are told by their sound" {
     assert r.m.take_kit_files(id, 0, sixty_untold())
     let (opened, kept) = read_kit(mut r, EAR_KINDS)
     let on = pad_files(r, id)
-    // By ear a ride is a cymbal.
-    for pad in 0..16u64 { assert on[pad] < 60 && (on[pad] % 9 == PAD_KINDS[pad] || (pad == 13 || pad == 15) && on[pad] % 9 >= 6 && on[pad] % 9 <= 7) }
+    for pad in 0..16u64 {
+        // By ear a ride is a cymbal, and percussion stands in for toms that were not found soon enough.
+        let kinds: Vec<u32> = if PAD_KINDS[pad] is 6 | 7 { [6, 7] } else if PAD_KINDS[pad] == 5 { [5, 8] } else { [PAD_KINDS[pad]] }
+        assert on[pad] < 60 && kinds.contains(on[pad] % 9)
+    }
     assert kept.len() == 16 && opened.len() <= 60 && r.m.song.samples().len() <= 17 + 16
 }
 

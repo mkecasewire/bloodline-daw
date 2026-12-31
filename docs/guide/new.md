@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make a drum kit from a folder.** Drop a folder of drum sounds on the drum machine or choose [Kit from a folder…](app). Lock the pads you
+  like and press **Another kit** for the rest. See [Instruments](instruments.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

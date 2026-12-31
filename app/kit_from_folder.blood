@@ -658,9 +658,9 @@ pub fn folder_kit_items(mut v: ui.View<Msg>, m: Model, device: u32, pad: u32, w:
     item(mut v, "earlier", "Previous sound of its kind", w, false, Msg.FolderKit { msg: .Step { pad, later: false } })
 }
 
-/// The commands for the search.
+/// The commands for a kit that came from a folder, for the search.
 pub fn folder_kit_commands(m: Model) -> Vec<Command> {
-    let all: Vec<Command> = [Command { name: "Kit from a folder…", msg: .FolderKit { msg: .Choose } }]
+    let all: Vec<Command> = []
     if m.open_drums() is .Some((d, x)) && m.has_folder(x.id) {
         all.push(Command { name: "Another kit", msg: .FolderKit { msg: .Another } })
         all.push(Command { name: "Lock its sound", msg: .FolderKit { msg: .Lock { pad: d.pad } } })

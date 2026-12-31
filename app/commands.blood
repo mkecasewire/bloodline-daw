@@ -106,6 +106,7 @@ priv fn song_commands() -> Vec<Command> {
     let all: Vec<Command> = [
         Command { name: "Find a command, track, clip or audio file", keys: "Ctrl+K", msg: .Find { msg: .Toggle }, reach: .Fields },
         Command { name: "Play or stop", keys: "Space", msg: .PlayStop },
+        Command { name: "Kit from a folder…", msg: .FolderKit { msg: .Choose } },
         Command { name: "Continue from where playback stopped", keys: "Shift+Space", msg: .Continue },
         Command { name: "Stop and return to the start marker", msg: .Stop },
         Command { name: "Move the start marker to the beginning", keys: "Home", msg: .MarkerHome },

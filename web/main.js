@@ -13,6 +13,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { harmony } from './listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
+import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
@@ -286,6 +287,7 @@ const EFFECT = {
   storeSounds: 175,
   soundFile: 176,
   space: 254,
+  folderKit: 305,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
@@ -711,6 +713,18 @@ const sampleFolders = createSampleFolders({
   report: show,
   inform,
   takeBack,
+})
+const folderKits = createFolderKits({
+  ui: () => ui,
+  recordings: (id) => sampleFolders.recordings(id),
+  decode: (file) => audio.decode(file),
+  importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  samples: () => JSON.parse(new TextDecoder().decode(projectJson(ui.handle))).samples,
+  read: (id) => store.sample(id),
+  report: show,
+  status,
 })
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null
@@ -1974,6 +1988,7 @@ function perform(effect, argument) {
     case EFFECT.placeBuiltin: return enqueue(() => builtin.place(argument))
     case EFFECT.openSamples: return settle(sampleFolders.open(argument))
     case EFFECT.forgetSamples: return settle(sampleFolders.forget(argument))
+    case EFFECT.folderKit: return settle(folderKits.open(argument))
     case EFFECT.keepMarks: return settle(sampleFolders.keepMarks())
     case EFFECT.addIdea: return ideas.add(enqueue)
     case EFFECT.finish:
@@ -4713,6 +4728,8 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
+  if (kit) return void settle(kit)
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
