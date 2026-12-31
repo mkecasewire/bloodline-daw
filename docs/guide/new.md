@@ -55,10 +55,13 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Play from the clip you click.** Clicking the name of a clip now also moves the start marker to its beginning, so **Space** plays from
   there. To split a clip, click it first and then place the marker inside it. Read more in [The arrangement](arrangement.md).
-- **See and drag the envelope of a note.** Voices, Winds and brass, Strings, Chip, Harmonics and Accordion draw attack, decay, sustain and release as a curve. Drag its
+- **See and drag the envelope of a note.** The synths, the Sampler, Granular and most other instruments draw attack, decay, sustain and release as a curve. Drag its
   squares to change them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **See what the Synth does.** Its panel shows the wave of the two oscillators, the filter as a curve and the envelopes as shapes, and
+  says in words what the LFOs move and how fast. Double-click the strip above it to see all of it in a wide window.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
   the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
@@ -211,11 +214,13 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
+  Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
+- **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
+  the loop and the grains. Turn the wheel to look closer, and see where each note plays.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **See how the FM synth works.** Its four operators are boxes now, with a line to each one that they change. Turn a ratio and watch the
   wave and its overtones follow. [Instrument of the track](app) Read more in [Instruments](instruments.md).
-- **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
-  Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
-  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
   every kick that can follow the key of the song. Read more in [Mixing](mixing.md).

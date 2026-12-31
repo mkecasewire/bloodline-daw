@@ -1,0 +1,740 @@
+/// The panels of the Sampler and of Granular: their recording as a large picture with handles, and the other settings in
+/// sections below it or on pages of their own.
+///
+/// The app keeps only the peaks of a recording. For the zero crossings beside a handle, and for a closer look than the peaks
+/// allow, the host lends a short piece of the audio itself.
+namespace app;
+
+/// Request to the host: lend the piece of a recording that `app_sample_wanted` names.
+pub const LEND_SOUND: u32 = 280
+
+priv const SAMPLE_CAPTION_H: f64 = 24.0
+// A row of numbers and switches under the picture, with the gap above it.
+priv const SAMPLE_PLACES_H: f64 = 42.0
+// The sections need this much, and the picture above them at least this.
+priv const SAMPLE_BELOW_H: f64 = SECTION_LOW_H + 27.0
+priv const SAMPLE_LOW_H: f64 = 80.0
+priv const SAMPLE_TAG_W: f64 = 44.0
+priv const SAMPLE_TAG_H: f64 = 21.0
+priv const SAMPLE_GRIP_W: f64 = 21.0
+// The square of the crossfade, where its slope begins, is right below the tags at the top.
+priv const SAMPLE_SLOPE_Y: f64 = 24.0
+priv const SAMPLE_KNOB_W: f64 = 70.0
+priv const SAMPLE_ENVELOPE_W: f64 = 184.0
+
+// No closer than this many frames across the picture.
+priv const SAMPLE_CLOSEST: f64 = 64.0
+// Up to this many frames are drawn from the audio itself, more from the peaks.
+priv const LENT_MOST: u64 = 131072
+// A piece for the zero crossings begins at a multiple of this and has three of them, so there is as much on both sides of a handle.
+priv const SNAP_BLOCK: u64 = 4096
+
+// The settings of Granular, in its order.
+priv const GRANULAR_POSITION: u32 = 0
+priv const GRANULAR_SPEED: u32 = 1
+priv const GRANULAR_LOOP: u32 = 2
+priv const GRANULAR_LOOP_START: u32 = 3
+priv const GRANULAR_LOOP_END: u32 = 4
+priv const GRANULAR_REVERSE: u32 = 5
+priv const GRANULAR_LENGTH: u32 = 6
+priv const GRANULAR_COUNT: u32 = 7
+priv const GRANULAR_EDGE: u32 = 8
+priv const GRANULAR_SPREAD: u32 = 9
+priv const GRANULAR_PITCH_SPREAD: u32 = 10
+priv const GRANULAR_TIME_SPREAD: u32 = 11
+priv const GRANULAR_LEVEL_SPREAD: u32 = 12
+priv const GRANULAR_PAN_SPREAD: u32 = 13
+priv const GRANULAR_ROOT: u32 = 14
+priv const GRANULAR_TUNE: u32 = 15
+priv const GRANULAR_ATTACK: u32 = 16
+priv const GRANULAR_CUTOFF: u32 = 20
+priv const GRANULAR_LEVEL: u32 = 21
+priv const GRANULAR_SEED: u32 = 22
+
+/// What the buttons over the picture do.
+@derive(Copy, Eq)
+pub enum SampleZoom { Whole, In, Out, Left, Right }
+
+/// A stretch of a recording in frames.
+@derive(Copy, Eq)
+priv struct LentPart { sample: u32 = 0, from: u64 = 0, frames: u64 = 0 }
+
+/// What the open picture shows. It belongs to the window: the song does not have it.
+pub struct SampleView {
+    device: u32 = 0
+    sample: u32 = 0
+    /// The left edge and the width, as parts of the recording from where playing begins.
+    from: f64 = 0.0
+    span: f64 = 1.0
+    /// The handle used last. The buttons zoom around it.
+    point: Option<u32> = .None
+    /// Where the voices or grains are in the recording, from 0 to 1.
+    heads: Vec<f32> = []
+    /// What the host was asked for last, and what it lent.
+    wanted: LentPart = LentPart {}
+    lent: LentPart = LentPart {}
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+}
+
+// The recording and its places
+
+priv fn has_sample_view(kind: u32) -> bool { kind == catalog.SAMPLER || kind == catalog.GRANULAR }
+
+priv fn is_sample_point(kind: u32, index: u32) -> bool {
+    if kind == catalog.SAMPLER {
+        index == catalog.SAMPLER_START || index == catalog.SAMPLER_END || index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE
+    } else {
+        kind == catalog.GRANULAR && (index == GRANULAR_POSITION || index == GRANULAR_LOOP_START || index == GRANULAR_LOOP_END || index == GRANULAR_SPREAD)
+    }
+}
+
+/// Whether a setting has a handle on the picture.
+pub fn Model.has_point(m: Model, id: u32, index: u32) -> bool { m.song.device(id) is .Some(x) && is_sample_point(x.kind, index) }
+
+// Where things are, as parts of the recording from where playing begins. A sampler that plays backwards reads its last frame first.
+@derive(Copy)
+priv struct SamplePlaces {
+    back: bool = false
+    from: f64 = 0.0
+    to: f64 = 1.0
+    looping: bool = false
+    /// Where a loop goes on after its end, and where the crossfade into its next round begins.
+    again: f64 = 0.0
+    fade: f64 = 1.0
+    /// Of Granular: where grains begin, and how far around it.
+    head: f64 = 0.0
+    spread: f64 = 0.0
+}
+
+priv fn sample_places(kind: u32, p: [f64], seconds: f64) -> SamplePlaces {
+    if kind == catalog.GRANULAR {
+        let looping = p[GRANULAR_LOOP.to_u64()] != 0.0
+        let from = if looping { p[GRANULAR_LOOP_START.to_u64()] } else { 0.0 }
+        let to = if looping { std.f64.max(from, p[GRANULAR_LOOP_END.to_u64()]) } else { 1.0 }
+        return SamplePlaces { from, to, looping, again: from, fade: to, head: from + p[GRANULAR_POSITION.to_u64()] * (to - from), spread: p[GRANULAR_SPREAD.to_u64()] * (to - from) }
+    }
+    let (start, end) = (p[catalog.SAMPLER_START.to_u64()], p[catalog.SAMPLER_END.to_u64()])
+    let back = p[catalog.SAMPLER_REVERSE.to_u64()] != 0.0
+    let (from, to) = if back { (1.0 - end, 1.0 - start) } else { (start, end) }
+    let long = std.f64.clamp(end - p[catalog.SAMPLER_LOOP_START.to_u64()], 0.0, to)
+    SamplePlaces {
+        back, from, to
+        looping: p[catalog.SAMPLER_LOOP.to_u64()] != 0.0 && p[catalog.SAMPLER_ONE_SHOT.to_u64()] == 0.0
+        again: to - long
+        fade: to - std.f64.min(long, p[catalog.SAMPLER_CROSSFADE.to_u64()] / std.f64.max(0.001, seconds))
+    }
+}
+
+priv fn SamplePlaces.of(s: SamplePlaces, kind: u32, index: u32) -> f64 {
+    if kind == catalog.GRANULAR {
+        return if index == GRANULAR_POSITION { s.head } else if index == GRANULAR_SPREAD { std.f64.min(1.0, s.head + s.spread) } else if index == GRANULAR_LOOP_START { s.from } else { s.to }
+    }
+    if index == catalog.SAMPLER_CROSSFADE { s.fade } else if index == catalog.SAMPLER_LOOP_START { s.again }
+    else if (index == catalog.SAMPLER_START) != s.back { s.from } else { s.to }
+}
+
+/// Moves a handle of the picture by the way the pointer has gone since the press. False for any other setting.
+pub fn Model.drag_point(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) -> bool {
+    let .Some(found) = m.song.device(id) else { return false }
+    let (kind, sample) = (found.kind, if found.samples.is_empty() { 0 } else { found.samples[0] })
+    if !is_sample_point(kind, index) { return false }
+    // The song is as it was at the press.
+    let p = found.params.clone()
+    let held = m.held_from(m.setting_control(id, index))
+    if held is .Some(value) { p[index.to_u64()] = value }
+    let .Some(s) = m.song.sample(sample) else { return true }
+    let (frames, seconds) = (s.frames.to_f64(), s.seconds())
+    m.sample_view.point = .Some(index)
+    let way = (t.x - d.x) / std.f64.max(1.0, t.width) * m.sample_view.span * if d.shift { 0.1 } else { 1.0 }
+    if way == 0.0 {
+        if held is .Some(value) { let _ = write_setting(mut m, id, index, value) }
+        return true
+    }
+    let now = sample_places(kind, p, seconds)
+    let to = std.f64.clamp(now.of(kind, index) + way, 0.0, 1.0)
+    let value = if kind == catalog.GRANULAR {
+        let size = std.f64.max(1e-9, now.to - now.from)
+        // A loop keeps a few frames, or it would be silent.
+        let least = std.f64.min(1.0, SAMPLE_CLOSEST / frames)
+        if index == GRANULAR_POSITION { (to - now.from) / size }
+        else if index == GRANULAR_SPREAD { std.f64.max(0.0, to - now.head) / size }
+        else if index == GRANULAR_LOOP_START { std.f64.max(0.0, std.f64.min(to, now.to - least)) }
+        else { std.f64.min(1.0, std.f64.max(to, now.from + least)) }
+    } else if index == catalog.SAMPLER_CROSSFADE {
+        (now.to - to) * seconds
+    } else {
+        let place = if now.back { 1.0 - to } else { to }
+        if !t.alt { place = m.zero_near(sample, sample_frame(place, frames)) / frames }
+        // Backwards, a loop goes round at its other end.
+        if index == catalog.SAMPLER_LOOP_START && now.back { p[catalog.SAMPLER_START.to_u64()] + p[catalog.SAMPLER_END.to_u64()] - place } else { place }
+    }
+    if catalog.param(kind, index) is .Some(of) { let _ = write_setting(mut m, id, index, std.f64.clamp(value, of.min, of.max)) }
+    true
+}
+
+priv fn sample_frame(place: f64, frames: f64) -> u64 { std.f64.round(std.f64.clamp(place, 0.0, 1.0) * frames).to_u64() }
+
+/// Puts what a handle holds back to its first value. False for any other setting.
+pub fn Model.reset_point(mut m: Model, id: u32, index: u32) -> bool {
+    if !m.has_point(id, index) { return false }
+    if m.setting(id, index) is .Some((p, _)) { let _ = write_setting(mut m, id, index, p.default) }
+    true
+}
+
+// The audio itself
+
+/// The nearest frame at which the wave comes up through zero, or the same one if the host has not lent the audio around it yet.
+/// Going the same way at both ends keeps a loop from clicking.
+fn Model.zero_near(mut m: Model, sample: u32, frame: u64) -> f64 {
+    let total = if m.song.sample(sample) is .Some(s) { s.frames } else { return frame.to_f64() }
+    m.want_near(sample, frame)
+    let x: view SampleView = m.sample_view
+    if !x.lent.holds(sample, frame, frame) { return frame.to_f64() }
+    let most = std.num.min(SNAP_BLOCK, total)
+    for by in 0..most {
+        for at in [std.u64.saturating_sub(frame, by), frame + by] {
+            // Before and after the recording there is silence.
+            if at == 0 || at >= total { return std.num.min(at, total).to_f64() }
+            if !x.lent.holds(sample, at - 1, at + 1) { continue }
+            let (before, here) = (x.mixed(at - 1), x.mixed(at))
+            if before < 0.0 && here >= 0.0 || before == 0.0 && here == 0.0 { return at.to_f64() }
+        }
+    }
+    frame.to_f64()
+}
+
+priv fn LentPart.holds(s: LentPart, sample: u32, from: u64, to: u64) -> bool { s.frames > 0 && s.sample == sample && from >= s.from && to <= s.from + s.frames }
+
+// Both channels together at a frame that is lent.
+priv fn SampleView.mixed(x: SampleView, frame: u64) -> f32 {
+    let i = frame - x.lent.from
+    if x.right.is_empty() { x.left[i] } else { x.left[i] + x.right[i] }
+}
+
+priv fn Model.want_near(mut m: Model, sample: u32, frame: u64) {
+    let total = if m.song.sample(sample) is .Some(s) { s.frames } else { return }
+    // What is lent will do as long as there is enough of it on both sides.
+    if m.sample_view.lent.holds(sample, std.u64.saturating_sub(frame, SNAP_BLOCK / 4), std.num.min(total, frame + SNAP_BLOCK / 4)) { return }
+    let block = frame / SNAP_BLOCK
+    let from = std.u64.saturating_sub(block, 1) * SNAP_BLOCK
+    m.want(sample, from, (block + 2) * SNAP_BLOCK)
+}
+
+// Asks for a stretch, unless the host has lent it or was asked for just that before.
+priv fn Model.want(mut m: Model, sample: u32, from: u64, to: u64) {
+    let total = if m.song.sample(sample) is .Some(s) && s.complete() { s.frames } else { return }
+    let end = std.num.min(to, total)
+    if from >= end || m.sample_view.lent.holds(sample, from, end) { return }
+    let wanted = LentPart { sample, from, frames: end - from }
+    if wanted == m.sample_view.wanted { return }
+    m.sample_view.wanted = wanted
+    m.ask(LEND_SOUND, sample.to_f64())
+}
+
+/// Writes the recording and the first frame and the number of frames the host was asked for last, if `out` holds them. Returns 3.
+@export("app_sample_wanted")
+pub fn app_sample_wanted(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let wanted = s.model.sample_view.wanted
+    if out.len() >= 3 {
+        out[0] = wanted.sample.to_f64()
+        out[1] = wanted.from.to_f64()
+        out[2] = wanted.frames.to_f64()
+    }
+    3
+}
+
+/// Takes the audio of the stretch that was asked for last. `right` is empty for mono. False, changing nothing, for anything else.
+@export("app_sample_lent")
+pub fn app_sample_lent(handle: u64, sample: u32, from: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_lent(sample, from.to_u64(), left, right)
+}
+
+/// See `app_sample_lent`.
+pub fn Model.take_lent(mut m: Model, sample: u32, from: u64, left: [f32], right: [f32]) -> bool {
+    let wanted = m.sample_view.wanted
+    if wanted.frames == 0 || sample != wanted.sample || from != wanted.from || left.len() != wanted.frames { return false }
+    if !right.is_empty() && right.len() != left.len() { return false }
+    m.sample_view.lent = wanted
+    m.sample_view.left = left.to_vec()
+    m.sample_view.right = right.to_vec()
+    m.stale = true
+    // The hand may be waiting for the zero crossings.
+    if m.drag is .Some(d) && d.grab is .Setting { id, index, .. } && m.has_point(id, index) {
+        let at = d.at
+        drag_to(mut m, at)
+    }
+    true
+}
+
+/// Takes where the voices of a sampler or the grains are, from the engine. False for another device.
+fn Model.take_heads(mut m: Model, device: u32, values: [f32]) -> bool {
+    let open = m.effect_meters.device
+    if open == 0 || device != 0 && device != open || !(m.song.device(open) is .Some(x) && has_sample_view(x.kind)) { return false }
+    for x in values { if !(x >= 0.0 && x <= 1.0) { return false } }
+    if values.is_empty() && m.sample_view.heads.is_empty() { return true }
+    m.sample_view.heads = values.to_vec()
+    m.stale = true
+    true
+}
+
+/// Begins anew for another recording, and asks for the audio that the picture or the handle under the pointer needs.
+fn Model.sync_sample_view(mut m: Model) {
+    let (device, sample) = if m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && has_sample_view(x.kind) { (x.id, x.samples[0]) } else { (0u32, 0u32) }
+    if device != m.sample_view.device || sample != m.sample_view.sample { m.sample_view = SampleView { device, sample } }
+    if sample == 0 || m.drag.is_some() { return }
+    let .Some(s) = m.song.sample(sample) else { return }
+    let frames = s.frames.to_f64()
+    let seconds = s.seconds()
+    let .Some(x) = m.song.device(device) else { return }
+    let places = sample_places(x.kind, x.params, seconds)
+    let kind = x.kind
+    if m.sample_view.span * frames <= LENT_MOST.to_f64() {
+        let (from, to) = m.sample_view.edges(places.back)
+        m.want(sample, std.f64.floor(from * frames).to_u64(), std.f64.ceil(to * frames).to_u64())
+    } else if kind == catalog.SAMPLER && m.hover is .Setting { id, index, .. } && id == device && is_sample_point(kind, index) {
+        let at = places.of(kind, index)
+        m.want_near(sample, sample_frame(if places.back { 1.0 - at } else { at }, frames))
+    }
+}
+
+// Where a place is on a picture of this width.
+priv fn SampleView.x(x: SampleView, w: f64, u: f64) -> f64 { std.f64.round((u - x.from) / x.span * w) }
+
+// The ends of the picture in the order of the recording.
+priv fn SampleView.edges(x: SampleView, back: bool) -> (f64, f64) { if back { (std.f64.max(0.0, 1.0 - x.from - x.span), 1.0 - x.from) } else { (x.from, std.f64.min(1.0, x.from + x.span)) } }
+
+// The view
+
+/// Where the picture is on the screen, if it shows.
+fn Model.sample_picture(m: Model) -> Option<Frame> {
+    let .Some(d) = m.dock else { return .None }
+    if !d.instrument || m.notes_h() > 0.0 || !(m.song.device(d.device) is .Some(x) && has_sample_view(x.kind)) { return .None }
+    if !m.tall_sample() && d.page > 0 { return .None }
+    .Some(Frame { x: FILES_W + 12.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H })
+}
+
+// The height of the picture with the rows above and below it, and whether the sections fit under that.
+priv fn Model.tall_sample(m: Model) -> bool { m.section_room() + SECTION_TITLE_H + 6.0 >= SAMPLE_BELOW_H + SECTION_GAP + SAMPLE_CAPTION_H + SAMPLE_PLACES_H + SAMPLE_LOW_H }
+// The envelope of the level stands beside the picture.
+priv fn Model.sample_block_w(m: Model) -> f64 { m.w - FILES_W - 24.0 - section_w(SAMPLE_ENVELOPE_W) - SECTION_GAP }
+priv fn Model.sample_block_h(m: Model) -> f64 { m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
+
+/// Whether a file or clip dropped here goes into the recording of the open instrument.
+fn Model.on_sample_picture(m: Model, x: f64, y: f64) -> bool {
+    m.sample_picture() is .Some(f) && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h
+}
+
+/// The wheel over the picture zooms around the pointer, and moves along with Shift or sideways. False elsewhere.
+fn Model.wheel_sample(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
+    let .Some(f) = m.sample_picture() else { return false }
+    if x < f.x || x >= f.x + f.w || y < f.y || y >= f.y + f.h { return false }
+    if m.drag.is_some() { return true }
+    let sideways = if mods & 2 != 0 && dx == 0.0 { dy } else if std.f64.abs(dx) > std.f64.abs(dy) { dx } else { 0.0 }
+    if sideways != 0.0 { m.sample_view.from += std.f64.clamp(sideways, -10000.0, 10000.0) / f.w * m.sample_view.span; m.clamp_sample_view(); return true }
+    let by = std.f64.clamp(dy, -400.0, 400.0)
+    m.zoom_sample_at((x - f.x) / f.w, std.f64.exp2(by / if std.f64.abs(by) < 50.0 { 50.0 } else { 200.0 }))
+    true
+}
+
+// Shows `factor` times as much, and keeps what is at this part of the width where it is.
+priv fn Model.zoom_sample_at(mut m: Model, at: f64, factor: f64) {
+    let still = m.sample_view.from + at * m.sample_view.span
+    m.sample_view.span *= factor
+    m.clamp_sample_view()
+    m.sample_view.from = still - at * m.sample_view.span
+    m.clamp_sample_view()
+}
+
+priv fn Model.clamp_sample_view(mut m: Model) {
+    let closest = if m.song.sample(m.sample_view.sample) is .Some(s) { std.f64.min(1.0, SAMPLE_CLOSEST / s.frames.to_f64()) } else { 1.0 }
+    m.sample_view.span = std.f64.clamp(m.sample_view.span, closest, 1.0)
+    m.sample_view.from = std.f64.clamp(m.sample_view.from, 0.0, 1.0 - m.sample_view.span)
+}
+
+/// The buttons over the picture. They zoom around the handle used last.
+fn Model.zoom_sample(mut m: Model, way: SampleZoom) {
+    let span = m.sample_view.span
+    match way {
+        .Whole => { m.sample_view.from = 0.0; m.sample_view.span = 1.0 }
+        .Left | .Right => { m.sample_view.from += if way is .Left { -span / 2.0 } else { span / 2.0 }; m.clamp_sample_view() }
+        .In | .Out => {
+            let at = 0.5
+            if m.song.device(m.sample_view.device) is .Some(x) && m.song.sample(m.sample_view.sample) is .Some(s) {
+                let index = m.sample_view.point ?? if x.kind == catalog.SAMPLER { catalog.SAMPLER_START } else { GRANULAR_POSITION }
+                at = (sample_places(x.kind, x.params, s.seconds()).of(x.kind, index) - m.sample_view.from) / span
+            }
+            // A handle out of sight comes to the middle.
+            if at < 0.0 || at > 1.0 { m.sample_view.from += (at - 0.5) * span; at = 0.5 }
+            m.zoom_sample_at(at, if way is .In { 0.5 } else { 2.0 })
+        }
+    }
+}
+
+// Drawing
+
+/// The lowest and highest value in each of `count` columns between two parts of a recording, from the audio itself where the host
+/// has lent it, and otherwise from the peaks that are kept.
+fn Model.sample_columns(m: Model, sample: u32, from: f64, to: f64, count: u64) -> Vec<session.Peak> {
+    let out = Vec.filled<session.Peak>(count, session.Peak { min: 0.0, max: 0.0 })
+    let .Some(s) = m.song.sample(sample) else { return out }
+    let x: view SampleView = m.sample_view
+    let (first, last) = (from * s.frames.to_f64(), to * s.frames.to_f64())
+    if last - first > LENT_MOST.to_f64() + 1.0 || !x.lent.holds(sample, std.f64.floor(first).to_u64(), std.num.min(s.frames, std.f64.ceil(last).to_u64())) {
+        let _ = m.song.peaks(sample, from * s.seconds(), to * s.seconds(), mut out)
+        return out
+    }
+    let each = (last - first) / count.to_f64()
+    let end = (x.lent.frames - 1).to_f64()
+    for i in 0..count {
+        // Straight lines between the frames, so that columns touch and a close look has no steps.
+        let a = std.f64.min(end, first - x.lent.from.to_f64() + each * i.to_f64())
+        let b = std.f64.min(end, a + each)
+        let (low, high) = (1.0f32, -1.0f32)
+        for data in [x.left.view_of(), x.right.view_of()] {
+            if data.is_empty() { continue }
+            for v in [between(data, a), between(data, b)] {
+                low = std.num.min(low, v)
+                high = std.num.max(high, v)
+            }
+            for v in data[std.f64.ceil(a).to_u64()..std.f64.floor(b).to_u64() + 1] {
+                if v < low { low = v }
+                if v > high { high = v }
+            }
+        }
+        if low <= high { out[i] = session.Peak { min: std.f32.max(-1.0, low), max: std.f32.min(1.0, high) } }
+    }
+    out
+}
+
+// The value at a place between two frames.
+priv fn between(data: [f32], at: f64) -> f32 {
+    let i = at.to_u64()
+    let here = data[i]
+    if i + 1 < data.len() { here + (data[i + 1] - here) * (at - i.to_f64()).to_f32() } else { here }
+}
+
+/// How many pages the panel has: one for the picture, if the sections do not fit below it, and those of the sections.
+fn Model.sample_pages(m: Model, kind: u32) -> u64 { m.section_count(sample_sections(kind)) + if m.tall_sample() { 0 } else { 1 } }
+
+priv fn sample_sections(kind: u32) -> Vec<(str, f64)> {
+    let shaped = section_w(SAMPLE_KNOB_W + 6.0 + SAMPLE_ENVELOPE_W)
+    if kind == catalog.GRANULAR {
+        return [("Grains", section_w(2.0 * SAMPLE_KNOB_W)), ("Spread", section_w(3.0 * SAMPLE_KNOB_W)), ("Pitch, filter and output", section_w(2.0 * SAMPLE_KNOB_W))]
+    }
+    [("Level", section_w(SAMPLE_KNOB_W)), ("Pitch", section_w(2.0 * SAMPLE_KNOB_W)), ("Filter", section_w(156.0 + 2.0 * SAMPLE_KNOB_W)), ("Filter envelope", shaped), ("Pitch envelope", shaped)]
+}
+
+/// The panel of the Sampler and of Granular.
+priv fn draw_sample_view(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
+    let all = sample_sections(x.kind)
+    let tall = m.tall_sample()
+    let shown = std.num.min(d.page.to_u64(), m.sample_pages(x.kind) - 1)
+    v.col("sample", ui.Box { w: .Fill, h: .Fill, gap: SECTION_GAP.to_f32(), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        if tall || shown == 0 { v.row("beside", ui.Box { h: px(m.sample_block_h()), gap: SECTION_GAP.to_f32() }) { mut v =>
+            draw_sample_block(mut v, m, x)
+            let first = if x.kind == catalog.GRANULAR { GRANULAR_ATTACK } else { catalog.SAMPLER_ATTACK }
+            section(mut v, 0, "Envelope", section_w(SAMPLE_ENVELOPE_W), m.sample_block_h()) { mut v =>
+                envelope_box(mut v, m, x, sample_stages(first), SAMPLE_ENVELOPE_W, std.f64.min(240.0, m.sample_block_h() - SECTION_TITLE_H - 6.0))
+            }
+        } }
+        if !tall && shown == 0 { return }
+        let pages = m.section_pages([w for (_, w) in all])
+        let height = if tall { SAMPLE_BELOW_H } else { m.section_room() + SECTION_TITLE_H + 6.0 }
+        let room = height - SECTION_TITLE_H - 6.0
+        v.row("sections", ui.Box { w: .Fill, h: px(height), gap: SECTION_GAP.to_f32() }) { mut v =>
+            for i in 0..all.len() {
+                if pages[i] + (if tall { 0 } else { 1 }) != shown { continue }
+                section(mut v, i, all[i].0, all[i].1, height) { mut v =>
+                    if x.kind == catalog.GRANULAR { granular_section(mut v, m, x, i, room) } else { sampler_section(mut v, m, x, i, room) }
+                }
+            }
+        }
+    }
+}
+
+priv fn sampler_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64, room: f64) {
+    match i {
+        0 => for (index, name) in [(catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")] { knob(mut v, m, x, index, name, SAMPLE_KNOB_W) }
+        1 => {
+            knob_row(mut v, m, x, [(catalog.SAMPLER_ROOT, "Root"), (catalog.SAMPLER_TUNE, "Tune")], SAMPLE_KNOB_W)
+            v.row("slide", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.SAMPLER_GLIDE, "Glide", SAMPLE_KNOB_W)
+                sample_switch(mut v, m, x, catalog.SAMPLER_ONE_VOICE, "One voice", SAMPLE_KNOB_W)
+            }
+        }
+        2 => v.row("parts", ui.Box { h: px(room), gap: 6.0 }) { mut v =>
+            v.col("shape", ui.Box { w: px(150.0), h: .Fill, gap: 6.0 }) { mut v =>
+                choice_row(mut v, m, x, catalog.SAMPLER_FILTER, sample_filter_shapes(), 150.0)
+                filter_box(mut v, m, x, Filter { kind: .Some(catalog.SAMPLER_FILTER), first: 1, cutoff: catalog.SAMPLER_CUTOFF, resonance: catalog.SAMPLER_RESONANCE, steep: .Some(catalog.SAMPLER_STEEP) }, 150.0, std.f64.min(170.0, room - CHOICE_H - 6.0))
+            }
+            v.col("knobs", ui.Box { w: .Hug, h: .Fill, gap: 6.0 }) { mut v =>
+                knob_row(mut v, m, x, [(catalog.SAMPLER_CUTOFF, "Cutoff"), (catalog.SAMPLER_RESONANCE, "Resonance")], SAMPLE_KNOB_W)
+                v.row("more", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    knob(mut v, m, x, catalog.SAMPLER_FILTER_KEY, "Follows key", SAMPLE_KNOB_W)
+                    sample_switch(mut v, m, x, catalog.SAMPLER_STEEP, "Steep", SAMPLE_KNOB_W)
+                }
+            }
+        }
+        3 => sample_envelope(mut v, m, x, [(catalog.SAMPLER_FILTER_AMOUNT, "Amount")], catalog.SAMPLER_FILTER_ATTACK, room)
+        _ => sample_envelope(mut v, m, x, [(catalog.SAMPLER_PITCH_AMOUNT, "Amount")], catalog.SAMPLER_PITCH_ATTACK, room)
+    }
+}
+
+priv fn granular_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64, room: f64) {
+    match i {
+        0 => {
+            knob_row(mut v, m, x, [(GRANULAR_LENGTH, "Length"), (GRANULAR_COUNT, "Grains")], SAMPLE_KNOB_W)
+            v.row("edge", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, GRANULAR_EDGE, "Edge", SAMPLE_KNOB_W)
+                // How a grain comes and goes.
+                let edge = std.f64.max(0.01, x.params[GRANULAR_EDGE.to_u64()])
+                let grain = [{
+                    let t = std.f64.min(1.0, std.f64.min(k.to_f64(), 40.0 - k.to_f64()) / 40.0 / edge)
+                    2.0 * t * t * (3.0 - 2.0 * t) - 1.0
+                } for k in 0..41]
+                wave_box(mut v, "grain", grain, .Line, SAMPLE_KNOB_W, 56.0)
+            }
+        }
+        1 => {
+            knob_row(mut v, m, x, [(GRANULAR_PITCH_SPREAD, "Pitch"), (GRANULAR_TIME_SPREAD, "Time"), (GRANULAR_LEVEL_SPREAD, "Level")], SAMPLE_KNOB_W)
+            knob_row(mut v, m, x, [(GRANULAR_PAN_SPREAD, "Pan"), (GRANULAR_SEED, "Seed")], SAMPLE_KNOB_W)
+        }
+        _ => {
+            knob_row(mut v, m, x, [(GRANULAR_ROOT, "Root"), (GRANULAR_TUNE, "Tune")], SAMPLE_KNOB_W)
+            knob_row(mut v, m, x, [(GRANULAR_CUTOFF, "Cutoff"), (GRANULAR_LEVEL, "Level")], SAMPLE_KNOB_W)
+        }
+    }
+}
+
+priv fn sample_stages(first: u32) -> Envelope { Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) } }
+
+// One or two knobs above each other, and the envelope whose attack is `first` beside them.
+priv fn sample_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device, knobs: [(u32, str)], first: u32, room: f64) {
+    v.row("parts", ui.Box { h: px(room), gap: 6.0 }) { mut v =>
+        v.col("knobs", ui.Box { w: px(SAMPLE_KNOB_W), h: .Fill, gap: 6.0 }) { mut v => for (index, name) in knobs { knob(mut v, m, x, index, name, SAMPLE_KNOB_W) } }
+        envelope_box(mut v, m, x, sample_stages(first), SAMPLE_ENVELOPE_W, std.f64.min(240.0, room))
+    }
+}
+
+// What each kind of filter lets through, small.
+priv fn sample_filter_shapes() -> Vec<Vec<f64>> {
+    [[0.0, 0.0], [0.3, 0.3, 0.3, 0.3, -0.2, -0.8], [-0.8, -0.2, 0.5, 0.5, -0.2, -0.8], [-0.8, -0.2, 0.3, 0.3, 0.3, 0.3], [0.3, 0.3, -0.8, -0.8, 0.3, 0.3]]
+}
+
+// A setting that is on or off: its name and a button below it.
+priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let on = x.params[index.to_u64()] != 0.0
+    let idle = setting_idle(x, index)
+    let ink = if idle { OFF_TEXT } else if m.control_ink(.Some(m.setting_control(id, index)), TEXT) == TEXT { TEXT } else { LINK }
+    v.stack_at("switch", index.to_u64(), ui.Box { w: px(w), h: px(38.0) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - 44.0) / 2.0).to_f32(), top: 16.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("button", ui.Box { w: px(44.0), h: px(21.0) }) { mut v =>
+                let look = if idle { Look.Off } else if on { Look.On } else { Look.Plain }
+                let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+                let text = if idle || !on { "Off" } else { "On" }
+                v.button_box("press", p.name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+                v.describe(0, text)
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+                })
+                v.stack("word", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, text, 0.0, 3.0, 44.0, 14.0, colours(look).2, ui.Font.aligned(11.0, 0, .Center))
+                }
+            }
+        }
+    }
+}
+
+// The picture with its caption and the numbers of its handles.
+priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let w = m.sample_block_w()
+    let height = m.sample_block_h()
+    let h = height - SAMPLE_CAPTION_H - SAMPLE_PLACES_H
+    let sampler = x.kind == catalog.SAMPLER
+    v.col("recording", ui.Box { w: px(w), h: px(height) }) { mut v =>
+        // The numbers have the fields for typing, also for the handles.
+        let numbers = v.scope_id().child("places")
+        draw_sample_caption(mut v, m, x, w)
+        v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v => draw_sample_picture(mut v, m, x, numbers, w, h) }
+        v.row("places", ui.Box { w: px(w), h: px(SAMPLE_PLACES_H), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let each = std.f64.floor(std.f64.min(110.0, w / 10.0))
+            let numbered: Vec<(u32, str)> = if sampler {
+                [(catalog.SAMPLER_START, "Start"), (catalog.SAMPLER_END, "End"), (catalog.SAMPLER_LOOP, "Loop"), (catalog.SAMPLER_LOOP_START, "Loop start"), (catalog.SAMPLER_CROSSFADE, "Crossfade")
+                    (catalog.SAMPLER_REVERSE, "Reverse"), (catalog.SAMPLER_ONE_SHOT, "One-shot")]
+            } else {
+                [(GRANULAR_POSITION, "Position"), (GRANULAR_SPREAD, "Spread"), (GRANULAR_SPEED, "Speed"), (GRANULAR_LOOP, "Loop"), (GRANULAR_LOOP_START, "Loop start"), (GRANULAR_LOOP_END, "Loop end"), (GRANULAR_REVERSE, "Reverse")]
+            }
+            // Without the sections below, those that are needed most are here too.
+            if !m.tall_sample() {
+                let more = if sampler { [catalog.SAMPLER_ROOT, catalog.SAMPLER_TUNE, catalog.SAMPLER_LEVEL] } else { [GRANULAR_ROOT, GRANULAR_TUNE, GRANULAR_LEVEL] }
+                for i in 0..3 { numbered.push((more[i], ["Root", "Tune", "Level"][i].clone())) }
+            }
+            for (index, name) in numbered {
+                if catalog.param(x.kind, index) is .Some(p) && p.whole && p.max == 1.0 { sample_switch(mut v, m, x, index, name, each) } else { readout(mut v, m, x, index, name, each) }
+            }
+        }
+    }
+}
+
+priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    let view_of: view SampleView = m.sample_view
+    let whole = view_of.span >= 1.0
+    let buttons: f64 = if whole { 88.0 } else { 144.0 }
+    v.stack("caption", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H) }) { mut v =>
+        let .Some(s) = m.song.sample(x.samples[0]) else {
+            write(mut v, "Drop a file from Project audio on the picture, or choose one on the left.", 0.0, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            return
+        }
+        let unsure = m.clip_sound.unsure == x.id && x.params[0] == PLAIN_KEY
+        let (first, last) = (view_of.from * s.seconds(), (view_of.from + view_of.span) * s.seconds())
+        let place = if whole { clock_text(s.seconds(), 1) } else if last - first < 2.0 { "${short_number(first, 3)} to ${short_number(last, 3)} s" } else { "${clock_text(first, 1)} to ${clock_text(last, 1)}" }
+        let hint = if unsure { "No clear pitch: plays as recorded on C4." } else if x.kind == catalog.SAMPLER { "Loop edits start on the next note." } else { "New grains follow every change." }
+        write(mut v, place, 0.0, 5.0, 170.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, hint, 176.0, 5.0, w - 176.0 - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        v.row("zoom", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H - 2.0), gap: 4.0, justify: .End }) { mut v =>
+            let font = ui.Font.aligned(12.0, 0, .Center)
+            if !whole {
+                value_button(mut v, "left", "Show earlier part", "\u{2039}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Left } })
+                value_button(mut v, "right", "Show later part", "\u{203A}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Right } })
+            }
+            value_button(mut v, "out", "Zoom out", "\u{2212}", if whole { .Off } else { .Plain }, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Out } })
+            value_button(mut v, "in", "Zoom in", "+", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .In } })
+            value_button(mut v, "whole", "Show whole recording", "All", if whole { .Off } else { .Plain }, 32.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Instrument { msg: .Zoom { way: .Whole } })
+        }
+    }
+}
+
+priv fn draw_sample_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, numbers: ui.Id, w: f64, h: f64) {
+    let sampler = x.kind == catalog.SAMPLER
+    block(mut v, 0.0, 0.0, w, h, rgb(RULE))
+    block(mut v, 1.0, 1.0, w - 2.0, h - 2.0, rgb(LANE))
+    let sample = x.samples[0]
+    let .Some(s) = m.song.sample(sample) else {
+        write(mut v, if sampler { "Drop a file here" } else { "Silent without a recording" }, 0.0, h / 2.0 - 7.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+        return
+    }
+    let places = sample_places(x.kind, x.params, s.seconds())
+    // What plays lies on lighter ground.
+    let (a, b) = (std.f64.clamp(m.sample_view.x(w, places.from), 1.0, w - 1.0), std.f64.clamp(m.sample_view.x(w, places.to), 1.0, w - 1.0))
+    block(mut v, a, 1.0, b - a, h - 2.0, rgb(FIELD))
+    if !sampler {
+        // The band goes round at the ends of the part, as the grains do.
+        let size = places.to - places.from
+        for turn in [-1.0f64, 0.0, 1.0] {
+            let low = std.f64.max(places.from, places.head - places.spread + turn * size)
+            let high = std.f64.min(places.to, places.head + places.spread + turn * size)
+            if high <= low { continue }
+            let left = std.f64.clamp(m.sample_view.x(w, low), a, b)
+            block(mut v, left, 1.0, std.f64.clamp(m.sample_view.x(w, high), a, b) - left, h - 2.0, rgb(PAPER_SCALE))
+        }
+    }
+    let half = (h - 2.0) * 0.47
+    let (low, high) = m.sample_view.edges(places.back)
+    let columns = m.sample_columns(sample, low, high, w.to_u64() - 2)
+    for i in 0..columns.len() {
+        let c = columns[if places.back { columns.len() - 1 - i } else { i }]
+        let (up, down) = (half * c.max.to_f64(), half * c.min.to_f64())
+        let left = i.to_f64() + 1.0
+        block(mut v, left, h / 2.0 - up - 0.5, 1.0, 1.0 + up - down, rgb(if left >= a && left < b { DARK } else { RULE }))
+    }
+    if sampler && places.looping {
+        // The part that repeats, and the slope on which it blends into its next round.
+        let left = std.f64.clamp(m.sample_view.x(w, places.again), 1.0, w - 1.0)
+        block(mut v, left, h - 4.0, b - left, 3.0, rgb(ON))
+        let (fade, end) = (m.sample_view.x(w, places.fade), m.sample_view.x(w, places.to))
+        if end > 0.0 && fade < w && end - fade >= 1.0 {
+            v.canvas_static("slope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+                c.set_clip(ui.Rect.new(1.0, 1.0, (w - 2.0).to_f32(), (h - 2.0).to_f32()))
+                join(mut c, [(fade, SAMPLE_SLOPE_Y + SAMPLE_GRIP_W / 2.0), (end, h - 4.0)], ON)
+            })
+        }
+    }
+    draw_sample_heads(mut v, m, x.id, sampler, places.back, w, h)
+    let handles: Vec<(u32, str, u64)> = if sampler {
+        let all: Vec<(u32, str, u64)> = [(catalog.SAMPLER_START, "Start", 0), (catalog.SAMPLER_END, "End", 0)]
+        if places.looping { all.push((catalog.SAMPLER_CROSSFADE, "", 1)); all.push((catalog.SAMPLER_LOOP_START, "Loop", 2)) }
+        all
+    } else {
+        let all: Vec<(u32, str, u64)> = []
+        if places.looping { all.push((GRANULAR_LOOP_START, "Start", 2)); all.push((GRANULAR_LOOP_END, "End", 2)) }
+        all.push((GRANULAR_SPREAD, "", 1))
+        all.push((GRANULAR_POSITION, "Grains", 0))
+        all
+    }
+    for (index, tag, row) in handles {
+        let here = m.sample_view.x(w, places.of(x.kind, index))
+        let top = if row == 0 { 1.0 } else if row == 1 && sampler { SAMPLE_SLOPE_Y } else if row == 1 { std.f64.round((h - SAMPLE_GRIP_W) / 2.0) } else { h - SAMPLE_TAG_H - 4.0 }
+        // Two tags at one place lie one below the other.
+        let beside = std.f64.abs(m.sample_view.x(w, places.from) - m.sample_view.x(w, places.to)) < SAMPLE_TAG_W
+        if beside && sampler && index == catalog.SAMPLER_END { top += SAMPLE_TAG_H + 1.0 }
+        if beside && !sampler && index == GRANULAR_LOOP_END { top -= SAMPLE_TAG_H + 1.0 }
+        sample_grip(mut v, m, x, s.frames, places.back, numbers, index, tag, here, top, w, h)
+    }
+}
+
+// Where the voices are: a line through the picture for each, and a short stroke for a grain.
+priv fn draw_sample_heads(mut v: ui.View<Msg>, m: Model, id: u32, sampler: bool, back: bool, w: f64, h: f64) {
+    if m.effect_meters.device != id || m.sample_view.heads.is_empty() { return }
+    v.stack("heads", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        for head in m.sample_view.heads {
+            let u = if back { 1.0 - head.to_f64() } else { head.to_f64() }
+            let x = m.sample_view.x(w, u)
+            if x < 1.0 || x > w - 3.0 { continue }
+            let tall = if sampler { h - 2.0 } else { std.f64.round(h * 0.3) }
+            block(mut v, x, std.f64.round((h - tall) / 2.0), 2.0, tall, rgb(SIGNAL))
+        }
+    }
+}
+
+// A line at a place of the picture with something to take hold of it: a tag with its name, or without one a small square.
+priv fn sample_grip(mut v: ui.View<Msg>, m: Model, x: session.Device, frames: u64, back: bool, numbers: ui.Id, index: u32, tag: str, here: f64, top: f64, w: f64, h: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let value = x.params[index.to_u64()]
+    let wide = if tag.is_empty() { SAMPLE_GRIP_W } else { SAMPLE_TAG_W }
+    let ink = m.control_ink(.Some(m.setting_control(id, index)), ON)
+    if here >= 0.0 && here < w && !tag.is_empty() { block(mut v, std.f64.min(here, w - 2.0), 1.0, 1.0, h - 2.0, rgb(ink)) }
+    // Out of sight it waits at the edge, where the keyboard still finds it.
+    let left = std.f64.clamp(std.f64.floor(here - wide / 2.0), 0.0, w - wide)
+    v.stack_at("point", index.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("tag", ui.Box { w: px(wide), h: px(if tag.is_empty() { SAMPLE_GRIP_W } else { SAMPLE_TAG_H }) }) { mut v =>
+            if tag.is_empty() {
+                block(mut v, 4.0, 4.0, 13.0, 13.0, rgb(WHITE))
+                block(mut v, 5.0, 5.0, 11.0, 11.0, rgb(ink))
+            } else {
+                block(mut v, 0.0, 0.0, wide, SAMPLE_TAG_H, rgb(ink))
+                write(mut v, tag, 0.0, 4.0, wide, 14.0, WHITE, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "${p.name} handle", .Fill, .Fill, clear, Msg.Edit { what: .Turned { id, index, home: numbers.child("readout").index(index.to_u64()).child("typing") } })
+            let counted = x.kind == catalog.SAMPLER && index != catalog.SAMPLER_CROSSFADE
+            describe_slider(mut v, travel_of(p, value), if counted { "Frame ${sample_frame(value, frames.to_f64())}" } else { setting_text(p, value) })
+            for shift in [false, true] {
+                for (key, right) in [(ui.KeyIn.Left, false), (.Right, true)] {
+                    // To the right on the picture is back in a recording that is turned round, and shorter for a crossfade.
+                    let up = right != (index == catalog.SAMPLER_CROSSFADE && x.kind == catalog.SAMPLER || back && index != catalog.SAMPLER_LOOP_START)
+                    let step = (if shift { 10.0 } else { 1.0 }) / frames.to_f64()
+                    v.on_key(key, ui.Mods { shift }, if counted { Msg.Device { msg: .Set { index, value: value + if up { step } else { -step } } } } else { Msg.Device { msg: .Nudge { index, up, fine: shift } } })
+                }
+            }
+            v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+            v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+            v.on_input(|move e| {
+                // The way counts on the whole picture, not on the tag.
+                e.rect.w = w.to_f32()
+                pointer(m, e, .Setting { id, index, strip: false })
+            })
+        }
+    }
+}
