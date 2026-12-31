@@ -132,7 +132,12 @@ folder…** starts there.
 
 ## Keep copies in a folder
 
-Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+In the installed program, copies are on from the start. Bloodline makes a **Bloodline** folder in **Documents** with
+the first copy. Choose **Show in folder** under **Project** in the project menu or beside a song in **Songs…** to see
+its latest copy. Opening a recognised copy offers the saved song first. Choose **Open separate copy** to work on it separately.
+To change the folder or stop copying, open **Preferences** and choose **Files**. The originals stay in Bloodline.
+
+In a browser, let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
 ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
 
 1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser

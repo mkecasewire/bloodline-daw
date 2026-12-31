@@ -12,3 +12,13 @@ test "the files page offers copies in a folder, and what helps when they stop" {
         assert r.m.effects.view_of().any({ e => e == (299, argument) }) && r.m.menu == (Menu.Preferences { page: .Files })
     }
 }
+
+test "show in folder belongs to the installed program and asks for the chosen song" {
+    let r = Rig.new()
+    r.m.menu = .Project
+    assert !entries(r.m).view_of().any({ e => e.label == "Show in folder" })
+    r.m.prefs.copies.installed = true
+    assert entries(r.m).view_of().any({ e => e.label == "Show in folder" })
+    r.m.use_folder_copies(.Show { id: 7 })
+    assert r.m.effects.view_of().any({ e => e == (468, 7.0) })
+}

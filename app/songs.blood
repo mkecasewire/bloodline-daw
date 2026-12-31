@@ -169,7 +169,7 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
     name.len().to_u32()
 }
 
-priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, asking: Asking, field: ui.TextField, small: bool) {
+priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, asking: Asking, field: ui.TextField, small: bool, installed: bool) {
     v.row_ix(x.id, ui.Box { w: .Fill, h: px(50.0), gap: 6.0, align: .Center }) { mut v =>
         if asking == (Asking.Name { id: x.id }) {
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
@@ -187,6 +187,7 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             let size = "${short_number(x.bytes / 1000000.0, if x.bytes < 10000000.0 { 1 } else { 0 })} MB"
             label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
         }
+        if installed { button(mut v, "folder", "Show in folder", .Plain, 108.0, 24.0, false, Msg.FolderCopies { action: .Show { id: x.id } }) }
         if small {
             // A phone has room for one button.
             if !open { button(mut v, "open", "Open", .Plain, 64.0, 36.0, false, Msg.Song { action: .Load { id: x.id } }) }
@@ -227,7 +228,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 else if state.shown.is_empty() { label(mut v, "none", "No songs match your search.", false) }
                 for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
                     let i = state.shown[at]
-                    song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state.asking, state.field, small)
+                    song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state.asking, state.field, small, m.prefs.copies.installed)
                 }
             }
             v.space()

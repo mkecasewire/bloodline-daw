@@ -89,6 +89,7 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     if m.move_songs != .Off { all.push(Command { name: m.move_songs.label(), msg: .Song { action: .MoveSongs } }) }
+    if m.prefs.copies.installed { all.push(Command { name: "Show in folder", msg: .FolderCopies { action: .Show { id: 0 } }, reach: .Page }) }
     all.append_move(tour_commands())
     if m.ideas.open { idea_commands(mut all, m.ideas) }
     if m.prefs.settings_kept { all.push(Command { name: "Go back to the settings from before a file…", msg: .SettingsBack }) }

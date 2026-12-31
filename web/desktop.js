@@ -54,3 +54,9 @@ export async function besideProject(project, companion, wanted) {
 
 // Set this to the HTTPS release page when the installer is available.
 export const download = null
+
+export const desktopCopies = desktop && (async (action, data) => {
+  const { value, error } = await desktop.ask('copies', action, data)
+  if (error) throw Error(error)
+  return value
+})
