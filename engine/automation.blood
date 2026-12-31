@@ -3,8 +3,8 @@ namespace engine
 
 priv const LANE_WORDS: u64 = 4
 priv const POINT_WORDS: u64 = 2
-// Three for the wheels of every track and every cell, besides those of automation.
-priv const MAX_LANES: u64 = 51_968
+// Three for the wheels of every track and every cell and one for the fade of every track, besides those of automation.
+priv const MAX_LANES: u64 = 52_224
 priv const MAX_POINTS: u64 = 200_000
 /// `Lane.what` of the bend (0), modulation (1) and pressure (2) of the written notes on a track.
 priv const WHEELS: u64 = 3
@@ -14,6 +14,8 @@ priv const CELL_WHEELS: u64 = 4
 priv const LINES: u64 = 5
 /// `Lane.param` of the delay of a track, which has one point and never moves.
 priv const DELAY: u64 = 2
+/// `Lane.param` of what the volume of a track is multiplied with, whatever moves that: its side of the crossfader.
+priv const FADE: u64 = 3
 
 /// A track (0), device (1), send (2), the wheels of the notes on a track (3) or in a cell (4) or, while a plan is read, clip (5), and its run of points in the plan.
 /// Send indices follow the engine's order after grouping by source.
@@ -71,8 +73,8 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let min = 0.0f64
         let max = MAX_GAIN
         if what == 0 {
-            if param > DELAY || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
-            if param > 0 { min = -1.0; max = 1.0 }
+            if param > FADE || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
+            if param == FADE { max = 1.0 } else if param > 0 { min = -1.0; max = 1.0 }
         } else if what == 1 {
             if index >= devices.len() || param >= devices[index].count { return .None }
             let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }
@@ -222,23 +224,20 @@ priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
         } else if i == p.tracks.len() {
             p.gain = x.to_f32()
         } else {
-            // Volume and pan are adjacent when both target this strip.
+            // The lanes of one strip are adjacent, so its levels are worked out once.
             let t = p.tracks[i]
-            let gain = t.gain
-            let pan = t.pan
-            if row.param == 0 {
-                gain = x.to_f32()
-                if k < p.lanes.len() && p.lanes[k].what == 0 && p.lanes[k].index == i {
-                    let next = p.lanes[k]
-                    pan = lane_value(p.points[next.first..next.first + next.count], time).to_f32()
-                    k += 1
-                }
-            } else { pan = x.to_f32() }
-            let (left, right) = stereo_levels(gain, pan, t.audible)
-            p.tracks[i].gain_now = gain
-            p.tracks[i].pan_now = pan
-            p.tracks[i].left = left
-            p.tracks[i].right = right
+            t.gain_now = t.gain
+            t.pan_now = t.pan
+            let param = row.param
+            loop {
+                if param == 0 { t.gain_now = x.to_f32() } else if param == FADE { t.fade = x.to_f32() } else { t.pan_now = x.to_f32() }
+                if k == p.lanes.len() || p.lanes[k].what != 0 || p.lanes[k].index != i { break }
+                let next = p.lanes[k]
+                param = next.param
+                x = lane_value(p.points[next.first..next.first + next.count], time)
+                k += 1
+            }
+            p.tracks[i] = with_levels(t)
         }
     }
 }

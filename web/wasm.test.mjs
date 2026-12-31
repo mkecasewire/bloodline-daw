@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, samplesSoon, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -126,6 +126,9 @@ test('an export leaves out what moves cells, and curves of notes do not make it 
   }
   const [volume, note] = [[0, 0, 1, 0.5, 5, 0.7], [6, 0, 90, 2]]
   assert.deepEqual(mixPlan(withLanes([volume, [4, 0, 1, 0.5], note, [7, 0, 0, 1, 80, 2]])), mixPlan(withLanes([volume, note])))
+  // Volume, a setting of an effect and a send, moved in the first and the second cell. Their first pair is the period and the track.
+  const inCells = [[8, 0, 0, 0, 0, 0.5, 2, 1], [9, 0, 2, 0, 0, 1], [13, 0, 0, 0, 1, 0.2]]
+  assert.deepEqual(mixPlan(withLanes([volume, note, ...inCells])), mixPlan(withLanes([volume, note])))
   assert.equal(planLanesEnd(withLanes([volume, note])), 5)
 })
 
@@ -372,4 +375,11 @@ test('a whole plan paces the next read, keeping only the newest edit', () => {
   assert.equal(sent[1][21], 0.25)
   sender.update()
   assert.deepEqual(reads, [0, 1, 1])
+})
+
+test('only the recordings that are heard soon are needed first', () => {
+  const words = plan(clip(1, 0, 4), clip(2, 3, 4), clip(3, 20, 4))
+  assert.deepEqual([...samplesSoon(words, 0, 10)], [1, 2])
+  assert.deepEqual([...samplesSoon(words, 5, 10)], [2])
+  assert.deepEqual([...samplesSoon(words, 12, 10)], [3])
 })

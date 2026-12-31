@@ -1,0 +1,139 @@
+/// The templates by style: what each has, that it stays in its key, and listening before choosing.
+namespace app;
+
+priv fn made(which: Template) -> Rig {
+    let r = laptop()
+    r.m.make_template(which)
+    r.redraw()
+    r
+}
+
+priv fn device_kinds(t: session.Track) -> Vec<u32> { [d.kind for d in t.effects] }
+
+test "every style is chosen from the list, saved and opened, and undone in one step" {
+    for which in TEMPLATES[4..] {
+        let (name, bpm, _) = about(which)
+        let r = laptop()
+        let empty = r.m.song.save()
+        r.click_on(0, "More styles…")
+        r.click_on(0, "$name template")
+        answer(mut r)
+        let saved = r.m.song.save()
+        assert r.m.song.project().bpm.change(0.0).bpm == bpm
+        assert !r.m.launch.open && r.m.track.is_some()
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == empty
+        assert r.m.rec.armed.is_empty()
+
+        let other = laptop()
+        assert other.m.load(saved) && other.m.song.save() == saved
+    }
+}
+
+test "every style has groups, a return, names for its parts, and 16 to 32 bars in which every instrument plays" {
+    for which in TEMPLATES[4..] {
+        let r = made(which)
+        let p = r.m.song.project()
+        assert p.length() >= 64.0 && p.length() <= 128.0
+        assert p.markers.len() >= 3 && p.markers[0].beat == 0.0
+        assert p.loop_end > p.loop_start && p.loop_end <= p.length()
+        for x in p.markers { assert x.beat <= p.length() }
+        let (groups, returns): (u64, u64) = (0, 0)
+        for t in p.tracks {
+            if t.kind == session.GROUP { groups += 1 }
+            if t.kind == session.RETURN { returns += 1; assert !t.effects.is_empty() }
+            assert p.clips.view_of().any({ c => c.track == t.id }) == t.instrument.is_some()
+            // One name for one track.
+            assert [x.id for x in p.tracks if x.name == t.name] == [t.id]
+            assert t.effects.view_of().all({ d => d.on })
+        }
+        assert groups >= 1 && returns >= 1
+    }
+}
+
+test "all notes but those of drums and noise belong to the key of the song" {
+    for which in TEMPLATES[4..] {
+        let r = made(which)
+        let p = r.m.song.project()
+        let .Some(key) = p.key else { assert false; return }
+        let scale = session.SONG_SCALES[key.scale.to_u64()].intervals()
+        let heard: u64 = 0
+        for c in p.clips {
+            let .Some(t) = r.m.song.track(c.track) else { assert false; return }
+            if t.instrument is .Some(d) && d.kind == catalog.DRUMS { continue }
+            for n in r.m.song.clip_notes(c.id) ?? [] {
+                assert scale.view_of().any({ x => (n.pitch - key.tonic.to_i32() - x) % 12 == 0 })
+                heard += 1
+            }
+        }
+        assert heard > 20
+    }
+}
+
+test "the band is ready to record: two armed inputs, and an amp for the guitar" {
+    let r = made(.Band)
+    let guitar = r.m.song.project().tracks.find_index({ t => t.name == "Guitar" }) ?? 0
+    let voice = r.m.song.project().tracks.find_index({ t => t.name == "Voice" }) ?? 0
+    let ids = [t.id for t in r.m.song.project().tracks]
+    assert [a.track for a in r.m.rec.armed] == [ids[guitar], ids[voice]]
+    assert [a.pick.first for a in r.m.rec.armed] == [1u32, 2]
+    assert r.m.rec.open && r.m.track == .Some(ids[voice])
+    assert device_kinds(r.m.song.project().tracks[guitar]) == [catalog.AMP]
+}
+
+test "the music of the podcast follows the voices, and the main track is limited" {
+    let r = made(.Podcast)
+    let p = r.m.song.project()
+    let music = p.tracks.find_index({ t => t.name == "Music" }) ?? 0
+    let voices = p.tracks.find_index({ t => t.name == "Voices" }) ?? 0
+    assert device_kinds(p.tracks[music]) == [catalog.COMPRESSOR] && p.tracks[music].effects[0].key == p.tracks[voices].id
+    assert [t.group for t in p.tracks if t.name == "Host" || t.name == "Guest"] == [p.tracks[voices].id, p.tracks[voices].id]
+    assert [d.kind for d in p.main_effects] == [catalog.LIMITER]
+}
+
+// What the host was asked to play since the last time: a template counted from 1, or 0 for silence.
+priv fn asked_to_play(mut r: Rig) -> Vec<f64> {
+    let all = [x.1 for x in r.m.effects if x.0 == HEAR_TEMPLATE]
+    r.m.effects.clear()
+    all
+}
+
+test "a template can be heard before it is chosen, and falls silent with the list" {
+    let r = laptop()
+    r.click_on(0, "More styles…")
+    r.m.effects.clear()
+    let before = r.m.song.save()
+    r.click_on(0, "Listen to House")
+    assert asked_to_play(mut r) == [5.0] && r.m.menu is .Templates
+    r.click_on(0, "Listen to Lo-fi")
+    assert asked_to_play(mut r) == [9.0] && !r.controls("Listen to House").is_empty()
+    r.click_on(0, "Stop Lo-fi")
+    assert asked_to_play(mut r) == [0.0]
+    r.click_on(0, "Listen to Podcast")
+    r.key(0, 27.0)
+    assert asked_to_play(mut r) == [12.0, 0.0] && r.m.menu is .None
+    assert r.m.song.save() == before
+    // There is nothing to hear in a song without sound.
+    r.click_on(0, "More styles…")
+    assert r.controls("Listen to Voice").is_empty() && r.controls("Listen to Loops").is_empty()
+    // Choosing it ends the sound too, before the new song is made.
+    r.click_on(0, "Listen to Trap")
+    r.click_on(0, "Trap template")
+    assert r.m.template_heard is .None
+}
+
+test "listening stops the song, and waits for the end of a take" {
+    let r = laptop()
+    r.m.make_template(.Beat)
+    r.m.clock.playing = true
+    r.m.menu = .Templates
+    r.redraw()
+    r.click_on(0, "Listen to Techno")
+    assert !r.m.clock.playing && r.m.template_heard == .Some(.Techno)
+    let track = r.m.song.add_track("Mine") ?? 0
+    assert r.m.song.begin_take(track, 0.0)
+    r.m.hush_template()
+    r.m.rec.stage = .Running
+    r.m.on_template(.Listen { which: .Trap })
+    assert r.m.template_heard is .None && !r.m.notice.is_empty()
+}

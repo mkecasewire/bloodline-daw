@@ -5,6 +5,9 @@ namespace app;
 priv fn report_of(cut: f64, followed: f64, before: f64, after: f64) -> Vec<f32> {
     let out: Vec<f32> = [cut.to_f32(), followed.to_f32(), before.to_f32(), after.to_f32(), before.to_f32(), after.to_f32()]
     for i in 0..62u64 { out.push(if i == 17 { -20.0 } else { -60.0 }) }
+    // The peaks lie 3 dB over the levels.
+    out.push(before.to_f32() + 3.0)
+    out.push(after.to_f32() + 3.0)
     out
 }
 
@@ -108,7 +111,7 @@ priv fn transfer_spot(r: Rig) -> (f64, f64, f64, f64) {
     let .Some(x) = r.m.song.device(d.device) else { return (0.0, 0.0, 1.0, 1.0) }
     let (columns, each) = r.m.columns(x)
     let left = FILES_W + 12.0 + columns.to_f64() * (each + CELL_GAP)
-    let w = std.f64.min(TRANSFER_W, r.m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    let w = std.f64.min(TRANSFER_W, r.m.w - FILES_W - 24.0 - r.m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     (left + 30.0, r.m.dock_top() + 1.0 + TABS_H + TITLE_H + 6.0, w - 38.0, r.m.dock_h() - TABS_H - TITLE_H - 37.0)
 }
 
@@ -116,7 +119,7 @@ test "the equaliser and every other effect draw their values" {
     for name in ["Equaliser", "Dynamic EQ", "Multiband compressor", "Duck to the beat", "Reverb", "Saturator"] {
         let (r, id) = metered(name)
         hear_reports(mut r, id, report_of(3.0, -10.0, -10.0, -14.0), 3)
-        assert r.m.effect_meters.device == id && r.m.effect_meters.values.len() == 68
+        assert r.m.effect_meters.device == id && r.m.effect_meters.values.len() == 70
         assert r.controls("Match level").is_empty() == !(name == "Multiband compressor" || name == "Saturator")
     }
 }

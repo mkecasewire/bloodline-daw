@@ -46,6 +46,8 @@ priv struct Deck {
     round: u64 = 0
     /// Beats since launch, including earlier rounds of this cell.
     elapsed: f64 = 0.0
+    /// How a cell plays while the tempo slides.
+    bent: Option<Bent> = .None
 }
 
 /// The cells of one plan. Everything is allocated outside render.
@@ -319,7 +321,8 @@ fn Engine.install_grid(mut e: Engine) {
                 // The clip lies where it did, unless the tempo moved it.
                 let by = e.grid.launcher.bpm() / old.launcher.bpm()
                 if by != 1.0 && e.grid.beats[place] > 0.0 {
-                    let next = retimed(c, e.grid.launcher.began(id) ?? begin, e.grid.launcher.end(id) ?? c.end, by)
+                    let (began, end) = (e.grid.launcher.began(id) ?? begin, e.grid.launcher.end(id) ?? c.end)
+                    let next = if d.bent is .Some(b) { Bent.even(b, began, end, e.grid.launcher.bpm(), e.rate) } else { retimed(c, began, end, by) }
                     turn(mut d, .Cell(next, voice_of(next, e.samples, declick)), swap, true)
                 }
                 e.grid.decks[k] = move d
@@ -369,6 +372,7 @@ priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
     d.at = 0
     d.round = 0
     d.elapsed = 0.0
+    d.bent = .None
 }
 
 /// The cycle of a cell that began at `begin` on the launcher's clock, which can be before its frame 0.
@@ -419,6 +423,7 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
                 e.grid.decks[k].round += 1
             }
             e.grid.decks[k].now = move next
+            e.grid.decks[k].bent = .None
         } else if event.before != event.after || next is .Cell(_, _) | .Notes(_) {
             let frames = if next is .Nothing { e.jump_frames() } else { e.swap_frames() }
             let rise = next is .Song
@@ -426,7 +431,8 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
         }
     }
     e.follow_tempo(0)
-    let most = e.grid.launcher.next() - e.grid.launcher.frame()
+    let hop = e.bend_decks()
+    let most = std.num.min(hop, e.grid.launcher.next() - e.grid.launcher.frame())
     for d in e.grid.decks { if d.left > 0 { most = std.num.min(most, d.left) } }
     most
 }
@@ -590,7 +596,10 @@ pub fn Engine.read_launches(e: Engine, mut out: [f64]) -> u64 {
         if out.len() < need { continue }
         let row = [id.to_f64(), source_value(now), 0.0, 0.0, 0.0, 0.0]
         if now is .Cell(_) && e.grid.decks[e.grid.launcher.column(id) ?? 0].now is .Cell(c, _) {
-            let done = (e.grid.launcher.frame() - c.start).to_f64() / std.num.max(1, c.end - c.start).to_f64()
+            // At its own speed, a clip may begin elsewhere than its round.
+            let done = if e.grid.decks[e.grid.launcher.column(id) ?? 0].bent.is_some() && e.grid.launcher.began(id) is .Some(began) {
+                (e.grid.launcher.frame().to_f64() - began) / std.f64.max(1.0, c.end.to_f64() - began)
+            } else { (e.grid.launcher.frame() - c.start).to_f64() / std.num.max(1, c.end - c.start).to_f64() }
             row[2] = std.f64.min(1.0, done)
         }
         if e.grid.launcher.column(id) is .Some(k) && e.grid.decks[k].now is .Notes(c) {

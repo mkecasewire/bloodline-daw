@@ -26,8 +26,7 @@ priv const STRAY_MS: f64 = 12.0
 priv const CLOSEST_MS: f64 = 3.0
 
 priv struct Splicer {
-    in_frames: i64
-    out_frames: i64
+    path: Path
     onsets: Onsets
     found: Vec<i64>
     /// Fixed points still ahead.
@@ -52,11 +51,10 @@ priv struct Splicer {
     coarse: u64
 }
 
-pub fn Splicer.new(in_frames: i64, out_frames: i64, rate: f64) -> Splicer {
+pub fn Splicer.new(move path: Path, rate: f64) -> Splicer {
     Splicer {
-        in_frames
-        out_frames
-        onsets: Onsets.new(in_frames, rate)
+        onsets: Onsets.new(path.frames, rate)
+        path: move path
         found: []
         ahead: []
         behind: Anchor { from: 0, to: 0 }
@@ -77,21 +75,19 @@ pub fn Splicer.new(in_frames: i64, out_frames: i64, rate: f64) -> Splicer {
 priv fn length_of(ms: f64, rate: f64) -> i64 { std.num.max(1, (ms * rate / 1000.0).to_i64()) }
 
 /// The input frame that belongs at output frame `n`.
-priv fn Splicer.ideal(s: Splicer, n: i64) -> i64 {
-    std.f64.floor(n.to_f64() * s.in_frames.to_f64() / s.out_frames.to_f64() + 0.5).to_i64()
-}
+priv fn Splicer.ideal(s: Splicer, n: i64) -> i64 { Path.source(s.path, n) }
 
 /// Output frames planned at a time; every attack in them must be known.
 priv fn Splicer.horizon(s: Splicer) -> i64 { 3 * (s.hold + s.piece + s.fade) }
 
 /// Input frames used beyond the one that belongs at the output frame being made.
 pub fn Splicer.look_ahead(s: Splicer) -> i64 {
-    s.ideal(s.horizon()) + s.horizon() + s.stray + 3 * s.onsets.flux.n
+    Path.furthest(s.path, s.horizon()) + s.horizon() + s.stray + 3 * s.onsets.flux.n
 }
 
 /// First input frame still needed.
 pub fn Splicer.first(s: Splicer) -> i64 {
-    let slack = s.stray + s.hold + s.ideal(s.hold) + s.piece + s.fade
+    let slack = s.stray + s.hold + Path.furthest(s.path, s.hold) + s.piece + s.fade
     std.num.min(Onsets.first(s.onsets), std.num.min(s.at + s.lead, s.ideal(s.at) - slack))
 }
 
@@ -112,15 +108,15 @@ pub fn Splicer.advance(mut s: Splicer, input: Track, mut out: Track) -> bool {
 priv fn Splicer.take_found(mut s: Splicer) {
     let known = Onsets.known(s.onsets)
     for from in s.found {
-        let to = std.f64.floor(from.to_f64() * s.out_frames.to_f64() / s.in_frames.to_f64() + 0.5).to_i64()
+        let to = Path.result(s.path, from)
         let last = if s.ahead.len() > 0 { s.ahead[s.ahead.len() - 1] } else { s.behind }
-        if s.ended || to < last.to + s.closest || to > s.out_frames - s.closest { continue }
+        if s.ended || to < last.to + s.closest || to > s.path.out_frames - s.closest { continue }
         s.ahead.push(Anchor { from, to })
     }
     s.found.clear()
-    if !s.ended && known >= s.in_frames {
+    if !s.ended && known >= s.path.frames {
         s.ended = true
-        s.ahead.push(Anchor { from: s.in_frames, to: s.out_frames })
+        s.ahead.push(Anchor { from: s.path.frames, to: s.path.out_frames })
     }
 }
 

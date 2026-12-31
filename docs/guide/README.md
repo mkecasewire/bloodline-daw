@@ -84,7 +84,12 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+(**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
+Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
+track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
+in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
+setting takes precedence while it is on.
 
 | I want to… | Read |
 | --- | --- |
@@ -121,7 +126,6 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
-- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.

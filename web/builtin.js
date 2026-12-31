@@ -57,9 +57,9 @@ export function createMaker(loadEngine, start = () => new Worker(new URL('./buil
  * `importSample(name, sample)` gives the app audio and resolves to its id, `cancel(id)` takes it back and `keep(id, sample)`
  * stores it. `samples()` lists the project's recordings and `read(id)` resolves to one. `select()` lets the preview player go
  * back to the chosen file. `make(request, rate)` resolves to the audio. A request with a `file` is for one of the person's own
- * folders, whose audio may bring `bpm`, `loop` and `phase`.
+ * folders, whose audio may bring `bpm`, `loop` and `phase`. `phrases` plays a request with a `track` on its instrument.
  */
-export function createBuiltin({ ui, rate, preview, select, importSample, cancel, keep, samples, read, report, status, make }) {
+export function createBuiltin({ ui, rate, preview, select, importSample, cancel, keep, samples, read, report, status, make, phrases }) {
   let lastId = FIRST_ID
   // What the preview player has.
   let heard = null
@@ -149,6 +149,11 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
       const mine = ++turn
       const text = ask(0)
       if (!text) return
+      phrases?.stop()
+      if (JSON.parse(text).track) {
+        silence()
+        return phrases.start(JSON.parse(text), (seconds) => state(seconds, true))
+      }
       try {
         const sample = audio(text)
         // A loop of chords can take two seconds.
@@ -173,6 +178,7 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
     },
     hush() {
       turn++
+      phrases?.stop()
       silence()
     },
     place,
