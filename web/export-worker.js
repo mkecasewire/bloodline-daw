@@ -3,7 +3,7 @@ import { finerNote, tryFiner } from './finer.js'
 import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
-import { exportFiles } from './wav.js'
+import { exportFiles, rateOf } from './wav.js'
 
 let active = null
 // What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
@@ -30,11 +30,14 @@ function ask(id) {
 
 /** Exports every track on its own. `saved` is the project as `app_save` gives it, in UTF-8. */
 function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress, signal) {
+  const { format = 'wav' } = settings
   return exportStems(
     {
       module: new WebAssembly.Module(wasm),
-      rate: settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate,
+      rate: rateOf(format, settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate),
       plan,
+      format,
+      bitrate: settings.bitrate,
       saved: JSON.parse(new TextDecoder().decode(saved)),
       sample: ask,
       room: () => room,

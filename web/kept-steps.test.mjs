@@ -56,7 +56,7 @@ test('after opening a song again, undo and redo lead through the same songs, and
   const audio = readAudio(b.save())
   assert.deepEqual(audio.unused, new Set([one, two]))
   addSteps(audio, b.steps(), true)
-  assert.deepEqual([audio.unused, audio.bytes], [new Set(), b.save().length + b.steps().length])
+  assert.deepEqual([audio.unused, audio.bytes, audio.steps], [new Set(), b.save().length, b.steps().length])
   assert.equal(b.x.app_space_unused(b.h), 1)
   const c = app()
   assert(c.load(b.save()))

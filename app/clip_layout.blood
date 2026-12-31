@@ -8,7 +8,7 @@ pub enum Cuts { Beats, Bars { count: u32 }, Parts, Others }
 
 /// How chosen clips are put in place.
 @derive(Copy, Eq)
-pub enum Placing { Close { gap: session.Gap }, Spread, Swap, Fill, NextBar }
+pub enum Placing { Close { gap: session.Gap }, Spread, Swap, Fill, NextBar, Marker }
 
 /// What the two menus and their commands do.
 @derive(Copy)
@@ -67,6 +67,10 @@ priv fn Model.place_clips(mut m: Model, how: Placing) {
         .Close { gap } => (m.song.close_up(m.picked, gap), "These clips already lie one after another.")
         .Spread => (m.song.spread_clips(m.picked), "Select three or more clips with room between the first and the last.")
         .NextBar => (m.song.to_next_bar(m.picked), "There is no room for these clips one bar later.")
+        .Marker => {
+            let from = if m.picked_span() is .Some((a, _)) { a } else { return }
+            (m.song.move_clips(m.picked, m.marker - from, 0), "These clips cannot go there.")
+        }
         .Swap => return m.swap_places()
         .Fill => {
             let .Some(r) = m.range else { return }
