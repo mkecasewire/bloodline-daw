@@ -80,8 +80,13 @@ priv fn parse_root(text: str) -> Option<(u32, u64)> {
 // Its notes and its bass as bits, C = 1.
 priv fn chord_bits(c: SongChord) -> u32 {
     if !c.is_named() { return 0 }
+    chord_tones(c) | 1u32 << c.bass
+}
+
+// The same without the bass.
+priv fn chord_tones(c: SongChord) -> u32 {
     let bits = CHORD_BITS[c.kind.to_u64()] << c.root
-    (bits | bits >> 12 | 1u32 << c.bass) & 0xfff
+    (bits | bits >> 12) & 0xfff
 }
 
 /// Whether a pitch is one of its notes, in any octave.
