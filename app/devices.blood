@@ -551,6 +551,8 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.CLIPPER && index == catalog.CLIP_OVERSAMPLE { [x.clone() for x in catalog.CLIP_OVERSAMPLES] }
         else if kind == catalog.CLIPPER && (index == catalog.CLIP_TRUE_PEAK || index == catalog.CLIP_DELTA) { [x.clone() for x in catalog.CLIP_SWITCH] }
         else if kind == catalog.CLIPPER && index == catalog.CLIP_LINK { [x.clone() for x in catalog.CLIP_LINKS] }
+        else if kind == catalog.BADLINE && index == 0 { [x.clone() for x in catalog.LINE_MODES] }
+        else if kind == catalog.BADLINE && index == 5 { [x.clone() for x in catalog.LINE_FILLS] }
         else if kind == catalog.WORN && index.to_u64() == catalog.WORN_KIND { [x.clone() for x in catalog.WORN_KINDS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.PHASEBEND && index <= catalog.PHASE_WAVE_B { [x.clone() for x in catalog.PHASE_WAVES] }
@@ -1295,7 +1297,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         if idle { return }
         if motion is .Some(way) {
             draw_swing(mut v, travel_of(p, way.low), way.now.map({ move t => travel_of(p, t) }), travel_of(p, way.high), w, 20.0)
-        } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
+        } else { moved_bar(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, bar) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })

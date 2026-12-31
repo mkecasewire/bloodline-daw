@@ -335,7 +335,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         let from = if pan { std.f64.min(at, 0.5) } else { 0.0 }
         let to = if pan { std.f64.max(at, 0.5) } else { at }
         if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), x.now.map({ move t => slider_at(knob, t) }), slider_at(knob, x.high), w, 16.0) }
-        else { block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
+        else { moved_bar(mut v, w * from, 16.0, w * (to - from), 6.0, m.control_ink(m.control_of(knob), FILL)) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))
         knob_input(mut v, m, knob, label, text, .Knob { knob })
@@ -363,6 +363,18 @@ pub fn overload_mark(mut v: ui.View<Msg>) {
     block(mut v, 6.0, 5.0, 2.0, 2.0, rgb(ON_LINK))
 }
 
+/// The highest level of a bar. One that is too high also has a red block under its light line.
+pub fn peak_mark(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, over: bool) {
+    block(mut v, x, y, w, h, rgb(METER_PEAK))
+    if over { block(mut v, x, y + h, w, 3.0, rgb(SIGNAL)) }
+}
+
+/// The line across standing bars where it gets too loud, 0 dB: light for the dark ground, with a dark one for the level under it.
+pub fn limit_line(mut v: ui.View<Msg>, x: f64, y: f64, w: f64) {
+    block(mut v, x, y, w, 1.0, rgb(METER_PEAK))
+    block(mut v, x, y + 1.0, w, 1.0, rgb(METER))
+}
+
 /// Two level bars. `first` is the left channel's place in the engine's peaks.
 pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
     v.stack("meter", ui.Box { w: px(20.0), h: px(h) }) { mut v =>
@@ -375,8 +387,9 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
             let high = std.f64.round(full * std.f64.min(1.0, level_at(level.now)))
             block(mut v, x, 4.0 + full - high, 7.0, high, rgb(METER_LEVEL))
             let peak = std.f64.round(full * std.f64.min(1.0, level_at(level.peak)))
-            if peak >= 2.0 { block(mut v, x, 4.0 + full - peak, 7.0, 1.5, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
+            if peak >= 2.0 { peak_mark(mut v, x, 4.0 + full - peak, 7.0, 1.5, level.peak > 1.0) }
         }
+        limit_line(mut v, 0.0, h - 4.0 - std.f64.round((h - 8.0) * UNITY), 15.0)
         let id = if first == 0 { 0 } else if first >= 2 && first / 2 <= m.song.project().tracks.len() { m.song.project().tracks[first / 2 - 1].id } else { return }
         if m.overs.contains(id) { overload_mark(mut v) }
     }

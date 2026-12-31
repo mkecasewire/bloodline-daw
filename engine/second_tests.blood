@@ -191,3 +191,51 @@ test "an echo of a marked track, made on another track, stays out of the main so
         assert is_quiet(main)
     }
 }
+
+test "marked group in headphones matches its effects, faders and sends from the first marked frame" {
+    let plan = routed_plan()
+    plan[7] = 1.0
+    let words = with_devices(plan, [(20.0, 0.0, catalog.DELAY), (21.0, 1.0, catalog.LIMITER)])
+    let room = routed_engine(words)
+    let player = routed_engine(words)
+    // Both are already playing when the mark arrives. The outer group includes a second group and two returns.
+    let _ = render(mut room, 256, 128)
+    let _ = render(mut player, 256, 128)
+    assert player.set_second(SECOND_MARKED, [1, 3, 4, 5])
+    let (left, right) = render(mut room, 4096, 4096)
+    let (a, b) = render(mut player, 4096, 4096)
+    let l = Vec.filled<f32>(4096, 0.0)
+    let r = Vec.filled<f32>(4096, 0.0)
+    assert player.read_second(mut l, mut r)
+    assert is_quiet(a) && is_quiet(b) && !is_quiet(left) && l == left && r == right
+}
+
+test "marked group in headphones leaves shared returns to the audience and keeps the group dry" {
+    let e = routed_engine(routed_plan())
+    // Only X and its group go to the player. Both returns also have sends from outside that group.
+    assert e.set_second(SECOND_MARKED, [3, 4])
+    let (room, player) = both_outputs(mut e, 256)
+    // Main has Y through the outer group, A and B, at half level. X has its own fader and the inner group's.
+    assert all_near(room, 0.140625) && all_near(player, 0.125)
+}
+
+test "a saved Main mix drops the marked group on the first frame" {
+    let words = covered_plan(6.0, 1.0)
+    // The last clip before the six note counts stands in for Main with sample 3.
+    words[words.len() - 14] = 3.0
+    let e = open()
+    for (id, l, r) in [(1u32, 0.5f32, -1.0f32), (2, 0.25, 0.125), (3, 0.453125, -0.203125)] {
+        assert e.begin_sample(id, 2, 8000)
+        let left = Vec.filled<f32>(8000, 0.0)
+        let right = Vec.filled<f32>(8000, 0.0)
+        for i in 256u64..320 { left[i] = l; right[i] = r }
+        assert e.write_sample(id, 0, 0, left) && e.write_sample(id, 1, 0, right)
+    }
+    assert e.set_plan(words) == PLAN_OK && e.set_second(SECOND_MARKED, []) && e.play(0.0)
+    let _ = render(mut e, 256, 128)
+    assert e.set_second(SECOND_MARKED, [1, 3, 4, 5])
+    let (left, right) = render(mut e, 128, 128)
+    assert is_quiet(left) && is_quiet(right)
+    assert e.read_second(mut left, mut right)
+    assert left[0] == 0.453125 && right[0] == -0.203125
+}
