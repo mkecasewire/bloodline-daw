@@ -9,6 +9,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings
+  start slowly or quickly. See [Mixing](mixing.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 

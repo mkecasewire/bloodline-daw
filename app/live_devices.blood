@@ -38,7 +38,7 @@ pub struct LiveMacro { pub name: str, pub value: f64, pub points: Vec<session.Po
 
 /// A setting of one of `effects`, or of the instrument for `.None`, and where its slider stands at the ends of the macro.
 @derive(Copy)
-pub struct LiveMove { pub effect: Option<u64>, pub param: u32, pub low: f64, pub high: f64 }
+pub struct LiveMove { pub effect: Option<u64>, pub param: u32, pub low: f64, pub high: f64, pub plugin_setting: u32 = 0 }
 
 /// One of `effects` that follows a track, named by its `Strip.id`, and whether it takes that before the effects there.
 @derive(Eq)
@@ -97,6 +97,12 @@ pub fn live_devices(set: ableton.Set, strip: ableton.Strip, notes: [ableton.Note
     add_note_effects(mut out, strip.devices, true, set.bpm, mut over)
     add_instrument(mut out, set, strip, notes, ids)
     add_chain(mut out, strip.devices, true, set.bpm, mut ours, mut over)
+    for x in out.plugins { if !x.rack && x.plugin is .Some(p) {
+        for setting in p.moved { if setting.by is .Some(by) {
+            let to = LiveMove { effect: .None, param: setting.id, low: by.low, high: by.high, plugin_setting: by.setting }
+            out.turns.push(Steered { key: by.key, setting: by.setting, to, bent: false })
+        } }
+    } }
     keep_macros(mut out, strip.macros)
     if !ours.is_empty() { out.changed.push("Live's ${std.text.join(ours, ", ")} became the closest effect here, with its settings.") }
     if over > 0 { out.left_out.push("${many(over, "effect")} after the first ${session.MAX_EFFECTS}.") }

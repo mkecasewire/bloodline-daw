@@ -52,7 +52,7 @@ priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
     let out: Vec<f64> = []
     let .Some(i) = track_index(p, track) else { return out }
     let t: view Track = p.tracks[i]
-    let lanes = track_heard_lanes(t)
+    let lanes = track_lanes_until(t, live_end(p))
     for d in t.effects {
         if !d.on || !catalog.is_note_effect(d.kind) { continue }
         out.push(d.kind.to_f64())

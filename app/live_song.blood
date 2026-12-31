@@ -231,7 +231,8 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     // The id of each effect, 0 for one that does not fit.
     let named: Vec<u32> = []
     let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
-    let (plugins, player_plugin, missing) = b.plugins_of(set, made, on, kind == session.TRACK, mut lanes)
+    let bindings: Map<u32, session.Moved> = Map.new()
+    let (plugins, player_plugin, missing) = b.plugins_of(set, made, on, kind == session.TRACK, mut lanes, mut bindings)
     for d in made.effects {
         for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
         named.push(b.place_device())
@@ -249,7 +250,18 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     let macros: Vec<session.Macro> = []
     let moved: Vec<(u32, u32)> = []
     for x in made.macros {
-        let moves = [session.Moved { target: if y.effect is .Some(k) { named[k] } else { player }, param: y.param, low: y.low, high: y.high } for y in x.moves]
+        let moves: Vec<session.Moved> = []
+        for y in x.moves {
+            if y.plugin_setting != 0 {
+                if bindings.get_cloned(y.plugin_setting) is .Some(setting) { moves.push(setting.clone()) }
+            } else {
+                moves.push(session.Moved { target: if y.effect is .Some(k) { named[k] } else { player }, param: y.param, low: y.low, high: y.high })
+            }
+        }
+        if moves.len() != x.moves.len() {
+            tell_of(mut b.device_losses, "Macro “${x.name}” had no matching plugin setting.", on, b.at)
+            continue
+        }
         if moves.view_of().any({ y => y.target == 0 }) || !b.takes(x) { continue }
         let slot = macros.len().to_u32()
         if !x.points.is_empty() {
@@ -302,7 +314,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
 
 // The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
 // Last comes the missing plugin that a synth of ours stands in for. Those in racks come last, so that they take no room from the ones that run.
-fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
+fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>, mut bindings: Map<u32, session.Moved>) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
     let effects: Vec<(u64, session.Device)> = []
     let player: Option<session.Device> = .None
     let missing: Option<session.Original> = .None
@@ -341,6 +353,10 @@ fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: s
                     param = other
                     called = theirs
                 }
+                if x.by is .Some(by) && id != 0 && !rack {
+                    bindings.insert(by.setting, session.Moved { target: id, param, low: by.low, high: by.high, name: called.clone() })
+                }
+                if x.points.is_empty() { continue }
                 let points = bent_points(x.points)
                 if !b.has_room(session.straight_count(points)) { continue }
                 moved.push(session.Lane { target: id, param, name: called, points })

@@ -667,7 +667,13 @@ A macro is a knob that moves up to 16 settings of a track at once. A track, a gr
 3. Drag the macro. One drag is one step for undo.
 
 Click the name of a macro to see what it moves. **At 0 %** and **At 100 %** say where each setting stands at the ends of the
-macro, and **Turn** makes it go the other way. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+macro, and **Turn** makes it go the other way. Click **Straight** in the **Curve** column to cycle through
+**Slow at first**, **Quick at first** and back to **Straight**. Halfway through the turn the setting has travelled
+a quarter, three quarters or half its range, respectively. The two ends stay put. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+
+Right-click a macro and choose **Move by itself** to swing around its current position. If you draw a lane for
+the macro, it swings around the lane instead. The amount applies before each setting’s curve. Beat-based shapes work
+on a macro. To follow a sound, put the motion on the setting itself.
 
 A setting that a macro moves is blue, and you change it with the macro. Right-click a macro to show its
 automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
