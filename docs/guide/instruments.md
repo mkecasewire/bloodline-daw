@@ -667,8 +667,8 @@ Layers play in the song, with what you play live, with launcher cells of the sou
 - A frozen layer with a built-in instrument plays live while computer keys or chord pads are on, or a MIDI keyboard is connected.
   If it also has a VST3 effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
 - In the launcher, a layer with a cell of its own in a row plays that one. A cell that goes on by chance does not take its layers along.
-- MIDI and DAWproject files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
-  line below the score says so. REAPER and Ableton files contain only the notes on the track itself.
+- MIDI, DAWproject, REAPER and Ableton files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
+  line below the score says so. An AAF file has the finished sound of each layer on its own track.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 
