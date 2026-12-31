@@ -948,6 +948,7 @@ bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error 
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
 bl_sample_drop(h, id: u32) -> bool
+bl_sample_release(h, id: u32) -> bool            drops it unless it still sounds: false then, and the host asks again
 bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
@@ -4242,6 +4243,9 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 `web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
 written from its start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
+The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
+a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
+a new sample, those go at once.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it

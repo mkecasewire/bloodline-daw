@@ -518,6 +518,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
+  /** The audio thread keeps what still sounds with it until that ends. */
   function drop(id) {
     if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
@@ -874,7 +875,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id, now: true })
       uploads.clear()
     },
 
