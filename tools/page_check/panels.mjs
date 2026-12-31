@@ -123,6 +123,7 @@ export const PANELS = [
   { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
+  panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },

@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
+  [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
