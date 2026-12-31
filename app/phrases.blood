@@ -1,0 +1,237 @@
+/// Phrases in the list of sounds: chords, bass lines, arpeggios, melodies and drums as notes. They are heard with the instrument
+/// of the chosen track and placed as note clips, in the key of the song. The notes are those of `phrases/`.
+namespace app;
+
+/// A phrase is a sound with this number plus its place in `phrases.PHRASES`, far above those of all files.
+priv const FIRST_PHRASE: u64 = 1099511627776
+
+/// The headings of the kinds, in the order of `phrases.Kind`.
+pub const PHRASE_GROUPS: [(phrases.Kind, str); 5] = [
+    (.Chords, "Phrases: chords"), (.Bass, "Phrases: bass lines"), (.Arpeggio, "Phrases: arpeggios"), (.Melody, "Phrases: melodies")
+    (.Drums, "Phrases: drums"),
+]
+
+// A phrase on its way into the song. It waits while there is a drag, an open menu or a take.
+pub struct PhraseWish { index: u64, goal: BuiltinGoal }
+
+/// Belongs to this window and song.
+pub struct PhraseList {
+    wishes: Vec<PhraseWish> = []
+    // The key of the song was asked for. That is done once.
+    asked: bool = false
+}
+
+@derive(Copy, std.Json)
+priv struct PhraseNote { start: f64, length: f64, pitch: i32, velocity: f64 }
+
+/// What the host has to play. `track` is the one whose instrument does, or 0 for `preset` and `sound` as `lab_notes` takes them.
+@derive(std.Json)
+priv struct PhraseRequest { phrase: bool = true, name: str, bpm: f64, beats: f64, track: u32, notes: Vec<PhraseNote>, preset: u32, sound: Vec<f64>, repeats: bool = true }
+
+/// The phrase that a sound is, if it is one.
+pub fn phrase_of(index: u64) -> Option<phrases.Phrase> {
+    if index >= FIRST_PHRASE && index - FIRST_PHRASE < phrases.PHRASES.len() { .Some(phrases.PHRASES[index - FIRST_PHRASE].clone()) } else { .None }
+}
+
+/// Adds the phrases that have all `words`, or without any the headings with what is open. `opened` has a place for each of them.
+pub fn list_phrases(words: [str], opened: [bool], mut rows: Vec<BuiltinRow>) {
+    for g in 0..PHRASE_GROUPS.len() {
+        let (kind, name) = PHRASE_GROUPS[g]
+        let found: Vec<BuiltinRow> = []
+        for i in 0..phrases.PHRASES.len() {
+            let p: view phrases.Phrase = phrases.PHRASES[i]
+            if p.kind != kind { continue }
+            let text = std.text.lower("${p.name} $name ${mood_word(p.mood)} notes")
+            if words.all({ w => text.contains(w) }) { found.push(.Sound { index: FIRST_PHRASE + i }) }
+        }
+        if found.is_empty() { continue }
+        rows.push(.Group { index: GROUPS.len() + g })
+        if opened[g] || words.len() > 0 { for r in found { rows.push(r) } }
+    }
+}
+
+/// Shows the list from the first heading of the phrases on, with the chords open.
+pub fn Model.show_phrases(mut m: Model) {
+    m.mixer = false
+    // A narrow window folds the list away.
+    m.fingers.files = true
+    m.show_builtin(true)
+    m.filter = ui.TextField {}
+    m.builtin.opened[GROUPS.len()] = true
+    m.list_builtin()
+    m.builtin.top = m.builtin.rows.find_index({ r => r == .Group { index: GROUPS.len() } }) ?? 0
+    m.scroll_builtin(0)
+}
+
+/// The mood in the list.
+pub fn mood_word(mood: phrases.Mood) -> str {
+    match mood { .Calm => "Calm", .Happy => "Happy", .Sad => "Sad", .Dark => "Dark", .Driving => "Driving", .Funky => "Funky" }
+}
+
+// The key of the song. Without one it is C, major or minor as the phrase was written.
+priv fn Model.phrase_key(m: Model, p: phrases.Phrase) -> session.SongKey {
+    m.song.song_key() ?? session.SongKey { tonic: 0, scale: if p.minor { 1 } else { 0 } }
+}
+
+priv fn Model.phrase_notes(m: Model, p: phrases.Phrase) -> Vec<notes.Note> {
+    let k = m.phrase_key(p)
+    p.notes(k.tonic, session.SONG_SCALES[k.scale.to_u64()])
+}
+
+/// What the player and a screen reader say about a phrase, such as "4 bars, calm, C major".
+pub fn Model.phrase_details(m: Model, p: phrases.Phrase) -> str {
+    let key = if p.kind is .Drums { "" } else { ", ${key_words(m.phrase_key(p))}" }
+    "${short_number(p.beats() / 4.0, 0)} bars, ${std.text.lower(mood_word(p.mood))}$key"
+}
+
+// The name and colour of a new track for a kind, and the instrument that plays it with one of its sounds.
+priv fn part_for(kind: phrases.Kind) -> (str, u32, u32, u32) {
+    match kind {
+        .Chords => ("Chords", 6, catalog.SYNTH, 4)
+        .Bass => ("Bass", 4, catalog.SYNTH, 0)
+        .Arpeggio => ("Arpeggio", 8, catalog.SYNTH, 5)
+        .Melody => ("Melody", 7, catalog.SYNTH, 2)
+        .Drums => ("Drums", 1, catalog.DRUMS, 0)
+    }
+}
+
+// Whether an instrument can play a phrase: drums need one that may be a kit, and a drum machine plays nothing else.
+priv fn suits(kind: u32, p: phrases.Phrase) -> bool {
+    if p.kind is .Drums { kind is catalog.DRUMS | catalog.SAMPLED | catalog.HARDWARE | session.PLUGIN } else { kind != catalog.DRUMS }
+}
+
+// Hearing
+
+/// What the host has to play of a phrase, as JSON.
+pub fn Model.phrase_request(m: Model, p: phrases.Phrase) -> str {
+    let track = m.live_track()
+    if !(m.song.track(track) is .Some(t) && t.instrument is .Some(d) && suits(d.kind, p)) { track = 0 }
+    let (_, _, kind, index) = part_for(p.kind)
+    let sound: Vec<f64> = []
+    if track == 0 && kind == catalog.SYNTH && catalog.preset(kind, index) is .Some(x) {
+        for v in x.values { sound.push(v) }
+        if p.kind is .Melody { sound[catalog.SYNTH_LEVEL.to_u64()] = LEAD_LEVEL }
+    }
+    std.json.encode(PhraseRequest {
+        name: p.name.clone(), bpm: m.tempo_here().bpm, beats: p.beats(), track, preset: kind, sound
+        notes: [PhraseNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in m.phrase_notes(p)]
+    })
+}
+
+// Placing
+
+/// Takes the wish to place a phrase. The first one with a pitch asks for the key of a song that has none.
+pub fn Model.wish_phrase(mut m: Model, index: u64, goal: BuiltinGoal) {
+    let .Some(p) = phrase_of(index) else { return }
+    if goal is .Slot { .. } { m.notice = "A phrase is notes, not a sound. Drag it to a track."; return }
+    if m.taking() { m.notice = stop_first("add a phrase"); return }
+    m.builtin.phrases.wishes.push(PhraseWish { index, goal })
+    if m.song.song_key().is_none() && !m.builtin.phrases.asked && !(p.kind is .Drums) {
+        m.builtin.phrases.asked = true
+        on_song_key(mut m, .Open)
+        m.notice = "Choose the key for “${p.name}”, or close this to add it in C."
+    }
+}
+
+/// Places the phrases that were asked for, each as one undo step.
+pub fn Model.place_phrases(mut m: Model) {
+    // The key was asked for because of a phrase, which follows as soon as there is one.
+    if !m.builtin.phrases.wishes.is_empty() && m.menu is .SongKey && m.song.song_key().is_some() { m.menu = .None }
+    while !m.builtin.phrases.wishes.is_empty() && m.drag.is_none() && !m.taking() && m.menu is .None {
+        m.stale = true
+        let (index, goal) = (m.builtin.phrases.wishes[0].index, m.builtin.phrases.wishes[0].goal)
+        m.builtin.phrases.wishes.drop_front(1)
+        let ok = match goal {
+            .Lane { track, beat, empty } => m.phrase_in_song(index, track, beat, empty)
+            .Cell { row, track } => m.phrase_beside(index, row, track)
+            _ => false
+        }
+        if ok { m.sound_used(index) } else if m.notice.is_empty() { m.notice = "The phrase could not be placed. The project may be full." }
+    }
+}
+
+// The track itself, with an instrument if it had none, or a new one. `room` asks for a track that suits the phrase and has
+// nothing from the first of these beats to the second. Call it within a gesture.
+priv fn Model.phrase_track(mut m: Model, p: phrases.Phrase, track: Option<u32>, room: Option<(f64, f64)>) -> Option<u32> {
+    if track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.frozen.is_none() {
+        let silent = t.instrument.is_none()
+        let fits = t.instrument is .Some(d) && suits(d.kind, p)
+        let free = if room is .Some((from, to)) {
+            (fits || (silent && !has_clips(m, id))) && !m.song.project().clips.view_of().any({ c => c.track == id && c.start < to && c.end(m.bpm()) > from })
+        } else { true }
+        if free {
+            if silent { m.phrase_sound(id, p) }
+            return .Some(id)
+        }
+    }
+    let (name, colour, _, _) = part_for(p.kind)
+    let .Some(id) = m.song.add_track(name) else { return .None }
+    // An undone track may have had the same id.
+    m.heights.remove(id)
+    m.song.set_track_colour(id, colour)
+    m.song.set_track_gain(id, PART_GAIN)
+    m.phrase_sound(id, p)
+    .Some(id)
+}
+
+// Gives a track an instrument with a sound for this phrase.
+priv fn Model.phrase_sound(mut m: Model, track: u32, p: phrases.Phrase) {
+    let (_, _, kind, index) = part_for(p.kind)
+    let .Some(device) = m.song.set_instrument(track, kind) else { return }
+    if sound(kind, index) is .Some(x) { for i in 0..x.values.len() { m.song.set_device_param(device, i.to_u32(), x.values[i]) } }
+    if p.kind is .Melody { let _ = m.song.set_device_param(device, catalog.SYNTH_LEVEL, LEAD_LEVEL) }
+}
+
+priv fn Model.phrase_in_song(mut m: Model, index: u64, track: Option<u32>, beat: f64, empty: bool) -> bool {
+    let .Some(p) = phrase_of(index) else { return false }
+    m.finish_edit()
+    let first = m.song.project().clips.is_empty()
+    let room: Option<(f64, f64)> = if empty { .Some((beat, beat + p.beats())) } else { .None }
+    m.song.begin()
+    let lane = m.phrase_track(p, track, room)
+    let clip = if lane is .Some(id) { m.song.add_note_clip(id, p.name, beat, p.beats(), m.phrase_notes(p)) } else { Option<u32>.None }
+    let .Some(made) = clip else { m.song.cancel(); return false }
+    m.song.commit()
+    m.picked = [made]
+    m.range = .None
+    m.on_track = false
+    m.track = lane
+    if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+    m.clamp_view()
+    m.reveal_picked()
+    true
+}
+
+// In a cell, in a new row or on a new track where there is none. Asks first if the cell has something.
+priv fn Model.phrase_beside(mut m: Model, index: u64, row: Option<u32>, track: Option<u32>) -> bool {
+    let .Some(p) = phrase_of(index) else { return false }
+    let line: Option<u32> = if row is .Some(r) && m.song.project().rows.view_of().any({ x => x.id == r }) { row } else { .None }
+    let lane: Option<u32> = if track is .Some(t) && m.song.track(t).is_some() { track } else { .None }
+    if line is .Some(r) && lane is .Some(t) { m.ask_fill(.Phrase { index }, Place { row: r, track: t }); return true }
+    m.song.begin()
+    let made = m.phrase_track(p, lane, .None)
+    let into: Option<u32> = if line.is_some() { line } else { m.new_row() }
+    if made is .Some(t) && into is .Some(r) && m.phrase_in_cell(index, Place { row: r, track: t }) {
+        m.song.commit()
+        m.select_cell(Place { row: r, track: t })
+        return true
+    }
+    m.song.cancel()
+    false
+}
+
+/// Fills a cell with a phrase and gives its track an instrument if it has none. Call it within a gesture.
+pub fn Model.phrase_in_cell(mut m: Model, index: u64, to: Place) -> bool {
+    let .Some(p) = phrase_of(index) else { return false }
+    if m.song.track(to.track) is .Some(t) && t.instrument.is_none() && t.frozen.is_none() { m.phrase_sound(to.track, p) }
+    m.song.set_cell_notes(to.row, to.track, p.name, p.beats(), m.phrase_notes(p)).is_some()
+}
+
+/// Draws the key of the chosen phrase below the player, and the way to another one.
+pub fn draw_phrase_key(mut v: ui.View<Msg>, m: Model, p: phrases.Phrase) {
+    let style = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.5, 0) })
+    if p.kind is .Drums { v.text_box("key-label", "Drums fit any key", px(118.0), px(14.0), style); return }
+    let text = if m.song.song_key().is_some() { "In the key of the song" } else { "The song has no key yet" }
+    v.text_box("key-label", text, px(124.0), px(14.0), style)
+    button(mut v, "song-key", "Key…", .Plain, 56.0, 20.0, false, Msg.SongKey { msg: .Open })
+}

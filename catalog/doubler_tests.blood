@@ -1,0 +1,7 @@
+namespace catalog
+
+test "the doubler keeps its number and has six sounds" {
+    assert DOUBLER == 42 && kind_name(DOUBLER) == .Some("Doubler") && is_effect(DOUBLER)
+    assert param_count(DOUBLER).to_u64() == DBL_PARAMS && preset_count(DOUBLER) == 6
+    check_patches(DOUBLER)
+}

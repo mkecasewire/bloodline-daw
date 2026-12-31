@@ -218,6 +218,24 @@ test('learn binds on first move without changing value, and sweep is one undo st
   controls.close()
 })
 
+test('a sweep is one undo step although time goes on while the app takes each turn', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const app = fakeApp()
+  const clock = fakeClock()
+  const gesture = (...args) => {
+    clock.advance(0.3)
+    return app.gesture(...args)
+  }
+  const controls = createControls({ settings: openSettings(memoryStorage), readSnapshot: app.snapshot, gesture, navigator: midi.navigator, clock })
+  await controls.learn('track.id.1.gain')
+  for (let value = 60; value < 100; value++) knob.send([0xb0, 7, value])
+  clock.advance(500)
+  assert.equal(app.undoStack.length, 1)
+  assert.equal(app.undoStack[0].tracks[0].gain, 0.5)
+  controls.close()
+})
+
 test('deleted track is handled safely without throwing or changing other tracks', async () => {
   const midi = fakeMidi()
   const knob = midi.addInput('k1', 'Knobs')
@@ -259,6 +277,40 @@ test('a knob turns a macro, which has its own name, until it is deleted', async 
   turned.length = 0
   knob.send([0xb0, 8, 10])
   assert.equal(turned.filter(([op]) => op === 1).length, 0)
+  controls.close()
+})
+
+test('a knob moves the crossfader in one step, only while a track is on a side', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const turned = []
+  const reports = []
+  let side = '\nX\t0.5'
+  const app = fakeApp()
+  const clock = fakeClock()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + side,
+    gesture: (...args) => {
+      turned.push(args)
+      if (args[0] === 1) side = `\nX\t${args[3]}`
+      return true
+    }, navigator: midi.navigator, clock,
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('crossfader')
+  knob.send([0xb0, 8, 64])
+  knob.send([0xb0, 8, 100])
+  knob.send([0xb0, 8, 127])
+  clock.advance(500)
+  assert.ok(turned.every(([, kind]) => kind === 32))
+  assert.equal(turned.map(([op]) => op).join(''), '0112')
+  assert.equal(turned[2][3], 1)
+  assert.match(reports.join(), /ACrossfader \(CC 8, ch 1\)/)
+  side = ''
+  controls.sync()
+  turned.length = 0
+  knob.send([0xb0, 8, 10])
+  assert.deepEqual(turned, [])
   controls.close()
 })
 
@@ -308,7 +360,8 @@ test('Mackie desk pairing sends feedback on app changes and survives unplug/repl
 /** A launcher of three rows and four tracks, and what is asked of it. */
 function launcher(saved) {
   const midi = fakeMidi()
-  const settings = openSettings(memoryStorage())
+  const storage = memoryStorage()
+  const settings = openSettings(() => storage)
   if (saved) settings.set('controllers', saved)
   const asked = []
   const reports = []
@@ -341,8 +394,9 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   // The third row from the top, the fourth pad. It is asked for within the message itself, before anything else.
   pads.send([0x90, 64, 90])
   assert.deepEqual(asked, [[4, 0, 2, 3]])
+  // Letting go is told too, for cells that play only while held.
   pads.send([0x80, 64, 0])
-  assert.equal(asked.length, 1)
+  assert.deepEqual(asked.slice(1), [[4, 10, 2, 3]])
   // Notes of other keys still play.
   assert.ok(controls.takes('lp', [0x90, 64, 90]))
   assert.ok(!controls.takes('lp', [0x90, 19, 90]))
@@ -358,6 +412,19 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   assert.equal(settings.get('controllers').assignments.length, 64)
   await controls.remove(0)
   assert.equal(settings.get('controllers').assignments.length, 0)
+})
+
+test('pads switch the repeating of held keys on and off and change its rate', async () => {
+  const { midi, asked, controls } = launcher()
+  const pads = midi.addInput('p', 'Pads')
+  for (const [name, number] of [['repeat', 20], ['slower', 21], ['faster', 22]]) {
+    await controls.learn(`pad.${name}`)
+    pads.send([0x90, number, 100])
+    pads.send([0x90, number, 0])
+  }
+  asked.length = 0
+  for (const number of [20, 21, 22]) pads.send([0x90, number, 100])
+  assert.deepEqual(asked, [[4, 11, 0, 0], [4, 12, 0, 0], [4, 13, 0, 0]])
 })
 
 test('two boxes keep their own pads, also after one was unplugged', async () => {
@@ -396,4 +463,54 @@ test('two pads of no known box ask again and assign nothing', async () => {
   box.send([0x90, 36, 100])
   assert.equal(controls.assignments().length, 16)
   assert.equal(controls.assignments().find((a) => a.number === 48).parameter, 'pad.cell.0.0')
+})
+
+test('teach an unfamiliar eight by eight box from the corners, including reversed columns', async () => {
+  const { midi, settings, asked, reports, controls } = launcher()
+  const box = midi.addInput('box')
+  await controls.learn('pad.teach')
+  for (const [n, place] of [[15, 'bottom left'], [8, 'bottom right'], [92, 'top right'], [99, 'top left']]) {
+    assert.ok(reports.at(-1)[1].includes(place))
+    box.send([0x90, n, 100])
+    box.send([0x80, n, 0])
+  }
+  assert.equal(controls.assignments().length, 64)
+  assert.equal(settings.get('controllers').assignments.length, 64)
+  assert.match(reports.at(-1)[1], /^D$/m)
+  box.send([0x90, 73, 100])
+  assert.deepEqual(asked, [[4, 0, 2, 2]])
+})
+
+test('saved pads wait for permission and hot-plug, restore playing and recording lamps and go dark immediately', async () => {
+  const binding = input => ({ input, channel: 0, type: 'note', number: 11, parameter: 'pad.cell.0.0', mode: 'button' })
+  const { midi, clock, controls, grid } = launcher({ assignments: [binding('a'), binding('b')] })
+  midi.navigator.permissions = { query: async () => ({ state: 'denied' }) }
+  assert.equal(await controls.resume(), false)
+  assert.equal(midi.calls(), 0)
+  midi.navigator.permissions.query = async () => ({ state: 'granted' })
+  assert.equal(await controls.resume(), true)
+  grid[0] = '3'
+  const a = midi.addInput('a', 'Launchpad X')
+  const first = midi.addOutput('1', 'Launchpad X')
+  midi.addInput('b', 'Launchpad X')
+  const second = midi.addOutput('2', 'Launchpad X')
+  clock.advance(20)
+  assert.deepEqual(first.sent, [[0x90, 11, 21]])
+  midi.disconnect(a)
+  midi.disconnect(first)
+  midi.reconnect(first)
+  midi.reconnect(a)
+  clock.advance(20)
+  assert.deepEqual(first.sent.at(-1), [0x90, 11, 21])
+  assert.deepEqual(second.sent, [[0x90, 11, 21]])
+  grid[0] = '4'
+  controls.sync()
+  clock.advance(20)
+  assert.deepEqual(second.sent.at(-1), [0x90, 11, 5])
+  controls.dark()
+  assert.equal(first.sent.at(-1)[2], 0)
+  controls.sync()
+  controls.close()
+  clock.advance(20)
+  assert.equal(second.sent.at(-1)[2], 0)
 })

@@ -1,0 +1,107 @@
+/// Dropped Live presets use the set reader's devices and recording search, but edit the open song.
+namespace app
+
+/// Opens a single device or rack for the usual recording search.
+@export("app_live_preset")
+pub fn app_live_preset(handle: u64, name: [u8], xml: [u8], x: f64, y: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !x.is_finite() || !y.is_finite() || name.len() > 4096 { return false }
+    let text = std.text.from_utf8_slice(name) catch { std.Malformed => return false }
+    let target = if s.model.on_lanes(x, y) { s.model.track_at(y) ?? 0 } else { 0 }
+    s.model.open_live_preset(text, xml, target)
+}
+
+fn Model.open_live_preset(mut m: Model, name: str, xml: [u8], target: u32) -> bool {
+    m.stale = true
+    let set = ableton.read_preset(xml, name) catch { ableton.Refused { reason } => {
+        m.notice = "$name was not imported: $reason."
+        return false
+    } }
+    m.finish_edit()
+    m.cancel_drag()
+    add_live_recordings(mut set)
+    let found = [false for _ in set.files]
+    m.live = .Some(LiveImport { name: name.clone(), set, found, preset: .Some(target) })
+    m.menu = .LiveSet
+    true
+}
+
+// One undo step, including a new track if the drop was outside the arrangement.
+fn place_live_preset(mut m: Model, mut x: LiveImport, target: u32, ids: [u32]) -> bool {
+    let made = live_devices(x.set, x.set.tracks[0].strip, [], ids)
+    let report = LiveReport { changed: made.changed.clone(), left_out: made.left_out.clone() }
+    report.left_out.append_move(x.set.left_out.clone())
+    for p in made.plugins { report.left_out.push("Plugin: ${p.name}.") }
+    if !made.sides.is_empty() { report.left_out.push("Sidechains from other tracks.") }
+    if !made.lanes.is_empty() { report.left_out.push("Automation in the preset.") }
+    if made.instrument.is_none() && made.effects.is_empty() {
+        report.left_out.push("No supported device in ${x.name}.")
+        x.report = report
+        return true
+    }
+    m.song.begin()
+    let track = if target == 0 { m.song.add_track(x.name) ?? 0 } else { target }
+    if track == 0 || m.song.track(track).is_none() || !m.song.frozen_tracks(track).is_empty() { m.song.cancel(); return false }
+    let player = 0u32
+    if made.instrument is .Some(d) {
+        let instrument = even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])
+        let own = OwnSound { id: 0, name: x.name.clone(), chain: false, devices: [instrument] }
+        let goal = SoundGoal { id: 0, track, device: 0 }
+        player = place_devices(mut m, own, goal, [(id, id) for id in ids if id != 0]) ?? 0
+        if player == 0 { m.song.cancel(); return false }
+    }
+    let added: Vec<u32> = []
+    for d in made.effects {
+        let .Some(id) = add_saved(mut m, track, d, session.MAX_EFFECTS) else { m.song.cancel(); return false }
+        if !d.on && !m.song.set_device_on(id, false) { m.song.cancel(); return false }
+        added.push(id)
+    }
+    let macros = preset_macros(made.macros, added, player)
+    if !macros.is_empty() && !m.song.add_macros(track, macros) { report.left_out.push("Macros that did not fit on the track.") }
+    m.song.commit()
+    choose_track(mut m, track)
+    m.check_dock()
+    report.came.push("The preset “${x.name}” on the selected track.")
+    x.report = report
+    true
+}
+
+// In a song, targets are device ids. A saved chain uses the place of the effect, starting at one.
+priv fn preset_macros(knobs: [LiveMacro], added: [u32], player: u32) -> Vec<session.Macro> {
+    let macros: Vec<session.Macro> = []
+    for k in knobs {
+        let moves = [session.Moved { target: if y.effect is .Some(i) { added[i] } else { player }, param: y.param, low: y.low, high: y.high } for y in k.moves]
+        macros.push(session.Macro { slot: macros.len().to_u32(), name: k.name.clone(), value: k.value, moves })
+    }
+    macros
+}
+
+// Make one item for the existing My sounds preview. A sound can hold an instrument or a chain of effects.
+priv fn live_sound(name: str, xml: [u8]) -> str {
+    let .Some(label) = sound_name(name) else { return "" }
+    let set = ableton.read_preset(xml, label) catch { ableton.Refused { .. } => return "" }
+    add_live_recordings(mut set)
+    if !set.sources.is_empty() { return "" }
+    let made = live_devices(set, set.tracks[0].strip, [], [])
+    let devices = made.effects.clone()
+    if made.instrument is .Some(d) {
+        if !devices.is_empty() { return "" }
+        devices.push(d.clone())
+    }
+    if devices.is_empty() || !made.plugins.is_empty() { return "" }
+    let chain = devices.len() > 1 || (made.instrument.is_none() && !made.macros.is_empty())
+    let macros = if chain { preset_macros(made.macros, [i.to_u32() + 1 for i in 0..devices.len()], 0) } else { [] }
+    let sound = OwnSound { id: 1, name: label, chain, devices, macros }
+    std.json.encode(SoundBook { version: BOOK_VERSION, sounds: [sound], samples: [] })
+}
+
+/// Writes the My sounds entry of a self-contained preset, or returns zero if it needs a separate import.
+@export("app_live_sound")
+pub fn app_live_sound(name: [u8], xml: [u8], mut out: [u8]) -> u32 {
+    if name.len() > 4096 { return 0 }
+    let text = std.text.from_utf8_slice(name) catch { std.Malformed => return 0 }
+    let json = live_sound(text, xml)
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}

@@ -302,3 +302,16 @@ test "the project from before a gesture is saved with its own notes" {
     s.cancel()
     assert s.save() == saved
 }
+
+test "the notes of several clips change as one undo step, or none does" {
+    let s = Session.new()
+    let t = s.add_track("a") ?? 0
+    let (a, b) = (s.add_note_clip(t, "a", 0.0, 4.0, scale()) ?? 0, s.add_note_clip(t, "b", 4.0, 4.0, scale()) ?? 0)
+    let one = tune([(0.0, 1.0, 40)])
+    let before = s.project().to_owned()
+    assert !s.set_notes_of([(a, one.clone()), (99, one.clone())]) && !s.set_notes_of([(a, one.clone()), (b, tune([(-1.0, 1.0, 40)]))]) && s.project() == before
+    assert s.set_notes_of([(a, one.clone()), (b, one.clone())])
+    for id in [a, b] { assert s.clip_notes(id) is .Some(xs) && xs == one.view_of() }
+    assert s.undo()
+    for id in [a, b] { assert s.clip_notes(id) is .Some(xs) && xs == scale().view_of() }
+}

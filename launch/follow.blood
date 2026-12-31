@@ -7,7 +7,7 @@ namespace launch
 /// What a cell or a row does when its time has come. Cells one below the other, or rows that are not empty, make a block.
 /// `Next` goes round in it, and `Other` picks any of it but the one that plays.
 @derive(Copy, Eq, Show)
-pub enum Step { Stay, Stop, Next, Previous, First, Last, Other }
+pub enum Step { Stay, Stop, Next, Previous, First, Last, Other, Again, Jump(u64) }
 
 /// A step after some beats or rounds, counted from the start of the cell or row, and again after as many if it stays.
 @derive(Copy, Eq, Show)
@@ -183,6 +183,11 @@ fn Launcher.goal(l: Launcher, t: Timer, whole: bool) -> Goal {
     let to = match step {
         .Next => if row == high { low } else { row + 1 }
         .Previous => if row == low { high } else { row - 1 }
+        .Again => row
+        .Jump(k) => {
+            if k >= l.rules.len() || !l.fills(k, col, whole) { return .Stay }
+            k
+        }
         .First => low
         .Last => high
         _ => {
@@ -316,16 +321,15 @@ fn Launcher.count_on(mut l: Launcher, i: u64, at: f64, by: f64) {
 
 // Aims what waits for a beat or bar again.
 priv fn Launcher.aim(mut l: Launcher) {
-    let beat = l.target(.Beat)
-    let bar = l.target(.Bar)
     let now = l.frame
-    for t in mut l.tracks {
+    for i in 0..l.tracks.len() {
+        let t = l.tracks[i]
         if t.waiting is .Some(w) && w.target > now {
-            t.waiting = .Some(Waiting { target: match w.grid { .Now => now, .Beat => beat, .Bar => bar }, ..w })
+            l.tracks[i].waiting = .Some(Waiting { target: l.target(w.grid), ..w })
         }
     }
     if l.coming is .Some(c) && c.target > now {
-        l.coming = .Some(Coming { target: match c.grid { .Now => now, .Beat => beat, .Bar => bar }, ..c })
+        l.coming = .Some(Coming { target: l.target(c.grid), ..c })
     }
 }
 

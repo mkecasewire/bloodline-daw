@@ -1,7 +1,7 @@
 /// Factory sounds for the wavetable instrument.
 namespace catalog
 
-/// Number of factory sounds for the wavetable instrument.
+/// Number of factory sounds here. More follow in `wavetable_more.blood`.
 priv const WT_PRESET_COUNT: u32 = 35
 
 /// Fill in defaults for the unused envelopes, LFOs and connections.

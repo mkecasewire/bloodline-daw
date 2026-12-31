@@ -1,0 +1,11 @@
+namespace catalog
+
+test "make room keeps its number and its settings, and each of its sounds names all of them" {
+    assert MAKE_ROOM == 40 && param_count(MAKE_ROOM).to_u64() == MAKE_PARAMS && preset_count(MAKE_ROOM) == 6
+    assert [p.name.clone() for p in params(MAKE_ROOM)] == ["Amount", "Threshold", "Attack", "Release", "From", "To", "Mid only", "Listen", "Mix"]
+    // Each sound does something at once, and none leaves Listen on.
+    for x in MAKE_ROOM_SOUNDS {
+        assert x.values[MAKE_AMOUNT] > 0.0 && x.values[MAKE_FROM] < x.values[MAKE_TO]
+        assert x.values[MAKE_LISTEN] == 0.0 && x.values[MAKE_MIX] == 100.0
+    }
+}

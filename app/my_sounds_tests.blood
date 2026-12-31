@@ -306,3 +306,17 @@ test "sound library reads earlier sounds and waits for a new track before follow
     assert other.m.place_sound(s, SoundGoal { id: s.id, track: target, device: 0, source }, [])
     assert synth(other).motions[0].track == source && other.m.song.macros(target).len() == 1
 }
+
+test "sound library drops on the track under the pointer in a scrolled song" {
+    let r = synth_rig()
+    save_as(mut r, "One", false)
+    for i in 0..20 { assert r.m.song.add_track("Track $i").is_some() }
+    let last = r.m.song.project().tracks[15].id
+    r.redraw()
+    r.m.top = r.m.row_y(12)
+    let before = r.m.song.save()
+    r.m.drop_own_sound(r.m.own.picked, r.m.timeline_x() + 10.0, r.m.lanes_y() + r.m.row_y(15) + 20.0)
+    assert r.m.song.project().tracks.len() == 21 && r.m.song.track(last) is .Some(t) && t.instrument.is_some()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}

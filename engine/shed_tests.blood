@@ -112,7 +112,7 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         assert e.shed(2) == SHED_VOICES
         let _ = render(mut e, 384, 128)
         assert e.voices() == 16
-        assert e.players[slot].instrument.voices() < quiet
+        assert quiet == 0 || e.players[slot].instrument.voices() < quiet
         if !catalog.is_drums(kind) { assert e.players[slot].instrument.voices() == 0 }
     }
 }

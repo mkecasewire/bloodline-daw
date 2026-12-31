@@ -6,16 +6,13 @@ const WORKER = new URL('./beats-worker.js', import.meta.url)
 // The ids of what is heard go down from here: below those of the ideas, above those of the built-in sounds.
 const FIRST_ID = -(2 ** 29)
 const LAST_ID = -(2 ** 30)
-/** The most seconds to hear at once. */
-const LONGEST_S = 120
-
 /**
  * The recording from second `from` on with short clicks: `clicks` holds the second of each and 1 if it begins a bar, else 0.
  * They are as loud as the recording, and both together stay below its peak.
  */
 export function withClicks({ rate, channels }, clicks, from) {
   const at = Math.round(from * rate)
-  const out = channels.map((data) => data.slice(at, at + LONGEST_S * rate))
+  const out = channels.map((data) => data.slice(at))
   let peak = 0
   for (const data of out) for (const v of data) peak = Math.max(peak, Math.abs(v))
   const level = 0.5 * Math.max(0.1, peak)
@@ -39,6 +36,7 @@ export function withClicks({ rate, channels }, clicks, from) {
  */
 export function connectBeats({ ui, store, jobs, report, preview, select, start = () => new Worker(WORKER, { type: 'module' }) }) {
   jobs.register('Straighten', WORKER)
+  jobs.register('Groove', WORKER)
   let worker
   // The clip that the worker has heard, and the number of the search that the app waits for.
   let known = 0
@@ -142,9 +140,10 @@ export function connectBeats({ ui, store, jobs, report, preview, select, start =
 
   let clip = 0
   return {
+    /** Looks for the beats of a clip. A negative id says that they are known. */
     find(id) {
-      clip = id
-      return find(id)
+      clip = Math.abs(id)
+      if (id > 0) return find(id)
     },
     /** Looks again around the beats that were set, or ends everything for −1. */
     adapt(id) {

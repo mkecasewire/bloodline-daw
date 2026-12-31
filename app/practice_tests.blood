@@ -1,0 +1,121 @@
+/// Tests for practising along with a song.
+namespace app
+
+test "next_practice_speed steps up over ten rounds and caps at target speed" {
+    let expected: [u32; 10] = [70, 70, 80, 80, 90, 90, 100, 100, 100, 100]
+    for round in 0..10u32 {
+        assert next_practice_speed(70, 100, 10, 2, round, true) == expected[round.to_u64()]
+    }
+    assert next_practice_speed(50, 100, 5, 1, 3, false) == 50
+    assert next_practice_speed(10, 150, 5, 1, 0, true) == 50
+    assert next_practice_speed(80, 120, 10, 1, 5, true) == 100
+}
+
+test "tick_practice wraps ten rounds and scales song tempo accurately" {
+    let r = Rig.new()
+    let _ = r.m.song.set_tempo(0.0, 120.0, false)
+    let _ = r.m.song.set_loop(0.0, 8.0)
+    let _ = r.m.song.set_loop_on(true)
+    r.m.practice.from_speed = 60
+    r.m.practice.to_speed = 100
+    r.m.practice.step_pct = 10
+    r.m.practice.rounds_per_step = 2
+    r.m.practice.ramp = true
+    open_practice(mut r.m)
+    assert r.m.practice.open && r.m.practice.current_speed == 60
+    assert std.f64.abs(r.m.song.project().bpm.start() - 72.0) < 0.001
+
+    r.m.clock.playing = true
+    for round in 0..10u32 {
+        // Move to end of loop, then wrap back to start.
+        r.m.practice.last_beat = 7.5
+        r.m.marker = 0.25
+        tick_practice(mut r.m)
+        assert r.m.practice.completed_rounds == round + 1
+    }
+    assert r.m.practice.current_speed == 100
+    assert std.f64.abs(r.m.song.project().bpm.start() - 120.0) < 0.001
+    close_practice(mut r.m)
+    assert std.f64.abs(r.m.song.project().bpm.start() - 120.0) < 0.001
+}
+
+test "closing practice in every state restores tempo, loop and track settings" {
+    let r = Rig.new()
+    let t1 = r.m.song.project().tracks[0].id
+    let t2 = r.m.song.add_track("Bass") ?? 0
+    assert r.m.song.set_tempo(0.0, 100.0, false)
+    assert r.m.song.set_loop(4.0, 12.0)
+    assert r.m.song.set_loop_on(false)
+    assert r.m.song.set_track_gain(t1, 0.8)
+    assert r.m.song.set_track_mute(t2, false)
+    assert r.m.song.set_track_solo(t2, false)
+
+    // 1. Close immediately before playing.
+    open_practice(mut r.m)
+    close_practice(mut r.m)
+    assert !r.m.practice.open && r.m.menu != .Practice
+    assert std.f64.abs(r.m.song.project().bpm.start() - 100.0) < 0.001
+
+    // 2. Close after muting, soloing, quieting tracks and changing loop/speed.
+    r.m.range = .Some(Range { from: 0.0, to: 8.0, tracks: [t1] })
+    open_practice(mut r.m)
+    on_practice(mut r.m, .QuietTrack { id: t1 })
+    on_practice(mut r.m, .MuteTrack { id: t2 })
+    on_practice(mut r.m, .SoloTrack { id: t2 })
+    on_practice(mut r.m, .SetFrom { pct: 50 })
+    assert std.f64.abs(r.m.song.project().bpm.start() - 50.0) < 0.001
+    close_practice(mut r.m)
+
+    let p = r.m.song.project()
+    assert std.f64.abs(p.bpm.start() - 100.0) < 0.001
+    assert !p.loop_on && std.f64.abs(p.loop_start - 4.0) < 0.001 && std.f64.abs(p.loop_end - 12.0) < 0.001
+    let .Some(s1) = r.m.song.track(t1) else { assert false; return }
+    let .Some(s2) = r.m.song.track(t2) else { assert false; return }
+    assert std.f64.abs(s1.gain - 0.8) < 0.001
+    assert !s2.mute && !s2.solo
+}
+
+test "unsteady tempo song sets steady_ok false without trapping" {
+    let r = Rig.new()
+    assert r.m.song.set_tempo(0.0, 120.0, false)
+    assert r.m.song.set_tempo(8.0, 140.0, false)
+    open_practice(mut r.m)
+    assert r.m.practice.open && !r.m.practice.steady_ok
+    assert !r.m.practice.status.is_empty()
+    on_practice(mut r.m, .SetFrom { pct: 50 })
+    close_practice(mut r.m)
+    assert !r.m.practice.open
+}
+
+test "practice keeps previews out of autosaves and undo, even after a tempo render or a song change" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    let clip = r.m.song.project().clips[0].id
+    assert r.m.song.set_bpm(120.0)
+    assert r.m.song.set_clip_tempo(clip, 120.0)
+    let before = r.m.saved()
+    let counts = r.m.song.step_counts()
+    r.m.range = .Some(Range { from: 0.0, to: 8.0, tracks: [id] })
+    open_practice(mut r.m)
+    let _ = on(mut r.m, .Practice { action: .QuietTrack { id } }, ui.Cmds.new())
+    assert r.m.menu is .Practice && r.m.song.save() != before && r.m.saved() == before
+    let work = r.m.song.next_stretches(0.0, 1)
+    assert work.list.len() == 1
+    assert r.m.song.end_stretch(work.list[0].what.id, 21333)
+    on_practice(mut r.m, .MuteTrack { id })
+    on_practice(mut r.m, .SoloTrack { id })
+    on_practice(mut r.m, .TogglePlay)
+    assert !r.m.effects.view_of().any({ e => e.0 == 86 })
+    assert r.m.saved() == before
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert !r.m.song.in_gesture() && r.m.song.step_counts() == counts && r.m.song.save() == before
+
+    let other = Rig.empty()
+    assert other.m.song.set_bpm(143.0)
+    let replacement = other.m.saved()
+    open_practice(mut r.m)
+    assert r.m.load(replacement)
+    assert !r.m.practice.open && r.m.menu != .Practice
+    close_practice(mut r.m)
+    assert r.m.saved() == replacement
+}

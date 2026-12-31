@@ -1,0 +1,38 @@
+/// The `ride_*` WebAssembly exports: the levels of a recording or of a rendered song. None of them traps.
+namespace ride
+
+/// Starts to measure at a rate. 0 for a rate outside 8 to 192 kHz.
+@export("ride_open")
+pub fn ride_open(rate: f64) -> u64 {
+    let .Some(m) = Measure.new(rate) else { return 0 }
+    std.hot.box_new<Measure>(move m)
+}
+
+/// Takes the next sound; an empty `right` means mono.
+@export("ride_feed")
+pub fn ride_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(m) = std.hot.try_box_take<Measure>(h) else { return false }
+    defer { std.hot.box_put<Measure>(h, move m) }
+    m.feed(left, right)
+}
+
+/// Ends the measuring and starts the next one at the same rate. Returns how many levels there are and writes them if all
+/// fit; if they do not, nothing has ended.
+@export("ride_levels")
+pub fn ride_levels(h: u64, mut out: [f32]) -> u32 {
+    let .Some(m) = std.hot.try_box_take<Measure>(h) else { return 0 }
+    let need = m.levels.len() + (if m.count > 0 { 1 } else { 0 })
+    if need > std.u32.MAX.to_u64() || need > out.len() {
+        std.hot.box_put<Measure>(h, move m)
+        return if need > std.u32.MAX.to_u64() { 0 } else { need.to_u32() }
+    }
+    let rate = m.rate
+    let xs = (move m).finish()
+    for i in 0..xs.len() { out[i] = xs[i] }
+    std.hot.box_put<Measure>(h, Measure { rate, first: shelf(rate), second: low_cut(rate) })
+    need.to_u32()
+}
+
+/// Frees what `ride_open` made.
+@export("ride_close")
+pub fn ride_close(h: u64) -> bool { std.hot.try_box_drop<Measure>(h) }

@@ -1,0 +1,70 @@
+/// Four layers that change slowly during a held note.
+namespace catalog
+
+/// Balance of the upper harmonics.
+pub const DRONE_BRIGHT: u32 = 0
+/// Dissonance and roughness, from calm to threatening.
+pub const DRONE_THREAT: u32 = 1
+/// Amount of movement in the four layers.
+pub const DRONE_WANDER: u32 = 2
+/// Level of the pair of beating tones.
+pub const DRONE_TONES: u32 = 3
+/// Level of the filtered air.
+pub const DRONE_BREATH: u32 = 4
+/// Level of the low octave.
+pub const DRONE_RUMBLE: u32 = 5
+/// Level of the distant high notes.
+pub const DRONE_SPARKS: u32 = 6
+/// Fade into a note in seconds.
+pub const DRONE_RISE: u32 = 7
+/// Seconds after release to fall by 60 dB.
+pub const DRONE_FADE: u32 = 8
+/// Width of the beating voices and sparks.
+pub const DRONE_WIDTH: u32 = 9
+/// Where the wheel goes.
+pub const DRONE_WHEEL: u32 = 10
+/// How much harder strikes increase the volume.
+pub const DRONE_VELOCITY: u32 = 11
+/// Overall gain.
+pub const DRONE_LEVEL: u32 = 12
+
+/// The settings in saved order.
+pub const DRONE_PARAMS: [Param; 13] = [
+    Param { name: "Brightness", unit: "", min: 0.0, max: 1.0, default: 0.48 }
+    Param { name: "Threat", unit: "", min: 0.0, max: 1.0, default: 0.12 }
+    Param { name: "Wander", unit: "", min: 0.0, max: 1.0, default: 0.75 }
+    Param { name: "Tones", unit: "", min: 0.0, max: 1.0, default: 0.85 }
+    Param { name: "Breath", unit: "", min: 0.0, max: 1.0, default: 0.38 }
+    Param { name: "Rumble", unit: "", min: 0.0, max: 1.0, default: 0.42 }
+    Param { name: "Sparks", unit: "", min: 0.0, max: 1.0, default: 0.37 }
+    Param { name: "Fade in", unit: "s", min: 0.005, max: 20.0, default: 0.09 }
+    Param { name: "Fade out", unit: "s", min: 0.02, max: 30.0, default: 0.25 }
+    Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.58 }
+    Param { name: "Wheel", unit: "", min: 0.0, max: 2.0, default: 1.0, whole: true }
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.45 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.12 }
+]
+
+/// A complete starting sound.
+pub struct DronePreset { pub name: str, pub values: [f64; 13] }
+
+/// Sixteen sounds ordered from open and still to restless and dark.
+// Brightness, threat, wander / tones, breath, rumble, sparks / rise, fade / width, wheel, velocity, level.
+pub const DRONE_SOUNDS: [DronePreset; 16] = [
+    DronePreset { name: "Open water", values: [0.48, 0.12, 0.75,  0.85, 0.38, 0.42, 0.37,  0.09, 0.25,  0.58, 1.0, 0.45, 0.12] }
+    DronePreset { name: "Morning fog", values: [0.16, 0.02, 0.64,  0.63, 0.81, 0.19, 0.25,  1.9, 5.4,  0.7, 1.0, 0.25, 0.16] }
+    DronePreset { name: "Pair of reeds", values: [0.78, 0.06, 0.52,  1.0, 0.09, 0.04, 0.0,  0.12, 0.88,  0.35, 0.0, 0.61, 0.10] }
+    DronePreset { name: "Distant buoy", values: [0.31, 0.0, 0.91,  0.46, 0.14, 0.57, 0.95,  0.7, 2.1,  0.88, 1.0, 0.42, 0.15] }
+    DronePreset { name: "Snow field", values: [0.85, 0.0, 0.38,  0.46, 0.99, 0.04, 0.75,  0.85, 4.6,  0.95, 2.0, 0.26, 0.15] }
+    DronePreset { name: "Breathing room", values: [0.49, 0.03, 0.96,  0.29, 0.92, 0.38, 0.08,  0.55, 3.0,  0.57, 1.0, 0.33, 0.20] }
+    DronePreset { name: "Lamp in rain", values: [0.59, 0.13, 0.8,  0.65, 0.69, 0.15, 0.84,  0.41, 2.4,  0.88, 2.0, 0.5, 0.14] }
+    DronePreset { name: "Northern arc", values: [0.95, 0.14, 1.0,  0.69, 0.13, 0.15, 1.0,  3.2, 7.6,  1.0, 2.0, 0.54, 0.13] }
+    DronePreset { name: "Below the ice", values: [0.12, 0.37, 0.56,  0.34, 0.44, 0.99, 0.18,  1.6, 4.3,  0.35, 2.0, 0.37, 0.13] }
+    DronePreset { name: "Loose wires", values: [0.92, 0.55, 0.88,  0.68, 0.14, 0.11, 0.97,  0.12, 1.4,  0.9, 2.0, 0.7, 0.13] }
+    DronePreset { name: "Chamber of air", values: [0.36, 0.59, 0.73,  0.6, 0.84, 0.57, 0.02,  1.4, 3.7,  0.4, 1.0, 0.6, 0.14] }
+    DronePreset { name: "Buried motor", values: [0.27, 0.78, 0.35,  0.51, 0.22, 0.94, 0.0,  0.18, 0.7,  0.26, 1.0, 0.54, 0.12] }
+    DronePreset { name: "Warning lights", values: [0.74, 0.72, 0.96,  0.52, 0.24, 0.52, 0.99,  0.23, 1.1,  0.82, 2.0, 0.36, 0.14] }
+    DronePreset { name: "Gathering storm", values: [0.42, 0.85, 1.0,  0.48, 0.85, 0.88, 0.44,  5.8, 9.3,  0.77, 1.0, 0.33, 0.12] }
+    DronePreset { name: "Steel wind", values: [0.88, 0.94, 0.61,  0.86, 0.71, 0.36, 0.63,  0.07, 2.4,  0.66, 2.0, 0.56, 0.10] }
+    DronePreset { name: "Last crossing", values: [0.23, 1.0, 0.92,  0.56, 0.95, 1.0, 0.31,  3.8, 14.0,  0.45, 1.0, 0.21, 0.11] }
+]

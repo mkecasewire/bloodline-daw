@@ -1,0 +1,547 @@
+/// Reads LMMS projects, unpacked from `.mmpz`, into plain data. Positions are in beats. It was written from saved projects and
+/// public descriptions of the program, not from its code.
+namespace lmms
+
+/// Most bytes of an unpacked project.
+pub const MAX_BYTES: u64 = 67108864
+priv const MAX_TRACKS: u64 = 1000
+priv const MAX_CLIPS: u64 = 20000
+priv const MAX_NOTES: u64 = 200000
+priv const MAX_MOVES: u64 = 100000
+priv const MAX_FILES: u64 = 2000
+priv const MAX_CHANNELS: u64 = 256
+/// Ticks of a quarter note.
+priv const TICKS: f64 = 48.0
+/// No position lies further out, in ticks.
+priv const FAR: f64 = 100000000.0
+
+pub struct Song {
+    pub bpm: f64 = 140.0
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    /// Linear.
+    pub gain: f64 = 1.0
+    pub tracks: Vec<Track> = []
+    /// Of the mixer; the first is the master.
+    pub channels: Vec<Channel> = []
+    pub tempo: Vec<Move> = []
+    pub gain_moves: Vec<Move> = []
+    /// Paths as the project names them, each once.
+    pub files: Vec<str> = []
+    /// Sentences about what does not come along.
+    pub left_out: Vec<str> = []
+}
+
+/// One track of the song. An instrument inside a beat is a track of its own.
+pub struct Track {
+    pub name: str
+    pub gain: f64 = 1.0
+    /// From -1 to 1.
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    /// A place in `Song.channels`.
+    pub channel: u64 = 0
+    /// `.None` for a track with recordings.
+    pub instrument: Option<Instrument> = .None
+    pub parts: Vec<Part> = []
+    pub sounds: Vec<Sound> = []
+    pub gain_moves: Vec<Move> = []
+    pub pan_moves: Vec<Move> = []
+}
+
+pub struct Instrument {
+    /// What LMMS calls it, such as `tripleoscillator`.
+    pub plugin: str
+    /// Its recording, a place in `Song.files`.
+    pub file: Option<u64> = .None
+    /// Its settings under their names in the file.
+    pub values: Vec<(str, f64)> = []
+    pub level: Envelope = Envelope {}
+    pub cutoff: Envelope = Envelope {}
+    pub filter: Option<Filter> = .None
+}
+
+/// The times are the places of the knobs, from 0 to 1.
+@derive(Copy)
+pub struct Envelope {
+    /// How far it reaches, from -1 to 1; 0 is off.
+    pub amount: f64 = 0.0
+    pub attack: f64 = 0.0
+    pub hold: f64 = 0.0
+    pub decay: f64 = 0.0
+    pub sustain: f64 = 1.0
+    pub release: f64 = 0.0
+}
+
+/// `kind` is the number in the file, `hz` its cutoff and `q` its resonance.
+@derive(Copy)
+pub struct Filter { pub kind: u32, pub hz: f64, pub q: f64 }
+
+/// Notes on a track. Those of a beat are written out for as often as it plays.
+pub struct Part { pub name: str, pub start: f64, pub length: f64, pub mute: bool, pub notes: Vec<Note> }
+
+/// `pitch` is that of MIDI, 69 for 440 Hz; `level` is 1 for the usual one and at most 2. A `step` of a beat has no length of its own.
+@derive(Copy)
+pub struct Note { pub start: f64, pub length: f64, pub pitch: i32, pub level: f64, pub step: bool }
+
+/// A recording on a track. `shift` is where the recording begins, in beats after the start of the clip.
+@derive(Copy)
+pub struct Sound { pub file: u64, pub start: f64, pub length: f64, pub shift: f64, pub mute: bool }
+
+/// A point of automation. Of two on one beat the first counts before it. `line` leads in a straight line from the one before.
+@derive(Copy)
+pub struct Move { pub beat: f64, pub value: f64, pub line: bool }
+
+/// A channel of the mixer. `to` is the first one that it feeds, `send` how much of it goes there.
+pub struct Channel { pub name: str, pub gain: f64, pub mute: bool, pub to: u64, pub send: f64, pub gain_moves: Vec<Move> = [] }
+
+// What an automation clip can move.
+@derive(Copy)
+priv enum Aim { Tempo, Main, Gain { track: u64 }, Pan { track: u64 }, Channel { channel: u64 } }
+
+priv struct Reader {
+    doc: view Doc
+    song: Song = Song {}
+    /// Settings that automation can name, by their number in the file.
+    aims: Vec<(str, Aim)> = []
+    notes: u64 = 0
+    clips: u64 = 0
+    points: u64 = 0
+    bar: f64 = 192.0
+    pitch: f64 = 0.0
+    // What is counted for the list.
+    effects: Vec<str> = []
+    outside: u64 = 0
+    loud: u64 = 0
+    embedded: u64 = 0
+    lost_moves: u64 = 0
+    beat_moves: u64 = 0
+    curved: bool = false
+    bent: bool = false
+    detuned: bool = false
+    arpeggios: Vec<str> = []
+}
+
+/// Reads a project of LMMS 0.4 to 1.3.
+pub fn read(data: [u8]) -> Song fails { Refused } {
+    if data.len() > MAX_BYTES { fail refuse("The project is larger than 64 MiB") }
+    let doc = parse(data)?
+    let root = doc.child(0, "lmms-project")
+    if root == 0 { root = doc.child(0, "multimedia-project") }
+    if root == 0 { fail refuse("This is not an LMMS project") }
+    let song = doc.child(root, "song")
+    if song == 0 { fail refuse("The file holds a preset of LMMS, not a song") }
+    let r = Reader { doc }
+    r.head(doc.child(root, "head"))
+    r.mixer(song)?
+    let boxes = [c for c in doc.children(song) if doc.is(c, "trackcontainer")]
+    if boxes.is_empty() { fail refuse("The project has no tracks") }
+    r.tracks(boxes[0])?
+    // Automation may name settings of any track, so it comes last. One hidden track of it lies beside the others.
+    let lanes = [t for t in doc.children(song) if doc.is(t, "track")]
+    for t in doc.children(boxes[0]) { if doc.is(t, "track") { lanes.push(t) } }
+    r.automation(lanes)?
+    r.report(song)
+    r.song
+}
+
+priv fn Reader.head(mut r: Reader, head: u32) {
+    r.song.bpm = std.f64.clamp(r.setting(head, "bpm", 140.0, .Some(.Tempo)), 1.0, 999.0)
+    r.song.gain = std.f64.clamp(r.setting(head, "mastervol", 100.0, .Some(.Main)) / 100.0, 0.0, 2.0)
+    r.song.numerator = std.f64.clamp(r.setting(head, "timesig_numerator", 4.0, .None), 1.0, 32.0).to_u32()
+    let low = std.f64.clamp(r.setting(head, "timesig_denominator", 4.0, .None), 1.0, 32.0).to_u32()
+    r.song.denominator = if low == 1 || low == 2 || low == 4 || low == 8 || low == 16 || low == 32 { low } else { 4 }
+    r.bar = 192.0 * r.song.numerator.to_f64() / r.song.denominator.to_f64()
+    r.pitch = std.f64.clamp(r.setting(head, "masterpitch", 0.0, .None), -60.0, 60.0)
+}
+
+// A setting is an attribute, or an element with its value once automation or a controller knows it.
+priv fn Reader.setting(mut r: Reader, n: u32, name: str, or: f64, aim: Option<Aim>) -> f64 {
+    if n == 0 { return or }
+    if r.doc.text(n, name) is .Some(t) { return number(t) ?? or }
+    let found = r.doc.child(n, name)
+    if found == 0 {
+        for c in r.doc.children(n) {
+            if r.doc.is(c, "automatablemodel") && r.doc.text(c, "nodename") is .Some(x) && x == name { found = c; break }
+        }
+    }
+    if found == 0 { return or }
+    if aim is .Some(a) && r.doc.text(found, "id") is .Some(id) { r.aims.push((id, a)) }
+    number(r.doc.text(found, "value") ?? "") ?? or
+}
+
+priv fn Reader.flag(r: Reader, n: u32, name: str) -> bool { r.doc.text(n, name) is .Some(t) && (number(t) ?? 0.0) != 0.0 }
+
+priv fn Reader.ticks(r: Reader, n: u32, name: str, or: f64) -> f64 {
+    let .Some(t) = r.doc.text(n, name) else { return or }
+    std.f64.clamp(number(t) ?? or, -FAR, FAR)
+}
+
+priv fn Reader.effects_of(mut r: Reader, n: u32) {
+    let chain = r.doc.child(n, "fxchain")
+    if chain == 0 { return }
+    for e in r.doc.children(chain) {
+        if !r.doc.is(e, "effect") { continue }
+        let name = r.doc.text(e, "name") ?? "effect"
+        // The name of a LADSPA plugin is in a list of keys.
+        for k in r.doc.children(r.doc.child(e, "key")) {
+            if r.doc.text(k, "name") == .Some("plugin") { name = r.doc.text(k, "value") ?? name }
+        }
+        if r.effects.len() < 200 && !r.effects.any({ x => x == name }) { r.effects.push(name) }
+    }
+}
+
+priv fn Reader.mixer(mut r: Reader, song: u32) fails { Refused } {
+    r.song.channels.push(Channel { name: "Master", gain: 1.0, mute: false, to: 0, send: 1.0 })
+    let box = r.doc.child(song, "fxmixer")
+    if box == 0 { box = r.doc.child(song, "mixer") }
+    if box == 0 { return }
+    for c in r.doc.children(box) {
+        if !(r.doc.is(c, "fxchannel") || r.doc.is(c, "mixerchannel")) { continue }
+        let at = std.f64.max(r.ticks(c, "num", 0.0), 0.0).to_u64()
+        if at >= MAX_CHANNELS { fail refuse("The project has more than $MAX_CHANNELS channels in its mixer") }
+        while r.song.channels.len() <= at { r.song.channels.push(Channel { name: "Channel ${r.song.channels.len()}", gain: 1.0, mute: false, to: 0, send: 1.0 }) }
+        let name = r.doc.text(c, "name") ?? ""
+        if !name.trim().is_empty() { r.song.channels[at].name = name.clone() }
+        r.song.channels[at].gain = std.f64.clamp(r.setting(c, "volume", 1.0, .Some(.Channel { channel: at })), 0.0, 2.0)
+        r.song.channels[at].mute = r.setting(c, "muted", 0.0, .None) != 0.0
+        r.effects_of(c)
+        let sends = [s for s in r.doc.children(c) if r.doc.is(s, "send")]
+        if at == 0 || sends.is_empty() { continue }
+        r.song.channels[at].to = std.f64.clamp(r.ticks(sends[0], "channel", 0.0), 0.0, FAR).to_u64()
+        r.song.channels[at].send = std.f64.clamp(r.setting(sends[0], "amount", 1.0, .None), 0.0, 1.0)
+        if sends.len() > 1 { r.song.left_out.push("The channel $name goes to ${sends.len()} others. It now goes only to the first.") }
+    }
+    // Only a way that ends at the master is kept.
+    for i in 1..r.song.channels.len() {
+        let at = i
+        let steps: u64 = 0
+        while at != 0 && at < r.song.channels.len() && steps < MAX_CHANNELS { at = r.song.channels[at].to; steps += 1 }
+        if at != 0 { r.song.channels[i].to = 0 }
+    }
+}
+
+priv fn is_clip(d: Doc, n: u32, names: [str]) -> bool {
+    for x in names { if d.is(n, x) { return true } }
+    false
+}
+
+priv const NOTE_CLIPS: [str; 2] = ["pattern", "midiclip"]
+priv const SOUND_CLIPS: [str; 2] = ["sampletco", "sampleclip"]
+priv const BEAT_CLIPS: [str; 2] = ["bbtco", "patternclip"]
+priv const MOVE_CLIPS: [str; 2] = ["automationpattern", "automationclip"]
+
+// Where a beat plays, in ticks.
+@derive(Copy)
+priv struct Place { beat: u64, start: f64, length: f64, shift: f64, mute: bool }
+
+priv fn Reader.tracks(mut r: Reader, box: u32) fails { Refused } {
+    // The first track of beats holds the instruments of all, and each instrument one clip for every beat.
+    let kit: u32 = 0
+    let places: Vec<Place> = []
+    let names: Vec<str> = []
+    for t in r.doc.children(box) {
+        if !r.doc.is(t, "track") { continue }
+        let kind = r.ticks(t, "type", 0.0)
+        if kind == 0.0 || kind == 2.0 { r.track(t, [], [], [])?; continue }
+        if kind != 1.0 { continue }
+        let inside = r.doc.child(t, "bbtrack")
+        if inside == 0 { inside = r.doc.child(t, "patterntrack") }
+        let own = if inside == 0 { 0 } else { r.doc.child(inside, "trackcontainer") }
+        if own != 0 && kit == 0 { kit = own }
+        let beat = names.len()
+        names.push(r.doc.text(t, "name") ?? "Beat")
+        let muted = r.flag(t, "muted")
+        for c in r.doc.children(t) {
+            if !is_clip(r.doc, c, BEAT_CLIPS) { continue }
+            if places.len() >= MAX_CLIPS { fail refuse("The project has too many clips") }
+            let length = r.ticks(c, "len", 192.0)
+            if length <= 0.0 { continue }
+            places.push(Place { beat, start: std.f64.max(r.ticks(c, "pos", 0.0), 0.0), length, shift: r.ticks(c, "off", 0.0), mute: muted || r.flag(c, "muted") })
+        }
+    }
+    if kit == 0 { return }
+    let members = [t for t in r.doc.children(kit) if r.doc.is(t, "track")]
+    // All instruments go round together, in the bars that the longest clip of the beat needs.
+    let lengths = Vec.filled(names.len(), r.bar)
+    for t in members {
+        let beat: u64 = 0
+        for c in r.doc.children(t) {
+            if !is_clip(r.doc, c, NOTE_CLIPS) && !is_clip(r.doc, c, SOUND_CLIPS) { continue }
+            if beat >= lengths.len() { break }
+            lengths[beat] = std.f64.max(lengths[beat], std.f64.ceil(r.length_of(c) / r.bar) * r.bar)
+            beat += 1
+        }
+    }
+    for t in members {
+        let kind = r.ticks(t, "type", 0.0)
+        if kind == 0.0 || kind == 2.0 { r.track(t, places, lengths, names)? } else if kind == 1.0 {
+            r.song.left_out.push("${r.doc.text(t, "name") ?? "A beat"} lies inside another beat, which LMMS itself does not play.")
+        } else { r.beat_moves += 1 }
+    }
+}
+
+priv fn Reader.length_of(r: Reader, c: u32) -> f64 {
+    let steps = if r.ticks(c, "type", 1.0) == 0.0 { r.ticks(c, "steps", 16.0) * 12.0 } else { 0.0 }
+    let long = std.f64.max(r.ticks(c, "len", 0.0), steps)
+    if long > 0.0 { return long }
+    for n in r.doc.children(c) {
+        if r.doc.is(n, "note") { long = std.f64.max(long, r.ticks(n, "pos", 0.0) + std.f64.max(r.ticks(n, "len", 0.0), 1.0)) }
+    }
+    std.f64.max(std.f64.ceil(long / r.bar), 1.0) * r.bar
+}
+
+// `places` is empty for a track of the song itself.
+priv fn Reader.track(mut r: Reader, n: u32, places: [Place], lengths: [f64], names: [str]) fails { Refused } {
+    if r.song.tracks.len() >= MAX_TRACKS { fail refuse("The project has too many tracks") }
+    let row = r.song.tracks.len()
+    let player = r.doc.child(n, "instrumenttrack")
+    let strip = if player != 0 { player } else { r.doc.child(n, "sampletrack") }
+    let track = Track { name: r.doc.text(n, "name") ?? "Track", mute: r.flag(n, "muted"), solo: r.flag(n, "solo") }
+    track.gain = std.f64.clamp(r.setting(strip, "vol", 100.0, .Some(.Gain { track: row })) / 100.0, 0.0, 2.0)
+    track.pan = std.f64.clamp(r.setting(strip, "pan", 0.0, .Some(.Pan { track: row })) / 100.0, -1.0, 1.0)
+    let channel = r.setting(strip, "fxch", r.setting(strip, "mixch", 0.0, .None), .None)
+    track.channel = std.f64.clamp(channel, 0.0, FAR).to_u64()
+    if track.channel >= r.song.channels.len() { track.channel = 0 }
+    r.effects_of(strip)
+    let shift: f64 = 0.0
+    if player != 0 {
+        track.instrument = .Some(r.instrument(player, track.name)?)
+        // A note on the base note sounds at 440 Hz in every version, whichever number that key has.
+        shift = 69.0 - std.f64.clamp(r.setting(player, "basenote", 57.0, .None), 0.0, 127.0)
+        if r.setting(player, "usemasterpitch", 1.0, .None) != 0.0 { shift += r.pitch }
+        // The knob goes from -100 to 100 over the range of the pitch wheel, in semitones.
+        let bend = r.setting(player, "pitch", 0.0, .None) * r.setting(player, "pitchrange", 1.0, .None) / 100.0
+        if bend != std.f64.round(bend) { r.bent = true }
+        shift = std.f64.clamp(std.f64.round(shift + std.f64.clamp(bend, -60.0, 60.0)), -127.0, 127.0)
+    }
+    let beat: u64 = 0
+    for c in r.doc.children(n) {
+        let holds_notes = is_clip(r.doc, c, NOTE_CLIPS)
+        if !holds_notes && !is_clip(r.doc, c, SOUND_CLIPS) { continue }
+        let at = beat
+        beat += 1
+        let file = if holds_notes { 0 } else {
+            let path = r.doc.text(c, "src") ?? ""
+            if path.trim().is_empty() { r.embedded += 1; continue }
+            r.file(path)?
+        }
+        let notes = if holds_notes { r.notes_of(c, shift.to_i32())? } else { [] }
+        let long = r.length_of(c)
+        let once: Vec<Place> = [Place { beat: 0, start: std.f64.max(r.ticks(c, "pos", 0.0), 0.0), length: long, shift: r.ticks(c, "off", 0.0), mute: r.flag(c, "muted") }]
+        let own = places.is_empty() && names.is_empty()
+        let plays = if own { once } else { [p for p in places if p.beat == at] }
+        for p in plays {
+            let name = r.doc.text(c, "name") ?? ""
+            if !own { name = names[at].clone() }
+            if name.trim().is_empty() { name = track.name.clone() }
+            let mute = p.mute || r.flag(c, "muted")
+            let every = if own { FAR * 4.0 } else { lengths[at] }
+            r.clips += 1
+            if r.clips > MAX_CLIPS { fail refuse("The project has too many clips") }
+            let made: Vec<Note> = []
+            // The first round may begin before the clip.
+            let first = if own { p.shift } else { p.shift - std.f64.ceil(p.shift / every) * every }
+            let from = first
+            while from < p.length {
+                if holds_notes {
+                    for x in notes {
+                        let start = x.start * TICKS + from
+                        if start < 0.0 || start >= p.length { continue }
+                        r.notes += 1
+                        if r.notes > MAX_NOTES { fail refuse("The project has more than $MAX_NOTES notes with every beat written out") }
+                        made.push(Note { start: start / TICKS, ..x })
+                    }
+                } else if from > -long {
+                    let start = std.f64.max(from, 0.0)
+                    let end = std.f64.min(p.length, if own { p.length } else { from + long })
+                    if end > start {
+                        r.clips += 1
+                        if r.clips > MAX_CLIPS { fail refuse("The project has too many clips") }
+                        track.sounds.push(Sound { file, start: (p.start + start) / TICKS, length: (end - start) / TICKS, shift: (from - start) / TICKS, mute })
+                    }
+                }
+                // Even an empty clip goes round, so the rounds count too.
+                r.points += 1
+                if r.points > MAX_NOTES * 4 { fail refuse("The project repeats its beats too often") }
+                from += every
+            }
+            if !made.is_empty() { track.parts.push(Part { name, start: p.start / TICKS, length: p.length / TICKS, mute, notes: made }) }
+        }
+    }
+    r.song.tracks.push(track)
+}
+
+priv fn Reader.notes_of(mut r: Reader, c: u32, shift: i32) -> Vec<Note> fails { Refused } {
+    let out: Vec<Note> = []
+    for n in r.doc.children(c) {
+        if !r.doc.is(n, "note") { continue }
+        let length = r.ticks(n, "len", 0.0)
+        let level = r.ticks(n, "vol", 100.0) / 100.0
+        // A silent note is how old versions keep an empty step.
+        if length == 0.0 || level <= 0.0 { continue }
+        let step = length < 0.0 || r.ticks(n, "type", 0.0) == 1.0
+        let pitch = std.f64.clamp(r.ticks(n, "key", 57.0), -1000.0, 1000.0).to_i32() + shift
+        if pitch < 0 || pitch > 127 { r.outside += 1; continue }
+        if level > 1.0 { r.loud += 1 }
+        for x in r.doc.children(n) { if r.doc.is(x, "detuning") && !r.doc.children(x).is_empty() { r.detuned = true } }
+        if out.len() >= MAX_NOTES { fail refuse("The project has more than $MAX_NOTES notes with every beat written out") }
+        out.push(Note { start: std.f64.max(r.ticks(n, "pos", 0.0), 0.0) / TICKS, length: if step { 0.25 } else { length / TICKS }, pitch, level: std.f64.min(level, 2.0), step })
+    }
+    out
+}
+
+// The places that LMMS writes in front of a path say in which of its folders the file lies.
+priv fn Reader.file(mut r: Reader, path: str) -> u64 fails { Refused } {
+    let name = path.clone()
+    for word in ["factorysample:", "usersample:", "factoryprojects:", "userprojects:", "factorysoundfont:", "usersoundfont:", "local:", "localdata:"] {
+        if name.starts_with(word) { name = name[word.len()..].clone(); break }
+    }
+    if r.song.files.find_index({ x => x == name }) is .Some(k) { return k }
+    if r.song.files.len() >= MAX_FILES { fail refuse("The project names more than $MAX_FILES recordings") }
+    r.song.files.push(name)
+    r.song.files.len() - 1
+}
+
+priv fn Reader.switched(mut r: Reader, player: u32, part: str, name: str) -> bool { r.setting(r.doc.child(player, part), name, 0.0, .None) != 0.0 }
+
+priv fn Reader.instrument(mut r: Reader, player: u32, name: str) -> Instrument fails { Refused } {
+    let box = r.doc.child(player, "instrument")
+    let plugin = r.doc.text(box, "name") ?? ""
+    let made = Instrument { plugin: plugin.clone() }
+    if r.switched(player, "arpeggiator", "arp-enabled") || r.switched(player, "chordcreator", "chord-enabled") { r.arpeggios.push(name.clone()) }
+    if box != 0 {
+        let own = r.doc.child(box, plugin)
+        if own == 0 && r.doc.children(box).len() > 0 { own = r.doc.children(box)[0] }
+        if own != 0 {
+            made.values = r.doc.numbers(own)
+            for c in r.doc.children(own) {
+                if made.values.len() >= 1000 { break }
+                if r.doc.text(c, "value") is .Some(v) && number(v) is .Some(x) { made.values.push((r.doc.text(c, "nodename") ?? r.doc.name(c), x)) }
+            }
+            if plugin == "audiofileprocessor" && r.doc.text(own, "src") is .Some(path) {
+                if path.trim().is_empty() { r.embedded += 1 } else { made.file = .Some(r.file(path)?) }
+            }
+        }
+    }
+    let shape = r.doc.child(player, "eldata")
+    if shape == 0 { return made }
+    made.level = r.envelope(r.doc.child(shape, "elvol"))
+    made.cutoff = r.envelope(r.doc.child(shape, "elcut"))
+    if r.setting(shape, "fwet", 0.0, .None) != 0.0 {
+        made.filter = .Some(Filter {
+            kind: std.f64.clamp(r.setting(shape, "ftype", 0.0, .None), 0.0, 100.0).to_u32()
+            hz: std.f64.clamp(r.setting(shape, "fcut", 14000.0, .None), 1.0, 20000.0)
+            q: std.f64.clamp(r.setting(shape, "fres", 0.5, .None), 0.01, 10.0)
+        })
+    }
+    made
+}
+
+priv fn Reader.place(mut r: Reader, n: u32, name: str, or: f64) -> f64 { std.f64.clamp(r.setting(n, name, or, .None), 0.0, 1.0) }
+
+priv fn Reader.envelope(mut r: Reader, n: u32) -> Envelope {
+    if n == 0 { return Envelope {} }
+    let amount = std.f64.clamp(r.setting(n, "amt", 0.0, .None), -1.0, 1.0)
+    Envelope { amount, attack: r.place(n, "att", 0.0), hold: r.place(n, "hold", 0.5), decay: r.place(n, "dec", 0.5), sustain: r.place(n, "sustain", 0.5), release: r.place(n, "rel", 0.1) }
+}
+
+priv fn Reader.automation(mut r: Reader, tracks: [u32]) fails { Refused } {
+    // The clips of one setting may lie on several tracks. Later ones count where they overlap.
+    let found: Vec<(f64, u32)> = []
+    for t in tracks {
+        let kind = r.ticks(t, "type", 0.0)
+        if (kind != 5.0 && kind != 6.0) || r.flag(t, "muted") { continue }
+        for c in r.doc.children(t) {
+            if !is_clip(r.doc, c, MOVE_CLIPS) || r.flag(c, "mute") || r.flag(c, "muted") { continue }
+            if found.len() >= MAX_CLIPS { fail refuse("The project has too many clips") }
+            found.push((std.f64.max(r.ticks(c, "pos", 0.0), 0.0), c))
+        }
+    }
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let named: u64 = 0
+    for (start, c) in found {
+        let objects = [r.doc.text(o, "id") ?? "" for o in r.doc.children(c) if r.doc.is(o, "object")]
+        if objects.is_empty() { continue }
+        named += objects.len()
+        if named > MAX_CLIPS { fail refuse("The project has too much automation") }
+        let line = r.moves_of(c, start)?
+        if line.is_empty() { continue }
+        for id in objects {
+            let known = false
+            for i in 0..r.aims.len() {
+                if r.aims[i].0 != id { continue }
+                known = true
+                r.points += line.len()
+                if r.points > MAX_MOVES * 4 { fail refuse("The project has too much automation") }
+                match r.aims[i].1 {
+                    .Tempo => join(mut r.song.tempo, line, 1.0)
+                    .Main => join(mut r.song.gain_moves, line, 0.01)
+                    .Gain { track } => join(mut r.song.tracks[track].gain_moves, line, 0.01)
+                    .Pan { track } => join(mut r.song.tracks[track].pan_moves, line, 0.01)
+                    .Channel { channel } => join(mut r.song.channels[channel].gain_moves, line, 1.0)
+                }
+                break
+            }
+            if !known { r.lost_moves += 1 }
+        }
+    }
+}
+
+// Cuts what the new clip covers. Before its first point the value stays where the one before left it.
+priv fn join(mut old: Vec<Move>, line: [Move], unit: f64) {
+    let kept = old.len()
+    while kept > 0 && old[kept - 1].beat >= line[0].beat { kept -= 1 }
+    old.truncate(kept)
+    for x in line { old.push(Move { beat: x.beat, value: x.value * unit, line: x.line }) }
+}
+
+priv fn Reader.moves_of(mut r: Reader, c: u32, start: f64) -> Vec<Move> fails { Refused } {
+    let way = r.ticks(c, "prog", 0.0)
+    if way == 2.0 { r.curved = true }
+    let shift = r.ticks(c, "off", 0.0)
+    let end = r.ticks(c, "len", FAR)
+    let points: Vec<(f64, f64, f64)> = []
+    for p in r.doc.children(c) {
+        if !r.doc.is(p, "time") { continue }
+        if points.len() >= MAX_MOVES { fail refuse("The project has too much automation") }
+        let value = r.ticks(p, "value", 0.0)
+        points.push((r.ticks(p, "pos", 0.0) + shift, value, r.ticks(p, "outValue", value)))
+    }
+    points.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let out: Vec<Move> = []
+    let last: Option<(f64, f64)> = .None
+    for (at, value, leaves) in points {
+        // Where a clip cuts a line, the value there becomes a point.
+        if last is .Some((from, was)) && way != 0.0 {
+            for cut in [0.0f64, end] {
+                if from < cut && at > cut { out.push(Move { beat: (start + cut) / TICKS, value: was + (value - was) * (cut - from) / (at - from), line: cut > 0.0 }) }
+            }
+        }
+        if at > end { break }
+        if at < 0.0 { last = .Some((at, leaves)); if way == 0.0 { out = [Move { beat: start / TICKS, value: leaves, line: false }] }; continue }
+        let beat = (start + at) / TICKS
+        out.push(Move { beat, value, line: way != 0.0 && last.is_some() })
+        if leaves != value { out.push(Move { beat, value: leaves, line: false }) }
+        last = .Some((at, leaves))
+    }
+    out
+}
+
+priv fn Reader.report(mut r: Reader, song: u32) {
+    let say: Vec<str> = []
+    if !r.effects.is_empty() { say.push("Effects: ${std.text.join(r.effects, ", ")}.") }
+    if !r.arpeggios.is_empty() { say.push("Arpeggios and stacked chords on ${std.text.join(r.arpeggios, ", ")}.") }
+    if r.embedded > 0 { say.push("Recordings that are missing or kept inside the project file: ${r.embedded}.") }
+    if r.lost_moves > 0 { say.push("Automation of settings other than tempo, volume and pan: ${r.lost_moves} lines.") }
+    if r.beat_moves > 0 { say.push("Automation inside beats: ${r.beat_moves} tracks.") }
+    if r.curved { say.push("Curved automation has straight lines now.") }
+    if r.bent { say.push("Tracks tuned between two keys play the nearest one.") }
+    if r.detuned { say.push("Slides drawn inside single notes.") }
+    if r.outside > 0 { say.push("Notes outside the keys of MIDI: ${r.outside}.") }
+    if r.loud > 0 { say.push("Notes louder than 100% play at 100%: ${r.loud}.") }
+    let box = r.doc.child(song, "controllers")
+    if box != 0 && !r.doc.children(box).is_empty() { say.push("Controllers, such as LFOs, that move settings.") }
+    for x in say { r.song.left_out.push(x.clone()) }
+}

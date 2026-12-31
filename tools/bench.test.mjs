@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compare, measure, plan } from './bench.mjs'
+import { repeated } from './speed_history.mjs'
 
 const run = (...values) => values.map((ms) => ({ ms }))
 const reference = run(1, 0.99, 1.02, 0.98, 1.01)
@@ -53,4 +54,12 @@ test('full plan requests use the appropriate calling convention for each app', (
     const app = { app_plan, memory, blood_alloc: () => 8, blood_free() {} }
     assert.deepEqual([...plan(app, 1n)], [version, 120])
   }
+})
+
+test('history bisects fixed sizes and repeated timing jumps, leaving noisy differences unconfirmed', () => {
+  assert.ok(repeated([{ 'app.wasm (bytes)': 10 }], [{ 'app.wasm (bytes)': 12 }], 'app.wasm (bytes)'))
+  assert.ok(repeated(run(10, 10, 10), run(12, 12, 12), 'ms'))
+  assert.ok(!repeated(run(10), run(12), 'ms'))
+  assert.ok(!repeated(run(10, 10, 10), run(8, 12, 30), 'ms'))
+  assert.ok(!repeated(run(10, 0, 10), run(12, 12, 12), 'ms'))
 })

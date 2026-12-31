@@ -106,7 +106,9 @@ export function damageJson(r, text) {
     ]
     r.pick(damage)()
   }
-  const bytes = new TextEncoder().encode(JSON.stringify(root).replace(/"@@(.*?)@@"/g, (_, raw) => JSON.parse(`"${raw}"`)))
+  // Looks at whole strings: other damage can leave half a mark in one, which would reach into the next.
+  const json = JSON.stringify(root).replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, (string) => (/^"@@.*@@"$/.test(string) ? JSON.parse(string).slice(2, -2) : string))
+  const bytes = new TextEncoder().encode(json)
   return r.chance(0.15) ? damageBytes(r, bytes) : bytes
 }
 

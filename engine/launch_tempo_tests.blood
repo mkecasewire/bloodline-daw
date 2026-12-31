@@ -40,9 +40,10 @@ test "a cell has every beat in its place while the tempo slides" {
     let e = counting_engine(counted_cell(4.0, 60.0, 1.0, []))
     let _ = send(mut e, 1, GO, 20, 0)
     let (l, _) = render(mut e, 22000, 512)
-    for at in [3000u64, 9000, 15000, 21000] {
+    for at in 200..21900u64 {
         let beat = -8.0 * std.f64.expm1(-15.0 * at.to_f64() / 8000.0 / 60.0)
-        assert counts(l[at], beat / 4.0)
+        // It keeps its pitch, so it is in place within 5 ms: 40 frames of the 16,000.
+        assert (l[at].to_f64() - beat / 4.0).abs() < 0.0025
     }
 }
 

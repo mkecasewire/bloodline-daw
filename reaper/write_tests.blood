@@ -1,0 +1,103 @@
+/// Projects that are written and read back by the reader of this package.
+namespace reaper
+
+priv fn back(song: OutSong) -> Set fails { Refused } { read(std.bytes.of_str(write(song)))? }
+
+priv fn sound(path: str) -> OutSound { .Audio { path: path.clone(), offset: 0.0, rate: 1.0, semitones: 0.0, level: [] } }
+
+test "tracks, folders and items are the same after reading them back" {
+    let song = OutSong {
+        bpm: 90.0, numerator: 6, denominator: 8, loop_on: true, loop_start: 2.0, loop_end: 4.0, master_gain: 0.625
+        regions: [OutRegion { start: 0.0, end: 2.0, name: "Verse \"1\"", colour: 0xff8000 }, OutRegion { start: 2.0, end: 6.0, name: "Chorus", colour: 0 }]
+        tracks: [
+            OutTrack { name: "Drums", colour: 0x123456, gain: 0.75, pan: -0.25, solo: true }
+            OutTrack { name: "Kit", depth: 1 }
+            OutTrack { name: "Kick", depth: 2, mute: true, gain: 2.5, pan: 1.0, items: [OutItem {
+                name: "Kick 'n' \"snare\"", start: 1.0, dur: 2.5, gain: 0.5, fade_in: 0.125, fade_out: 0.25
+                holds: .Audio { path: "Media/01 Kick.wav", offset: 0.75, rate: 1.25, semitones: -3.0, level: [] }
+            }] }
+            OutTrack { name: "Bass", items: [OutItem { name: "Bass", start: 0.0, dur: 1.0, holds: sound("Media/02 Bass.wav") }, OutItem { name: "Again", start: 4.0, dur: 1.0, holds: sound("Media/01 Kick.wav") }] }
+        ]
+    }
+    let s = back(song)?
+    assert s.bpm == 90.0 && s.numerator == 6 && s.denominator == 8 && s.loop_on && s.loop_start == 3.0 && s.loop_end == 6.0 && s.master_gain == 0.625
+    assert [t.name.clone() for t in s.tracks] == ["Drums", "Kit", "Kick", "Bass"]
+    assert [t.parent for t in s.tracks] == [.None, .Some(0), .Some(1), .None]
+    assert [t.folder for t in s.tracks] == [true, true, false, false]
+    assert s.tracks[0].colour == 0x1563412 && s.tracks[0].gain == 0.75 && s.tracks[0].pan == -0.25 && s.tracks[0].solo && !s.tracks[0].mute
+    assert s.tracks[2].mute && s.tracks[2].gain == 2.5 && s.tracks[2].pan == 1.0
+    assert [f.path.clone() for f in s.files] == ["Media/01 Kick.wav", "Media/02 Bass.wav"]
+    let c = s.tracks[2].clips[0]
+    assert c.name == "Kick 'n' \"snare\"" && c.start == 1.5 && c.dur == 2.5 && c.gain == 0.5 && c.offset == 0.75
+    assert c.fade_in == 0.125 && c.fade_out == 0.25 && c.rate == 1.25 && c.semitones == -3.0 && c.preserve_pitch
+    assert s.tracks[3].clips.len() == 2 && s.tracks[3].clips[1].file == 0 && s.tracks[3].clips[1].start == 6.0
+    assert [(m.id, m.start, m.name.clone(), m.flags) for m in s.markers] == [(1, 0.0, "Verse \"1\"", 1), (1, 3.0, "", 1), (2, 3.0, "Chorus", 1), (2, 9.0, "", 1)]
+    assert s.markers[0].colour == 0x10080ff
+}
+
+test "names with every kind of quote, line breaks and signs of the format itself" {
+    let names = ["say \"hi\"", "it's", "\"it's\"", "> <TRACK", "a\r\nb\tc\u{7f}", "|x", "", " space ", "Bass \u{2013} \u{6708}\u{5149} \u{1F3B9}", "all \"three\" 'of' `them`"]
+    let song = OutSong { tracks: [OutTrack { name: x.clone(), items: [OutItem { name: x.clone(), start: 0.0, dur: 1.0, holds: sound("Media/$x.wav") }] } for x in names] }
+    song.notes = ["first\nsecond", ">", "<TRACK"]
+    let s = back(song)?
+    let read = [t.name.clone() for t in s.tracks]
+    assert read == ["say \"hi\"", "it's", "\"it's\"", "> <TRACK", "a  b c ", "|x", "", " space ", "Bass \u{2013} \u{6708}\u{5149} \u{1F3B9}", "all \"three\" 'of' 'them'"]
+    assert [t.clips[0].name.clone() for t in s.tracks] == read
+    assert s.files[4].path == "Media/a  b c .wav"
+}
+
+test "200 tracks in groups of ten" {
+    let song = OutSong {}
+    for i in 0..200 { song.tracks.push(OutTrack { name: "Track $i", depth: if i % 10 == 0 { 0 } else { 1 }, gain: 0.5 }) }
+    let s = back(song)?
+    assert s.tracks.len() == 200
+    for i in 0..200 { assert s.tracks[i].name == "Track $i" && s.tracks[i].parent == if i % 10 == 0 { .None } else { .Some(i - i % 10) } }
+}
+
+test "a track cannot skip a level, and numbers that are none do no harm" {
+    let song = OutSong { bpm: 120.0, loop_end: std.f64.NAN, tracks: [OutTrack { name: "A", depth: 7 }, OutTrack { name: "B", depth: 9, gain: std.f64.NAN, pan: 7.0 }, OutTrack { name: "C", depth: 9 }] }
+    let s = back(song)?
+    assert [t.parent for t in s.tracks] == [.None, .Some(0), .Some(1)]
+    assert s.tracks[1].gain == 0.0 && s.tracks[1].pan == 1.0 && s.loop_end == 0.0
+}
+
+test "sends, envelopes and the delay of a track" {
+    let song = OutSong { master_gain: 0.5, master_volume: [OutPoint { at: 1.0, value: 0.25 }], tracks: [
+        OutTrack {
+            name: "Vocal", gain: 0.5, pan: 0.5, delay: -0.0125, volume: [OutPoint { at: 0.0, value: 1.5 }, OutPoint { at: 2.0, value: 0.0 }]
+            pans: [OutPoint { at: 0.0, value: -0.5 }]
+            sends: [OutSend { to: 1, gain: 0.25 }, OutSend { to: 2, gain: 0.5, before: true, volume: [OutPoint { at: 3.0, value: 0.75 }] }, OutSend { to: 9, gain: 1.0 }]
+        }
+        OutTrack { name: "Reverb" }
+        OutTrack { name: "Echo" }
+    ] }
+    let text = write(song)
+    let _ = read(std.bytes.of_str(text))?
+    // The fader works on top of an envelope, so it rests, and a pan envelope is upside down.
+    assert text.contains("NAME \"Vocal\"\n    PEAKCOL 16777216\n    AUTOMODE 0\n    VOLPAN 1 0 -1 -1 1\n")
+    assert text.contains("PLAYOFFS -0.0125 0\n")
+    assert text.contains("<VOLENV2\n      ACT 1 -1\n      VIS 1 1 1\n      ARM 0\n      PT 0 1.5 0\n      PT 2 0 0\n    >\n")
+    assert text.contains("<PANENV2\n      ACT 1 -1\n      VIS 1 1 1\n      ARM 0\n      PT 0 0.5 0\n    >\n")
+    assert text.contains("NAME \"Reverb\"\n    PEAKCOL 16777216\n    AUTOMODE 0\n    VOLPAN 1 0 -1 -1 1\n    MUTESOLO 0 0 0\n    ISBUS 0 0\n    MAINSEND 1 0\n    AUXRECV 0 0 0.25 0 0 0 0 0 0 -1 0 -1\n  >\n")
+    assert text.contains("AUXRECV 0 3 1 0 0 0 0 0 0 -1 0 -1\n    <AUXVOLENV\n      ACT 1 -1\n      VIS 1 1 1\n      ARM 0\n      PT 3 0.75 0\n    >\n")
+    assert text.contains("MASTER_VOLUME 1 0 -1 -1 1\n  <MASTERVOLENV2\n") && std.text.split(text, "AUXRECV").len() == 3
+}
+
+test "changes of tempo and meter" {
+    let text = write(OutSong { bpm: 120.0, tempos: [OutTempo { at: 0.0, bpm: 120.0, beats: 4 }, OutTempo { at: 2.0, bpm: 120.0, slides: true }, OutTempo { at: 3.5, bpm: 90.0, beats: 3 }, OutTempo { at: 5.0, bpm: 90.0, beats: 7, value: 8 }] })
+    assert text.contains("  <TEMPOENVEX\n    ACT 1 -1\n    PT 0 120 1 262148 0 1\n    PT 2 120 0\n    PT 3.5 90 1 262147 0 1\n    PT 5 90 1 524295 0 1\n  >\n")
+    let _ = read(std.bytes.of_str(text))?
+}
+
+test "notes and wheels become messages in order" {
+    let part = OutPart {
+        length: 2.0
+        notes: [OutNote { start: 1.0, length: 0.5, key: 60, velocity: 1.0 }, OutNote { start: 0.0, length: 1.0, key: 60, velocity: 0.5 }, OutNote { start: 1.0, length: 0.0, key: 64, velocity: 0.0 }, OutNote { start: 0.0, length: 1.0, key: 200, velocity: 1.0 }]
+        bend: [OutPoint { at: 0.0, value: 0.0 }, OutPoint { at: 1.0, value: 0.0 }, OutPoint { at: 1.0, value: -1.0 }]
+        modulation: [OutPoint { at: 1.5, value: 0.0 }, OutPoint { at: 1.5625, value: 1.0 }]
+    }
+    let text = write(OutSong { tracks: [OutTrack { name: "Keys", items: [OutItem { name: "Riff", start: 0.0, dur: 1.0, holds: .Midi { part } }] }] })
+    let rows: Vec<str> = ["HASDATA 1 960 QN", "E 0 e0 00 40", "E 0 90 3c 40", "E 960 80 3c 00", "E 0 e0 01 00", "E 0 90 3c 7f", "E 0 90 40 01", "E 1 80 40 00", "E 479 80 3c 00", "E 0 b0 01 00", "E 30 b0 01 40", "E 30 b0 01 7f", "E 420 b0 7b 00"]
+    assert text.contains("        ${std.text.join(rows, "\n        ")}\n      >\n")
+    let _ = read(std.bytes.of_str(text))?
+}

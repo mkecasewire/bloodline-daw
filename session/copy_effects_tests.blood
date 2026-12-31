@@ -192,3 +192,166 @@ test "a setting with automation follows its lane in A and in B" {
     // Without the lane each has its own value again.
     assert s.set_lane_points(of, []) && s.switch_settings(8) && feedback(s) == 70.0
 }
+
+// Whether the saved song can be opened.
+priv fn opens(s: Session) -> bool {
+    let other = Session.new()
+    try { other.load(std.bytes.of_str(s.save()))? } catch { LoadError { .. } => return false }
+    other.project().tracks == s.project().tracks
+}
+
+priv fn player_of(s: Session, track: u32) -> u32 { if s.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 } }
+
+test "every kind of instrument is copied to another track with its settings, automation and motion" {
+    let kinds: Vec<u32> = catalog.INSTRUMENTS.to_vec()
+    kinds.push(catalog.HARDWARE)
+    kinds.push(PLUGIN)
+    for kind in kinds {
+        let s = fixture()
+        let id = if kind == PLUGIN { s.set_plugin_instrument(1, ID, "Keys", "Maker") ?? 0 }
+            else if kind == catalog.SAMPLED { s.set_sampled(1, sampled_zones(), [1, 1]) ?? 0 } else { s.set_instrument(1, kind) ?? 0 }
+        assert id != 0
+        if kind == PLUGIN { assert s.set_plugin_state(id, "AAEC") }
+        if catalog.sample_count(kind) > 0 { assert s.set_device_sample(id, 0, 1) }
+        if kind == catalog.HARDWARE { assert s.set_outlet(id, Outlet { port: "Desk synth", names: ["Cutoff"] }) }
+        let of = Control { track: 1, target: id, param: 0 }
+        if catalog.param(kind, 0) is .Some(p) { assert s.set_device_param(id, 0, p.max) }
+        if s.can_swing(of) { assert s.set_motion(of, Motion { param: 0, shape: 1, beats: 2.0, depth: 0.5 }) }
+        if s.control_range(of) is .Some(r) { assert s.set_lane_points(of, curve([(0.0, r.min), (4.0, r.max)])) }
+        // The other track has an instrument of its own, which goes, and an effect, which stays.
+        let old = s.set_instrument(2, catalog.ORGAN) ?? 0
+        let effect = s.add_effect(2, catalog.DELAY, 0) ?? 0
+        let before = s.project().to_owned()
+        let samples = s.samples.len()
+        let placed = s.paste_effects(s.copy_instrument(1), 2, 0)
+        assert placed.ids.len() == 1 && player_of(s, 2) == placed.ids[0] && s.device(old).is_none() && chain_ids(s, 2) == [effect]
+        let .Some(a) = s.device(id) else { assert false; return }
+        let .Some(b) = s.device(placed.ids[0]) else { assert false; return }
+        assert b == Device { id: placed.ids[0], ..a.to_owned() } && s.samples.len() == samples
+        let lanes = if s.track(2) is .Some(t) { t.lanes.clone() } else { [] }
+        assert lanes.len() == if s.control_range(of).is_some() { 1 } else { 0 } && lanes.view_of().all({ l => l.target == placed.ids[0] })
+        // What is saved opens again.
+        assert opens(s)
+        assert s.undo() && s.project() == before && s.redo() && player_of(s, 2) == placed.ids[0]
+    }
+}
+
+test "an instrument goes only onto an ordinary track" {
+    let s = rack()
+    let held = s.copy_instrument(1)
+    assert held.len() == 1 && held[0].is_instrument() && s.copy_instrument(2).is_empty() && s.copy_instrument(99).is_empty()
+    let before = s.project().to_owned()
+    for track in [0u32, 4, 5, 99] { assert s.paste_effects(held, track, 0).ids.is_empty() && s.paste_sound(held, track).ids.is_empty() && s.project() == before }
+    assert s.add_track_like(4, held).is_none() && s.project() == before
+}
+
+test "the sound of a track is its effects on notes, its instrument and its effects, and takes the place of another" {
+    let s = rack()
+    let arp = s.add_effect(1, catalog.NOTE_ARPEGGIATOR, 0) ?? 0
+    assert s.set_instrument(2, catalog.ORGAN).is_some() && s.add_effect(2, catalog.REVERB, 0).is_some()
+    let clip = put_clip(mut s, 2, 0.0, 2.0)
+    let held = s.copy_sound(1)
+    assert held.len() == 4 && s.device(arp).is_some()
+    let placed = s.paste_sound(held, 2)
+    assert effect_kinds(s, 2) == [catalog.NOTE_ARPEGGIATOR, catalog.EQUALISER, catalog.DELAY] && placed.ids.len() == 4
+    assert player_of(s, 2) == placed.ids[1] && s.device(placed.ids[1]) is .Some(d) && d.kind == catalog.SAMPLER && s.clip(clip).is_some()
+    assert s.undo() && effect_kinds(s, 2) == [catalog.REVERB] && s.device(player_of(s, 2)) is .Some(o) && o.kind == catalog.ORGAN
+    // Without an instrument among them the one that is there stays.
+    assert s.add_effect(4, catalog.LIMITER, 0).is_some() && s.paste_sound(s.copy_sound(4), 2).ids.len() == 1
+    assert effect_kinds(s, 2) == [catalog.LIMITER] && s.device(player_of(s, 2)) is .Some(p) && p.kind == catalog.ORGAN
+    // Onto the track it came from, too.
+    assert s.paste_sound(held, 1).ids.len() == 4 && effect_kinds(s, 1).len() == 3
+    // A new track with it lies below, without clips.
+    let made = s.add_track_like(2, held) ?? 0
+    assert s.project().tracks[2].id == made && s.project().tracks[2].name == "B" && effect_kinds(s, made).len() == 3
+    assert s.project().clips.view_of().all({ c => c.track != made }) && s.undo() && s.track(made).is_none()
+}
+
+test "a macro comes along with what it moves of the copied devices, and with its automation" {
+    let s = rack()
+    let (cutoff, delay) = (Control { track: 1, target: 6, param: 3 }, Control { track: 1, target: 8, param: 1 })
+    let macro = s.move_by(cutoff, .None, .None) ?? cutoff
+    assert s.move_by(delay, .Some(0), .None).is_some() && s.move_by(Control { track: 1, target: 0, param: VOLUME }, .Some(0), .None).is_some()
+    assert s.name_macro(macro, "Tone") && s.set_lane_points(macro, curve([(0.0, 0.0), (4.0, 1.0)]))
+    // Track 2 has one already.
+    let own = s.set_instrument(2, catalog.SYNTH) ?? 0
+    let eq = s.add_effect(2, catalog.EQUALISER, 0) ?? 0
+    assert s.move_by(Control { track: 2, target: eq, param: 1 }, .None, .None).is_some()
+    let placed = s.paste_effects(s.copy_sound(1), 2, 16)
+    let all = s.macros(2)
+    assert all.len() == 2 && all[1].slot == 1 && all[1].name == "Tone" && [x.target for x in all[1].moves] == [placed.ids[0], placed.ids[2]]
+    let lanes = if s.track(2) is .Some(t) { t.lanes.clone() } else { [] }
+    assert lanes.len() == 1 && lanes[0].target == 0 && lanes[0].param == MACRO + 1 && s.device(own).is_none()
+    // Only the settings, if that is what the person wants.
+    let bare = s.paste_effects([x.bare() for x in s.copy_sound(1)], 3, 0)
+    assert bare.ids.len() == 3 && s.macros(3).is_empty() && s.track(3) is .Some(u) && u.lanes.is_empty()
+    // The place of a macro that goes with the old devices is free again, and its automation does not reach the new one.
+    let again = s.paste_sound(s.copy_sound(1), 1)
+    assert again.left_out == 0 && s.macros(1).len() == 2 && s.track(1) is .Some(v) && v.lanes.len() == 2
+}
+
+test "macros without a free place stay behind, and their devices do not" {
+    let s = rack()
+    assert s.move_by(Control { track: 1, target: 8, param: 1 }, .None, .None).is_some()
+    let eq = s.add_effect(2, catalog.EQUALISER, 0) ?? 0
+    for i in 0..MAX_MACROS { assert s.move_by(Control { track: 2, target: eq, param: i }, .None, .None).is_some() }
+    let placed = s.paste_effects(s.copy_effects([8]), 2, 9)
+    assert placed.ids.len() == 1 && placed.left_out == 1 && s.macros(2).len() == MAX_MACROS.to_u64()
+}
+
+test "an instrument does not follow the track that it plays on" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.SYNTH) ?? 0
+    assert s.set_motion(Control { track: 1, target: id, param: 3 }, follow_motion(2))
+    let placed = s.paste_effects(s.copy_instrument(1), 2, 0)
+    assert placed.cut_off == 1 && s.device(placed.ids[0]) is .Some(d) && d.motions.is_empty()
+    assert opens(s)
+    let other = s.paste_effects(s.copy_instrument(1), 3, 0)
+    assert other.cut_off == 0 && s.device(other.ids[0]) is .Some(e) && e.motions.len() == 1 && e.motions[0].track == 2
+}
+
+test "A and B of an instrument come along" {
+    let s = rack()
+    assert s.set_device_sample(6, 0, 1) && s.switch_settings(6) && s.set_device_sample(6, 0, 0) && s.set_device_param(6, 0, 1.0)
+    let copy = s.paste_effects(s.copy_instrument(1), 2, 0).ids[0]
+    assert s.compared(copy) == (true, true) && s.switch_settings(copy)
+    assert s.device(copy) is .Some(d) && d.samples == [1] && d.params[0] != 1.0 && s.compared(6) == (true, true)
+}
+
+test "a copy goes into another song with its own recordings, and follows no track there" {
+    let s = rack()
+    assert s.set_device_sample(6, 0, 1) && s.switch_settings(6)
+    let comp = s.add_effect(1, catalog.COMPRESSOR, 9) ?? 0
+    assert s.set_device_key(comp, 2, true) && s.set_motion(Control { track: 1, target: 8, param: 0 }, follow_motion(1))
+    assert s.set_motion(Control { track: 1, target: 7, param: 1 }, follow_motion(2))
+    let long = "QUJD".repeat(1000)
+    let plugin = s.add_plugin(1, ID, "Verb", "Maker", 9) ?? 0
+    assert s.set_plugin_state(plugin, long)
+    let held = [x.for_other_song() for x in s.copy_sound(1)]
+    assert held[0].recordings() == [1]
+    // The same numbers stand for other things there.
+    let other = fixture()
+    let same = add_sample(mut other, 8000)
+    let placed = other.paste_sound([x.with_recordings([(1, same)]) for x in held], 3)
+    assert placed.ids.len() == 5 && placed.cut_off == 0
+    assert other.device(placed.ids[0]) is .Some(a) && a.samples == [same] && other.compared(placed.ids[0]) == (true, true)
+    assert other.switch_settings(placed.ids[0]) && other.device(placed.ids[0]) is .Some(b) && b.samples == [same]
+    assert other.device(placed.ids[1]) is .Some(c) && c.motions.is_empty()
+    assert other.device(placed.ids[2]) is .Some(d) && d.motions.len() == 1 && d.motions[0].track == 3
+    assert other.device(placed.ids[3]) is .Some(e) && e.key == 0 && !e.key_before
+    assert other.device(placed.ids[4]) is .Some(f) && f.plugin is .Some(x) && other.settings(x.state) == long
+    // On the main track nothing has a track of its own to follow.
+    let main = other.paste_effects(held[1..], 0, 0)
+    assert main.ids.len() == 4 && other.project().main_effects.view_of().all({ x => x.motions.is_empty() && x.key == 0 })
+    assert opens(other)
+    // A recording that did not come leaves an empty slot.
+    assert other.device(other.paste_effects([held[0].with_recordings([])], 1, 0).ids[0]) is .Some(g) && g.samples == [0]
+}
+
+test "an undone edit is still there to repeat after switching between A and B" {
+    let s = rack()
+    assert s.set_track_gain(1, 0.25) && s.undo()
+    assert s.switch_settings(8)
+    assert s.redo() && s.track(1) is .Some(t) && t.gain == 0.25
+    assert s.undo() && s.track(1) is .Some(u) && u.gain != 0.25
+}

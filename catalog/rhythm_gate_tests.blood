@@ -1,0 +1,12 @@
+namespace catalog
+
+test "Rhythm keeps its number, its settings and thirty rhythms with names" {
+    assert NOTE_RHYTHM == 212 && is_note_effect(NOTE_RHYTHM) && kind_name(NOTE_RHYTHM) == .Some("Rhythm") && param_count(NOTE_RHYTHM) == 42
+    for x in params(NOTE_RHYTHM) { assert x.accepts(x.default) }
+    for i in 0..RHYTHMS.len {
+        let (name, steps) = RHYTHMS[i]
+        assert rhythm_name(false, i.to_u32() + 2) == name && steps.len() >= 1 && steps.len() <= RHYTHM_MOST.to_u64()
+        for b in std.bytes.of_str(steps) { assert b == 120 || b == 88 || b == 45 || b == 46 }
+        for k in 0..i { assert RHYTHMS[k].0 != name && RHYTHMS[k].1 != steps }
+    }
+}
