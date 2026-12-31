@@ -242,7 +242,7 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
     let time = STRUM
     for more in d.all(d.child(n, "XProperties"), "XProperty") {
         // In parts of a quarter note.
-        if d.attr(more, "id") == "687935489" && number(d.word(more, "Int")) is .Some(x) && x > 0 { time = x.to_f64() / 960.0 }
+        if d.attr(more, "id") == "687935489" && number(d.word(more, "Int")) is .Some(ticks) && ticks > 0 { time = ticks.to_f64() / 960.0 }
     }
     strum(mut score.parts[p].bars[bar], first, start, time, way != "Up")
 }

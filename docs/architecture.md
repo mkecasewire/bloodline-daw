@@ -52,7 +52,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `score/` | pure Blood package | turning notes into sheet music and writing MusicXML |
 | `engrave/` | pure Blood package | placing written pitches on staves for the screen and print viewer |
-| `scoreread/` | pure Blood package | reading MusicXML into notes as they are played; `web/score.js` unpacks `.mxl` first |
+| `scoreread/` | pure Blood package | reading MusicXML and scores of MuseScore into notes as they are played; `web/score.js` unpacks `.mxl` and `.mscz` first |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends, loops |
 | `beats/` | Blood package, builds `beats.wasm` | beats and bars of live playing, and the map that makes them even |

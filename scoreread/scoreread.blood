@@ -78,8 +78,7 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     while doc.next(root) != 0 && !doc.is(root, "museScore") && !doc.is(root, "score-partwise") && !doc.is(root, "score-timewise") { root = doc.next(root) }
     if doc.is(root, "museScore") {
         let more: Vec<str> = []
-        let old = (number(doc.attr(root, "version")) ?? 0.0) < 3.0
-        let text = if old { muse_renewed(doc, root, mut more)? } else { musescore_text(doc, root, mut more)? }
+        let text = muse_rewritten(move doc, root, mut more)?
         let m = read(std.bytes.of_str(text))?
         m.left_out.append_move(move more)
         return m
@@ -127,6 +126,12 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     out.words = words_of(players, sung)
     out.left_out = lost.lines()
     out
+}
+
+// A score of MuseScore 3 and later as MusicXML, and an older one in the form of version 3. The elements are gone when what it wrote is
+// read, for that takes as much memory again.
+priv fn muse_rewritten(move d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } {
+    if (number(d.attr(root, "version")) ?? 0.0) < 3.0 { muse_renewed(d, root, mut more)? } else { musescore_text(d, root, mut more)? }
 }
 
 // A part as the head of the file describes it, and its bars.

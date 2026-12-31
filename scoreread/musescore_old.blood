@@ -73,7 +73,10 @@ fn muse_renewed(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } 
     if score == 0 { score = root }
     let bodies = [[m for m in d.all(s, "Measure") if !d.has(m, "multiMeasureRest")] for s in d.all(score, "Staff")]
     let cells: u64 = 0
-    for b in bodies { cells += b.len() }
+    for b in bodies {
+        if b.len() > MAX_BARS { fail refuse("it has more than $MAX_BARS bars") }
+        cells += b.len()
+    }
     if cells > MAX_CELLS { fail refuse("it has too many parts and bars") }
     let first: Vec<u32> = if bodies.is_empty() { [] } else { bodies[0].clone() }
     let time = old_time(d, score, first)

@@ -1,5 +1,6 @@
-/// Reads the files of MuseScore 3 and 4, and older ones that `musescore_old.blood` has renewed, by writing the same music as MusicXML, which then goes the usual way. What each element
-/// means was learned from the shape of such files and MuseScore's handbook; no code of MuseScore was used.
+/// Reads the files of MuseScore 3 and 4 by writing the same music as MusicXML, which then goes the usual way. `musescore_old.blood` brings
+/// older ones into their form first. What each element means was learned from the shape of such files and MuseScore's handbook; no code
+/// of MuseScore was used.
 namespace scoreread
 
 // The staves of a part, by their number among all staves, and what holds for the whole part.
