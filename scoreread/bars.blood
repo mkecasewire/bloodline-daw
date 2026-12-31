@@ -99,6 +99,9 @@ struct PartBar {
     wedges: Vec<Wedge> = []
     graces: Vec<GraceGroup> = []
     pairs: Vec<Pair> = []
+    // Ends of a tremolo at the two edges of the bar, counted from 1.
+    incoming: u32 = 0
+    outgoing: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -182,7 +185,8 @@ fn PartReader.bar(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut lost: Los
         c = d.next(c)
     }
     r.place_graces(mut out, false)
-    if r.waits > 0 { r.waits = 0; lost.ornaments += 1 }
+    out.outgoing = r.waits
+    r.waits = 0
     bar.length = std.f64.max(bar.length, end)
     out.sounds.sort_by { a, b => by_beat(a.at, b.at).then(a.pitch.cmp(b.pitch)) }
     follow_signs(mut out.sounds)
@@ -373,7 +377,14 @@ priv fn PartReader.take_turns(mut r: PartReader, turn: Option<(bool, u32)>, mut 
         return
     }
     if r.plain { return }
-    if r.waits == 0 { lost.ornaments += 1; return }
+    if r.waits == 0 {
+        if r.last > NEAR || out.incoming != 0 { lost.ornaments += 1; return }
+        out.pairs.push(Pair { strokes, to: 0.0 })
+        out.incoming = out.pairs.len().to_u32()
+        r.pair = out.incoming
+        r.second = true
+        return
+    }
     let k = (r.waits - 1).to_u64()
     if (out.pairs[k].to - r.last).abs() > NEAR { return }
     out.pairs[k].found = true

@@ -125,6 +125,7 @@ priv fn read_as(data: [u8], plain: bool) -> Music fails { Refused } {
     for staff in mut staves {
         set_velocities(mut staff, starts, mut lost)
         for i in 0..staff.len() { decorate(mut staff[i], bars[i], mut count)? }
+        across_bars(mut staff, bars, mut count, mut lost)?
     }
     hold(mut bars)
     let order = play_order(bars, mut lost)?

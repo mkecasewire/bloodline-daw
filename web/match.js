@@ -60,10 +60,11 @@ export function measureReference(referenceExports, rate, left, right = left) {
 
 /**
  * Renders the plan and matches it in `match-worker.js`.
+ * `span` are options of `renderMix` that say where the song ends.
  * `goal` is 0..3 for presets or 4 for a measured `reference` profile (9 numbers).
  * `amount` is a percentage from 0 to 100.
  */
-export async function matchMix({ plan, rate, goal, reference = null, amount, sample }, { signal, onProgress = () => {} } = {}) {
+export async function matchMix({ plan, span, rate, goal, reference = null, amount, sample }, { signal, onProgress = () => {} } = {}) {
   signal?.throwIfAborted()
   const worker = new Worker(new URL('./match-worker.js', import.meta.url), { type: 'module' })
   let settle
@@ -103,7 +104,7 @@ export async function matchMix({ plan, rate, goal, reference = null, amount, sam
         await ask({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer))
       }
     }
-    return { ...(await ask({ type: 'match', plan, seconds: planSeconds(plan), goal, reference, amount })), missing }
+    return { ...(await ask({ type: 'match', plan, span, seconds: planSeconds(plan), goal, reference, amount })), missing }
   } finally {
     signal?.removeEventListener('abort', abort)
     worker.terminate()
@@ -149,7 +150,7 @@ function createComparison(context, { before, after, report, rate }) {
  * Connects the "Match a song" panel to the host.
  * `send(state, values, text)` calls `app_match`.
  */
-export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references, store, exports }) {
+export function createMatch({ context, sample, readPlan, readSpan = () => ({}), send, position, pickFile, decodeAudio, report, monitor, references, store, exports }) {
   let job = null
   let result = null
   let comparison = null
@@ -216,7 +217,7 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
         throw Error(`This song needs more memory than there is: it lasts ${minutes(seconds)},\nand this computer can match about ${minutes(most)}. Nothing was started.`)
       }
       const made = await matchMix(
-        { plan, rate, goal, reference: goal === 4 ? referenceProfile : null, amount, sample },
+        { plan, span: readSpan(), rate, goal, reference: goal === 4 ? referenceProfile : null, amount, sample },
         { signal: mine.signal, onProgress: (step, part) => job === mine && send(step, [part]) },
       )
       if (job !== mine) return
