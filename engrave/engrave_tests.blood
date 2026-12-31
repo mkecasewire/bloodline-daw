@@ -11,3 +11,20 @@ test "middle C is a ledger line below treble and above bass" {
     let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0], "", false)
     assert text.contains("\"y\":10,") && text.contains("\"y\":-2,")
 }
+
+priv fn hat(at: u64, pitch: u8) -> score.Event {
+    let head = score.Head { pitch, step: 4, octave: 5, alter: 0, shape: if pitch == 46 { .CircleCross } else { .Cross } }
+    score.Event { at, length: 24, value: .Quarter, heads: [head] }
+}
+
+test "an open hi-hat has a circle and only the closed one that ends it a plus" {
+    let clap = score.Event { at: 0, length: 96, value: .Whole, heads: [score.Head { pitch: 39, step: 0, octave: 5, alter: 0, shape: .Diamond }] }
+    let drums = score.Staff { clef: .Percussion, measures: [score.Measure { voices: [[hat(0, 42), hat(24, 46), hat(48, 42), hat(72, 42)], [clap]] }] }
+    let bar = score.Bar { start: 0, length: 96, numerator: 4, denominator: 4, sharps: 0, minor: false }
+    let part = score.Part { name: "Kit", channel: 9, drums: true, staves: [drums] }
+    let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0], "", false)
+    let marks: Vec<str> = []
+    for piece in text.split("\"mark\":\"") { marks.push(piece[0..1].clone()) }
+    assert std.text.join(marks, "") == "{\"o+\"\""
+    assert text.contains("\"y\":3,\"pitch\":39,\"sign\":\"\",\"shape\":\"diamond\"")
+}
