@@ -212,6 +212,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
+  [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
