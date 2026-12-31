@@ -355,7 +355,7 @@ priv fn deep_look(mut u: DeepEnd, x: f64, early: f64, level: f64) {
     if u.power[0] < 1.5 * u.usual { u.armed = true }
     // The first low pass hears a sharp attack before the slower power estimate. Fade the previous tone as soon as
     // the new peak alone exceeds the threshold, so the tail is out of the way when the new lows arrive.
-    let attack = std.num.max(u.power[0], early * early)
+    let attack = if kicks { std.num.max(u.power[0], early * early) } else { u.power[0] }
     if u.wait == 0 && u.armed && attack > DEEP_HIT * u.usual && std.f64.sqrt(attack) > std.num.max(u.floor, 0.5 * u.now) {
         u.armed = false
         u.wait = frames_in(DEEP_WAIT_S, 1.0 / look_s)
