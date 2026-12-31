@@ -1757,6 +1757,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** The number of the open song. */
     song: () => song,
 
+    /** Does `work`, which writes something beside the songs. If the disk is full, what can be made again gives way, as for a song. */
+    squeeze,
+
     /**
      * The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. `search` adds what the search needs. It is the
      * build of the app, which tries songs again that another build could not read.

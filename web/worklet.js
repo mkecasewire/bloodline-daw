@@ -300,6 +300,10 @@ class Player extends AudioWorkletProcessor {
       case 'launch':
         this.launches.push(message)
         return
+      case 'launches':
+        // In one message, so that no block comes between them.
+        this.launches.push(...message.all)
+        return
       case 'count':
         this.dropLaunches()
         if (this.count) this.answerCount(-1)

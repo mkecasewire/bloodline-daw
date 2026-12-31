@@ -7,7 +7,10 @@ import { lend, pull } from './wasm.js'
 export const SYNC_KEY = 'midi-sync'
 // The numbers of `app_sync`.
 export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
-const NO_FULL = 'Without permission for all MIDI messages, timecode is sent only while the song plays.'
+const NO_FULL = 'Some MIDI is not allowed. Timecode is sent only during playback.'
+const STILL_NO = 'Still refused. Allow MIDI for this page in the browser settings.'
+// ms that a follower which was made anew has to find its leader again.
+const REJOIN = 1500
 const MIN_OFFSET = -100
 const MAX_OFFSET = 100
 const MOST_PORTS = 16
@@ -38,14 +41,18 @@ export function sameDevice(a, b) {
 
 function loadSaved(settings) {
   const raw = settings?.get?.(SYNC_KEY)
-  if (!raw || typeof raw !== 'object') return { on: false, input: '', outputs: [], ...timecodeOf() }
+  if (!raw || typeof raw !== 'object') return { on: false, input: '', outputs: [], names: {}, ...timecodeOf() }
   const outputs = Array.isArray(raw.outputs)
     ? raw.outputs
         .filter((item) => item && typeof item.id === 'string' && item.id)
         .slice(0, MOST_PORTS)
         .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
     : []
-  return { on: !!raw.on, input: typeof raw.input === 'string' ? raw.input : '', outputs, ...timecodeOf(raw) }
+  const names = {}
+  if (raw.names && typeof raw.names === 'object') {
+    for (const [id, name] of Object.entries(raw.names)) if (typeof name === 'string') names[id] = name.slice(0, 200)
+  }
+  return { on: !!raw.on, input: typeof raw.input === 'string' ? raw.input : '', outputs, names, ...timecodeOf(raw) }
 }
 
 /**
@@ -72,6 +79,9 @@ export function createSyncPanel({
   let state = SYNC_STATE.off
   let on = false
   let following = ''
+  // Whether the song runs by the other machine now; its loop rests meanwhile.
+  let leads = false
+  let rejoin = -Infinity
   let problem = ''
   let activeInput
   let activeOutputs = []
@@ -182,84 +192,161 @@ export function createSyncPanel({
 
   const nameOf = (port) => (port.name || port.id).replaceAll('\n', ' ')
 
+  /** What was chosen stays in the list while it is unplugged, or the app would forget it with the next change. */
+  function addMissing(list, choices) {
+    for (const { id, offset = 0 } of choices) {
+      if (list.some((port) => port.id === id)) continue
+      if (list.length === MOST_PORTS) list.splice(list.findLastIndex((port) => !port.on), 1)
+      list.push({ id, name: `${saved.names[id] ?? 'A device'} (not connected)`, on: true, offset })
+    }
+  }
+
+  /** Keeps the names of the chosen devices for when they are unplugged. */
+  function saveNames() {
+    const ports = [...listPorts(midi?.inputs), ...listPorts(midi?.outputs)]
+    const names = {}
+    for (const id of [saved.input, ...saved.outputs.map((choice) => choice.id)]) {
+      const port = ports.find((port) => port.id === id)
+      const name = port ? nameOf(port) : saved.names[id]
+      if (name) names[id] = name
+    }
+    if (JSON.stringify(names) === JSON.stringify(saved.names)) return
+    saved = { ...saved, names }
+    save()
+  }
+
   function pushState() {
     const ui = getUi?.()
     if (!ui?.exports?.app_sync) return
-    const inputs = listPorts(midi?.inputs).map((port) => ({
-      id: port.id,
-      name: (port.name || port.id).replaceAll('\n', ' '),
-      on: !!activeInput && activeInput.id === port.id,
-    }))
+    const inputs = listPorts(midi?.inputs).map((port) => ({ id: port.id, name: nameOf(port), on: activeInput?.id === port.id }))
     const outputs = listPorts(midi?.outputs).map((port) => {
       const chosen = activeOutputs.find((item) => item.port.id === port.id)
-      return {
-        id: port.id,
-        name: (port.name || port.id).replaceAll('\n', ' '),
-        on: !!chosen,
-        offset: chosen ? chosen.offset : 0,
-      }
+      return { id: port.id, name: nameOf(port), on: !!chosen, offset: chosen ? chosen.offset : 0 }
     })
-    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs, timecode: saved.timecode, rate: saved.rate, start: saved.start }))
+    if (on) {
+      addMissing(inputs, saved.input ? [{ id: saved.input }] : [])
+      addMissing(outputs, saved.outputs)
+    }
+    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs, timecode: saved.timecode, rate: saved.rate, start: saved.start, leads, partial: partial() }))
     lend(ui.exports, [payload], (ptr, len) => ui.exports.app_sync(ui.handle, state, ptr, len))
     ui.wake?.()
   }
 
-  function stopLinks() {
-    sender?.close()
-    sender = undefined
+  /** Whether the browser keeps back the messages that timecode needs at rest. */
+  const partial = () => on && saved.timecode && midi?.sysexEnabled === false
+
+  /** Tells the app when the other machine begins or ends to lead. */
+  function follow() {
+    const status = follower.update(now())
+    const next = saved.timecode ? status.leads : status.playing
+    if (next) rejoin = -Infinity
+    if (next !== leads && (next || now() >= rejoin)) {
+      leads = next
+      pushState()
+    }
+    return status
+  }
+
+  function unlinkInput() {
     if (activeInput) activeInput.onmidimessage = null
     activeInput = undefined
     follower = undefined
-    activeOutputs = []
     following = ''
-    if (timer !== undefined) {
+    leads = false
+    rejoin = -Infinity
+  }
+
+  function unlinkOutputs() {
+    sender?.close()
+    sender = undefined
+    activeOutputs = []
+  }
+
+  function setPolling(wanted) {
+    if (wanted && timer === undefined) timer = setTimer(tick, pollMs)
+    else if (!wanted && timer !== undefined) {
       clearTimer(timer)
       timer = undefined
     }
   }
 
-  function rebuild() {
-    stopLinks()
-    if (!on || !midi) return
-    const inputs = listPorts(midi.inputs)
-    const outputs = listPorts(midi.outputs)
-    const wantedIn = saved.input ? inputs.find((port) => port.id === saved.input) : undefined
-    if (wantedIn) {
-      activeInput = wantedIn
-      following = nameOf(wantedIn)
-      follower = (saved.timecode ? createTimecodeFollower : createMidiFollower)({
-        player: saved.timecode ? timePlayer : player,
-        start: saved.start,
-        now,
-        onProblem(message) {
-          audio.stop?.()
-          problem = message
-          following = ''
-          report(message)
-          pushState()
-        },
-      })
-      wantedIn.onmidimessage = follower.receive
+  function stopLinks() {
+    unlinkOutputs()
+    unlinkInput()
+    setPolling(false)
+  }
+
+  function linkInput(wantedIn) {
+    const led = leads && activeInput?.id
+    unlinkInput()
+    if (!wantedIn) return
+    activeInput = wantedIn
+    following = nameOf(wantedIn)
+    if (led === wantedIn.id) {
+      leads = true
+      rejoin = now() + REJOIN
     }
+    follower = (saved.timecode ? createTimecodeFollower : createMidiFollower)({
+      player: saved.timecode ? timePlayer : player,
+      start: saved.start,
+      now,
+      onProblem(message) {
+        audio.stop?.()
+        problem = message
+        following = ''
+        report(message)
+        pushState()
+      },
+    })
+    wantedIn.onmidimessage = (event) => {
+      follower.receive(event)
+      follow()
+    }
+  }
+
+  function linkOutputs(wanted) {
+    unlinkOutputs()
+    if (!wanted.length) return
+    activeOutputs = wanted
+    sender = saved.timecode
+      ? createTimecodeSender({ player: timePlayer, outputs: activeOutputs, rate: saved.rate, start: saved.start, full: midi.sysexEnabled !== false, now })
+      : createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+  }
+
+  /** Links the chosen devices. What goes on as it was is left alone unless `anew`, for a new link stops and starts. */
+  function rebuild(anew = false) {
+    if (!on || !midi) return stopLinks()
+    saveNames()
+    const outputs = listPorts(midi.outputs)
+    const wantedIn = saved.input ? listPorts(midi.inputs).find((port) => port.id === saved.input) : undefined
+    if (anew || wantedIn !== activeInput) linkInput(wantedIn)
     // Never both send to and follow the same device.
-    activeOutputs = saved.outputs
+    const wantedOut = saved.outputs
       .map((choice) => ({ port: outputs.find((port) => port.id === choice.id), offset: clampOffset(choice.offset) }))
       .filter((item) => item.port && (!activeInput || !sameDevice(item.port, activeInput)))
-    if (activeOutputs.length > 0) {
-      sender = saved.timecode
-        ? createTimecodeSender({ player: timePlayer, outputs: activeOutputs, rate: saved.rate, start: saved.start, full: midi.sysexEnabled !== false, now })
-        : createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+    const same = wantedOut.length === activeOutputs.length && wantedOut.every(({ port, offset }, i) => port === activeOutputs[i].port && offset === activeOutputs[i].offset)
+    if (anew || !same) linkOutputs(wantedOut)
+    setPolling(!!(sender || follower))
+  }
+
+  /** A device came or went. When it is the one that the song follows, the song stops, as when its signal ends. */
+  function portsChanged() {
+    const was = activeInput
+    const led = leads
+    rebuild()
+    if (was && led && !activeInput) {
+      audio.stop?.()
+      problem = `${nameOf(was)} was unplugged, so the song stopped.`
+      report(problem)
     }
-    if (sender || follower) {
-      timer = setTimer(tick, pollMs)
-    }
+    pushState()
   }
 
   function tick() {
     try {
       sender?.update()
       if (follower) {
-        const status = follower.update(now())
+        const status = follow()
         if (status.locked && activeInput) {
           const name = nameOf(activeInput) + (saved.timecode ? `, ${RATE_NAMES[status.rate]} frames a second` : '')
           if (following !== name || problem) {
@@ -296,8 +383,12 @@ export function createSyncPanel({
       return false
     }
     try {
-      if (!midi || (saved.timecode && !askedFull)) {
-        const access = await askMidi()
+      const again = askedFull && partial()
+      if (!midi || (saved.timecode && (!askedFull || again))) {
+        // Without an answer, what was allowed before goes on.
+        const access = (await askMidi().catch((error) => {
+          if (!midi) throw error
+        })) ?? midi
         if (!access) {
           state = SYNC_STATE.unavailable
           on = false
@@ -308,17 +399,15 @@ export function createSyncPanel({
         if (midi) midi.onstatechange = null
         midi = access
         midi.onstatechange = () => {
-          if (!on) return
-          rebuild()
-          pushState()
+          if (on) portsChanged()
         }
       }
       state = SYNC_STATE.on
       on = true
-      problem = saved.timecode && midi.sysexEnabled === false ? NO_FULL : ''
+      problem = partial() ? (again ? STILL_NO : NO_FULL) : ''
       saved = { ...saved, on: true }
       save()
-      rebuild()
+      rebuild(true)
       pushState()
       return true
     } catch (error) {
@@ -358,12 +447,14 @@ export function createSyncPanel({
           .slice(0, MOST_PORTS)
           .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
       : []
-    saved = { on: !!parsed.on, input: nextInput, outputs: nextOutputs, ...timecodeOf(parsed) }
+    const before = saved
+    saved = { on: !!parsed.on, input: nextInput, outputs: nextOutputs, names: saved.names, ...timecodeOf(parsed) }
     save()
     if (!saved.on) return disable()
     if (saved.timecode && !askedFull) return enable()
-    problem = ''
-    rebuild()
+    problem = partial() ? NO_FULL : ''
+    rebuild(['timecode', 'rate', 'start'].some((key) => saved[key] !== before[key]))
+    if (activeInput) following ||= nameOf(activeInput)
     pushState()
   }
 
@@ -386,7 +477,12 @@ export function createSyncPanel({
     resume,
     pushState,
     tick,
-    dispose: stopLinks,
+    /** The page goes away. It may come back as it was, so the app hears that nobody leads. */
+    dispose() {
+      const led = leads
+      stopLinks()
+      if (led) pushState()
+    },
     isOn: () => on,
     following: () => following,
   }

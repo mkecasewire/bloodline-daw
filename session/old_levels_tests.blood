@@ -1,0 +1,63 @@
+namespace session
+
+// A song with a Distortion on a track whose level is 1 Level, opened again as if version 132 had saved it.
+priv fn opened_before(s: Session) -> Session fails { LoadError } {
+    let old = Session.new()
+    old.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":132")))?
+    move old
+}
+
+priv fn song_with_level(values: [(u32, f64)]) -> (Session, u32, u32) {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let id = s.add_effect(track, catalog.DISTORTION, 0) ?? 0
+    for (param, value) in values { assert s.set_device_param(id, param, value) }
+    (move s, track, id)
+}
+
+priv fn old_value(s: Session, id: u32, param: u64) -> f64 { if s.device(id) is .Some(d) { d.params[param] } else { -99.0 } }
+
+test "an old song keeps its loudness where the match took back the level of a single band" {
+    let (s, _, id) = song_with_level([(10, -9.0)])
+    let main = s.add_effect(0, catalog.DISTORTION, 0) ?? 0
+    assert s.set_device_param(main, 10, 6.0) && s.keep_mix("First").is_some()
+    let old = opened_before(s)?
+    assert old_value(old, id, 10) == 0.0 && old_value(old, main, 10) == 0.0
+    assert old.p.mix_devices.len() == 2 && old.p.mix_devices.view_of().all({ d => d.params[10] == 0.0 })
+    // Saved now, a level is meant.
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert old_value(again, id, 10) == -9.0 && old_value(again, main, 10) == 6.0
+}
+
+test "several bands, no match and a feedback keep the level of an old song" {
+    for values in [[(0u32, 1.0f64), (10, -9.0)], [(7, 0.0), (10, -9.0)]] {
+        let (s, _, id) = song_with_level(values)
+        let old = opened_before(s)?
+        assert old.device(id) == s.device(id)
+    }
+    // The feedback hears the level, so the output takes it back.
+    let (s, _, id) = song_with_level([(13, 40.0), (10, -9.0), (8, 2.0)])
+    let old = opened_before(s)?
+    assert old_value(old, id, 10) == -9.0 && old_value(old, id, 8) == 11.0
+}
+
+test "what moved the level of a single band in an old song goes, unless the match moves too" {
+    for match_moves in [false, true] {
+        let (s, track, id) = song_with_level([(10, -9.0)])
+        let level = Control { track, target: id, param: 10 }
+        assert s.set_lane_points(level, [Point { beat: 0.0, value: -20.0 }, Point { beat: 4.0, value: 6.0 }])
+        if match_moves { assert s.set_lane_points(Control { param: 7, ..level }, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }]) }
+        let old = opened_before(s)?
+        assert old.p.tracks[0].lanes.len() == if match_moves { 2 } else { 0 }
+        assert old_value(old, id, 10) == if match_moves { -9.0 } else { 0.0 }
+    }
+    let (s, track, id) = song_with_level([(10, -9.0)])
+    let level = Control { track, target: id, param: 10 }
+    let .Some(knob) = s.move_by(level, .None, .None) else { assert false; return }
+    assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    let old = opened_before(s)?
+    assert old_value(old, id, 10) == 0.0 && old.p.tracks[0].lanes.len() == 1
+    // The macro stays, since automation turns it, and holds the level at 0 dB.
+    for at in [0.0f64, 0.3, 1.0] { assert std.f64.abs(36.0 * old.p.tracks[0].macros[0].moves[0].place(at) - 24.0) < 1e-9 }
+}

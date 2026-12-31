@@ -72,8 +72,8 @@ test "a captured performance has the switches that came by themselves, also thos
     assert r.m.song.set_row_tempo(row_id(r, 1), 150.0)
     r.redraw()
     r.click_on(0, "Capture")
-    // Said before anything is played.
-    assert r.m.notice.contains("tempos of rows are not written down")
+    // Their tempos are written down too, so there is no warning.
+    assert r.m.capture.on && r.m.notice.is_empty()
     r.m.transport(0.0, true)
     let (a, one, two) = (track_id(r, 0).to_f64(), cell_id(r, 0, 0).to_f64(), cell_id(r, 1, 0).to_f64())
     accept(mut r, 0, one.to_u32(), 0.0, 1.0)

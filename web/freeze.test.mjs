@@ -131,7 +131,7 @@ const SILENCE = { frames: 0, sides: [[], []] }
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
 // Where the menu keeps the effects that are not at its top.
-const GROUPS = { Limiter: 'Loudness', Chorus: 'Movement', Saturator: 'Colour' }
+const GROUPS = { Limiter: 'Loudness and tone', Chorus: 'Movement', Saturator: 'Colour' }
 
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
 function song(automated = true, instrument = 'Synth') {

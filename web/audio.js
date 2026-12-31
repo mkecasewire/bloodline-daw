@@ -568,17 +568,21 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      * `now`, `beat` or `bar`. A song at rest starts at `at` seconds. Resolves to `{ seq, code, frame, beat }`: 0 or why not,
      * as in `bl_launch`, the context's frame of the switch and the beat of the song there.
      */
-    async launch({ action, id = 0, grid = 'bar', expected = 0, at = position }) {
-      const starts = action === 'go' || action === 'row'
+    async launch(asked) {
+      return (await this.launchAll([asked]))[0]
+    },
+
+    /** Does that for several, which the engine gets before the same block, in their order. */
+    async launchAll(list) {
+      const starts = list.some(({ action }) => action === 'go' || action === 'row')
       if (starts) preview.stop()
-      const mine = ++launched
+      const all = list.map(({ action, id = 0, grid = 'bar', expected = 0, at = position }) => ({ seq: ++launched, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at }))
       await open()
       if (starts) resume()
-      if (failed) return { seq: mine, ...NO_ENGINE }
-      return new Promise((resolve) => {
-        launches.set(mine, resolve)
-        port.postMessage({ type: 'launch', seq: mine, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at })
-      })
+      if (failed) return all.map(({ seq }) => ({ seq, ...NO_ENGINE }))
+      const answers = all.map(({ seq }) => new Promise((resolve) => launches.set(seq, resolve)))
+      port.postMessage({ type: 'launches', all })
+      return Promise.all(answers)
     },
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
