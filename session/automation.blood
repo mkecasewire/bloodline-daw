@@ -99,7 +99,7 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
     if catalog.sets_delay(kind, index) { return .None }
-    if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
+    if kind == catalog.HARDWARE && !catalog.picks_program(kind, index) && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
     if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
@@ -429,6 +429,8 @@ priv fn edit_lane(mut s: Session, id: Control, f: ([Point], ControlRange) -> Vec
     let .Some(r) = limits_of(s.p, id) else { return false }
     let old = if s.lane(id) is .Some(l) { l.points.clone() } else { [] }
     let xs = tidy_points(r, f(old, r))
+    // Between two programs lie sounds that nobody asked for.
+    if picks_sound(s.p, id) { xs = tidy_points(r, held_until_next(xs)) }
     let before = s.p.clone()
     if id.track == 0 {
         put_lane(mut s.p.main_lanes, id, move xs)
