@@ -19,7 +19,7 @@ priv const RIFF_SONG: str = """
 test "a Guitar Pro file becomes tracks with instruments, drums, named parts and bends in one undo step" {
     let r = Rig.empty()
     assert r.m.import_guitarpro("riff", std.bytes.of_str(RIFF_SONG), -1.0, -1.0)
-    assert r.m.notice == "Imported 2 parts from riff at 96 BPM. Left out: the swing of the file."
+    assert r.m.notice == "Imported 2 parts from riff at 96 BPM."
     let p = r.m.song.project()
     assert track_names(r) == "Bass Kit" && [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.STRINGS, catalog.DRUMS]
     let clip = p.clips[0].clone()

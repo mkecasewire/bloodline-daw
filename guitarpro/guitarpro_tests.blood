@@ -199,7 +199,7 @@ test "bends, slides and vibrato turn the wheel, and playing styles change length
         Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, two: 2 }] }
         Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, flags: 4 }] }
         Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, kind: 3 }] }
-        // A grace note, and a trill that is left out.
+        // A grace note, and a trill.
         Strum { value: 0, plucks: [Pluck { string: 5, fret: 3, one: 16, two: 32, rest: [1, 6, 0, 1, 5, 1] }] }
     ])
     let got = read(f.out)?
@@ -208,8 +208,8 @@ test "bends, slides and vibrato turn the wheel, and playing styles change length
     // The slide reaches the next note as that begins.
     assert bent(t, 2.7) == 0.0 && bent(t, 2.99) > 0.8 && bent(t, 3.0) == 0.0
     assert t.bends.any({ b => b.beat > 4.0 && b.beat < 6.0 && b.value > 8192 }) && t.bends.any({ b => b.beat > 4.0 && b.beat < 6.0 && b.value < 8192 }) && bent(t, 6.0) == 0.0
-    assert show(t) == "62:0+200 60:200+100 61:300+100 64:400+200 67:600+103 69:700+100 40:800+25 40:900+100 40:1000+6 41:1088+13 43:1100+100"
-    assert t.notes[7].velocity < t.notes[6].velocity && got.left_out == ["trills and fast picking"]
+    assert show(t) == "62:0+200 60:200+100 61:300+100 64:400+200 67:600+103 69:700+100 40:800+25 40:900+100 40:1000+6 41:1088+13 43:1100+25 45:1125+25 43:1150+25 45:1175+25"
+    assert t.notes[7].velocity < t.notes[6].velocity && got.left_out.is_empty()
 }
 
 test "a new bend in Guitar Pro 5 is read behind its other fields" {
@@ -328,4 +328,64 @@ test "a small file that uses one large note very often is refused" {
     let voices = std.text.replace(text, "<Voices>0 -1 -1 -1</Voices>", "<Voices>${"-1 ".repeat(1_000_000)}</Voices>")
     let bars = std.text.replace(voices, "</MasterBars>", "${"<MasterBar><Bars>0 -1</Bars></MasterBar>".repeat(1000)}</MasterBars>")
     assert (try read(std.bytes.of_str(bars))) is .Err(e) && e.reason == "There are too many notes in this file."
+}
+
+priv fn signed(sign: str) -> Bar {
+    let b = Bar {}
+    for k in 0..SIGNS.len() { if SIGNS[k] == sign { b.signs = 1u32 << k.to_u32() } }
+    b
+}
+
+test "jumps go back once, without repeats, and on to the coda or the Fine" {
+    // Bar 1 is repeated, bar 2 leads to the coda, which is repeated too.
+    let coda = [signed(""), plain(true, 2, 0), signed("DaCoda"), signed("DaCapoAlCoda"), signed("Coda"), plain(true, 2, 0)]
+    assert played(coda) == [0, 1, 1, 2, 3, 0, 1, 2, 4, 5, 5]
+    assert played([signed("Fine"), signed("Segno"), signed("Fine"), signed("DaSegnoAlFine"), signed("")]) == [0, 1, 2, 3, 1, 2]
+    // Without a word on where to end, the song goes on behind the jump. The second time has the last ending.
+    let endings = [plain(true, 0, 0), plain(false, 2, 1), plain(false, 0, 2), signed("DaCapo"), signed("")]
+    assert played(endings) == [0, 1, 0, 2, 3, 0, 2, 3, 4]
+    // The jump waits for the end of its repeat.
+    let inside = [plain(true, 0, 0), signed("DaCapoAlFine"), signed("Fine")]
+    inside[1].plays = 2
+    assert played(inside) == [0, 1, 0, 1, 0, 1, 2]
+    assert played([signed("DaSegno"), signed("")]) == [0, 1] && lost_jumps([signed("DaSegno")]) && !lost_jumps(coda)
+    assert played([signed("DaCapo") for _ in 0..5000u64]).len() == MAX_PLAYED
+}
+
+test "both kinds of file bring their jumps" {
+    let text = std.text.from_utf8(gpif())?
+    let jump = std.text.replace(text, "<MasterBar><Time>6/8</Time>", "<MasterBar><Directions><Jump>DaCapo</Jump></Directions><Time>6/8</Time>")
+    let got = read(std.bytes.of_str(jump))?
+    // 4/4, 4/4, 4/4, 6/8, and then the first and the last bar again.
+    assert [m.beat for m in got.song.markers] == [0.0, 8.0, 15.0] && got.left_out.is_empty()
+    // In version 5 the numbers stand before those of the bars and tracks. The last bar leads back to the third.
+    let old = band(500)
+    let head = begin(500, 4, 2).out.len() - 8 - 4 - 38
+    old[head + 4] = 3; old[head + 5] = 0
+    old[head + 18] = 4; old[head + 19] = 0
+    let again = read(old)?
+    assert [(s.beat, s.numerator) for s in again.song.signatures] == [(0.0, 4), (16.0, 3), (19.0, 4), (23.0, 3)]
+}
+
+test "a trill and fast picking in a newer file become notes" {
+    let text = std.text.from_utf8(gpif())?
+    let trill = std.text.replace(text, "<Note id=\"0\">", "<Note id=\"0\"><Trill>69</Trill><XProperties><XProperty id=\"688062467\"><Int>480</Int></XProperty></XProperties>")
+    let both = std.text.replace(trill, "<Beat id=\"3\">", "<Beat id=\"3\"><Tremolo>1/2</Tremolo>")
+    let got = read(std.bytes.of_str(both))?
+    assert show(got.song.tracks[0]).starts_with("67:0+50 69:50+50 67:100+50 41:150+17 41:400+50 41:450+50 41:500+50 67:800+50") && got.left_out.is_empty()
+}
+
+priv fn swung(notes: [(f64, f64)], feel: u32) -> Vec<(i64, i64)> {
+    let hits = [Hit { at: n.0, length: n.1, whole: n.1, string: 0, key: 60 } for n in notes]
+    swing(mut hits, 4.0, feel)
+    [(std.f64.round(x.at * 100.0).to_i64(), std.f64.round(x.length * 100.0).to_i64()) for x in hits]
+}
+
+test "swing moves the second eighth, and leaves triplets and sixteenths alone" {
+    assert swung([(0.0, 0.5), (0.5, 0.5), (1.0, 1.5), (2.5, 0.5)], 1) == [(0, 67), (67, 33), (100, 167), (267, 33)]
+    assert swung([(0.0, 0.5), (0.5, 0.25), (0.75, 0.25), (1.0, 1.0 / 3.0), (4.0 / 3.0, 1.0 / 3.0)], 1) == [(0, 50), (50, 25), (75, 25), (100, 33), (133, 33)]
+    assert swung([(0.0, 0.25), (0.25, 0.25), (0.5, 0.5)], 4) == [(0, 38), (38, 13), (50, 50)]
+    // A grace note goes with its note.
+    assert swung([(0.0, 0.5), (0.375, 0.125), (0.5, 0.5)], 1) == [(0, 67), (54, 13), (67, 33)]
+    assert swung([(0.0, 0.5), (0.5, 0.5)], 5) == [(0, 25), (25, 75)]
 }

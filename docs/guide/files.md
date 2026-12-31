@@ -203,12 +203,13 @@ status line count them. A file can be up to 32 MB, and 20,000 bars with its repe
 
 Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
-written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
 
 Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
-Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them.
+Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
+comes without its repeats, with the last ending. The status line names what does not carry over.
 
 ## Import from Ableton Live
 

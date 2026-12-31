@@ -155,9 +155,14 @@ priv fn read_bar(d: Doc, n: u64, mut score: Score) fails { Refused } {
     let section = d.child(n, "Section")
     let (letter, text) = (d.word(section, "Letter"), d.word(section, "Text"))
     b.part = "${letter.trim()} ${text.trim()}".trim().clone()
-    let swing = d.word(n, "TripletFeel")
-    if !swing.is_empty() && swing != "NoTripletFeel" { score.swing = true }
-    if d.nodes[d.child(n, "Directions")].child != 0 { score.jumps = true }
+    let feel = d.word(n, "TripletFeel")
+    for k in 0..FEELS.len() { if feel == FEELS[k] { b.feel = k.to_u32() } }
+    let c = d.nodes[d.child(n, "Directions")].child.to_u64()
+    while c != 0 {
+        let word = d.text(c)
+        for k in 0..SIGNS.len() { if word == SIGNS[k] { b.signs = b.signs | (1u32 << k.to_u32()) } }
+        c = d.nodes[c].next.to_u64()
+    }
     score.bars.push(move b)
 }
 
@@ -184,7 +189,8 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
     // A grace note takes its time from the note before it. More than one in a row share a place, which one step back suits too.
     if grace.is_empty() { at += value } else { length = std.f64.min(value, 0.125); if grace != "OnBeat" { start -= length } }
     let dynamic = match d.word(n, "Dynamic") { "PPP" => 1, "PP" => 2, "P" => 3, "MP" => 4, "MF" => 5, "FF" => 7, "FFF" => 8, _ => 6 }
-    if d.child(n, "Tremolo") != 0 { score.quick = true }
+    let picks: f64 = match d.word(n, "Tremolo") { "1/2" => 0.5, "1/4" => 0.25, "1/8" => 0.125, _ => 0.0 }
+    if d.child(n, "Tremolo") != 0 && picks == 0.0 { score.quick = true }
     let shakes = property(d, n, "VibratoWTremBar") != 0
     let whammy = d.child(n, "Whammy")
     let points = score.parts[p].points.len()
@@ -205,6 +211,8 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
         if read_note(d, note, player, staff, mut score, p, start, length, loudness(dynamic)) is .Some(read) {
             let hit = read
             if shakes { hit.vibrato = true }
+            let key = hit.key
+            if picks > 0.0 && hit.rapid == 0.0 && !set_strokes(mut hit, picks, key) { score.quick = true }
             if hit.bends == 0 { hit.bend = points; hit.bends = moved }
             score.parts[p].bars[bar].push(hit)
         }
@@ -256,7 +264,7 @@ priv fn kit_key(element: u64, variation: u64) -> i32 {
 
 // `.None` for a note that has no pitch here.
 priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, p: u64, at: f64, length: f64, loud: f64) -> Option<Hit> {
-    let x = Hit { at, length, string: staff * 8, key: -1, velocity: loud }
+    let x = Hit { at, length, whole: length, string: staff * 8, key: -1, velocity: loud }
     let fret = number(d.word(property(d, n, "Fret"), "Fret"))
     let string = number(d.word(property(d, n, "String"), "String"))
     let own = number(d.word(property(d, n, "Midi"), "Number"))
@@ -286,7 +294,15 @@ priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, 
     x.vibrato = d.child(n, "Vibrato") != 0
     x.hammer = property(d, n, "HopoOrigin") != 0
     x.slide = std.num.min(number(d.word(property(d, n, "Slide"), "Flags")) ?? 0, 63).to_u32()
-    if d.child(n, "Trill") != 0 { score.quick = true }
+    if d.child(n, "Trill") != 0 {
+        // The other key, and how fast in parts of a quarter note.
+        let other = std.num.min(number(d.word(n, "Trill")) ?? 128, 128).to_i32()
+        let speed: f64 = 0.25
+        for more in d.all(d.child(n, "XProperties"), "XProperty") {
+            if d.attr(more, "id") == "688062467" { speed = match d.word(more, "Int") { "480" => 0.5, "120" => 0.125, "60" => 0.0625, _ => 0.25 } }
+        }
+        if !set_strokes(mut x, speed, other) { score.quick = true }
+    }
     if property(d, n, "Harmonic") != 0 && !player.drums {
         let natural = d.word(property(d, n, "HarmonicType"), "HType") == "Natural"
         x.key += if natural { harmonic((fret ?? 0).to_i32()) - std.num.min(fret ?? 0, 127).to_i32() } else { 12 }

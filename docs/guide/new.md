@@ -215,7 +215,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected
   device. The sustain pedal works there too. See [Instruments](instruments.md).
-- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
+- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5`, `.gpx` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
   older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).
