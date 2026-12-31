@@ -1,0 +1,182 @@
+/// The moving meter at the right of every built-in effect: the sound before and after it, the last three seconds of both,
+/// how much it turns down, and its threshold or ceiling as a line. In a narrow panel only the bars are left, then without their scale.
+namespace app;
+
+/// One report: the peaks before and after the effect, and how much it turned down, in dB.
+@derive(Copy)
+pub struct Passed { pub before: f64, pub after: f64, pub cut: f64 }
+
+/// What a drawing beside the settings gets at least where there is a meter too.
+pub const METER_DRAWING_W: f64 = 164.0
+
+// With its gap on the left and at the edge.
+priv const METER_BARS_W: f64 = 126.0
+priv const METER_WIDE_LEAST: f64 = 250.0
+priv const METER_WIDE_MOST: f64 = 460.0
+// How narrow the settings may get for the bars with their scale, for the bars alone, and beside a drawing.
+priv const METER_CELL: f64 = 135.0
+priv const METER_CELL_SLIM: f64 = 118.0
+priv const METER_CELL_DRAWING: f64 = 190.0
+priv const METER_CURVE_W: f64 = 340.0
+
+priv const METER_TOP_DB: f64 = 6.0
+priv const METER_LOW_DB: f64 = -60.0
+/// How fast a bar falls, in dB for each report.
+priv const METER_FALL: f64 = 1.2
+priv const METER_NAMES_H: f64 = 18.0
+priv const METER_SCALE_W: f64 = 28.0
+// A bar with its gap where there is no scale.
+priv const METER_SLIM_BAR: f64 = 18.0
+
+/// The width that the meter takes from the open effect's settings, 0 without one.
+pub fn Model.moving_meter_w(m: Model) -> f64 {
+    let .Some(d) = m.dock else { return 0.0 }
+    if d.instrument { return 0.0 }
+    let .Some(found) = m.song.device(d.device) else { return 0.0 }
+    if !catalog.is_effect(found.kind) { return 0.0 }
+    let room = m.w - FILES_W - 24.0
+    if found.kind == catalog.EQUALISER { return if room - BAND_W - METER_BARS_W >= METER_CURVE_W { METER_BARS_W } else { 0.0 } }
+    let x = found.to_owned()
+    let n = m.column_count(x).to_f64()
+    let drawing: f64 = if x.kind == catalog.DUCKER { 492.0 } else if has_drawing(x.kind) { TRANSFER_W + 12.0 } else { 0.0 }
+    // The steps go across the whole panel.
+    let free = if x.kind == catalog.STEP_FX { 0.0 } else { room - n * (CELL_W + CELL_GAP) - drawing }
+    if free >= METER_WIDE_LEAST { return std.f64.min(METER_WIDE_MOST, free) }
+    if m.drawing_beside_meter(x) || (room - METER_BARS_W) / n - CELL_GAP >= METER_CELL && !m.drawing_alone(x) { return METER_BARS_W }
+    let slim = meter_bars(x.kind) * METER_SLIM_BAR + 20.0
+    if (room - slim) / n - CELL_GAP >= METER_CELL_SLIM && !m.drawing_alone(x) { slim } else { 0.0 }
+}
+
+/// Whether the drawing beside the settings has room together with the meter.
+pub fn Model.drawing_beside_meter(m: Model, x: session.Device) -> bool {
+    has_drawing(x.kind) && (m.w - FILES_W - 24.0 - METER_BARS_W - METER_DRAWING_W) / m.column_count(x).to_f64() - CELL_GAP >= METER_CELL_DRAWING
+}
+
+// Whether the drawing has room only without a meter. It comes first.
+priv fn Model.drawing_alone(m: Model, x: session.Device) -> bool {
+    has_drawing(x.kind) && !m.drawing_beside_meter(x) && m.w - FILES_W - 24.0 - m.column_count(x).to_f64() * (CELL_W + CELL_GAP) >= 120.0
+}
+
+// In and out, and how much is turned down.
+priv fn meter_bars(kind: u32) -> f64 { if catalog.turns_down(kind) { 3.0 } else { 2.0 } }
+
+/// The level of a bar: the newest peak, or an earlier one that has not fallen that far yet.
+pub fn falling_level(levels: [f64]) -> f64 {
+    let level = SILENT
+    for x in levels { level = std.f64.max(x, level - METER_FALL) }
+    level
+}
+
+/// The setting that the meter shows as a line: its name and level. A compressor that follows another track goes by a sound
+/// that is not in the meter.
+pub fn meter_line(x: session.Device) -> Option<(str, f64)> {
+    if x.kind == catalog.LIMITER { return .Some(("Ceiling", x.params[catalog.LIMIT_CEILING])) }
+    if x.kind == catalog.CLIPPER { return .Some(("Ceiling", x.params[catalog.CLIP_CEILING.to_u64()])) }
+    if x.kind == catalog.GATE { return .Some(("Threshold", x.params[catalog.GATE_THRESHOLD])) }
+    if x.kind == catalog.COMPRESSOR && x.key == 0 { return .Some(("Threshold", x.params[catalog.COMP_THRESHOLD])) }
+    .None
+}
+
+// How far below the top a level lies.
+priv fn meter_y(db: f64, h: f64) -> f64 {
+    std.f64.round(h * std.f64.clamp((METER_TOP_DB - db) / (METER_TOP_DB - METER_LOW_DB), 0.0, 1.0))
+}
+
+/// Draws the meter in the room that `moving_meter_w` keeps for it.
+priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let whole = m.moving_meter_w()
+    if whole == 0.0 { return }
+    let slim = whole < METER_BARS_W
+    let w = whole - if slim { 20.0 } else { 24.0 }
+    let h = m.editor_h() - TABS_H - TITLE_H - 11.0
+    let high = h - METER_NAMES_H
+    let e = m.effect_meters
+    let passed: Vec<Passed> = if e.device == x.id { e.passed.clone() } else { [] }
+    let cuts = catalog.turns_down(x.kind)
+    let bars: u64 = if cuts { 3 } else { 2 }
+    let bar_w: f64 = if slim { METER_SLIM_BAR - 5.0 } else if cuts { 18.0 } else { 27.0 }
+    let pitch = bar_w + if slim { 5.0 } else { 6.0 }
+    let bars_w = bars.to_f64() * pitch
+    // The bars stand at the right, their scale left of them, and what was before that in the rest.
+    let scale: f64 = if slim { 0.0 } else { METER_SCALE_W }
+    let graph = w - bars_w - scale
+    let small = ui.Font.sized(10.0, 0)
+    v.col("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            if graph >= 60.0 { draw_passed(mut v, passed, x, graph, high, cuts) }
+            if !slim { for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] {
+                write(mut v, level_name(db), std.f64.max(0.0, graph), meter_y(db, high) - 7.0, METER_SCALE_W - 6.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            } }
+            let left = std.f64.max(0.0, graph) + scale
+            for i in 0..bars {
+                let at = left + i.to_f64() * pitch
+                if i < 2 {
+                    block(mut v, at, 0.0, bar_w, high, rgb(METER))
+                    for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] { block(mut v, at, meter_y(db, high), bar_w, 1.0, rgb(METER_LINE)) }
+                } else {
+                    block(mut v, at, 0.0, bar_w, high, rgb(RULE))
+                    block(mut v, at + 1.0, 1.0, bar_w - 2.0, high - 2.0, rgb(TROUGH))
+                }
+                let levels = [if i == 0 { p.before } else if i == 1 { p.after } else { p.cut } for p in passed]
+                let most = SILENT
+                for level in levels { most = std.f64.max(most, level) }
+                if i < 2 {
+                    let y = meter_y(falling_level(levels), high)
+                    block(mut v, at, y, bar_w, high - y, rgb(METER_LEVEL))
+                    if most > METER_LOW_DB { block(mut v, at, std.f64.min(high - 2.0, meter_y(most, high)), bar_w, 2.0, rgb(METER_PEAK)) }
+                } else {
+                    // From the top, on the same scale: as long as the sound was lowered.
+                    block(mut v, at, 0.0, bar_w, meter_cut(std.f64.max(0.0, falling_level(levels)), high), rgb(ON))
+                    if most > 0.05 { block(mut v, at, std.f64.min(high - 2.0, meter_cut(most, high)), bar_w, 2.0, rgb(TEXT)) }
+                }
+                write(mut v, ["In", "Out", "Cut"][i], at - 3.0, high + 3.0, bar_w + 6.0, 13.0, TEXT, ui.Font.aligned(10.0, 0, .Center))
+            }
+            if meter_line(x) is .Some((_, db)) && db > METER_LOW_DB { block(mut v, left - 4.0, meter_y(db, high), 2.0 * pitch - 2.0, 1.0, rgb(METER_PEAK)) }
+            if graph >= 150.0 {
+                write(mut v, if cuts { "Grey in, line out, blue cut" } else { "Grey in, line out" }, 0.0, high + 3.0, graph, 13.0, DIM_TEXT, small)
+            }
+        }
+    }
+}
+
+// The length of so many dB.
+priv fn meter_cut(db: f64, h: f64) -> f64 { std.f64.round(h * std.f64.min(1.0, db / (METER_TOP_DB - METER_LOW_DB))) }
+
+// The last three seconds, the newest at the right: an area for the sound before the effect, a line for the sound after it,
+// and from the top how much it turned down.
+priv fn draw_passed(mut v: ui.View<Msg>, passed: [Passed], x: session.Device, w: f64, h: f64, cuts: bool) {
+    block(mut v, 0.0, 0.0, w, h, rgb(RULE))
+    block(mut v, 1.0, 1.0, w - 2.0, h - 2.0, rgb(FIELD))
+    for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] { block(mut v, 1.0, meter_y(db, h), w - 2.0, 1.0, rgb(MAP_VIEW)) }
+    let each = (w - 2.0) / KEPT_CUTS.to_f64()
+    let first = KEPT_CUTS - std.num.min(KEPT_CUTS, passed.len())
+    let last = h - 1.0
+    for i in 0..passed.len() {
+        let from = 1.0 + std.f64.round((first + i).to_f64() * each)
+        let to = 1.0 + std.f64.round((first + i + 1).to_f64() * each)
+        let y = std.f64.max(1.0, meter_y(passed[i].before, h))
+        block(mut v, from, y, to - from, last - y, rgb(SOFT_RULE))
+        if cuts { block(mut v, from, 1.0, to - from, meter_cut(passed[i].cut, h), rgb(ON)) }
+    }
+    let was = last
+    for i in 0..passed.len() {
+        let from = 1.0 + std.f64.round((first + i).to_f64() * each)
+        let to = 1.0 + std.f64.round((first + i + 1).to_f64() * each)
+        let y = std.f64.max(1.0, meter_y(passed[i].after, h))
+        if y < last { block(mut v, from, std.f64.min(last - 2.0, y), to - from, 2.0, rgb(TEXT)) }
+        if i > 0 && std.f64.abs(was - y) > 2.0 { block(mut v, from, std.f64.min(was, y), 1.0, std.f64.abs(was - y), rgb(TEXT)) }
+        was = y
+    }
+    if meter_line(x) is .Some((name, db)) && db > METER_LOW_DB {
+        let y = meter_y(db, h)
+        block(mut v, 1.0, y, w - 2.0, 1.0, rgb(SIGNAL))
+        // Under the line, or over it where there is no room, on a ground of its own to be read over the sound.
+        let top = if y + 24.0 < h { y + 6.0 } else { y - 21.0 }
+        block(mut v, 4.0, top - 1.0, if name == "Ceiling" { 48.0 } else { 64.0 }, 15.0, rgb(FIELD))
+        write(mut v, name, 8.0, top, 70.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+    }
+    if passed.is_empty() {
+        write(mut v, if x.on { "Play the song to see the sound" } else { "Switched off" }, 6.0, h / 2.0 - 7.0, w - 12.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+    }
+}
