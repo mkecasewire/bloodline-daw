@@ -4,7 +4,7 @@ import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { flacTags, wavTags } from './file-tags.js'
-import { alloc, breathe, chunks, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
+import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
@@ -22,6 +22,8 @@ const MAX_EXPORT_FRAMES = 48000 * 3600 * 4
 const MAX_TAIL_SECONDS = 300
 // How long automation goes on after the last clip. The engine lets nothing ring for longer after a stop.
 const LANES_TAIL_S = 30
+// What a lane moves when that is the level of a clip.
+const CLIP_LINE = 5
 const HEADER_WORDS = 20
 const TRACK_WORDS = 6
 const DEVICE_WORDS = 6
@@ -98,12 +100,15 @@ function rangePlan(plan, endSec, endFrame, rate) {
   const afterClips = words.subarray(clipStart + clipCount * CLIP_WORDS)
   const cutoffFrame = Math.min(endFrame, toFrame(endSec, rate))
   const kept = []
+  // Where each clip lies afterwards. A clip that is left out takes its level line along.
+  const places = new Map()
   let tailEndFrame = endFrame
   for (let i = 0; i < clipCount; i++) {
     const at = clipStart + i * CLIP_WORDS
     const startSec = words[at + 2]
     const durSec = words[at + 4]
     if (startSec >= endSec - 1e-9 || toFrame(startSec, rate) >= cutoffFrame) continue
+    places.set(i, kept.length)
     kept.push(words.subarray(at, at + CLIP_WORDS))
     tailEndFrame = Math.max(tailEndFrame, toFrame(startSec + durSec, rate))
   }
@@ -113,7 +118,7 @@ function rangePlan(plan, endSec, endFrame, rate) {
   out[15] = kept.length
   for (let i = 0; i < kept.length; i++) out.set(kept[i], clipStart + i * CLIP_WORDS)
   out.set(afterClips, clipStart + kept.length * CLIP_WORDS)
-  return { plan: out, tailFrames: Math.max(0, tailEndFrame - endFrame) }
+  return { plan: placeLanes(out, (what, index) => (what === CLIP_LINE ? places.get(index) : index)), tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
 /**

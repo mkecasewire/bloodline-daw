@@ -43,7 +43,9 @@ test('a plugin knows the tempo, the beat and the bar at every change and within 
   }
 })
 
-test('a song in one tempo needs no clock', () => {
+test('a song in one tempo needs no clock, and a tuning behind it is no change of tempo', () => {
+  const tuned = Float64Array.from([...Object.assign(Array(20).fill(0), { 0: 3, 1: 120, 2: 4, 14: 1 }), ...Array(128).fill(60)])
+  assert.equal(clockOf(tuned), undefined)
   assert.equal(clockOf(Float64Array.from(Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 1 }))), undefined)
   assert.deepEqual(clockIn(undefined, 0, 100, RATE), [])
 })
