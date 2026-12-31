@@ -36,3 +36,22 @@ Add `--whole` and a size such as `900x500` for a case or another picture that is
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
 pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
+
+## The parts of the keyboards
+
+`art/keys.blood` has the wood, chrome, felt, drawbars, turning speaker, rocker switch and bellows of the Organ, the Electric piano and the
+Accordion. `piece` chooses one. A turning or moving part is a strip, the rest is one picture. The ivory knob comes from `art/knobs.blood`.
+
+```sh
+node art/strip.mjs ~/bloodshot keys keys-rail 1 1800x68 --whole --set piece=0
+node art/strip.mjs ~/bloodshot keys keys-cheek 1 56x1040 --whole --set piece=1
+node art/strip.mjs ~/bloodshot keys keys-cap 3 72x48 --whole --set piece=2
+node art/strip.mjs ~/bloodshot keys keys-rod 1 36x400 --whole --set piece=3
+node art/strip.mjs ~/bloodshot keys keys-speaker 1 240 --whole --set piece=4
+node art/strip.mjs ~/bloodshot keys keys-rocker 2 128x80 --whole --set piece=5
+node art/strip.mjs ~/bloodshot keys keys-chrome 1 1640x62 --whole --set piece=6
+node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=7
+node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
+node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
+node art/strip.mjs ~/bloodshot knobs knob-ivory 64 128 --set look=2
+```

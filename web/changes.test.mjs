@@ -123,3 +123,13 @@ test('it says whether what floats above the page changed', () => {
   changes.next(page(20, 12), 'a', 1000, 500, 1)
   assert.equal(changes.overlay, true)
 })
+
+test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {
+  const changes = createChanges()
+  const at = (y) => changes.next(frame([[10, y, 5, 5]]), 'a', 1000, 500, 1)
+  at(0)
+  at(0)
+  changes.forget()
+  assert.equal(at(0), null)
+  assert.deepEqual(at(100), [[10, 0, 15, 5], [10, 100, 15, 105]])
+})

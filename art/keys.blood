@@ -1,0 +1,193 @@
+/// The parts of the windows of the Organ, the Electric piano and the Accordion, straight from above: walnut, chrome, felt, the caps
+/// of drawbars, a turning speaker, a rocker switch and bellows. Each picture fills its frame, so use --whole.
+namespace bloodshot.keys
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Half of the width and height that a piece has in the scene, and how many pictures it has.
+priv fn half(piece: u64) -> (f32, f32, f32) {
+    match piece {
+        RAIL => (9.0, 0.34, 1.0)
+        CHEEK => (0.27, 5.0, 1.0)
+        CAP => (0.75, 0.5, 3.0)
+        ROD => (0.18, 2.0, 1.0)
+        SPEAKER => (1.0, 1.0, 1.0)
+        // Its opening is as wide as the round picture that art/strip.mjs cuts out.
+        HORN => (0.955, 0.955, 24.0)
+        ROCKER => (0.8, 0.5, 2.0)
+        CHROME => (9.0, 0.34, 1.0)
+        BELLOWS => (3.2, 1.2, 12.0)
+        _ => (9.0, 0.14, 1.0)
+    }
+}
+
+priv const RAIL: u64 = 0
+priv const CHEEK: u64 = 1
+priv const CAP: u64 = 2
+priv const ROD: u64 = 3
+priv const SPEAKER: u64 = 4
+priv const ROCKER: u64 = 5
+priv const CHROME: u64 = 6
+priv const BELLOWS: u64 = 7
+priv const FELT: u64 = 8
+priv const HORN: u64 = 9
+priv const FOLDS: u64 = 11
+
+@derive(Copy)
+pub struct Bench {
+    priv piece: u64, priv wood: bloodshot.Swatch3D, priv felt: bloodshot.Swatch3D
+    priv main: bloodshot.MeshId, priv more: bloodshot.MeshId, priv part: bloodshot.MeshId, priv card: bloodshot.MeshId, priv floor: bloodshot.MeshId
+}
+
+priv fn walnut(r: Bench) -> bloodshot.Material3D { r.wood.apply(bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.5, clearcoat: 0.45, coat_roughness: 0.22, coat_ior: 1.5 }) }
+priv fn metal(colour: bloodshot.V3, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo: colour, metallic: 1.0, roughness: rough } }
+priv fn plastic(colour: bloodshot.V3) -> bloodshot.Material3D { bloodshot.Material3D { albedo: colour, roughness: 0.4, clearcoat: 0.6, coat_roughness: 0.15, coat_ior: 1.5 } }
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("piece", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let step = std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5)
+            let (wide, high, frames) = half(r.piece)
+            // Far away, so that nothing leans.
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 60.0, 0.0), v(0.0, 0.0, 0.0), 60.0, high * 2.0, 60.0, 0.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 64u32, bounces: 5u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: v(0.34, 0.34, 0.36), exposure: 1.0
+            })
+            let at = bloodshot.Transform3D {}
+            stage.scene3d.instance(r.floor, at, bloodshot.Material3D { albedo: v(0.012, 0.011, 0.010), roughness: 0.8 })
+            match r.piece {
+                RAIL | CHEEK => stage.scene3d.instance(r.main, at, walnut(r))
+                CAP => {
+                    let colour = if step == 0.0 { v(0.11, 0.035, 0.016) } else if step == 1.0 { v(0.72, 0.67, 0.55) } else { v(0.018, 0.018, 0.02) }
+                    stage.scene3d.instance(r.main, at, plastic(colour))
+                    stage.scene3d.instance(r.more, at, plastic(colour))
+                }
+                ROD | CHROME => stage.scene3d.instance(r.main, at, metal(v(0.80, 0.80, 0.82), 0.16))
+                SPEAKER => stage.scene3d.instance(r.main, at, walnut(r))
+                HORN => {
+                    stage.scene3d.instance(r.main, at, walnut(r))
+                    stage.scene3d.instance(r.part, bloodshot.Transform3D {}.yaw(-2.0 * std.f32.PI * step / frames), metal(v(0.80, 0.52, 0.20), 0.3))
+                    stage.scene3d.instance(r.more, at, metal(v(0.55, 0.55, 0.56), 0.3))
+                }
+                ROCKER => {
+                    let lean = if step == 0.0 { 0.34f32 } else { -0.34 }
+                    stage.scene3d.instance(r.main, at, metal(v(0.7, 0.7, 0.72), 0.25))
+                    stage.scene3d.instance(r.more, bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), lean), plastic(v(0.035, 0.034, 0.036)))
+                    stage.scene3d.instance(r.part, bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), lean), plastic(v(0.85, 0.82, 0.74)))
+                }
+                BELLOWS => {
+                    // The folds stand closer the less air there is.
+                    let open = 1.0 + 1.55 * step / (frames - 1.0)
+                    let pitch = 2.0 * open / FOLDS.to_f32()
+                    for i in 0..FOLDS {
+                        let x = -open + pitch * (i.to_f32() + 0.5)
+                        stage.scene3d.instance(r.part, bloodshot.Transform3D { origin: v(x, 0.0, 0.0) }.scaled(pitch, 1.0, 1.0), bloodshot.Material3D { albedo: v(0.42, 0.028, 0.03), roughness: 0.55, clearcoat: 0.2, coat_roughness: 0.3, coat_ior: 1.5 })
+                        stage.scene3d.instance(r.more, bloodshot.Transform3D { origin: v(x, 0.0, 0.0) }, metal(v(0.85, 0.68, 0.32), 0.3))
+                    }
+                    for side in [-1.0f32, 1.0] { stage.scene3d.instance(r.main, bloodshot.Transform3D { origin: v(side * (open + 0.28), 0.0, 0.0) }, walnut(r)) }
+                }
+                _ => stage.scene3d.instance(r.main, at, r.felt.apply(bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 }))
+            }
+            let up = v(0.0, 0.0, -1.0)
+            let far = std.f32.max(1.0, std.f32.max(wide, high) * 0.6)
+            stage.scene3d.area_light(r.card, v(-2.0 * far, 5.0 * far, -4.0 * far), v(0.0, 0.0, 0.0), up, 5.0 * far, 2.0 * far, v(420.0, 404.0, 380.0).mul(far * far))
+            stage.scene3d.area_light(r.card, v(4.0 * far, 4.0 * far, 3.0 * far), v(0.0, 0.0, 0.0), up, 1.0 * far, 4.0 * far, v(80.0, 92.0, 112.0).mul(far * far))
+        }
+    }
+}
+
+// Long grain with rings that wander, and fine dark pores.
+priv fn grain(mut g: bloodshot.Geometry3D, along: bool, long: f32) -> bloodshot.Swatch3D fails { bloodshot.Error } {
+    let n = bloodshot.Noise {}
+    let tile: Vec<bloodshot.Finish3D> = []
+    let (nx, ny): (u64, u64) = if along { (2048, 256) } else { (256, 2048) }
+    for y in 0..ny { for x in 0..nx {
+        let (l, a) = if along { (x.to_f32() / 256.0, y.to_f32() / 256.0) } else { (y.to_f32() / 256.0, x.to_f32() / 256.0) }
+        let bend = n.perlin2(l * 0.45, a * 1.6).value
+        let ring = 0.5 + 0.5 * std.f32.sin(2.0 * std.f32.PI * (a * 4.0 + bend * 3.0 + 0.3 * n.perlin2(l * 1.7, a * 9.0).value))
+        let pore = std.f32.max(0.0, n.perlin2(l * 9.0, a * 95.0).value - 0.12) * 2.2
+        let tone = std.f32.clamp(0.30 + 0.55 * ring + 0.35 * n.perlin2(l * 2.2, a * 30.0).value - pore, 0.0, 1.0)
+        let dark = v(0.028, 0.010, 0.005)
+        tile.push(bloodshot.Finish3D { color: dark.add(v(0.150, 0.056, 0.022).sub(dark).mul(tone)), height: -0.004 * pore, roughness: 0.42 + 0.2 * pore })
+    } }
+    g.bake_swatch16(tile, nx.to_u32(), ny.to_u32(), if along { long } else { 1.0 }, if along { 1.0 } else { long })?
+}
+
+priv fn wool(mut g: bloodshot.Geometry3D) -> bloodshot.Swatch3D fails { bloodshot.Error } {
+    let n = bloodshot.Noise {}
+    let tile: Vec<bloodshot.Finish3D> = []
+    for y in 0..256u64 { for x in 0..1024u64 {
+        let fluff = n.perlin2(x.to_f32() * 0.21, y.to_f32() * 0.21).value + 0.6 * n.perlin2(x.to_f32() * 0.05, y.to_f32() * 0.08).value
+        tile.push(bloodshot.Finish3D { color: v(0.13, 0.010, 0.014).mul(1.0 + 0.5 * fluff), height: 0.004 * fluff, roughness: 0.95 })
+    } }
+    g.bake_swatch(tile, 1024u32, 256u32, 2.0, 0.5)?
+}
+
+priv fn film(piece: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let (wide, high, frames) = half(piece)
+    let wood = grain(mut g, piece != CHEEK, std.f32.max(8.0, 2.05 * std.f32.max(wide, high)))?
+    let felt = wool(mut g)?
+    let (main, more, part) = (bloodshot.Mesh3D {}, bloodshot.Mesh3D {}, bloodshot.Mesh3D {})
+    match piece {
+        RAIL | CHEEK | FELT => {
+            main.push_beveled_aabb(v(-wide, -0.2, -high), v(wide, 0.0, high), 0.05, 4)
+            (if piece == FELT { felt } else { wood }).project(mut main, v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0))
+        }
+        CAP => {
+            main.push_beveled_aabb(v(-wide, -0.3, -high), v(wide, 0.0, high), 0.09, 5)
+            // The ridge for the finger.
+            more.push_beveled_aabb(v(-wide * 0.86, -0.1, -0.02), v(wide * 0.86, 0.17, 0.2), 0.08, 5)
+        }
+        ROD => main.push_tube(v(0.0, -wide, -high - 1.0), v(0.0, -wide, high + 1.0), bloodshot.TubeOptions { r0: wide, r1: wide, segments: 96 })
+        CHROME => main.push_tube(v(-wide - 1.0, -0.35, 0.0), v(wide + 1.0, -0.35, 0.0), bloodshot.TubeOptions { r0: 0.35, r1: 0.35, segments: 192 })
+        SPEAKER | HORN => {
+            // A case with a round opening, the horn that turns in it with its counterweight, and its bearing.
+            main.push_mesh(bloodshot.Mesh3D.ring(0.84, 1.55, 0.5, 0.03, 160), bloodshot.Transform3D.at(v(0.0, 0.25, 0.0)))
+            wood.project(mut main, v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0))
+            part.push_tube(v(0.0, 0.2, 0.0), v(0.45, 0.2, 0.0), bloodshot.TubeOptions { r0: 0.08, r1: 0.13, segments: 48, cap: false })
+            part.push_tube(v(0.45, 0.2, 0.0), v(0.74, 0.2, 0.0), bloodshot.TubeOptions { r0: 0.13, r1: 0.31, segments: 48 })
+            part.push_tube(v(0.0, 0.2, 0.0), v(-0.5, 0.2, 0.0), bloodshot.TubeOptions { r0: 0.06, r1: 0.06, segments: 32 })
+            part.push_tube(v(-0.42, 0.2, 0.0), v(-0.66, 0.2, 0.0), bloodshot.TubeOptions { r0: 0.15, r1: 0.15, segments: 48 })
+            more.push_tube(v(0.0, 0.0, 0.0), v(0.0, 0.46, 0.0), bloodshot.TubeOptions { r0: 0.17, r1: 0.14, segments: 64 })
+        }
+        ROCKER => {
+            main.push_mesh(bloodshot.Mesh3D.slab_segs(v(2.0 * wide, 0.2, 2.0 * high), 0.05, 4), bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)))
+            more.push_beveled_aabb(v(-0.6, -0.3, -0.36), v(0.6, 0.24, 0.36), 0.05, 4)
+            part.push_beveled_aabb(v(0.34, 0.2, -0.16), v(0.42, 0.255, 0.16), 0.02, 3)
+        }
+        BELLOWS => {
+            // A fold of cloth from valley to valley, one wide, with a metal corner at each end of its edge.
+            for (a, b) in [(-0.5f32, 0.0f32), (0.0, 0.5)] {
+                let (ya, yb) = if a < 0.0 { (-0.2f32, 0.5f32) } else { (0.5f32, -0.2f32) }
+                part.push_quad([v(a, ya, 1.02), v(b, yb, 1.02), v(b, yb, -1.02), v(a, ya, -1.02)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+            }
+            for z in [-0.96f32, 0.96] { more.push_beveled_aabb(v(-0.05, 0.3, z - 0.1), v(0.05, 0.55, z + 0.1), 0.03, 3) }
+            main.push_beveled_aabb(v(-0.28, -0.1, -1.14), v(0.28, 0.6, 1.14), 0.07, 5)
+            wood.project(mut main, v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0))
+        }
+        _ => ()
+    }
+    // A mesh without a part is refused.
+    if main.positions.is_empty() { main.push_box(v(-0.001, -9.0, -0.001), v(0.001, -8.9, 0.001), 1.0) }
+    if more.positions.is_empty() { more.push_box(v(-0.001, -9.0, -0.001), v(0.001, -8.9, 0.001), 1.0) }
+    if part.positions.is_empty() { part.push_box(v(-0.001, -9.0, -0.001), v(0.001, -8.9, 0.001), 1.0) }
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v(-14.0, -0.4, -14.0), v(14.0, -0.3, 14.0), 1.0)
+    let bench = Bench { piece, wood, felt, main: g.add(main), more: g.add(more), part: g.add(part), card: g.add(bloodshot.Mesh3D.panel()), floor: g.add(floor) }
+    let long = bloodshot.ms(100 + (frames * 17.0).to_u64())
+    let seq = bloodshot.Seq.new()
+    seq.seek(long)
+    bloodshot.Scene<Bench> { title: "Keys", duration_ns: long, rig: move bench, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "piece", domain: .Look, initial: 0.0, min: 0.0, max: 9.0, help: "0 rail, 1 cheek, 2 cap, 3 rod, 4 speaker, 5 rocker, 6 chrome, 7 bellows, 8 felt, 9 horn" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}

@@ -1,7 +1,78 @@
-/// The face of the reed organ and accordion in its window. See `face.blood`.
+/// The face of the reed organ and accordion in its window: its stops with the reeds they open, and bellows that move with the level.
+/// See `face.blood`; the case is in `face_organ.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
 pub const REED_FACE: (f64, f64) = (860.0, 480.0)
 
-pub fn draw_reed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const REED_GROUND: u32 = 0x2b1a1d
+priv const REED_STOP: u32 = 0x4a2b30
+priv const REED_SHUT: u32 = 0x8a666b
+priv const REED_IVORY: u32 = 0xe8dfcc
+priv const REED_DARK: u32 = 0x23181a
+priv const REED_CHOSEN: u32 = 0xa3222b
+
+pub fn draw_reed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = REED_FACE
+    walnut_case(mut v, w, h, REED_GROUND)
+    write(mut v, "The wheel moves", 504.0, 372.0, 312.0, 15.0, WALNUT_INK, ui.Font.sized(11.0, 0))
+    for i in 0..10u64 { at_place(mut v, i, 44.0 + 88.0 * (i % 5).to_f64(), 58.0 + 44.0 * (i / 5).to_f64()) { mut v => reed_stop(mut v, m, x, i) } }
+    // Sideways a drag changes the beating, up and down the bellows, as on the picture of the panel.
+    at_place(mut v, 20, 44.0, 150.0) { mut v =>
+        v.stack("bellows", ui.Box { w: px(436.0), h: px(163.5) }) { mut v =>
+            v.decorative()
+            picture(mut v, "keys-bellows-12", reed_opening(m, x), 0.0, 0.0, 436.0, 163.5)
+        }
+        newer_hold(mut v, m, x.id, .Some(catalog.REEDBOX_BEATING), .Some(catalog.REEDBOX_BELLOWS), 436.0, 163.0)
+    }
+    let large: [(u32, str)] = [(catalog.REEDBOX_BELLOWS, "Bellows"), (catalog.REEDBOX_BEATING, "Beating"), (catalog.REEDBOX_BRIGHT, "Brightness"), (catalog.REEDBOX_LEVEL, "Level")]
+    for i in 0..large.len() {
+        let (index, name) = large[i]
+        at_place(mut v, 30 + i, 44.0 + 109.0 * i.to_f64(), 324.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 80.0, 109.0, WALNUT_INK) }
+    }
+    let small: [(u32, str)] = [
+        (catalog.REEDBOX_SHAKE, "Shake"), (catalog.REEDBOX_SPEED, "Per beat"), (catalog.REEDBOX_HANDS, "Hands open")
+        (catalog.REEDBOX_AIR, "Air"), (catalog.REEDBOX_CLICK, "Key click"), (catalog.REEDBOX_VELOCITY, "Velocity")
+        (catalog.REEDBOX_ATTACK, "Attack"), (catalog.REEDBOX_RELEASE, "Release"), (catalog.REEDBOX_DIP, "Bend down")
+    ]
+    for i in 0..small.len() {
+        let (index, name) = small[i]
+        at_place(mut v, 40 + i, 504.0 + 104.0 * (i % 3).to_f64(), 58.0 + 100.0 * (i / 3).to_f64()) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 54.0, 104.0, WALNUT_INK) }
+    }
+    at_place(mut v, 50, 504.0, 392.0) { mut v => choice_row(mut v, m, x, catalog.REEDBOX_WHEEL, [], 312.0) }
+}
+
+// A stop: its name, and its four reeds, low, two in the middle and high, of which those that it opens are lit.
+priv fn reed_stop(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    let id = x.id
+    let index = catalog.REEDBOX_REGISTER
+    let on = m.value_now(x, index) == i.to_f64()
+    let ranks = REEDS_RANKS[i]
+    v.stack_at("stop", i, ui.Box { w: px(84.0), h: px(40.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 84.0, 40.0, rgb(REED_DARK))
+        block(mut v, 1.0, 1.0, 82.0, 38.0, rgb(if on { REED_IVORY } else { REED_STOP }))
+        for k in 0..4u64 {
+            let left = 14.0 + 15.0 * k.to_f64()
+            if ranks[k] > 0.0 { block(mut v, left, 25.0, 11.0, 8.0, rgb(if on { REED_CHOSEN } else { REED_IVORY })) } else { block(mut v, left, 28.0, 11.0, 2.0, rgb(REED_SHUT)) }
+        }
+        write(mut v, catalog.REEDBOX_REGISTERS[i], 0.0, 6.0, 84.0, 15.0, if on { REED_DARK } else { WALNUT_INK }, ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+        let clear = invisible(mut v)
+        v.button_box("press", catalog.REEDBOX_REGISTERS[i], .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value: i.to_f64() } })
+        v.describe(pressed(on), "Register")
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+    }
+}
+
+// How far the bellows are open: a little at rest, and further the louder the track is, over 48 decibels.
+priv fn reed_opening(m: Model, x: session.Device) -> u32 {
+    let rest: u32 = 2
+    if m.rotor.still { return rest }
+    let loud = 0.0f64
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        if !(tracks[i].instrument is .Some(own) && own.id == x.id) || 2 * i + 3 >= m.levels.len() { continue }
+        loud = std.f64.max(m.levels[2 * i + 2].now, m.levels[2 * i + 3].now)
+    }
+    if loud < 0.004 { return rest }
+    rest + std.f64.round(9.0 * std.f64.clamp(1.0 + 20.0 * std.f64.log10(loud) / 48.0, 0.0, 1.0)).to_u32()
+}

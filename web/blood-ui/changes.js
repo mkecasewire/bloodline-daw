@@ -133,8 +133,8 @@ export function createChanges() {
   return {
     /** Whether what floats above the page has to be painted too. */
     get overlay() { return overlay },
-    /** The next frame is painted whole. */
-    forget() { last = null },
+    /** The next frame is painted whole. The spare array goes too, or the next two frames would share it and seem equal. */
+    forget() { last = null; spare = new Uint32Array(0) },
     /**
      * The rectangles in which `frame` differs from the frame before, in device pixels, or null to paint all of it.
      * `key` names everything else that changes the picture.
