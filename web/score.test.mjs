@@ -66,6 +66,14 @@ test('packed sheet music and other encodings are read as UTF-8', async () => {
   assert.equal(await read(Buffer.from(old, 'latin1')), old)
 })
 
+test('scores of MuseScore are known and unpacked, without their pictures and parts', async () => {
+  const score = '<?xml version="1.0"?><museScore version="4.20"><Score/></museScore>'
+  const named = '<container><rootfiles><rootfile full-path="My song.mscx"/></rootfiles></container>'
+  const parts = [['Excerpts/a/a.mscx', '<a/>'], ['score_style.mss', '<b/>'], ['My song.mscx', score]]
+  for (const packed of [zip(parts), zip([['META-INF/container.xml', named], ...parts])]) assert.equal(text(await readScore(new Blob([packed]))), score)
+  for (const [name, content] of [['a.mscz', zip(parts)], ['a.mscx', score], ['a.xml', score]]) assert.equal(await kindOf(new File([content], name)), 'score', name)
+})
+
 test('damaged and oversized packed files are refused with a sentence', async () => {
   const refuses = (content, reason) => assert.rejects(readScore(new Blob([content])), { message: reason })
   const good = zip([['score.xml', XML]])

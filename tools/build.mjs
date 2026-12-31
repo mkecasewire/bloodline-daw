@@ -184,8 +184,13 @@ export function collectSite(folder) {
 
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
+  // The page tells builds apart by this, also those that differ in their scripts alone.
+  const page = readFileSync(join(dist, 'index.html'), 'utf8')
+  const all = hash(page)
+  for (const file of paths.sort()) if (file !== 'index.html') all.update(readFileSync(join(dist, file)))
+  writeFileSync(join(dist, 'index.html'), page.replace('<!-- build -->', `<meta name="build" content="${all.digest('hex')}">`))
   const files = {}
-  for (const file of paths.sort()) {
+  for (const file of paths) {
     const url = file.split('/').map(encodeURIComponent).join('/')
     files[url] = 'sha256-' + hash(readFileSync(join(dist, file))).digest('base64')
   }
