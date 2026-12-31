@@ -718,6 +718,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings,
   tubes, plates or bars that ring in the key of the song. Find it under **Colour** in **Effects**. See [Each effect in
   detail](each-effect.md).
+- **Let a guitar note hold and turn into feedback.** The new effect **Sing back** does with headphones what a loud amp
+  does: a note that you let ring holds by itself and climbs to its octave or to the fifth above that. Put its pedal on a
+  macro to choose the moment. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  detail](each-effect.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Effects](effects.md).
 - **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the

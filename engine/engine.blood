@@ -880,6 +880,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.end_tail()
     } else if was_playing {
         e.stop_loops()
+        // A live input starts a tail too. Release the held note only when playback stops.
+        for u in mut e.units { if u.kind == catalog.SINGBACK { u.device.release_sing_back() } }
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0

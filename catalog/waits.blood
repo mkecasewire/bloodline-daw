@@ -28,7 +28,7 @@ priv struct Line {
     need: Need
 }
 
-priv const LINES: [Line; 158] = [
+priv const LINES: [Line; 160] = [
     Line { kind: EQUALISER, settings: "Band # shape, Band # frequency, Band # gain, Band # Q", other: "Band # on", need: .Is(1.0) }
     Line { kind: LARGE_EQ, settings: "Band # shape, Band # frequency, Band # gain, Band # Q, Band # slope, Band # channel", other: "Band # on", need: .Is(1.0) }
     Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Gain limit, Band # Q, Band # Threshold, Band # Ratio, Band # Attack, Band # Release", other: "Band # On", need: .Is(1.0) }
@@ -98,6 +98,8 @@ priv const LINES: [Line; 158] = [
     Line { kind: TREMOLO, settings: "Offset, Harmonic", other: "Mode", need: .Not(1.0) }
     Line { kind: BODY, settings: "Body, Size, Air, Tame the pickup", other: "How much body", need: .Not(0.0) }
     Line { kind: BODY, settings: "Cut at", other: "Notch", need: .Is(1.0) }
+    Line { kind: SINGBACK, settings: "How soon, Which overtone, Wild, Fade out, Only with pedal, Pedal down", other: "Hold", need: .Not(0.0) }
+    Line { kind: SINGBACK, settings: "Pedal down", other: "Only with pedal", need: .Is(1.0) }
     Line { kind: VOWEL, settings: "Vowel", other: "Movement", need: .Is(0.0) }
     Line { kind: VOWEL, settings: "From, To", other: "Movement", need: .Not(0.0) }
     Line { kind: VOWEL, settings: "Time, Path", other: "Movement", need: .Is(1.0) }
