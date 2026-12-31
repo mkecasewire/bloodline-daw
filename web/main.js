@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, pathOf } from './desktop.js'
+import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -38,7 +38,6 @@ import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
-import { desktop, desktopUpdates, safeForUpdate } from './desktop.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createOwnTables } from './own-table.js'
 import { createAmpCaptures } from './amp-capture.js'
@@ -49,7 +48,6 @@ import { createLayerKeys, layerChains } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
-import { desktopCopies } from './desktop.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHold } from './hold.js'
@@ -92,7 +90,6 @@ import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
 import { openSettings } from './settings.js'
 import { createWayBack, timeOf } from './settings-before.js'
-import { desktop, download as appDownload } from './desktop.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
@@ -517,6 +514,7 @@ let switchVersion
 let songPlaying = false
 // The recording that runs. Declared here because timers ask for it while the editor still starts.
 let take = null
+let recorder = null
 // Copies in a folder of the computer, or the reminder where the browser cannot write to one.
 let folderCopies
 let copyReminder
@@ -1895,6 +1893,13 @@ try {
   if (store.writable()) session.open()
   // What was cut off stays in storage until it is in the song.
   enqueue(() => recover(true), 0)
+  windowSong(saved)
+  followWindow(closing => ({
+    playing: songPlaying || previewPlaying, exporting: !!activeExport,
+    recording: !!(take || cellTake.active() || liveTake.active() || recorder?.recording()),
+    saving: !!(saveTimer || pendingSaves || storing || restoring), failed: saveState === SAVE.failed,
+    busy: !!(working || (closing && !appFailed && (ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision))),
+  }), saveNow)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   document.getElementById('opening')?.remove()
@@ -3321,6 +3326,7 @@ async function saveNow(force = false) {
     const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
     // Empty when the app is already closed.
     if (!json.length) return false
+    windowSong(json)
     stored = store.saveProject(json, read, undoSteps())
   } catch (error) {
     onAppError(error)
@@ -3516,7 +3522,6 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
 // Recording. The recorder is made when a track is armed for the first time.
 const INPUT = { closed: 0, open: 1, refused: 2 }
 const INPUT_KEY = 'bloodline.input'
-let recorder = null
 let lastProblem = ''
 let inputs = []
 // The name of the open input. Measured delays are kept by it.
@@ -3636,7 +3641,7 @@ async function openInput(wanted) {
     state = INPUT.open
   } catch (error) {
     // A newer request, or closing, ended this one.
-    if (mine === inputRequest) show(error.message)
+    if (mine === inputRequest) show(inputProblem(error))
   }
   // Browsers tell the names only once an input has been opened.
   const found = (await recorder?.inputs().catch(() => null)) ?? []
@@ -5435,6 +5440,7 @@ function saveExportSettings() {
 }
 
 function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
+  windowProgress(state, progress)
   if (!ui || appFailed) return
   const { exports, handle } = ui
   const pDb = Number.isFinite(peakDb) ? peakDb : -200
@@ -6423,6 +6429,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     // Unless `enter` saved something, which has told the app how that went.
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision
+    if (desktop) windowSong(projectJson(ui.handle))
     return done
   } finally {
     tab.song = store.song()
