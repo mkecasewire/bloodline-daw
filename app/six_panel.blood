@@ -316,7 +316,7 @@ pub fn Model.open_six_file(mut m: Model, name: str, bytes: [u8]) -> bool {
     m.browse.bank = [catalog.Preset { name: if file.voices[i].name.is_empty() { "Voice ${i + 1}" } else { file.voices[i].name.clone() }, values: six_values(file.voices[i], volume) } for i in 0..file.voices.len()]
     m.browse.bank_name = name.clone()
     if !m.open_bank() { return false }
-    if file.wrong_sums > 0 { m.notice = "The check sum of the file is wrong, so some sounds may be damaged." }
+    if file.wrong_sums > 0 { m.notice = "Wrong check sum: sounds may be damaged." }
     else if file.damaged > 0 { m.notice = "A part of the file is damaged and left out." }
     else if file.too_many > 0 { m.notice = "Only the first ${sysex.MAX_VOICES} sounds are here." }
     true
