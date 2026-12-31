@@ -51,6 +51,7 @@ import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folde
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
+import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
 import { createOwnTemplates, openTemplateStore, TEMPLATE_FILE } from './own-templates.js'
@@ -71,6 +72,7 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
+import { createListenFirst } from './listen-first.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -1643,12 +1645,25 @@ const output = createOutput({
 const secondOutput = createSecondOutput({
   audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
 })
+const listenFirst = createListenFirst({
+  song: store.song, settings, trouble: (text) => trouble('listen first', text),
+  app: {
+    marks: () => [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_marks(ui.handle, ptr, length))],
+    use: (ids) => !!lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_use_marks(ui.handle, ptr, length)),
+  },
+})
+/** What only the second output has, and whether it has the whole mix too. */
+function readSecond() {
+  const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
+  return { whole: !!whole, marks }
+}
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
 const session = createSession({ song: store.song })
 const syncPanel = createSyncPanel({
   settings,
-  audio,
+  // Another device starts the song without anybody here, so it has to be known what the room may not hear.
+  audio: { ...audio, play: (at) => listenFirst.mayStart() && audio.play(at) },
   getUi: () => ui,
   report: show,
 })
@@ -1715,7 +1730,7 @@ watchSound({
 // The browser asks only when the page says so.
 addEventListener('beforeunload', (event) => {
   if (appFailed || !ui) return
-  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision
   if (!lost) return
   saveNow()
   event.preventDefault()
@@ -1780,8 +1795,10 @@ try {
   // Taken up. A page that closes notes what is left then.
   if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [], coming: [] })
   sendTrackViews()
+  listenFirst.open()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('loopStays')) opened.exports.app_loop_stays(opened.handle, 1)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
@@ -1990,6 +2007,7 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
+      listenFirst.started()
       problems.step('play')
       advice.retry(audio.opened())
       if (stretches.busy()) stretches.sync()
@@ -2400,6 +2418,7 @@ function perform(effect, argument) {
         })
       }))
     case EFFECT.launch:
+      listenFirst.started()
       return settle(launch())
     case EFFECT.alignStart: return argument < 0 ? lineUpWords.start() : lineUp.start()
     case EFFECT.ride: return startRide(argument === 1)
@@ -2534,10 +2553,11 @@ function perform(effect, argument) {
     case EFFECT.useOutput:
       return settle(output.use(argument))
     case EFFECT.useSecond:
-      return settle(secondOutput.use(argument))
+      return settle(secondOutput.use(argument).then(listenFirst.keep))
     case EFFECT.secondHas: {
-      const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
-      return secondOutput.hold(marks, !!whole)
+      const { marks, whole } = readSecond()
+      secondOutput.hold(marks, whole)
+      return listenFirst.keep()
     }
     case EFFECT.space:
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
@@ -3187,6 +3207,7 @@ function keepChoices() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
+  settings.set('loopStays', !!exports.app_loop_stays(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
@@ -3306,17 +3327,35 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
   return id
 }
 
-/** Puts what a looper plays into the song. For 0 it only gets the sound ready. */
-async function keepLoop(device) {
-  const sample = await audio.readLoop(device)
+/** Does what request 354 asks: puts what a looper plays into the song, as one clip or each layer by itself, or presses it. For 0 it only gets the sound ready. */
+async function keepLoop(argument) {
+  const what = Math.floor(argument / 2 ** 32)
+  const device = argument % 2 ** 32
+  if (what > 1) return audio.pressLoop(device, what - 2)
+  const read = await (what ? audio.readLayers(device) : audio.readLoop(device))
   if (!device) return
-  if (!sample) throw Error('it is gone or changed meanwhile. Try again')
-  const id = await importSample('Loop', sample)
-  if (!ui.exports.app_loop_kept(ui.handle, device, id)) {
-    ui.exports.app_import_cancel(ui.handle, id)
-    throw Error('there is no room for it, or a recording is running')
+  if (!read) throw Error('it is gone or changed meanwhile. Try again')
+  const sounds = (what ? layersApart(read) : [read.channels]).map((channels) => ({ rate: read.rate, channels }))
+  const ids = []
+  storing++
+  try {
+    for (const [i, sample] of sounds.entries()) {
+      // The app shows each one while the others are on their way.
+      await importSample(what ? `Layer ${i + 1}` : 'Loop', sample, (id) => (ids.push(id), store.hold(id, sample)))
+    }
+    const kept = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))
+    if (!kept) throw Error('there is no room for it, or a recording is running')
+  } catch (error) {
+    for (const id of ids.splice(0)) {
+      if (!(error instanceof WebAssembly.RuntimeError)) ui.exports.app_import_cancel(ui.handle, id)
+      store.letGo(id)
+    }
+    throw error
+  } finally {
+    await Promise.all(ids.map((id, i) => store.putSample(id, sounds[i])))
+    for (const id of ids) store.letGo(id)
+    storing--
   }
-  await store.putSample(id, sample)
   ui.wake()
 }
 
@@ -6166,6 +6205,8 @@ function enginePlan(material) {
   if (restoring) return new Float64Array()
   const plan = readPlan(forceWhole ? 0 : material)
   forceWhole = false
+  // Before the plan, so that no block of it plays without them.
+  if (plan.length) secondOutput.holdForPlan(readSecond().marks)
   return plan
 }
 
@@ -6223,6 +6264,7 @@ async function switchSong(enter, title = 'Opening the song…') {
   } finally {
     tab.song = store.song()
     sendTrackViews()
+    listenFirst.open()
     sendRecorded()
     if (store.writable()) session.open()
     restoring = false
@@ -6251,6 +6293,12 @@ function replaceSong(json = withHiddenApp(projectJson)) {
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+}
+
+/** What this browser kept beside a song that was deleted. */
+function forgetPlaces(song) {
+  trackViews.keep(song, [])
+  listenFirst.remove(song)
 }
 
 /** Tells the app when the stored files of the open song were recorded. */
@@ -6354,7 +6402,7 @@ async function catchIdea(what) {
     if (what !== 1) await emptySong()
     if (what !== 2) name = ideaName(new Date())
     else if (await store.deleteSong(old)) {
-      trackViews.keep(old, [])
+      forgetPlaces(old)
       forgetExports(old)
     }
     else show('That song is open in another tab, so it was not deleted.')
@@ -6415,7 +6463,7 @@ async function songs(effect, id, wanted) {
       if (id === store.song() && store.writable()) await saveCurrent()
       const before = new Set((await store.songs()).map((x) => x.id))
       await store.copySong(id)
-      for (const x of await store.songs()) if (!before.has(x.id)) trackViews.copy(id, x.id)
+      for (const x of await store.songs()) if (!before.has(x.id)) { trackViews.copy(id, x.id); listenFirst.copy(id, x.id) }
     }
     const inUse = 'That song is open in another tab. Close it there first.'
     if (effect === SONGS.rename) {
@@ -6424,7 +6472,7 @@ async function songs(effect, id, wanted) {
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
     if (effect === SONGS.remove) {
-      trackViews.keep(id, [])
+      forgetPlaces(id)
       forgetExports(id)
     }
     // The list shows the last saved name and length.
@@ -6823,6 +6871,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
           else {
             forgetExports(replace)
+            forgetPlaces(replace)
             if (replace === back) back = store.song()
           }
         }
