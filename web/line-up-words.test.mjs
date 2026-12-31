@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { compareWords, createLineUpWords, matchDouble, moveWords } from './line-up-words.js'
+import { compareWords, createLineUpWords, joinLead, matchDouble, moveWords } from './line-up-words.js'
 import { instantiate } from './wasm.js'
 
 const module = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
@@ -111,10 +111,34 @@ test('a first word that comes earlier begins before the clip', () => {
   assert.ok(Math.abs(begins(channels[0])[1] - numbers[0] + 0.34 - 0.7) < 0.015)
 })
 
+test('a lead that is cut into clips leads as the whole one does, with what overlaps or is missing between them', () => {
+  const data = sing(sung, 4.3)
+  const double = clip(sing(loose, 4.3, { throat: 1.08, seed: 2 }), 20)
+  const piece = (from, to) => ({ rate: RATE, channels: [data.slice(from * RATE, to * RATE)], times: [20 + from, 0, 20 + to, to - from] })
+  // The first two overlap, and between the last two only a pause is gone.
+  const lead = joinLead([piece(0, 1.5), piece(1.4, 2.95), piece(3.1, 4.3)])
+  assert.ok(lead.times.every((x, i) => i < 2 || x > lead.times[i - 2]))
+  const now = begins(match(lead, double).channels[0])
+  assert.equal(now.length, 8)
+  now.forEach((at, i) => assert.ok(Math.abs(at - sung[i]) < 0.015, `sound ${i} is at ${at}, not ${sung[i]}`))
+  // Of a long rest only a second of silence is kept.
+  const far = joinLead([piece(0, 1.5), { ...piece(1.5, 4.3), times: [81.5, 0, 84.3, 2.8] }])
+  assert.ok(far.channels[0].length < 5.4 * RATE && far.times.at(-2) === 84.3)
+})
+
+test('the points of a level line go along with their words', () => {
+  const double = clip(sing(loose, 4.3, { throat: 1.08, seed: 2 }), 20)
+  const found = compareWords(tools.align, clip(sing(sung, 4.3), 20), double, room)
+  // Just before the fourth and the fifth word, and in the middle of the seventh.
+  const { numbers } = matchDouble(tools, double, { amount: 1, found, points: [1.87, 2.3, 3.34] })
+  numbers.slice(3).forEach((at, i) => assert.ok(Math.abs(at - [1.79, 2.19, 3.42][i]) < 0.015, `point ${i} is at ${at}`))
+  assert.deepEqual(matchDouble(tools, double, { amount: 0, found, points: [1.87] }).numbers, [0, 0, 0, 1.87])
+})
+
 test('a recording that is gone fails in words, and a stopped request says nothing', async () => {
   const told = []
   const part = { clip: 7, times: [0, 0, 1, 1] }
-  const text = new TextEncoder().encode(JSON.stringify({ lead: part, doubles: [{ ...part, before: 0, after: 0, name: '' }], limit: 0.2, amount: 1 }))
+  const text = new TextEncoder().encode(JSON.stringify({ lead: [part], doubles: [{ ...part, points: [], before: 0, after: 0, name: '' }], limit: 0.2, amount: 1 }))
   const { align } = tools
   const write = (Type, words) => (ptr, space) => {
     if (space >= words.length) new Type(align.memory.buffer, ptr, words.length).set(words)
