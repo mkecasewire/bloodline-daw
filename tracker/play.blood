@@ -198,7 +198,8 @@ priv fn write_pitch(mut s: Stage, c: Channel, beat: f64, pitch: f64) {
 priv fn write_volume(mut s: Stage, c: Channel, beat: f64) {
     let .Some(n) = c.now else { return }
     let k = s.notes[n].volume.len()
-    if k > 0 && s.notes[n].volume[k - 1].beat == beat { s.notes[n].volume[k - 1].value = c.volume; return }
+    // The second of two slides in a row goes on where the first one ended, never back in time.
+    if k > 0 && s.notes[n].volume[k - 1].beat >= beat { s.notes[n].volume[k - 1].value = c.volume; return }
     // Every note has at least its first volume.
     if k > 0 && (s.notes[n].volume[k - 1].value == c.volume || s.turns >= MAX_TURNS) { return }
     s.notes[n].volume.push(Turn { beat, value: c.volume })
@@ -362,7 +363,7 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
             let fade = if alone { n.fades } else { Option<(f64, f64)>.None }
             if !alone && n.fades is .Some(f) && f.0 < end {
                 fades += 1
-                end = std.f64.max(f.0, n.start + 0.001)
+                end = std.f64.max(f.0, n.start + SHORTEST)
                 alone = n.start >= busy - NEAR && next >= end - NEAR
             }
             busy = std.f64.max(busy, end)
@@ -372,7 +373,7 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
             let loud = if moves && !alone { n.volume[0].value } else { peak }
             if loud <= 0.0 { loud = peak }
             let share = if n.channel < m.faders.len() { m.faders[n.channel] } else { 1.0 }
-            line.notes.push(Key { start: n.start, length: end - n.start, key: n.key, velocity: std.f64.clamp(loud / 64.0 * share * m.level, 0.01, 1.0) })
+            line.notes.push(Key { start: n.start, length: std.f64.max(end - n.start, SHORTEST), key: n.key, velocity: std.f64.clamp(loud / 64.0 * share * m.level, 0.01, 1.0) })
             if n.channel < m.sides.len() { side += m.sides[n.channel] }
             if moves && !alone { levels += 1 }
             let first = n.volume[0].value / peak
@@ -401,6 +402,9 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
     m.miss("moves of the volume of notes that others overlap", levels)
     m.miss("slow fades after the key of notes that others overlap", fades)
 }
+
+// The shortest note that a song takes, in beats.
+priv const SHORTEST: f64 = 1.0 / 960.0
 
 // Beats closer than this are the same.
 priv const NEAR: f64 = 0.0001

@@ -165,6 +165,8 @@ pub enum DeviceMsg {
     ExpandEqualiser
     Set { index: u32, value: f64 }
     Nudge { index: u32, up: bool, fine: bool }
+    /// For the patterns to start from; see `on_starts`.
+    Starts { msg: StartMsg }
     /// For the grid of the step pattern; see `on_pattern`.
     Pattern { msg: PatternMsg }
     /// For the pattern of Drawn echoes; see `on_taps`.
@@ -259,6 +261,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
+        .Starts { msg: asked } => m.on_starts(asked)
         .Taps { msg: asked } => m.on_taps(d.device, asked)
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
@@ -855,7 +858,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
             value_button(mut v, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
-                Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
+                if x.kind == catalog.NOTE_PATTERN { ask_starts(.Open) } else { Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
@@ -924,12 +927,10 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
-            if x.kind == catalog.BLOODSYNTH { bloodsynth_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
-        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -1068,7 +1069,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
@@ -1243,7 +1244,6 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    if lists_bloodsynth(device.kind, index) { bloodsynth_choices(mut v, m, value, item); return }
     let rows = m.choice_rows(index)
     let count = (p.max - p.min).to_u64() + 1
     v.row("columns", ui.Box { h: .Fill }) { mut v =>
@@ -1272,7 +1272,6 @@ pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
 
 /// The width and height of that menu.
 pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && lists_bloodsynth(x.kind, index) { return bloodsynth_size(m) }
     let rows = m.choice_rows(index)
     (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }

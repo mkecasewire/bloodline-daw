@@ -366,6 +366,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Taps { id, lane } => .Taps { id, lane }
                 .Steps => .Steps
                 .NotePattern => .NotePattern
+                .Columns { id, first, count } => .Columns { id, first, count }
                 .NotesEdge => .NotesEdge
                 .InstrumentEdge => .InstrumentEdge
                 .Handle { id, across, up } => .Handle { id, across, up }
