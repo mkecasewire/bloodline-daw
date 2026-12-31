@@ -221,7 +221,14 @@ function ableton(modules, seeds) {
       app.call('app_live_summary', bytes.slice(), new Uint8Array(0), summary)
       const news = { rows: [{ at: 0, row: { name: 'Set', folder: 'D:/Sets', read: true, ...JSON.parse(new TextDecoder().decode(summary)) } }], waiting: 0, looking: false, stopped: false }
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
-      if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
+      // Half of them go into the open song, onto its lanes or below them.
+      const at = [[], [600, 200], [], [-1, -1]][bytes.length % 4]
+      if (at.length) {
+        if (!app.call('app_live_clip', app.handle, text.encode('Clip'), bytes.slice(), ...at)) {
+          check(same(), 'app_live_clip: a refused clip changed the project')
+          return false
+        }
+      } else if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
         app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
         if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
@@ -240,7 +247,10 @@ function ableton(modules, seeds) {
         const seconds = map.at(-1) ?? files[file].seconds
         return i < 20 && seconds * 8000 >= 1 && seconds <= 10 ? app.sample(`File ${file}`, seconds) : 0
       })
-      check(app.call('app_live_build', app.handle, Uint32Array.from(ids)), 'app_live_build: refuses the samples it asked for')
+      const built = app.call('app_live_build', app.handle, Uint32Array.from(ids))
+      // The open song may have no room for more.
+      check(built || at.length, 'app_live_build: refuses the samples it asked for')
+      if (!built) return false
       useProject(modules, app, beat)
       return true
     },
@@ -579,6 +589,7 @@ const CALLS = {
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
     app_zones_sfz: ['h', 'out8'],
+    app_live_clip: ['h', 'text', 'xml', 'time', 'time'],
     app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
     app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
