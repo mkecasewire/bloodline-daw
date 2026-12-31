@@ -70,6 +70,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         ORGAN => pick(ORGAN_TEXTS, i)
         PIANO => pick(PIANO_TEXTS, i)
         STRINGS => pick(STRINGS_TEXTS, i)
+        STRUCK => pick(STRUCK_TEXTS, i)
         CHIP => explain_chip(index)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
@@ -651,6 +652,25 @@ priv const STRINGS_TEXTS: [str; 11] = [
     "Where the sound is picked up. Near the ends it is sharp, in the middle hollow; start at 0.15.",
     "What it is made of: 0 is wood, the middle metal, and 1 glass. Up rings more clearly.",
     "How large the box is that rings along. Up is warmer, 0 leaves it out as on an electric guitar; start at 0.45.",
+    LEVEL_TEXT,
+]
+
+priv const STRUCK_TEXTS: [str; 16] = [
+    "What is struck: a bar, tube, plate, bowl, bell, glass or tine. Each has overtones of its own.",
+    "How firm the mallet is. Down is soft felt and mellow, up is a hard stick and bright; start at 55%.",
+    "Where the mallet lands. Near the ends and in the middle other overtones come out; start at 22%.",
+    "What the body is made of. Down is dull like wood, up rings long and bright like metal and glass; start at 50%.",
+    "How long the body sounds after a strike. Down is a short knock, up a long bell; start near 3 s.",
+    "How much sooner the treble fades than the bass. Up gets mellow quickly, down stays bright; start at 40%.",
+    "Rubs the body while you hold the key, so that it keeps sounding. Up is a stronger scrape; start at 0% for plain strikes.",
+    "What happens when you let go of the key: the body rings on, or a hand stops it.",
+    "How long a hand takes to silence the body after you let go. It works only with By hand; start at 0.25 s.",
+    "How much a tube under the body adds. Up is rounder and fuller, as on a marimba; start at 35%.",
+    "How far the sound swells and sinks in a steady pulse, as on a vibraphone. Try 40%.",
+    "How fast that pulse goes. Down is a slow wave, up a quick flutter; start at 4.5 Hz.",
+    "The second body, which you hear when you turn up Morph.",
+    "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
+    "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
     LEVEL_TEXT,
 ]
 
