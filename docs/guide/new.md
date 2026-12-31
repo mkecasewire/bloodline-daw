@@ -486,6 +486,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
+- **Know a track by its colour.** Drums, basses, voices and seven other kinds get a colour each, in a whole song at once or by
+  itself for new tracks. A small drawing beside the name shows the kind. [Colour tracks by kind…](app) See [Arrange
+  audio](arrangement.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -1248,7 +1251,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
-- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+- **Tell tracks apart without relying on hue.** **Easy to tell apart**, under **Colours of tracks…**, shows neighbouring colours in different
   brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
   automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and

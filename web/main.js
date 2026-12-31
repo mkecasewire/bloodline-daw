@@ -222,6 +222,7 @@ const EFFECT = {
   useMotion: 91,
   useLanguage: 231,
   useNotes: 981,
+  keepHues: 1031,
   hearTemplate: 238,
   hearSong: 986,
   allowOutputs: 41,
@@ -2867,6 +2868,8 @@ function perform(effect, argument) {
     case EFFECT.useLanguage:
       useLanguage(argument)
       return
+    case EFFECT.keepHues:
+      return settings.set('trackHues', argument)
     case EFFECT.useNotes:
       useNotes(argument)
       return
@@ -6589,6 +6592,7 @@ function sendAppearance() {
   }
   ui.exports.app_language(ui.handle, language.code())
   ui.exports.app_note_names(ui.handle, readNoteNames(settings))
+  ui.exports.app_track_hues(ui.handle, settings.get('trackHues') ?? -1)
   ui.wake()
 }
 
