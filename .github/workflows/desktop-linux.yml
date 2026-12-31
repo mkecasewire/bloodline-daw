@@ -39,6 +39,17 @@ jobs:
           mkdir blood
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # Compiling app/ takes over 11 GB. GitHub's computer for a private repository has 8 and is stopped without this.
+      # The disk is nearly full too, so the tools for Android, which nothing here uses, make room.
+      - name: More memory
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android
+          sudo fallocate -l 8G /more-memory
+          sudo chmod 600 /more-memory
+          sudo mkswap /more-memory
+          sudo swapon /more-memory
+          free -m; df -h /
       - run: |
           blood pkg fetch
           node tools/build.mjs
