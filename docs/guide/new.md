@@ -382,6 +382,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
+  apply it, and put parts where sentences begin. Read more in [Name parts of the song](song-parts.md).
 - **Try a verse without its second guitar.** Select clips and press **Alt+M**: they turn pale and silent, also in exports, and stay where
   they are. Press it again to hear them. [Mute clips, or let them sound again](app) Read more in [The arrangement](arrangement.md).
 - **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and
