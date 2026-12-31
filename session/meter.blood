@@ -161,7 +161,8 @@ fn Meter.of(move list: Vec<Signature>) -> Meter {
     Meter { list, starts }
 }
 
-fn Meter.is_valid(m: Meter) -> bool {
+/// Whether a song can have these signatures.
+pub fn Meter.is_valid(m: Meter) -> bool {
     if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 { return false }
     for i in 0..m.list.len() {
         let x = m.list[i]

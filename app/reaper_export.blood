@@ -163,7 +163,7 @@ priv fn Model.layer_item(m: Model, p: session.Project, t: session.Track) -> Opti
     // What the wheels do before the first note counts too.
     let start = if turning.is_empty() { first } else { std.f64.min(first, turning[0].start) }
     let length = first + dur - start
-    let part = reaper.OutPart { length, notes: [reaper.OutNote { start: n.start - start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in xs] }
+    let part = part_for_reaper(m.song, t.id, xs, start, length)
     for c in turning {
         let w = m.song.placed_wheels(c)
         add_turns(mut part.bend, w.bend, c.start - start, start, length)
@@ -370,8 +370,10 @@ priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, 
     let dur = std.f64.max(session.MIN_CLIP_S, bpm.between(c.start, end))
     if m.song.holds_notes(c) {
         let wheels = m.song.placed_wheels(c)
-        let notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in m.song.placed_notes(c) if n.start < end]
-        let part = reaper.OutPart { length: end - c.start, notes, bend: placed_from(wheels.bend, c.start), modulation: placed_from(wheels.modulation, c.start), pressure: placed_from(wheels.pressure, c.start) }
+        let part = part_for_reaper(m.song, c.track, [n for n in m.song.placed_notes(c) if n.start < end], c.start, end - c.start)
+        part.bend = placed_from(wheels.bend, c.start)
+        part.modulation = placed_from(wheels.modulation, c.start)
+        part.pressure = placed_from(wheels.pressure, c.start)
         return reaper.OutItem { name: c.name.clone(), start, dur, colour, mute: c.mute.is_some(), holds: .Midi { part } }
     }
     let rate = c.speed(bpm)

@@ -16,6 +16,12 @@ pub struct LiveDevices {
     pub timed: Vec<(u64, f64)> = []
     /// How far the pitch wheel bends the instrument in Live, in semitones, if the set says.
     pub bend: Option<f64> = .None
+    /// The same for a single note, which goes as far as in MPE if the set does not say.
+    pub finger_bend: Option<f64> = .None
+    /// How far the wheel goes that a plugin gets, if that is not `bend`.
+    pub said: Option<f64> = .None
+    /// How many semitones the end of the wheels stands for on our track.
+    pub reach: f64 = 2.0
     /// Keys of notes that moved, because our drum machine has sixteen: from and to.
     pub moved: Vec<(u32, u32)> = []
     /// What sounds different and what did not come across, one sentence each, without the name of the track.
@@ -290,7 +296,10 @@ priv fn pads_of(strip: ableton.Strip, rack: ableton.Device, notes: [ableton.Note
 
 priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, notes: [ableton.NoteClip], ids: [u32]) {
     let found = find_instrument(strip.devices)
-    if found is .Some(d) && d.bend is .Some(range) { out.bend = .Some(std.f64.clamp(range, 0.0, 48.0)) }
+    if found is .Some(d) {
+        if d.bend is .Some(range) { out.bend = .Some(std.f64.clamp(range, 0.0, 48.0)) }
+        if d.finger_bend is .Some(range) { out.finger_bend = .Some(std.f64.clamp(range, 0.0, 96.0)) }
+    }
     if kit_of(strip, notes) is .Some(d) { return add_drums(mut out, set, strip, d, notes, ids) }
     if add_zones(mut out, set, strip, found, notes, ids) { return }
     if main_zone(strip, notes) is .Some(z) { return add_sampler(mut out, set, strip, z, found, notes, ids) }
