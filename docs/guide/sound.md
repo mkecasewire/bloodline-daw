@@ -29,6 +29,9 @@ At the bottom left, about the song, when you press **Play**:
 - Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
 - The Main slider is at Off. Raise it to hear the song.
 
+If you export and it says "All clips are muted, so there is nothing to export. Select them and press Alt+M to hear them.", do that
+and export again.
+
 If none of these shows, look at the meters.
 
 **Sound off** at the bottom right can be normal when you first open the page.
