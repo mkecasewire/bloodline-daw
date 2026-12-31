@@ -16,16 +16,32 @@ test "electronic faces expose the step and envelope controls and turn the song l
         if chip {
             let _ = s.model.song.set_device_param(id, catalog.CHIP_WAVE, 3.0)
             let _ = s.model.song.set_device_param(id, catalog.CHIP_LIST, 13.0)
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_ONE_VOICE, 1.0)
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_BACK, 0.0)
+            assert s.model.song.device(id) is .Some(d) && pocket_steps(d) == [0.0, 4.0, 7.0, 12.0]
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_BACK, 3.0)
+            assert s.model.song.device(id) is .Some(d) && pocket_steps(d) == [0.0, 4.0, 7.0, 12.0]
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_STEPS, 16.0)
         }
         std.hot.box_put<State>(h, move s)
         let (w, height) = face_size(kind)
         assert app_face_open(h, id, w.to_f32(), height.to_f32(), true) && app_face_front(h, 1)
         let header = [0u32; 32]
         let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
-        let nodes: Vec<ui.engine.A11yNode> = []
-        let count = read_surface_controls(h, mut nodes)
-        // Chip has 32 drawn samples and three rows of 16 steps. Phase has 35 shape controls.
-        assert count >= (if chip { 100 } else { 48 })
+        let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+        let names = Vec.filled<u8>(20000, 0)
+        let count = read_surface_controls(h, mut nodes).to_u64()
+        let _ = read_surface_names(h, mut names)
+        let labels = [std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? "" for n in nodes[0..count]]
+        if chip {
+            for label in catalog.CHIP_WAVES { assert labels.contains(label) }
+            for label in catalog.CHIP_PULSES { assert labels.contains(label) }
+            for label in catalog.CHIP_LISTS { assert labels.contains(label) }
+        }
+        // Includes the final column in each step lane and all 32 drawn samples.
+        for i in (if chip { 3u32 } else { 0u32 })..catalog.param_count(kind) {
+            assert catalog.param(kind, i) is .Some(p) && labels.contains(p.name)
+        }
         let level = if chip { catalog.CHIP_LEVEL } else { catalog.PHASE_LEVEL }
         let before = electronic_level(h, id, level)
         let x: i32 = (if chip { 510 } else { 1032 }) * 16

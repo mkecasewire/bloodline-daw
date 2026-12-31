@@ -20,6 +20,8 @@ priv fn pocket_steps(x: session.Device) -> Vec<f64> {
         10 => [24.0, 14.0, 7.0, 2.0, -2.0, -5.0, -7.0, -9.0, -10.0, -11.0, -12.0, -12.0]
         11 => [12.0, 5.0, 7.0, 7.0, 9.0, 9.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0]
         13 => [x.params[catalog.CHIP_OWN_PITCH.to_u64() + i] for i in 0..x.params[catalog.CHIP_OWN_STEPS.to_u64()].to_u64()]
+        8 | 9 => [0.0 for _ in 0..16]
+        12 => [0.0 for _ in 0..5]
         _ => [0.0]
     }
 }
@@ -39,14 +41,15 @@ priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let wave = chip_wave(x.params)
         for i in 0..64 {
             let y = std.f64.round(4.0 * wave[i * 4])
-            block(mut v, 46.0 + 4.0 * i.to_f64(), 88.0 - y * 5.0, 4.0, 5.0, rgb(LCD_DARK))
+            block(mut v, 46.0 + 4.0 * i.to_f64(), 88.0 - y * 5.0, 4.0, 5.0, rgb(0x36583d))
         }
     }
     let pitches = pocket_steps(x)
-    for i in 0..16 {
-        let note = if pitches.is_empty() { 0.0 } else { pitches[i % pitches.len()] }
+    // Show one pass only. A held last step or repeat from the middle must not look like a restart.
+    for i in 0..pitches.len() {
+        let note = pitches[i]
         let y = 88.0 - std.f64.round(note / 3.0) * 5.0
-        block(mut v, 340.0 + 17.0 * i.to_f64(), y, 14.0, 6.0, rgb(if i < pitches.len() { LCD_DARK } else { 0x52754a }))
+        block(mut v, 340.0 + 17.0 * i.to_f64(), y, 14.0, 6.0, rgb(LCD_DARK))
     }
     let a = 2.0 + 14.0 * m.travel_now(x, catalog.CHIP_ATTACK)
     let d = a + 2.0 + 14.0 * m.travel_now(x, catalog.CHIP_DECAY)
