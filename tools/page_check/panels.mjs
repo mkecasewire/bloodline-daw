@@ -136,7 +136,7 @@ export const PANELS = [
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Chip', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Hardware synth'].map(instrument),
   ...['Strings', 'Voices', 'Winds and brass'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
@@ -146,8 +146,16 @@ export const PANELS = [
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
   { name: 'find a sound', open: [notes, 'Find a sound…'] },
+  { name: 'effect Rhythm', open: [notes, 'Add effect on notes: Rhythm'], after: [undo] },
+  { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
+  { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
+  { name: 'effect Follow the chords', open: [notes, 'Add effect on notes: Follow the chords'], after: [undo] },
+  morePages('FM synth'),
+  { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width'].map((name) => effect(name)),
+  // Last, as it leaves the list of sounds open in a narrow window.
+  { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -186,6 +194,9 @@ export const THEMES = ['light', 'dark', 'contrast']
 export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
+  [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
+  [/^phrases: (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
+  [/^phrases: Control too small: "[^"]+" \((208|312)x/, 'the last row of the list ends where the list does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
@@ -250,7 +261,7 @@ async function step(page, what) {
       dt.items.add(new File([new Uint8Array(${JSON.stringify([...content])})], ${JSON.stringify(name)}))
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
-  } else if (what.click) await page.click(...await find(page, what.click))
+  } else if (what.click) await page.click(...await find(page, what.click, what.about))
   else if (what.maybe) {
     const at = await spot(page, what.maybe, '', 'body')
     if (at) await page.click(...at)

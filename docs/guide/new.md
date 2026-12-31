@@ -30,6 +30,19 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
+- **Bend a wave with Phase synth.** Try sixteen sounds from glassy keys to a whistling lead. Shape the pitch,
+  brightness and volume of each note in six steps. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play accordion, harmonica and melodica.** Choose **Accordion** on an instrument track. Try the sixteen sounds and
+  move the bellows with keyboard pressure or the wheel. Read more in [Choose an instrument](instruments.md).
+- **Play any chord in a rhythm.** The new effect on notes **Rhythm** turns held chords into offbeats, a reggae skank, a bossa pattern or one of
+  27 more. Make your own from up to 32 steps, and give the bass its own rhythm. Read more in [Writing notes](notes.md).
+- **Play anything, and it fits the chords of the song.** The new effect **Follow the chords** moves every note to the chord of the bar, or
+  to its scale, while you play and when you change the chords later. Play one hand shape in C, and it becomes every chord. Find it under
+  **Notes** in **Effects**. Read more in [Chords of the song](chords.md).
+- **Blend two colours in Harmonics.** Choose a sound, then blend its two colours with **A to B** or set a pace for the change.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
+  Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -95,10 +108,15 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
 - **Find wrong notes.** Doubles, tiny notes, notes that make no sound, and notes off the beat or outside the key are listed by kind.
   Click one to see and hear it, or repair the clear ones at once. [Check the notes…](app) Read more in [Writing notes](notes.md).
+- **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood. Hear one with
+  the sound of your track, then drag it to a track or the launcher. It fits the key of the song.
+  [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
+- **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that
+  adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
@@ -191,6 +209,11 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See how the FM synth works.** Its four operators are boxes now, with a line to each one that they change. Turn a ratio and watch the
+  wave and its overtones follow. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
+  Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
   every kick that can follow the key of the song. Read more in [Mixing](mixing.md).
