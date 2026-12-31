@@ -92,7 +92,7 @@ project first, so that one folder is enough.
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
 | Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 semitones |
-| Bend, slide and pressure of single notes (MPE) | The same for the same notes. Slide is their brightness. An instrument that plays all notes alike keeps them but does not play them, and the list after the import names its track |
+| Bend, slide and pressure of single notes (MPE) | The same for the same notes. Slide is their brightness. An instrument that plays all notes alike, or one behind an effect that makes notes, keeps them but does not play them, and the list after the import names its track |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |

@@ -171,8 +171,8 @@ test "a note that bends, slides and is pressed on its own in Live keeps all thre
     let bend = "<PerNoteEvent TimeOffset=\"0\" Value=\"2048\" />"
     let keys = "<Notes><KeyTracks><KeyTrack><Notes>${event("1", "NoteId=\"9\"")}</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks><PerNoteEventStore><EventLists>${moves_of_nine("74", slide)}${moves_of_nine("-1", press)}${moves_of_nine("-2", bend)}</EventLists></PerNoteEventStore></Notes>"
     let clip = drawn_clip("MidiClip", "0", "4", "0", "0", "").replace("</MidiClip>", "$keys</MidiClip>")
-    // The same for an instrument that cannot play them, which is named.
-    for (device, stiff) in [("<UltraAnalog />", false), ("<StringStudio />", false), ("<LoungeLizard />", true)] {
+    // An effect that makes notes of its own cannot pass them on, so that track is named.
+    for (device, stiff) in [("<UltraAnalog />", false), ("<StringStudio />", false), ("<MidiChord /><UltraAnalog />", true)] {
         let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, device)))?
         let list = s.clip_notes(s.project().clips[0].id) ?? []
         let .Some(x) = s.curves_of(list[0]) else { assert false; return }

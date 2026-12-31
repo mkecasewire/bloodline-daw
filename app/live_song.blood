@@ -877,7 +877,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if bent.contains(true) {
         let stiff = [t.name.clone() for t in b.song.tracks if !session.bends_each(t) && (b.song.note_clips.view_of().any({ c => c.track == t.id && bent[c.sample.to_u64()] })
                      || b.song.note_cells.view_of().any({ x => x.track == t.id && x.clip is .Some(c) && bent[c.sample.to_u64()] }))]
-        if !stiff.is_empty() { b.report.changed.push("${some_names(stiff)}: notes keep the bend, slide and pressure of their own, but the instrument there plays all notes alike.") }
+        if !stiff.is_empty() { b.report.changed.push("${some_names(stiff)}: notes keep the bend, slide and pressure of their own, but the instrument or the note effect there plays all notes alike.") }
     }
     if b.wide > 0 { b.report.left_out.push("Bends of more than ${session.MAX_BEND_RANGE} semitones, inside ${ableton.count(b.wide, "clip")}. They stop there.") }
     if b.far_fingers > 0 { b.report.left_out.push("Bends of more than ${session.MAX_NOTE_BEND.to_u64()} semitones, of ${ableton.count(b.far_fingers, "single note")}. They stop there.") }
