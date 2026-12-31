@@ -8,13 +8,16 @@ pub const MAP_H: f64 = 28.0
 pub const RULER_H: f64 = 30.0
 pub const MAIN_H: f64 = 44.0
 pub const DETAIL_H: f64 = 156.0
+/// Without the buttons for fingers; see `Model.status_h`.
 pub const STATUS_H: f64 = 22.0
 /// Lowest window that still has room for the clip detail.
 pub const DETAIL_MIN_H: f64 = 600.0
 /// In a window lower than this the notes and the effects take less.
 pub const LOW_H: f64 = 760.0
 // Columns. The timeline takes what is left.
+/// In a wide window; see `Model.files_w`.
 pub const FILES_W: f64 = 208.0
+/// In a wide window; see `Model.heads_w`.
 pub const HEADS_W: f64 = 248.0
 pub const DETAIL_FIELDS_W: f64 = 341.0
 
@@ -91,6 +94,10 @@ pub const FILL: u32 = 0x55585B
 pub const METER: u32 = 0x3B3D3F
 pub const METER_LEVEL: u32 = 0x6CC07A
 pub const METER_PEAK: u32 = 0xF2F2F2
+/// Lines of a scale on the dark ground of a meter.
+pub const METER_LINE: u32 = 0x5C5E61
+/// A second sound on the dark ground of a meter, and the line of a goal.
+pub const METER_OTHER: u32 = 0xF0B45A
 
 /// Track colours, by palette index.
 pub const TRACK_COLOURS: [u32; 12] = [

@@ -8,12 +8,12 @@ test "drum steps go to the selected drum machine while it has room, and else to 
     m.track = .Some(drums)
     let grid = Vec.filled(128, 0.0f64)
     grid[0] = 0.8
-    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert add_steps(mut m, 16, 1, 4.0, 0.0, grid)
     m.marker = 4.0
-    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert add_steps(mut m, 16, 1, 4.0, 0.0, grid)
     assert [c.track for c in m.song.project().clips] == [drums, drums]
     m.marker = 6.0
-    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert add_steps(mut m, 16, 1, 4.0, 0.0, grid)
     assert m.song.project().tracks.len() == 2 && m.song.project().clips[2].track != drums
 }
 

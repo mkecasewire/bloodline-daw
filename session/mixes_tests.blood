@@ -1,0 +1,170 @@
+/// Tests for the mixes of a song.
+namespace session
+
+// Tracks 1 and 2 of the fixture and a return with a send from track 1, an equaliser on track 1 and a limiter on Main.
+priv fn desk() -> (Session, u32, u32) {
+    let s = fixture()
+    let back = s.add_return("Hall") ?? 0
+    assert s.set_send(1, back, 0.5) && s.add_effect(0, catalog.LIMITER, 0).is_some()
+    let eq = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    assert back != 0 && eq != 0
+    (s, back, eq)
+}
+
+priv fn level_on(s: Session, id: u32) -> f64 { if s.track(id) is .Some(t) { t.gain } else { -1.0 } }
+
+priv fn chain_of(s: Session, id: u32) -> Vec<Device> { if s.track(id) is .Some(t) { t.effects.clone() } else { [] } }
+
+test "five mixes come back whole, each as one undo step with a name" {
+    let (s, back, eq) = desk()
+    let ids: Vec<u32> = []
+    let was: Vec<Vec<Track>> = []
+    for i in 0..5u32 {
+        assert s.set_track_gain(1, 0.2 * i.to_f64()) && s.set_track_pan(2, 0.1 * i.to_f64()) && s.set_send(1, back, 0.1 * i.to_f64())
+        assert s.set_track_mute(2, i % 2 == 1) && s.set_device_param(eq, 1, (catalog.param(catalog.EQUALISER, 1) ?? return).max / (i.to_f64() + 1.0))
+        assert s.set_master_gain(0.5 + 0.1 * i.to_f64())
+        if i == 3 { assert s.add_effect(2, catalog.DELAY, 0).is_some() }
+        ids.push(s.keep_mix("Mix ${i + 1}") ?? 0)
+        was.push(s.project().tracks.clone())
+    }
+    assert [x.1.clone() for x in s.mixes()] == ["Mix 1", "Mix 2", "Mix 3", "Mix 4", "Mix 5"]
+    for i in [2u64, 0, 4, 3, 1] {
+        let before = s.save()
+        let .Some(gaps) = s.use_mix(ids[i], false, .None) else { assert false; return }
+        assert gaps.later.is_empty() && gaps.gone.is_empty() && gaps.frozen.is_empty()
+        assert s.project().tracks == was[i] && s.project().master_gain == 0.5 + 0.1 * i.to_f64()
+        let .Some(step) = s.next_step(true) else { assert false; return }
+        assert step.name == "Use mix “Mix ${i + 1}”"
+        assert s.undo() && s.save() == before && s.redo() && s.project().tracks == was[i]
+    }
+    // Again changes nothing and is no step.
+    let steps = s.step_counts().0
+    assert s.use_mix(ids[1], false, .None).is_some() && s.step_counts().0 == steps
+}
+
+test "clips, notes, instruments, automation and solo are not part of a mix" {
+    let (s, _, eq) = desk()
+    let mix = s.keep_mix("First") ?? 0
+    let late = s.add_effect(1, catalog.DELAY, 9) ?? 0
+    let of = Control { track: 1, target: late, param: 0 }
+    assert s.add_point(of, 0.0, 0.1) && s.set_track_solo(2, true) && s.set_instrument(2, catalog.SYNTH).is_some()
+    let plain = s.add_effect(1, catalog.REVERB, 9) ?? 0
+    assert s.use_mix(mix, false, .None).is_some()
+    // An effect with automation waits, switched off, and one without is gone.
+    assert [(d.id, d.on) for d in chain_of(s, 1)] == [(eq, true), (late, false)] && s.device(plain).is_none() && s.lane(of).is_some()
+    assert s.track(2) is .Some(t) && t.solo && t.instrument.is_some()
+}
+
+test "only the volumes, or only some tracks" {
+    let (s, _, _) = desk()
+    let mix = s.keep_mix("First") ?? 0
+    let (one, two, main) = (level_on(s, 1), level_on(s, 2), s.project().master_gain)
+    for id in [1u32, 2] { assert s.set_track_gain(id, 0.123) && s.set_track_pan(id, -0.5) }
+    assert s.set_master_gain(0.321)
+    assert s.use_mix(mix, true, .None).is_some()
+    assert level_on(s, 1) == one && level_on(s, 2) == two && s.project().master_gain == main
+    assert s.track(1) is .Some(t) && t.pan == -0.5
+    assert s.undo() && s.use_mix(mix, false, .Some([2])).is_some()
+    assert level_on(s, 1) == 0.123 && level_on(s, 2) == two && s.project().master_gain == 0.321
+    assert s.track(2) is .Some(u) && u.pan != -0.5
+}
+
+test "a later track keeps what it has and a deleted one is left out, both by name" {
+    let (s, back, _) = desk()
+    let mix = s.keep_mix("First") ?? 0
+    let late = s.add_track("Late") ?? 0
+    let room = s.add_return("Room") ?? 0
+    assert s.set_track_gain(late, 0.4) && s.set_send(1, room, 0.7) && s.set_send(late, back, 0.6) && s.delete_track(2)
+    let .Some(gaps) = s.use_mix(mix, false, .None) else { assert false; return }
+    assert gaps.later == ["Late", "Room"] && gaps.gone.len() == 1 && level_on(s, late) == 0.4
+    // A send to a return that the mix does not know stays.
+    assert s.track(1) is .Some(t) && [(x.to, x.gain) for x in t.sends] == [(back, 0.5), (room, 0.7)]
+    // Without the return its sends are left out.
+    assert s.delete_track(back) && s.use_mix(mix, false, .None).is_some()
+    assert s.track(1) is .Some(u) && [x.to for x in u.sends] == [room]
+}
+
+test "a macro goes back with what it moves" {
+    let (s, _, eq) = desk()
+    let .Some(knob) = s.move_by(Control { track: 1, target: eq, param: 1 }, .None, .None) else { assert false; return }
+    assert s.set_macro(knob, 0.2)
+    let mix = s.keep_mix("First") ?? 0
+    let was = chain_of(s, 1)
+    assert s.set_macro(knob, 0.9) && chain_of(s, 1) != was
+    assert s.use_mix(mix, false, .None).is_some() && chain_of(s, 1) == was && s.macro_at(knob) is .Some(m) && m.value == 0.2
+}
+
+test "an effect that was moved comes back as a copy, and no sound goes round in a circle" {
+    let (s, _, eq) = desk()
+    let duck = s.add_effect(1, catalog.COMPRESSOR, 9) ?? 0
+    assert s.set_device_key(duck, 2, false)
+    let mix = s.keep_mix("First") ?? 0
+    assert s.remove_device(duck) && !s.move_effects([eq], 2, 0).ids.is_empty()
+    let other = s.add_effect(2, catalog.COMPRESSOR, 9) ?? 0
+    assert s.set_device_key(other, 1, false)
+    // Only on the first track, so that the second goes on following it.
+    assert s.use_mix(mix, false, .Some([1])).is_some()
+    assert [d.kind for d in chain_of(s, 1)] == [catalog.EQUALISER, catalog.COMPRESSOR]
+    assert !chain_of(s, 1).view_of().any({ d => d.key == 2 }) && s.device(other) is .Some(d) && d.key == 1
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
+}
+
+test "a plugin with much to remember is kept once, and the file opens again" {
+    let s = fixture()
+    let id = s.add_plugin(1, "72C4DB717A4D459AB97E51745D84B39D", "Pro-Q 3", "FabFilter", 0) ?? 0
+    let state = "AbC4".repeat(50000)
+    assert s.set_plugin_state(id, state)
+    let one = s.save().len()
+    for i in 0..MAX_MIXES { assert s.set_track_gain(1, 0.05 * i.to_f64()) && s.keep_mix("Mix $i").is_some() }
+    assert s.keep_mix("One too many").is_none()
+    // One text in the song and one for all sixteen mixes.
+    assert s.save().len() < one + state.len() + 60000
+    assert s.set_plugin_state(id, "AAAA")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
+    assert copy.save() == s.save() && copy.mixes().len() == 16
+    assert copy.use_mix(copy.mixes()[3].0, false, .None).is_some()
+    assert copy.device(id) is .Some(d) && copy.whole_plugin(d) is .Some(x) && x.state == state && level_on(copy, 1) == 0.05 * 3.0
+}
+
+test "deleting and renaming mixes leaves the others whole" {
+    let (s, _, eq) = desk()
+    let a = s.keep_mix("A") ?? 0
+    let now = chain_of(s, 1)
+    assert s.set_device_on(eq, false)
+    let b = s.keep_mix("B") ?? 0
+    assert !s.rename_mix(b, "  ") && s.rename_mix(b, "Quiet") && s.keep_mix(" ").is_none() && !s.delete_mix(99)
+    assert s.delete_mix(a) && s.mixes() == [(b, "Quiet")] && s.use_mix(a, false, .None).is_none()
+    assert s.next_step(true) is .Some(x) && x.name == "Delete mix “A”"
+    assert s.set_device_on(eq, true) && s.use_mix(b, false, .None).is_some() && s.device(eq) is .Some(d) && !d.on
+    for _ in 0..3 { assert s.undo() }
+    assert s.use_mix(a, false, .None).is_some() && chain_of(s, 1) == now
+}
+
+test "turning the song down is heard but not kept" {
+    let (s, _, _) = desk()
+    let words = planned(s)
+    let saved = s.save()
+    s.turn_down(0.5)
+    let less = planned(s)
+    assert less[7] == words[7] * 0.5 && s.save() == saved && s.step_counts() == (s.step_counts().0, 0)
+    s.turn_down(1.0)
+    assert planned(s) == words
+    // A lane of the main volume goes down too.
+    assert s.add_point(Control { track: 0, target: 0, param: VOLUME }, 0.0, 0.8)
+    s.turn_down(0.5)
+    let lane = planned(s)
+    assert lane[lane.len() - 1] == 0.4 || lane.view_of().any({ x => x == 0.4 })
+}
+
+test "damaged mixes are refused" {
+    let (s, _, _) = desk()
+    assert s.keep_mix("Only").is_some()
+    let good = s.save()
+    for (from, to) in [("\"name\":\"Only\",\"gain\":1.0", "\"name\":\"Only\",\"gain\":9.0"), ("\"name\":\"Only\",\"gain\":1.0,\"effects\":[", "\"name\":\"Only\",\"gain\":1.0,\"effects\":[77,")] {
+        assert good.contains(from)
+        let copy = Session.new()
+        assert (try copy.load(std.bytes.of_str(good.replace(from, to)))).is_err() && copy.mixes().is_empty()
+    }
+}
