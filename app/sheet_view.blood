@@ -7,7 +7,7 @@ pub fn Model.show_sheet(mut m: Model) {
     let (song, ids, from) = m.midi_parts(.Song, true)
     prepare_sheet(m, ids, mut song)
     if song.tracks.is_empty() { m.notice = "There are no notes to show."; return }
-    let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
+    let built = match score.build(song, score.Options { title: m.song.project().name.clone(), first: m.bars().number(0) }) {
         .Ok(s) => move s
         .Err(e) => { m.notice = score.Error.reason(e); return }
     }

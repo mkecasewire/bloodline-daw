@@ -1,0 +1,697 @@
+/// Physical-modelled 4- or 5-string electric bass guitar with fingers, pick, slap and pop.
+///
+/// Adapts the dispersive Karplus-Strong delay-loop model from `strings/pluck.blood` directly
+/// inside `synth/`, adding fretboard string/fret selection (keeping the hand close), four
+/// playing techniques (switch, auto-slap by velocity, or low key switches), flat/round winding,
+/// string age, palm mute, passive tone filter, click-free hammer-on/slide on overlapping notes
+/// on one string, and optional finger/fret noise.
+namespace synth
+
+/// Maximum simultaneous voices (matches engine voice shedding tests).
+priv const BG_VOICES: u64 = 16
+/// 5 ms fade-out duration when stealing or shedding a voice.
+priv const BG_FADE_S: f64 = 0.005
+priv const BG_PI: f64 = 3.141592653589793
+priv const BG_TAU: f64 = 6.283185307179586
+/// Standard bass open-string MIDI pitches (B0, E1, A1, D2, G2).
+priv const BG_OPEN_5: [u32; 5] = [23, 28, 33, 38, 43]
+priv const BG_MAX_FRET: u32 = 24
+/// Key-switch pitches when Play mode is Key switches (5).
+priv const BG_KS_FINGERS: u32 = 12
+priv const BG_KS_PICK: u32 = 13
+priv const BG_KS_SLAP: u32 = 14
+priv const BG_KS_POP: u32 = 15
+
+/// First-order allpass coefficient giving phase `-w * delay` at angular frequency `w`.
+@inline
+priv fn bg_allpass(w: f64, delay: f64) -> f64 {
+    let a = std.f64.tan(w * 0.5)
+    let b = std.f64.tan(w * 0.5 * delay)
+    let d = a + b
+    if d == 0.0 { 0.0 } else { (a - b) / d }
+}
+
+/// Snapshot of scalar parameters copied before mutating a voice.
+priv struct BgParams {
+    rate: f64
+    five_strings: bool
+    play_mode: u32
+    pickup: f64
+    tone: f64
+    roundwound: bool
+    age: f64
+    mute: f64
+    slide_mode: bool
+    slide_s: f64
+    noise: f64
+    sustain: f64
+    bend_live: f64
+    bend_written: f64
+    ks_style: u32
+}
+
+/// One bass string voice with a dispersive delay loop, passive tone filter, and click-free slide/bend.
+priv struct BgVoice {
+    active: bool = false
+    held: bool = false
+    live: bool = true
+    fading: bool = false
+    pitch: u32 = 0
+    string_idx: u32 = 0
+    fret: u32 = 0
+    /// Song-tuned target pitch in semitones (69.0 = A4 = 440 Hz).
+    target_place: f64 = 40.0
+    /// Current sounding pitch in semitones (glides smoothly during hammer-on/slide).
+    cur_place: f64 = 40.0
+    slide_rate: f64 = 0.0
+    bend: f64 = 0.0
+    finger: f64 = 0.0
+    shine: strings.Shine = strings.Shine.new()
+    played: u64 = 0
+    age: u64 = 0
+    fade: f64 = 1.0
+    fade_step: f64 = 0.0
+    /// Dispersive delay loop buffer.
+    line: Vec<f64>
+    cap: u64 = 0
+    at: u64 = 0
+    /// Base delay parameters for the note.
+    period: f64 = 200.0
+    step: u64 = 1
+    centre: f64 = 0.9
+    side: f64 = 0.05
+    edge: f64 = -0.025
+    stiffness: f64 = 0.0
+    tuning: f64 = 0.0
+    stiff_len: f64 = 0.0
+    bend_state: f64 = 0.0
+    frac_state: f64 = 0.0
+    /// Amplitude decay envelope (handles sustain and release cleanly).
+    env: f64 = 0.0
+    env_dec: f64 = 0.9999
+    rel_dec: f64 = 0.999
+    /// Attack transient burst (plectrum click, slap clack, pop snap, finger/fret noise).
+    trans_left: u64 = 0
+    trans_amp: f64 = 0.0
+    trans_lp: f64 = 0.0
+    noise_left: u64 = 0
+    noise_amp: f64 = 0.0
+    rng: u64 = 0x9e3779b97f4a7c15
+    /// Passive 1-pole tone filter state.
+    tone_lp: f64 = 0.0
+    tone_a: f64 = 0.5
+    /// Last output sample for voice-level tracking.
+    level: f64 = 0.0
+}
+
+priv fn new_bg_voice(rate: f64) -> BgVoice {
+    let cap = (rate / 7.0).to_u64() + 16
+    BgVoice {
+        line: Vec.filled(cap, 0.0)
+        cap
+    }
+}
+
+/// Modal-free, click-free dispersive bass guitar instrument owning 16 voices.
+pub struct BassGuitar {
+    priv rate: f64
+    priv five_strings: bool = false
+    priv play_mode: u32 = 0
+    priv pickup: f64 = 0.18
+    priv tone: f64 = 0.65
+    priv roundwound: bool = true
+    priv age: f64 = 0.20
+    priv mute: f64 = 0.0
+    priv slide_mode: bool = false
+    priv slide_s: f64 = 0.065
+    priv noise: f64 = 0.25
+    priv sustain: f64 = 3.8
+    priv level: f64 = 0.80
+    priv ks_style: u32 = 0
+    priv hand_fret: u32 = 5
+    priv hand_string: u32 = 1
+    priv last_string: u32 = 0
+    priv last_fret: u32 = 0
+    priv bend_live: f64 = 0.0
+    priv bend_written: f64 = 0.0
+    priv next_age: u64 = 1
+    priv voices_arr: Vec<BgVoice>
+}
+
+/// Builds a new `BassGuitar` at `rate` Hz with default settings.
+pub fn BassGuitar.new(rate: f64) -> BassGuitar {
+    let vs: Vec<BgVoice> = []
+    // Spare slots let the previous voices finish their five-millisecond fade.
+    for _ in 0..BG_VOICES * 2 { vs.push(new_bg_voice(rate)) }
+    BassGuitar { rate, voices_arr: move vs }
+}
+
+priv fn bg_params(b: BassGuitar) -> BgParams {
+    BgParams {
+        rate: b.rate
+        five_strings: b.five_strings
+        play_mode: b.play_mode
+        pickup: b.pickup
+        tone: b.tone
+        roundwound: b.roundwound
+        age: b.age
+        mute: b.mute
+        slide_mode: b.slide_mode
+        slide_s: b.slide_s
+        noise: b.noise
+        sustain: b.sustain
+        bend_live: b.bend_live
+        bend_written: b.bend_written
+        ks_style: b.ks_style
+    }
+}
+
+/// Sets parameter `index` (`0..11`) to `value`. Returns `false` if unknown or out of range.
+pub fn BassGuitar.set(mut b: BassGuitar, index: u32, value: f64) -> bool {
+    let .Some(p) = catalog.param(BASSGUITAR, index) else { return false }
+    if !p.accepts(value) { return false }
+    match index {
+        0 => { b.five_strings = value >= 0.5 }
+        1 => { b.play_mode = std.f64.round(value).to_u32() }
+        2 => { b.pickup = value / 100.0 }
+        3 => { b.tone = value / 100.0 }
+        4 => { b.roundwound = value >= 0.5 }
+        5 => { b.age = value / 100.0 }
+        6 => { b.mute = value / 100.0 }
+        7 => { b.slide_mode = value >= 0.5 }
+        8 => { b.slide_s = value / 1000.0 }
+        9 => { b.noise = value / 100.0 }
+        10 => { b.sustain = value }
+        11 => { b.level = value / 100.0 }
+        _ => { return false }
+    }
+    true
+}
+
+/// Returns the `(string_index, fret)` chosen for the most recent note.
+pub fn BassGuitar.last_position(b: BassGuitar) -> (u32, u32) {
+    (b.last_string, b.last_fret)
+}
+
+/// Chooses the best `(string_index, fret)` for `pitch` keeping the hand close to `(hand_string, hand_fret)`.
+/// `occupied` is a bitmask of strings that currently have a held note; unoccupied strings are preferred for chords.
+pub fn bg_choose_string(pitch: u32, five_strings: bool, hand_string: u32, hand_fret: u32, occupied: u32) -> (u32, u32) {
+    let first: u32 = if five_strings { 0 } else { 1 }
+    let best_s = first
+    let best_f: u32 = if pitch >= BG_OPEN_5[first] { pitch - BG_OPEN_5[first] } else { 0 }
+    let best_cost: u32 = 1000
+    for s in first..5u32 {
+        let open = BG_OPEN_5[s]
+        if pitch < open { continue }
+        let fret = pitch - open
+        if fret > BG_MAX_FRET { continue }
+        let df = if fret > hand_fret { fret - hand_fret } else { hand_fret - fret }
+        let ds = if s > hand_string { s - hand_string } else { hand_string - s }
+        let busy: u32 = if (occupied & (1u32 << s)) != 0 { 24 } else { 0 }
+        // Prefer staying close in fret position and on a free string for chords.
+        let cost = df * 2 + ds + busy + if fret == 0 { 0 } else { 1 }
+        if cost < best_cost {
+            best_cost = cost
+            best_s = s
+            best_f = fret
+        }
+    }
+    (best_s, best_f)
+}
+
+/// Resolves the effective playing technique (`0` fingers, `1` pick, `2` slap, `3` pop).
+priv fn bg_resolve_style(p: BgParams, vel: f64) -> u32 {
+    match p.play_mode {
+        0 => 0
+        1 => 1
+        2 => 2
+        3 => 3
+        4 => {
+            if vel >= 0.88 { 3 }
+            else if vel >= 0.72 { 2 }
+            else { 0 }
+        }
+        _ => p.ks_style
+    }
+}
+
+/// Tunes the delay-loop filter parameters for a given fundamental frequency `hz`.
+priv fn bg_tune_filters(mut v: BgVoice, rate: f64, hz: f64, bright: f64, mute: f64) {
+    let clamped_hz = std.num.clamp(hz, 12.0, 0.42 * rate)
+    let period = rate / clamped_hz
+    let w = BG_TAU / period
+    let finer = std.f64.clamp(std.f64.round(rate / 48_000.0), 1.0, 4.0)
+    // Gentle stiffness dispersion characteristic of thick wound bass strings.
+    let stiff = if period >= 7.0 * finer { finer + 0.015 * period } else { 0.0 }
+    let delay = std.f64.floor(period - stiff - if stiff > 0.0 { 0.5 } else { 0.0 })
+    let safe_delay = std.num.clamp(delay, 2.0, (v.cap - 8).to_f64())
+    let fine = period - stiff - safe_delay
+    v.period = period
+    v.stiff_len = stiff
+    v.stiffness = bg_allpass(w, stiff)
+    v.tuning = bg_allpass(w, fine)
+
+    let step = if stiff > 0.0 { finer.to_u64() * std.num.max(1u64, (period / (32.0 * finer)).to_u64()) } else { 0u64 }
+    v.step = step
+    let c = std.f64.cos(w * step.to_f64())
+    let loss = std.num.clamp(0.08 - 0.06 * bright + 0.22 * mute, 0.008, 0.42)
+    v.centre = 1.0 - loss * (0.5 + c * c)
+    v.side = loss * c
+    v.edge = -0.25 * loss
+}
+
+/// Seeds the dispersive delay loop with harmonics shaped by pluck position, pickup position, and playing style.
+priv fn bg_seed_string(mut v: BgVoice, p: BgParams, velocity: f64, style: u32) {
+    let f0 = 440.0 * std.f64.pow(2.0, (v.target_place + v.bend - 69.0) / 12.0)
+    let clamped_hz = std.num.clamp(f0, 12.0, 0.42 * p.rate)
+    let period = p.rate / clamped_hz
+    let w = BG_TAU / period
+
+    // Style-dependent pluck position, brightness, and harmonic rolloff.
+    let (pluck_pos, style_bright, style_roll, trans_s, trans_g) = match style {
+        // Fingers: warm rounded fundamental
+        0 => (0.24f64, 0.42f64, 0.74f64, 0.004f64, 0.05f64)
+        // Pick: crisp attack, tighter pluck position, stronger upper harmonics
+        1 => (0.14f64, 0.78f64, 0.90f64, 0.003f64, 0.16f64)
+        // Slap: thumb strike near fretboard end, bright clack transient
+        2 => (0.10f64, 0.90f64, 0.94f64, 0.005f64, 0.28f64)
+        // Pop: snapped high-overtone pull
+        _ => (0.29f64, 0.96f64, 0.96f64, 0.004f64, 0.34f64)
+    }
+
+    let winding_b = if p.roundwound { 1.0 } else { 0.58 }
+    let age_b = 1.0 - 0.52 * p.age
+    let bright = std.num.clamp(style_bright * winding_b * age_b * (0.45 + 0.55 * velocity), 0.05, 1.0)
+    let roll = std.num.clamp(style_roll * (0.72 + 0.28 * winding_b) * (1.0 - 0.22 * p.age) * (1.0 - 0.28 * p.mute), 0.45, 0.985)
+
+    bg_tune_filters(mut v, p.rate, clamped_hz, bright, p.mute)
+
+    let len = v.cap
+    for i in 0..len { v.line[i] = 0.0 }
+    v.at = 0
+    v.bend_state = 0.0
+    v.frac_state = 0.0
+
+    let delay_f = std.f64.floor(period)
+    let base_len = std.num.clamp(delay_f.to_u64(), 8, v.cap - 1)
+    let fine = period - delay_f
+
+    let vel_gain = std.f64.pow(velocity, 0.85)
+    let force = (0.20 + 0.80 * vel_gain) * (0.55 + 0.45 * bright)
+    let energy = force
+    let finer = std.f64.clamp(std.f64.round(p.rate / 48_000.0), 1.0, 4.0)
+
+    for k in 1u64..=20 {
+        let n = k.to_f64()
+        let angle = n * w
+        if finer * angle >= 0.94 * BG_PI { break }
+        let shape = std.f64.sin(n * BG_PI * pluck_pos) * std.f64.sin(n * BG_PI * p.pickup)
+        let lvl = if k == 1 { 0.58 * vel_gain } else { 0.26 * energy * shape / n }
+        energy *= roll
+        let mid = lvl * std.f64.sin(angle * fine)
+        v.bend_state += mid + v.stiffness * lvl * std.f64.sin(angle * delay_f)
+        v.frac_state -= v.tuning * mid
+        let a = 2.0 * std.f64.cos(angle)
+        let y = -lvl * std.f64.sin(angle * base_len.to_f64())
+        let last = -lvl * std.f64.sin(angle * (base_len + 1).to_f64())
+        for i in 0..base_len {
+            v.line[i] += y
+            let next = a * y - last
+            last = y
+            y = next
+        }
+    }
+    v.at = base_len
+
+    // Sustain & release envelopes.
+    let eff_sustain = std.num.max(0.12, p.sustain * (1.0 - 0.72 * p.mute) * (1.0 - 0.28 * p.age))
+    v.env = 1.0
+    v.env_dec = std.f64.exp(-6.907755278982137 / std.num.max(eff_sustain * p.rate, 1.0))
+    v.rel_dec = std.f64.exp(-6.907755278982137 / std.num.max(0.085 * p.rate, 1.0))
+
+    // Passive tone low-pass cutoff (~250 Hz at 0%, ~6 kHz at 100%).
+    let tone_hz = 250.0 * std.f64.pow(24.0, p.tone)
+    v.tone_a = 1.0 - std.f64.exp(-BG_TAU * std.num.clamp(tone_hz, 80.0, 0.44 * p.rate) / p.rate)
+    v.tone_lp = 0.0
+
+    // Keep white-noise power spectral density constant across sample rates (48 vs 96 kHz).
+    let psd_scale = std.f64.sqrt(p.rate / 48_000.0)
+
+    // Style attack transient (pick click / slap clack / pop snap).
+    v.trans_left = std.f64.round(trans_s * p.rate).to_u64()
+    v.trans_amp = trans_g * vel_gain * (1.0 - 0.6 * p.mute) * psd_scale
+    v.trans_lp = 0.0
+
+    // Optional finger / fret noise burst.
+    v.noise_left = if p.noise > 0.0 { std.f64.round(0.014 * p.rate).to_u64() } else { 0 }
+    v.noise_amp = p.noise * 0.06 * vel_gain * psd_scale
+}
+
+/// Updates live pitch-bend offset in semitones.
+pub fn BassGuitar.tune_live(mut b: BassGuitar, semitones: f64) {
+    if !std.f64.is_finite(semitones) || b.bend_live == semitones { return }
+    b.bend_live = semitones
+    for v in mut b.voices_arr {
+        if v.active && v.live {
+            v.bend = semitones
+        }
+    }
+}
+
+/// Updates written (automation) pitch-bend offset in semitones.
+pub fn BassGuitar.tune_written(mut b: BassGuitar, semitones: f64) {
+    if !std.f64.is_finite(semitones) || b.bend_written == semitones { return }
+    b.bend_written = semitones
+    for v in mut b.voices_arr {
+        if v.active && !v.live {
+            v.bend = semitones
+        }
+    }
+}
+
+fn BassGuitar.holds(b: BassGuitar, pitch: u32, live: bool) -> bool {
+    b.voices_arr.any({ v => v.active && v.held && v.live == live && v.pitch == pitch })
+}
+
+fn BassGuitar.touch(mut b: BassGuitar, pitch: u32, bend: f64, pressure: f64) {
+    for v in mut b.voices_arr {
+        if !v.active || !v.held || v.pitch != pitch { continue }
+        v.finger = bend
+        v.shine.set(pressure, 440.0 * std.f64.exp2((v.target_place + bend - 69.0) / 12.0), b.rate)
+    }
+}
+
+fn BassGuitar.has_styles(b: BassGuitar) -> bool { b.play_mode == 5 }
+
+fn BassGuitar.is_switch(b: BassGuitar, pitch: u32) -> bool {
+    b.has_styles() && pitch >= BG_KS_FINGERS && pitch <= BG_KS_POP
+}
+
+fn BassGuitar.switch_to(mut b: BassGuitar, pitch: u32) {
+    if b.is_switch(pitch) { b.ks_style = pitch - BG_KS_FINGERS }
+}
+
+/// Starts or legatos `pitch` at tuned position `place` with `velocity` (`0..1`).
+pub fn BassGuitar.press(mut b: BassGuitar, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
+    if velocity == 0.0 { return true }
+
+    // Key switches in Play mode 5 change the active technique silently.
+    if b.is_switch(pitch) {
+        b.switch_to(pitch)
+        return true
+    }
+
+    let p = bg_params(b)
+    let style = bg_resolve_style(p, velocity)
+    let occupied: u32 = 0
+    if !p.slide_mode {
+        for v in b.voices_arr {
+            if v.active && v.held && !v.fading && v.string_idx < 5 {
+                occupied = occupied | (1u32 << v.string_idx)
+            }
+        }
+    }
+    let (s_idx, fret) = bg_choose_string(pitch, b.five_strings, b.hand_string, b.hand_fret, occupied)
+    b.last_string = s_idx
+    b.last_fret = fret
+    if fret > 0 {
+        b.hand_fret = fret
+        b.hand_string = s_idx
+    }
+
+    // A hand and the song may share one held key. A released note needs a fresh attack.
+    for v in mut b.voices_arr {
+        if !v.active || !v.held || v.fading || v.pitch != pitch { continue }
+        if v.live != live {
+            v.live = live
+            v.bend = if live { p.bend_live } else { p.bend_written }
+            b.last_string = v.string_idx
+            b.last_fret = v.fret
+            return true
+        }
+        v.held = false
+        v.fading = true
+    }
+
+    // A hammer-on shortens a string that is already ringing. Notes struck together
+    // in the first few milliseconds are a chord, even when it exceeds the string count.
+    let previous: Option<u64> = .None
+    for i in 0..b.voices_arr.len() {
+        let v: view BgVoice = b.voices_arr[i]
+        if !v.active || !v.held || v.fading || v.live != live || v.string_idx != s_idx { continue }
+        if previous is .Some(other) && b.voices_arr[other].age > v.age { continue }
+        previous = .Some(i)
+    }
+    if previous is .Some(i) && (p.slide_mode || b.voices_arr[i].played.to_f64() >= 0.003 * p.rate) {
+        let time = if p.slide_mode { p.slide_s } else { 0.006 }
+        b.voices_arr[i].pitch = pitch
+        b.voices_arr[i].fret = fret
+        b.voices_arr[i].target_place = place
+        b.voices_arr[i].slide_rate = (place - b.voices_arr[i].cur_place) / (time * p.rate)
+        b.voices_arr[i].finger = 0.0
+        if p.noise > 0.0 {
+            b.voices_arr[i].noise_left = std.f64.round(0.010 * p.rate).to_u64()
+            b.voices_arr[i].noise_amp = p.noise * 0.045 * velocity * std.f64.sqrt(p.rate / 48_000.0)
+        }
+        b.voices_arr[i].age = b.next_age
+        b.next_age += 1
+        return true
+    }
+
+    // Never overwrite a sounding string. If every spare slot is already fading,
+    // leave this attack out instead of discontinuously cutting a voice.
+    let .Some(slot) = b.voices_arr.find_index({ v => !v.active }) else { return true }
+    if b.voices() >= BG_VOICES && b.quietest() is .Some((old, _)) { b.fade_voice(old) }
+    b.voices_arr[slot].played = 0
+    b.voices_arr[slot].finger = 0.0
+    b.voices_arr[slot].shine = strings.Shine.new()
+    b.voices_arr[slot].active = true
+    b.voices_arr[slot].held = true
+    b.voices_arr[slot].live = live
+    b.voices_arr[slot].fading = false
+    b.voices_arr[slot].pitch = pitch
+    b.voices_arr[slot].string_idx = s_idx
+    b.voices_arr[slot].fret = fret
+    b.voices_arr[slot].target_place = place
+    b.voices_arr[slot].cur_place = place
+    b.voices_arr[slot].slide_rate = 0.0
+    b.voices_arr[slot].bend = if live { p.bend_live } else { p.bend_written }
+    b.voices_arr[slot].age = b.next_age
+    b.next_age += 1
+    b.voices_arr[slot].fade = 1.0
+    b.voices_arr[slot].fade_step = 1.0 / std.num.max(BG_FADE_S * p.rate, 1.0)
+    b.voices_arr[slot].rng = 0x9e3779b97f4a7c15u64 ^ (b.voices_arr[slot].age + 1)
+    b.voices_arr[slot].level = velocity
+    bg_seed_string(mut b.voices_arr[slot], p, velocity, style)
+    true
+}
+
+/// Transfers a held voice's ownership between live and written wheels and retunes immediately.
+pub fn BassGuitar.hold_as(mut b: BassGuitar, pitch: u32, live: bool) {
+    let bend = if live { b.bend_live } else { b.bend_written }
+    for v in mut b.voices_arr {
+        if v.active && v.held && v.pitch == pitch && v.live != live {
+            v.live = live
+            v.bend = bend
+        }
+    }
+}
+
+/// Releases `pitch`.
+pub fn BassGuitar.note_off(mut b: BassGuitar, pitch: u32) {
+    for v in mut b.voices_arr {
+        if v.active && v.pitch == pitch {
+            v.held = false
+        }
+    }
+}
+
+/// Releases every held note.
+pub fn BassGuitar.release_all(mut b: BassGuitar) {
+    for v in mut b.voices_arr {
+        if v.active && v.held {
+            v.held = false
+        }
+    }
+}
+
+/// Immediately silences every voice.
+pub fn BassGuitar.silence(mut b: BassGuitar) {
+    for v in mut b.voices_arr {
+        v.active = false
+        v.held = false
+        v.fading = false
+        v.level = 0.0
+    }
+}
+
+/// True if any voice is still sounding.
+pub fn BassGuitar.active(b: BassGuitar) -> bool {
+    for v in b.voices_arr {
+        if v.active { return true }
+    }
+    false
+}
+
+/// Number of currently sounding voices.
+pub fn BassGuitar.voices(b: BassGuitar) -> u64 {
+    let n = 0u64
+    for v in b.voices_arr {
+        if v.active && !v.fading { n += 1 }
+    }
+    n
+}
+
+/// Returns `(slot, loudness)` of the quietest sounding voice for shedding.
+pub fn BassGuitar.quietest(b: BassGuitar) -> Option<(u64, f64)> {
+    let best_i = 0u64
+    let best_lvl = 1.0e30
+    let found = false
+    for i in 0..b.voices_arr.len() {
+        if b.voices_arr[i].active && !b.voices_arr[i].fading {
+            if !found || b.voices_arr[i].level < best_lvl {
+                found = true
+                best_i = i
+                best_lvl = b.voices_arr[i].level
+            }
+        }
+    }
+    if found { .Some((best_i, best_lvl)) } else { .None }
+}
+
+/// Smoothly fades out the voice in slot `voice` over 5 ms.
+pub fn BassGuitar.fade_voice(mut b: BassGuitar, voice: u64) {
+    if voice < b.voices_arr.len() && b.voices_arr[voice].active {
+        b.voices_arr[voice].fading = true
+        b.voices_arr[voice].held = false
+    }
+}
+
+/// Reads from the circular delay line at fractional distance `back` samples behind `v.at`
+/// using 4-point Catmull-Rom cubic interpolation (preserves fundamental energy on long sustains).
+@inline
+priv fn bg_read_frac(v: BgVoice, back: f64) -> f64 {
+    let b = std.num.clamp(back, 2.0, (v.cap - 3).to_f64())
+    let i1 = std.f64.floor(b).to_u64()
+    let f = b - i1.to_f64()
+    let cap = v.cap
+    let p1 = if v.at >= i1 { v.at - i1 } else { v.at + cap - i1 }
+    let p0 = if p1 + 1 == cap { 0 } else { p1 + 1 }
+    let p2 = if p1 == 0 { cap - 1 } else { p1 - 1 }
+    let p3 = if p2 == 0 { cap - 1 } else { p2 - 1 }
+    let y0 = v.line[p0]
+    let y1 = v.line[p1]
+    let y2 = v.line[p2]
+    let y3 = v.line[p3]
+    let c0 = y1
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * f + c2) * f + c1) * f + c0
+}
+
+/// Adds this instrument's centered stereo output into `left` and `right`. Allocates nothing.
+@budget(max_heap_allocs: 0)
+pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len() != right.len() { return false }
+    let gain = b.level * 0.65
+    let rate = b.rate
+    let env_track = std.f64.exp(-1.0 / (0.04 * rate))
+    let trans_a = 1.0 - std.f64.exp(-BG_TAU * 4200.0 / rate)
+
+    for v in mut b.voices_arr {
+        if !v.active { continue }
+        let cap = v.cap
+        v.played += left.len()
+
+        for i in 0..left.len() {
+            if !v.active { break }
+
+            // Smooth hammer-on / slide pitch movement.
+            if v.cur_place != v.target_place {
+                let next_p = v.cur_place + v.slide_rate
+                if (v.slide_rate > 0.0 && next_p >= v.target_place) ||
+                    (v.slide_rate < 0.0 && next_p <= v.target_place) {
+                    v.cur_place = v.target_place
+                    v.slide_rate = 0.0
+                } else {
+                    v.cur_place = next_p
+                }
+            }
+
+            let cur_hz = 440.0 * std.f64.pow(2.0, (v.cur_place + v.bend + v.finger - 69.0) / 12.0)
+            let cur_period = std.num.clamp(rate / std.num.clamp(cur_hz, 12.0, 0.42 * rate), 4.0, (cap - 8).to_f64())
+
+            // Symmetric 5-tap loop filter centered around exact `cur_period`.
+            let s = v.step.to_f64()
+            let centre_back = cur_period
+            let x = v.centre * bg_read_frac(v, centre_back)
+                + v.side * (bg_read_frac(v, centre_back - s) + bg_read_frac(v, centre_back + s))
+                + v.edge * (bg_read_frac(v, centre_back - 2.0 * s) + bg_read_frac(v, centre_back + 2.0 * s))
+
+            let y = std.num.clamp(x, -1.0, 1.0)
+            v.line[v.at] = y
+            v.at += 1
+            if v.at == cap { v.at = 0 }
+
+            let out = y * v.env
+            // Advance sustain or release envelope.
+            v.env *= if v.held { v.env_dec } else { v.rel_dec }
+
+            // Optional attack transient (pick click / slap clack / pop snap).
+            if v.trans_left > 0 {
+                let nx = v.rng
+                nx = nx ^ (nx << 13)
+                nx = nx ^ (nx >> 7)
+                nx = nx ^ (nx << 17)
+                v.rng = nx
+                let white = ((nx & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
+                v.trans_lp += trans_a * (white - v.trans_lp)
+                out += v.trans_lp * v.trans_amp
+                v.trans_left -= 1
+            }
+
+            // Optional finger / fret noise burst.
+            if v.noise_left > 0 {
+                let nx = v.rng
+                nx = nx ^ (nx << 13)
+                nx = nx ^ (nx >> 7)
+                nx = nx ^ (nx << 17)
+                v.rng = nx
+                let white = ((nx & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
+                out += white * v.noise_amp
+                v.noise_left -= 1
+            }
+
+            // Passive bass tone low-pass filter.
+            v.tone_lp += v.tone_a * (out - v.tone_lp)
+            out = v.shine.next(v.tone_lp)
+
+            // Voice-stealing / shedding fade-out (5 ms).
+            if v.fading {
+                v.fade -= v.fade_step
+                if v.fade <= 0.0 {
+                    v.fade = 0.0
+                    v.active = false
+                    break
+                }
+                out *= v.fade
+            }
+
+            let sample = out * gain
+            if std.f64.is_finite(sample) {
+                let s32 = sample.to_f32()
+                left[i] += s32
+                right[i] += s32
+                let a = std.f64.abs(sample)
+                v.level = if a > v.level { a } else { v.level * env_track }
+            }
+        }
+
+        if v.active && !v.fading && v.env < 1.0e-4 && v.level < 1.0e-4 {
+            v.active = false
+        }
+    }
+    true
+}

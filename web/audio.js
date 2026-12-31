@@ -201,9 +201,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
- * that `loading` may have changed.
+ * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
+ * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -225,6 +226,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let ears = 0
   // The bands that even out the room, or null.
   let room = null
+  // Whether a sound that is far too loud fades out.
+  let guarded = true
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -427,6 +430,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (room) port.postMessage({ type: 'evenOut', sides: room })
+    if (!guarded) port.postMessage({ type: 'guard', on: false })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -452,7 +456,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'played') {
       lead = message.lead - 1
       for (const [track, id] of played) if (message.id === id) endPlayed(track)
-    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    } else if (message.type === 'tooLoud' && guarded) onTooLoud(true)
+    else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
@@ -517,6 +522,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.disconnect()
     port = opening = engineNode = null
     playing = false
+    onTooLoud(false)
     uploads.clear()
     gave.clear()
     for (const answer of loops.values()) answer({ total: 0, parts: [] })
@@ -934,6 +940,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       ears = way
       port?.postMessage({ type: 'ears', way })
     },
+
+    /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
+    guard(on) {
+      guarded = on
+      port?.postMessage({ type: 'guard', on })
+    },
+    /** Brings the sound back after `onTooLoud`. */
+    goOn: () => port?.postMessage({ type: 'goOn' }),
 
     /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {

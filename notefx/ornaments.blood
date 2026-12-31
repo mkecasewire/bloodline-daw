@@ -1,0 +1,166 @@
+/// Ornaments: plays grace notes, turns, mordents, trills and rolls on what is played, with the notes that the package `ornaments`
+/// calculates for printed ones.
+///
+/// Nobody knows how long a key will be down. So an ornament begins with its key, or some beats later on long notes, and its
+/// notes follow one another without a gap until the key goes up. Each key has one voice, whose release ends it, whatever it plays.
+namespace notefx
+
+priv const TRILL: u64 = 3
+/// Any note that is long enough for all of an ornament, in seconds.
+priv const LONG_NOTE: f64 = 4.0
+/// In a roll, five notes fit into the first and four into the second.
+priv const WHOLE_ROLL: f64 = 0.4
+priv const HALF_ROLL: f64 = 0.3
+/// A trill reaches its speed after this many notes, and begins at most this much slower than that, as a part of it.
+priv const SLOW_NOTES: f64 = 12.0
+priv const SLOWEST: f64 = 2.0
+
+/// The ornament of a key that is down.
+@derive(Copy)
+struct Decoration {
+    /// Its place in `ornament_shapes`, and which of its notes sounds.
+    shape: u64 = 0
+    piece: u64 = 0
+    /// The neighbour that comes first, and the other one.
+    first: u32 = 0
+    second: u32 = 0
+    /// Beats of a quick note in time with the song, or 0 for free speed.
+    step: f64 = 0.0
+    /// Milliseconds for each second of a printed ornament at free speed.
+    free_ms: f64 = 0.0
+    /// A long note waits in beats, even when the ornament itself runs free.
+    long_note: bool = false
+    /// How much longer the first note of a trill is.
+    slow: f64 = 0.0
+}
+
+// A printed ornament at one beat a second, with 1 and -1 for its neighbours.
+priv fn printed(kind: ornaments.Kind, length: f64) -> Vec<ornaments.Piece> { ornaments.played(kind, length, 60.0, 1, -1) }
+
+// The notes of an ornament: 0 for the note itself, 1 and -1 for its neighbours, and how many seconds each lasts. The last one is
+// endless, and a trill begins again after its last. `first` is a choice of `ORNAMENT_FIRST`.
+priv fn ornament_shape(kind: u64, first: u64) -> Vec<(i32, f64)> {
+    let quick = printed(.UpperMordent, LONG_NOTE)[0].length
+    let xs: Vec<(i32, f64)> = match kind {
+        0 => [(1, ornaments.grace_length(1, false, LONG_NOTE, 60.0)), (0, LONG_NOTE)]
+        1 => [(x.step, x.length) for x in printed(.Turn, LONG_NOTE)]
+        2 => [(x.step, x.length) for x in printed(.UpperMordent, LONG_NOTE)]
+        TRILL => {
+            let from = if first == 2 { 1u64 } else { 0 }
+            [(x.step, quick) for x in printed(.Trill, LONG_NOTE)[from..from + 2]]
+        }
+        _ => [(x.step, x.length) for x in printed(.Roll, if first == 2 { HALF_ROLL } else { WHOLE_ROLL })]
+    }
+    let out: Vec<(i32, f64)> = []
+    if first == 1 && xs[0].0 != 0 { out.push((0, quick)) }
+    if first == 2 && xs[0].0 == 0 { out.push((1, quick)) }
+    for x in xs { out.push(x) }
+    if kind != TRILL { out[out.len() - 1].1 = std.f64.INFINITY }
+    out
+}
+
+/// The notes of every ornament with every choice of what is on the beat. Made once, because playing allocates nothing.
+fn ornament_shapes(kind: Kind) -> Vec<Vec<(i32, f64)>> {
+    if kind != .Ornaments { return [] }
+    let out: Vec<Vec<(i32, f64)>> = []
+    for k in 0..5u64 { for first in 0..3u64 { out.push(ornament_shape(k, first)) } }
+    out
+}
+
+// The next key of a scale above or below a key.
+priv fn next_in(bits: u32, key: i64, by: i64) -> i64 {
+    let at = key + by
+    while !has_class(bits, at) { at += by }
+    at
+}
+
+// Keep the remaining milliseconds of a free note when the clock changes speed.
+fn Effect.retime_ornaments(mut e: Effect, previous: f64) {
+    for v in mut e.voices {
+        if !v.used || !v.end.is_finite() { continue }
+        let d = e.decorations[v.key.to_u64()]
+        if d.step == 0.0 && !(d.long_note && d.piece == 0) {
+            v.end = e.clock + (v.end - e.clock) * e.ms / previous
+        }
+    }
+}
+
+// How long the present note of an ornament is, in beats.
+priv fn Effect.piece_length(e: Effect, d: Decoration) -> f64 {
+    let xs = e.shapes[d.shape].view_of()
+    let long = xs[d.piece % xs.len()].1
+    if long == std.f64.INFINITY { return long }
+    let slower = 1.0 + d.slow * std.f64.max(0.0, 1.0 - d.piece.to_f64() / SLOW_NOTES)
+    if d.step == 0.0 { return long * d.free_ms * e.ms * slower }
+    // The shortest note is one step, and the others are whole numbers of them.
+    let quick = long
+    for x in xs { quick = std.f64.min(quick, x.1) }
+    std.f64.round(long / quick) * d.step * slower
+}
+
+priv fn Effect.piece_pitch(e: Effect, d: Decoration, key: u32) -> u32 {
+    let xs = e.shapes[d.shape].view_of()
+    let step = xs[d.piece % xs.len()].0
+    if step == 0 { key } else if step > 0 { d.first } else { d.second }
+}
+
+/// Handles all keys of one frame, from `next` on, and returns the first event after them. Where the switch goes down on a frame
+/// it counts for all notes of it, whatever their order.
+fn Effect.ornament_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
+    let frame = input[next].frame
+    e.refresh(e.clock + frame.to_f64() * e.speed)
+    let switches = e.value(catalog.ORNAMENT_WHEN) == 3.0
+    let switch = e.value(catalog.ORNAMENT_KEY).to_u32()
+    let pressed = false
+    let last = next
+    while last < input.len && input[last].frame == frame {
+        // The switch can move to another key between a press and its release.
+        let x = input[last]
+        e.down[x.pitch.to_u64()] = x.on
+        if x.pitch == switch && x.on { pressed = true }
+        last += 1
+    }
+    e.decorates = e.down[switch.to_u64()] || pressed
+    for i in next..last {
+        let x = input[i]
+        if x.on && !(switches && x.pitch == switch) { e.press(x) } else { e.release(x.pitch, frame) }
+    }
+    last
+}
+
+/// Starts the note of a key, with its ornament if it gets one.
+fn Effect.press_ornament(mut e: Effect, v: Voice, frame: u64) {
+    let when = e.value(catalog.ORNAMENT_WHEN)
+    if (when == 2.0 && v.velocity < e.value(catalog.ORNAMENT_HARD)) || (when == 3.0 && !e.decorates) { e.add(v, frame); return }
+    let far = e.value(catalog.ORNAMENT_DISTANCE).to_i64()
+    // While the song stands still, the key that it has here holds.
+    let h = if e.song.is_empty() { Harmony {} } else { harmony_of(e.song[e.harmony_at(if e.playing { v.start } else { e.clock })].1) }
+    let bits = if h.scale != 0 { h.scale } else { scale_bits(0, 0) }
+    let key = v.pitch.to_i64()
+    let (above, below) = if far > 0 { (key + far, key - far) } else { (next_in(bits, key, 1), next_in(bits, key, -1)) }
+    // At the ends of the keyboard a note stays plain.
+    if above > 127 || below < 0 { e.add(v, frame); return }
+    let (first, second) = if e.value(catalog.ORNAMENT_SIDE) == 0.0 { (above, below) } else { (below, above) }
+    let kind = e.value(catalog.ORNAMENT_KIND).to_u64()
+    let speed = e.value(catalog.ORNAMENT_SPEED).to_u64()
+    let d = Decoration {
+        // A long note sounds itself until its ornament begins.
+        shape: 3 * kind + if when == 1.0 { 1 } else { e.value(catalog.ORNAMENT_FIRST).to_u64() }
+        first: first.to_u32(), second: second.to_u32()
+        step: if speed == 0 { 0.0 } else { catalog.ORNAMENT_STEPS[speed - 1] }
+        free_ms: 1000.0 * 100.0 / e.value(catalog.ORNAMENT_FREE)
+        long_note: when == 1.0
+        slow: if kind == TRILL { SLOWEST * e.value(catalog.ORNAMENT_FASTER) / 100.0 } else { 0.0 }
+    }
+    e.decorations[v.pitch.to_u64()] = d
+    let length = if when == 1.0 { e.value(catalog.ORNAMENT_LONG) } else { e.piece_length(d) }
+    e.add(Voice { pitch: e.piece_pitch(d, v.key), end: v.start + length, ..v }, frame)
+}
+
+/// Has the next note of an ornament wait in the place of `v`, which just ended. It starts on the same frame unless the key goes up there.
+fn Effect.next_piece(mut e: Effect, i: u64, v: Voice) {
+    let k = v.key.to_u64()
+    e.decorations[k].piece += 1
+    let d = e.decorations[k]
+    e.voices[i] = Voice { used: true, sounding: false, pitch: e.piece_pitch(d, v.key), start: v.end, end: v.end + e.piece_length(d), ..v }
+}

@@ -8,11 +8,11 @@ Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or *
 to open it, or type a name or a style, such as "house", above the list.
 
 - Click a sound and press **Play preview** to hear it. With **Auto** on, it plays when you click it.
-- Drag it to a track, below the tracks, to a cell of the clip launcher or onto a sampler or
+- Drag it to a [track](words.md#track), below the tracks, to a cell of the [clip](words.md#clip) [launcher](words.md#launcher) or onto a [sampler](words.md#sampler) or
   drum pad. Double-click it to place it at the start marker.
-- Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
+- [Loops](words.md#loop) are made at the [tempo](words.md#tempo) of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
-- Type the name of a set to see the loops that belong together. They share a key and their chords, so the drums, bass, chords and
+- Type the name of a set to see the loops that belong together. They share a key and their [chords](words.md#chord), so the drums, bass, chords and
   texture of one set fit at any tempo.
 
 | Set | Style |
@@ -30,16 +30,16 @@ to open it, or type a name or a style, such as "house", above the list.
 | **Glacier** | Ambient and cinematic |
 | **Mirrorball** | Funk and disco |
 
-The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the chorus.
+The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the [chorus](words.md#chorus).
 Single sounds for these styles are in the other groups: try "afro", "vocal", "build" or "cinematic" in the search.
 
 Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
-and the start of the impact on the same beat.
+and the start of the impact on the same [beat](words.md#beat).
 
 **Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
 stabs, falls and slides. Put one on a sampler to play it on the keys; the held ones are sung on C. **Sung phrases** has twenty of one or two
-bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
+[bars](words.md#bar) that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
 voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
 "pitched", "breathy" or "room" in the search.
 
@@ -58,7 +58,7 @@ Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums 
 
 - Click one and press **Play preview**. It repeats for two bars at the tempo of the song. The pitches fit the key
   of the song, or C major if you haven't chosen one. **Key of the loops** changes the root. Drums keep their pads.
-- Drag it below the tracks for a new track with its own instrument and effect. Double-click a note clip to
+- Drag it below the tracks for a new track with its own instrument and [effect](words.md#effect). Double-click a note clip to
   [change the notes](notes.md). Click the little keys on the track to [change the sound](instruments.md).
 - Drag it onto a track with an instrument to use the notes with that sound instead. As with other clips, it
   replaces what it covers. **Undo** takes back the whole drop.
@@ -117,12 +117,12 @@ listen to new or changed files. Loudness makes no difference. Files over 60 MB a
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
-the fewest semitones and keep their length. A major loop in a minor song goes to the major key with the same notes.
+the fewest [semitones](words.md#semitone) and keep their length. A major loop in a minor song goes to the major key with the same notes.
 
 - The key stands at the right of a file, such as **Am**. It comes from the name (`Loop_Am_120.wav`, `F#min`, or `8A` of the
   Camelot wheel) or the tags of the file. Otherwise Bloodline looks for it in the sound when you first listen. A question mark
   means that it is not sure.
-- Files with a drum in the name or in that of the folder, sounds without a clear pitch and files longer than a minute never move.
+- Files with a drum in the name or in that of the folder, sounds without a clear [pitch](words.md#pitch) and files longer than a minute never move.
 - A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
 - The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
   fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
@@ -181,8 +181,8 @@ a clip by its name onto an open sampler or onto a pad.
 
 ## Turn a loop into a new beat
 
-Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper waveform shows where
-the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
+Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper [waveform](words.md#waveform) shows where
+the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a [grid](words.md#grid) for a loop without
 clear hits.
 
 - **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
