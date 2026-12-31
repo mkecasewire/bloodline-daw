@@ -563,9 +563,10 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
-  app: stretchCalls(), store, audio, report: show, room: () => workersFor(songPlaying),
+  app: stretchCalls(), store, audio, cache: renders, report: show, room: () => workersFor(songPlaying),
   wasm: () => (stretchModule ??= loadStretch()),
 })
 
@@ -842,7 +843,7 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
