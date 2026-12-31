@@ -243,7 +243,8 @@ It replaces what the track had there. One undo takes the whole recording back.
 
 - Notes land where you heard them, so a slow sound output does not make them late.
 - A note played just before the start belongs to the first beat. Keys you still hold end with the recording.
-- Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
+- Turn on **On the grid** before you record to move the start of each note to the nearest grid line. While **Grid** says
+  **Adaptive** or **Off**, that is the nearest sixteenth.
 
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.

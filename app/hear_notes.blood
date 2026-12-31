@@ -148,7 +148,7 @@ priv fn place_heard(mut m: Model, data: [f64]) -> bool {
     if !hearing_current(m) { check_hearing(mut m); return false }
     let .Some(source) = m.song.clip(m.hearing.clip) else { return false }
     let c = source.to_owned()
-    let lines = m.fine_lines()
+    let lines = m.played_lines()
     if !m.hearing.grid { lines.grid = .Off }
     let .Some(xs) = heard_rows(data, c, m.bpm(), lines) else {
         end_hearing(mut m, "Could not read the detected notes.")
