@@ -52,6 +52,7 @@ priv fn refused_choice(m: Model) -> str {
     if m.tool_cell != 0 { return if m.tool_clip().is_some() { "" } else { "Choose a cell with audio first." } }
     let all = whole_choice(m)
     if all.is_empty() { return "Select one or more audio clips first." }
+    for c in all { if m.song.is_clip_locked(c.id) { return "${called(m, c)} is locked. Unlock it first." } }
     for c in all { if !m.song.frozen_tracks(c.track).is_empty() { return "${called(m, c)} is on a frozen track. Unfreeze it first." } }
     ""
 }

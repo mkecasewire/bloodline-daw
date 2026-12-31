@@ -127,17 +127,20 @@ function table(name) {
 test('the page has the same colours as the app in every theme', () => {
   const shades = table('SHADES')
   const inks = { ...shades, ...table('INKS') }
-  const css = read('style.css')
-  const blocks = [/^:root \{\n([^}]+)\}/m, /^:root\[data-theme="dark"\] \{([^}]+)\}/m, /^:root\[data-theme="contrast"\] \{([^}]+)\}/m]
-  const names = blocks.map((pattern, theme) => {
-    const own = [...css.match(pattern)[1].matchAll(/--([\w-]+): #(\w{6});/g)]
-    for (const [, name, hex] of own) {
-      const key = name.replace(/-ink$/, '').replaceAll('-', '_').toUpperCase()
-      assert.equal(hex, (name.endsWith('-ink') ? inks : shades)[key]?.[theme], `--${name} in ${THEMES[theme]}`)
-    }
-    return own.map(([, name]) => name).join()
-  })
-  assert(names[0].length > 100 && names[0] === names[1] && names[0] === names[2])
+  // The player and the page to listen to are pages of their own.
+  for (const file of ['style.css', '../player/style.css', 'listening-page.js']) {
+    const blocks = [...read(file).matchAll(/:root[^{}]*\{\s*color-scheme:([^}]+)\}/g)]
+    assert.equal(blocks.length, 3, file)
+    const names = blocks.map(([, block], theme) => {
+      const own = [...block.matchAll(/--([\w-]+): ?#(\w{6})/g)]
+      for (const [, name, hex] of own) {
+        const key = name.replace(/-ink$/, '').replaceAll('-', '_').toUpperCase()
+        assert.equal(hex, (name.endsWith('-ink') ? inks : shades)[key]?.[theme], `--${name} in ${THEMES[theme]}, ${file}`)
+      }
+      return own.map(([, name]) => name).join()
+    })
+    assert(names[0].length > 90 && names[0] === names[1] && names[0] === names[2], file)
+  }
 })
 
 test('every colour of the interface comes from the theme', () => {
@@ -146,6 +149,11 @@ test('every colour of the interface comes from the theme', () => {
     if (!name.endsWith('.blood') || /^themes?\.blood$|_tests\.blood$/.test(name)) continue
     const stray = readFileSync(new URL(name, app), 'utf8').match(/0x[\da-f]{6}\b|Color\.(srgb|from_rgb)\(/i)
     assert.equal(stray, null, `app/${name} has a colour of its own: ${stray}. Put it in app/theme.blood and app/themes.blood.`)
+    // These two are dark enough for white text, so a thin bar or a border in them is lost on black.
+    const thin = readFileSync(new URL(name, app), 'utf8').match(/(?:block\(.*, [1-8]\.0, |border: \.Some\(|border_color: )rgb\((ON|RED)\)/)
+    assert.equal(thin, null, `app/${name} has a thin bar or a border in ${thin?.[1]}. Use LINK or SIGNAL.`)
+    const rail = readFileSync(new URL(name, app), 'utf8').match(/, (\d+\.0), rgb\((RULE|SOFT_RULE|BUTTON_EDGE)\)\)\n *(if [^\n]*)?block\([^\n]*, \1, rgb\(LINK\)\)/)
+    assert.equal(rail, null, `app/${name} has a bar on a rail in ${rail?.[2]}, which is too light in high contrast. Use BUTTON.`)
   }
   // Every colour with a name has a row, so none is left to the rule for unknown ones.
   const rows = table('SHADES')
@@ -155,6 +163,11 @@ test('every colour of the interface comes from the theme', () => {
   const css = read('style.css')
   const plain = [css.slice(css.indexOf(':root { font')), read('help.css')]
   plain.push(...read('blood-ui/host.js').match(/const HOST_STYLE_CSS = `([^`]+)`/)[1].split('\n'))
+  for (const file of ['../player/style.css', '../player/player.js', 'listening-page.js']) {
+    // Three tables, and the shade behind a dialog.
+    const rest = read(file).replace(/:root[^{}]*\{\s*color-scheme:[^}]+\}/g, '').replace('#16161640', '')
+    assert.equal(rest.match(/#[\da-f]{6}\b|[: ]white\b/i)?.[0], undefined, file)
+  }
   const defined = new Set([...css.matchAll(/--([\w-]+): #/g)].map(([, name]) => name))
   for (const text of plain) {
     assert.equal(text.match(/#[\da-f]{3,8}\b(?=[;, )])/i)?.[0], undefined, text)
@@ -164,6 +177,27 @@ test('every colour of the interface comes from the theme', () => {
       assert(defined.has(name) || ['size', 'guide-width', 'accent', 'level'].includes(name), `${file} uses --${name}, which no theme has`)
     }
   }
+})
+
+// The contrast of WCAG 2.2, 1 to 21.
+const contrast = (a, b) => {
+  const [x, y] = [a, b].map((hex) => times([[0.2126, 0.7152, 0.0722]], linear(hex))[0] + 0.05)
+  return Math.max(x, y) / Math.min(x, y)
+}
+
+test('bars and marks of the pages stand out in every theme', () => {
+  const shades = table('SHADES')
+  const inks = { ...shades, ...table('INKS') }
+  THEMES.slice(0, 3).forEach((theme, i) => {
+    const check = (ink, ground, need) => assert(contrast(ink, ground) >= need, `${ink} on ${ground} in ${theme}: ${contrast(ink, ground).toFixed(2)}`)
+    for (const ground of ['FIELD', 'WHITE', 'ROW_PICKED', 'BUTTON']) check(inks.ON[i], shades[ground][i], 3)
+    for (const wave of ['LINK', 'SIGNAL', 'OFF_TEXT', 'OUTLINE']) check(shades[wave][i], shades.FIELD[i], 3)
+    // White text on the buttons that matter.
+    for (const button of ['ON', 'RED']) check(inks.WHITE[i], shades[button][i], theme === 'contrast' ? 7 : 4.5)
+    // The level of a drum step, on the paler rest of its button.
+    const mix = [0, 2, 4].map((at) => Math.round(0.4 * parseInt(inks.ON[i].slice(at, at + 2), 16) + 0.6 * parseInt(shades.FIELD[i].slice(at, at + 2), 16)))
+    check(inks.ON[i], mix.map((x) => x.toString(16).padStart(2, '0')).join(''), 3)
+  })
 })
 
 // Machado, Oliveira and Fernandes 2009, full strength, on linear light.

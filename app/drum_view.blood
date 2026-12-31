@@ -616,7 +616,7 @@ priv fn drum_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
     v.row_at("pick", index.to_u64(), ui.Box { w: px(w), h: px(23.0), justify: .End }) { mut v =>
         write(mut v, name, 0.0, 5.0, w - box_w - 4.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
         let y = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + below
-        let words = choice_text(x.kind, index, value)
+        let words = choice_text(m.prefs.notes, x.kind, index, value)
         v.stack("value", ui.Box { w: px(box_w), h: px(23.0) }) { mut v =>
             let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
             v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left + w - box_w, y } })
@@ -636,9 +636,9 @@ priv fn pad_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
     let on = x.params[index.to_u64()] != 0.0
     v.row_at("toggle", index.to_u64(), ui.Box { w: px(w), h: px(23.0), justify: .End }) { mut v =>
         write(mut v, p.name, 0.0, 5.0, w - 44.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
-        button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 40.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+        on_off_with(mut v, "press", setting_switch_name(device_name(x), p.name), on, if on { .On } else { .Plain }, 40.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+        }
     }
 }
 
@@ -677,8 +677,9 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         let blend = session.pad_blends(x, d.pad)
         v.row("blend", ui.Box { w: px(each - 8.0), h: px(23.0), justify: .End }) { mut v =>
             write(mut v, "Soft blend", 0.0, 5.0, each - 52.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-            button(mut v, "press", if blend { "On" } else { "Off" }, if blend { .On } else { .Plain }, 40.0, 23.0, false, Msg.Drum { msg: .Blend { on: !blend } })
-            teach(mut v, m, .SoftBlend, if blend { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Soft blend: layers sound together where they meet")
+            on_off_with(mut v, "press", setting_switch_name(device_name(x), "Soft blend"), blend, if blend { .On } else { .Plain }, 40.0, 23.0, Msg.Drum { msg: .Blend { on: !blend } }) { mut v =>
+                teach(mut v, m, .SoftBlend, pressed(blend), "Layers sound together where they meet")
+            }
         }
         button(mut v, "loudness", "From loudness", .Plain, 88.0, 23.0, false, Msg.Drum { msg: .ByLoudness })
         teach(mut v, m, .ByLoudness, 0, "")
@@ -767,7 +768,7 @@ priv fn drum_mixer(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, na
             let bg = fill(mut v, BASE)
             v.col_at("strip", pad.to_u64(), ui.Box { w: px(w - 1.0), h: .Fill, style: bg }) { mut v =>
                 v.stack("name", ui.Box { h: px(20.0) }) { mut v =>
-                    if chosen { block(mut v, 0.0, 0.0, w - 1.0, 18.0, rgb(ON)) }
+                    if chosen { block(mut v, 0.0, 0.0, w - 1.0, 18.0, rgb(ON_EDGE)); block(mut v, 1.0, 1.0, w - 3.0, 16.0, rgb(ON)) }
                     write(mut v, name, 1.0, 2.0, w - 3.0, 14.0, if chosen { WHITE } else { TEXT }, name_font(name, w - 3.0, ui.FACE_SEMIBOLD))
                 }
                 pad_rail(mut v, m, x, first + DRUM_PAD_LEVEL, "Level of $name, pad ${pad + 1}", false, w - 1.0, pad_section_h(m) - 20.0 - 40.0)
@@ -800,11 +801,11 @@ priv fn pad_rail(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
             moved_bar(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
             block(mut v, left - 6.0, std.f64.clamp(std.f64.round(from + long * (1.0 - at)) - 2.0, from, from + long - 4.0), 18.0, 4.0, rgb(TEXT))
         }
-        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }
+        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(m.prefs.notes, p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }
         let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, at, setting_text(p, value))
+        describe_slider(mut v, at, setting_text(m.prefs.notes, p, value))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

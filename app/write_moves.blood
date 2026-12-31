@@ -134,18 +134,18 @@ pub fn Model.rests(m: Model, of: session.Control) -> bool { m.moves.held.view_of
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
     let .Some(x) = of else { return plain }
-    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { ON } else { plain }
+    if m.held_value(x).is_some() { SIGNAL } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { LINK } else { plain }
 }
 
 /// The filled part of a slider in the ink of `control_ink`. So that it takes no colours to tell why it moves, it has a thin line
 /// along it while a lane has the say, and gaps while the hand writes.
 pub fn moved_bar(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, ink: u32) {
     block(mut v, x, y, w, h, rgb(ink))
-    if ink != RED && ink != ON { return }
+    if ink != SIGNAL && ink != LINK { return }
     let across = w >= h
     let (long, thick) = if across { (w, h) } else { (h, w) }
     if thick < 3.0 { return }
-    if ink == ON {
+    if ink == LINK {
         let at = std.f64.floor(thick / 2.0)
         if across { block(mut v, x, y + at, w, 1.0, rgb(CHALK)) } else { block(mut v, x + at, y, 1.0, h, rgb(CHALK)) }
         return

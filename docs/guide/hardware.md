@@ -47,7 +47,7 @@ To include the synth in an export, connect its return to your interface and open
 [recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
 Keep any audio clips on a separate track.
 
-1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+1. Stop playback and choose **Record the synth** in its panel or **Freeze and flatten › Freeze** in the track menu.
    For several synths sharing a return, choose **Record synths…** in **Export audio**.
 2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
    then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.

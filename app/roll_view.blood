@@ -92,7 +92,7 @@ priv fn draw_values(mut v: ui.View<Msg>, r: Roll) {
             write(mut v, name, 0.0, 4.0, 90.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
             v.space()
             if r.typing is .Some(x) && x.field == field {
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 let spec = ui.FieldSpec { w: px(84.0), h: px(23.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
                 v.text_field("edit", name, x.text, spec, |move change| ask(.Typed { change }))
                 v.on_key(.Enter, ui.Mods {}, ask(.EditDone))
@@ -156,7 +156,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        if fit >= 1 { button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
+        if fit >= 1 { button(mut v, "key", "${r.note_names.tone(r.tonic)} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
         if fit >= 2 { button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock)) }
         if fit >= 3 { draw_fold_button(mut v, r) }
         if fit >= 4 { button(mut v, "quantise", if r.takes_all() { "Quantise all" } else { "Quantise" }, .Plain, quantise_w(r), 23.0, false, ask(.Quantise)) }
@@ -218,7 +218,7 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         for p in r.in_view() {
             let y = r.y_of(p)
             let pressed = r.key == .Some(p)
-            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { EBONY })) }
+            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { KEY_DOWN } else { EBONY })) }
             if r.is_silent(p) && !pressed { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(LANE).with_alpha(0.6)) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
@@ -227,17 +227,17 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
             let name = r.key_name(p)
             let dark = r.key == .Some(p) || (r.drums.is_empty() && is_black(p))
             if !name.is_empty() {
-                write(mut v, name, 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, if dark { WHITE } else { TEXT }, ui.Font.sized(10.5, 0))
+                write(mut v, name, 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, if r.key == .Some(p) { ON_LINK } else if dark { WHITE } else { TEXT }, ui.Font.sized(10.5, 0))
                 continue
             }
             if r.styles.find_index({ s => s.0 == p }) is .Some(i) {
-                let ink = if is_black(p) || r.key == .Some(p) { WHITE } else { TEXT }
+                let ink = if r.key == .Some(p) { ON_LINK } else if is_black(p) { WHITE } else { TEXT }
                 write(mut v, r.styles[i].1, 4.0, r.y_of(p) + 1.0, KEYS_W - 6.0, 13.0, ink, ui.Font.sized(10.5, 0))
                 continue
             }
             if !folded && (!r.drums.is_empty() || is_black(p)) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if dark { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
+            write(mut v, r.note_names.pitch(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { ON_LINK } else if dark { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
         }
         let clear = invisible(mut v)
         v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
@@ -306,7 +306,7 @@ priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
                 let y1 = std.num.max(r.y_of(d.pitch), r.y_of(r.pitch_at(d.at.y))) + PITCH_H
                 let _ = v.paint_rect(ui.PaintRect {
                     at: ui.Rect.new(x.to_f32(), y0.to_f32(), std.f64.abs(d.at.x - r.x_of(d.beat)).to_f32(), (y1 - y0).to_f32())
-                    fill: rgb(ON).with_alpha(0.2), border_w: 1.0, border_color: rgb(ON)
+                    fill: rgb(ON).with_alpha(0.2), border_w: 1.0, border_color: rgb(LINK)
                 })
             }
         }
@@ -325,7 +325,7 @@ priv fn spoken(r: Roll) -> str {
     if count > 1 { return "$count notes selected${r.spoken_clip()}" }
     let range = if n.range == 0.0 { "" } else { ", range ${r.field_text(n, .Range)}" }
     let odds = if n.group != 0 { ", one of a group" } else if n.chance < 1.0 { ", plays ${r.field_text(n, .Chance)} of the time" } else { "" }
-    "${pitch_text(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
+    "${r.note_names.pitch(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
 }
 
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
@@ -395,7 +395,7 @@ priv fn paint_chords(mut v: ui.View<Msg>, r: Roll) {
         let (x0, x1) = (std.f64.max(0.0, std.f64.floor(r.x_of(c.beat))), std.f64.min(r.grid_w(), std.f64.floor(r.x_of(c.end()))))
         if x1 <= x0 { continue }
         for p in r.in_view() { if c.has(p) && !r.is_switch(p) { block(mut v, x0, r.y_of(p), x1 - x0, PITCH_H - 1.0, rgb(ON).with_alpha(if p % 12 == c.root.to_i32() { 0.26 } else { 0.15 })) } }
-        block(mut v, x0, 0.0, 1.0, r.grid_h(), rgb(ON).with_alpha(0.5))
+        block(mut v, x0, 0.0, 1.0, r.grid_h(), rgb(LINK).with_alpha(0.7))
     }
 }
 
@@ -423,11 +423,11 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             // Filled as high as its chance, and with a notch if it takes turns with others.
             if n.chance < 1.0 {
                 let full = std.f64.round((PITCH_H - 3.0) * n.chance)
-                block(mut v, x0 + 1.0, r.y_of(n.pitch) + PITCH_H - 2.0 - full, x1 - x0 - 2.0, full, if front { rgb(ON) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue })
+                block(mut v, x0 + 1.0, r.y_of(n.pitch) + PITCH_H - 2.0 - full, x1 - x0 - 2.0, full, if front { rgb(LINK) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue })
             }
-            if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(ON_EDGE) } else { edge }) }
+            if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(if n.chance > 0.5 && n.chance < 1.0 { ON_LINK } else { ON_EDGE }) } else { edge }) }
             // A muted note is struck through.
-            if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(CHALK) } else { edge }) }
+            if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(ON_LINK) } else { edge }) }
             let name = r.name_on(n)
             let left = std.f64.max(0.0, x0) + 4.0
             if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
@@ -437,7 +437,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     if mine.len() == 1 && r.name_on(mine[0]).is_empty() {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
-        if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
+        if room >= 20.0 { write(mut v, r.note_names.pitch(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
     }
     paint_pitch_lines(mut v, r)
 }
@@ -502,10 +502,10 @@ priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
             let (one, other) = (if r.lane is .Range { std.f64.round(n.velocity * COLUMN_H) } else { 0.0 }, std.f64.round(r.level(n) * COLUMN_H))
             let (low, high) = (std.f64.min(one, other), std.f64.max(std.f64.min(one, other) + 1.0, std.f64.max(one, other)))
             if x == last.0 && ((last.3 && !on) || (last.3 == on && high <= last.2)) { continue }
-            if last.0 >= 0.0 && x != last.0 { block(mut v, last.0, VELOCITY_H - last.2, 6.0, last.2 - last.1, if last.3 { rgb(ON).with_alpha(0.5) } else { hue }) }
+            if last.0 >= 0.0 && x != last.0 { block(mut v, last.0, VELOCITY_H - last.2, 6.0, last.2 - last.1, if last.3 { rgb(LINK).with_alpha(0.5) } else { hue }) }
             last = (x, low, high, on)
         }
-        if last.0 >= 0.0 { block(mut v, last.0, VELOCITY_H - last.2, 6.0, last.2 - last.1, if last.3 { rgb(ON).with_alpha(0.5) } else { hue }) }
+        if last.0 >= 0.0 { block(mut v, last.0, VELOCITY_H - last.2, 6.0, last.2 - last.1, if last.3 { rgb(LINK).with_alpha(0.5) } else { hue }) }
     }
     let n = r.grid_w().to_u64() + 1
     for front in [false, true] {
@@ -522,7 +522,7 @@ priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
         }
         for x in 0..n {
             let (low, high) = tall[x]
-            block(mut v, x.to_f64(), VELOCITY_H - high, 6.0, high - low, if front { rgb(ON) } else { ink })
+            block(mut v, x.to_f64(), VELOCITY_H - high, 6.0, high - low, if front { rgb(LINK) } else { ink })
             // A selected one has a broader head.
             if front { block(mut v, x.to_f64() - 1.0, VELOCITY_H - high, 8.0, 2.0, rgb(ON_EDGE)) }
         }
@@ -547,7 +547,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
         .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
-                    for i in 0..12u64 { roll_choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
+                    for i in 0..12u64 { roll_choice(mut v, i, r.note_names.tone(i.to_i32()), 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
                 }
                 v.col("scales", ui.Box { w: px(140.0) }) { mut v =>
                     for i in 0..ROLL_SCALES.len() { roll_choice(mut v, i, ROLL_SCALES[i].0, 140.0, r.scale == i, ask(.Scale { ix: i })) }
@@ -572,7 +572,7 @@ priv fn draw_more_menu(mut v: ui.View<Msg>, r: Roll) {
         v.col("more", ui.Box { w: px(w) }) { mut v =>
             let i: u64 = 0
             if fit < 1 {
-                roll_choice(mut v, i, "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}…", w, false, ask(.Open { menu: .Scale }))
+                roll_choice(mut v, i, "${r.note_names.tone(r.tonic)} ${ROLL_SCALES[r.scale].0}…", w, false, ask(.Open { menu: .Scale }))
                 i += 1
             }
             if fit < 2 {

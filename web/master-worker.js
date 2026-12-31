@@ -2,12 +2,13 @@
 import { Engine } from './engine.js'
 import { alloc, CHUNK, instantiate, lend, pull } from './wasm.js'
 import { renderMix } from './wav.js'
+import { fetchPart } from './late.js'
 
 // Part of the second step that goes into handing the mix over. The rest is one long call.
 const HANDING_OVER = 0.1
 
 async function load(name) {
-  const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+  const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
   if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status})`)
   return WebAssembly.compile(await response.arrayBuffer())
 }
@@ -16,7 +17,7 @@ let engine
 let rate
 
 /** Renders the plan as an export does, and says how far it is. */
-async function mix(plan, seconds) {
+async function mix(plan, seconds, span) {
   const render = engine.render.bind(engine)
   let done = 0
   let shown = 0
@@ -26,13 +27,13 @@ async function mix(plan, seconds) {
     const percent = Math.min(100, Math.floor((100 * done) / rate / seconds))
     if (percent > shown) postMessage({ step: 1, progress: (shown = percent) / 100 })
   }
-  const result = await renderMix(engine, plan, rate)
+  const result = await renderMix(engine, plan, rate, span)
   engine = null
   return result
 }
 
-async function finish({ plan, seconds, target, amount }) {
-  const { blocks, frames } = await mix(plan, seconds)
+async function finish({ plan, seconds, span, target, amount }) {
+  const { blocks, frames, peak } = await mix(plan, seconds, span)
   const x = instantiate(await load('master'))
   const handle = x.master_open(rate, frames)
   if (!handle) throw Error('The song is too long to finish.')
@@ -54,7 +55,7 @@ async function finish({ plan, seconds, target, amount }) {
     if (!count) throw Error('The finished mix could not be read.')
     ptrs.forEach((ptr, side) => after[side].set(new Float32Array(x.memory.buffer, ptr, count), from))
   }
-  return { before, after, report }
+  return { before, after, report, peak }
 }
 
 const steps = {

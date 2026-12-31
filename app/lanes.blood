@@ -96,7 +96,13 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
                 if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if pale { rgb(DARK) } else { rgb(TEXT) }) }
                 // A muted clip says so with a letter, not only by being pale.
-                names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, std.f64.min(x1, w) - from - if marked { MARK_W + 2.0 } else { 2.0 }, picked, pale))
+                let taken = if marked { MARK_W + 2.0 } else { 2.0 }
+                if c.locked.is_some() && std.f64.min(x1, w) - from - taken >= MARK_W {
+                    taken += MARK_W
+                    lock_mark(mut v, std.f64.min(x1, w) - taken + 2.0, y + 3.0, if pale { rgb(DARK) } else { rgb(TEXT) })
+                }
+                names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, std.f64.min(x1, w) - from - taken, picked, pale))
+                if !m.gaps.is_empty() && !m.is_folded(t.id) { paint_gaps(mut v, m, c, y, tall) }
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c, blends)
                 add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut fades)
@@ -113,11 +119,9 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     }
     paint_boxes(mut v, m, rows, w, h)
     if m.range is .Some(r) {
-        let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
-        let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
         for row in rows {
             if !row_visible(row, h) { continue }
-            if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { block(mut v, from, row.y, to - from, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
+            if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { picked_span(mut v, m.x_of(r.from), m.x_of(r.to), 0.0, w, row.y, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
     paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)

@@ -62,7 +62,6 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
         .Key | .FitKey => key_menu(mut v, m)
-        .DripSounds { bank, x, y } => drip_menu(mut v, m, bank, x, y)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)
@@ -194,6 +193,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Harmonies => harmony_panel(mut v, m)
         .Words => words_panel(mut v, m)
         .SwellBefore => swell_panel(mut v, m)
+        .Record => record_menu(mut v, m)
+        .WaitSound => wait_panel(mut v, m)
         .TwoSongs => two_songs_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
         .FitLength => fit_panel(mut v, m)
@@ -214,6 +215,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        .RemoveFiles => question(mut v, m, "Remove ${counted(m.files_picked.len(), "file")}?", "What the song or undo needs stays. You cannot undo removal.", "Remove files", Msg.ManyFiles { msg: .Remove })
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
@@ -292,6 +294,7 @@ pub fn box_at(mut v: ui.View<Msg>, m: Model, key: str, x: f64, y: f64, w: f64, h
 pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
     })
@@ -348,7 +351,7 @@ priv fn repeat_menu(mut v: ui.View<Msg>, m: Model) {
             v.row("times", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 line(mut v, "label", "Extra copies", 12.0, 0, TEXT)
                 v.space()
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 let spec = ui.FieldSpec { w: px(72.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
                 v.text_field("count", "Extra copies", m.repeat_count, spec, |move change| Msg.RepeatCount { change })
                 v.on_key(.Enter, ui.Mods {}, Msg.Repeat { how: .Copies { count } })

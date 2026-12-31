@@ -155,7 +155,7 @@ priv fn Model.leave_mixer(mut m: Model) {
 }
 
 // Where something happens now: at the playhead, or at the start marker while nothing plays.
-priv fn Model.lyric_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
+fn Model.lyric_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
 
 /// The line that the list marks and the large view shows. While nothing plays, it is the one at the start marker, where Space begins.
 pub fn Model.lyric_now(m: Model) -> Option<u64> { m.song.lyric_at(m.lyric_beat()) }
@@ -297,7 +297,9 @@ pub fn Model.import_lyrics(mut m: Model, name: str, bytes: [u8]) -> bool {
     let kind: session.LyricsKind = if low.ends_with(".lrc") { .Lrc } else if low.ends_with(".srt") { .Srt } else { .Text }
     let had = !m.song.lyrics().is_empty()
     let start = m.lyrics_start(kind)
-    let news = m.song.read_lyrics(bytes, kind, start) catch { session.LoadError { reason } => { m.notice = "$name was not imported: $reason."; return false } }
+    // Old Japanese files are in Shift-JIS.
+    let file: Vec<u8> = if midi.japanese_text(bytes) is .Some(text) { std.bytes.of_str(text) } else { bytes.to_vec() }
+    let news = m.song.read_lyrics(file, kind, start) catch { session.LoadError { reason } => { m.notice = "$name was not imported: $reason."; return false } }
     m.leave_mixer()
     m.lyrics.lane = true
     m.choose_lyric(.None)
@@ -389,7 +391,9 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
         let shown = [x for x in m.lyric_places() if m.x_of(x.2) > 0.0 && m.x_of(x.1) < w]
         for (i, from, to) in shown {
             let (x0, x1) = (std.f64.floor(m.x_of(from)), std.f64.floor(m.x_of(to)))
-            block(mut v, x0, 1.0, x1 - x0 - 1.0, LYRICS_H - 3.0, rgb(if m.lyrics.chosen == .Some(i) { ON } else { FIELD }))
+            let on = m.lyrics.chosen == .Some(i)
+            block(mut v, x0, 1.0, x1 - x0 - 1.0, LYRICS_H - 3.0, rgb(if on { ON_EDGE } else { FIELD }))
+            if on { block(mut v, x0 + 2.0, 2.0, x1 - x0 - 4.0, LYRICS_H - 5.0, rgb(ON)) }
             block(mut v, x0, 1.0, 2.0, LYRICS_H - 3.0, rgb(ON_EDGE))
         }
         block(mut v, 0.0, LYRICS_H - 1.0, w, 1.0, rgb(RULE))
@@ -512,11 +516,11 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
             let words = [x.beat for x in all if !x.text.is_empty()].len()
             let timed = [x.beat for x in all if !x.text.is_empty() && x.beat.is_some()].len()
             if words > 0 { line(mut v, "count", "${counted(words, "line")}, $timed with a time", 11.0, 0, DIM_TEXT) }
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, ask_lyrics(.Toggle))
+            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
         }
         let what = if m.lyrics.chosen is .Some(i) { "Words of line ${i + 1}" } else { "Paste all the words here, or type a line and press Enter" }
         line(mut v, "what", what, 11.0, 0, DIM_TEXT)
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         v.text_field("words", what, m.lyrics.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_lyrics(.Type { change }))
         v.on_key(.Enter, ui.Mods {}, ask_lyrics(.Enter))
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
@@ -532,8 +536,8 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
                     let ink = if on { WHITE } else { TEXT }
                     let bg = rgb(if on { ON } else if sounds { ROW_PICKED } else { FIELD })
                     let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-                    let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
-                    let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
+                    let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
+                    let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
                     v.button_box("time", time, px(66.0), .Fill, left, ask_lyrics(.Go { at: i }))
                     v.describe(0, "Goes to line ${i + 1}")
                     v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { x.text }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
@@ -613,6 +617,39 @@ pub fn fit_lyric(text: str, w: f64, h: f64, largest: f64) -> (f64, Vec<str>) {
     }
 }
 
+// The letters of a text, without spaces.
+priv fn inked(text: str) -> u64 { [c for c in text.chars() if c > ' '].len() }
+
+/// How many letters of a line are sung at a beat, without spaces. `.None` if its words have no times.
+fn letters_sung(x: session.LyricLine, beat: f64) -> Option<u64> {
+    let .Some(n) = x.sung(beat) else { return .None }
+    let count: u64 = 0
+    let at: u32 = 0
+    for c in x.text.chars() {
+        if at == n { break }
+        at += 1
+        if c > ' ' { count += 1 }
+    }
+    .Some(count)
+}
+
+/// Writes a row in the middle, with its first letters, as many as `sung` has left, in the colour of what was sung.
+fn write_sung(mut v: ui.View<Msg>, row: str, x: f64, y: f64, w: f64, size: f64, mut sung: Option<u64>) {
+    let font = ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)
+    let .Some(most) = sung else { write(mut v, row, x, y, w, size * 1.25, TEXT, font); return }
+    let all = inked(row)
+    let cut = row.len()
+    if most < all {
+        let n = most
+        for (at, c) in std.text.char_indices(row) { if c > ' ' { if n == 0 { cut = at; break }; n -= 1 } }
+    }
+    sung = .Some(std.u64.saturating_sub(most, all))
+    if cut == 0 || cut == row.len() { write(mut v, row, x, y, w, size * 1.25, if cut == 0 { TEXT } else { LINK }, font); return }
+    // The page draws only what stands before the mark, in its place in the row: it alone knows how wide the letters are.
+    write(mut v, row, x, y, w, size * 1.25, TEXT, font)
+    write(mut v, "${row[0..cut]}\u{2}${row[cut..]}", x, y, w, size * 1.25, LINK, font)
+}
+
 // The present line and the next, over all but the bar on top, the recording panel and the status bar.
 priv fn draw_large(mut v: ui.View<Msg>, m: Model) {
     let h = std.f64.max(0.0, m.h - BAR_H - m.status_h() - if m.rec.open && !m.reduced() { DETAIL_H } else { 0.0 })
@@ -627,7 +664,8 @@ priv fn draw_large(mut v: ui.View<Msg>, m: Model) {
             let w = m.w - 48.0
             let (size, rows) = fit_lyric(words, w, h * 0.55, std.f64.min(150.0, h * 0.24))
             let y = std.f64.max(34.0, h * 0.36 - rows.len().to_f64() * size * 0.625)
-            for row in rows { write(mut v, row, 24.0, y, w, size * 1.25, TEXT, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)); y += size * 1.25 }
+            let sung = if now is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
+            for row in rows { write_sung(mut v, row, 24.0, y, w, size, mut sung); y += size * 1.25 }
             // Smaller, but still to be read from where a microphone stands.
             let (small, after) = fit_lyric(next, w, h * 0.3, std.f64.min(84.0, h * 0.13))
             let below = std.f64.max(y + small * 0.4, h * 0.68)

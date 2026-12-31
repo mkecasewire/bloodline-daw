@@ -58,6 +58,13 @@ test('only a text that does not fit its box or its clip is clipped', () => {
   assert(clips(run('Drums', 60, { h: 6 })) > 0, 'higher than its box')
 })
 
+test('of a text with a mark only what stands before it is drawn, where it stands in the whole', () => {
+  const target = ink()
+  labels(target, [run('Paper \u0002boats', 200, { align: 1 })], 500, 500, 1)
+  assert.deepEqual(target.calls.find(([name]) => name === 'rect'), ['rect', 10 + (200 - 55) / 2, 10, 25, 20])
+  assert.equal(target.calls.find(([name]) => name === 'fillText')[1], 'Paper boats')
+})
+
 test('a system font that is wider than the usual one is drawn narrower, so that its last letters stay', () => {
   const draw = (letter, size) => {
     const target = ink(letter)

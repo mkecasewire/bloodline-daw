@@ -49,6 +49,8 @@ pub const WAVE: u32 = 0x2B2C2E
 pub const WHITE: u32 = 0xFFFFFF
 /// Blue text, and the blue lines and bars of a picture. `ON` is only for what has white text or marks on it.
 pub const LINK: u32 = 0x1F4C94
+/// Text and marks on `LINK`, `KEY_DOWN` and `SIGNAL`.
+pub const ON_LINK: u32 = 0xFFFFFE
 pub const RULE: u32 = 0x7E8082
 pub const DETAIL_RULE: u32 = 0x55575A
 pub const SOFT_RULE: u32 = 0xA4A6A8
@@ -71,7 +73,7 @@ pub const FACE_DIGITS: u8 = ui.FACE_TABULAR_MONO
 /// How strongly the block over a time range covers what is under it.
 pub const RANGE_ALPHA: f32 = 0.35
 pub const OUTLINE: u32 = 0x111111
-/// Red lines and marks without text on them: the playhead, the record mark, a level that is too high.
+/// Red lines and marks: the playhead, the record mark, a level that is too high.
 pub const SIGNAL: u32 = 0xA4152A
 /// The loop in the ruler while it is off. Its label is white.
 pub const LOOP_OFF: u32 = 0x6C6E70
@@ -80,6 +82,8 @@ pub const CHOSEN: u32 = 0x3A3B3D
 /// The keys of a piano.
 pub const IVORY: u32 = 0xFEFEFE
 pub const EBONY: u32 = 0x2C2C2D
+/// A key that is held, on ivory and on ebony.
+pub const KEY_DOWN: u32 = 0x2A72E0
 /// Marks and icons on a strong colour. Text there is `WHITE`, which behind text is paper and turns dark.
 pub const CHALK: u32 = 0xFDFDFD
 /// The body of a clip that is being recorded.

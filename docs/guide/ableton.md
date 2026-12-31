@@ -18,7 +18,7 @@ and the one you had open stays under **Project › Songs…** in the project men
 3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it reads a large set in step 1. There it
    says how far it is, and **Cancel** stops it. You can go on playing and working on your song meanwhile. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
-   **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
+   **Project › What the import changed…** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
 Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
 right takes one away; what was imported stays. **Undo** of an import takes its list along.
@@ -93,7 +93,7 @@ project first, so that one folder is enough.
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
 | Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 semitones |
-| Bends of single notes (MPE) | Bends of the same notes. An instrument that bends all notes together keeps them but does not play them |
+| Bend, slide and pressure of single notes (MPE) | The same for the same notes. Slide is their brightness. An instrument that plays all notes alike, or one behind an effect that makes notes, keeps them but does not play them, and the list after the import names its track |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
@@ -228,7 +228,6 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
   12 dB. Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than 24 semitones, which stop there, and more than 48 for a single note.
-- Slide and pressure of single notes (MPE).
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting

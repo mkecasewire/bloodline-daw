@@ -825,6 +825,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     jobs = result.catch(() => {})
     return result
   }
+
+  /** A sample as it is stored. Only for work that has its turn in the queue. */
+  function findSample(id, version) {
+    if (version === undefined && unsaved.has(id)) return unsaved.get(id)
+    const key = version === undefined
+      ? history?.staged.get(id) ?? history?.links.get(id)
+      : history?.versions.find((v) => v.id === version)?.links.get(id)
+    if (key === undefined) return
+    return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
+  }
+
   function decoded(record) {
     if (!record || record.format !== 'flac') return record
     if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
@@ -1442,14 +1453,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }
   }
 
-  function dropRescue() {
-    keeping = false
+  /** Forgets the recording, or only its sound before the frame `before`. */
+  function dropRescue(before) {
+    if (before === undefined) keeping = false
     if (!writable) return
     const mine = rescueKey()
     return transaction(db, 'readwrite', (_, samples) => {
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
-        for (const key of keys.result) if (key === mine || key[0] === mine) samples.delete(key)
+        for (const key of keys.result) {
+          if (before === undefined ? key === mine || key[0] === mine : key[0] === mine && key[1] < before) samples.delete(key)
+        }
       }
     }).catch((error) => console.warn('An old recording was not cleared.', error))
   }
@@ -1508,7 +1522,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
      * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
-     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
+     * the project has the recording, or `end(frame)` only the sound before a frame. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
      * or undefined. The frames `from` and `end` and the number of channels are there only with sound, which
      * `sound(channel)` reads, one at a time to save memory.
      */
@@ -1520,7 +1534,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       }),
       piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
-      end: () => enqueue(dropRescue),
+      end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),
       sound: (channel) => enqueue(() => readSound(channel)),
     },
@@ -1575,15 +1589,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: async (id, version) => {
       if (version === undefined && held.has(id)) return held.get(id).sample
-      const record = await enqueue(() => {
-        if (version === undefined && unsaved.has(id)) return unsaved.get(id)
-        const key = version === undefined
-          ? history?.staged.get(id) ?? history?.links.get(id)
-          : history?.versions.find((v) => v.id === version)?.links.get(id)
-        if (key === undefined) return
-        return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
-      })
-      return decoded(record)
+      return decoded(await enqueue(() => findSample(id, version)))
     },
 
     /** Reads audio of the active project later, also once another one is open: a Map from id to a function that gives the
@@ -1740,9 +1746,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
     cutOff: () => cut,
 
-    /** Stage a sample from chunks without assembling the whole recording in memory. */
-    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+    /**
+     * Stage a sample from chunks without assembling the whole recording in memory. `readChunk(index, sample)` may read other
+     * samples with `sample(id)`, because those of the store wait until this one is written.
+     */
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk: chunk }) {
       const mine = turn
+      const readChunk = (index) => chunk(index, async (other) => decoded(await findSample(other)))
       return enqueue(async () => {
         if (mine !== turn) return false
         if (!writable || !db) {

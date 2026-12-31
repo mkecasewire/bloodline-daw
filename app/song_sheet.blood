@@ -195,11 +195,13 @@ priv fn Model.rows_moved(m: Model, by: i32) -> Vec<SheetRow> {
     rows
 }
 
-priv fn Model.sheet_page(m: Model, by: i32) -> SheetPage {
+fn Model.sheet_page(m: Model, by: i32) -> SheetPage {
     let lines = m.song.lyrics()
+    let rows = m.rows_moved(by)
+    for r in mut rows { for c in mut r.chords { if is_chord_name(c.name) { c.name = m.prefs.notes.shown(c.name) } } }
     SheetPage {
-        title: m.song.project().name.clone(), keys: if m.song.song_key().is_some() { [key_text(key_moved(m.song.song_key(), k)) for k in 0..12i32] } else { [] }
-        own: lines.any({ x => x.beat.is_some() && !x.chords.is_empty() }), untimed: !lines.is_empty() && lines.all({ x => x.beat.is_none() }), rows: m.rows_moved(by)
+        title: m.song.project().name.clone(), keys: if m.song.song_key().is_some() { [m.prefs.notes.shown(key_text(key_moved(m.song.song_key(), k))) for k in 0..12i32] } else { [] }
+        own: lines.any({ x => x.beat.is_some() && !x.chords.is_empty() }), untimed: !lines.is_empty() && lines.all({ x => x.beat.is_none() }), rows
     }
 }
 

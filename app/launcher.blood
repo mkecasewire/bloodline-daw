@@ -133,7 +133,8 @@ pub fn Model.list_grid(mut m: Model) {
         // Rows were deleted, or this is another song.
         if m.launch.pad_row >= m.launch.grid.rows.len() { m.launch.pad_row = 0 }
         // What only the second output has says so.
-        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = m.listens_first(m.launch.grid.tracks[i].id) }
+        let apart = if m.second.chosen == 0 { [] } else { m.set_apart() }
+        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = apart.contains(m.launch.grid.tracks[i].id) }
         for i in 0..m.launch.grid.cells.len() { if m.listens_first(m.launch.grid.cells[i].id) { m.launch.grid.cells[i].sign = "2nd out" } }
         m.launch.grid.w = w
         m.launch.grid.h = h
@@ -902,7 +903,7 @@ pub fn draw_drop(mut v: ui.View<Msg>, m: Model) {
     let y = BAR_H + GRID_TOP + (h.pos.row - g.first_row).to_f64() * g.row_h()
     let (w, tall) = (GRID_TRACK - 1.0, g.row_h() - 1.0)
     for (left, top, wide, high) in [(x, y, w, 2.0f64), (x, y + tall - 2.0, w, 2.0), (x, y, 2.0, tall), (x + w - 2.0, y, 2.0, tall)] {
-        block(mut v, left, top, wide, high, rgb(ON))
+        block(mut v, left, top, wide, high, rgb(LINK))
     }
 }
 

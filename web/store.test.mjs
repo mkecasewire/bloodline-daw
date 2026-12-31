@@ -612,6 +612,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   await s.rescue.begin({ rate: 48000, played: 7 })
   assert.equal(await s.rescue.read(), undefined)
   await s.rescue.piece(1, piece(1))
+  await s.rescue.piece(1000, piece(1000))
+  // What the project has already goes, and the rest stays and goes on.
+  await s.rescue.end(1000)
+  await s.rescue.piece(1003, piece(1003))
+  const rest = await s.rescue.read()
+  assert.deepEqual([rest.from, rest.end, rest.rate], [1000, 1006, 48000])
   await s.rescue.end()
   await s.rescue.piece(4, piece(4))
   assert.equal(await s.rescue.read(), undefined)
@@ -1984,6 +1990,17 @@ test('a long recording is whole when the disk was full at its first, a middle or
     s = await env.open()
     assert.deepEqual(await s.sample(2), long, `full after ${room}`)
   }
+})
+
+test('a recording is put together from others of the song, one at a time', async () => {
+  const s = await browser().open()
+  const frames = (1 << 19) + 9
+  await s.putSample(1, { rate: 48000, channels: [new Float32Array(frames).fill(0.25)] })
+  await s.putSample(2, { rate: 48000, channels: [new Float32Array(frames).fill(0.5)] })
+  const readChunk = async (i, sample) => (await sample(i + 1)).channels
+  assert.equal(await s.putSampleChunks(3, { rate: 48000, sides: 1, frames: 2 * frames, chunkFrames: frames, readChunk }), true)
+  const { channels: [all] } = await s.sample(3)
+  assert.deepEqual([all.length, all[0], all[frames - 1], all[frames], all.at(-1)], [2 * frames, 0.25, 0.25, 0.5, 0.5])
 })
 
 test('a refused name says so, and undo steps give way to a new song and to a switch of variants', async () => {
