@@ -537,6 +537,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
     },
 
+    /** Says that a synth outside the computer plays a note, for the effects that take their notes from its track. */
+    lead(track, pitch, velocity, on) {
+      port?.postMessage({ type: 'lead', track, pitch, velocity, on })
+    },
+
     /** Forget pending hardware keys, including the notes held by an arpeggiator. */
     clearMidi(track) {
       midi++

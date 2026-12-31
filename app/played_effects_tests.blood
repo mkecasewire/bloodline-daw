@@ -1,0 +1,30 @@
+/// Tests for "Notes from" in the panel of an effect.
+namespace app
+
+priv fn played_from(r: Rig) -> (session.NotesFrom, bool) {
+    if r.m.song.device(edited(r)) is .Some(d) { (d.notes_from(), d.played is .Some(x) && x.keeps) } else { (.Nowhere, false) }
+}
+
+test "the panel has a track or the chords play the effect, and says what happens without notes" {
+    let r = effects_rig()
+    let other = r.m.song.add_track("Harmony") ?? 0
+    add_named(mut r, "Resonators")
+    assert played_from(r) == (session.NotesFrom.Nowhere, false) && r.controls("Hold last notes").is_empty()
+    press_on(mut r, "Notes from", 0)
+    // Its own track is not among them.
+    assert r.controls("Harmony").len() >= 1
+    let last = r.controls("Harmony").len() - 1
+    press_on(mut r, "Harmony", last)
+    assert played_from(r) == (session.NotesFrom.Track { id: other }, false)
+    press_on(mut r, "Hold last notes", 0)
+    assert played_from(r) == (session.NotesFrom.Track { id: other }, true)
+    // The choice stays when something else plays.
+    press_on(mut r, "Notes from", 0)
+    press_on(mut r, "Chords of the song", 0)
+    assert played_from(r) == (session.NotesFrom.Chords, true) && r.m.notice.contains("no chords yet")
+    r.key(CTRL, 122.0)
+    assert played_from(r) == (session.NotesFrom.Track { id: other }, true)
+    press_on(mut r, "Notes from", 0)
+    press_on(mut r, "Off", 0)
+    assert played_from(r) == (session.NotesFrom.Nowhere, false)
+}

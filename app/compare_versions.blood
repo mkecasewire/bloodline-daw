@@ -137,7 +137,8 @@ priv fn tell_device(mut out: Vec<str>, a: session.Device, b: session.Device, of:
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
     if a.plugin != b.plugin { out.push("$what has other settings.") }
     if a.samples != b.samples { out.push("$what plays other sounds.") }
-    if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
+    if catalog.takes_notes(b.kind) { if a.key != b.key || a.played != b.played { out.push("$what is played by other notes.") } }
+    else if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
     if a.motions != b.motions { out.push("$what moves by itself in another way.") }
     if a.outlet != b.outlet { out.push("$what is connected in another way.") }
 }

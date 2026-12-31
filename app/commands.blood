@@ -31,7 +31,7 @@ pub enum Reach { Song, Fields, Page, Line }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, AutoRange, AutoLane, Line, Groove }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, Played, AutoRange, AutoLane, Line, Groove }
 
 /// What the search finds.
 @derive(Eq)
@@ -590,6 +590,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
+        Command { name: "Notes from: play this effect with a track or the chords…", msg: .Open { menu: .Key }, needs: .Played },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
@@ -649,6 +650,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
         .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .Sidechain => (m.has_sidechain(), "Open a compressor, a vocoder or a plugin with a sidechain first.")
+        .Played => (m.played_open(), "Open Resonators first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Line => (m.line_at().is_some(), "Go to an automation lane or select one audio clip first.")

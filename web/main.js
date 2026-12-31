@@ -1209,7 +1209,8 @@ function playNote(track, pitch, velocity, on) {
   const outside = midiOut.play(track, pitch, velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
   for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
-  outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
+  if (outside) audio.lead(track, pitch, velocity, on)
+  else pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
 }
 
 function releaseHardware() {
