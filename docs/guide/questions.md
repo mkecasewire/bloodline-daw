@@ -3,7 +3,7 @@
 [First song and guide index](README.md) · [Sound problems](sound.md) · [Recording](recording.md) · [Saving and backups](storage.md)
 
 Something is silent, late or gone? Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or
-"gone". The answers are on this page. The buttons open the place in the app. If one needs a clip or a track first, the line at the
+"gone". The answers are on this page. The buttons open the place in the app. If one needs a [clip](words.md#clip) or a [track](words.md#track) first, the line at the
 bottom left says so.
 
 ## I hear nothing
@@ -11,7 +11,7 @@ bottom left says so.
 Press **Play**. If Bloodline knows the reason, it says so at the top of the page or at the bottom left. If it says nothing, look
 at the two dark bars beside **Main** at the bottom right. These are the meters, and they light up with the sound.
 
-- **They move:** the song plays, but the sound does not reach your ears. Turn up your computer, check that the browser tab is not muted, and
+- **They move:** the song plays, but the sound does not reach your ears. Turn up your computer, check that the browser tab is not [muted](words.md#mute), and
   choose the right output in [Preferences: Audio](app).
 - **They stay dark:** nothing plays at this place. Click the numbered ruler above a clip and press **Play** again. The slider beside
   **Main** must not be at **Off**.
@@ -21,7 +21,7 @@ at the two dark bars beside **Main** at the bottom right. These are the meters, 
 Look at the word beside the track's name.
 
 - **Muted:** click the lit **M** on the track.
-- **Silent:** another track is on solo, or the group of this track is muted. Press [Clear solo on all tracks](app), or click **M** on the group.
+- **Silent:** another track is on [solo](words.md#solo), or the group of this track is muted. Press [Clear solo on all tracks](app), or click **M** on the group.
 - **No word:** play a clip on the track and watch its meters. If they stay dark, turn up its volume. On a track with notes, open the
   [Instrument of the track](app). A drum kit only plays notes that have a drum.
 
@@ -39,7 +39,7 @@ Play the song and look at the two bars beside **Main** at the bottom right.
 
 - **The bars beside Main have a red mark on top:** the song is too loud, see "The sound is harsh and distorted" below.
 - **It happens at a different place each time:** your computer cannot keep up. Play the song and open [What is heavy?](app).
-  Press **Freeze** beside the first line of the list, and close other programs and tabs.
+  Press [**Freeze**](words.md#freeze) beside the first line of the list, and close other programs and tabs.
 - **It is always at the same place:** the crackle may be in the recording itself. Play that clip alone with **S**, and record it again if you must.
 
 ## There is a click where a clip begins or ends
@@ -53,14 +53,14 @@ The clip is cut in the middle of a sound. A very short fade takes the click away
 
 - **The bars beside Main have a red mark with an exclamation mark on top:** the mix is too loud. Pull down the slider beside **Main**, press
   [Reset the peaks of the mixer](app) and play the song again. If the mark comes back, it is still too loud.
-- **Only one track is harsh:** press **S** to hear it alone and open the [Effects of the track](app). Switch the effects off one at a time with
+- **Only one track is harsh:** press **S** to hear it alone and open the [Effects of the track](app). Switch the [effects](words.md#effect) off one at a time with
   **On** until it sounds clean, and turn that one down.
 - **It is a new recording:** the microphone was too loud, and turning the track down does not help. Turn the input down on your device, try it
   with [Check microphone](app), and record again.
 
 ## I hear a tick on every beat
 
-That is the metronome. Press [Metronome on or off](app), or change its sound and volume in [Metronome sound and level…](app). It is never
+That is the [metronome](words.md#metronome). Press [Metronome on or off](app), or change its sound and volume in [Metronome sound and level…](app). It is never
 part of an exported file.
 
 ## The sound comes from the wrong speakers
@@ -70,16 +70,16 @@ microphone: browsers only name the devices after that. If you cannot choose ther
 
 ## The song goes round and round
 
-The loop is on. It repeats the part under the bar named **Loop** above the ruler. Press [Loop on or off](app). If just one part repeats while the
+The [loop](words.md#loop) is on. It repeats the part under the bar named **Loop** above the ruler. Press [Loop on or off](app). If just one part repeats while the
 rest goes on, it comes from the
-clip launcher. Open the [Clip launcher or arrangement](app) and press [Launcher: All back to the song](app).
+clip [launcher](words.md#launcher). Open the [Clip launcher or arrangement](app) and press [Launcher: All back to the song](app).
 
 ## A track gets louder or quieter by itself
 
-- **Its volume slider moves or is blue:** it follows automation, a line you can draw or record. Select the track and press
+- **Its volume slider moves or is blue:** it follows [automation](words.md#automation), a line you can draw or record. Select the track and press
   [Show or hide automation](app) to see it. To set the volume by hand again, right-click the slider and choose **Delete automation**.
-- **The slider stands still:** an effect does it. Open the [Effects of the track](app) and look for a compressor. If a track is chosen under
-  **Sidechain**, it turns this one down whenever that track plays.
+- **The slider stands still:** an effect does it. Open the [Effects of the track](app) and look for a [compressor](words.md#compressor). If a track is chosen under
+  [**Sidechain**](words.md#sidechain), it turns this one down whenever that track plays.
 - **Only one clip changes:** it has a fade or a [level line](arrangement.md).
 
 ## The microphone does not work
@@ -104,9 +104,9 @@ An interface with several plugs has a number for each. Click **Input 1** in the 
 
 A computer needs a moment to play back what it hears. You can make it shorter.
 
-- Use headphones with a cable. Wireless ones add a long delay.
+- Use headphones with a cable. Wireless ones add a long [delay](words.md#latency).
 - Press [Leave out effects that add delay while playing by hand](app). It only changes what you hear while recording, not the song.
-- If your audio interface can play the microphone straight to your headphones, use that and turn **Hear yourself** off in the Recording panel.
+- If your [audio interface](words.md#audio-interface) can play the microphone straight to your headphones, use that and turn **Hear yourself** off in the Recording panel.
 
 The Recording panel shows how late you hear yourself. A late voice in your ears does not make the recording late.
 
@@ -124,7 +124,7 @@ If you hear yourself twice in headphones, your audio interface plays the microph
 
 ## I played something good but did not record it
 
-If you played notes, on a MIDI keyboard or the computer's keys, press [Keep what I just played](app). Bloodline remembers the notes of the last
+If you played notes, on a [MIDI](words.md#midi) keyboard or the computer's keys, press [Keep what I just played](app). Bloodline remembers the notes of the last
 five minutes until you close or reload the page. It does not remember sound from a microphone.
 
 ## My keyboard plays nothing
@@ -142,8 +142,8 @@ in [Keyboard and mouse shortcuts](app).
 
 ## My plugin does not show
 
-- Plugins need the Bloodline Companion, a small program for Windows, Mac and Linux. [Preferences: Plugins](app) says whether it is running and how to get it.
-- Only VST3 plugins work. A plugin that you have only as VST2 or Audio Unit does not show.
+- [Plugins](words.md#plugin) need the Bloodline Companion, a small program for Windows, Mac and Linux. [Preferences: Plugins](app) says whether it is running and how to get it.
+- Only VST3 and CLAP plugins work. A plugin that you have only as VST2 or Audio Unit does not show.
 - Did you install it just now? Press **Look for new plugins** on that page. Below it stand the files that could not be opened.
 - In the list of plugins, press **Hidden** to see if you hid it.
 
@@ -200,7 +200,7 @@ Keep the page open and press [Save a copy](app) first. The file in your download
 Finished songs are made louder at the end. Open [Finish for release…](app), choose **Streaming** or **Loud**, press **Start** and compare
 **Hear before** with **Hear after**. **Save WAV** makes the louder file, or an MP3 if you choose that **Format**, and your song stays as it was.
 
-If the export says that it turned the song down, a few loud hits use up the room. Turn those down, or put a **Limiter** on **Main**.
+If the export says that it turned the song down, a few loud hits use up the room. Turn those down, or put a [**Limiter**](words.md#limiter) on **Main**.
 
 ## A part is missing in the exported file
 
@@ -212,7 +212,7 @@ The file holds what you hear when you play the song.
 
 ## Clips do not stay where I drop them
 
-They jump to the lines of the grid, so that they start on the beat. Hold **Alt** while you drag to put a clip anywhere, or press
+They jump to the lines of the [grid](words.md#grid), so that they start on the [beat](words.md#beat). Hold **Alt** while you drag to put a clip anywhere, or press
 [Snap to the grid on or off](app).
 
 A clip that you drop on another one takes its place there. Press **Undo** if that was not what you wanted.
@@ -221,7 +221,7 @@ A clip that you drop on another one takes its place there. Press **Undo** if tha
 
 A recording keeps its own speed. Select its clip.
 
-- **It is a loop with a steady beat:** press [Fit to the song](app). If the line at the bottom left says that the tempo is not known, open
+- **It is a loop with a steady beat:** press [Fit to the song](app). If the line at the bottom left says that the [tempo](words.md#tempo) is not known, open
   [Tempo and pitch…](app), type the recording's tempo as **Original BPM** and the song's as **New BPM**, and press **Apply**.
 - **It should follow when you change the tempo later:** turn on **Follow tempo** at the bottom.
 - **The song should follow the recording:** open [Beats…](app) and choose **Tempo from this recording**.

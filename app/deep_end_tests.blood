@@ -1,0 +1,30 @@
+/// Tests for the panel of "Deep end".
+namespace app;
+
+priv fn deep_note(r: Rig) -> f64 { r.m.song.project().tracks[0].effects[0].params[catalog.DEEP_NOTE] }
+
+test "the deep end of a kick takes the first note of the key of the song, which is asked for if there is none" {
+    let r = effects_rig()
+    let _ = on(mut r.m, .Device { msg: .TuneDeep }, ui.Cmds.new())
+    assert r.m.notice == "Open a Deep end that is made for kicks first."
+    add_named(mut r, "Deep end")
+    assert effect_group(catalog.DEEP) == "More" && choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_WAY.to_u32(), 2.0) == "Kicks" && choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_NOTE.to_u32(), 11.0) == "A1"
+    // For a bass there is no note to choose.
+    let _ = on(mut r.m, .Device { msg: .TuneDeep }, ui.Cmds.new())
+    assert r.m.menu is .None && deep_note(r) == 0.0
+    let _ = on(mut r.m, .Device { msg: .Set { index: catalog.DEEP_WAY.to_u32(), value: catalog.DEEP_KICKS } }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Key of the song…")
+    assert r.m.menu is .SongKey && deep_note(r) == 0.0
+    r.m.menu = .None
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 5, scale: 1 }))
+    r.redraw()
+    r.press_button("Kick in F")
+    assert choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_NOTE.to_u32(), deep_note(r)) == "F1"
+    r.key(CTRL, 122.0)
+    assert deep_note(r) == 0.0
+    for tonic in 0..12u32 { for now in [0.0f64, 1.0, 17.0] {
+        let place = deep_place(now, tonic).to_u64()
+        assert catalog.DEEP_NOTES[place].starts_with(PITCH_NAMES[tonic.to_u64()])
+    } }
+}

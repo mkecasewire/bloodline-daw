@@ -29,13 +29,14 @@ test "the list of Drip Synth sounds and the library agree" {
     assert count == catalog.DRIP_SOUNDS.len()
 }
 
-// Plays one key for a quarter of a second and gives the peak, or -1 for a number that is not one.
+// Plays one key for a quarter of a second, or up to a second while it has hardly begun, and gives the peak, or -1 for a number that is not one.
 fn drip_peak(mut i: Instrument, key: u32) -> f32 {
     let _ = i.press(key, key.to_f64(), 0.8, false)
     let l = [0.0f32; 4096]
     let r = [0.0f32; 4096]
     let peak = 0.0f32
-    for _ in 0..3 {
+    for n in 0..12 {
+        if n >= 3 && peak > 0.01 { break }
         l = [0.0f32; 4096]
         r = [0.0f32; 4096]
         let _ = i.render(mut l, mut r)

@@ -1,12 +1,12 @@
 # Your first song
 
 If you'd rather learn in the app, take a short tour: in an empty song, click **New here? Take a short tour**, or choose
-**Project › First steps…** from the project menu. There are four, of two to three minutes each: make a beat, record or drop a
+**Project › First steps…** from the project menu. There are four, of two to three minutes each: make a [beat](words.md#beat), record or drop a
 sound, write a melody, and mix and export. A small box says one thing to do, and a blue frame shows where. It goes on once you've done
 it. You can do anything else meanwhile, and close the box with **×** at any time.
 
-Make an eight-bar song in ten steps. The melody comes in halfway through.
-You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
+Make an eight-[bar](words.md#bar) song in ten steps. The melody comes in halfway through.
+You need no recordings or [MIDI](words.md#midi) keyboard. The finished mix lasts about 16 seconds.
 
 This guide names the keys of Windows and Linux. On a Mac, press **Command** where it says **Ctrl**, and **Option** where it says **Alt**.
 
@@ -19,13 +19,13 @@ The old one stays under **Project › Songs…**.
 ## 2. Open Ideas
 
 Open [Ideas](app), or click **Untitled** at the top left and choose **Play and write › Ideas**.
-Leave the tempo at 120 beats per minute and the time signature at 4/4.
+Leave the [tempo](words.md#tempo) at 120 beats per minute and the [time signature](words.md#time-signature) at 4/4.
 That gives you four beats in each bar.
 
 ## 3. Choose four parts
 
-Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
-**Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
+Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, [**Chords**](words.md#chord),
+**Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a [track](words.md#track).
 
 ![Ideas with all four parts on. Click Listen at the bottom to hear them.](ideas.png)
 
@@ -36,7 +36,7 @@ beside Melody. Click **Stop** when you hear a version you like.
 
 ## 5. Put it in the song
 
-Click **Add to song**. Wait for four coloured blocks, called clips, then click
+Click **Add to song**. Wait for four coloured blocks, called [clips](words.md#clip), then click
 **Close**. Each clip plays one part. Leave them all selected.
 
 ## 6. Make it twice as long
@@ -69,7 +69,7 @@ so you can change the individual parts later.
 ## 10. Make a file to share
 
 Click **Export…** at the top right, or choose it from the project menu. Keep **Whole song**
-and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
+and [**WAV**](words.md#wav), then click **Export**. Open the WAV from your downloads. It has the name of
 your song. You can send this mix to anyone with a WAV player.
 
 ![Export audio in Chromium with WAV, AIFF, FLAC, MP3 and Opus. WAV is chosen.](export-formats.png)
@@ -77,7 +77,7 @@ your song. You can send this mix to anyone with a WAV player.
 ## Words you will meet
 
 - **Project menu.** The menu behind the name of the song at the top left.
-- **Track.** One row of the song, such as the drums or a voice, with its own volume and effects.
+- **Track.** One row of the song, such as the drums or a voice, with its own volume and [effects](words.md#effect).
 - **Clip.** A coloured block on a track. It plays a recording or a list of notes.
 - **Name strip.** The narrow strip along the top of a clip. Click it to select the clip, and drag it to move the clip.
 - **Ruler.** The numbered line above the tracks. It counts the bars.
@@ -97,11 +97,11 @@ Open a panel with a button below, then use the controls in the song.
 - **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
   **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
 - **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
-  record on a separate audio track. Each turn of the loop makes another [take](recording.md).
+  record on a separate audio track. Each turn of the [loop](words.md#loop) makes another [take](recording.md).
 - **Change a sound.** Select a track with notes and open [Instrument of the track](app).
   Try **Next** to hear another sound without replacing the notes.
 - **Make a voice clearer.** Select the voice track, open [Effects of the track](app) and click **+ Add**.
-  Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Effects](effects.md).
+  Try **De-esser** for sharp S sounds or [**Compressor**](words.md#compressor) to even out the level. See [Effects](effects.md).
 - **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
   drag the small square below the top right corner of an audio clip to the left.
 - **Export an MP3?** Choose **MP3** in [Export song or tracks as WAV…](app). It is small and plays everywhere.
@@ -118,12 +118,13 @@ field and press **Enter** for the first match. Press **Esc** to get back to the 
 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
 tracks, clips, audio files and [sounds](sounds.md), and says in which menu a command stands.
+For a quick explanation, type “what is a [bus](words.md#bus)” or browse [Music words](words.md).
 
 A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
 and the line at the bottom left says what it needs.
 
-Don't know what a control does? Open the effects or the instrument of a track, the mixer or a clip, and point at a
+Don't know what a control does? Open the effects or the instrument of a track, the [mixer](words.md#mixer) or a clip, and point at a
 control or go to it with **Tab**. The line at the bottom says what you hear when you turn it up, and where to start.
 Click **Explain** at the bottom right to turn that off, and click it again to bring it back.
 
@@ -133,17 +134,22 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 Under **Language**, choose English, German, Spanish or Dutch. The translations cover the bar at the top, the preferences and
 parts of the menus, and nobody has checked them yet.
 
-Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
+Choose a theme, then **Edit and share** to change the background, brightness, accent, [grid](words.md#grid) and strength of
 track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
 in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
 setting takes precedence while it is on.
 
 **Auto motion** follows your computer’s setting. Choose **Less motion** to follow playback by pages,
-stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
+stop scrolling as soon as you lift your finger and keep the loading wheel and [launcher](words.md#launcher) lines still.
 Choose **Full motion** to allow scrolling and animation again.
 
-An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
+If some tracks look alike to you, choose **Easy to tell apart** beside **Track colours**. Tracks with neighbouring colours in
+the list then also differ in brightness. Only what you see changes: the song, and what others see of it, stays the same.
+
+An underline marks **R** (armed), **M** ([muted](words.md#mute)) and **S** ([solo](words.md#solo)) when on. An exclamation mark above
 the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A line across the meters shows where it gets too loud, and a peak above it has a red block. A muted clip has an **M** before
+its name, and a muted note a line through it. A slider with a thin line along it follows automation; one with gaps is being written.
 A striped edge marks a missing recording.
 
 ## All pages
@@ -152,10 +158,14 @@ A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
+| Read about the installed program, which is not out yet | [Bloodline on Windows](windows.md) |
+| Read about the installed program, which is not out yet | [Bloodline on a Mac](mac.md) |
+| Read about the installed program, which is not out yet | [Bloodline on Linux](linux.md) |
 | See what the last updates added | [What is new](new.md) |
 | Make a song from the recordings of a band, in one evening | [From recordings to a finished song](evening-band.md) |
 | Play loops in the launcher and make a song of them, in one evening | [An evening with the launcher](evening-launcher.md) |
 | Make a podcast with music and chapters, in one evening | [A podcast with music](evening-podcast.md) |
+| Turn a finished recording into a finished sound, in one evening | [An evening of mixing](evening-mixing.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
@@ -168,8 +178,8 @@ A striped edge marks a missing recording.
 | Try a pattern, add a drummer or build a beat | [Ideas, drummer and drum steps](ideas.md) |
 | Build a drum kit, play drums or add a fill | [Drums](drums.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
-| Make notes swing | [Swing and groove](groove.md) |
-| Play arpeggios, strum chords or stay in a scale | [Effects on notes](note-effects.md) |
+| Make notes [swing](words.md#swing) | [Swing and groove](groove.md) |
+| Play arpeggios, strum chords or stay in a [scale](words.md#scale) | [Effects on notes](note-effects.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
 | Print notes or write tablature | [Sheet music](sheet-music.md) |
 | Play with a computer keyboard, a MIDI keyboard or a game controller | [Play an instrument](playing.md) |
@@ -183,9 +193,9 @@ A striped edge marks a missing recording.
 | Use the built-in sounds, my own folders and the sounds I saved | [Find and keep sounds](sounds.md) |
 | Pick an instrument for a track | [Choose an instrument](instruments.md) |
 | Know what an instrument can do | [Each instrument in detail](each-instrument.md) |
-| Play an SF2, SFZ, Decent Sampler or MPC instrument | [SF2, SFZ and other sampled instruments](soundfonts.md) |
-| Play a synth or drum machine on my desk | [Synths and drum machines on your desk](hardware.md) |
-| Use VST3 or CLAP plugins from my computer | [VST3 and CLAP plugins](plugins.md) |
+| Play an SF2, SFZ, Decent [Sampler](words.md#sampler) or MPC instrument | [SF2, SFZ and other sampled instruments](soundfonts.md) |
+| Play a [synth](words.md#synthesiser) or drum machine on my desk | [Synths and drum machines on your desk](hardware.md) |
+| Use VST3 or CLAP [plugins](words.md#plugin) from my computer | [VST3 and CLAP plugins](plugins.md) |
 
 **Record and repair**
 
@@ -209,7 +219,7 @@ A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
-| Balance tracks, duck the bass or freeze a track | [Mixing](mixing.md) |
+| Balance tracks, duck the bass or [freeze](words.md#freeze) a track | [Mixing](mixing.md) |
 | Add effects and turn several settings with one knob | [Effects](effects.md) |
 | Know what an effect can do | [Each effect in detail](each-effect.md) |
 | Fade a track, or make an effect change over time | [Automation](automation.md) |
@@ -250,13 +260,13 @@ new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, unde
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
-- How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
+- Plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- How far a [pitch](words.md#pitch) bend goes on a plugin is set in the plugin itself.
+- A plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the [sidechain](words.md#sidechain) repeats with the cell.
 - For hardware MIDI synths, [record the return](hardware.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
-- Firefox cannot keep added sample folders across restarts without the companion app.
+- Firefox cannot keep added [sample](words.md#sample) folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
-- Ableton Live imports leave out some devices, parts of the grooves of recordings, and some clip envelopes. See [From Ableton Live](ableton.md).
-- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Open songs from other programs](import.md).
+- Ableton Live imports leave out some devices, parts of the [grooves](words.md#groove) of recordings, and some clip [envelopes](words.md#envelope). See [From Ableton Live](ableton.md).
+- REAPER imports leave out effects and envelopes of single items, stretch markers, [automation](words.md#automation) items and most of REAPER’s own effects. See [Open songs from other programs](import.md).

@@ -61,7 +61,7 @@ priv fn open_instrument(mut m: Model, track: u32) {
 }
 
 priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
-    if msg is .Open { track } { open_instrument(mut m, track); return }
+    if msg is .Open { track } { open_instrument(mut m, track); m.face_press(track); return }
     if msg is .SixFile { track } {
         if track != 0 && !(m.dock is .Some(o) && o.instrument && o.track == track) { open_instrument(mut m, track) }
         if m.dock is .Some(o) && o.instrument { m.ask(SIX_FILE, 0.0) }
@@ -218,8 +218,15 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
     }
     if kind == catalog.DRUMS {
         // Names were for the sounds before.
-        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, ""); let _ = m.song.set_pad_borders(id, pad, [], false) }
+        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, ""); let _ = m.song.set_pad_borders(id, pad, [], false); let _ = m.song.set_layer_mixes(id, pad, []) }
         m.fill_kit(id, index)
+    }
+    // Keep Room outside the organ so a player can move it or turn it off.
+    if kind == catalog.PIPES && m.song.track(d.track) is .Some(track) && !track.effects.any({ effect => effect.kind == catalog.ROOM }) {
+        let end = track.effects.len()
+        if m.song.add_effect(d.track, catalog.ROOM, end) is .Some(room) {
+            let _ = m.song.set_device_param(room, catalog.ROOM_WET, 12.0)
+        }
     }
     // Every sound of the wavetable has built-in tables.
     if kind == catalog.WAVETABLE { for slot in 0..catalog.sample_count(kind) { let _ = m.song.set_device_sample(id, slot, 0) } }
@@ -245,7 +252,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
                 for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                     item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
                 } }
-                item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
+                item(mut v, "vst", "Plugin…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
                 item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
                 item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
                 if sfz { item(mut v, "sfz", "Save as SFZ…", 160.0, false, Msg.SaveSfz { msg: .Open }) }
@@ -329,6 +336,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 fm_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.SIX {
                 six_strip(mut v, m, m.heard(x.to_owned()))
+            } else if x.kind == catalog.BASSGUITAR {
+                bass_guitar_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.ACID {
                 bass_strip(mut v, m, d)
             } else if x.kind == catalog.BLOODSYNTH {
@@ -386,9 +395,18 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         teach_title(mut v, m, .Sound, 0, "")
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, Msg.Browse { msg: .Skip { down: true } })
         teach_title(mut v, m, .NextSound, 0, "")
+        if has_face(x.kind) {
+            button(mut v, "face", "Window", .Plain, 60.0, 23.0, false, Msg.OpenFace)
+            teach_title(mut v, m, .Window, 0, "")
+        }
         blend_button(mut v, m, d, x)
         original_button(mut v, m, x)
-        button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        // With the long name the row ends at 1056, and at 1202 with the way back to an original. "More" at its end must stay in the window.
+        if m.w < if x.original.is_some() { 1220.0 } else { 1080.0 } {
+            value_button(mut v, "remove", "Remove instrument", "Remove", .Plain, 66.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .Remove })
+        } else {
+            button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        }
         teach_title(mut v, m, .RemoveInstrument, 0, "")
         if pages > 1 { setting_pages(mut v, m, page, pages) }
     }
@@ -424,6 +442,7 @@ priv fn sample_slot(d: Dock, kind: u32) -> u32 {
 priv fn select_pad(mut m: Model, pad: u32) {
     if m.dock is .Some(d) && pad < catalog.DRUM_PADS {
         m.dock = .Some(Dock { pad, layer: 0, ..d })
+        if m.song.device(d.device) is .Some(x) && x.kind == catalog.PATCHWORK { m.access.focus = .Some(patch_box_id(pad)) }
     }
 }
 

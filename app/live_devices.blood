@@ -306,7 +306,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     if found is .Some(d) && add_synth(mut out, d) { return }
     let kind = if found is .Some(d) { d.kind.clone() } else { "" }
     let name = strip.name.lower()
-    let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.PIANO), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
+    let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.EKEYS), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
     let label = catalog.kind_name(device.kind) ?? ""
     if catalog.preset(device.kind, choice) is .Some(p) {
         device.params = p.values.clone()
@@ -386,7 +386,7 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
         let x: view LivePad = layers[n]
         for i in x.covered { covered.push(file_name(strip.zones[i].file.path)) }
         for i in x.over { over.push(file_name(strip.zones[i].file.path)) }
-        // All layers share the settings of the pad: those of the loudest.
+        // All layers share the settings of the pad, but for level, pan and tuning: those of the loudest.
         let best = NO_LIVE_ZONE
         for (i, _) in x.steps { if i != NO_LIVE_ZONE && (best == NO_LIVE_ZONE || strip.zones[i].gain > strip.zones[best].gain) { best = i } }
         // No strength plays anything.
@@ -394,18 +394,24 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
         let z: view ableton.Zone = strip.zones[best]
         let values = pad_values(z, notes, boost)
         let same = true
+        let heard: Vec<Option<(f64, f64, f64)>> = []
         for j in 0..x.steps.len() {
             let i = x.steps[j].0
-            if i == NO_LIVE_ZONE { continue }
+            if i == NO_LIVE_ZONE { heard.push(.None); continue }
             let one: view ableton.Zone = strip.zones[i]
             note_lost(mut lost, one)
             if one.reversed && !lost.contains("playing backwards") { lost.push("playing backwards") }
             if one.cutoff > 0.0 && one.filter.kind != 1 && !lost.contains("the filter") { lost.push("the filter") }
             let own = pad_values(one, notes, boost)
-            for q in 0..values.len() { if (own[q] - values[q]).abs() > 0.001 { same = false } }
+            heard.push(.Some((own[6], own[5], own[1])))
+            for q in 0..values.len() { if q != 1 && q != 5 && q != 6 && (own[q] - values[q]).abs() > 0.001 { same = false } }
             kit.samples[(k * catalog.PAD_LAYERS).to_u64() + j] = sample_for(set, one, notes, ids)
         }
         if !same { uneven += 1 }
+        let (shared, mixes) = shared_mix(heard)
+        values[1] = shared.2
+        values[5] = shared.1
+        values[6] = shared.0
         if values[1].abs() > 24.0 { bent += 1 }
         if z.playback == .Held && z.sustain >= 0.01 { held += 1 }
         for i in 0..values.len() { set_pad(mut kit, k, i.to_u32(), values[i]) }
@@ -413,6 +419,8 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
         set_pad(mut kit, k, 11, x.steps.len().to_f64())
         set_pad(mut kit, k, 12, 0.0)
         kit.set_layer_borders(k, [y.1 for y in x.steps[1..]], x.blend)
+        if x.wide { kit.widen_blend(k, true) }
+        kit.set_layer_mixes(k, mixes)
     }
     out.instrument = .Some(kit)
     add_boost(mut out, boost)
@@ -427,7 +435,7 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     if !out.moved.is_empty() { out.changed.push("${many(out.moved.len(), "pad")} of $whose moved to other keys, with their notes.") }
     if made > 0 { out.changed.push("${many(made, "pad")} without a recording got a drum of our own.") }
     if held > 0 { out.changed.push("${many(held, "pad")} that stopped with the note in Live, now playing to the end of the recording.") }
-    if uneven > 0 { out.changed.push("${many(uneven, "pad")} with several recordings: all have the level, tuning and part of the loudest.") }
+    if uneven > 0 { out.changed.push("${many(uneven, "pad")} with several recordings: all have the part, decay and filter of the loudest.") }
     if bent > 0 { out.changed.push("${many(bent, "pad")} tuned by more than two octaves, which is the most here.") }
     if left > 0 { out.left_out.push("${many(left, "pad")} of $whose, because the drum machine has ${catalog.DRUM_PADS}.") }
     if !covered.is_empty() { out.left_out.push("${many(covered.len(), "recording")} of pads that only ${if covered.len() == 1 { "sounds" } else { "sound" }} together with a louder one: ${some_names(covered)}.") }

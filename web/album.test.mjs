@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { albumFiles, assemble, readTrack } from './album.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
+import { convertChannels } from './wav.js'
 
 const module = await WebAssembly.compile(await readFile(process.env.ALBUM_ENGINE || new URL('../dist/engine.wasm', import.meta.url)))
 const rate = 48000
@@ -81,6 +82,8 @@ test('a song with a finished stretched clip is read, and one whose stretch was d
   assert.ok(x.app_import_end(h, 1, -1, -1))
   const json = JSON.parse(new TextDecoder().decode(save()))
   json.project.clips[0].tempo = 60
+  json.project.credits = { artist: 'Ada', people: [{ name: 'Grace', wrote: true, produced: false, sang: false, mixed: false, played: '' }],
+    isrc: 'de-a1b-26-00001', iswc: '', copyright: '', samples: [], in_copies: true }
   json.project.bpm = 120
   assert.ok(loadInto(h, encode(JSON.stringify(json))))
   const [stretched] = pull(x, Float64Array, (ptr, n) => x.app_stretch_next(h, ptr, n))
@@ -99,11 +102,38 @@ test('a song with a finished stretched clip is read, and one whose stretch was d
   }
   const stop = new AbortController().signal
   const read = () => readTrack(track('Stretched'), host, new Engine(module, rate), stop)
-  const { blocks } = await read()
+  const { blocks, tags } = await read()
+  assert.deepEqual([tags.isrc, tags.artist, tags.composer], ['DEA1B2600001', 'Ada', 'Grace'])
   // The clip plays the stretched audio: twice as loud as the recording.
   assert.ok(Math.abs(blocks[5][0][0] / 0.25 - 1) < 0.01, String(blocks[5][0][0]))
   samples.delete(stretched)
   await assert.rejects(read(), /stretched clips as a WAV first/)
+})
+
+test('each file carries the ISRC and the credits of its own song', async () => {
+  const stop = new AbortController().signal
+  const tags = { artist: 'Ada', composer: 'Grace', isrc: 'DEA1B2600001', title: 'Another name', album: 'Another album' }
+  const album = { name: 'Test', artist: '', tracks: [track('One'), track('A file')], format: 'flac', long: true }
+  const files = albumFiles(album, stop)
+  await assemble(album, module, stop, ({ title }) => ({ ...signal(4096, () => 0.1), ...(title === 'One' && { tags }) }), row => files.add(row))
+  const [one, other, , cue] = await Promise.all(files.finish().map(({ blob }) => blob.text()))
+  for (const line of ['TITLE=One', 'ALBUM=Test', 'ARTIST=Ada', 'COMPOSER=Grace', 'ISRC=DEA1B2600001', 'TRACKNUMBER=1']) assert.ok(one.includes(line), line)
+  assert.doesNotMatch(other, /ISRC|ARTIST/)
+  assert.match(cue, /TITLE "One"\s+ISRC DEA1B2600001\s+INDEX 01/)
+})
+
+test('a recording at another rate is brought to that of the album with the better filter', async () => {
+  const x = instantiate(module)
+  const channels = [Float32Array.from({ length: 4410 }, (_, i) => Math.sin(2 * i))]
+  // One device sample, recording 1.
+  const plan = new Float64Array(200)
+  plan[11] = plan[20] = 1
+  const host = { x, withHiddenApp: () => ({ plan }), store: { wholeSong: async () => ({ missing: 0, samples: new Map([[1, { rate: 44100, channels }]]) }) } }
+  let written
+  // It has enough once it has heard the recording.
+  const engine = { x, begin: () => true, write: (id, at, parts) => { written = parts[0].slice(); throw Error('enough') } }
+  await assert.rejects(readTrack(track('Old'), host, engine, new AbortController().signal), /enough/)
+  assert.deepEqual(written, (await convertChannels(x, channels, 44100, rate))[0])
 })
 
 test('stopping inside a read neither publishes the song nor starts the next one', async () => {

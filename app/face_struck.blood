@@ -1,0 +1,97 @@
+/// The face of the struck bars and bells in its window: the chosen body in its material, and the mallet on the place that it hits. Its
+/// parts that begin with `wood_` are in `face_strings.blood`. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const STRUCK_FACE: (f64, f64) = (980.0, 512.0)
+
+priv const STRUCK_LOOK: WoodLook = WoodLook { ground: 0x121718, panel: 0x1d2526, edge: 0x3a494a, ink: 0xe6efee, dim: 0xa8b9b8, glow: 0x7fe0d0 }
+
+priv const STRUCK_W: f64 = 560.0
+priv const STRUCK_H: f64 = 300.0
+// Where the mallet can hit each body in its picture: from the left, to the right, and how far down.
+priv const STRUCK_PLACES: [(f64, f64, f64); 7] = [
+    (52.0, 508.0, 150.0), (52.0, 508.0, 150.0), (143.0, 417.0, 150.0), (144.0, 416.0, 150.0), (154.0, 406.0, 226.0), (180.0, 380.0, 100.0), (166.0, 508.0, 150.0)
+]
+
+pub fn draw_struck_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let look = STRUCK_LOOK
+    let (w, h) = STRUCK_FACE
+    let material = wood_material(m.travel_now(x, catalog.STRK_MATERIAL))
+    let shape = std.f64.clamp(m.value_now(x, catalog.STRK_SHAPE), 0.0, 6.0).to_u32()
+    block(mut v, 0.0, 0.0, w, h, rgb(look.ground))
+    write(mut v, "Struck", 22.0, 13.0, 200.0, 18.0, look.ink, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+    at_place(mut v, 1, 20.0, 44.0) { mut v => v.stack("body", ui.Box { w: px(STRUCK_W), h: px(STRUCK_H) }) { mut v => picture(mut v, "struck-body-21", 3 * shape + material, 0.0, 0.0, STRUCK_W, STRUCK_H) } }
+    wood_panel(mut v, look, 592.0, 44.0, 368.0, 300.0, "Body")
+    struck_shapes(mut v, m, x, look, catalog.STRK_SHAPE, material, 72.0)
+    wood_sheet(mut v, 604.0, 136.0, 200.0, 15.0) { mut v => write(mut v, "Second body", 0.0, 0.0, 200.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+    struck_shapes(mut v, m, x, look, catalog.STRK_SHAPE_B, material, 154.0)
+    wood_knobs(mut v, m, x, look, [(catalog.STRK_MORPH, "Morph"), (catalog.STRK_SIZE, "Size"), (catalog.STRK_RESONATOR, "Resonator")], 598.0, 236.0, 119.0, 62.0)
+    wood_panel(mut v, look, 20.0, 356.0, STRUCK_W, 144.0, "Mallet and material")
+    wood_knobs(mut v, m, x, look, [(catalog.STRK_HARDNESS, "Hardness"), (catalog.STRK_POSITION, "Position"), (catalog.STRK_MATERIAL, "Material"), (catalog.STRK_RING, "Ring"), (catalog.STRK_LEVEL, "Level")], 30.0, 386.0, 108.0, 70.0)
+    wood_panel(mut v, look, 592.0, 356.0, 368.0, 144.0, "When the key is let go")
+    wood_choice(mut v, m, x, look, catalog.STRK_DAMP, catalog.STRUCK_DAMPS, 772.0, 362.0, 180.0)
+    wood_knobs(mut v, m, x, look, [(catalog.STRK_RELEASE, "Release"), (catalog.STRK_HIGH_DAMP, "High damp"), (catalog.STRK_BOW, "Bow"), (catalog.STRK_TREMOLO, "Tremolo"), (catalog.STRK_TREM_RATE, "Trem. rate")], 596.0, 404.0, 72.0, 44.0)
+    // Above the picture.
+    at_place(mut v, 2, 20.0, 44.0) { mut v => struck_play(mut v, m, x, look, shape) }
+}
+
+// The seven bodies as small pictures with their names.
+priv fn struck_shapes(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, index: u32, material: u32, top: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let now = m.value_now(x, index)
+    for i in 0..catalog.STRUCK_SHAPES.len() {
+        let on = now == i.to_f64()
+        at_place(mut v, 1000 + 10 * index.to_u64() + i, 602.0 + 50.0 * i.to_f64(), top) { mut v => v.stack("shape", ui.Box { w: px(48.0), h: px(56.0) }) { mut v =>
+            let style = wood_style(mut v, look, on, ui.Font.sized(0.0, 0))
+            v.button_box("press", catalog.STRUCK_SHAPES[i], .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: i.to_f64() } })
+            v.describe(pressed(on), p.name)
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+            v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                picture(mut v, "struck-body-21", 3 * i.to_u32() + material, 3.0, 6.0, 42.0, 22.5)
+                write(mut v, catalog.STRUCK_SHAPES[i], 0.0, 36.0, 48.0, 15.0, if on { look.ground } else { look.ink }, ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+            }
+        } }
+    }
+}
+
+// The mallet, which a drag moves along the body and makes harder upwards, and the body as it swings.
+priv fn struck_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, shape: u32) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let id = x.id
+    let (from, to, y) = STRUCK_PLACES[shape.to_u64()]
+    let hit = from + (to - from) * m.value_now(x, catalog.STRK_POSITION) / 100.0
+    let level = if x.on { m.wood_level() } else { 0.0 }
+    let time = m.wood_time()
+    v.stack("play", ui.Box { w: px(STRUCK_W), h: px(STRUCK_H), style: over }) { mut v =>
+        v.decorative()
+        v.canvas_static("swing", ui.Size { w: STRUCK_W.to_f32(), h: STRUCK_H.to_f32() }, |mut c| {
+            let at = ui.canvas.Pt.new(hit.to_f32(), y.to_f32())
+            if level >= 0.01 {
+                // Long bodies bend, the others send rings from the place of the hit.
+                if shape < 2 || shape == 6 {
+                    for g in 0..3u64 { wood_mode(mut c, from, to, y, 13.0 * level * std.f64.cos(34.0 * time - 0.6 * g.to_f64()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(look.glow).with_alpha((0.9 / (1.0 + 1.6 * g.to_f64())).to_f32()) }) }
+                } else {
+                    for g in 0..4u64 {
+                        let part = std.f64.fract(1.2 * time + g.to_f64() / 4.0)
+                        c.arc(at, (16.0 + 52.0 * part).to_f32(), 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 2.5, ink: rgb(look.glow).with_alpha((level * (1.0 - part)).to_f32()) })
+                    }
+                }
+            }
+            // The stick goes to the lower right, out of the picture.
+            let end = ui.canvas.Pt.new((hit + (STRUCK_H - y) * 0.5).to_f32(), STRUCK_H.to_f32())
+            c.line(at, end, ui.canvas.StrokeStyle { width: 8.0, ink: rgb(0x23170f) })
+            c.line(at, end, ui.canvas.StrokeStyle { width: 5.0, ink: rgb(0xb98a55) })
+        })
+        let lift = if level >= 0.01 { 0.0 } else { 4.0 }
+        wood_sheet(mut v, 0.0, 0.0, STRUCK_W, STRUCK_H) { mut v => picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, catalog.STRK_HARDNESS) * 7.0).to_u32(), hit - 27.0, y - 27.0 - lift, 54.0, 54.0) }
+        v.on_input(|move e| {
+            // The whole range of the position is 90 of 100 parts of the body.
+            e.rect.w = ((to - from) * 0.9).to_f32()
+            e.rect.h = 220.0
+            pointer(m, e, .Handle { id, across: .Some(catalog.STRK_POSITION), up: .Some(catalog.STRK_HARDNESS) })
+        })
+    }
+}

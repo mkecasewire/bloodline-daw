@@ -222,6 +222,7 @@ priv fn hydrogen_device(m: Model, x: HydrogenImport, rack: [u64], ids: [u32]) ->
                 if layers.len() > 1 {
                     set_value(mut d, at + DRUM_PAD_LAYERS_USED.to_u64(), layers.len().to_f64())
                     d.set_layer_borders(k.to_u32(), [y.1 for y in layers[1..]], false)
+                    d.set_layer_mixes(k.to_u32(), [session.LayerMix { level: ratio_db(one.layers[y.0].gain, l.gain), tune: one.layers[y.0].pitch - l.pitch } for y in layers])
                 }
             }
         }

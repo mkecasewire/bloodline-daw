@@ -2,6 +2,8 @@
 
 /** The choices, in the order of the preferences. The first three are also the numbers of the themes in `app_appearance`. */
 export const THEMES = ['light', 'dark', 'contrast', 'computer']
+/** The usual track colours, and those whose neighbours also differ in brightness. */
+export const TRACK_SETS = ['usual', 'apart']
 export const MOTION = ['computer', 'less', 'full']
 export const READY_OWN_KEYS = ['warm-dark', 'cool-light', 'soft-evening', 'stage-black']
 export const SIZES = [80, 90, 100, 110, 120, 130, 140, 150]
@@ -66,6 +68,12 @@ export function createAppearance({ settings, root, media, onChange }) {
     },
     /** The active custom theme key or share text, or '' when a standard theme or system high contrast is active. */
     ownTheme,
+    /** The argument of `app_track_colours`. */
+    trackColours: () => Math.max(0, TRACK_SETS.indexOf(settings.get('trackColours'))),
+    useTrackColours(choice) {
+      settings.set('trackColours', TRACK_SETS[choice] ?? 'usual')
+      changed()
+    },
     useTheme(choice) {
       if (choice >= 4 && choice < 4 + READY_OWN_KEYS.length) {
         settings.set('ownTheme', READY_OWN_KEYS[choice - 4])

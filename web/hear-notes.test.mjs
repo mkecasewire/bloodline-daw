@@ -138,3 +138,14 @@ test('a stopped read cannot overtake a new job, and a missing recording reports 
   assert.match(run.errors[0], /missing/)
   assert.deepEqual(run.placed, [])
 })
+
+test('tablature keeps the melody and gives a sustained upward bend its own sign', async () => {
+  // One synthetic tone with a two-semitone linear sweep.
+  const duration = 0.4
+  const slope = 220 * (2 ** (2 / 12) - 1) / duration
+  const run = fixture([signal(duration, t => 0.6 * sine(220 + slope * t / 2, t))], 3)
+  assert.equal(await run.start(), true)
+  assert.equal(run.placed[0].length, 5)
+  assert.equal(run.placed[0][2], 58)
+  assert.equal(run.placed[0][4], 1)
+})

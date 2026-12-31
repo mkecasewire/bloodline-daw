@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { createClipJobs, lineAfter, removed, shapeLevel } from './clip-job.js'
+import { connectClipJobs, createClipJobs, lineAfter, removed, shapeLevel } from './clip-job.js'
 import { instantiate, lend, pull } from './wasm.js'
 
 // Run the same module the browser loads. Only the message ports need a shim.
@@ -59,6 +59,49 @@ function setup(t, overrides = {}) {
   t.after(() => { jobs.stop(); globalThis.Worker = original })
   return { jobs, source, workers, clips, stored, imported, cancelled, progress, errors }
 }
+
+test('connected clip jobs start Reverse and Repair gaps and keep only unrepaired marks', async (t) => {
+  const { workers, errors } = setup(t)
+  const memory = new WebAssembly.Memory({ initial: 1 })
+  function write(ptr, data) {
+    if (ptr) new data.constructor(memory.buffer, ptr, data.length).set(data)
+    return data.length
+  }
+  const audio = { rate: 8000, channels: [new Float32Array(8000)] }
+  const marked = [0.25, 1 / 64]
+  for (const [edit, gaps] of [['Reverse', []], ['Reverse', marked], ['Repair gaps', marked]]) {
+    const bytes = new TextEncoder().encode(JSON.stringify({ clip: 3, tool: edit, settings: { edit } }))
+    const marks = []
+    const x = {
+      memory, blood_alloc: () => 16, blood_free() {}, app_job() {},
+      app_job_request: (h, p) => write(p, bytes),
+      app_clip_source: (h, clip, p) => write(p, Float64Array.of(7, 0, 1, 0, 0, 1)),
+      app_sample_gaps(h, sample, p) {
+        assert.deepEqual([h, sample], [42, 7])
+        return write(p, Float64Array.from(gaps))
+      },
+      app_clip_replace: () => true,
+      app_use_gaps: (h, p, n) => marks.push(...new Float64Array(memory.buffer, p, n)),
+    }
+    let applied
+    const jobs = connectClipJobs({
+      ui: () => ({ exports: x, handle: 42, wake() {} }),
+      store: { sample: async () => audio, putSample() {} }, importSample: async () => 8,
+      enqueue: (run) => { applied = run() }, report: (error) => errors.push(error),
+    })
+    jobs.register(edit, 'worker.js')
+    const preview = { stop() {} }
+    jobs.perform(67, 0, preview)
+    await new Promise(setImmediate)
+    assert.deepEqual(errors, [])
+    const worker = workers.shift()
+    assert.deepEqual(worker.input.settings, edit === 'Repair gaps' ? { edit, gaps: Float64Array.from(marked) } : { edit })
+    worker.send({ channels: audio.channels, offset: 0, dur: 1 })
+    jobs.perform(67, 1, preview)
+    assert.equal(await applied, true)
+    assert.deepEqual(marks, edit === 'Reverse' && gaps.length ? [8, 0.75 - 1 / 64, 1 / 64] : [])
+  }
+})
 
 test('notes a tool heard arrive before its result', async (t) => {
   const order = []
@@ -121,6 +164,17 @@ test('for several clips a tool gets more of the recording, only the clip is hear
   await new Promise(setImmediate)
   workers[1].send({ error: 'No hum' })
   assert.deepEqual(errors, ['Voice: No hum'])
+})
+
+test('of several clips one with nothing to repair gives its own recording back, and no other is stored', async (t) => {
+  const { jobs, workers, errors, imported } = setup(t, { read: async () => ({ channels: [new Float32Array(480)], rate: 48000, offset: 0, dur: 0.01, sample: 5 }), replace: (...given) => replaced.push(given) })
+  const replaced = []
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.01, name: 'Voice', others: true } })
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.deepEqual([replaced, imported, errors], [[[3, 5, 0, 0.01, null]], [], ['Voice: No hum. It is left as it was.']])
 })
 
 test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
@@ -325,6 +379,34 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.ok(x.app_clip_replace(h, clip.id, fresh, 0.25, 0.5))
   assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
+})
+
+test('a message goes away when a tool works again', async (t) => {
+  const taken = []
+  const { jobs, workers, errors } = setup(t, { forget: (message) => taken.push(message) })
+  jobs.start(request)
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.deepEqual([errors, taken], [['No hum'], []])
+  const started = jobs.start(request)
+  await new Promise(setImmediate)
+  const { channels, offset, dur } = workers[1].input
+  workers[1].send({ channels, offset, dur })
+  assert.equal(await started, true)
+  assert.deepEqual(taken, ['No hum'])
+})
+
+test('the original under covered places is worked on instead of what the clip plays', async (t) => {
+  const original = { rate: 8000, channels: [new Float32Array(400).fill(0.25), new Float32Array(400).fill(0.25)] }
+  const { jobs, workers, stored } = setup(t, { sample: async (id) => id === 5 ? original : null })
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.05, name: 'Voice', others: true, sample: 5 } })
+  await new Promise(setImmediate)
+  const { input } = workers[0]
+  assert.deepEqual([input.offset, input.dur, input.channels[0].length, input.channels[0][0]], [0, 0.05, 400, 0.25])
+  workers[0].send({ channels: input.channels, offset: 0, dur: 0.05 })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.equal(stored.get(8).channels[0].length, 400)
 })
 
 test('a new recording has the name of its track in front', async (t) => {

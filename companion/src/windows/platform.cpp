@@ -8,6 +8,7 @@
 #include <ws2tcpip.h>
 #include <xmmintrin.h>
 #include <algorithm>
+#include <sstream>
 
 const char* const SYSTEM = "Windows";
 
@@ -156,6 +157,22 @@ std::vector<std::string> plugin_paths () {
 	return paths;
 }
 
+std::vector<std::string> clap_folders () {
+	std::vector<std::string> folders;
+	auto add = [&] (const KNOWNFOLDERID& id, const char* below) {
+		wchar_t* known = nullptr;
+		if (SHGetKnownFolderPath (id, KF_FLAG_DONT_VERIFY, nullptr, &known) == S_OK) folders.push_back (narrow (known) + below);
+		CoTaskMemFree (known);
+	};
+	// `C:\Program Files\Common Files\CLAP`, and one for this user alone.
+	add (FOLDERID_ProgramFilesCommon, "\\CLAP");
+	add (FOLDERID_LocalAppData, "\\Programs\\Common\\CLAP");
+	const wchar_t* more = _wgetenv (L"CLAP_PATH");
+	std::stringstream list (more ? narrow (more) : "");
+	for (std::string folder; std::getline (list, folder, ';');) folders.push_back (native (folder));
+	return folders;
+}
+
 uint64_t changed_at (const std::string& plugin) {
 	uint64_t stamp = 0;
 	// A plugin may be a folder with the real file inside.
@@ -173,7 +190,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static SOCKET plug (Socket socket) { return static_cast<SOCKET> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	WSADATA data;
 	if (WSAStartup (MAKEWORD (2, 2), &data)) return NO_SOCKET;
 	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
@@ -183,7 +200,10 @@ Socket listen_at (int port) {
 	address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	int only = 1;
 	setsockopt (door, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*> (&only), sizeof only);
-	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) return NO_SOCKET;
+	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) { closesocket (door); return NO_SOCKET; }
+	int size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { closesocket (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return static_cast<Socket> (door);
 }
 Socket accept_from (Socket door) {
@@ -274,6 +294,14 @@ void run_main () {
 	}
 }
 void stop_main () { PostMessageW (messages, WM_QUIT, 0, 0); }
+
+struct WindowsBell : Bell {
+	HANDLE event {CreateEventW (nullptr, FALSE, FALSE, nullptr)};
+	~WindowsBell () override { CloseHandle (event); }
+	void ring () override { SetEvent (event); }
+	void wait (int milliseconds) override { WaitForSingleObject (event, static_cast<DWORD> (milliseconds)); }
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<WindowsBell> (); }
 
 void prepare_sound_thread () {
 	_mm_setcsr (_mm_getcsr () | 0x8040);

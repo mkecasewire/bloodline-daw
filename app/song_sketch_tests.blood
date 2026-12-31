@@ -88,3 +88,58 @@ test "Escape and a fader take a heard proposal back" {
     other.press_button("Listen")
     only_fader(mut other)
 }
+
+test "undo takes the riser and the crash out of the files, redo brings them back, and another change removes them" {
+    let r = sketch_rig()
+    let before = r.m.files.clone()
+    write_it(mut r)
+    r.redraw()
+    let with = r.m.files.clone()
+    assert with.len() == before.len() + 2
+    // Opening another proposal and dismissing it must leave the first sketch's sounds with its undo step.
+    pick_loop(mut r)
+    open_song(mut r)
+    r.key(0, 27.0)
+    command(mut r.m, .Undo); r.redraw()
+    assert r.m.files == before
+    command(mut r.m, .Redo); r.redraw()
+    assert r.m.files == with
+    command(mut r.m, .Undo); r.redraw()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.rename_track(track, "Other")
+    r.redraw()
+    for id in with { assert r.m.song.sample(id).is_some() == before.contains(id) }
+}
+
+test "a recording in another song may have the same id as the riser" {
+    let r = sketch_rig()
+    write_it(mut r)
+    let other = loop_rig(5)
+    let id = sample(mut other.m, "Unused recording", 1.0)
+    command(mut r.m, .Undo)
+    assert r.m.song.made_undone().contains(id)
+    assert r.m.load(other.m.song.save())
+    r.redraw()
+    assert r.m.files.contains(id) && r.m.song.sample(id).is_some()
+}
+
+test "the riser of a sketch that was taken back stays out of the files after a reload, and a person's own recording stays in" {
+    let r = sketch_rig()
+    let own = sample(mut r.m, "Unused recording", 1.0)
+    r.redraw()
+    let before = r.m.files.clone()
+    assert before.contains(own)
+    write_it(mut r)
+    r.redraw()
+    let with = r.m.files.clone()
+    command(mut r.m, .Undo)
+    let ids = [s.id for s in r.m.song.samples()]
+    let (song, steps) = (r.m.saved_apart(), r.m.saved_steps())
+    let again = loop_rig(5)
+    assert again.m.load(song)
+    assert again.m.song.load_steps(std.bytes.of_str(steps), ids) > 0
+    again.redraw()
+    assert again.m.files == before
+    command(mut again.m, .Redo); again.redraw()
+    assert again.m.files == with
+}

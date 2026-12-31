@@ -1,0 +1,24 @@
+/// Patches in a file whose numbers make no sense. The rest of the song opens, and the patch is empty.
+namespace session
+
+/// The tracks whose patch could not be read when the song was opened, by name.
+pub fn Session.emptied_patches(s: Session) -> Vec<str> { s.emptied.clone() }
+
+// Empties every damaged patch and returns the names of their tracks. The ones kept in mixes are emptied without a word.
+priv fn empty_damaged(mut p: Project) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..p.tracks.len() {
+        let .Some(d) = mended_patch(p.tracks[i].instrument.clone()) else { continue }
+        p.tracks[i].instrument = .Some(d)
+        names.push(p.tracks[i].name.clone())
+    }
+    for i in 0..p.mix_devices.len() { if mended_patch(.Some(p.mix_devices[i].clone())) is .Some(d) { p.mix_devices[i] = d } }
+    names
+}
+
+// The device with an empty patch if it holds a damaged one.
+priv fn mended_patch(x: Option<Device>) -> Option<Device> {
+    let .Some(d) = x else { return .None }
+    if d.kind != catalog.PATCHWORK || catalog.is_patch(d.params) { return .None }
+    .Some(Device { params: catalog.empty_patch(), ..d.clone() })
+}

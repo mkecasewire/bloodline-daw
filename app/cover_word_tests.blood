@@ -122,3 +122,81 @@ test "selected time is covered at once, and lines of the lyrics are shown" {
     on_cover(mut two.m, .Open)
     assert two.m.menu is .None && two.m.notice.starts_with("Drag across a word")
 }
+
+// Two rounds of two seconds in one clip, of which the second plays, with a word covered in it. Returns the recording and the clip.
+priv fn covered_round() -> (Rig, u32, u32) {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Voice") ?? 0
+    let first = sample(mut r.m, "Voice", 4.0)
+    assert r.m.song.begin_take(track, 0.0)
+    let none = session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let clip = r.m.song.end_takes([first], 0.0, none, .Some(session.Takes { count: 2, take: 1, pass: 2.0 }))[0]
+    r.m.picked = [clip]
+    on_cover(mut r.m, .Open)
+    cover_drag(mut r, 0.5, 0.75)
+    assert take_cover_found(mut r.m, clip, [0.5, 0.75])
+    let _ = cover_apply(mut r)
+    (r, first, clip)
+}
+
+test "covering a word in one of several takes and taking it back leaves all takes" {
+    let (r, first, clip) = covered_round()
+    assert r.m.song.clip(clip) is .Some(c) && c.sample != first && c.takes.is_none() && r.m.notice.contains("other takes")
+    on_cover(mut r.m, .Open)
+    r.redraw()
+    press_on(mut r, "Take back 0:00.5", 0)
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    assert r.m.song.clip(clip) is .Some(d) && d.sample == first && d.offset == 2.0 && d.takes is .Some(x) && x.count == 2 && x.take == 1
+}
+
+test "after clean up the covers are still there, and taking them back plays the cleaned original with its takes" {
+    let (r, first, clip) = covered_round()
+    r.m.cleanup.fault = .Noise
+    on_cleanup(mut r.m, .Open)
+    r.m.cleanup.place = .Some((0.0, 0.1))
+    run_cleanup(mut r.m)
+    job_progress(mut r.m, 1.0)
+    tool_action(mut r.m, .Apply)
+    let clean = sample(mut r.m, "Noise removed", 2.0)
+    assert take_result(mut r.m, clip, clean, 0.0, 2.0) && next_part(mut r.m)
+    // The original comes next, all of it because of the takes, and learns from the same place.
+    let asked = job_request(r.m)
+    assert asked.contains("\"dur\":4.0") && asked.contains("\"others\":true,\"sample\":$first}") && asked.contains("\"from\":2.0,\"to\":2.2")
+    let under = sample(mut r.m, "Noise removed", 4.0)
+    assert take_result(mut r.m, clip, under, 0.0, 4.0) && !next_part(mut r.m)
+    close_tool(mut r.m)
+    assert r.m.song.clip(clip) is .Some(c) && c.sample == clean && r.m.song.covers(clean) is .Some(x) && x.sample == under
+    on_cover(mut r.m, .Open)
+    r.redraw()
+    press_on(mut r, "Take back 0:00.5", 0)
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    assert r.m.song.clip(clip) is .Some(d) && d.sample == under && d.offset == 2.0 && d.takes is .Some(t) && t.count == 2
+    assert r.m.song.undo() && r.m.song.undo() && r.m.song.clip(clip) is .Some(e) && r.m.song.covers(e.sample) is .Some(o) && o.sample == first
+}
+
+test "a covered clip with nothing to clean is left as it is, and its original is not worked on" {
+    let (r, first, clip) = covered_round()
+    let covered = r.m.tool.sample
+    if r.m.song.clip(clip) is .Some(c) { covered = c.sample }
+    let track = r.m.song.add_track("Drums") ?? 0
+    let drums = sample(mut r.m, "Drums", 2.0)
+    let other = r.m.song.add_clip(track, drums, 0.0) ?? 0
+    r.m.picked = [clip, other]
+    on_cleanup(mut r.m, .Open)
+    run_cleanup(mut r.m)
+    job_progress(mut r.m, 1.0)
+    tool_action(mut r.m, .Apply)
+    let clean = sample(mut r.m, "Noise removed", 2.0)
+    for _ in 0..2 {
+        let at = r.m.tool.clip
+        assert take_result(mut r.m, at, if at == clip { covered } else { clean }, 0.0, 2.0)
+        let _ = next_part(mut r.m)
+    }
+    assert r.m.tool_parts.parts.is_empty() && r.m.notice.starts_with("Nothing to repair, so left as before:")
+    assert r.m.song.clip(clip) is .Some(c) && c.sample == covered && r.m.song.covers(covered) is .Some(x) && x.sample == first
+    assert r.m.song.clip(other) is .Some(d) && d.sample == clean
+}

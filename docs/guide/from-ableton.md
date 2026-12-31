@@ -12,26 +12,26 @@ import brings across, and notes what works differently.
 | In Ableton Live | In Bloodline |
 | --- | --- |
 | Session View | [Clip launcher](launcher.md) (**G**) |
-| Arrangement View | [Arrangement](arrangement.md) |
-| Scene | Row in the clip launcher |
+| [Arrangement](words.md#arrangement) View | [Arrangement](arrangement.md) |
+| Scene | Row in the [clip](words.md#clip) [launcher](words.md#launcher) |
 | Clip slot | Cell in the clip launcher |
 | Main (or Master) | **Main** |
-| Return track | Return |
-| Group track | Group |
+| [Return track](words.md#return-track) | Return |
+| Group [track](words.md#track) | Group |
 | Warping | **Follow tempo** on an audio clip |
 | Locators | Named parts above the ruler |
-| MIDI clip | Note clip |
+| [MIDI](words.md#midi) clip | Note clip |
 | Piano roll | Note editor |
 | Drum Rack | Drum machine (16 pads per kit) |
-| Simpler / Sampler | Sampler |
-| Operator | FM synth (or Synth for one wave) |
-| Audio Effect Rack | Effects chain with macros (or a group for parallel chains) |
+| Simpler / [Sampler](words.md#sampler) | Sampler |
+| Operator | FM [synth](words.md#synthesiser) (or Synth for one wave) |
+| Audio [Effect](words.md#effect) Rack | Effects chain with macros (or a group for parallel chains) |
 | MIDI Effect | Effects on notes, before the instrument |
-| Clip gain envelope | **Level line** on an audio clip |
+| Clip [gain](words.md#gain) [envelope](words.md#envelope) | **Level line** on an audio clip |
 | Follow Actions | **What follows…** on a cell or row |
 | Capture MIDI | **Keep what I just played** (**Shift+R**) |
 | Consolidate | **Edit › Join** (**Ctrl+J**) |
-| Freeze / Flatten | **Freeze and flatten › Freeze** / **Flatten to audio** |
+| [Freeze](words.md#freeze) / Flatten | **Freeze and flatten › Freeze** / **Flatten to audio** |
 | Collect All and Save | **Save a copy** (`.bloodline` includes used audio) |
 
 ## Keys
@@ -44,11 +44,11 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 | Play or stop | Space → Space |
 | Continue from stop | Shift+Space → Shift+Space |
 | Go to start | Stop or 1 → Home |
-| Loop selection or toggle loop | Ctrl+L → Ctrl+L |
+| [Loop](words.md#loop) selection or toggle loop | Ctrl+L → Ctrl+L |
 | Record | F9 → R |
 | Capture MIDI | Ctrl+Shift+C → Shift+R |
 | Session / Arrangement | Tab → G (clip launcher) |
-| Mixer view | M (some versions) → M |
+| [Mixer](words.md#mixer) view | M (some versions) → M |
 | Split clip | Ctrl+E → Ctrl+E |
 | Consolidate / Join | Ctrl+J → Ctrl+J |
 | Duplicate | Ctrl+D → Ctrl+D |
@@ -58,7 +58,7 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 | Rename clip or track | Ctrl+R → F2 |
 | New audio track | Ctrl+T → Alt+T |
 | New MIDI / instrument track | Ctrl+Shift+T → Alt+Shift+T |
-| Automation lane focus | A → A (track lane) or L (clip level line) |
+| [Automation](words.md#automation) lane focus | A → A (track lane) or L (clip level line) |
 | Find command, track, clip or file | Ctrl+F → Ctrl+K |
 | Draw mode in note editor | B → D (Select is V) |
 | Zoom to fit song | W or H → W |
@@ -79,8 +79,8 @@ To open an `.als` file, choose **Import › Import from Ableton…** in the proj
 whole project folder on the page. See [From Ableton Live](ableton.md) for the full table and
 every detail.
 
-- **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
-- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, the **Quantize** and **Velocity** of grooves on recordings, time signatures with more than 16 notes in a bar (like 17/8), some curves in automation (turned into a few straight lines close to the curve), warp modes (each becomes the nearest of four stretch settings), warped clips moving faster or slower than 4x their recording, and muted notes or clips.
+- **Keeps:** tracks, groups, returns, colours, volume, [pan](words.md#pan), [mute](words.md#mute), [solo](words.md#solo), [sends](words.md#send) (including pre-[fader](words.md#fader) and return-to-return), track [delay](words.md#delay) (up to 200 ms), locators as named parts, [tempo](words.md#tempo) and [time signature](words.md#time-signature) changes, warped and unwarped clips, note clips with [pitch](words.md#pitch) bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 [plugins](words.md#plugin), and matching VST2 plugins), clip gain/pitch envelopes, and [sidechains](words.md#sidechain).
+- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, the **Quantize** and [**Velocity**](words.md#velocity) of [grooves](words.md#groove) on recordings, time signatures with more than 16 notes in a [bar](words.md#bar) (like 17/8), some curves in automation (turned into a few straight lines close to the curve), warp modes (each becomes the nearest of four stretch settings), warped clips moving faster or slower than 4x their recording, and muted notes or clips.
 
 After importing, **Project › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
@@ -93,13 +93,13 @@ what changed and what was left out.
 - clips that are behind others and never heard;
 - effects that are switched off or change nothing, such as an equaliser with every band flat;
 - gaps and overlaps under 5 ms between audio clips;
-- stereo files that have the same sound on both sides. The track then uses a mono file, which takes half the space.
+- [stereo](words.md#stereo) files that have the same sound on both sides. The track then uses a [mono](words.md#mono) file, which takes half the space.
 
 Each line says whether the song sounds the same without it. Only closing a gap changes the sound, by as much as was missing. Tracks with
 automation, and tracks that another one listens to, are never on the list. An empty track with an instrument or effects is listed, but not
 ticked, because you may have prepared it.
 
-Below that, each track gets a kind: drums, bass, chords, melody, voice or effects. Bloodline guesses it from names, files, instruments and
+Below that, each track gets a kind: drums, bass, [chords](words.md#chord), melody, voice or effects. Bloodline guesses it from names, files, instruments and
 notes; it does not listen to the audio, so check the list. Click a kind, a name or a colour to change it. Tracks with names of their own
 keep them unless you tick them. You can also put the tracks in that order and into a group for each kind.
 
@@ -112,12 +112,12 @@ keep them unless you tick them. You can also put the tracks in that order and in
 - **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.
-- **Audio stretching.** Each clip has one of four settings: **Full** (like **Complex**), **Drums** (like **Beats**), **Voice** (like
-  **Tones**) and **Tape** (like **Re-Pitch**). To move one hit, double-click the large waveform and drag the
+- **Audio stretching.** Each clip has one of four settings: **Full** (like **Complex**), **Drums** (like [**Beats**](words.md#beat)), **Voice** (like
+  **Tones**) and **Tape** (like **Re-Pitch**). To move one hit, double-click the large [waveform](words.md#waveform) and drag the
   [beat mark](time.md). Clips and launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion**, which you can [download](plugins.md) for Windows, macOS and Linux.
+- **Plugins.** Plugins run through **Bloodline Companion**, which you can [download](plugins.md) for Windows, macOS and Linux.
   VST2 plugins do not run. A plugin can listen to one sidechain track only.
   In a launcher cell that Bloodline prepared, the sidechain repeats with the cell.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
