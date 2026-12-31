@@ -341,7 +341,7 @@ priv fn finish_result(mut v: ui.View<Msg>, m: Model) {
     let format = m.finish_format()
     write(mut v, "Format", 16.0, 239.0, 70.0, 15.0, TEXT, small)
     write(mut v, if is_lossy(format) { "Bit rate" } else { "Bit depth" }, 16.0, 271.0, 70.0, 15.0, TEXT, small)
-    if !is_lossy(format) { write(mut v, if f.bits == 16 { "Without loss, with triangular dither" } else { "Without loss" }, 222.0, 271.0, FINISH_W - 238.0, 15.0, DIM_TEXT, small) }
+    if !is_lossy(format) { write(mut v, if f.bits == 16 { "With triangular dither" } else { "Without loss" }, 222.0, 271.0, FINISH_W - 238.0, 15.0, DIM_TEXT, small) }
     write(mut v, "Details", 16.0, 303.0, 70.0, 15.0, TEXT, small)
     write(mut v, m.export_ui.said(), 238.0, 303.0, FINISH_W - 254.0, 15.0, DIM_TEXT, small)
     let lines = f.saved.split("\n")
