@@ -55,6 +55,9 @@ test "a chosen folder stands below the built-in groups with the folders in it" {
     // A folder without audio is not shown.
     assert r.m.builtin.rows[n - 1..] == [.Folder { at: 0 }, .Sound { index: own_file(0) }, .Folder { at: 1 }]
     r.press_button("Deep")
+    // The list is now longer than the window.
+    r.m.scroll_builtin(2)
+    r.redraw()
     assert r.m.builtin.rows.len() == n + 4 && r.controls("Zoom").len() == 1
     // Read again with one file less; what was open stays open.
     let again = "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":0}],\"again\":[7],\"folders\":[{\"at\":3,\"root\":7,\"name\":\"Packs\"},{\"at\":4,\"root\":7,\"parent\":3,\"name\":\"Deep\"}],\"files\":[{\"folder\":4,\"first\":3,\"names\":[\"Zoom.wav\"]}]}"
