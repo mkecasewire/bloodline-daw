@@ -127,7 +127,7 @@ pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Echo and room in one effect fed only by a held word or the end of a phrase.
 pub const THROW: u32 = catalog.THROW
 /// Every kind, in menu order.
-pub const KINDS: [u32; 59] = catalog.EFFECTS
+pub const KINDS: [u32; 60] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {

@@ -1373,17 +1373,22 @@ addEventListener('keyup', (event) => {
     ui.wake()
   }
 }, { capture: true })
-// Lets go of Throw with its key, X. The key may have been changed, or the command came from the search: then with the last key.
+// Lets go of Throw with the key that pressed it, so a rebound shortcut like Ctrl+J releases when J goes up even if Ctrl is still held.
 const keysDown = new Set()
+let throwKey = null
 function liftThrow() {
+  throwKey = null
   if (!ui || appFailed || !ui.exports.app_control_gesture(ui.handle, 4, 16, 1, 0)) return
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   ui.wake()
 }
-addEventListener('keydown', (event) => keysDown.add(event.code), { capture: true })
+addEventListener('keydown', (event) => {
+  keysDown.add(event.code)
+  if (!event.repeat) throwKey = event.code
+}, { capture: true })
 addEventListener('keyup', (event) => {
   keysDown.delete(event.code)
-  if (event.code === 'KeyX' || !keysDown.size) liftThrow()
+  if (event.code === throwKey || !keysDown.size) liftThrow()
 }, { capture: true })
 addEventListener('pointerup', () => { if (!keysDown.size) liftThrow() }, { capture: true })
 addEventListener('blur', () => { keysDown.clear(); liftThrow() })
