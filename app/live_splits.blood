@@ -60,11 +60,11 @@ priv fn Splits.look(mut x: Splits, mut devices: Vec<ableton.Device>, front: u64,
             if why is .Some(text) && devices[i].on && several { x.unfit.push("${ableton.rack_name(devices[i])} on $on ($text)") }
         }
         if !devices[i].kept {
-            if devices[i].chains.len() == 1 && holds_parallel(devices[i].chains[0].devices) {
+            if single_on_strip(devices[i]) is .Some(k) && holds_parallel(devices[i].chains[k].devices) {
                 // One chain stays on this strip. Reserve the wrapper's own level too, then count any new Split for later racks.
-                let inside = x.effects_of(devices[i].chains[0].devices)
+                let inside = x.effects_of(devices[i].chains[k].devices)
                 let level = std.u64.saturating_sub(counts[i], inside)
-                x.look(mut devices[i].chains[0].devices, before, after + level, on)
+                x.look(mut devices[i].chains[k].devices, before, after + level, on)
                 counts[i] = x.effects_of(devices[i..i + 1])
             } else {
                 // Separate tracks share what comes before the rack. What follows goes on their group.
@@ -75,13 +75,44 @@ priv fn Splits.look(mut x: Splits, mut devices: Vec<ableton.Device>, front: u64,
     }
 }
 
+// Rebuild.tidy in ableton/racks leaves one chain on this strip when all its siblings are muted.
+// A wholly muted rack and the pads of a drum rack stay together.
+priv fn single_on_strip(d: ableton.Device) -> Option<u64> {
+    if d.chains.len() == 1 { return .Some(0) }
+    if d.kind == "DrumGroupDevice" { return .None }
+    let one: Option<u64> = .None
+    for i in 0..d.chains.len() {
+        if d.chains[i].mute { continue }
+        if one.is_some() { return .None }
+        one = .Some(i)
+    }
+    one
+}
+
+// Count the chains that unpack_racks will actually hand to add_chain. Leave the original
+// chains in the set so that unpack_racks can still report which ones it removed.
+priv fn preview_chains(mut devices: Vec<ableton.Device>) {
+    for d in mut devices {
+        if d.kept { d.chains = d.kept_chains() }
+        else if d.chains.len() > 1 && single_on_strip(d) is .Some(k) { d.chains = [d.chains[k].clone()] }
+        for c in mut d.chains { preview_chains(mut c.devices) }
+    }
+}
+
 // How many places these take on a strip, plugins included.
 priv fn Splits.effects_of(x: Splits, devices: [ableton.Device]) -> u64 {
     let out = LiveDevices {}
     let ours: Vec<str> = []
     let over: u64 = 0
-    add_note_effects(mut out, devices, true, x.bpm, mut over)
-    add_chain(mut out, devices, true, x.bpm, mut ours, mut over)
+    if holds_parallel(devices) {
+        let preview = devices.to_vec()
+        preview_chains(mut preview)
+        add_note_effects(mut out, preview, true, x.bpm, mut over)
+        add_chain(mut out, preview, true, x.bpm, mut ours, mut over)
+    } else {
+        add_note_effects(mut out, devices, true, x.bpm, mut over)
+        add_chain(mut out, devices, true, x.bpm, mut ours, mut over)
+    }
     out.effects.len() + out.plugins.len() + over
 }
 

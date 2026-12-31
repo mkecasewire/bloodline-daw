@@ -102,3 +102,13 @@ test "a rack inside one chain leaves room for effects after the wrapper" {
     assert told(full.changed, "more than 16 effects in a row") && full.groups.len() == 1
     assert chain_rows(live_devices(full, full.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
 }
+
+test "a muted sibling in an inner rack does not cost the strip its trailing limiter" {
+    let reverb = device_xml("Reverb", [], "")
+    let fifteen = std.text.join([reverb.clone() for _ in 0..15], "")
+    let inner = several([branch_xml("1", "0", "false", "", ""), plain_xml(fifteen)])
+    let outer = several([plain_xml(""), plain_xml(inner)])
+    let set = split_set("$outer${device_xml("Limiter", [], "")}", "")
+    assert told(set.changed, "more than 16 effects in a row") && set.groups.len() == 1
+    assert chain_rows(live_devices(set, set.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+}
