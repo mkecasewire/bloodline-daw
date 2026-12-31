@@ -2069,6 +2069,10 @@ arrangement, by its button or the G key, and closes the mixer.
   does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
+- `Grid.picked` holds several chosen cells by the ids of their rows and tracks. They count only while the cursor is on one of them
+  (`Grid.several`). `app/several_cells.blood` changes them: `each_cell` does something to each as one undo step, `chosen_clips` gives their
+  clips, and `Session.fill_cells` pastes a block from the cells as they were before. The panels show the values of `lead_place`.
+- The number keys begin at `Launcher.pad_row`, like the pads. Shift with Up or Down launches a row, so choosing cells upwards takes Ctrl+Shift.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.

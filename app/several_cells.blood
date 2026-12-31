@@ -1,0 +1,248 @@
+/// Several cells of the launcher at once: which ones are chosen, what changes all of them in one step of Undo, copying them as a
+/// block, and the panel for them. `Grid.picked` says which were chosen; the panels show the values of one of them.
+namespace app;
+
+/// The places of the chosen cells, empty ones included, or that of the grid's cursor.
+pub fn Model.chosen_places(m: Model) -> Vec<Place> {
+    if m.launch.grid.several() { return [Place { row: x.0, track: x.1 } for x in m.launch.grid.picked] }
+    if m.cursor_place() is .Some(p) { [p] } else { [] }
+}
+
+fn Model.clip_in(m: Model, p: Place) -> Option<session.CellClip> {
+    if m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) { .Some(x.clone()) } else { .None }
+}
+
+/// The ids of the clips in the chosen cells.
+pub fn Model.chosen_clips(m: Model) -> Vec<u32> { [m.clip_at(.Some(p)) ?? 0 for p in m.chosen_places() if m.clip_at(.Some(p)).is_some()] }
+
+/// The chosen cell whose values show: the one under the cursor, or else the first one with a clip.
+fn Model.lead_place(m: Model) -> Option<Place> {
+    let at = m.cursor_place()
+    if !m.launch.grid.several() || m.clip_at(at).is_some() { return at }
+    for p in m.chosen_places() { if m.clip_at(.Some(p)).is_some() { return .Some(p) } }
+    at
+}
+
+/// "3 cells", counting those with a clip.
+fn Model.chosen_name(m: Model) -> str { counted(m.chosen_clips().len(), "cell") }
+
+/// Does something to every chosen cell with a clip, as one step of Undo. False if it could be done to none.
+fn Model.each_cell(mut m: Model, f: (mut session.Session, u32, u32) -> bool) -> bool {
+    let all = [p for p in m.chosen_places() if m.clip_at(.Some(p)).is_some()]
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let done = false
+    for p in all { if f(mut m.song, p.row, p.track) { done = true } }
+    if own { m.song.commit() }
+    done
+}
+
+// Whether all chosen cells with a clip are like this.
+priv fn Model.all_cells(m: Model, f: session.CellClip -> bool) -> bool {
+    for p in m.chosen_places() { if m.clip_in(p) is .Some(x) && !f(x) { return false } }
+    true
+}
+
+/// Makes the chosen cells so many bars long, or as long as their recordings are from there on.
+pub fn Model.cell_bars(mut m: Model, bars: u32) {
+    let beats = bars.to_f64() * m.bars().at(0.0)
+    let bpm = m.bpm().to_owned()
+    let _ = m.each_cell { mut s, row, track =>
+        let part = if s.cell(row, track) is .Some(c) && c.clip is .Some(x) { (x.offset, beats / x.rate(bpm)) } else { return false }
+        s.set_cell_window(row, track, part.0, part.1)
+    }
+}
+
+/// Sets the volume of the chosen cells with recordings.
+fn Model.cells_gain(mut m: Model, value: f64) -> bool {
+    m.each_cell({ mut s, row, track => !(s.cell(row, track) is .Some(c) && c.clip is .Some(x) && s.has_notes(x)) && s.set_cell_gain(row, track, value) })
+}
+
+/// Empties the chosen cells, unless one of them plays.
+fn Model.clear_cells(mut m: Model) {
+    let all = [p for p in m.chosen_places() if m.song.cell(p.row, p.track).is_some()]
+    // The music would stop, and with it a performance being captured.
+    if all.view_of().any({ p => m.song.cell(p.row, p.track) is .Some(c) && m.cell_plays(c) }) {
+        m.notice = if m.launch.grid.several() { "One of these cells plays. Stop it before you clear them." } else { "This cell plays. Stop it before you clear it." }
+        return
+    }
+    m.song.begin()
+    for p in all { let _ = m.song.clear_cell(p.row, p.track) }
+    m.song.commit()
+}
+
+// Transposing
+
+// Whether a change of key leaves a cell alone: drums, key switches and recordings without a pitch.
+priv fn Model.has_no_key(m: Model, p: Place, x: session.CellClip) -> bool {
+    !session.pitched_default_tracks(m.song.project()).contains(p.track) || !m.song.has_notes(x) && is_unpitched(m, x.sample, x.stretch_mode)
+}
+
+/// Transposes the chosen cells in one step of Undo. Drums and other cells without a pitch stay if there are others.
+pub fn Model.transpose_cells(mut m: Model, by: i32) {
+    if by == 0 { return }
+    let (all, plain, tape): (Vec<u32>, Vec<u32>, u64) = ([], [], 0)
+    for p in m.chosen_places() {
+        let x = m.clip_in(p) ?? continue
+        if !m.song.has_notes(x) && x.stretch_mode == session.STRETCH_TAPE { tape += 1; continue }
+        all.push(x.id)
+        if m.has_no_key(p, x) { plain.push(x.id) }
+    }
+    let ids = if plain.len() == all.len() { all.clone() } else { [id for id in all if !plain.contains(id)] }
+    if ids.is_empty() { m.notice = if tape > 0 { "Recordings on Tape keep their pitch." } else { "There is no clip in this cell." }; return }
+    if !m.song.transpose_cells(ids, by) { m.notice = "These cells cannot be transposed."; return }
+    m.launch.steps = 0
+    let still = all.len() - ids.len()
+    m.notice = "Transposed ${counted(ids.len(), "cell")} by ${semitones_text(by)}."
+    if still > 0 { m.notice.push(" ${counted(still, "cell")} without a pitch, such as drums, ${if still == 1 { "stays" } else { "stay" }} as ${if still == 1 { "it is" } else { "they are" }}.") }
+    if tape > 0 { m.notice.push(" Recordings on Tape keep their pitch.") }
+}
+
+priv fn semitones_text(by: i32) -> str { "${if by > 0 { "+" } else if by < 0 { "\u{2212}" } else { "" }}${counted(std.num.max(by, -by).to_u64(), "semitone")}" }
+
+// Copying a block
+
+/// Copies the chosen cells as a block that keeps its shape.
+fn Model.copy_block(mut m: Model) {
+    let g = m.launch.grid
+    let out: Vec<(u64, u64, Option<u32>)> = []
+    for p in m.chosen_places() {
+        let c = m.song.cell(p.row, p.track) ?? continue
+        out.push((g.rows.find_index({ r => r.id == p.row }) ?? 0, g.tracks.find_index({ t => t.id == p.track }) ?? 0, if c.clip is .Some(x) { .Some(x.id) } else { .None }))
+    }
+    if out.is_empty() { m.notice = "These cells are empty."; return }
+    let corner = m.chosen_corner()
+    m.launch.block = [(x.0 - corner.row, x.1 - corner.col, x.2) for x in out]
+    m.launch.copied = .Block
+    m.desk.held.clear()
+    m.notice = "Copied ${counted(out.len(), "cell")}."
+}
+
+// The top left of the chosen cells.
+priv fn Model.chosen_corner(m: Model) -> GridPos {
+    let g = m.launch.grid
+    if !g.several() { return g.cursor }
+    let out = g.cursor
+    for (row, track) in g.picked {
+        out.row = std.num.min(out.row, g.rows.find_index({ r => r.id == row }) ?? 0)
+        out.col = std.num.min(out.col, g.tracks.find_index({ t => t.id == track }) ?? 0)
+    }
+    out
+}
+
+/// Pastes the copied block with its top left at the chosen cell, and asks first if something is there.
+fn Model.paste_block(mut m: Model) {
+    let at = m.chosen_corner()
+    let to = m.place_at(at) ?? return
+    let (wide, tall) = m.block_size()
+    if at.col + wide > m.launch.grid.tracks.len() { m.notice = "There are not enough tracks for this block of cells. Choose a cell further to the left."; return }
+    if at.row + tall > session.MAX_ROWS { m.notice = "A project holds up to ${session.MAX_ROWS} rows."; return }
+    let taken = m.launch.block.view_of().any({ x => m.place_at(GridPos { row: at.row + x.0, col: at.col + x.1 }) is .Some(p) && m.song.cell(p.row, p.track).is_some() })
+    if !taken { m.fill_block(to); return }
+    m.launch.filling = .Some((.Block, to))
+    m.menu = .ReplaceCell
+}
+
+priv fn Model.block_size(m: Model) -> (u64, u64) {
+    let (wide, tall): (u64, u64) = (0, 0)
+    for x in m.launch.block {
+        tall = std.num.max(tall, x.0 + 1)
+        wide = std.num.max(wide, x.1 + 1)
+    }
+    (wide, tall)
+}
+
+/// Puts the copied block into the cells from a place on, with new rows below where it needs them.
+fn Model.fill_block(mut m: Model, to: Place) {
+    let row = m.launch.grid.rows.find_index({ r => r.id == to.row }) ?? return
+    let col = m.launch.grid.tracks.find_index({ t => t.id == to.track }) ?? return
+    let tracks = [t.id for t in m.launch.grid.tracks]
+    let (wide, tall) = m.block_size()
+    if col + wide > tracks.len() { return }
+    m.song.begin()
+    while m.song.project().rows.len() < row + tall { if m.new_row().is_none() { m.song.cancel(); return } }
+    let rows = [r.id for r in m.song.project().rows]
+    let all: Vec<(Option<u32>, u32, u32)> = []
+    for x in m.launch.block { if x.2 is .Some(id) && m.song.cell_of(id).is_none() { continue } else { all.push((x.2, rows[row + x.0], tracks[col + x.1])) } }
+    if all.is_empty() || !m.song.fill_cells(all) {
+        m.song.cancel()
+        m.notice = if all.is_empty() { "The copied cells are gone. Copy others." } else { "The project is full." }
+        return
+    }
+    m.song.commit()
+    m.select_cell(to)
+    m.launch.grid.picked = [(x.1, x.2) for x in all]
+    if all.len() < m.launch.block.len() { m.notice = "Some of the copied cells are gone. The others were pasted." }
+}
+
+// Drawing
+
+/// The row that transposes: how far, and the button that does it once.
+fn draw_transpose(mut v: ui.View<Msg>, m: Model) {
+    let by = m.launch.steps
+    v.row("transpose", ui.Box { h: px(22.0), gap: 5.0, align: .Center }) { mut v =>
+        line(mut v, "label", "Transpose", 11.0, 0, DIM_TEXT)
+        for (key, step, label) in [("down12", -12i32, "An octave lower"), ("down", -1, "A semitone lower")] { transpose_step(mut v, key, step, label) }
+        v.stack("by", ui.Box { w: px(78.0), h: px(14.0) }) { mut v => write(mut v, semitones_text(by), 0.0, 0.0, 78.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center)) }
+        for (key, step, label) in [("up", 1i32, "A semitone higher"), ("up12", 12, "An octave higher")] { transpose_step(mut v, key, step, label) }
+        button(mut v, "do", "Transpose", if by == 0 { .Off } else { .On }, 76.0, 22.0, false, Msg.Launcher { act: .Transpose { by } })
+    }
+}
+
+priv fn transpose_step(mut v: ui.View<Msg>, key: str, step: i32, label: str) {
+    let text = "${if step > 0 { "+" } else { "\u{2212}" }}${std.num.max(step, -step)}"
+    value_button(mut v, key, label, text, .Plain, 32.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Steps { by: step } })
+}
+
+/// Draws the details of several cells. A button is lit if all of them are like that.
+fn draw_several_cells(mut v: ui.View<Msg>, m: Model) {
+    let lead = m.clip_in(m.lead_place() ?? return) ?? return
+    // Volume and stretching are for recordings only.
+    let sounds = [y for y in m.chosen_places() if m.clip_in(y) is .Some(x) && !m.song.has_notes(x)]
+    let sound = !sounds.is_empty()
+    let at = if sound { sounds[0] } else { Place { row: 0, track: 0 } }
+    let h: f64 = if sound { 240.0 } else { 210.0 }
+    panel(mut v, m, (m.w - DETAILS_W) / 2.0, (m.h - h) / 2.0, DETAILS_W, h) { mut v =>
+        v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // A click inside must not close the panel.
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Tool { action: .Ignore })
+            v.decorative()
+            v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+                whole_line(mut v, "name", m.chosen_name(), 13.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "why", "What you change here changes all of them.", 11.0, 0, DIM_TEXT)
+                v.row("bars", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "label", "Length", 11.0, 0, DIM_TEXT)
+                    let bar = m.bars().at(0.0)
+                    group(mut v, "box") { mut v =>
+                        for bars in [1u32, 2, 4, 8] {
+                            let on = m.all_cells({ x => std.f64.abs(x.dur * x.rate(m.bpm()) - bars.to_f64() * bar) < SLACK })
+                            let text = if bars == 1 { "1 bar" } else { "$bars bars" }
+                            button(mut v, text, text, if on { .On } else { .Plain }, 50.0, 22.0, true, Msg.Launcher { act: .Bars { bars } })
+                        }
+                    }
+                }
+                v.row("mode", ui.Box { h: px(24.0), gap: 12.0, align: .Center }) { mut v =>
+                    group(mut v, "end") { mut v =>
+                        button(mut v, "loop", "Repeat", if m.all_cells({ x => !x.once }) { .On } else { .Plain }, 60.0, 22.0, true, Msg.Launcher { act: .Once { on: false } })
+                        button(mut v, "once", "Play once", if m.all_cells({ x => x.once }) { .On } else { .Plain }, 66.0, 22.0, true, Msg.Launcher { act: .Once { on: true } })
+                    }
+                    if sound { slider(mut v, m, "gain", "Volume of the cells with recordings", .Cell { row: at.row, track: at.track }, 120.0) }
+                }
+                if sound {
+                    let first = if m.clip_in(at) is .Some(x) { x.stretch_mode } else { 0 }
+                    let mode = if m.all_cells({ x => m.song.has_notes(x) || x.stretch_mode == first }) { first } else { std.u32.MAX }
+                    stretch_buttons(mut v, mode)
+                }
+                draw_transpose(mut v, m)
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    value_button(mut v, "follows", "How these cells start and what follows", "Start / follow…", .Plain, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })
+                    button(mut v, "colour", "Colour…", .Plain, 70.0, 26.0, false, Msg.Open { menu: .ClipColour { x: (m.w - DETAILS_W) / 2.0, y: m.h / 2.0 } })
+                    v.space()
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}

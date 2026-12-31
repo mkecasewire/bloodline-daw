@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
+  delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
+  still finds it after you move rows. Read more in [Launching loops](launcher.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own

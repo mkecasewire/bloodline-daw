@@ -153,9 +153,20 @@ pub fn Model.bind_keys(mut m: Model) {
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 
+// Nobody can leave a rest while "Step by step" is off, so in the launcher the key 0 is for its tenth row then.
+priv fn Model.gives_way(m: Model, b: Bound) -> bool { m.launch.open && !m.step_notes.on && b.name == "Step: Rest" }
+
 // Whether a number key still launches a row or sets how keys repeat, because the person gave it to no command. Keys of a line count only there.
 priv fn row_key_free(m: Model, n: u32) -> bool {
-    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && !m.gives_way(b) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+}
+
+// Keys that the launcher has while it is open, for the host to pass on: Ctrl+Shift with the arrows, and Shift with the page keys.
+priv const LAUNCHER_KEYS: [str; 6] = ["3 63232 0", "3 63233 0", "3 63234 0", "3 63235 0", "2 63276 0", "2 63277 0"]
+
+// Whether nobody gave Shift with a page key to a command that works in the launcher.
+priv fn page_key_free(m: Model, key: ui.KeyIn) -> bool {
+    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && !b.lanes && b.key == key && b.mods == ui.Mods { shift: true } })
 }
 
 /// Listens for the shortcuts that make sense now.
@@ -164,7 +175,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     for at in 0..m.shortcuts.bound.len() {
         let b: view Bound = m.shortcuts.bound[at]
         if b.reach is .Line { continue }
-        if b.lanes && m.launch.open { continue }
+        if b.lanes && m.launch.open || m.gives_way(b) { continue }
         if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
         if m.edit.is_some() && b.key is .Char { .. } | .PageUp | .PageDown && !b.mods.cmd && !b.mods.opt { continue }
@@ -178,6 +189,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     }
     if !m.launch.open { return }
     for n in 0..10u32 { if row_key_free(m, n) { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Launcher { act: .RowKey { n } }) } }
+    for (key, down) in [(ui.KeyIn.PageUp, false), (.PageDown, true)] { if page_key_free(m, key) { v.key(key, ui.Mods { shift: true }, Msg.Launcher { act: .Tens { down } }) } }
 }
 
 /// The message of a shortcut. What is missing goes to the status bar.
@@ -393,7 +405,7 @@ priv fn give(text: str, mut out: [u8]) -> u32 {
 pub fn app_shortcuts(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let lines: Vec<str> = []
+    let lines = [x.clone() for x in LAUNCHER_KEYS]
     for i in 0..s.model.shortcuts.bound.len() {
         let b: view Bound = s.model.shortcuts.bound[i]
         // The keys of a line that others have too are on the list already.

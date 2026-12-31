@@ -325,6 +325,27 @@ pub fn Session.copy_cell(mut s: Session, row: u32, track: u32, to_row: u32, to_t
     finish(mut s, move before)
 }
 
+/// Fills several places in one step, in place of what is there: each with a copy of the cell whose clip has that id, or with a
+/// Stop for `.None`. All copies are of the cells as they were before. False, changing nothing, if one of them cannot be made.
+pub fn Session.fill_cells(mut s: Session, all: [(Option<u32>, u32, u32)]) -> bool {
+    let made: Vec<Cell> = []
+    for (from, row, track) in all {
+        if !is_place(s.p, row, track) { return false }
+        let clip: Option<CellClip> = .None
+        if from is .Some(id) {
+            let i = cell_of(s.p, id) ?? return false
+            clip = s.p.cells[i].clip.clone()
+        }
+        made.push(Cell { row, track, clip })
+    }
+    let before = s.p.clone()
+    for c in mut made {
+        renew_cell(mut s.p, mut c)
+        put_cell(mut s.p, c.clone())
+    }
+    finish(mut s, move before)
+}
+
 // Gives a copied cell an id of its own.
 priv fn renew_cell(mut p: Project, mut c: Cell) {
     if c.clip is .Some(x) { c.clip = .Some(CellClip { id: new_id(mut p), link: .None, ..x.clone() }) }

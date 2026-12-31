@@ -48,7 +48,7 @@ priv fn suggested_stretch(m: Model, sample: u32) -> u32 {
 
 priv fn choose_stretch(mut m: Model, mode: u32) {
     if m.launch.open {
-        if m.cursor_place() is .Some(p) && m.song.set_cell_mode(p.row, p.track, mode) { return }
+        if m.each_cell({ mut s, row, track => s.set_cell_mode(row, track, mode) }) { return }
         m.notice = "Choose a cell with audio first."
         return
     }
