@@ -29,6 +29,10 @@ priv const SPK_BLEED_FLOOR: f64 = 0.2
 priv const SPK_RAMP_S: f64 = 0.06
 /// Minimum time apart between two level points.
 priv const SPK_APART_S: f64 = 0.002
+/// Blocks. Between two dips, a shorter gap in which this speaker says nothing stays dipped.
+priv const SPK_GAP: u64 = 50
+/// Blocks. A shorter dip is left out.
+priv const SPK_LEAST_DIP: u64 = 15
 
 /// Selectable goal loudness values, with -16 LUFS first.
 pub struct SpeakerGoal {
@@ -69,7 +73,8 @@ pub struct SpeakerClipPlan {
     pub is_speech: bool
     /// New clip gain (same as old when unchanged).
     pub gain: f64
-    /// Level line points counted in the recording (with `c.offset` added). Empty if unchanged.
+    /// Level line points counted in the recording (with `c.offset` added). Empty if unchanged. There may be more than one clip
+    /// can have; `line_cuts` says where to cut it then.
     pub line: Vec<session.LevelPoint> = []
     /// How many blocks on this clip were dipped for bleed.
     pub bleed_blocks: u64 = 0
@@ -153,10 +158,16 @@ priv fn speech_lufs_for_track(data: [SpeakerClipData], clip_speech: [bool], trac
         }
         let gain_db = spk_lin_to_db(c.gain)
         let n = std.num.min(data[k].levels.len(), data[k].speech.len())
+        // Only the two points around a block are asked for its level, because a long clip has many.
+        let points = c.line.clone()
+        let next: u64 = 0
         for i in 0..n {
             let lv = data[k].levels[i].to_f64() + gain_db
-            if !c.line.is_empty() {
+            if !points.is_empty() {
                 let at = c.offset + (i.to_f64() + 0.5) * SPK_BLOCK_S
+                while next < points.len() && points[next].at <= at { next += 1 }
+                let first = std.num.max(next, 1) - 1
+                c.line = points[first..std.num.min(first + 2, points.len())].to_vec()
                 lv += spk_lin_to_db(c.level_at(at))
             }
             if lv <= SPK_PAUSE_DB || data[k].speech[i].to_f64() < SPK_SPEECH_AT { continue }
@@ -178,8 +189,43 @@ priv fn speech_lufs_for_track(data: [SpeakerClipData], clip_speech: [bool], trac
     if count == 0 { spk_power_to_db(ungated / powers.len().to_f64()) } else { spk_power_to_db(sum / count.to_f64()) }
 }
 
-// Turns a per-block target linear multiplier array into at most `max_pts` level points in recording coordinates.
-priv fn compress_line(offset: f64, dur: f64, values: [f64], max_pts: u64) -> Vec<session.LevelPoint> {
+// Joins the dips of one speaker over short gaps without words of the same speaker, and leaves out what is too short to be a dip.
+priv fn settle_dips(mut dips: Vec<bool>, own: [bool]) {
+    let n = dips.len()
+    for wanted in [false, true] {
+        let from: u64 = 0
+        while from < n {
+            let to = from + 1
+            while to < n && dips[to] == dips[from] { to += 1 }
+            let fits = if wanted { to - from < SPK_LEAST_DIP } else { from > 0 && to < n && to - from < SPK_GAP && !own[from..to].any({ x => x }) }
+            if dips[from] == wanted && fits { for i in from..to { dips[i] = !wanted } }
+            from = to
+        }
+    }
+}
+
+// Where to cut a clip so that no piece has more points than it may, in seconds from its left edge: in the middle of the longest
+// even part that is late enough.
+priv fn line_cuts(line: [(f64, f64)], dur: f64) -> Vec<f64> {
+    let most = session.MAX_LEVEL_POINTS
+    let out: Vec<f64> = []
+    let at = 0.0f64
+    while ride.line_within(line, at, dur).len() > most {
+        let ahead = [x for x in line if x.0 > at + SPK_APART_S && x.0 < dur - SPK_APART_S]
+        if ahead.len() < most - 1 { break }
+        let (best, widest) = (ahead[most - 3].0, 0.0f64)
+        for i in most / 2..most - 2 {
+            let (a, b) = (ahead[i], ahead[i + 1])
+            if a.1 == b.1 && b.0 - a.0 > widest { best = (a.0 + b.0) / 2.0; widest = b.0 - a.0 }
+        }
+        out.push(best)
+        at = best
+    }
+    out
+}
+
+// Turns a per-block target linear multiplier array into level points in recording coordinates.
+priv fn stepped_line(offset: f64, dur: f64, values: [f64]) -> Vec<session.LevelPoint> {
     let n = values.len()
     if n == 0 || dur <= 0.0 { return [] }
     // Each block uses exactly one of two values, the baseline or the dipped level.
@@ -218,20 +264,9 @@ priv fn compress_line(offset: f64, dur: f64, values: [f64], max_pts: u64) -> Vec
             session.LevelPoint { at: offset + t_end, level: lv },
         ]
     }
-    // Downsample evenly if more than `max_pts` points, always keeping first and last.
-    let kept: Vec<(f64, f64)> = []
-    if raw.len() <= max_pts {
-        for p in raw { kept.push(p) }
-    } else {
-        let step = (raw.len() - 1).to_f64() / (max_pts - 1).to_f64()
-        for k in 0..max_pts {
-            let ix = std.f64.round(k.to_f64() * step).to_u64()
-            kept.push(raw[std.num.min(ix, raw.len() - 1)])
-        }
-    }
     // Ensure strictly increasing timestamps within `[offset, offset + dur]`.
     let out: Vec<session.LevelPoint> = []
-    for p in kept {
+    for p in raw {
         let at = std.f64.clamp(offset + p.0, offset, offset + dur)
         if out.is_empty() || at > out[out.len() - 1].at + SPK_APART_S * 0.5 {
             out.push(session.LevelPoint { at, level: std.f64.clamp(p.1, 0.0, SPK_LINE_MAX) })
@@ -366,6 +401,8 @@ pub fn compute_speaker_plan(
         let start_s = session.beats_to_seconds(c.start, bpm)
         let pace = c.speed(bpm)
         let block_mult: Vec<f64> = Vec.filled(n, base_lin)
+        let dips: Vec<bool> = Vec.filled(n, false)
+        let own: Vec<bool> = Vec.filled(n, false)
         let bleed_count: u64 = 0
         if has_timeline {
             let cut_lin = spk_db_to_lin(-SPK_BLEED_CUT_DB)
@@ -373,16 +410,15 @@ pub fn compute_speaker_plan(
             for i in 0..n {
                 let song_s = start_s + (i.to_f64() * SPK_BLOCK_S) / pace
                 let g = std.f64.floor((song_s - t_min) / SPK_BLOCK_S).to_u64()
-                if g < grid_n && loudest_track[g] != 0 && loudest_track[g] != c.track {
-                    let lv = data[k].levels[i].to_f64() + eff_gain_db
-                    if lv <= SPK_PAUSE_DB || loudest_db[g] - lv >= SPK_BLEED_GAP_DB {
-                        block_mult[i] = ducked_lin
-                        bleed_count += 1
-                    }
-                }
+                if g >= grid_n || loudest_track[g] == 0 { continue }
+                own[i] = loudest_track[g] == c.track
+                let lv = data[k].levels[i].to_f64() + eff_gain_db
+                dips[i] = !own[i] && (lv <= SPK_PAUSE_DB || loudest_db[g] - lv >= SPK_BLEED_GAP_DB)
             }
+            settle_dips(mut dips, own)
+            for i in 0..n { if dips[i] { block_mult[i] = ducked_lin; bleed_count += 1 } }
         }
-        let line = compress_line(c.offset, c.dur, block_mult, session.MAX_LEVEL_POINTS)
+        let line = stepped_line(c.offset, c.dur, block_mult)
         if track_ids.find_index({ id => id == c.track }) is .Some(ti) {
             track_bleed_counts[ti] += bleed_count
         }
@@ -509,6 +545,24 @@ priv fn speakers_progress(mut m: Model, value: f64) {
     end_speakers(mut m)
 }
 
+// Gives a clip its line, cut where one line is not enough.
+priv fn place_speaker_line(mut song: session.Session, cp: SpeakerClipPlan) -> bool {
+    let c = (song.clip(cp.clip_id) ?? return false).to_owned()
+    let line = [(p.at - c.offset, p.level) for p in cp.line]
+    let cuts = line_cuts(line, c.dur)
+    if cuts.is_empty() { return song.set_level_line(c.id, cp.line) }
+    let id = c.id
+    let from = 0.0f64
+    for k in 0..=cuts.len() {
+        let to = if k < cuts.len() { cuts[k] } else { c.dur }
+        let next = if k < cuts.len() { song.split(id, c.beat_at(to, song.project().bpm)) ?? return false } else { id }
+        if !song.set_level_line(id, [session.LevelPoint { at: c.offset + p.0, level: p.1 } for p in ride.line_within(line, from, to)]) { return false }
+        id = next
+        from = to
+    }
+    true
+}
+
 /// Applies the speaker plan in a single undoable gesture.
 pub fn apply_speaker_plan(mut song: session.Session, plan: SpeakerPlan) -> bool {
     let changed = false
@@ -521,7 +575,7 @@ pub fn apply_speaker_plan(mut song: session.Session, plan: SpeakerPlan) -> bool 
     for cp in plan.clips {
         if !cp.is_speech { continue }
         if !song.set_clip_gain(cp.clip_id, cp.gain) { ok = false; break }
-        if !song.set_level_line(cp.clip_id, cp.line) { ok = false; break }
+        if !place_speaker_line(mut song, cp) { ok = false; break }
     }
     if ok { song.commit(); true } else { song.cancel(); false }
 }
