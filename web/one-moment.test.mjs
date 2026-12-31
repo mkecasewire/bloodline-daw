@@ -114,7 +114,7 @@ function page(settings = {}) {
     readPlan: () => ({ rev }), clicks: () => ({ rev }), secondOutput: { only: () => ({ rev }) },
     withoutClicks: (plan, clicks) => ({ ...plan, clicks }), withoutTracks: (plan, only) => ({ ...plan, only }),
     renderPart: nothing, mixPlan: (plan) => plan, planSamples: () => [1], loadEngine: () => wait({}), workersFor: () => 1,
-    readExportSettings: () => exports.app_export_settings(), tracksJson: () => exports.app_tracks_json(), uncovered: () => [],
+    readExportSettings: () => exports.app_export_settings(), tracksJson: () => exports.app_tracks_json(), uncovered: () => [], keepExport: (_, name) => assert.equal(typeof name, 'string'),
     withoutStrays: () => exports.app_save(), withHiddenApp: (use) => use(2), loadInto: () => true,
     exportFilename: (name) => `${name}.wav`, clicksNote: () => '', exportNote: () => '', stemsNote: () => '',
     fileTitle: (name) => name, fileName: () => 'x', files: (count) => count,
