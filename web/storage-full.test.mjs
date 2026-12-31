@@ -191,6 +191,8 @@ test('the files of large exports are counted and removed, except one that is bei
   })
   let root = folder({})
   t.mock.method(console, 'warn', () => {})
+  // Node 20 has none that could be replaced.
+  if (!('navigator' in globalThis)) Object.defineProperty(globalThis, 'navigator', { configurable: true, get: () => undefined })
   t.mock.getter(globalThis, 'navigator', () => ({ storage: { getDirectory: async () => root } }))
   assert.equal(await exportFilesSize(), 0)
   assert.deepEqual(root.entries, {})

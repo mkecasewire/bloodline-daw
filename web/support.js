@@ -1,6 +1,7 @@
 // Finds the hits of recorded drums for "Support with a sound…" and compares the start of a sound with them: `createSupport`
 // on the page, and its worker, which keeps the clips for as long as the panel is open.
 import { alloc, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 // What sounds just before a clip tells its first hit from the rest of an earlier one, and a hit at its end needs its decay.
 const BEFORE_S = 0.05
@@ -153,7 +154,7 @@ export function createSupport({ ui, read, report, start = () => new Worker(new U
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
-  const module = fetch(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
+  const module = fetchPart(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
     if (!response.ok) throw Error(`listen.wasm could not be loaded (${response.status})`)
     return instantiate(await WebAssembly.compile(await response.arrayBuffer()))
   })

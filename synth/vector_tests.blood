@@ -170,3 +170,33 @@ test "high notes of four sounds do not fold back" {
         }
     }
 }
+
+test "two basses and two leads of the four sounds hold their level within 2 dB over four seconds" {
+    let far: Vec<str> = []
+    for index in 28..32u32 {
+        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        let low = catalog.sound_group(VECTOR, index) == "Bass"
+        assert low || catalog.sound_group(VECTOR, index) == "Lead"
+        for key in if low { [28u32, 33, 36, 43] } else { [55u32, 60, 67, 76] } {
+            assert i.note_on(key, 0.8)
+            let (l, r) = play_stereo(mut i, [], 192_000)
+            let (least, most) = (std.f64.INFINITY, 0.0f64)
+            // From a tenth of a second on, fifths of a second at a time.
+            for part in 0..19u64 {
+                let sum = 0.0f64
+                for k in 4800 + part * 9600..4800 + (part + 1) * 9600 { sum += (l[k] * l[k] + r[k] * r[k]).to_f64() }
+                least = std.f64.min(least, sum)
+                most = std.f64.max(most, sum)
+            }
+            let apart = 10.0 * std.f64.log10(most / least)
+            let _ = dbg("${sound.name}, key $key: $apart dB")
+            if !(apart < 2.0) { far.push("${sound.name}, key $key: $apart dB") }
+            i.note_off(key)
+            let _ = play_stereo(mut i, [], 48_000)
+            assert !i.active()
+        }
+    }
+    assert far == []
+}

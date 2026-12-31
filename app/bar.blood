@@ -145,7 +145,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                     let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
                     v.button_box("press", tr(lang, "bar.tempo_label"), .Fill, .Fill, style, Msg.Edit { what: .Tempo })
                     v.describe(0, text)
-                    v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Tempo })
+                    if !m.openings.space_plays { v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Tempo }) }
                     v.on_input(|move e| { pointer(m, e, .Tempo) })
                     let ink = v.style(ui.Style { color: .Some(rgb(TEXT)), font: mono(13.0, ui.FACE_MONO), pad: ui.Insets.zero() })
                     v.text_box("text", text, .Fill, .Fill, ink)
@@ -180,7 +180,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 let sec_text = clock_text(m.position(), 1)
                 v.button_box("press", "Go to position", .Fill, .Fill, style, Msg.Edit { what: .Position })
                 v.describe(0, "${bar_text}, ${sec_text}. ${position_length_desc(m)}. ${if m.shows_loading() { "${m.loading_text()}. " } else { "" }}Click to jump.")
-                v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Position })
+                if !m.openings.space_plays { v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Position }) }
                 v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     if m.tight() { write(mut v, bar_text, 1.0, 6.0, 82.0, 14.0, TEXT, mono(11.5, FACE_DIGITS)); return }

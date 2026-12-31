@@ -63,7 +63,7 @@ Press **All pads** to set the level and pan of all of them side by side.
 
 ## Draw a kick
 
-Choose **Kick maker**. The picture shows the wave of the kick. Drag the two squares of **Pitch curve** to change how it falls to its
+Choose **Kick maker** and one of its 34 sounds to start from. The picture shows the wave of the kick. Drag the two squares of **Pitch curve** to change how it falls to its
 last note, and those of **Level curve** to change how it fades. **Length** and **Fall time** are below the picture.
 
 - **Tail in …** ends the kick on the first note of the key of the song. Without a key you are asked for one.
