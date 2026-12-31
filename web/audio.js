@@ -2,13 +2,12 @@
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { createUploads } from './uploads.js'
+import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
-// Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
-const CHUNKS_IN_FLIGHT = 8
-// Samples decoded ahead of the current upload, so parallel FLAC decode workers stay busy without buffering the whole song.
-const PREFETCH_AHEAD = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
+// Samples read and decoded at the same time, as many as there are workers for it.
+const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -114,11 +113,14 @@ export function planSender(read, post, now = () => performance.now(), later = se
     }
     const words = read(material)
     if (!words.length) return // The page has closed.
+    const nextMaterial = planMaterial(words)
+    const whole = wholePlan(words)
+    const length = words.length
     post(words, ++serial)
-    material = planMaterial(words)
-    if (wholePlan(words)) {
+    material = nextMaterial
+    if (whole) {
       lastWhole = serial
-      earliest = now() + words.length / 2000
+      earliest = now() + length / 2000
     }
   }
 
@@ -180,6 +182,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let streams = 0
   let lead = 0
   let failed = false
+  // Whether the engine was started before any gesture asked for sound.
+  let prepared = false
   let sender = null
   let changed = false
   let seq = 0
@@ -188,13 +192,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let playing = false
   // When the engine last said so.
   let heardAt = 0
-  // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
-  const sent = new Map()
   // The samples of the newest whole plan.
   let used = new Set()
-  let uploads = Promise.resolve()
-  const prefetchQueue = []
-  let prefetching = 0
+  const uploads = createUploads({
+    load: (id) => load(id, context.sampleRate),
+    request,
+    playhead: () => position,
+    makeRoom(id) {
+      for (const other of uploads.ids()) if (other !== id && !used.has(other)) drop(other)
+    },
+    readers: READERS,
+  })
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
@@ -362,7 +370,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.disconnect()
     port = opening = engineNode = null
     playing = false
-    sent.clear()
+    uploads.clear()
     gave.clear()
     endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
@@ -416,90 +424,28 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
-  function pumpPrefetch() {
-    while (prefetching < PREFETCH_AHEAD && prefetchQueue.length) {
-      const entry = prefetchQueue.shift()
-      if (sent.get(entry.id) !== entry.token) continue
-      entry.started = true
-      entry.promise = load(entry.id, entry.rate)
-      entry.promise.catch(() => {})
-      prefetching++
-    }
-  }
-
   function sendPlan(plan, serial) {
-    const waitForRooms = wholePlan(plan) && plan[11] > 0
-    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
-    if (!wholePlan(plan)) return
-    if (cells !== plan[19] > 0) {
+    // Read before it is sent, because sending may hand its memory over.
+    const places = wholePlan(plan) && planPlaces(plan)
+    const hasCells = plan[19] > 0
+    const waitForRooms = !!places && plan[11] > 0
+    const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
+    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
+    if (!places) return
+    if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
       queueMicrotask(() => onCells(cells))
     }
-    used = new Set(planSamples(plan))
-    for (const id of used) {
-      if (sent.has(id)) continue
-      const token = {}
-      sent.set(id, token)
-      const entry = { id, token, rate: context.sampleRate, started: false, promise: null }
-      prefetchQueue.push(entry)
-      uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token, entry))
-        .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
-    }
+    used = new Set(places.keys())
+    const soon = uploads.want(places, (error) => report(`An audio file could not be loaded: ${error.message}`))
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
-    if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
-    pumpPrefetch()
-  }
-
-  async function upload(id, current, entry) {
-    if (!current()) {
-      if (entry?.started) {
-        prefetching--
-        pumpPrefetch()
-      }
-      return
-    }
-    let sample
-    if (entry) {
-      if (!entry.started) {
-        entry.started = true
-        entry.promise = load(id, entry.rate)
-        entry.promise.catch(() => {})
-        prefetching++
-      }
-      try {
-        sample = await entry.promise
-      } finally {
-        prefetching--
-        pumpPrefetch()
-      }
-    } else {
-      sample = await load(id, context.sampleRate)
-    }
-    if (!current()) return
-    if (!sample) throw Error('it is missing from storage, so its clips are silent')
-    const { channels } = sample
-    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    let { ok } = await begin()
-    if (!ok && current()) {
-      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
-      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
-      ok = (await begin()).ok
-    }
-    if (!ok && current()) throw Error('the project holds too much audio')
-    const flying = []
-    for (const { at, parts } of chunks(channels)) {
-      if (!current()) return
-      const copies = parts.map((data) => data.slice())
-      flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
-      if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
-    }
+    if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
   function drop(id) {
-    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
+    if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
   async function load(id, rate) {
@@ -578,8 +524,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(layering)
     },
 
+    /** Moves the finger on one key. See `bl_express`. */
+    express(track, pitch, bend, brightness, pressure) {
+      sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
+    },
+
+    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
+    pedal(track, value) {
+      sendLive({ type: 'pedal', track, value })
     },
 
     /**
@@ -699,7 +655,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (port) sender.update()
+      if (port) return sender.update()
+      // The engine, the plan and the samples are there before the first Play. An error is reported by the gesture that tries again.
+      if (!prepared) open().catch(() => {})
+      prepared = true
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
@@ -707,18 +666,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
-      if (!port || failed || sent.has(id)) return
-      const token = {}
-      sent.set(id, token)
-      uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token && !failed))
-        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
-      if (context.state === 'running') await uploads
+      if (!port || failed || uploads.has(id)) return
+      const done = uploads.provide(id).catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await done
     },
 
     /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
     async patch(id, at, channels) {
-      if (!port || failed || !sent.has(id)) return
+      if (!port || failed || !uploads.has(id)) return
       let last
       for (const { at: into, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
@@ -734,9 +689,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
-      sent.clear()
-      prefetchQueue.length = 0
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      uploads.clear()
     },
 
     running: () => context?.state === 'running' && !failed,

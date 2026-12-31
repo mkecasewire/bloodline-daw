@@ -2,16 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { connectFolders } from './folders.js'
+import { createLoading } from './loading.js'
 
 const SET = gzipSync('<?xml version="1.0"?><Ableton><LiveSet></LiveSet></Ableton>')
 const WAV = Buffer.from('RIFF\0\0\0\0WAVE')
 
+globalThis.requestAnimationFrame = (run) => setTimeout(run)
+
 /** Drops a folder made of [path, content, time] and returns what the page did. */
-async function dropped(list, point = [10, 20]) {
+async function dropped(list, point = [10, 20], cards = []) {
   const did = { opened: [], imported: [], shown: [] }
+  const card = { set hidden(hidden) { cards.push(!hidden) } }
   let work
   const folders = connectFolders({
-    picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, show: (text) => did.shown.push(text),
+    picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
     importMidi: async (file) => did.imported.push(`MIDI ${file.name}`),
@@ -51,4 +55,14 @@ test('a dropped lyrics file goes to the app, and one in a folder of sounds is na
   const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/song.lrc', '[00:01.00]La la']])
   assert.deepEqual(pack.imported, ['Pack/kick.wav'])
   assert.match(pack.shown[0], /Pack\/song\.lrc was skipped: a lyrics file\./)
+})
+
+test('a dropped project folder shows at once that a track is loading, and a folder of sounds does not', async () => {
+  const project = []
+  await dropped([['Song Project/Song.als', SET], ['Song Project/Samples/kick.wav', WAV]], [10, 20], project)
+  assert.equal(project[0], true)
+  assert.equal(project.at(-1), false, 'Expected the card to go')
+  const sounds = []
+  await dropped([['Sounds/kick.wav', WAV], ['Sounds/Old/Song Project/Song.als', SET]], [10, 20], sounds)
+  assert.deepEqual(sounds, [])
 })

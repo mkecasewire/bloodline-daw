@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, openVideo, importMidi, importLyrics, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importScore, importLyrics, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -24,7 +24,14 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
     const { signal } = controller
     pending.add(controller)
     // Read drop entries now, while the data transfer is available. Queue changes to the project.
-    const scan = gather(source, { signal })
+    let loaded
+    const scan = gather(source, {
+      signal,
+      // A project folder can take long to look through, and its set comes early in it.
+      seen: (path, kind) => {
+        if (point && kind === 'live' && path.split('/').length <= 2) loaded ??= loading.start()
+      },
+    })
     let crash
     enqueue(async () => {
       progress('Looking for audio and video…')
@@ -37,7 +44,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           const live = files.find((f) => f.kind === 'live')
           if (ours || live) progress('')
           if (ours) return openOurFile(ours.file)
-          if (live) return await openLiveSet(live.file)
+          if (live) return await loading.around(() => openLiveSet(live.file))()
         }
         if (await openWhole?.()) return
         // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
@@ -46,7 +53,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           const { file } = sets.reduce((a, b) => (b.file.lastModified > a.file.lastModified ? b : a))
           progress('')
           const index = await indexOf(files.map((f) => ({ folder: f.path.split('/').slice(0, -1).join('/'), name: f.file.name, source: f.file })))
-          await openLiveSet(file, index.search.bind(index))
+          await loading.around(() => openLiveSet(file, index.search.bind(index)))()
           if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
           return
         }
@@ -58,28 +65,31 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         const sounds = []
         const midi = []
         const lyrics = []
+        const scores = []
         for (const item of files) {
           const { path, kind } = item
           if (kind === 'audio' || kind === 'video') sounds.push(item)
           else if (!folder && kind === 'midi') midi.push(item)
+          else if (!folder && kind === 'score') scores.push(item)
           else if (!folder && kind === 'lyrics') lyrics.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
-        // Loose MIDI and lyrics files come in with their own import report from the app. Lyrics replace those of the song.
-        for (const { file, path, kind } of [...midi, ...lyrics]) {
+        for (const { path } of scores.splice(1)) messages.push(`${path} was skipped: open sheet music one file at a time.`)
+        // Loose MIDI files make note clips, with their own import report from the app. Sheet music shows what is in it first. Lyrics replace those of the song.
+        for (const { file, path, kind } of [...midi, ...scores, ...lyrics]) {
           if (signal.aborted) break
           try {
             if (kind === 'lyrics') await importLyrics(file)
-            else await importMidi(file, ...point)
+            else await (kind === 'score' ? importScore : importMidi)(file, ...point)
           } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)
           }
         }
-        if (midi.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
+        if (midi.length + scores.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
         const result = await decodeAll(sounds, {
@@ -106,6 +116,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         if (messages.length) show([summary + reused, ...messages].join('\n'))
         else status(summary + reused)
       } finally {
+        loaded?.()
         pending.delete(controller)
         progress('')
       }

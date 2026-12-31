@@ -23,3 +23,48 @@ test "the stereo transform separates two known tones and inverts exactly" {
         }
     }
 }
+
+test "synthesise_range_neg matches masked synthesise with negated right channel" {
+    let n: u64 = 64
+    let f = Fft.new(n)
+    let s = Spectrum.new(n)
+    let band = Spectrum.new(n)
+    let flat: Vec<f32> = Vec.filled(n, 1.0)
+    let turn = std.f64.TAU / n.to_f64()
+    let left: Vec<f32> = Vec.from_fn(n) { i => (std.f64.cos(3.0 * turn * i.to_f64()) + 0.3 * std.f64.cos(14.0 * turn * i.to_f64())).to_f32() }
+    let right: Vec<f32> = Vec.from_fn(n) { i => (0.5 * std.f64.sin(5.0 * turn * i.to_f64()) + 0.25 + 0.2 * std.f64.cos(20.0 * turn * i.to_f64())).to_f32() }
+    Fft.analyse(mut f, left, right, flat, mut s)
+    for (lo, hi) in [(0u64, 9u64), (9u64, 17u64), (17u64, n / 2 + 1)] {
+        Spectrum.clear(mut band, 0, n / 2 + 1)
+        Spectrum.turn_into(s, mut band, lo, hi, 1.0, 0.0)
+        Fft.synthesise(mut f, band)
+        let ref_l = Vec.from_fn(n) { i => f.re[i] }
+        let ref_r = Vec.from_fn(n) { i => f.im[i] }
+        Fft.synthesise_range_neg(mut f, s, lo, hi)
+        for i in 0..n {
+            assert (f.re[i] - ref_l[i]).abs() < 1.0e-6
+            assert (f.im[i] + ref_r[i]).abs() < 1.0e-6
+        }
+    }
+}
+
+test "overlap ring buffer wraps cleanly across multiple hops" {
+    let o = Overlap.new(0)
+    let out = Track.new(0)
+    let n: u64 = 16
+    let hop: i64 = 4
+    let win: Vec<f32> = Vec.filled(n, 1.0)
+    let weights: Vec<f32> = Vec.filled(n, 1.0)
+    let left: Vec<f32> = Vec.filled(n, 1.0)
+    let neg_right: Vec<f32> = Vec.filled(n, -0.5)
+    for step in 0..20i64 {
+        let from = step * hop
+        Overlap.add_neg(mut o, from, left, neg_right, win, weights)
+        Overlap.take(mut o, from + hop, mut out)
+    }
+    assert out.left.len() == 80
+    for i in 0..out.left.len() {
+        assert (out.left[i] - 1.0).abs() < 1.0e-6
+        assert (out.right[i] - 0.5).abs() < 1.0e-6
+    }
+}

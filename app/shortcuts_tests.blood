@@ -18,7 +18,7 @@ priv fn change(mut r: Rig, name: str, keys: str) {
 test "every shortcut of the table can be read, is the only one with its keys and belongs to the app" {
     let r = Rig.new()
     let seen: Vec<str> = []
-    for c in commands(r.m) { for keys in [c.keys.clone(), c.also.clone()] {
+    for c in commands(r.m) { for keys in c.own_keys() {
         if keys.is_empty() { continue }
         // Those of an automation lane or a level line come first while it has the focus.
         let mine = "${c.reach is .Line} $keys"

@@ -121,6 +121,12 @@ test "text has the chords above the words" {
     assert s.write_lyrics(.Text, 0.0) == "Am\nC  G/B\nLine 1\nG/B\nLine 2\n"
 }
 
+test "text has the chords once when two lines begin together" {
+    let s = timed_lines([2.0, 2.0])
+    assert s.fill_chords(0.0, 0.0, [chord_from("Am", 0.0, 4.0)])
+    assert s.write_lyrics(.Text, 0.0) == "Am\nLine 1\nAm\nLine 2\n"
+}
+
 test "a song keeps its lyrics, one without them does not grow, and damaged ones are refused" {
     let s = Session.new()
     s.load(std.bytes.of_str(saved_song()))?

@@ -5,8 +5,8 @@ namespace app;
 /// The height of the lane.
 pub const LYRICS_H: f64 = 21.0
 /// Asks the host to choose a file with lyrics, and to save the one of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text).
-pub const CHOOSE_LYRICS: u32 = 269
-pub const SAVE_LYRICS: u32 = 270
+pub const CHOOSE_LYRICS: u32 = 288
+pub const SAVE_LYRICS: u32 = 289
 
 priv const LYRICS_W: f64 = 440.0
 priv const LYRICS_TALL: f64 = 392.0

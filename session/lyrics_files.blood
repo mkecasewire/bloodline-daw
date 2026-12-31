@@ -251,6 +251,8 @@ priv fn write_words(s: Session) -> str {
 }
 
 priv fn chord_row(chords: [SongChord], from: f64, to: f64, words: str) -> str {
+    // Lines may begin together. The last of them has the chords.
+    if to <= from + TOUCH { return "" }
     let long = 0u64
     for _ in words.chars() { long += 1 }
     let row = ""

@@ -102,10 +102,24 @@ test "ids and names are unique and sets belong together" {
                     assert o.key == t.key && o.tempo == t.tempo
                 }
             }
-            assert same == 4
+            // The later sets have calmer drums and bass as well.
+            let later = "Foundry Stairwell Lagoon Skyline Glacier Mirrorball".contains(t.set)
+            assert same == (if later { 6 } else { 4 })
         }
     }
-    assert loops >= 24 && SOUNDS.len() - loops >= 40
+    assert loops >= 60 && SOUNDS.len() - loops >= 70
+}
+
+test "the extra hits follow the kit library and come with matching swells" {
+    assert SOUNDS[121].id == "guiro" && SOUNDS[122].id == "anchor-kick"
+    assert SOUNDS[271].id == "radio-static"
+    for i in 122..272u64 {
+        assert SOUNDS[i].timing.is_none()
+        if SOUNDS[i].category == .Impact {
+            assert SOUNDS[i + 1].category == .Riser
+            assert SOUNDS[i + 1].tags.contains(SOUNDS[i].tags)
+        }
+    }
 }
 
 test "loops last exactly their beats" {
@@ -198,6 +212,8 @@ test "short and long one-shots of a category are equally loud" {
         ("clap-tight", -15.0), ("clap-room", -15.0), ("hat-tight", -18.0), ("hat-sizzle", -18.0),
         ("tom-high", -14.0), ("tom-drop", -14.0), ("clave", -18.0), ("triangle", -18.0),
         ("bass-squelch", -15.0), ("bass-growl", -15.0), ("stab-organ", -16.0), ("stab-glass", -16.0),
+        ("kick-rumble", -13.0), ("kick-dry", -13.0), ("snare-short", -14.0), ("snare-sweep", -14.0), ("clap-stack", -15.0),
+        ("hat-air", -18.0), ("hat-live-open", -18.0), ("crash-dark", -18.0), ("tom-synth", -14.0), ("guiro", -18.0),
         ("riser-reverse", -16.0), ("riser-noise", -16.0), ("impact-crash", -13.0), ("impact-horn", -13.0),
     ]
     let wrong = ""
@@ -208,6 +224,23 @@ test "short and long one-shots of a category are equally loud" {
         if (got - level).abs() > 0.5 { wrong = "${wrong}${id}: ${got} instead of ${level}; " }
     }
     assert wrong == ""
+}
+
+test "hats that belong together start alike, and the open one rings on" {
+    for (closed, open) in [("hat-air", "hat-air-open"), ("hat-steel", "hat-steel-open"), ("hat-live", "hat-live-open"), ("hat-dust", "hat-dust-open"), ("hat-tight", "hat-tight-open")] {
+        let .Some(a) = render(closed, 120.0, 48_000.0) else { assert false; return }
+        let .Some(b) = render(open, 120.0, 48_000.0) else { assert false; return }
+        assert b.left.len() > a.left.len() * 3
+        // The same metal and noise: over the first 5 ms the two agree but for their level.
+        let (ab, aa, bb): (f64, f64, f64) = (0.0, 0.0, 0.0)
+        for i in 0..240 {
+            let (x, y) = (a.left[i].to_f64(), if b.right.is_empty() { b.left[i].to_f64() } else { (b.left[i].to_f64() + b.right[i].to_f64()) / 2.0 })
+            ab += x * y
+            aa += x * x
+            bb += y * y
+        }
+        assert ab / std.f64.sqrt(aa * bb) > 0.8
+    }
 }
 
 test "converting a loop hears across its seam" {
