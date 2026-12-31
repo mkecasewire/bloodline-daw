@@ -277,6 +277,22 @@ test('without a count-in the song begins at the next frame', () => {
   assert.deepEqual([...left.subarray(0, 3)], [0, 0.5, 0.5])
 })
 
+test('a counted song says how long the count goes on, and stops where it was asked to', () => {
+  const p = loaded()
+  globalThis.currentFrame = 0
+  p.send({ type: 'count', at: 0, beats: 1, until: 0.25, seq: 7 })
+  p.render(1)
+  assert.equal(posted.at(-1).wait, 0.5)
+  for (let i = 1; i < (0.9 * RATE) / BLOCK; i++) {
+    globalThis.currentFrame = i * BLOCK
+    p.render(1)
+  }
+  const states = posted.filter((m) => m.type === 'state')
+  assert.ok(states.some((m) => m.playing && !m.wait && m.position > 0.1))
+  const end = states.find((m) => !m.playing)
+  assert.ok(end && end.position > 0.23 && end.position <= 0.25 && !states.at(-1).playing)
+})
+
 test('a stop before the next process cancels the pending count', () => {
   const p = loaded()
   p.send({ type: 'count', at: 0, beats: 4, seq: 1 })

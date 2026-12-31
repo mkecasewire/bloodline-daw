@@ -25,7 +25,7 @@ const START_NAMES = { 1: 'beat', 2: 'bar' }
  * song to the engine now, `keep` stores what there is in case the page is lost, and `store(made)` stores the recordings,
  * `[id, sample]` each, with the song.
  */
-export function createCellTake({ audio, recorder, delay, liveTake, app, importSample, stream, again, plan, stop, keep, store, report, now = () => audio.context().currentTime, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export function createCellTake({ audio, recorder, delay, liveTake, app, importSample, keepGaps = () => {}, stream, again, plan, stop, keep, store, report, now = () => audio.context().currentTime, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   let take = null
   // Recordings that are not stored yet, for the engine.
   const held = new Map()
@@ -85,7 +85,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     try {
       if (sounds && routes.length !== sounds) throw Error('An input of the armed tracks is not there. Choose another one in the Recording panel.')
       let early = []
-      const receive = (frame, channels) => {
+      const receive = (frame, channels, ...gaps) => {
         if (take !== mine) return
         // Rescue may transfer the buffers, so copy the channels we need first.
         try {
@@ -95,7 +95,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
           discard(mine)
           mine.slow = true
         }
-        keep.piece(frame, channels)
+        keep.piece(frame, channels, ...gaps)
       }
       if (sounds) {
         const use = [...new Set(routes.flatMap(({ channels }) => channels))]
@@ -253,6 +253,14 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
           audio.patch(id, before, sample.channels.map((channel) => channel.subarray(before)))
           again(id, sample)
         }
+        // Keep only the part that the launcher copied after the count-in and latency.
+        const skip = Math.round(mine.played) - Math.round(recording.startTime * rate)
+        const gaps = (recording.gaps ?? []).flatMap(({ at, frames }) => {
+          const start = Math.max(0, at - skip)
+          const count = Math.min(mine.frames, at + frames - skip) - start
+          return count > 0 ? [{ at: start, frames: count }] : []
+        })
+        if (gaps.length) keepGaps(made.map(([id]) => id), { rate, gaps })
       } else if (!mine.halted) await until(last + mine.latency + TAIL * rate, rate)
       await end(mine, made)
     } catch (error) {

@@ -121,6 +121,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         const ids = new Map()
         let duplicates = 0
         let shared = 0
+        let keepLoopNotice = false
         const tracks = []
         const result = await decodeAll(sounds, {
           signal, decode,
@@ -134,6 +135,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
               }
               throw error
             })
+            if (id && place && files.length === 1 && item.tags.loopBpm) keepLoopNotice = true
             if (item.sameAs !== undefined) duplicates++
             else if (id) ids.set(item.index, id)
             const one = ids.get(item.sameAs ?? item.index)
@@ -149,7 +151,8 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         const there = !shared ? '' : count === 1 ? ' The song already had this recording, so it takes no more space.' : ` The song already had ${shared} of them, which ${shared === 1 ? 'takes' : 'take'} no more space.`
         messages.push(...result.problems.map((p) => p.message))
         if (messages.length) show([summary + reused + there, ...messages].join('\n'))
-        else status(summary + reused + there)
+        // A single loop already has a more useful status with its tempo and key.
+        else if (!keepLoopNotice || result.stopped) status(summary + reused + there)
       } finally {
         loaded?.()
         pending.delete(controller)

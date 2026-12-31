@@ -14,6 +14,8 @@ import { warmCalls, warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
+// A stop fades for this long, in seconds.
+const FADE_S = 0.005
 // Of `bl_launch`: ask again before the next block.
 const LATER = 2
 // The highest level of `bl_shed`.
@@ -26,6 +28,9 @@ class Player extends AudioWorkletProcessor {
     // Number of the last transport command, echoed so the page can ignore reports from before it.
     this.seq = 0
     this.count = null
+    // The frame of the context where a counted song begins, and the second of the song where it stops again, if any.
+    this.starts = 0
+    this.until = null
     // Launches that wait for the next block, in order.
     this.launches = []
     this.elapsed = 0
@@ -331,6 +336,8 @@ class Player extends AudioWorkletProcessor {
     // A newer transport command supersedes launches and a count that have not started yet.
     this.dropLaunches()
     if (this.count) this.answerCount(-1)
+    this.starts = 0
+    this.until = null
     this.seq = message.seq
     this.report()
   }
@@ -510,6 +517,9 @@ class Player extends AudioWorkletProcessor {
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
     const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
+    // How long a count-in still goes on.
+    const wait = (this.starts - currentFrame - ahead) / sampleRate
+    if (wait > 0) state.wait = wait
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.heard.on) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
@@ -545,12 +555,18 @@ class Player extends AudioWorkletProcessor {
       // Only here does currentFrame identify the first frame we are about to play.
       if (this.count) {
         const { x, handle } = this.engine
-        const { at, beats, seq } = this.count
+        const { at, beats, seq, until } = this.count
         const valid = Number.isFinite(at) && Number.isInteger(beats * 4) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
+        this.starts = currentFrame + wait
+        this.until = wait && Number.isFinite(until) && until > at ? until : null
         this.seq = seq
         this.report()
+      }
+      if (this.until !== null && this.made() + left.length / sampleRate + FADE_S >= this.until) {
+        this.until = null
+        this.engine.x.bl_stop(this.engine.handle)
       }
       if (this.launches.length) this.launch()
       this.heard.give(input)

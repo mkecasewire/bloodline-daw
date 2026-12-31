@@ -76,8 +76,10 @@ finish. In the browser's storage they take 1 GB, and twice that for a moment whi
 
 If the computer was too busy and sound is missing, the clip is marked red at each gap. Right-click it and choose
 **Takes › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
-goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in this browser. They are
-not in a saved song file, and recordings into the launcher and those that come back after a crash have none.
+goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in saved songs and backups, including
+recordings in the launcher and rescued takes. Look for red marks on the large waveform. Choose **Edit audio › Repair gaps**
+(or **Sound › Repair gaps** for a cell). The tool blends nearby sound across gaps up to 30 ms and fades the edges of
+longer gaps. **Undo** restores the original recording and its marks.
 
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
@@ -286,7 +288,7 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 ## Both at once
 
 Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
-takes back all of them.
+takes back all of them. For several instrument tracks at once, each with a player, see [Play an instrument](playing.md).
 
 ## Line up two microphones
 
