@@ -106,6 +106,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        EKEYS => pick(EKEYS_TEXTS, i)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
@@ -262,6 +263,7 @@ pub fn search_words(kind: u32) -> str {
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
+        EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
@@ -967,6 +969,25 @@ priv const STRUCK_TEXTS: [str; 16] = [
     "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
     "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
     LEVEL_TEXT,
+]
+
+priv const EKEYS_TEXTS: [str; 16] = [
+    "A struck metal tine, a flat reed, or a plucked string that damps quickly when you lift the key."
+    "Harder strikes bring out more of the high ringing tones, especially on loud notes."
+    "Move the pickup closer for a stronger bark when you play hard."
+    "Move the pickup above or below the centre of the vibrating tip to change its octave tone."
+    "How long a note takes to fade by 60 dB with the key down."
+    "How quickly the damper quiets a released note. The plucked string stops sooner."
+    "How much of the little mechanical knock you hear when a key comes back up."
+    "How far individual keys can stray from the tuning of the song, in cents."
+    "Make the sound swing between the two speakers."
+    "How many times each second the sound travels from side to side."
+    "How far the tremolo moves the sound to either side."
+    "Round off peaks in the amplifier, especially when several notes sound together."
+    "How hard the keys push the amplifier with Drive on."
+    "Roll off the deep bass and high treble like a small speaker."
+    "How much a harder strike raises the volume of a note."
+    "How loud the keys are before the track effects."
 ]
 
 priv const PIANOFORTE_TEXTS: [str; 18] = [
