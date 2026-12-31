@@ -66,6 +66,21 @@ of the drum track in the bars it writes. The next time you open the panel it use
 The drummer has two hands and two feet, so everything it writes can be played by a person at the tempo of the song. It counts the
 bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
 
+## Beatbox a rhythm
+
+Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
+
+1. [Record](recording.md) a few bars. Use the same three or four sounds throughout and leave a short gap between them.
+2. Right-click the clip and choose **Edit audio › Turn into drums…**.
+3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
+   **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
+4. Choose a **Tempo**. **Of the song** is for a take along with the metronome. **As spoken** finds the tempo you kept, and makes
+   the beat fit the tempo of the song.
+5. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth.
+6. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
+
+Each hit is as loud as you made it. You can change the [notes](notes.md) and the [sounds](instruments.md) afterwards.
+
 ## Build a beat in steps
 
 Choose **Play and write › Drum steps** in the project menu. Each row is a drum and each square a short moment

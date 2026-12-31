@@ -35,6 +35,10 @@ const songs = [
     effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
   }] },
+  { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
+    lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {
@@ -63,6 +67,10 @@ const songs = [
     effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
+  { name: 'Channel strip', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 50, on: true, params: [80, -40, 50, 3, -4, 2, 4, 50, 1, 90, 1, 1, 1, 1, 1, 1, 0, 1, 100, 400, 2500, 9000] }],
+    lanes: [{ target: 900, param: 2, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'Noise remover with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
     effects: [{ id: 50, kind: 41, on: true, params: [1, 18, 60, -80, 1, 7, 0, 100, ...Array(15).fill(-120)] }],
@@ -90,6 +98,14 @@ const songs = [
     effects: [{ id: 50, kind: 40, on: true, key: 102, key_before: true, params: [12, -45, 10, 150, 20, 12000, 0, 0, 100] }],
     lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 18 }] }],
   }, { mute: true, clips: [{ start: 0.5, dur: 0.4 }] }] },
+  { name: 'Steady level with automation', live: true, stereo: true, seconds: 2, project: { next_id: 100 }, tracks: [{
+    clips: [{ dur: 2 }],
+    effects: [{ id: 50, kind: 49, on: true, params: [-20, 24, 24, 2, -45, 6, 100] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -36 }, { beat: 2, value: -12 }] }],
+  }] },
+  { name: 'Steady level above another track, exported', seconds: 2, project: { next_id: 100 }, tracks: [{ gain: 0.3, clips: [{ dur: 2 }],
+    effects: [{ id: 50, kind: 49, on: true, key: 102, key_before: true, params: [-30, 24, 24, 2, -60, 9, 90] }],
+  }, { clips: [{ start: 0.5, dur: 1 }] }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
@@ -294,7 +310,8 @@ function stereo(frames) {
 
 // The default is the actual export, or 128-frame worklet playback for transport cases.
 // For the block-size test, drive the same engine directly with the corresponding plan.
-async function render(build, song, { plan, edit, samples }, block) {
+// `length` is that of the export, which goes on until the last sound has rung out.
+async function render(build, song, { plan, edit, samples }, block, length) {
   const { engine, wasm, Engine, wav } = build
   const e = new Engine(engine, song.rate)
   try {
@@ -302,7 +319,7 @@ async function render(build, song, { plan, edit, samples }, block) {
       assert(e.begin(id, channels.length, channels[0].length))
       for (const { at, parts } of wasm.chunks(channels)) assert(e.write(id, at, parts))
     }
-    const frames = song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate)
+    const frames = length ?? (song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate))
     assert(frames > 0 && frames <= 10 * song.rate, 'song outside the ten-second limit')
     if (!song.live && !block) {
       const mix = await wav.renderMix(e, plan, song.rate)
@@ -403,7 +420,7 @@ async function main() {
         row(song, repeat, 'Repeat failed')
       }
       for (const block of [64, 128, 4096]) {
-        const result = compare(after, await render(current, song, prepared, block))
+        const result = compare(after, await render(current, song, prepared, block, after[0].length))
         if (result.equal) continue
         equal = false
         const failed = result.invalid !== null || result.length || result.peak > 1e-6

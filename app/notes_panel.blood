@@ -24,6 +24,8 @@ pub struct NotesPanel {
     // The selected note clips it shows, if its own is one of them.
     priv shown: Vec<u32> = []
     priv focused: bool = false
+    // The copies that a drag has just made of its clip. While they are the selection, the panel stays on its own.
+    priv copies: Vec<u32> = []
 }
 
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
@@ -128,6 +130,12 @@ priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
     m.sync_notes()
 }
 
+/// Keeps the panel on this clip, if it is open, while the copies just made of it are selected. 0 ends that.
+fn Model.stay_on(mut m: Model, clip: u32) {
+    let copies = m.picked.clone()
+    m.with_notes { mut n => n.copies = if n.clip == clip { copies.clone() } else { [] } }
+}
+
 // The keys of another track in an editor with several clips, whose rows stay as they are.
 priv fn Model.name_shown_keys(m: Model, mut r: Roll, track: u32) {
     let (fold, lock, fresh) = (r.fold, r.lock, r.fresh)
@@ -214,21 +222,14 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     let .Some(n) = move held else { return cmds }
     // A press on the clip beside the edited one goes on in that clip.
     if msg is .Touch { part, t } && t.phase is .Down && n.roll.other_at(part, t.x, t.y) is .Some(i) {
-        let id = n.roll.clips[i].id
-        finish_typing(mut n.roll)
-        m.keep_notes(mut n)
-        n.clip = id
-        n.seen = 0
-        // What is under the pointer stays there, also if the other track has other rows.
-        let (pitch, y) = (n.roll.pitch_at(t.y), n.roll.y_of(n.roll.pitch_at(t.y)))
-        let _ = n.roll.enter_clip(id)
-        if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
-        n.roll.refit()
-        n.roll.top += n.roll.y_of(pitch) - y
-        n.roll.clamp()
+        m.go_beside(mut n, i, if part is .Grid { .Some(t.y) } else { .None })
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
     let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
+    if msg is .Apply && m.voice_to_track(mut n) {
+        m.notes = .Some(move n)
+        return cmds
+    }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     n.roll.copied_from = std.mem.replace(mut m.copied_from, [])
@@ -251,20 +252,37 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     out
 }
 
+// Goes on in another of the shown clips. What is `at` this height of the grid stays there, also if the other track has other rows.
+fn Model.go_beside(mut m: Model, mut n: NotesPanel, i: u64, at: Option<f64>) {
+    let id = n.roll.clips[i].id
+    finish_typing(mut n.roll)
+    m.keep_notes(mut n)
+    n.clip = id
+    n.seen = 0
+    let height = at ?? n.roll.grid_h() / 2.0
+    let (pitch, y) = (n.roll.pitch_at(height), n.roll.y_of(n.roll.pitch_at(height)))
+    let _ = n.roll.enter_clip(id)
+    if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
+    n.roll.refit()
+    n.roll.top += n.roll.y_of(pitch) - y
+    n.roll.clamp()
+}
+
 // Stores what the last gesture made.
 fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
     let wheels = n.roll.take_wheels()
     let made = n.roll.take_rest()
+    let others = n.roll.take_rest_wheels()
     if n.roll.take() is .Some(xs) { made.push((n.clip, xs)) }
     if made.is_empty() { return }
     // Stretched notes take the wheels along, in the same step.
-    if wheels.is_some() { m.song.begin() }
+    let along = wheels.is_some() || !others.is_empty()
+    if along { m.song.begin() }
     let ok = m.song.set_notes_of(made)
-    if wheels is .Some(w) {
-        if ok && m.song.set_clip_wheels(n.clip, w) { m.song.commit() } else {
-            m.song.cancel()
-            ok = false
-        }
+    if along {
+        if wheels is .Some(w) { ok = ok && m.song.set_clip_wheels(n.clip, w) }
+        for (id, w) in others { ok = ok && m.song.set_clip_wheels(id, w) }
+        if ok { m.song.commit() } else { m.song.cancel() }
     }
     if !ok {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes and ${session.MAX_CURVE_POINTS} points in their curves."
@@ -282,7 +300,7 @@ pub fn Model.sync_notes(mut m: Model) {
     let after = if m.notes is .Some(n) { n.clip } else { 0 }
     if m.step_notes.on && (after == 0 || after != before) { m.stop_step_notes() }
     // A change of notes is heard before it is applied.
-    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes(n.clip, .Some(n.roll.list)) } else if m.added_notes() is .Some((clip, xs)) { m.song.try_notes(clip, .Some(xs)) } else { m.song.try_notes(0, .None) }
+    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes_of(m.tried_with_copies(n.roll)) } else if m.added_notes() is .Some((clip, xs)) { m.song.try_notes(clip, .Some(xs)) } else { m.song.try_notes(0, .None) }
 }
 
 priv fn Model.follow_clips(mut m: Model) {
@@ -295,7 +313,7 @@ priv fn Model.follow_clips(mut m: Model) {
     }
     let shown = [id for id in m.picked if m.song.clip_notes(id).is_some()]
     if !shown.contains(n.clip) {
-        if m.drag.is_none() && !shown.is_empty() { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
+        if m.drag.is_none() && !shown.is_empty() && m.picked != n.copies { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
     }
     let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
@@ -384,6 +402,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
 
 /// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
 pub fn Model.sound_written(mut m: Model) {
+    m.sound_panel_key()
     let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
         pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
     } else if m.checked_sound() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {

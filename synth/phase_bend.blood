@@ -103,14 +103,14 @@ priv struct PhaseLine {
     band: f32 = 0.0
 }
 
-priv fn PhaseLine.aim(mut o: PhaseLine, speed: f64, bend: f64) {
+priv fn PhaseLine.aim(mut o: PhaseLine, speed: f64, bend: f64, finer: f64) {
     o.speed = std.f64.clamp(speed, 0.000001, 0.47)
     let at = std.f64.clamp(bend, 0.0, 1.0) * (PHASE_DEPTHS - 1).to_f64()
     let depth = std.num.min(at.to_u64(), PHASE_DEPTHS - 2)
     o.depth = (at - depth.to_f64()).to_f32()
     // Allow half the available band to each line so their product also fits. Fade in
-    // each new group only once its highest partial is safe.
-    let room = 0.235 / o.speed
+    // each new group only once its highest partial is safe, at the highest at 48,000 Hz.
+    let room = 0.235 / (o.speed * finer)
     let band = 0u64
     let upper = 2.0f64
     while band < PHASE_BANDS - 2 && room >= upper * 2.0 { band += 1; upper *= 2.0 }
@@ -182,14 +182,15 @@ priv fn PhaseVoice.aim(mut t: PhaseVoice, v: Values, n: Note, rate: f64) {
     t.volume.advance(v, catalog.PHASE_VOLUME_ENV, ticks, n.held || n.fading)
     let shift = v.now(catalog.PHASE_VIBRATO) / 100.0 * audio.fast_sin01(t.vibrato.to_f32()).to_f64()
     t.vibrato = std.f64.fract(t.vibrato + v.now(catalog.PHASE_RATE) / ticks)
+    let finer = rate_above(rate)
     let speed = 440.0 / rate * std.f64.exp2((n.place + n.bend(v) + t.pitch.level + shift - 69.0) / 12.0)
     let depth = t.bend.level * std.f64.exp2(n.brighter(v))
-    t.a.aim(speed, depth * v.now(catalog.PHASE_BEND_A))
-    t.b.aim(speed * std.f64.exp2(v.now(catalog.PHASE_DETUNE) / 1200.0), depth * v.now(catalog.PHASE_BEND_B))
+    t.a.aim(speed, depth * v.now(catalog.PHASE_BEND_A), finer)
+    t.b.aim(speed * std.f64.exp2(v.now(catalog.PHASE_DETUNE) / 1200.0), depth * v.now(catalog.PHASE_BEND_B), finer)
     t.mix = v.now(catalog.PHASE_MIX).to_f32()
     t.noise = v.now(catalog.PHASE_NOISE).to_f32()
     // Above a quarter of the sample rate there is room for one sine but not its product.
-    let safe = std.f64.clamp((0.25 - std.num.max(t.a.speed, t.b.speed)) * 20.0, 0.0, 1.0)
+    let safe = std.f64.clamp((0.25 - finer * std.num.max(t.a.speed, t.b.speed)) * 20.0, 0.0, 1.0)
     t.ring = (safe * v.now(catalog.PHASE_RING)).to_f32()
     let gain = n.target_gain(v.now(catalog.PHASE_VELOCITY), v.now(catalog.PHASE_LEVEL)) * n.louder(v)
     t.gain.aim((t.volume.level * gain).to_f32(), TICK.to_f32(), false)
@@ -211,6 +212,7 @@ fn PhaseBend.tick(mut p: PhaseBend, mut notes: Notes, mut v: Values) {
 }
 
 fn PhaseBend.render(mut p: PhaseBend, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let lift = noise_lift(p.rate)
     for slot in 0..notes.slots.len() {
         let n = notes.slots[slot]
         if !n.used { continue }
@@ -218,7 +220,7 @@ fn PhaseBend.render(mut p: PhaseBend, mut notes: Notes, at: u64, mut left: [f32]
         for k in 0..left.len() {
             let a = t.a.sample(p.table)
             let b = t.b.sample(p.table)
-            if t.noise > 0.0 { b += (audio.rng_bipolar(mut t.random) - b) * t.noise }
+            if t.noise > 0.0 { b += (lift * audio.rng_bipolar(mut t.random) - b) * t.noise }
             let mix = a + (b - a) * t.mix
             let product = a * b
             t.mean += (product - t.mean) * p.dc

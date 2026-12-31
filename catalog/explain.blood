@@ -55,7 +55,10 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LIVE_CLEAN => pick(LIVE_CLEAN_TEXTS, if index < CLEAN_NOISE { i } else { CLEAN_NOISE.to_u64() })
         DOUBLER => pick(DOUBLER_TEXTS, i)
         SOFTEN => pick(SOFTEN_TEXTS, i)
+        AROUND => pick(AROUND_TEXTS, i)
+        STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
+        LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
         WINDS => pick(WINDS_TEXTS, i)
         NOTE_ARPEGGIATOR => pick(ARPEGGIATOR_TEXTS, i)
@@ -71,6 +74,8 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_PATTERN => pick(PATTERN_TEXTS, if index < PATTERN_STEP { i } else { PATTERN_STEP.to_u64() })
         NOTE_RHYTHM => pick(RHYTHM_TEXTS, if index < RHYTHM_STEP_1 { i } else { RHYTHM_STEP_1.to_u64() })
         NOTE_FOLLOW_CHORDS => pick(FOLLOW_CHORDS_TEXTS, i)
+        NOTE_CANON => pick(CANON_TEXTS, if index < CANON_FIT { i % CANON_PARTS.to_u64() } else { CANON_PARTS.to_u64() })
+        NOTE_HOLD => pick(HOLD_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -146,6 +151,16 @@ priv const TONIC_TEXT: str = "The home note, on which your song feels finished. 
 priv const SCALE_TEXT: str = "Which notes belong together. Major sounds bright and minor sad; pick the one your song uses."
 priv const LOW_KEY_TEXT: str = "Notes below this one are left out. Raise it to keep only the high part of what you play."
 priv const HIGH_KEY_TEXT: str = "Notes above this one are left out. Lower it to keep only the low part of what you play."
+
+priv const STEADY_LEVEL_TEXTS: [str; 7] = [
+    "How loud the voice should be in the end. Up is louder; start at -20, or at -16 for a stream.",
+    "How far quiet words may come up. More evens out better but also brings up the room; start at 12 dB.",
+    "How far loud words may go down. At 0 dB they stay as they are; start at 12 dB.",
+    "How fast it follows the voice. Slow is hardly noticed, quick suits people who take turns; start with medium.",
+    "What is quieter than this is a pause, in which nothing moves. Raise it if breath or room comes up between the words.",
+    "How much louder the voice stays than the track that you choose at the top right. Without one it does nothing; start at 6 dB.",
+    MIX_TEXT,
+]
 
 priv const BAND_TEXTS: [str; 5] = [
     "Switches this band on or off, so that you can compare the sound with and without it.",
@@ -1063,6 +1078,12 @@ priv const PASS_TEXTS: [str; 9] = [
     "How strongly the notes that are left out still play. 0 % is silent; try 40 % to bring out the others.",
 ]
 
+priv const HOLD_TEXTS: [str; 3] = [
+    "What keeps sounding after you let go: a chord until you play the next one, each key until you press it again, or only a low note along with your keys.",
+    "Only keys below this one hold, so the other hand plays freely above it. At the top, G9, every key holds.",
+    "The low note that sounds along while you hold keys down. It counts only when Kind of hold is Fixed bass note.",
+]
+
 priv const HUMAN_TEXTS: [str; 9] = [
     "How long a chord takes from its first note to its last, as when you strum a guitar. Start at 30 ms, more is slower.",
     "The way of the strum: up from the lowest note, down from the highest, or by turns as a guitarist does.",
@@ -1252,6 +1273,19 @@ priv const DOUBLER_TEXTS: [str; 11] = [
     "How fast the copies drift when Wander is up. Low is slow and gentle, high wobbles nervously; start at 0.3 Hz.",
 ]
 
+priv const AROUND_TEXTS: [str; 10] = [
+    "Where the sound comes from, for headphones. 0 is in front of you, 90 at your right ear, -90 at your left and 180 behind you.",
+    "How far above or below your ears the sound is. 90 is right over your head; try 40 for birds or rain.",
+    "How far away the sound is. Near is louder and stays at one ear, far is softer and duller; start at 1 m.",
+    "How loud the first echoes from the walls are. They make it easier to hear how far away the sound is; start at 30 %.",
+    "Whether the sound stays in its place or goes round you, to the right or to the left. It starts from Direction.",
+    "Whether a round lasts as many beats as Every says. Switched off, Speed counts instead.",
+    "How long one round takes, in beats of the song. 8 beats are two bars; long rounds are easier to follow.",
+    "How many rounds the sound makes in a second when it does not follow the song. 0.1 takes ten seconds for one.",
+    "Only moves the sound between two speakers, with the same settings. Switch it on to check the mix without headphones.",
+    MIX_TEXT,
+]
+
 priv const SOFTEN_TEXTS: [str; 13] = [
     "The most a sharp, whistling frequency is turned down. Up tames harshness harder; start near 8 dB.",
     "How far a narrow tone must stick out above its neighbours before it is turned down. Lower catches more; start at 8 dB.",
@@ -1282,6 +1316,31 @@ priv const VOLUME_SHAPE_TEXTS: [str; 11] = [
     "How loud the selected part is at this point. At 0 % it is silent only at 100 % Amount (at 90 %, 10 % stays); 100 % is full level.",
 ]
 
+priv const CHANNEL_STRIP_TEXTS: [str; 22] = [
+    "Takes away rumble below this. Up makes the sound thinner; try 80 Hz for a voice. At 20 Hz it does nothing.",
+    "Closes the pauses: what is quieter than this is turned down. Raise it until noise between words goes; at \u{2212}80 dB it does nothing.",
+    "Evens out loud and quiet moments. Up holds the sound more firmly and brings the quiet parts forward; start near 35 %.",
+    "Turns the bass up or down. Up is fuller, down makes room for other tracks; small steps of 2 dB are enough.",
+    "Turns the body of the sound up or down. Down clears a boxy or muddy recording; start near \u{2212}2 dB.",
+    "Turns the range that makes words and strings clear up or down. Up comes forward, too much is sharp; start near 2 dB.",
+    "Turns the treble up or down. Up is airy and open, down is dark and soft; start near 2 dB.",
+    "Adds gentle overtones to the lows and the middle. Up is thicker and denser; start near 25 %.",
+    "How loud the whole strip is at the end. Set it so that the track is as loud as before.",
+    MIX_TEXT,
+    "Off leaves the lows as they are, so that you can compare. Used when the first setting is above 20 Hz.",
+    "Off leaves the pauses open, so that you can compare. Used when its level is above \u{2212}80 dB.",
+    "Off leaves loud and quiet moments as they are, so that you can compare. Compress sets how much it does.",
+    "Off leaves out all four of Low, Low mid, High mid and High, so that you can compare.",
+    "Off leaves out the added overtones, so that you can compare.",
+    "Off leaves out the change of loudness at the end, so that you can compare.",
+    "On, the four bands of tone come before the compressor, which then hears what they change. Try it for drums.",
+    "How quickly loud moments are held. Slow lets the start of a drum hit through, Fast catches every peak; start at Medium.",
+    "Below this lies what Low turns up or down. Try 80 Hz for a bass and 200 Hz for a snare.",
+    "The middle of what Low mid changes. Most recordings sound boxy somewhere between 250 and 500 Hz.",
+    "The middle of what High mid changes. Words are clearest near 3 kHz, and the click of a kick lies there too.",
+    "Above this lies what High turns up or down. Up touches only the air; start near 9 kHz.",
+]
+
 priv const RHYTHM_TEXTS: [str; 11] = [
     "Which pattern plays held notes in rhythm. Own steps uses the step switches below; Spread evenly places Hits across Steps.",
     "How many hits are spaced evenly across the pattern when Rhythm is set to Spread evenly. Start at 5.",
@@ -1302,6 +1361,14 @@ priv const FOLLOW_CHORDS_TEXTS: [str; 5] = [
     "Keys below this pitch jump to the bass note of the current chord. Set to 0 to turn it off.",
     "On, treats what you play as if it were over C and shifts it to follow each chord's root automatically.",
     "On, a held note whose pitch changes stops and begins fresh on the new note, with a new start instead of a bend. Off lets it keep ringing; ignored when Notes go to is stay and play softer.",
+]
+
+priv const CANON_TEXTS: [str; 5] = [
+    "How many beats later this voice plays what you play. Try the length of a bar, as in a round.",
+    "How far this voice lies from the line, in steps of the song's key. 2 is a third up, 4 a fifth, 7 an octave, 0 the same notes.",
+    "How hard this voice plays compared to the line. At 0 % it is silent.",
+    "Whether this voice plays the line as it is, upside down around its first note, or half as fast.",
+    "On, notes of the voices that rub against the song's chord move to its nearest note. The line itself never changes.",
 ]
 
 priv const ADDITIVE_TEXTS: [str; 13] = [

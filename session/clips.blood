@@ -119,6 +119,7 @@ pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> 
 // and at the first and last track. It changes only its time if a clip would land on a group or return.
 // False when it stays where it is.
 priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool {
+    let old = group.clone()
     let first = MAX_BEATS
     let last: f64 = 0.0
     let top = MAX_TRACKS.to_i64()
@@ -142,6 +143,7 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
         group[i].start = std.f64.min(group[i].start + by, MAX_BEATS)
         group[i].track = p.tracks[(rows_of[i] + rows).to_u64()].id
     }
+    keep_distance(p, old, mut group)
     true
 }
 
@@ -424,6 +426,8 @@ priv fn clip_rows(p: Project) -> Vec<u32> { [t.id for t in p.tracks if t.kind ==
 /// A snapshot, independent of clip and track ids. Rows, which skip groups and returns, and start beats are relative to
 /// the selection.
 pub struct Clipboard {
+    /// The track of its top row when it was copied.
+    pub from: u32 = 0
     priv items: Vec<(u64, Clip)>
     // The notes of its note clips, because the session forgets lists that nothing in it needs.
     priv lists: Vec<NoteList>
@@ -448,7 +452,7 @@ priv fn snapshot(s: Session, move clips: Vec<Clip>, top: u64, from: f64, length:
         c.link = .None
         items.push((row - top, move c))
     }
-    .Some(Clipboard { items, lists, range_length: length, curves })
+    .Some(Clipboard { from: if top < rows.len() { rows[top] } else { 0 }, items, lists, range_length: length, curves })
 }
 
 /// Copies the selected clips relative to the earliest start and the topmost selected row.

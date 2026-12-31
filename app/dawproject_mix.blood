@@ -156,7 +156,7 @@ priv fn mute_by_lane(mut t: session.Track, steps: [dawproject.Point]) {
                 while at < xs.len() && xs[at].beat < to { out.push(xs[at]); at += 1 }
                 if !last {
                     let (left, _) = session.cut_bends(xs, to)
-                    out[out.len() - 1].bend = left_bend(xs, out[out.len() - 1], to, left)
+                    out[out.len() - 1].bend = left_bend(xs, at, out[out.len() - 1], to, left)
                     out.push(session.Point { beat: to, value: level.value_at(std.f64.max(from, to - 0.0001)) })
                 }
             }
@@ -169,9 +169,9 @@ priv fn mute_by_lane(mut t: session.Track, steps: [dawproject.Point]) {
 }
 
 // The bend of the piece from `a` to `to`. `left` is that of the whole line up to `to`, of which `a` may be a later point.
-priv fn left_bend(xs: [session.Point], a: session.Point, to: f64, left: f64) -> f64 {
-    let next = xs.find_index({ x => x.beat > a.beat }) ?? return 0.0
-    if next == 0 || left == 0.0 { return 0.0 }
+// `next` is the first point after `a`.
+priv fn left_bend(xs: [session.Point], next: u64, a: session.Point, to: f64, left: f64) -> f64 {
+    if next == 0 || next >= xs.len() || left == 0.0 { return 0.0 }
     let start = xs[next - 1].beat
     if to <= start { return left }
     std.f64.clamp(left * (to - a.beat) / (to - start), -1.0, 1.0)
@@ -303,7 +303,7 @@ priv fn imported_effect(d: dawproject.Device, mut next: u32, mut lost: MixCounts
 }
 
 /// What an export could not take along, counted.
-priv struct DawprojectLost { effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0 }
+priv struct DawprojectLost { effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0, motions: u64 = 0 }
 
 priv const COMPRESSOR_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_OUTPUT]
 priv const GATE_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_RANGE]
@@ -343,6 +343,7 @@ priv fn export_mix(mut out: dawproject.Track, effects: [session.Device], lanes: 
     // A frozen recording has its effects in it.
     if !frozen {
         for d in effects {
+            lost.motions += d.motions.len()
             if exported_effect(d, mut lost) is .Some(x) { out.devices.push(x); ids.push(d.id) } else { lost.effects += 1 }
         }
     }
@@ -383,6 +384,7 @@ priv fn export_notes(lost: DawprojectLost) -> Vec<str> {
     let notes: Vec<str> = []
     if lost.effects > 0 { notes.push("${lost.effects} effect(s) without a counterpart in DAWproject left out.") }
     if lost.settings > 0 { notes.push("${lost.settings} effect setting(s) without a counterpart in DAWproject left out.") }
+    if lost.motions > 0 { notes.push("${lost.motions} control(s) that move by themselves stay still.") }
     if lost.lanes > 0 { notes.push("${lost.lanes} automation lane(s) without a counterpart in DAWproject left out.") }
     notes
 }
