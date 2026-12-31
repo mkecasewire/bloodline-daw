@@ -61,7 +61,7 @@ pub fn Set.on_timeline(mut s: Set, start: f64) {
                     longest = std.f64.max(longest, beats)
                 }
                 .Notes { clip, .. } => {
-                    t.note_clips.push(NoteClip { place: Place { start: at, ..clip.place.clone() }, ..clip.clone() })
+                    t.note_clips.push(NoteClip { place: Place { start: at, ..clip.place }, ..clip.clone() })
                     longest = std.f64.max(longest, clip.place.length)
                 }
             }
