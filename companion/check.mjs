@@ -226,6 +226,7 @@ console.log(`    ${JSON.stringify(plugin)}`)
 const N = 65536
 const noise = Float32Array.from({ length: N }, () => Math.random() - 0.5)
 const place = { bpm: 120, beatsPerBar: 4 }
+const near = (data, want) => assert.ok(data.every((x, i) => Math.abs(x - want(i)) < 1e-5), `${data.findIndex((x, i) => Math.abs(x - want(i)) >= 1e-5)}`)
 const play = (number, at = 0, left = noise) => companion.process(number, { left, right: left, at, ...place })
 const out = await play(plugin.plugin)
 assert.equal(out.left.length, N)
@@ -338,7 +339,6 @@ if (rude && companion.settings) {
   assert.ok(texts.length === 3 && Number(texts[1]) === 0.25, texts.join())
   const ones = new Float32Array(3000).fill(1)
   const lead = (points, at = 0) => companion.process(number, { left: ones, right: ones, at, ...place, moves: points.map(([frame, value, setting = 1]) => ({ at: frame, setting, value })) })
-  const near = (data, want) => assert.ok(data.every((x, i) => Math.abs(x - want(i)) < 1e-5), `${data.findIndex((x, i) => Math.abs(x - want(i)) >= 1e-5)}`)
   // Up to frame 1,300, down with a jump at 2,000, and level from 2,500 on. An unknown setting is left alone.
   const course = (i) => (i <= 1300 ? i / 1300 : i < 2000 ? 1 - (i - 1300) / 1398 : i < 2500 ? 0.8 - (i - 2000) / 1000 : 0.3)
   const { left } = await lead([[0, 0], [1300, 1], [1999, 0.5], [2000, 0.8], [2500, 0.3], [2999, 0.3], [0, 1, 77777], [0, 0.5, 5]])
@@ -386,6 +386,21 @@ if (rude && companion.settings) {
   near((await level()).left, () => 0.75)
   await companion.close(hand)
   step('it tells what a hand does in a window, and moves the other knobs there')
+}
+
+// Each pair of this one is louder than the one before.
+const drums = list.plugins.find((p) => p.name === 'Drums')
+if (drums) {
+  const { plugin: number, outputs: names } = await companion.open(drums.id, 48000)
+  assert.deepEqual(names, ['Out', ...[2, 3, 4, 5, 6, 7, 8].map((i) => `Drum ${i}`)])
+  const silence = new Float32Array(9000)
+  const hit = { left: silence, right: silence, at: 0, ...place, notes: [{ at: 100, key: 64, velocity: 0.25 }] }
+  const { outputs } = await companion.process(number, { ...hit, pairs: 8 })
+  for (const [pair, sides] of outputs.entries()) for (const side of sides) near(side, (i) => (i < 100 ? 0 : 0.125 * (pair + 1)))
+  await companion.reset(number)
+  near((await companion.process(number, hit)).right, (i) => (i < 100 ? 0 : 0.125))
+  await companion.close(number)
+  step('all eight outputs of an instrument come back in their places')
 }
 
 // The instrument next to it says exactly when its keys are down.
