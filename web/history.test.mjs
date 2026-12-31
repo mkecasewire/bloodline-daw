@@ -15,6 +15,11 @@ test('length includes leading silence and ends at the last clip end, regardless 
   assert.deepEqual(summary(save({ tracks, clips: [], bpm: 120 })), { tracks: 2, clips: 0, seconds: 0 })
 })
 
+test('notes keep their length in beats', () => {
+  const clips = [{ track: 1, start: 80, dur: 16, tempo: 60 }]
+  assert.equal(summary(save({ tracks: [{ id: 1 }], clips, bpm: 120 })).seconds, 48)
+})
+
 const minute = 60_000
 const hour = 60 * minute
 const day = 24 * hour

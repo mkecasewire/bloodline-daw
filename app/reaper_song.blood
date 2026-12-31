@@ -78,10 +78,12 @@ pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], v
     c.strips(project)
     for i in 0..project.tracks.len() { c.track(project, i, vst) }
     c.tell(project)
+    if project.first_bar > 1 { c.left_out.push("Bar numbers that begin with ${project.first_bar}. The song begins with bar 1 here.") }
     let conversion = move c
     let set = move conversion.set
     let guessed = conversion.guessed > 0
     let (song, report) = song_of(name, set, ids, vst, [], .Some(move conversion.ready))
+    if project.first_bar < 1 { song.one = (1 - project.first_bar).to_u32() }
     let places = [t.id for t in song.tracks]
     // A set of Live has one switch for all sends to a return, and no crossfades between warped clips.
     for i in 0..project.tracks.len() {

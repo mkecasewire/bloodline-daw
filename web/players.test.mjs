@@ -17,7 +17,8 @@ async function rig(t, { settings = new Map(), named = ['Keys', 'Pads'] } = {}) {
   const access = { inputs: new Map(ports.map((port) => [port.id, port])) }
   const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { requestMIDIAccess: async () => access } })
-  t.after(() => Object.defineProperty(globalThis, 'navigator', before))
+  // Node 20 has none of its own.
+  t.after(() => (before ? Object.defineProperty(globalThis, 'navigator', before) : delete globalThis.navigator))
   // The audio clock is that of the page.
   const context = { state: 'running', get currentTime() { return x.time }, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 1000 }) }
   const takes = createLiveTakes({

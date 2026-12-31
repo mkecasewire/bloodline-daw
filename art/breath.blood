@@ -1,0 +1,202 @@
+/// The mouth of the choir and the pipes of the winds, for Bloodline's instrument windows.
+/// what=0: a mouth in 25 pictures, from A over E, I and O to U. what=1: flute, reed and brass, each in five shapes of its bore.
+namespace bloodshot.breath
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv const MOUTHS: u64 = 25
+priv const PIPES: u64 = 15
+priv const BORES: u64 = 5
+// How far the pipes lie to the left, which leaves room for the air.
+priv const SHIFT: f32 = -0.25
+priv const AROUND: u64 = 96
+
+/// One solid of a picture: its mesh, where it stands and what it is made of.
+priv struct Piece { mesh: bloodshot.MeshId, pose: bloodshot.Transform3D, look: bloodshot.Material3D }
+
+pub struct Stage { priv shots: Vec<Vec<Piece>>, priv card: bloodshot.MeshId, priv mouth: bool }
+
+impl bloodshot.Painter for Stage {
+    fn draw(r: Stage, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("breath", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let shot = std.num.min(std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5).to_u64(), r.shots.len() - 1)
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 14.0, 0.0), v(0.0, 0.0, 0.0), 13.6, 0.24, 1.38, 40.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 64u32, bounces: 5u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: if r.mouth { v(0.10, 0.09, 0.12) } else { v(0.26, 0.27, 0.30) }, exposure: 1.0
+            })
+            for piece in r.shots[shot] { stage.scene3d.instance(piece.mesh, piece.pose, piece.look) }
+            let up = v(0.0, 0.0, -1.0)
+            if r.mouth {
+                stage.scene3d.area_light(r.card, v(-2.4, 4.6, -3.0), v(0.0, 0.2, 0.0), up, 2.2, 1.6, v(150.0, 138.0, 125.0))
+                stage.scene3d.area_light(r.card, v(3.6, 3.0, 1.8), v(0.0, 0.2, 0.0), up, 0.8, 2.4, v(26.0, 30.0, 58.0))
+            } else {
+                stage.scene3d.area_light(r.card, v(-1.0, 5.4, -4.2), v(0.0, 0.0, 0.0), up, 9.0, 1.2, v(250.0, 240.0, 225.0))
+                stage.scene3d.area_light(r.card, v(2.0, 4.0, 4.4), v(0.0, 0.0, 0.0), up, 8.0, 0.6, v(50.0, 60.0, 80.0))
+            }
+        }
+    }
+}
+
+// The mouth
+
+// Half the width and height of the opening, how thick the lips are, and how far they come forward, for A, E, I, O and U.
+priv const VOWELS: [(f32, f32, f32, f32); 5] = [
+    (0.62, 0.50, 0.21, 0.00), (0.80, 0.27, 0.21, 0.00), (0.92, 0.12, 0.19, 0.00), (0.35, 0.42, 0.26, 0.20), (0.18, 0.16, 0.29, 0.34)
+]
+
+priv fn lips(at: f32) -> bloodshot.Mesh3D {
+    let k = std.num.min(at.to_u64(), 3)
+    let t = at - k.to_f32()
+    let (a, b) = (VOWELS[k], VOWELS[k + 1])
+    let (wide, high, thick, front) = (mix(a.0, b.0, t), mix(a.1, b.1, t), mix(a.2, b.2, t), mix(a.3, b.3, t))
+    // Flat mouths have pointed corners, round ones have none.
+    let corner = std.f32.clamp(1.25 - high / wide, 0.0, 1.0) * 0.75
+    let rings: Vec<Vec<bloodshot.V3>> = []
+    for i in 0..AROUND {
+        let u = std.f32.TAU * i.to_f32() / AROUND.to_f32()
+        let (c, s) = (std.f32.cos(u), std.f32.sin(u))
+        // The upper lip dips in its middle; up in the picture is towards -z.
+        let dip = if s < 0.0 { 0.10 * std.f32.exp(-c * c * 26.0) * (1.0 - front) } else { 0.0 }
+        let lower = 1.03 + 0.13 * s
+        let r = thick * mix(1.0, 0.30 + 0.70 * std.f32.abs(s), corner) * lower
+        let ring: Vec<bloodshot.V3> = []
+        for j in 0..28u64 {
+            let q = std.f32.TAU * j.to_f32() / 28.0
+            let out = r * (1.0 + std.f32.cos(q))
+            let x = (wide + out) * c
+            let z = (high + out) * s + dip * (0.5 + 0.5 * std.f32.cos(q))
+            ring.push(v(x, 0.10 + front + r * 0.9 * std.f32.sin(q) + 0.10 * (1.0 - c * c), z))
+        }
+        rings.push(ring)
+    }
+    bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, closed_v: true })
+}
+
+priv fn mouths(mut g: bloodshot.Geometry3D) -> Vec<Vec<Piece>> {
+    let wall = bloodshot.Mesh3D {}
+    wall.push_box(v(-8.0, -1.6, -8.0), v(8.0, -1.4, 8.0), 1.0)
+    let back = g.add(wall)
+    let ball = g.add(bloodshot.Mesh3D.sphere(1.0, 5))
+    let teeth = g.add(bloodshot.Mesh3D.slab(v(0.25, 0.20, 0.36), 0.09))
+    let out: Vec<Vec<Piece>> = []
+    for i in 0..MOUTHS {
+        let at = 4.0 * i.to_f32() / (MOUTHS - 1).to_f32()
+        let k = std.num.min(at.to_u64(), 3)
+        let (a, b) = (VOWELS[k], VOWELS[k + 1])
+        let (wide, high) = (mix(a.0, b.0, at - k.to_f32()), mix(a.1, b.1, at - k.to_f32()))
+        let shot: Vec<Piece> = [
+            Piece { mesh: back, pose: bloodshot.Transform3D {}, look: bloodshot.Material3D { albedo: v(0.030, 0.018, 0.040), roughness: 0.85 } }
+            Piece { mesh: g.add(lips(at)), pose: bloodshot.Transform3D {}, look: bloodshot.Material3D { albedo: v(0.52, 0.018, 0.035), roughness: 0.34, clearcoat: 0.8, coat_roughness: 0.12, coat_ior: 1.5 } }
+            Piece { mesh: ball, pose: bloodshot.Transform3D { origin: v(0.0, -0.62, high + 0.02) }.scaled(std.f32.max(0.24, wide * 0.72), 0.34, 0.38), look: bloodshot.Material3D { albedo: v(0.42, 0.06, 0.07), roughness: 0.35, clearcoat: 0.4 } }
+        ]
+        if wide > 0.5 {
+            for n in 0..8 {
+                let x = (n.to_f32() - 3.5) * 0.26
+                if std.f32.abs(x) < wide - 0.02 { shot.push(Piece { mesh: teeth, pose: bloodshot.Transform3D { origin: v(x, -0.30 - 0.10 * x * x, -high - 0.02 + 0.10 * x * x) }, look: bloodshot.Material3D { albedo: v(0.80, 0.77, 0.70), roughness: 0.25, clearcoat: 0.5 } }) }
+            }
+        }
+        out.push(shot)
+    }
+    out
+}
+
+// The pipes. Each lies along x and is blown from the left.
+
+priv fn metal(r: f32, g: f32, b: f32, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(r, g, b), metallic: 1.0, roughness: rough } }
+
+// How wide a pipe is at a place from 0 to 1. `bore` goes from 0 to 1.
+priv fn width_at(model: u64, bore: f32, t: f32) -> f32 {
+    match model {
+        // A flute that becomes a bottle: the far end grows into a body.
+        0 => mix(0.15, if t < 0.42 { 0.15 } else { 0.15 + 0.53 * std.f32.smoothstep(0.42, 0.62, t) }, bore)
+        // A straight reed pipe that becomes a cone.
+        1 => mix(0.17 + 0.20 * std.f32.pow(std.f32.max(0.0, (t - 0.86) / 0.14), 1.6), 0.09 + 0.48 * t + 0.20 * std.f32.pow(std.f32.max(0.0, (t - 0.90) / 0.10), 1.6), bore)
+        // Brass: a narrow tube with a late flare, or a wide one that opens all the way.
+        _ => mix(0.075 + 0.72 * std.f32.pow(t, 11.0), 0.08 + 0.32 * t + 0.62 * std.f32.pow(t, 5.0), bore)
+    }
+}
+
+priv fn pipe(model: u64, bore: f32, half: f32) -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    let steps: u64 = 90
+    for i in 0..steps + 1 { let t = i.to_f32() / steps.to_f32(); path.push(p(width_at(model, bore, t), half * (2.0 * t - 1.0))) }
+    if model == 0 {
+        // The end of a stopped flute is closed.
+        let end = width_at(0, bore, 1.0)
+        path.push(p(end * 0.94, half + 0.05))
+        path.push(p(mix(end * 0.82, 0.0, if bore > 0.1 { 1.0 } else { 0.0 }), half + 0.06))
+        if bore <= 0.1 { path.push(p(end * 0.78, half - 0.6)) }
+    } else {
+        // The inside of the bell.
+        for i in 0..24u64 { let t = 1.0 - 0.014 * i.to_f32(); path.push(p(width_at(model, bore, t) * 0.95, half * (2.0 * t - 1.0) + if i == 0 { 0.02 } else { 0.0 })) }
+    }
+    bloodshot.Mesh3D.lathe(path, 96)
+}
+
+priv fn pipes(mut g: bloodshot.Geometry3D) -> Vec<Vec<Piece>> {
+    let table = bloodshot.Mesh3D {}
+    table.push_box(v(-20.0, -1.6, -20.0), v(20.0, -1.35, 20.0), 1.0)
+    let ground = g.add(table)
+    // Along x, with the far end to the right.
+    let lying = bloodshot.Transform3D.align_y(v(SHIFT, 0.0, 0.0), v(1.0, 0.0, 0.0))
+    let half: f32 = 3.7
+    let key = g.add(bloodshot.Mesh3D.lathe([p(0.0, 0.0), p(0.15, 0.0), p(0.16, 0.03), p(0.15, 0.06), p(0.12, 0.045), p(0.06, 0.028), p(0.0, 0.022)], 48))
+    let hole = g.add(bloodshot.Mesh3D.lathe([p(0.0, 0.0), p(0.075, 0.0), p(0.0, 0.004)], 40))
+    let lip_plate = g.add(bloodshot.Mesh3D.sphere(1.0, 5))
+    let cup = g.add(bloodshot.Mesh3D.lathe([p(0.075, 0.0), p(0.08, 0.25), p(0.13, 0.42), p(0.27, 0.56), p(0.30, 0.72), p(0.28, 0.75), p(0.22, 0.72), p(0.0, 0.50)], 72))
+    let beak = g.add(bloodshot.Mesh3D.lathe([p(0.17, 0.0), p(0.17, 0.35), p(0.13, 0.62), p(0.07, 0.90), p(0.0, 0.92)], 72))
+    let out: Vec<Vec<Piece>> = []
+    for i in 0..PIPES {
+        let model = i / BORES
+        let bore = (i % BORES).to_f32() / (BORES - 1).to_f32()
+        let brass = metal(0.86, 0.60, 0.24, 0.22)
+        let silver = metal(0.80, 0.81, 0.84, 0.20)
+        let black = bloodshot.Material3D { albedo: v(0.020, 0.018, 0.018), roughness: 0.30, clearcoat: 0.7, coat_roughness: 0.12, coat_ior: 1.5 }
+        let body = if model == 0 { if bore > 0.6 { bloodshot.Material3D { albedo: v(0.10, 0.20, 0.13), roughness: 0.12, clearcoat: 1.0, coat_roughness: 0.05 } } else { silver.clone() } } else if model == 1 { if bore > 0.6 { brass.clone() } else { black.clone() } } else { brass.clone() }
+        let shot: Vec<Piece> = [
+            Piece { mesh: ground, pose: bloodshot.Transform3D {}, look: bloodshot.Material3D { albedo: v(0.022, 0.026, 0.032), roughness: 0.75 } }
+            Piece { mesh: g.add(pipe(model, bore, half)), pose: lying, look: body }
+        ]
+        // Keys along the pipe, on top of it.
+        let keys: u64 = if model == 0 { 9 } else if model == 1 { 10 } else { 3 }
+        for n in 0..keys {
+            let t = if model == 2 { 0.42 + 0.055 * n.to_f32() } else { 0.36 + 0.055 * n.to_f32() }
+            if model == 0 && bore > 0.3 { continue }
+            let y = width_at(model, bore, t)
+            let size: f32 = if model == 2 { 0.95 } else { std.f32.clamp(y / 0.16, 0.8, 1.25) }
+            shot.push(Piece { mesh: key, pose: bloodshot.Transform3D { origin: v(SHIFT + half * (2.0 * t - 1.0), y - 0.01, 0.0) }.scaled(size, if model == 2 { 6.0 } else { 1.2 }, size), look: if model == 1 && bore <= 0.6 { silver.clone() } else if model == 0 { silver.clone() } else { metal(0.92, 0.88, 0.80, 0.18) } })
+        }
+        match model {
+            0 => {
+                shot.push(Piece { mesh: lip_plate, pose: bloodshot.Transform3D { origin: v(SHIFT - half + 0.75, 0.075, 0.0) }.scaled(0.38, 0.12, 0.23), look: silver.clone() })
+                shot.push(Piece { mesh: hole, pose: bloodshot.Transform3D { origin: v(SHIFT - half + 0.75, 0.195, 0.0) }.scaled(1.5, 1.0, 1.0), look: bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), roughness: 0.9 } })
+            }
+            1 => shot.push(Piece { mesh: beak, pose: bloodshot.Transform3D.align_y(v(SHIFT - half + 0.02, 0.0, 0.0), v(-1.0, 0.0, 0.0)).scaled(mix(1.0, 0.62, bore), 0.72, mix(1.0, 0.62, bore)), look: black.clone() })
+            _ => shot.push(Piece { mesh: cup, pose: bloodshot.Transform3D.align_y(v(SHIFT - half + 0.02, 0.0, 0.0), v(-1.0, 0.0, 0.0)).scaled(0.9, 0.8, 0.9), look: silver.clone() })
+        }
+        out.push(shot)
+    }
+    out
+}
+
+priv fn film(what: u64) -> bloodshot.Scene<Stage> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let shots = if what == 0 { mouths(mut g) } else { pipes(mut g) }
+    let stage = Stage { shots: move shots, card: g.add(bloodshot.Mesh3D.panel()), mouth: what == 0 }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1100))
+    bloodshot.Scene<Stage> { title: "Breath", duration_ns: bloodshot.ms(1100), rig: move stage, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "what", domain: .Look, initial: 0.0, min: 0.0, max: 1.0, help: "0 the mouth, 1 the pipes" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(n: u64) -> Result<bloodshot.Scene<Stage>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}

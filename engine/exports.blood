@@ -76,6 +76,14 @@ pub fn bl_sample_piece_ready(handle: u64, id: u32, piece: u32) -> bool {
     e.ready_sample_piece(id, piece.to_u64())
 }
 
+/// Whether a clip of the plan was silent for a moment because a piece of its recording was not there.
+@export("bl_sample_missed")
+pub fn bl_sample_missed(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.missed_piece()
+}
+
 /// Drops one piece of a paged sample to free memory.
 @export("bl_sample_drop_piece")
 pub fn bl_sample_drop_piece(handle: u64, id: u32, piece: u32) -> bool {
@@ -728,6 +736,17 @@ pub fn bl_flac_fdec_frame_f32(handle: u64, packet: [u8], scale: u32, mut out: [f
     d.count += 1
     d.frames += found.samples_per_channel
     samples.to_i32()
+}
+
+/// Has a frame-indexed FLAC decoder go on with frame `frame` of the file, counted from 0, before it has decoded any.
+@export("bl_flac_fdec_from")
+pub fn bl_flac_fdec_from(handle: u64, frame: u32) -> bool {
+    let .Some(d) = std.hot.try_box_take<FlacFrameDecState>(handle) else { return false }
+    defer { std.hot.box_put<FlacFrameDecState>(handle, move d) }
+    if d.failed || d.last || d.count > 0 { return false }
+    d.count = frame.to_u64()
+    d.frames = d.count * d.min_block
+    true
 }
 
 /// Frees a frame-indexed FLAC decoder and its buffers.

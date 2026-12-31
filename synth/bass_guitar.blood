@@ -100,6 +100,8 @@ priv struct BgVoice {
     /// Passive 1-pole tone filter state.
     tone_lp: f64 = 0.0
     tone_a: f64 = 0.5
+    /// What the output has beside its wave, after a bend that comes at once has cut a period short.
+    rest: f64 = 0.0
     /// Last output sample for voice-level tracking.
     level: f64 = 0.0
 }
@@ -333,6 +335,7 @@ priv fn bg_seed_string(mut v: BgVoice, p: BgParams, velocity: f64, style: u32) {
     let tone_hz = 250.0 * std.f64.pow(24.0, p.tone)
     v.tone_a = 1.0 - std.f64.exp(-BG_TAU * std.num.clamp(tone_hz, 80.0, 0.44 * p.rate) / p.rate)
     v.tone_lp = 0.0
+    v.rest = 0.0
 
     // Keep white-noise power spectral density constant across sample rates (48 vs 96 kHz).
     let psd_scale = std.f64.sqrt(p.rate / 48_000.0)
@@ -599,6 +602,7 @@ pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -
     let rate = b.rate
     let env_track = std.f64.exp(-1.0 / (0.04 * rate))
     let trans_a = 1.0 - std.f64.exp(-BG_TAU * 4200.0 / rate)
+    let rest_a = 1.0 - std.f64.exp(-BG_TAU * 5.0 / rate)
 
     for v in mut b.voices_arr {
         if !v.active { continue }
@@ -666,7 +670,8 @@ pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -
 
             // Passive bass tone low-pass filter.
             v.tone_lp += v.tone_a * (out - v.tone_lp)
-            out = v.shine.next(v.tone_lp)
+            v.rest += rest_a * (v.tone_lp - v.rest)
+            out = v.shine.next(v.tone_lp - v.rest)
 
             // Voice-stealing / shedding fade-out (5 ms).
             if v.fading {
