@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 133
+priv const VERSION: u64 = 134
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -58,7 +58,7 @@ priv struct Opened {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
-    // Where the one list of an import was up to version 132.
+    // Where the one list of an import was up to version 133.
     @std.Json(omit_empty)
     imported: Option<ImportList> = .None
 }

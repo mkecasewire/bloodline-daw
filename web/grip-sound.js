@@ -1,4 +1,5 @@
 // Plays the grip that was clicked in the panel "Chords to play", strummed on Strings. It needs no track.
+import { toEars } from './to-ears.js'
 import { planSeconds } from './wasm.js'
 
 /**
@@ -33,7 +34,7 @@ export function createGripSound({ context, plan, make, report }) {
       const level = ctx.createGain()
       source.buffer = buffer
       source.connect(level)
-      level.connect(ctx.destination)
+      level.connect(toEars(ctx))
       source.onended = () => level.disconnect()
       source.start()
       last = level

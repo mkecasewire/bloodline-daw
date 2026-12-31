@@ -183,6 +183,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Drum { menu } => drum_menu(mut v, m, menu)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
+        .KickTo => kick_menu(mut v, m)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)
         .FindParts => find_parts_panel(mut v, m)
