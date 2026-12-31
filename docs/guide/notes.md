@@ -56,6 +56,10 @@ less background sound.
 | Remove notes | Select them and press Delete or Backspace. |
 | See more | Use **Zoom +** and **Zoom −**. Scroll with the wheel, use Shift+wheel to move sideways or Ctrl+wheel to zoom. |
 
+Press **Shift+W** to see the whole clip again, or find [Show the whole clip](app) with **Ctrl+K**. A clip that was
+whole in view stays so when you make it longer in the arrangement. If you repeat it there with
+**Alt+Shift+drag**, the editor stays on it. Click a copy to open that one.
+
 Drag beyond the edge to scroll as you work. Playback cuts a note short if it
 reaches the clip boundary or another note of the same pitch.
 
@@ -123,6 +127,12 @@ is in the way, or you are editing a launcher clip, Step by step stops and tells 
 
 Each step counts as one undo step (**Ctrl+Z**). Step by step ends when you turn it off, start
 playback, or close the editor.
+
+## Fill a row with hits
+
+On a track with a drum machine or a sampled drum kit, turn on **Draw** and drag along a row. Every step of the grid gets a hit,
+and those that are there stay as they are. The whole drag is one step to undo. For one long hit, hold **Alt** while you
+drag, or drag the right end of a hit. Other instruments always draw one long note.
 
 ## Change a drum clip as steps
 

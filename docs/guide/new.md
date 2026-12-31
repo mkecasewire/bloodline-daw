@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
+- **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
+  the whole clip, and the editor stays on it when you repeat it. [Show the whole clip](app) Read more in [Notes](notes.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that

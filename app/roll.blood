@@ -66,6 +66,8 @@ pub enum RollMsg {
     /// Shows only some keys, or all of them if that is chosen already; see `Fold`.
     Fold { to: Fold }
     Zoom { closer: bool }
+    /// Shows the clip from its start to its end.
+    Whole
     Quantise
     Strength { percent: f64 }
     /// Whether quantising takes the bends, modulation and pressure of the clip along.
@@ -284,13 +286,15 @@ pub fn Roll.grid_h(r: Roll) -> f64 { std.f64.max(1.0, r.h - ROLL_TOOLS_H - ROLL_
 
 /// Shows the list of a clip that starts at beat `start`, is a window of `dur` beats on it from `offset` on.
 /// False, changing nothing, for an invalid note or window. The first list is shown whole. After that the zoom stays and
-/// the view goes along with the notes, until `forget_view`.
+/// the view goes along with the notes, until `forget_view`. A clip that was in view from end to end stays so when its length changes.
 pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) -> bool {
     if !(start >= 0.0 && start <= session.MAX_BEATS && offset >= 0.0 && offset <= session.MAX_BEATS && dur >= notes.MIN_LENGTH && dur <= session.MAX_BEATS) {
         return false
     }
     let .Some((list, picked, _)) = settled([(n, false) for n in xs]) else { return false }
     let moved = start - offset - r.origin
+    let right = r.beat_at(r.grid_w())
+    let grown = std.f64.abs(dur - (r.to - r.from)) > 0.000001 && r.left <= r.from + 0.000001 && right >= r.to - 0.000001
     r.restore_rest()
     r.list = list
     r.picked = picked
@@ -307,6 +311,11 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     r.drew = false
     if r.zoom > 0.0 {
         r.left += moved
+        if grown {
+            // Beside others, the view only gets wider.
+            let alone = r.clips.len() < 2
+            r.fit_time(if alone { r.from } else { std.f64.min(r.left, r.from) }, if alone { r.to } else { std.f64.max(right + moved, r.to) })
+        }
         r.refit()
     } else {
         r.zoom = r.grid_w() / dur
@@ -408,7 +417,8 @@ pub fn Roll.hint(r: Roll) -> str {
         }
         .Ramp => if r.drawing { "Drag across the columns to draw them. With several notes selected, only those change. Press V to select." }
             else { "Drag to put the columns on a line. With several notes selected, only those change. Press D to draw them." }
-        _ => if r.drawing { "Click to add a note, or drag to draw its length. Press V to select, or N to add a note by key." } else { "Drag to select notes, double-click to add one. Press D to draw, or N to add a note by key." }
+        _ => if r.drawing && !r.drums.is_empty() && r.unit(false) > 0.0 { "Click to add a hit, or drag along the row for one on every step. Hold Alt for one long hit. Press V to select." }
+            else if r.drawing { "Click to add a note, or drag to draw its length. Press V to select, or N to add a note by key." } else { "Drag to select notes, double-click to add one. Press D to draw, or N to add a note by key." }
     }
 }
 
@@ -472,9 +482,14 @@ pub fn Roll.show_row(mut r: Roll) {
         from = std.f64.min(from, c.from)
         to = std.f64.max(to, c.to)
     }
+    r.fit_time(from, to)
+    r.clamp()
+}
+
+// Shows the time between two beats. `clamp` follows.
+priv fn Roll.fit_time(mut r: Roll, from: f64, to: f64) {
     r.zoom = r.grid_w() / (to - from)
     r.left = from
-    r.clamp()
 }
 
 /// The shown clips on the track of the edited one.
@@ -894,6 +909,11 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
                 box_rest(mut r, d, t)
                 return true
             }
+            if r.hits_along(d, t) is .Some(hits) {
+                let xs = [(n, false) for n in d.list]
+                for n in hits { xs.push((n, true)) }
+                return r.preview(move xs)
+            }
             let start = std.f64.max(r.from, r.before(d.beat, r.unit(d.from.alt)))
             let end = std.f64.max(r.before(start, r.some_unit()) + r.some_unit(), r.after(r.beat_at(t.x), unit))
             let xs = [(n, false) for n in d.list]
@@ -942,6 +962,34 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
         .Shape { tool } => r.shape(tool, d, t)
         .Ramp | .Line { .. } | .None => true
     }
+}
+
+// On a track with drums, a drag along a row to another step of the grid puts a hit on every step from the press on that has none,
+// as in the Steps view. `.None` where it draws one note: on the step of the press, without the grid, and for other instruments.
+priv fn Roll.hits_along(r: Roll, d: RollDrag, t: Touch) -> Option<Vec<notes.Note>> {
+    let w = r.unit(t.alt)
+    if r.drums.is_empty() || w <= 0.0 { return .None }
+    let reached = std.f64.clamp(r.beat_at(t.x), r.from, r.to - notes.MIN_LENGTH)
+    let line = r.before(std.f64.min(d.beat, reached), w)
+    let last = r.before(std.f64.max(d.beat, reached), w)
+    if last - line < 0.0001 { return .None }
+    let pitch = if r.lock { r.locked(d.pitch) } else { d.pitch }
+    let row = [n for n in d.list if n.pitch == pitch && n.start + r.origin >= r.from && n.start + r.origin < r.to]
+    let out: Vec<notes.Note> = []
+    let before: Option<f64> = if line > r.from { .Some(std.f64.max(r.from, r.before(line - 0.0001, w))) } else { .None }
+    while line < last + 0.0001 {
+        let start = std.f64.max(r.from, line)
+        let next = r.after(line + 0.0001, w)
+        // A hit counts for the nearest step that the clip has, and halfway between two for the first, as in the Steps view.
+        let from = if before is .Some(b) { (b + start) / 2.0 + 0.000001 } else { r.from }
+        let to = if next <= r.to - notes.MIN_LENGTH { (start + next) / 2.0 + 0.000001 } else { r.to }
+        if !row.any({ n => n.start + r.origin >= from && n.start + r.origin < to }) {
+            out.push(notes.Note { start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, next) - start), pitch, velocity: NEW_VELOCITY })
+        }
+        before = .Some(start)
+        line = next
+    }
+    .Some(out)
 }
 
 // Selects the notes touched by the box from the press to the pointer; with Shift, besides `before`, those selected then.
@@ -1305,6 +1353,12 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         }
         .Zoom { closer } => {
             r.zoom_at(r.middle(), if closer { 1.5 } else { 1.0 / 1.5 })
+            return
+        }
+        .Whole => {
+            r.fit_time(r.from, r.to)
+            r.centre()
+            r.clamp()
             return
         }
         _ => drop_quantise(mut r)

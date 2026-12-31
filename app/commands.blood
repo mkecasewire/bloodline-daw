@@ -353,6 +353,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
         Command { name: "Draw notes", msg: .Roll { msg: .Tool { drawing: true } }, needs: .Notes, lanes: true },
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
+        Command { name: "Show the whole clip", keys: "Shift+W", msg: .Roll { msg: .Whole }, needs: .Notes },
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
         Command { name: "Write a second voice…", msg: .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, needs: .Notes, lanes: true },
