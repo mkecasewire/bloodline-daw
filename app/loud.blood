@@ -11,6 +11,8 @@ priv const FAR_TOO_LOUD: f64 = 4.0
 
 /// Turns the switch, for this person and browser.
 pub fn Model.switch_loud_guard(mut m: Model) {
+    // A click closes what is open. The preferences stay.
+    m.menu = .Preferences { page: .Audio }
     m.prefs.loud_guard = !m.prefs.loud_guard
     m.ask(LOUD_GUARD, if m.prefs.loud_guard { 1.0 } else { 0.0 })
     m.stale = true
