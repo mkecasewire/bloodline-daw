@@ -10,6 +10,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
   and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and all audio
+  inside. Instruments and stretched clips become finished sound, and a list says what stays behind. [Save as AAF session…](app)
+  Read more in [Export](export.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).

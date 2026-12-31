@@ -606,6 +606,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Aaf { msg: action } => aaf_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
         .ReaperSave { msg: action } => m.on_reaper_save(action)
+        .AafSave { msg: action } => m.on_aaf_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Hydrogen { msg: action } => hydrogen_command(mut m, action)
