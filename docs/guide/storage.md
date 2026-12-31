@@ -8,16 +8,18 @@ where you left off.
 
 ## Several songs
 
-Open the project menu and choose **Songs…** to see every song with its length and size.
+Open the project menu and choose **Project › Songs…** to see every song with its length and size.
 **Open** switches to one, and Bloodline saves the song you leave. **Copy** makes a second one to
 try things on. **Delete…** asks first, and you can't undo it. The song you used last opens by itself.
 
-**New project**, **Load the demo song**, **Open file** and the imports from Ableton and REAPER
+![Open Project and choose Songs, just below Rename.](storage.png)
+
+**New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
 start a new song. The one you had open stays in the list.
 
 ## Back up all songs
 
-Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
+Open the project menu and choose **Project › Back up all songs…**, then **Back up**. You get one
 `.bloodbackup` file with all songs, their recordings, your own sounds, and your theme and size.
 Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
 download it, and more than 1 GB comes as several files. Keep all of them.

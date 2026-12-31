@@ -3,7 +3,9 @@
 [First song and guide index](README.md) · [Coming from Ableton Live](from-ableton.md) · [Files and formats](files.md) · [Mixing](mixing.md)
 
 Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. It becomes a new song,
-and the one you had open stays under **Songs…** in the project menu.
+and the one you had open stays under **Project › Songs…** in the project menu.
+
+![Open the project menu and choose Import, then Import from Ableton.](ableton.png)
 
 1. Click the project name at the top left and choose **Import › Import from Ableton…**, then
    **Open one set…**. Or drop the `.als` file on the page. Easier still: drop the whole folder of the project, and its

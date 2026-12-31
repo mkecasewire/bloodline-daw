@@ -12,6 +12,8 @@ as a new song.
 2. Click the project name and choose **Finish and share › Send tracks…**. For one track you can also open the arrow beside its name and choose **Export › Send as a file…**.
 3. Find the `.bloodtracks` download. Check for a missing audio warning before you share it. Send the file yourself.
 
+![In the project menu, choose Finish and share, then Send tracks at the bottom.](sharing.png)
+
 The file carries clips, notes, effects, volume and recordings. A group brings its
 members. Select a return too if you want to include it. Effects on **Main** stay behind.
 
