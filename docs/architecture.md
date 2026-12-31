@@ -1634,6 +1634,8 @@ that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the
 `web/guard.js` is last before the speakers, for the first and the second output. Over +12 dBFS for more than 10 ms, or with a value that is
 not finite, it fades out in 5 ms and stays silent; the worklet reports, then says `tooLoud`. The page asks `app_loudest` for the track
 by the meters of that report, and `goOn` brings the sound back. Request 933 has the switch, 1 for on, kept in the setting `loudGuard`.
+Previews do not pass the worklet, so `web/to-ears.js` ends in the same guard, `web/guard-worklet.js`; each call of `toEars` ends its silence.
+It is loaded when an output opens. Until it is there, or if the browser cannot load it, nothing goes to the speakers there unless the switch is off.
 `web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
 found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
 setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
@@ -4052,6 +4054,12 @@ at each 72-pixel boundary. A second video element reads thumbnails on idle callb
 cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
+`web/film.js` keeps the frame rate of each video in this browser and brings it back with `app_video_rate`.
+
+After another tempo the video begins on the same beat, and what belongs to a picture stays with it (`keep_with_film` in
+`session/video.blood`): a name on a cut or between two sixteenths, and audio at its own speed whose recording began with the video.
+When a tempo edit puts such a marker on a sixteenth, its optional `film` flag keeps it with the picture on the next edit,
+even after a reload. Moving the marker by hand or changing the video clears the flag.
 
 With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice

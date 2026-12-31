@@ -70,6 +70,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     constructor() {
       this.sampleRate = 48000
       this.state = 'running'
@@ -176,6 +177,7 @@ test('createAudio keeps at most two chunk writes in flight at once', async () =>
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     constructor() {
       this.sampleRate = 48000
       this.state = 'running'
@@ -269,6 +271,7 @@ test('after a crash the streams of plugins wait for the new engine, and none sta
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     sampleRate = 48000
     state = 'running'
     destination = {}
@@ -279,7 +282,8 @@ test('after a crash the streams of plugins wait for the new engine, and none sta
   globalThis.AudioWorkletNode = class {
     sent = []
     port = { postMessage: ({ type }) => this.sent.push(type) }
-    constructor() { nodes.push(this) }
+    // Previews have a guard of their own.
+    constructor(context, name) { if (name !== 'bloodline-preview-guard') nodes.push(this) }
     connect() {}
     disconnect() {}
   }
@@ -314,6 +318,7 @@ test('one live plan streams long PCM through advancing reports and seek, but lau
   let port, plans = 0
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     sampleRate = 48000
     state = 'running'
     audioWorklet = { addModule: async () => {} }
@@ -373,6 +378,7 @@ test('packed recordings and those at another rate are read in pieces', async t =
   let port
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     sampleRate = 48000
     state = 'running'
     audioWorklet = { addModule: async () => {} }
