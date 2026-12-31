@@ -32,7 +32,7 @@ const REQUEST = { rest: 0, at: 0, countIn: 4, step: 2, fixed: 0, grid: 2, sounds
  * A page around the real engine: a song of silence at 120 with track 1. `played(frame)` is what the musician plays at a
  * frame of the context. `answers` replaces what the engine says to launches.
  */
-function stage({ request = {}, played = () => 0, answers, lost } = {}) {
+function stage({ request = {}, played = () => 0, answers, lost, gaps } = {}) {
   globalThis.currentFrame = 0
   const log = []
   const out = []
@@ -87,7 +87,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
   let stopAt = Infinity
   const recorded = () => {
     const to = Math.min(currentFrame, stopAt)
-    return { startTime: from / RATE, channels: [Float32Array.from({ length: to - from }, (_, i) => played(from + i - LATE))] }
+    return { startTime: from / RATE, gaps, channels: [Float32Array.from({ length: to - from }, (_, i) => played(from + i - LATE))] }
   }
   const recorder = {
     start: () => ((from = currentFrame), log.push(['record'])),
@@ -128,6 +128,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
       }
       return id
     },
+    keepGaps: (ids, recording) => log.push(["marks", ids, recording.gaps]),
     again: () => {},
     plan,
     stop: () => log.push(['stop song']),
@@ -348,4 +349,15 @@ test('ten minutes of stereo reach the engine during recording and launch on the 
   assert.deepEqual(launched, ['bar', at])
   assert.equal(fed, frames)
   assert.deepEqual(stored[0][1].channels, channels)
+})
+
+test('marks in a recorded cell follow the first beat and omit the count-in', async () => {
+  const s = stage({ gaps: [{ at: 100, frames: 60 }, { at: BAR - RATE + LATE + 40, frames: 120 }] })
+  await s.to(RATE)
+  const begun = s.take.begin()
+  await s.to(2 * BAR - 6000)
+  await begun
+  s.take.finish()
+  await s.to(3 * BAR)
+  assert.deepEqual(s.log.find(([name]) => name === 'marks'), ['marks', [5], [{ at: 40, frames: 120 }]])
 })

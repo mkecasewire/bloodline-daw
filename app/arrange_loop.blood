@@ -340,7 +340,7 @@ priv fn make_song(mut m: Model, silent: bool) {
         return
     }
     m.song.commit()
-    m.loop_song.sounds.clear()
+    for (_, sample) in std.mem.replace(mut m.loop_song.sounds, []) { if sample != 0 { m.sketch_samples.push(sample) } }
     m.menu = .None
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }

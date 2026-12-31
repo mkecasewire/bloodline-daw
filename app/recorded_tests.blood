@@ -104,3 +104,17 @@ test "a time from an earlier visit is known but not offered" {
     assert recorded_at(s.model, id) == .Some(12.5) && s.model.recorded.fresh.is_empty()
     std.hot.box_put<State>(h, move s)
 }
+
+test "a tagged loop follows on drop and offers a conflicting measurement" {
+    let r = Rig.new()
+    let id = sample(mut r.m, "Loop", 2.0)
+    assert r.m.song.set_sample_bpm(id, 118.0)
+    r.m.recorded.loops.insert(id, 124.0)
+    assert r.m.import_end(id, -1.0, -1.0)
+    let clip = r.m.picked[0]
+    assert r.m.song.clip(clip) is .Some(c) && c.tempo == 118.0
+    assert r.m.notice == "118 BPM, from the file."
+    r.m.on_recorded(.Measured)
+    assert r.m.song.clip(clip) is .Some(changed) && changed.tempo == 124.0
+    assert r.m.other_tempo().is_none()
+}
