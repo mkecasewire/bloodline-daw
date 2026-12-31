@@ -104,7 +104,7 @@ priv struct Part {
 priv struct Pace { bar: u64, at: f64, bpm: f64 }
 
 // What is left of the limits while the parts are written out, and what had to go.
-priv struct Room { notes: u64 = MAX_NOTES, bends: u64 = MAX_BENDS, steps: u64 = MAX_STEPS, full: bool = false, mixed: bool = false }
+priv struct Room { notes: u64 = MAX_NOTES, bends: u64 = MAX_BENDS, steps: u64 = MAX_STEPS, full: bool = false, mixed: bool = false, over: bool = false }
 
 /// What both readers make: the song as it is written.
 priv struct Score {
@@ -132,6 +132,16 @@ pub fn Bar.beats(b: Bar) -> f64 { b.numerator.to_f64() * 4.0 / b.denominator.to_
 
 pub fn Bar.valid(b: Bar) -> bool {
     b.numerator >= 1 && b.numerator <= 64 && b.denominator >= 1 && b.denominator <= 64 && b.denominator & (b.denominator - 1) == 0
+}
+
+// Makes a bar as short as a pickup, if notes and rests so long can be written as a time signature.
+priv fn shorten(mut b: Bar, beats: f64) {
+    if beats >= b.beats() { return }
+    for unit in [b.denominator, 4, 8, 16, 32, 64] {
+        let n = beats * unit.to_f64() / 4.0
+        let whole = std.f64.round(n)
+        if (n - whole).abs() < 0.001 && whole >= 1.0 && whole <= 64.0 { b.numerator = whole.to_u32(); b.denominator = unit; return }
+    }
 }
 
 priv fn write_out(move score: Score) -> Read fails { Refused } {
@@ -183,6 +193,7 @@ priv fn write_out(move score: Score) -> Read fails { Refused } {
     }
     if room.notes == 0 { left_out.push("notes beyond the first $MAX_NOTES") }
     if room.full || song.tempos.len() == MAX_TEMPOS { left_out.push("later bends, notes and changes, which are more than a song can hold") }
+    if room.over { left_out.push("notes in bars that hold more than their time") }
     if room.mixed { left_out.push("that some bends and slides move only one string of a chord") }
     if score.quick { left_out.push("some trills and fast picking") }
     if lost_jumps(score.bars) { left_out.push("jumps to a place that is not marked") }
@@ -252,7 +263,8 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
             let at = std.f64.max(0.0, start + x.at)
             let end = start + x.at + x.length
             // A voice with more beats than the bar has stops at its end.
-            if start + x.at >= after - TINY || end <= at + TINY { continue }
+            if start + x.at >= after - TINY { room.over = true; continue }
+            if end <= at + TINY { continue }
             let tied = false
             if x.tie && x.rapid == 0.0 && last[x.string] is .Some(k) {
                 let before = t.notes[k]
@@ -407,13 +419,15 @@ priv fn set_strokes(mut x: Hit, rapid: f64, other: i32) -> bool {
     true
 }
 
-/// Semitones above the open string of the natural harmonic at a fret.
-priv fn harmonic(fret: i32) -> i32 {
-    match fret {
-        5 | 24 => 24
-        7 | 19 => 19
-        4 | 9 | 16 => 28
-        3 => 31
-        _ => 12
-    }
+// Where a string is touched for its harmonics up to the eighth, and the semitones that these lie above it.
+priv const TOUCHES: [(f64, i32); 21] = [
+    (2.3, 36), (2.7, 34), (3.2, 31), (3.9, 28), (5.0, 24), (5.8, 34), (7.0, 19), (8.1, 36), (8.8, 28), (9.7, 34), (12.0, 12)
+    (14.7, 34), (15.9, 28), (17.0, 36), (19.0, 19), (21.7, 34), (24.0, 24), (27.9, 28), (31.0, 31), (33.7, 34), (36.0, 36)
+]
+
+/// Semitones above a string of the harmonic that sounds when it is touched so many frets from its end.
+priv fn harmonic(fret: f64) -> i32 {
+    let (near, key) = (1.0f64, 12i32)
+    for (at, semitones) in TOUCHES { if (fret - at).abs() < near { near = (fret - at).abs(); key = semitones } }
+    key
 }
