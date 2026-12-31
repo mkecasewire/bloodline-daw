@@ -21,8 +21,9 @@ const STEP = 512
 
 /** The tempo changes and signatures of a plan, or undefined if it has none. The first ones then say it all. */
 export function clockOf(plan) {
+  // A tuning may still follow where the changes would begin.
+  if (plan[14] <= 1) return
   const at = changesAt(plan)
-  if (at === plan.length) return
   const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
   const bars = [{ beat: 0, second: 0, beats: toldBeats(plan[2]) }]
   const [tempos, signatures] = plan.subarray(at, at + 2)

@@ -84,7 +84,7 @@ async function split(method, ...channels) {
   const original = structuredClone(channels)
   const parts = await run((progress) => separate(audio(...channels), method, progress))
   assert.deepEqual(channels, original)
-  assert.equal(parts.length, method === 'hits' ? 3 : 2)
+  assert.equal(parts.length, method === 'four' ? 4 : method === 'hits' ? 3 : 2)
   for (const part of parts) {
     assert.equal(part.rate, rate)
     assert.equal(part.channels.length, channels.length)
@@ -148,4 +148,13 @@ test('a second job is refused until cancellation releases the worker', async () 
   await assert.rejects(job, { name: 'AbortError' })
   assert.equal(active.size, 0)
   assert.deepEqual(await drums(input), [])
+})
+
+test('four parts sum across a partial hop in mono and stereo and follow a low note', async () => {
+  const mix = signal(rate * 2 + 7, (t) => 0.4 * sine(93.75, t) + 0.2 * sine(240 + 35 * t, t))
+  for (const input of [[mix], [mix, mix]]) {
+    const [, bass] = await split('four', ...input)
+    const error = bass.reduce((s, x, i) => s + (x - 0.4 * sine(93.75, i / rate)) ** 2, 0)
+    assert.ok(error / mix.length < 0.01)
+  }
 })

@@ -1,0 +1,125 @@
+/// The panel that makes a pack of loops: what it offers, the names of the files and what the page gets.
+namespace app;
+
+priv fn open_pack(mut r: Rig) { r.m.on_loop_pack(.Open); r.redraw() }
+
+priv fn pack_typed(mut r: Rig, field: PackField, text: str) {
+    let t = ui.TextField {}
+    t.set(text)
+    match field { .Names => r.m.loop_pack.names = move t, .Maker => r.m.loop_pack.maker = move t, .May => r.m.loop_pack.may = move t }
+    r.redraw()
+}
+
+priv fn paths(r: Rig) -> Vec<str> { r.m.pack_paths(r.m.pack_chosen(r.m.pack_list())) }
+
+test "a song without clips has nothing to give away" {
+    let r = Rig.empty()
+    r.m.on_loop_pack(.Open)
+    assert r.m.menu is .None && r.m.notice.contains("no clips")
+}
+
+test "a clip that repeats is offered once, and equal names are told apart" {
+    let r = Rig.new()
+    open_pack(mut r)
+    // The clip on beat 8 repeats the one on beat 0.
+    assert r.m.pack_list().len() == 2 && paths(r) == ["loop 120bpm", "loop 120bpm 2"]
+    pack_typed(mut r, .Names, "{number} {name}")
+    assert paths(r) == ["01 loop", "02 loop"]
+    pack_typed(mut r, .Names, "{key}")
+    assert paths(r) == ["Loop", "Loop 2"]
+    pack_typed(mut r, .Names, "{name}")
+    r.click_on(0, "By track")
+    assert paths(r) == ["A/loop", "B/loop"]
+    r.click_on(0, "By kind")
+    assert paths(r) == ["Recordings/loop", "Recordings/loop 2"]
+    let second = r.m.pack_list()[1].id
+    r.m.on_loop_pack(.Toggle { id: second })
+    assert paths(r) == ["Recordings/loop"]
+    r.redraw()
+    r.click_on(0, "None")
+    r.click_on(0, "Make the pack")
+    assert r.m.loop_pack.run is .Failed && r.m.loop_pack.note.contains("at least one")
+    r.click_on(0, "All")
+    assert paths(r).len() == 2
+}
+
+test "names are filled in from the song, and are safe on every system" {
+    let r = Rig.new()
+    assert fill_names("{name}_{tempo}_{key}", "a{key}", "97.3", "F#m", "01") == "a{key}_97.3_F#m"
+    assert fill_names("{name} {tempo} {key}", "Riff", "120", "", "01") == "Riff 120" && fill_names("{key} {name} — ü", "Riff", "120", "", "01") == "Riff — ü"
+    assert pack_name(" ..a/b:c?. ") == "a_b_c_" && pack_name("...") == "" && pack_name("ü".repeat(60)).len() == 80
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 6, scale: 4 }))
+    open_pack(mut r)
+    assert paths(r)[0] == "loop 120bpm F#m"
+    // Drums have no key.
+    assert r.m.song.rename_track(r.m.song.project().tracks[0].id, "Drums")
+    assert paths(r)[0] == "loop 120bpm" && paths(r)[1] == "loop 120bpm F#m"
+}
+
+test "words are added with a click and the example follows" {
+    let r = Rig.new()
+    open_pack(mut r)
+    pack_typed(mut r, .Names, "")
+    r.click_on(0, "Number")
+    r.click_on(0, "Name")
+    assert r.m.loop_pack.names.value == "{number} {name}" && r.m.menu is .LoopPack
+    assert paths(r)[0] == "01 loop"
+}
+
+test "selected clips are chosen when it opens" {
+    let r = Rig.new()
+    let last = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [last]
+    open_pack(mut r)
+    let chosen = r.m.pack_chosen(r.m.pack_list())
+    assert chosen.len() == 1 && r.m.song.clip(chosen[0].id) is .Some(c) && c.start == 0.0
+}
+
+test "the page gets the lengths, the plans, the notes and the text" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Keys") ?? 0
+    let id = r.m.song.add_note_clip(track, "Chords", 4.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60 }]) ?? 0
+    open_pack(mut r)
+    assert r.m.loop_pack_plan() == "" && r.m.pack_midi(0).is_empty()
+    r.click_on(0, "Make the pack")
+    assert r.m.loop_pack.run is .Failed && r.m.loop_pack.note.contains("Keys has no instrument")
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    pack_typed(mut r, .Maker, "Ada")
+    pack_typed(mut r, .May, "Use them in any song.")
+    r.click_on(0, "MIDI too")
+    r.click_on(0, "Mono")
+    r.click_on(0, "44.1 kHz")
+    r.click_on(0, "Make the pack")
+    assert r.m.loop_pack.run is .Running && r.m.effects.view_of().any({ e => e.0 == 283 && e.1 == 0.0 })
+    let json = r.m.loop_pack_plan()
+    assert json.contains("\"rate\":44100,\"mono\":true,\"fold\":true") && json.contains("Made by: Ada") && json.contains("Use them in any song.")
+    assert json.contains("{\"name\":\"Chords\",\"path\":\"Chords 120bpm.wav\",\"midi\":\"Chords 120bpm.mid\",\"seconds\":2.0,\"bpm\":120.0,\"key\":\"\"}")
+    assert json.contains("\"path\":\"loop 120bpm.wav\",\"midi\":\"\"")
+    let none: [f64; 0] = []
+    assert r.m.loop_pack_input(2, mut none[..]) > 0 && r.m.loop_pack_input(3, mut none[..]) == 0
+    let read = match midi.read(r.m.pack_midi(2)) { .Ok(d) => move d.song, .Err(_) => midi.Song {} }
+    assert read.tracks.len() == 1 && read.tracks[0].notes[0].start == 1.0 && read.tempos.len() == 1 && read.tempos[0].bpm == 120.0
+    r.redraw()
+    r.click_on(0, "Stop")
+    assert r.m.effects.view_of().any({ e => e.0 == 283 && e.1 == -1.0 })
+    r.m.set_loop_pack(0, 0.0, "Stopped. Nothing was saved.")
+    assert r.m.loop_pack_plan() == ""
+    assert r.m.song.clip(id).is_some()
+}
+
+test "launcher cells and named parts are offered too" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let sound = r.m.song.project().clips[0].sample
+    let row = r.m.song.add_row("Verse") ?? 0
+    assert r.m.song.set_cell_sample(row, track, sound).is_some() && r.m.song.add_marker(4.0, "Break").is_some()
+    r.m.launch.open = true
+    open_pack(mut r)
+    assert r.m.loop_pack.from is .Cells && paths(r) == ["loop 120bpm"]
+    r.click_on(0, "Named parts")
+    r.click_on(0, "By kind")
+    assert paths(r) == ["Parts/Break 120bpm"] && r.m.pack_list()[0].of == .Part { from: 4.0, to: 12.0 }
+    // The whole panel fits.
+    let (_, y, _, h) = r.control("Make the pack")
+    assert y + h < r.m.h
+}

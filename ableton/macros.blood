@@ -104,7 +104,15 @@ fn Reader.set_by(mut r: Reader, node: u32, by: Macro, foreign: bool) {
     let manual = r.doc.child(node, "Manual")
     if manual == 0 { return }
     if foreign {
-        // A plugin keeps its values itself.
+        // Keep the binding separate from the opaque plugin state. The importer can
+        // resolve the setting number only after choosing the VST3 replacement.
+        if r.doc.is(node, "ParameterValue") {
+            let ends = r.doc.child(node, "MidiControllerRange")
+            if r.doc.num(ends, "Min") is .Some(low) && r.doc.num(ends, "Max") is .Some(high) && low >= 0.0 && low <= 1.0 && high >= 0.0 && high <= 1.0 {
+                r.turned.insert(node, Turned { key: r.knobs[by.knob].key, setting: node, value: by.value / MACRO_TOP, low, high })
+                return
+            }
+        }
         if by.moves.len() > 1 { r.foreign_moves += 1 }
         return
     }
