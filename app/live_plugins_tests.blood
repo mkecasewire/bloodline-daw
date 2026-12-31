@@ -217,3 +217,24 @@ test "automation of a VST2 plugin goes to the setting of its VST3 version with t
     let .Some(info) = m.live else { assert false; return }
     assert says(info.report.left_out, "Automation of 3 settings of Rude (VST2).")
 }
+
+test "Live macro takes the matching VST3 setting even without its own envelope" {
+    let row = "<PluginFloatParameter><ParameterName Value=\"Mix\"/><ParameterId Value=\"5\"/>${turned_xml("ParameterValue", "0.5", "0.9", "0.1")}</PluginFloatParameter>"
+    for old in [false, true] {
+        let source = if old { old_rude() } else { rude_device(true, 2) }
+        let device = source.replace("<PluginDesc>", "<ParameterList>$row</ParameterList><PluginDesc>")
+        let m = with_companion()
+        assert m.open_live("Macro", std.bytes.of_str(plugin_set(macro_rack(device))))
+        if old {
+            let .Some(x) = std.mem.replace(mut m.live, .None) else { assert false; return }
+            assert x.conversions.len() == 1 && x.conversions[0].automated
+            let id = x.conversions[0].source
+            assert x.converted(id, "AQI=") && x.told_settings(id, [PluginSetting { id: 17, name: "Mix", value: 0.5 }])
+            m.live = .Some(move x)
+        }
+        assert m.build_live([])
+        let t = m.song.project().tracks[0].clone()
+        assert t.macros.len() == 1 && t.macros[0].name == "Dirt"
+        assert t.macros[0].moves == [session.Moved { target: t.effects[0].id, param: if old { 17 } else { 5 }, low: 0.9, high: 0.1, name: "Mix" }]
+    }
+}

@@ -23,7 +23,6 @@ pub struct Moved {
     pub low: f64
     pub high: f64
     /// 0 straight, 1 slow at first, 2 quick at first. Applied before the range, even if it is reversed.
-    @std.Json(omit_empty)
     pub curve: u32 = 0
     /// What a plugin calls the setting, as in `Lane`.
     @std.Json(omit_empty)

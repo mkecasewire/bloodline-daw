@@ -3,7 +3,7 @@ namespace app;
 
 priv const MACROS_H: f64 = 50.0
 priv const MACRO_W: f64 = 150.0
-priv const WAYS_W: f64 = 446.0
+priv const WAYS_W: f64 = 552.0
 priv const WAY_H: f64 = 30.0
 priv const MACRO_PICK_W: f64 = 190.0
 
@@ -19,6 +19,7 @@ pub enum MacroMsg {
     Release { of: session.Control }
     /// Has the macro move a control the other way.
     Turn { of: session.Control }
+    Curve { of: session.Control, curve: u32 }
     Delete { of: session.Control }
 }
 
@@ -51,6 +52,10 @@ pub fn Model.on_macro(mut m: Model, msg: MacroMsg) {
             let _ = m.song.set_way(of, high, low)
             if m.song.mover(of) is .Some(x) { m.show_macro(x) }
         }
+        .Curve { of, curve } => {
+            let _ = m.song.set_macro_curve(of, curve)
+            if m.song.mover(of) is .Some(x) { m.show_macro(x) }
+        }
         .Delete { of } => { let _ = m.song.delete_macro(of) }
     }
 }
@@ -67,7 +72,8 @@ priv fn macro_w(m: Model) -> f64 { std.f64.min(MACRO_W, (m.w - FILES_W - 16.0) /
 /// The value that a macro gives a control while the macro is led itself, or for a setting that only a plugin knows.
 pub fn Model.led_by_macro(m: Model, of: session.Control) -> Option<f64> {
     let by = m.song.mover(of) ?? return .None
-    let now = m.led(by) ?? if m.song.control_value(of).is_none() { m.song.control_value(by) ?? return .None } else { return .None }
+    let base = m.led(by) ?? if m.song.control_value(of).is_none() || m.song.motion(by).is_some() { m.song.control_value(by) ?? return .None } else { return .None }
+    let now = if m.swing(by, base) is .Some(x) { x.now ?? base } else { base }
     m.song.moved_to(of, now)
 }
 
@@ -147,7 +153,7 @@ pub fn macro_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
     let h = ITEM_H * 3.0 + WAY_H * k.moves.len().to_f64() + 4.0
     panel(mut v, m, x, m.h - m.status_h() - MACROS_H - h - 6.0, WAYS_W, h) { mut v =>
         v.stack("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
-            for (text, left) in [("${k.name} moves", 10.0f64), ("At 0 %", 196.0), ("At 100 %", 282.0)] { write(mut v, text, left, 5.0, 180.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            for (text, left) in [("${k.name} moves", 10.0f64), ("At 0 %", 196.0), ("At 100 %", 282.0), ("Curve", 366.0)] { write(mut v, text, left, 5.0, 180.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
         }
         for i in 0..k.moves.len() { v.stack_at("row", i, ui.Box { w: px(WAYS_W), h: px(WAY_H) }) { mut v =>
             let c = session.Control { track: of.track, target: k.moves[i].target, param: k.moves[i].param }
@@ -160,10 +166,15 @@ pub fn macro_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
                     slider(mut v, m, "end", "$name at ${if high { "100" } else { "0" }} %", .Way { track: c.track, target: c.target, param: c.param, high }, 74.0)
                 }
             }
-            placed(mut v, "turn", 366.0, 4.0) { mut v =>
+            placed(mut v, "curve", 366.0, 4.0) { mut v =>
+                let curve = k.moves[i].curve
+                let label = match curve { 1 => "Slow at first", 2 => "Quick at first", _ => "Straight" }
+                value_button(mut v, "press", "Curve of $name: $label", label, .Plain, 99.0, 21.0, ui.Font.sized(11.0, 0), Msg.Macro { msg: .Curve { of: c, curve: (curve + 1) % 3 } })
+            }
+            placed(mut v, "turn", 472.0, 4.0) { mut v =>
                 value_button(mut v, "press", "Move $name the other way", "Turn", .Plain, 42.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Turn { of: c } })
             }
-            placed(mut v, "release", 414.0, 4.0) { mut v =>
+            placed(mut v, "release", 520.0, 4.0) { mut v =>
                 value_button(mut v, "press", "Stop moving $name", "×", .Plain, 24.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Release { of: c } })
             }
         } }
