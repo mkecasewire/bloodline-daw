@@ -259,9 +259,15 @@ function openGuide(page) {
 
 async function loadGuide() {
   const link = document.getElementById('guide-link')
-  const response = await fetch('./guide.html', { integrity: link.dataset.integrity })
-  if (!response.ok) throw Error('Could not load the guide. Please try again.')
-  link.insertAdjacentHTML('beforebegin', await response.text())
+  let html
+  try {
+    const response = await fetch('./guide.html', { integrity: link.dataset.integrity })
+    if (!response.ok) throw Error(`HTTP ${response.status}`)
+    html = await response.text()
+  } catch (cause) {
+    throw Error('Could not load the guide. Please try again.', { cause })
+  }
+  link.insertAdjacentHTML('beforebegin', html)
   return createGuide(guide, surface, runCommand)
 }
 const overlay = document.getElementById('drop')
