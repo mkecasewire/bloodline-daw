@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { writeLiveSong } from './live_song.mjs'
@@ -18,6 +18,9 @@ const { values: { song }, positionals: [site = 'dist'] } = parseArgs({ allowPosi
 if (song && !SONGS.includes(song)) throw Error('Expected --song first, second or third')
 const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
 const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
+const slow = process.env.BLOODLINE_SLOW ? await import('./slow_computer.mjs') : null
+const outside = slow?.outside ?? (work => work())
+const delay = ms => outside(() => sleep(ms))
 
 // Each song in a process of its own. Firefox takes them one after another, as it needs the processor for itself.
 if (!song && !firefox) {
@@ -43,12 +46,15 @@ const server = serve(site)
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 // The test microphone beeps once a second.
-const page = await open('http://127.0.0.1:' + server.address().port + '/', [
+const url = 'http://127.0.0.1:' + server.address().port + '/'
+const page = await open(slow ? 'about:blank' : url, [
+  ...(slow?.switches ?? []),
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
 ])
 
 async function until(expected, probe) {
-  const end = Date.now() + 20000
+  const seconds = slow ? 120 : 20
+  const end = Date.now() + seconds * 1000
   do {
     try {
       const notice = await page.run('document.querySelector("#error")?.textContent')
@@ -63,9 +69,9 @@ async function until(expected, probe) {
       // A question that is on its way while the page reloads gets no answer.
       if (!/navigated or closed/.test(error.message)) throw error
     }
-    await delay(50)
+    await sleep(50)
   } while (Date.now() < end)
-  throw Error('Expected ' + expected + ' within 20 seconds')
+  throw Error('Expected ' + expected + ' within ' + seconds + ' seconds')
 }
 
 const frame = () => page.run('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
@@ -393,6 +399,15 @@ async function openOldSong() {
   await download(() => key('s', CTRL), 'Old.bloodline')
 }
 
+/** An SF3 file, whose recording only a browser can decode. */
+async function openCompressed() {
+  await startOver()
+  await box('Load the demo song')
+  await page.drop(fileURLToPath(new URL('tone.sf3', import.meta.url)), 700, 300)
+  const p = await stored('the compressed instrument', p => p.tracks[0]?.instrument?.samples.length === 1)
+  assert(p.tracks[0].instrument.params.includes(0.45), 'Expected the end of the loop, in seconds, near the end of the recording')
+}
+
 /** Another kind of song: from a template, with what the first one does not use. */
 async function secondSong() {
   await click('Project menu')
@@ -484,7 +499,7 @@ async function sameSound() {
 const SET_BAR = 59.2
 
 async function importSet() {
-  const folder = await writeLiveSong(page.profile)
+  const folder = await outside(() => writeLiveSong(page.profile))
   await startOver()
   await page.drop(folder, 700, 300)
   // It has all its recordings beside it. With one missing, this button has another name.
@@ -506,11 +521,12 @@ async function launchSet() {
 }
 
 async function changeSet() {
-  // A loop that follows the tempo goes to where the tempo changes, and is cut there.
+  // A loop that follows the tempo goes to where the tempo changes, and stays in one piece.
   const { y } = await box('Congas menu')
   const [from, to] = [14, 16].map(bar => LANES_X + SET_BAR * (bar - 1) + 20)
   await drag(from, y + 2, to, y + 2)
-  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 9)
+  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 8 && p.clips.some(c => c.tempo && p.tracks.find(t => t.id === c.track).name === 'Congas'
+    && p.bpm.some(({ beat }) => c.start < beat - 0.01 && c.start + c.dur * c.tempo / 60 > beat + 0.01)))
   // A pad without a sound gets one.
   await click('Instrument of Kit')
   await click('Pad 3')
@@ -520,7 +536,9 @@ async function changeSet() {
   // Another hit in the fill, in bar 10.
   await click('Close')
   const kit = await box('Instrument of Kit')
-  await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, 2)
+  // A long paint between presses can use up the double-click interval.
+  await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, slow ? 1 : 2)
+  if (slow) await click('Edit notes')
   const notes = await grid()
   let before
   await stored('the notes', (p, notes) => (before = notes))
@@ -559,12 +577,15 @@ let step
 try {
   await page.allowDownloads(page.profile)
   const steps = {
-    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong],
+    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
     third: [importSet, launchSet, changeSet, recordOver, sameSet],
   }
-  for (step of song ? steps[song] : SONGS.flatMap((name) => steps[name])) {
-    await step()
+  let route = song ? steps[song] : SONGS.flatMap((name) => steps[name])
+  if (slow) route = await slow.prepare(page, url, () => box('Project menu'), route)
+  for (step of route) {
+    if (slow) await slow.measure(page, step)
+    else await step()
     console.log('Passed:', step.name)
   }
 } catch (error) {

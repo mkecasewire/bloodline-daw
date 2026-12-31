@@ -8,6 +8,8 @@ Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
 (BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
 averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 
+![Tap sits between the tempo and the time signature. Click it once on each beat.](time.png)
+
 Click **4/4** to choose another time signature, such as **3/4**, **6/8** or **7/8**. For any other, click
 the last line of the list and type 1 to 16 over 2, 4, 8 or 16, such as `11/8`.
 The tempo always counts quarter notes, so a bar of 7/8 is as long as three and a half of its beats.
@@ -72,9 +74,9 @@ Each change has a flag at the bottom, beside **Main**. Click it to go there and 
 menu, which also removes it. The tempo and **4/4** at the top always show and edit what
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
-A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
-speed. It cannot play while the tempo slides, and Bloodline tells you when one is in the way. Loops in the
-[clip launcher](launcher.md) follow every change, also a slide.
+Clips that follow the tempo go along with every change, also a gradual one. They stay in one piece, keep their pitch and
+have every beat in its place, as do loops in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
+as they are and sound the same.
 
 ## Make a live recording keep time
 

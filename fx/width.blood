@@ -1,0 +1,282 @@
+/// Makes a sound wide and keeps what is heard in mono.
+///
+/// The sound is taken apart into its middle (half the sum of left and right) and its sides (half the difference). Everything
+/// that is new goes to the sides: it is added on the left and taken away on the right, as Lauridsen did with a delay in 1954.
+/// So the sum of left and right is always the one of the sound that came in, whatever the settings.
+///
+/// Four ways make the new sides from the middle:
+/// - Pitch: a copy a few cents higher on one side and one as much lower on the other, each from two taps that take turns.
+/// - Time: a copy some milliseconds late.
+/// - Tone: eight bands an octave apart, louder by turns on the left and on the right.
+/// - Phase: sixteen all-pass filters in a row, which turn the phase many times from the bottom to the top.
+namespace fx
+
+priv const WIDE_TONES: u64 = 8
+priv const WIDE_TURNS: u64 = 16
+/// The way of a tap that changes the pitch, and the shortest delays of the higher and the lower copy, in seconds.
+priv const WIDE_SWEEP_S: f64 = 0.04
+priv const WIDE_NEAR_S: [f64; 2] = [0.003, 0.0071]
+/// The longest difference in time, with room for the taps.
+priv const WIDE_LINE_S: f64 = 0.05
+/// A longer way for the time than for other settings, which would be heard as a chirp.
+priv const WIDE_TIME_GLIDE_S: f64 = 0.15
+/// The qualities of two filters that make a fourth-order Butterworth. A steeper one would turn the phase of the sides so far
+/// above the cut that sounds which are already on one side move to the other.
+priv const WIDE_QS: [f64; 2] = [0.541196100146197, 1.3065629648763766]
+priv const WIDE_Q: f64 = 0.7071067811865476
+/// How long the middle and the sides are compared.
+priv const WIDE_HEAR_S: f64 = 0.15
+/// How far apart the levels are looked at, in frames.
+priv const WIDE_LOOK: u64 = 32
+/// The sides are never turned down further than this.
+priv const WIDE_LEAST: f64 = 0.25
+/// The most that is shown as lost, in dB.
+priv const WIDE_MOST_LOST: f64 = 24.0
+
+priv struct SurroundWidth {
+    rate: f64
+    /// The four ways, in the order of the settings.
+    ways: [Glide; 4] = [Glide {}; 4]
+    middle_hz: Glide
+    from_hz: Glide
+    to_hz: Glide
+    turn: Glide = Glide {}
+    /// What is left of the sides when the middle is turned, so that the sound stays as loud.
+    rest: Glide = Glide { now: 1.0, target: 1.0 }
+    narrow: Glide = Glide {}
+    mix: Glide = Glide {}
+    cents: Glide = Glide {}
+    /// In frames.
+    late: Glide = Glide {}
+    /// The middle of the last moments.
+    line: Vec<f64>
+    at: u64 = 0
+    /// Where the taps of the pitch are on their way, from 0 to 1.
+    sweep: f64 = 0.0
+    tones: [Svf64; 8] = [Svf64 {}; 8]
+    turns: [Svf64; 16] = [Svf64 {}; 16]
+    from: Svf64 = Svf64 {}
+    to: Svf64 = Svf64 {}
+    lows: [Svf64; 2] = [Svf64 {}; 2]
+    hear_step: f64
+    /// Power of the middle, of the sides before they are turned down, and of the sides that are heard.
+    powers: [f64; 3] = [0.0; 3]
+    hold: Glide = Glide { now: 1.0, target: 1.0 }
+    frame: u64 = 0
+}
+
+priv fn wide_hz(hz: f64) -> Glide { Glide { now: hz, target: hz, step: 1.0, left: 0 } }
+
+priv fn new_surround_width(rate: f64) -> SurroundWidth {
+    let u = SurroundWidth {
+        rate
+        middle_hz: wide_hz(120.0), from_hz: wide_hz(150.0), to_hz: wide_hz(20000.0)
+        line: Vec.filled(pow2_ring_cap(frames_in(WIDE_LINE_S, rate) + 8), 0.0)
+        hear_step: 1.0 - std.f64.exp(-1.0 / (WIDE_HEAR_S * rate))
+    }
+    for i in 0..WIDE_TONES { svf64_tune(mut u.tones[i], rate, 100.0 * std.f64.exp2(i.to_f64()), 1.4) }
+    // From 80 Hz to 14 kHz, evenly in octaves.
+    for i in 0..WIDE_TURNS { svf64_tune(mut u.turns[i], rate, 80.0 * std.f64.pow(175.0, i.to_f64() / 15.0), 1.0) }
+    wide_tune_band(mut u)
+    wide_tune_middle(mut u)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wide_tune_band(mut u: SurroundWidth) {
+    svf64_tune(mut u.from, u.rate, u.from_hz.now, WIDE_Q)
+    svf64_tune(mut u.to, u.rate, u.to_hz.now, WIDE_Q)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wide_tune_middle(mut u: SurroundWidth) {
+    for i in 0..WIDE_QS.len() { svf64_tune(mut u.lows[i], u.rate, u.middle_hz.now, WIDE_QS[i]) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn surround_width_set(mut u: SurroundWidth, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.WIDE_PITCH | catalog.WIDE_TIME | catalog.WIDE_TONE | catalog.WIDE_PHASE => glide_to(mut u.ways[index], value / 100.0, n)
+        catalog.WIDE_MIDDLE_HZ => {
+            exp_glide_to(mut u.middle_hz, value, n)
+            if snap { wide_tune_middle(mut u) }
+        }
+        catalog.WIDE_FROM_HZ => {
+            exp_glide_to(mut u.from_hz, value, n)
+            if snap { wide_tune_band(mut u) }
+        }
+        catalog.WIDE_TO_HZ => {
+            exp_glide_to(mut u.to_hz, value, n)
+            if snap { wide_tune_band(mut u) }
+        }
+        catalog.WIDE_TURN => {
+            glide_to(mut u.turn, value / 100.0, n)
+            glide_to(mut u.rest, std.f64.sqrt(std.num.max(0.0, 1.0 - value * value / 10000.0)), n)
+        }
+        catalog.WIDE_NARROW => glide_to(mut u.narrow, value / 100.0, n)
+        catalog.WIDE_CENTS => glide_to(mut u.cents, value, n)
+        catalog.WIDE_MS => glide_to(mut u.late, value / 1000.0 * u.rate, if snap { 0 } else { frames_in(WIDE_TIME_GLIDE_S, u.rate) })
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn surround_width_reset(mut u: SurroundWidth) {
+    for g in mut u.ways { glide_to(mut g, g.target, 0) }
+    exp_glide_to(mut u.middle_hz, u.middle_hz.target, 0)
+    exp_glide_to(mut u.from_hz, u.from_hz.target, 0)
+    exp_glide_to(mut u.to_hz, u.to_hz.target, 0)
+    glide_to(mut u.turn, u.turn.target, 0)
+    glide_to(mut u.rest, u.rest.target, 0)
+    glide_to(mut u.narrow, u.narrow.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.cents, u.cents.target, 0)
+    glide_to(mut u.late, u.late.target, 0)
+    wide_tune_band(mut u)
+    wide_tune_middle(mut u)
+    for x in mut u.line { x = 0.0 }
+    for f in mut u.tones { svf64_reset(mut f) }
+    for f in mut u.turns { svf64_reset(mut f) }
+    for f in mut u.lows { svf64_reset(mut f) }
+    svf64_reset(mut u.from)
+    svf64_reset(mut u.to)
+    u.at = 0
+    u.sweep = 0.0
+    u.powers = [0.0; 3]
+    u.hold = Glide { now: 1.0, target: 1.0 }
+    u.frame = 0
+}
+
+/// The middle as it was `back` frames ago, at least 1, on a curve through the four values around it.
+@inline
+priv fn wide_past(line: [f64], at: u64, back: f64) -> f64 {
+    let i = back.to_u64()
+    let f = back - i.to_f64()
+    let mask = line.len() - 1
+    let from = at + line.len() - i
+    let a = line[(from + 1) & mask]
+    let b = line[from & mask]
+    let c = line[(from - 1) & mask]
+    let d = line[(from - 2) & mask]
+    b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
+}
+
+/// The higher copy less the lower one. Of the two taps of each, the one that jumps back is silent then.
+@inline
+priv fn wide_pitch(mut u: SurroundWidth, cents: f64) -> f64 {
+    let way = WIDE_SWEEP_S * u.rate
+    u.sweep += (std.f64.exp2(cents / 1200.0) - 1.0) / way
+    if u.sweep >= 1.0 { u.sweep -= 1.0 }
+    let out: [f64; 2] = [0.0; 2]
+    for side in 0..2u64 {
+        for k in 0..2u64 {
+            // The lower copy is a quarter of the way ahead, so that both are never the same.
+            let p = u.sweep + 0.5 * k.to_f64() + 0.25 * side.to_f64()
+            if p >= 1.0 { p -= 1.0 }
+            let gone = if side == 0 { 1.0 - p } else { p }
+            let s = audio.fast_sin01((0.5 * p).to_f32()).to_f64()
+            out[side] += s * s * wide_past(u.line, u.at, WIDE_NEAR_S[side] * u.rate + way * gone)
+        }
+    }
+    0.7 * (out[0] - out[1])
+}
+
+/// The new sides for one frame. A way that is off does no work and holds nothing.
+@inline
+priv fn wide_new(mut u: SurroundWidth, middle: f64) -> f64 {
+    let out = 0.0f64
+    let cents = glide_next(mut u.cents)
+    let late = glide_next(mut u.late)
+    let pitch = glide_next(mut u.ways[0])
+    if pitch > 0.0 { out += pitch * wide_pitch(mut u, cents) }
+    let time = glide_next(mut u.ways[1])
+    if time > 0.0 { out += time * wide_past(u.line, u.at, late) }
+    let tone = glide_next(mut u.ways[2])
+    if tone > 0.0 {
+        let sum = 0.0f64
+        for i in 0..WIDE_TONES {
+            let (_, band, _) = svf64_step(mut u.tones[i], middle)
+            sum += if i % 2 == 0 { band } else { -band }
+        }
+        out += tone * sum
+    } else if u.tones[0].s1 != 0.0 || u.tones[0].s2 != 0.0 { for f in mut u.tones { svf64_reset(mut f) } }
+    let phase = glide_next(mut u.ways[3])
+    if phase > 0.0 {
+        let x = middle
+        for i in 0..WIDE_TURNS {
+            let (_, band, _) = svf64_step(mut u.turns[i], x)
+            x -= 2.0 * band
+        }
+        out += phase * x
+    } else if u.turns[0].s1 != 0.0 || u.turns[0].s2 != 0.0 { for f in mut u.turns { svf64_reset(mut f) } }
+    out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn surround_width_process(mut u: SurroundWidth, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let (dry_l, dry_r) = (left[i], right[i])
+        let (l, r) = (within(dry_l, LOUDEST).to_f64(), within(dry_r, LOUDEST).to_f64())
+        let middle = 0.5 * (l + r)
+        let sides = 0.5 * (l - r)
+        if u.from_hz.left > 0 || u.to_hz.left > 0 {
+            let _ = exp_glide_next(mut u.from_hz)
+            let _ = exp_glide_next(mut u.to_hz)
+            wide_tune_band(mut u)
+        }
+        if u.middle_hz.left > 0 {
+            let _ = exp_glide_next(mut u.middle_hz)
+            wide_tune_middle(mut u)
+        }
+        let turn = glide_next(mut u.turn)
+        let rest = glide_next(mut u.rest)
+        let narrow = glide_next(mut u.narrow)
+        let mix = glide_next(mut u.mix)
+
+        u.line[u.at] = middle
+        let (_, _, above) = svf64_step(mut u.from, wide_new(mut u, middle))
+        let (new, _, _) = svf64_step(mut u.to, above)
+        u.at = (u.at + 1) & (u.line.len() - 1)
+        // All the way round, the middle fills one side and nothing else is left on the other. To the left is positive here.
+        let wide = (sides + new) * rest - turn * middle
+        for k in 0..WIDE_QS.len() {
+            let (_, _, high) = svf64_step(mut u.lows[k], wide)
+            wide = high
+        }
+        let held = wide * glide_next(mut u.hold)
+        let heard = sides + mix * (held - sides)
+        u.powers[0] += u.hear_step * (middle * middle - u.powers[0])
+        u.powers[1] += u.hear_step * (wide * wide - u.powers[1])
+        u.powers[2] += u.hear_step * (heard * heard - u.powers[2])
+        if mix != 0.0 {
+            left[i] = settle_f64(middle + heard).to_f32()
+            right[i] = settle_f64(middle - heard).to_f32()
+        }
+
+        u.frame += 1
+        if u.frame % WIDE_LOOK == 0 {
+            // As loud as the middle is wide enough: two sounds that have nothing to do with each other are like that.
+            let over = (u.powers[1] + 1.0e-12) / (u.powers[0] + 1.0e-12)
+            let to = if over > 1.0 && narrow > 0.0 { std.num.max(WIDE_LEAST, std.f64.pow(over, -0.5 * narrow)) } else { 1.0 }
+            glide_to(mut u.hold, to, WIDE_LOOK)
+            wide_flush(mut u)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wide_flush(mut u: SurroundWidth) {
+    for f in mut u.tones { svf64_flush(mut f) }
+    for f in mut u.turns { svf64_flush(mut f) }
+    for f in mut u.lows { svf64_flush(mut f) }
+    svf64_flush(mut u.from)
+    svf64_flush(mut u.to)
+    for x in mut u.powers { x = settle_f64(x) }
+}
+
+/// How much quieter the sound is now in mono than on two speakers, in dB.
+priv fn surround_width_lost(u: SurroundWidth) -> f32 {
+    let (middle, sides) = (u.powers[0] + 1.0e-12, u.powers[2])
+    std.num.min(WIDE_MOST_LOST, 10.0 * std.f64.log10(1.0 + sides / middle)).to_f32()
+}

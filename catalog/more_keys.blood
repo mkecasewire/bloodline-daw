@@ -1,0 +1,125 @@
+/// More drawbar organs and electric pianos. They follow the old ones in `preset`; add new ones at the end.
+namespace catalog
+
+/// Electric pianos, then organs, each sorted by group. The values read as in `KEY_SOUNDS`.
+pub const MORE_KEY_SOUNDS: [KeySound; 22] = [
+    KeySound { name: "Round mellow keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.247,
+    ] },
+    KeySound { name: "Slow drifting keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.2, 0.5, 0.5, 0.6, 0.344,
+    ] },
+    KeySound { name: "Trembling ballad", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.1, 0.3, 0.6, 6.5, 0.265,
+    ] },
+    KeySound { name: "Growling soft keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 1.0, 0.0, 4.0, 0.243,
+    ] },
+    KeySound { name: "Rocking chair keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.7, 0.6, 0.7, 1.5, 0.355,
+    ] },
+    KeySound { name: "Glassy tines", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 1.0, 0.0, 0.0, 4.0, 0.239,
+    ] },
+    KeySound { name: "Swaying bells", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 1.0, 0.1, 0.45, 3.2, 0.298,
+    ] },
+    KeySound { name: "Chopped keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.6, 0.7, 0.85, 8.0, 0.293,
+    ] },
+    KeySound { name: "Buzzing flutter", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.4, 1.0, 0.75, 12.0, 0.268,
+    ] },
+    KeySound { name: "Breathing keys", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.05, 0.15, 1.0, 0.4, 0.567,
+    ] },
+    KeySound { name: "Organ pedal bass", kind: ORGAN, values: [
+        8.0, 0.0, 6.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.4, 0.25, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.208,
+    ] },
+    KeySound { name: "Rock scream", kind: ORGAN, values: [
+        0.0, 2.0, 6.0, 5.0, 8.0, 8.0, 7.0, 8.0, 8.0,
+        0.0, 0.4, 0.8, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 4.0, 0.042,
+    ] },
+    KeySound { name: "Gospel shout", kind: ORGAN, values: [
+        8.0, 6.0, 8.0, 5.0, 3.0, 2.0, 4.0, 6.0, 8.0,
+        0.0, 0.3, 0.45, 0.9, 1.0, 0.8, 0.0, 0.0, 0.0, 4.0, 0.059,
+    ] },
+    KeySound { name: "Gospel hush", kind: ORGAN, values: [
+        8.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0,
+        0.0, 0.05, 0.1, 0.8, 0.0, 2.5, 0.0, 0.0, 0.0, 4.0, 0.132,
+    ] },
+    KeySound { name: "Jazz trio organ", kind: ORGAN, values: [
+        8.0, 8.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        1.0, 0.5, 0.05, 0.25, 0.0, 1.5, 0.0, 0.0, 0.0, 4.0, 0.1,
+    ] },
+    KeySound { name: "Late jazz ballad", kind: ORGAN, values: [
+        8.0, 0.0, 8.0, 0.0, 0.0, 0.0, 4.0, 5.0, 6.0,
+        0.0, 0.2, 0.05, 0.5, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0, 0.088,
+    ] },
+    KeySound { name: "Reggae bubble", kind: ORGAN, values: [
+        0.0, 0.0, 7.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.3, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.162,
+    ] },
+    KeySound { name: "Rock growl", kind: ORGAN, values: [
+        7.0, 8.0, 8.0, 7.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        0.0, 0.3, 1.0, 0.7, 0.0, 0.7, 0.0, 0.0, 0.0, 4.0, 0.068,
+    ] },
+    KeySound { name: "Chapel flutes", kind: ORGAN, values: [
+        0.0, 0.0, 8.0, 6.0, 0.0, 2.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.139,
+    ] },
+    KeySound { name: "Great church organ", kind: ORGAN, values: [
+        8.0, 0.0, 8.0, 8.0, 5.0, 8.0, 2.0, 4.0, 8.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.063,
+    ] },
+    KeySound { name: "Thin combo organ", kind: ORGAN, values: [
+        0.0, 0.0, 0.0, 8.0, 1.0, 5.0, 0.0, 6.0, 0.0,
+        0.0, 0.15, 0.2, 0.35, 1.0, 0.3, 0.0, 0.0, 0.0, 4.0, 0.112,
+    ] },
+    KeySound { name: "Fairground whistles", kind: ORGAN, values: [
+        0.0, 0.0, 3.0, 2.0, 0.0, 8.0, 0.0, 0.0, 8.0,
+        0.2, 0.6, 0.0, 0.6, 1.0, 0.5, 0.0, 0.0, 0.0, 4.0, 0.091,
+    ] },
+]
+
+/// A keyboard sound of either kind: those of `KEY_SOUNDS`, then those of `MORE_KEY_SOUNDS`.
+pub fn key_sound(index: u32) -> Option<KeySound> {
+    let i = index.to_u64()
+    let old = KEY_SOUNDS.len()
+    if i < old { return .Some(KEY_SOUNDS[i].clone()) }
+    if i < old + MORE_KEY_SOUNDS.len() { return .Some(MORE_KEY_SOUNDS[i - old].clone()) }
+    .None
+}
+
+// The first line is for the old sounds.
+priv const ORGAN_GROUPS: [str; 16] = [
+    "Keys", "Keys", "Keys", "Keys",
+    "Bass", "Lead", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Bells",
+]
+
+/// The group that the browser lists an organ under, by its place in `preset`. Empty past the last.
+pub fn organ_group(index: u32) -> str {
+    if index.to_u64() < ORGAN_GROUPS.len() { ORGAN_GROUPS[index.to_u64()].clone() } else { "" }
+}
+
+// The first line is for the old sounds.
+priv const PIANO_GROUPS: [str; 14] = [
+    "Keys", "Bells", "Keys", "Keys",
+    "Keys", "Keys", "Keys", "Keys", "Keys", "Bells", "Bells", "Moving", "Moving", "Moving",
+]
+
+/// The group that the browser lists an electric piano under, by its place in `preset`. Empty past the last.
+pub fn piano_group(index: u32) -> str {
+    if index.to_u64() < PIANO_GROUPS.len() { PIANO_GROUPS[index.to_u64()].clone() } else { "" }
+}

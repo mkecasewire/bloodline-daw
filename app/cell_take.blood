@@ -282,6 +282,7 @@ pub fn Model.cell_done(mut m: Model) -> bool {
     } else if t.stage is .Running && t.adds { m.keep_added() }
     if m.cell_take.stage is .Ending { m.song.commit() }
     m.cell_take = CellTake {}
+    m.tell_late()
     m.launch.shown = .None
     m.stale = true
     true

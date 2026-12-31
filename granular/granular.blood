@@ -145,6 +145,22 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     count
 }
 
+/// Where each grain reads a recording of `frames`, from 0 to 1. Writes the first `out.len()` of them and returns how many there are.
+pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
+    if frames == 0 { return 0 }
+    let size = frames.to_f64()
+    let from = if i.values.get(LOOP) == 1.0 { std.f64.floor(i.values.get(LOOP_START) * size) } else { 0.0 }
+    let count = 0u64
+    for v in i.voices {
+        if v.order == 0 { continue }
+        for g in v.grains {
+            if count < out.len() { out[count] = std.f64.clamp((from + g.pos) / size, 0.0, 1.0).to_f32() }
+            count += 1
+        }
+    }
+    count
+}
+
 /// The quietest of those voices and how loud it is. A held one that still rises counts in full. Of equal ones it is the oldest.
 pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     let best: Option<(u64, f64)> = .None

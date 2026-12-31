@@ -1,0 +1,13 @@
+namespace catalog
+
+test "live tuning has a name for each choice, and scales that turn with the key" {
+    assert LIVE_TUNE == 35 && param_count(LIVE_TUNE) == TUNE_PARAMS && preset_count(LIVE_TUNE) == 6 && !looks_ahead(LIVE_TUNE)
+    let list = params(LIVE_TUNE)
+    for i in 0..list.len() {
+        let names = live_tune_choices(i.to_u32())
+        assert names.len() == (if list[i].whole && list[i].max > 1.0 { list[i].max.to_u64() + 1 } else { 0u64 })
+    }
+    // C major, G major with its F sharp, and all notes.
+    assert tune_notes(0, 0) == 0b101010110101 && tune_notes(7, 0) == 0b101011010101 && tune_notes(5, TUNE_CHROMATIC) == 0b111111111111
+    assert tune_notes(9, 1) == tune_notes(0, 0)
+}

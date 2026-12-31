@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, samplesSoon, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -372,4 +372,11 @@ test('a whole plan paces the next read, keeping only the newest edit', () => {
   assert.equal(sent[1][21], 0.25)
   sender.update()
   assert.deepEqual(reads, [0, 1, 1])
+})
+
+test('only the recordings that are heard soon are needed first', () => {
+  const words = plan(clip(1, 0, 4), clip(2, 3, 4), clip(3, 20, 4))
+  assert.deepEqual([...samplesSoon(words, 0, 10)], [1, 2])
+  assert.deepEqual([...samplesSoon(words, 5, 10)], [2])
+  assert.deepEqual([...samplesSoon(words, 12, 10)], [3])
 })

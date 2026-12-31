@@ -8,11 +8,12 @@ pub struct Preset {
 }
 
 /// Number of starter sounds.
-pub fn preset_count() -> u32 { catalog.GRANULAR_PRESETS.len().to_u32() }
+pub fn preset_count() -> u32 { catalog.preset_count(catalog.GRANULAR) }
 
 /// One complete control list, or none past the last.
 pub fn preset(index: u32) -> Option<Preset> {
-    if index >= preset_count() { return .None }
-    let p = catalog.GRANULAR_PRESETS[index.to_u64()]
-    .Some(Preset { name: p.name.clone(), values: p.values })
+    let .Some(p) = catalog.preset(catalog.GRANULAR, index) else { return .None }
+    let values = [0.0f64; 23]
+    for k in 0..values.len() { values[k] = p.values[k] }
+    .Some(Preset { name: p.name.clone(), values })
 }

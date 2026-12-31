@@ -18,12 +18,18 @@ function site(t) {
   for (const name of PACKAGES) writeFileSync(join(root, 'dist', name + '.wasm'), '')
   function build() {
     collectSite(root)
-    return readFileSync(join(root, 'dist/index.html'), 'utf8')
+    const page = readFileSync(join(root, 'dist/index.html'), 'utf8')
+    const library = readFileSync(join(root, 'dist/guide.html'), 'utf8')
+    const worker = readFileSync(join(root, 'dist/sw.js'), 'utf8')
+    const integrity = text => 'sha256-' + createHash('sha256').update(text).digest('base64')
+    assert.ok(page.includes(`data-integrity="${integrity(library)}"`))
+    for (const text of [page, library]) assert.ok(worker.includes(integrity(text)))
+    return page.replace('<template id="guide-link"', () => library + '<template id="guide-link"')
   }
   return { root, guide, build }
 }
 
-test('every guide page and screenshot is in the offline index and all local links resolve', (t) => {
+test('only news is inline, every page and picture is cached, and all local links resolve', (t) => {
   const { root, guide, build } = site(t)
   cpSync(new URL('../docs/guide/', import.meta.url), guide, { recursive: true })
   const html = build()
@@ -44,8 +50,9 @@ test('every guide page and screenshot is in the offline index and all local link
   for (const image of readdirSync(guide).filter(name => name.endsWith('.png'))) {
     assert.ok(html.includes('src="data:image/png;base64,' + readFileSync(join(guide, image), 'base64') + '"'))
   }
-  const worker = readFileSync(join(root, 'dist/sw.js'), 'utf8')
-  assert.ok(worker.includes('sha256-' + createHash('sha256').update(html).digest('base64')))
+  const page = readFileSync(join(root, 'dist/index.html'), 'utf8')
+  assert.deepEqual(Array.from(page.matchAll(/<article id="([^"]+)"/g), m => m[1]), ['guide-new'])
+  assert.ok(!page.includes('data:image/png'))
 })
 
 test('wrapped text, lists, tables and links use known elements with escaped contents', (t) => {

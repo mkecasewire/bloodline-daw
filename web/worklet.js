@@ -5,6 +5,7 @@ import { HeardInputs } from './heard-inputs.js'
 import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { BusStream, PlayedStream } from './played-stream.js'
+import { ReferenceMonitor } from './reference-monitor.js'
 import { warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
 
@@ -103,8 +104,19 @@ class Player extends AudioWorkletProcessor {
         // again, and a long file would keep it from doing so.
         if (!x.bl_playing(handle)) while (this.incoming.length) this.takeIn()
         return
+      case 'reference': {
+        const { settings } = message
+        if (!this.measuring && !!settings !== !!this.reference) x.bl_measure(handle, !!settings)
+        if (!settings) this.reference = null
+        else {
+          if (settings.channels) this.reference = new ReferenceMonitor(sampleRate, settings)
+          this.reference?.select(settings)
+        }
+        return
+      }
       case 'measure':
-        this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
+        if (message.action || !this.reference) x.bl_measure(handle, message.action)
+        this.measuring = !!message.action
         this.report()
         return
       case 'watch':
@@ -194,6 +206,11 @@ class Player extends AudioWorkletProcessor {
           this.wheels = message
           this.turnPlayed()
         }
+        return
+      }
+      case 'pedal': {
+        const { track, value } = message
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
       case 'launch':
@@ -357,7 +374,11 @@ class Player extends AudioWorkletProcessor {
       for (let i = 3; i < switches.length; i += 4) switches[i] = this.next - switches[i]
       state.switches = switches
     }
-    if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (this.measuring || this.reference) {
+      const values = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+      if (this.measuring) state.measured = values
+      if (this.reference && Number.isFinite(values[4]) && values[4] > -70) this.reference.mix = values[4]
+    }
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
     const cuts = pull(x, Float64Array, (ptr, length) => x.bl_cuts(handle, ptr, length))
@@ -391,6 +412,7 @@ class Player extends AudioWorkletProcessor {
       }
       for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
@@ -399,6 +421,7 @@ class Player extends AudioWorkletProcessor {
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
+      this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
       this.ears.apply(left, right)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length

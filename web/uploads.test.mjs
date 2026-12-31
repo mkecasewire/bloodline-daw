@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createUploads, neededAt } from './uploads.js'
+import { CHUNK } from './wasm.js'
+
+const RATE = CHUNK // one chunk is one second
+const clip = (start, offset = 0, dur = 1) => ({ start, offset, dur, speed: 1 })
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+/** An audio thread that answers when told, and samples of `seconds`, whose content says which chunk it is. */
+function setup({ channels = 1, seconds = {}, now = 0, refuse = () => false, readers = 4 } = {}) {
+  const log = [], dropped = [], waiting = [], reads = []
+  const uploads = createUploads({
+    readers,
+    load: async (id) => {
+      reads.push(id)
+      if (seconds[id] === undefined) return
+      if (!seconds[id]) throw Error('it is damaged')
+      return { rate: RATE, channels: Array(channels).fill(Float32Array.from({ length: seconds[id] * CHUNK }, (_, i) => Math.floor(i / CHUNK))) }
+    },
+    request: (message) => new Promise((resolve) => {
+      if (message.type === 'begin') return resolve({ ok: !refuse(message.id) })
+      log.push(`${message.id}:${message.parts[0][0]}`)
+      waiting.push(resolve)
+    }),
+    playhead: () => now,
+    makeRoom: (id) => dropped.push(id),
+  })
+  return {
+    uploads, log, dropped, reads,
+    move(to) { now = to },
+    async answer(count = Infinity) {
+      for (let i = 0; i < count; i++) {
+        await settled()
+        if (!waiting.length) return
+        waiting.shift()({ ok: true })
+      }
+    },
+  }
+}
+
+test('a place in a sample is needed when the next clip gets there', () => {
+  assert.equal(neededAt(null, 7, 3), 3)
+  assert.equal(neededAt([clip(10, 2, 4)], 0, 0), 10)
+  assert.equal(neededAt([clip(10, 2, 4)], 5, 0), 13)
+  assert.equal(neededAt([{ ...clip(10, 2, 4), speed: 2 }], 5, 0), 11.5)
+  assert.equal(neededAt([clip(10, 2, 4)], 5, 13.5), 13.5)
+  const [behind, nowhere] = [neededAt([clip(1)], 0, 5), neededAt([clip(1)], 1, 0)]
+  assert(behind > 1e6 && nowhere > behind)
+})
+
+test('what is heard first comes first, a chunk at a time, and what nothing plays comes last', async () => {
+  const s = setup({ seconds: { 1: 2, 2: 2, 3: 2 } })
+  s.uploads.want(new Map([[3, []], [2, [clip(0, 0, 1), clip(8, 1)]], [1, [clip(0.5, 0, 2)]]]), assert.fail)
+  await s.answer()
+  assert.deepEqual(s.log, ['2:0', '1:0', '1:1', '2:1', '3:0', '3:1'])
+})
+
+test('a jump changes the order of what is left', async () => {
+  const seconds = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, 1]))
+  const s = setup({ seconds, readers: 1 })
+  s.uploads.want(new Map(Object.keys(seconds).map((id) => [Number(id), [clip(10 * id)]])), assert.fail)
+  await settled()
+  s.move(150)
+  const before = s.log.length
+  assert(before < 14)
+  await s.answer()
+  assert.equal(s.log.length, 20)
+  assert(s.log.slice(before, before + 3).includes('15:0'))
+})
+
+test('after a jump, samples that wait in memory for later make room for those needed now', async () => {
+  // Twelve samples of 32 MB: four fit at once.
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1)
+  const s = setup({ seconds: Object.fromEntries(ids.map((id) => [id, 32])), channels: 16 })
+  s.uploads.want(new Map(ids.map((id) => [id, [clip(100 * id, 0, 32)]])), assert.fail)
+  await settled()
+  assert.deepEqual(s.reads, [1, 2, 3, 4])
+  s.move(1000)
+  const before = s.log.length
+  await s.answer(20)
+  assert(s.log.slice(before + 1).every((x) => x.startsWith('10:')))
+  await s.answer()
+  assert.equal(new Set(s.log).size, 12 * 32)
+  assert.equal(s.log.length, 12 * 32)
+})
+
+test('instruments are ready before everything else, and missing or damaged samples are named and hold nothing up', async () => {
+  const s = setup({ seconds: { 1: 1, 2: 1, 8: 0 } })
+  const errors = []
+  let ready = false
+  s.uploads.want(new Map([[1, [clip(0)]], [2, null], [9, null], [8, []]]), (error) => errors.push(error.message)).then(() => { ready = true })
+  await s.answer()
+  assert.equal(s.log.length, 2)
+  assert(ready)
+  assert.deepEqual(errors, ['it is missing from storage, so its clips are silent', 'it is damaged'])
+})
+
+test('without room it drops what nothing plays and sends the sample again from its start', async () => {
+  let full = true
+  const s = setup({ seconds: { 1: 3 }, refuse: () => { const was = full; full = false; return was } })
+  s.uploads.provide(1)
+  await s.answer()
+  assert.deepEqual(s.dropped, [1])
+  assert.deepEqual(s.log.slice(-3), ['1:0', '1:1', '1:2'])
+
+  const none = setup({ seconds: { 1: 1 }, refuse: () => true })
+  const failed = assert.rejects(none.uploads.provide(1), /too much audio/)
+  await none.answer()
+  await failed
+})
+
+test('a dropped sample stops, and can be had again', async () => {
+  const s = setup({ seconds: { 1: 30 } })
+  const done = s.uploads.provide(1)
+  await s.answer(2)
+  assert(s.uploads.drop(1) && !s.uploads.has(1) && !s.uploads.drop(1))
+  await done
+  await s.answer()
+  assert(s.log.length < 15)
+  const from = s.log.length
+  s.uploads.provide(1)
+  await s.answer()
+  assert.equal(s.log.length - from, 30)
+})

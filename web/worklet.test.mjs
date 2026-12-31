@@ -492,7 +492,7 @@ test('reports carry what the watched effect does, and nothing once none is watch
   p.render(40)
   const { effect } = posted.at(-1)
   assert.equal(effect.device, 9)
-  assert.equal(effect.values.length, 68)
+  assert.equal(effect.values.length, 70)
   assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
   p.send({ type: 'watch', device: 0 })
   assert.equal(posted.at(-1).effect, undefined)
@@ -705,4 +705,23 @@ test('an export has the room from its first frame', async () => {
   const [half, full] = [await mix(0.5), await mix(1)]
   assert.ok(full.some((x) => Math.abs(x) > 0.1))
   assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
+})
+
+test('the reference replaces only the speakers, leaving Main and its recording bit for bit unchanged', () => {
+  const p = loaded()
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const settings = { channels: [new Float32Array(RATE).fill(-0.25)], lufs: -18, band: 0, delay: 0, hearing: true }
+  p.send({ type: 'reference', settings })
+  const stereo = () => [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+  const speakers = stereo()
+  const recorded = stereo()
+  for (let i = 0; i < 20; i++) p.made.process([[]], [speakers, recorded])
+  assert.ok(speakers.every(side => side.every(value => value === -0.25)))
+  const dry = new Float32Array(BLOCK).fill(0.5)
+  assert.deepEqual(recorded, [dry, dry])
+  assert.deepEqual([p.made.engine.left, p.made.engine.right], [dry, dry])
+  p.send({ type: 'reference', settings: null })
+  p.made.process([[]], [speakers, recorded])
+  assert.deepEqual(speakers, recorded)
 })

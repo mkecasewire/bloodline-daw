@@ -1,0 +1,33 @@
+/// More plucked strings and struck bars. They follow the old ones in `preset`; add new ones at the end.
+namespace catalog
+
+/// Sorted by group. The values read as in `STRINGS_PARAMS`.
+pub const MORE_STRINGS: [StringsPreset; 16] = [
+    StringsPreset { name: "Upright bass", values: [0.0, 0.9, 0.15, 0.2, 0.1, 2.8, 0.12, 0.35, 0.2, 1.0, 0.702] },
+    StringsPreset { name: "Fingered electric bass", values: [0.0, 0.5, 0.5, 0.18, 0.5, 5.0, 0.1, 0.25, 0.5, 0.1, 0.725] },
+    StringsPreset { name: "Picked electric bass", values: [0.0, 1.0, 1.0, 0.07, 1.0, 3.5, 0.08, 0.12, 0.5, 0.0, 0.692] },
+    StringsPreset { name: "Mellow jazz guitar", values: [0.0, 0.1, 0.1, 0.5, 0.05, 1.6, 0.12, 0.5, 0.2, 0.2, 0.846] },
+    StringsPreset { name: "Clean electric guitar", values: [0.0, 0.65, 0.75, 0.33, 0.9, 6.0, 0.12, 0.33, 0.5, 0.0, 0.622] },
+    StringsPreset { name: "Palm muted guitar", values: [0.0, 0.5, 0.6, 0.14, 0.6, 0.8, 0.05, 0.16, 0.5, 0.12, 0.777] },
+    StringsPreset { name: "Twangy guitar", values: [0.0, 1.0, 1.0, 0.06, 1.0, 4.5, 0.15, 0.055, 0.5, 0.2, 0.681] },
+    StringsPreset { name: "Small lap harp", values: [0.0, 0.55, 0.8, 0.5, 0.6, 4.2, 1.2, 0.27, 0.4, 0.35, 0.688] },
+    StringsPreset { name: "Sitar-like long string", values: [0.0, 1.0, 1.0, 0.07, 1.0, 8.0, 0.4, 0.5, 0.6, 0.6, 0.526] },
+    StringsPreset { name: "Muted plucked string", values: [0.0, 0.4, 0.3, 0.3, 0.2, 0.6, 0.05, 0.2, 0.3, 0.7, 0.962] },
+    StringsPreset { name: "Kalimba", values: [1.0, 0.25, 0.5, 0.2, 0.35, 1.6, 0.5, 0.2, 0.12, 0.75, 0.839] },
+    StringsPreset { name: "Deep marimba", values: [1.0, 0.0, 0.1, 0.2, 0.0, 2.4, 0.5, 0.2, 0.0, 1.0, 0.773] },
+    StringsPreset { name: "Soft vibraphone", values: [1.0, 0.15, 0.2, 0.2, 0.15, 9.0, 0.6, 0.2, 0.5, 0.15, 0.557] },
+    StringsPreset { name: "Music box", values: [1.0, 1.0, 1.0, 0.2, 1.0, 1.9, 1.5, 0.2, 0.85, 0.0, 0.734] },
+    StringsPreset { name: "Singing bowl", values: [1.0, 0.4, 0.0, 0.2, 0.6, 15.0, 3.0, 0.2, 0.45, 0.05, 0.457] },
+    StringsPreset { name: "Dry wood tick", values: [1.0, 1.0, 1.0, 0.2, 1.0, 0.38, 0.05, 0.2, 0.0, 0.0, 0.784] },
+]
+
+// The first line is for the old sounds.
+priv const STRINGS_GROUPS: [str; 26] = [
+    "Pluck", "Pluck", "Bass", "Pluck", "Pluck", "Bells", "Bells", "Bells", "Keys", "Keys",
+    "Bass", "Bass", "Bass", "Pluck", "Pluck", "Pluck", "Pluck", "Pluck", "Pluck", "Pluck", "Bells", "Bells", "Bells", "Bells", "Bells", "Drums",
+]
+
+/// The group that the browser lists a sound of Strings under, by its place in `preset`. Empty past the last.
+pub fn strings_group(index: u32) -> str {
+    if index.to_u64() < STRINGS_GROUPS.len() { STRINGS_GROUPS[index.to_u64()].clone() } else { "" }
+}

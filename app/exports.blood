@@ -140,6 +140,18 @@ pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     words.len().to_u32()
 }
 
+/// For a piece of audio that `app_stretch_next` named: where each of its places sounds, if the tempo of the song changes on it. Pairs of
+/// seconds, in its part of the recording and in the result, from 0 to the end, evenly between two pairs. Returns how many numbers
+/// that are, and 0 for audio of one speed.
+@export("app_stretch_map")
+pub fn app_stretch_map(handle: u64, id: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.song.stretch_map(id)
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
 /// Says that a part of stretched audio can be played while the rest is made: until then that sounds as if nothing had been
 /// stretched. `frames` is the length of all of it. False if nobody wants it now.
 @export("app_stretch_started")
@@ -412,6 +424,48 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> boo
     true
 }
 
+/// Applies a custom theme from its share text or one of the ready preset keys; empty text keeps the look set by app_appearance.
+/// False changes nothing.
+@export("app_own_theme")
+pub fn app_own_theme(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    if words.is_empty() {
+        s.model.prefs.own_key = ""
+        s.model.prefs.own_note = ""
+        s.model.stale = true
+        return true
+    }
+    let own = if find_ready_own(words) is .Some(t) { t } else if decode_own_theme(words) is .Some(t) { t } else { return false }
+    let p = derive_palette(own)
+    s.model.prefs.own_key = words.clone()
+    s.model.prefs.own_note = if p.moved { p.note.clone() } else { "" }
+    s.repaint = .Some(Repaint.of_own(own))
+    s.model.stale = true
+    true
+}
+
+/// Writes the current palette for editing, starting from the displayed theme if there is no custom palette.
+@export("app_theme_text")
+pub fn app_theme_text(handle: u64, shown: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let base: Theme = match shown { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return 0 }
+    let key = s.model.prefs.own_key
+    let own = if find_ready_own(key) is .Some(t) { t } else if decode_own_theme(key) is .Some(t) { t } else {
+        OwnTheme {
+            base, background: theme_colour(base, BASE), brightness: 0
+            accent: theme_colour(base, ON), grid: theme_colour(base, GRID_MINOR), tracks: 100
+        }
+    }
+    let text = encode_own_theme(own)
+    if out.len() >= text.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len().to_u32()
+}
+
 /// Gets or sets the interface language: 0 English, 1 German, 2 Spanish. Other values query without changing.
 @export("app_language")
 pub fn app_language(handle: u64, code: u32) -> u32 {
@@ -454,6 +508,19 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}
+
+/// The height given to the panel of an instrument, for the host to keep with the person's settings; 0 leaves it to the
+/// window. A negative `set` only asks. Negative for an unknown handle.
+@export("app_instrument_height")
+pub fn app_instrument_height(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set >= 0.0 && set <= 100000.0 {
+        s.model.instrument_size = set
+        s.model.stale = true
+    }
+    s.model.instrument_size
 }
 
 /// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
@@ -556,6 +623,24 @@ pub fn app_export_load(handle: u64, json: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.load_export_prefs(json)
+}
+
+/// Names and positions in seconds for the listening page.
+@export("app_listening_info")
+pub fn app_listening_info(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.listening_info()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Moves the start marker to a listener's note, without changing the song.
+@export("app_listening_jump")
+pub fn app_listening_jump(handle: u64, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.listening_jump(seconds)
 }
 
 /// Writes the current export settings and resolved range as JSON if `out` is long enough; returns the bytes needed.

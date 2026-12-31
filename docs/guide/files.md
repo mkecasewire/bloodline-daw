@@ -7,6 +7,8 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 
 ## Place a recording
 
+![In the project menu, Import audio is the first item under Import.](files.png)
+
 - To line up several recordings, stop playback. Click the numbered ruler where they should
   start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
@@ -66,6 +68,30 @@ to open it, or type a name or a style, such as "house", above the list.
   drum pad. Double-click it to place it at the start marker.
 - Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
+- Type the name of a set to see the loops that belong together. They share a key and their chords, so the drums, bass, chords and
+  texture of one set fit at any tempo.
+
+| Set | Style |
+| --- | --- |
+| **Attic** | Lo-fi and hip-hop |
+| **Harbour** | House |
+| **Undertow** | Trap |
+| **Slipstream** | Drum and bass |
+| **Boulevard** | Synthwave, with an arpeggio |
+| **Courtyard** | Afro and Latin |
+| **Foundry** | Techno |
+| **Stairwell** | Garage |
+| **Lagoon** | Afro and dancehall |
+| **Skyline** | Synthwave, faster and with brass chords |
+| **Glacier** | Ambient and cinematic |
+| **Mirrorball** | Funk and disco |
+
+The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the chorus.
+Single sounds for these styles are in the other groups: try "afro", "vocal", "build" or "cinematic" in the search.
+
+Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
+Search for "thunder" to find a swell and its matching impact. Place the end of the swell
+and the start of the impact on the same beat.
 
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
@@ -126,10 +152,27 @@ the song, and lyrics go to the notes beside the song. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
-If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+If you use a SoundFont (`.sf2` or `.sf3`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
 file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
+
+## Import sheet music
+
+MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
+`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+click **Import**, or **Cancel** to leave the song as it is.
+
+- Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
+- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
+  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+- A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
+- A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
+  lyrics go to the notes beside the song.
+
+Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Import from Ableton Live
 
@@ -139,7 +182,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 ## Import a REAPER project
 
-Import makes a new song. The one you have open stays in **Songs…** in the project menu.
+Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
 1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
@@ -151,11 +194,21 @@ Import makes a new song. The one you have open stays in **Songs…** in the proj
    leave their clips out. If a file cannot be read, the preview returns so you can
    replace it or choose to skip it.
 
-Folders become groups. A folder’s own clips go on a separate track in that group.
-Bloodline uses the chosen take, the initial tempo and the closest track colours.
-It trims overlapping clips and clips that run past the end of a recording.
-Playback rate, pitch changes, effects, MIDI and automation do not transfer.
-Render those parts to audio in REAPER first if you need their exact sound.
+What comes along:
+
+- Audio items with their name, volume, pan, fades, loops, playback rate and pitch, also when they play backwards or
+  only a part of a file. Where two items overlap at their ends, they cross over.
+- MIDI items with their notes, bend, modulation, pressure and pedal. They play on the plugin of the track. Without
+  one, a track with drums gets the drum machine and any other the Synth.
+- The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
+- Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
+- VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
+  **delay/delay** become our closest effects.
+
+What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
+The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
+plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
+play come in. Render those parts to audio in REAPER first if you need their exact sound.
 
 Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
@@ -163,6 +216,16 @@ choose the project and then its audio folder.
 
 ## Import a DAWproject
 
-Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
-Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song.
+The mix comes along too:
+
+- Automation of volume, pan, mute, sends and the effects below. Bloodline has no lane for mute, so the volume goes to 0 instead.
+- Groups, returns and the sends to them, and changes of tempo that slide.
+- Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
+  four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
+
+Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+curves become short straight lines, and the message at the end counts what was left out.
+
+Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).

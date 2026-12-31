@@ -50,7 +50,7 @@ pub enum FingerKey { Edit, Shift, Ctrl, Alt, Files }
 /// Whether there is only room for the view for listening.
 pub fn Model.reduced(m: Model) -> bool { m.w > 0.0 && m.w < REDUCED_W }
 
-priv fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
+fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
 
 /// The width of the files, or of the strip that opens them.
 pub fn Model.files_w(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.folds_files() { RAIL_W } else { FILES_W } }
@@ -96,16 +96,16 @@ pub fn Model.reduce(mut m: Model) {
 pub fn Model.refuses(m: Model, msg: Msg) -> bool {
     if !m.reduced() { return false }
     match msg {
-        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } => true
-        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
+        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } | .Fade { .. } => true
+        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .Layout { .. } | .Open { menu: .ClipLayout { .. } } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
-        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .LoopSong { .. } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .PartOrder { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false
@@ -181,7 +181,8 @@ pub fn Model.held_text(m: Model) -> Option<str> {
     match d.grab {
         .Header { .. } => if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { .Some(at_text(m, c.start)) } else { .None }
         .Edge { clip, right } => if m.song.clip(clip) is .Some(c) { .Some(at_text(m, if right { c.end(m.bpm()) } else { c.start })) } else { .None }
-        .Fade { clip, right } | .DetailFade { clip, right } => if m.song.clip(clip) is .Some(c) { .Some("${short_number(if right { c.fade_out } else { c.fade_in }, 2)} s") } else { .None }
+        .Fade { clip, right } | .DetailFade { clip, right } => if m.song.clip(clip) is .Some(c) { .Some("${short_number(fade_seconds(m, c, right), 2)} s") } else { .None }
+        .FadeCurve { clip, right } => if m.song.clip(clip) is .Some(c) { .Some(fade_curve_text(m, c, right)) } else { .None }
         .Level { clip, point } => if m.song.clip(clip) is .Some(c) && point < c.line.len() { .Some(gain_text(c.line[point].level)) } else { .None }
         .Seam { left } => if m.song.clip(left) is .Some(c) { .Some(at_text(m, c.end(m.bpm()))) } else { .None }
         .LoopBar => .Some("${at_text(m, p.loop_start)} \u{2013} ${at_text(m, p.loop_end)}")
