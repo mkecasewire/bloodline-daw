@@ -719,6 +719,8 @@ const CALLS = {
     app_key_changes: ['h', 'out8'],
     app_set_key_changes: ['h', 'text'],
     app_press_keys: ['h', 'text'],
+    app_key_file: ['h', 'out8'],
+    app_open_key_file: ['h', 'text'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_panel_keys: ['h', 'channel'],

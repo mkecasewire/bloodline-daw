@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
+  and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
