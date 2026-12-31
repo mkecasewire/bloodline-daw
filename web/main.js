@@ -59,6 +59,7 @@ import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
 import { trySteps } from './kept-steps.js'
 import { openKeyNames } from './key-names.js'
+import { clicksNote, findClicks, makeClick, withoutClicks } from './click-track.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createGripSound } from './grip-sound.js'
@@ -320,6 +321,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
+  clickTrack: 314,
   fitLength: 308,
   saveSheet: 168,
   chooseLyrics: 288,
@@ -450,6 +452,7 @@ let activeExport = null
 let trialWorker = null
 // The controller of the pack of loops that is being made.
 let packing = null
+let clicking = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
@@ -2135,6 +2138,8 @@ function perform(effect, argument) {
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.loopPack:
       return argument < 0 ? packing?.abort() : saveLoopPack()
+    case EFFECT.clickTrack:
+      return argument < 0 ? clicking?.abort() : saveClickTrack()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.showSheet: {
@@ -2657,7 +2662,10 @@ function syncPlugins() {
   songLoading.check()
 }
 
-/** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
+/**
+ * The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. Only
+ * the first is a mix, which leaves out the click for the band.
+ */
 async function finishedPlan({ silent = false } = {}) {
   const what = silent ? 'clips' : 'heard'
   stretches.sync()
@@ -2670,7 +2678,12 @@ async function finishedPlan({ silent = false } = {}) {
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
-  return readPlan()
+  return silent ? readPlan() : withoutClicks(readPlan(), clicks())
+}
+
+/** The clicks for the band in the song. */
+function clicks() {
+  return findClicks((what) => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, what, ptr, length)))
 }
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
@@ -4623,6 +4636,46 @@ async function saveLoopPack() {
   }
 }
 
+async function saveClickTrack() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  clicking = abort
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_click_track_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A song that plays in the worker cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const { file, name, note } = await Promise.race([stopped, makeClick({
+      ui: () => ui,
+      rate: audio.sampleRate(),
+      request: (rate) => JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_click_track_plan(handle, rate, ptr, length))) || 'null'),
+      readPlan: finishedPlan,
+      load: (id) => audio.load(id),
+      make: async (job, transfer) => ask(new URL('./click-track.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+      async keep(title, sample) {
+        const id = await importSample(title, sample)
+        if (abort.signal.aborted || !exports.app_click_track_place(handle, id)) {
+          exports.app_import_cancel(handle, id)
+          abort.signal.throwIfAborted()
+          throw Error('there is no room for it in the project, or the old click is on a frozen track')
+        }
+        await store.putSample(id, sample)
+      },
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    if (file) download(file, name)
+    say(2, 1, note)
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was made.')
+    else say(3, 0, `The click was not made: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    clicking = null
+  }
+}
+
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
 async function findTempo({ rate, channels }) {
   try {
@@ -5218,7 +5271,7 @@ async function startExport(settings, progress = null) {
 
     controller.signal.throwIfAborted()
     download(blob, name)
-    const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
+    const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(clicks())].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {

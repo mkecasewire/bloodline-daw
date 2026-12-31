@@ -1735,6 +1735,12 @@ app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for e
 app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
 app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
 app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_track_plan(h, rate: f64, mut out: [u8]) -> u32     prepares the click for the band at a rate, and what to make as JSON for effect 314
+app_click_track_sound(h, from: f64, mut out: [f32]) -> bool  its sound from a frame on; false before the plan
+app_click_track_place(h, sample: u32) -> bool    puts its recording on a muted track, in place of an older one
+app_click_track_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_tracks(h, what: u32, mut out: [u32]) -> u32    what no mix may have: 0 tracks with nothing but such clicks, 1 the sounds of
+                                                 clicks in clips, 2 tracks where one is baked in with other clips; numbers needed
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
@@ -3160,6 +3166,19 @@ The pack leaves out loops with VST3 plugins and names them; the others stop it b
 written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
 tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
 ends of the loop come from `web/wav-place.js`.
+
+## A click for the band
+
+"Click for the band…" uses request `314` to make it (0) or stop (-1). `app/click_track.blood` lays the clicks, counts and names on the frames
+where the metronome of the engine has them and calculates the sound; the clicks are its own copy of those in `engine/clicks.blood`.
+`app/click_voice.blood` speaks the words by formant synthesis. A word begins before its beat, so that its first vowel falls on it.
+`web/click-track.js` writes the file. For "Click left, song right" a worker plays the plan of the mix, and the song begins on frame `lead`.
+
+`app_click_track_place` marks the recording as a click (`Sample.click`, saved since version 126); names say nothing. `finishedPlan` in
+`web/main.js` and `web/album.js` use `withoutClicks` on every plan of a mix, whether tracks are muted or not: a track with only clicks is
+silent, and on any other track only the clips of clicks are. Making the click again removes the old ones and uses their track only if it holds
+nothing else. A mixed track that is frozen or goes through a plugin is one sound with the click in it, and the export says so. Tracks, stems
+and project files keep the clicks.
 
 ## Finishing a mix
 

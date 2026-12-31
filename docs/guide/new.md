@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
   as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
+- **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice that names each part
+  one bar before it begins, or with the song on the other side. [Click for the band…](app) Read more in [Export](export.md).
 - **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
   and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
 - **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and all audio

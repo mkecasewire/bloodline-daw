@@ -185,6 +185,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
         Command { name: "Save as AAF session…", msg: .AafSave { msg: .Open } },
         Command { name: "Pack of loops to give away…", msg: .LoopPack { msg: .Open } },
+        Command { name: "Click for the band…", msg: .Band { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Show as sheet music", msg: .ShowSheet },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },

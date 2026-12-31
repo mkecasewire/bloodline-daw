@@ -203,6 +203,35 @@ holds up to 4 GB.
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
 project, [save a copy](storage.md).
 
+## A click for the band
+
+Give the drummer or a singer the click of the song. It follows every change of tempo and time signature.
+
+1. [Name the parts of the song](arrangement.md), such as **Verse** and **Chorus**.
+2. Click **Export…** and then **Click for the band…**, or open the project menu and choose **Save and send › Click for the band…**.
+3. Choose what to make, then click **Make the click**.
+
+| Choice | What you get |
+| --- | --- |
+| **A file** | Only the click, in mono |
+| **Click left, song right** | One stereo file with the click on the left and the whole song, in mono, on the right |
+| **A track in the song** | A new, muted track. No exported mix has it, even with the sound turned on |
+
+To hear the track, turn off its **M** (mute). If you change the tempo or the parts, make it again: the new click takes the place
+of the old one. Your own clips on that track stay, and mixes have them; the new click then gets a new track.
+
+If your clips share a track with the click and that track is frozen or has a plugin, the click is in the mix too, and the export says so.
+Move the click to a track of its own.
+
+The voice says the name of a part one bar before it begins, then goes on counting: “verse, two, three, four”. It knows intro, verse,
+chorus, bridge, break, solo and end, also in names such as **Verse 2**. Before any other part you hear two tones. If you prefer
+tones for everything, choose **Tones**.
+
+A file begins with the **Count-in**, so the song starts one or two bars into it. The panel tells you after how many seconds.
+The click has the sound of the metronome. Right-click the metronome to change it.
+
+The voice is calculated and sounds like a machine. Listen to the file before the concert.
+
 ## Give loops away as a pack
 
 Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
