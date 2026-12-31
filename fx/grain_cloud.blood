@@ -3,7 +3,7 @@
 /// What chance decides about a grain comes from the place in the song where it starts, so the same song always gives the
 /// same cloud. Overlapping grains are averaged, and what scattered ones lose by cancelling each other is made up from the
 /// power of the last 30 ms, as in `granular/`. Only the average goes into the memory again, so feedback cannot grow.
-/// Grains read between samples with `audio.hermite4`.
+/// Fast grains use a low pass. Other grains read between samples with `audio.hermite4`.
 namespace fx
 
 /// Time for the recording to fade out before a freeze and in after it.
@@ -143,17 +143,24 @@ priv fn GrainCloud.sound(mut u: GrainCloud, ease: f32) -> (f32, f32, f32) {
         let at = pos.to_u64()
         let t = (pos - at.to_f64()).to_f32()
         let (a, b, c, d) = ((at - 1) & mask, at & mask, (at + 1) & mask, (at + 2) & mask)
-        // Compute cubic Hermite weights once for both channels.
-        let t2 = t * t
-        let t3 = t2 * t
-        let h0 = -0.5 * t + t2 - 0.5 * t3
-        let h1 = 1.0 - 2.5 * t2 + 1.5 * t3
-        let h2 = 0.5 * t + 2.0 * t2 - 1.5 * t3
-        let h3 = -0.5 * t2 + 0.5 * t3
-        let x = g.left * (h0 * u.left[a] + h1 * u.left[b] + h2 * u.left[c] + h3 * u.left[d])
-        let y = g.right * (h0 * u.right[a] + h1 * u.right[b] + h2 * u.right[c] + h3 * u.right[d])
         let half = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * g.inv_frames
         let w = half * half * (3.0 - 2.0 * half)
+        let speed = std.f64.abs(g.step)
+        let (src_l, src_r) = if speed > 1.0 && pos >= oldest + 16.0 && pos <= newest - 15.0 {
+            let (one, two) = fast_pair(u.left, u.right, 1, at + 1, 1.0 - t.to_f64(), speed)
+            (one.to_f32(), two.to_f32())
+        } else {
+            // The cubic Hermite weights of `audio.hermite4`, once for both channels.
+            let t2 = t * t
+            let t3 = t2 * t
+            let h0 = -0.5 * t + t2 - 0.5 * t3
+            let h1 = 1.0 - 2.5 * t2 + 1.5 * t3
+            let h2 = 0.5 * t + 2.0 * t2 - 1.5 * t3
+            let h3 = -0.5 * t2 + 0.5 * t3
+            (h0 * u.left[a] + h1 * u.left[b] + h2 * u.left[c] + h3 * u.left[d], h0 * u.right[a] + h1 * u.right[b] + h2 * u.right[c] + h3 * u.right[d])
+        }
+        let x = g.left * src_l
+        let y = g.right * src_r
         weight += w
         l += w * x
         r += w * y
