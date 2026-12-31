@@ -1,9 +1,9 @@
 // Import loose files or the contents of a folder, one batch at a time.
-import { gather, decodeAll } from './gather.js'
+import { AUDIO_NAME, gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -71,6 +71,8 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           progress('')
           return await openPresets(presets, point, signal)
         }
+        const vital = point ? files.filter((f) => f.kind === 'vital') : []
+        if (vital.length && !files.some((f) => others.includes(f.kind))) return await openVital(vital, point, signal)
         // One the browser cannot show still has its sound.
         if (!folder && files.length === 1 && files[0].kind === 'video' && await openVideo(files[0].file)) return
         const place = !folder && files.length <= 4 ? point : null
@@ -87,7 +89,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && kind === 'score') scores.push(item)
           else if (!folder && kind === 'lyrics') lyrics.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', clip: 'a Live clip. Drop it alone', audacity: 'an Audacity project', ardour: 'an Ardour session', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', clip: 'a Live clip. Drop it alone', audacity: 'an Audacity project', ardour: 'an Ardour session', aaf: 'an AAF session', lmms: 'an LMMS project', hydrogen: 'a Hydrogen song or kit', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', vital: 'a sound made for Vital', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
@@ -106,6 +108,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (midi.length + scores.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
+        const tracks = []
         const result = await decodeAll(sounds, {
           signal, decode,
           progress: ({ finished, total }) => progress(`Importing audio · ${finished} of ${total}`),
@@ -120,9 +123,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
             })
             if (item.sameAs !== undefined) duplicates++
             else if (id) ids.set(item.index, id)
+            const one = ids.get(item.sameAs ?? item.index)
+            if (one && item.kind === 'audio') tracks.push({ id: one, name: item.file.name.replace(AUDIO_NAME, ''), silent: item.silent, placed: !!place })
           },
         })
         if (crash) throw crash
+        // Everything is imported as ever. The app only offers more if these are the tracks of one song.
+        if (!result.stopped) offerSong(tracks)
         const count = ids.size
         const summary = `${result.stopped ? 'Stopped. ' : ''}Imported ${count} ${count === 1 ? 'file' : 'files'}.`
         const reused = duplicates ? ` Reused identical audio ${duplicates} ${duplicates === 1 ? 'time' : 'times'}.` : ''

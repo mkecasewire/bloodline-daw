@@ -61,7 +61,7 @@ test "a connection moves a table only among the old ones, or only among the new 
 
 priv fn sounding(index: u32, keys: [u32], velocity: f64, frames: u64) -> (Instrument, Vec<f32>) {
     let i = make(WAVETABLE, 48_000.0)
-    let .Some(sound) = catalog.preset(WAVETABLE, index) else { assert false; return (i, []) }
+    let .Some(sound) = catalog.first_preset(WAVETABLE, index) else { assert false; return (i, []) }
     for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
     for key in keys { assert i.note_on(key, velocity) }
     let (left, right) = play_stereo(mut i, [], frames)
@@ -83,7 +83,7 @@ priv fn check_later_sounds(start: u32, end: u32) {
         assert if bass { loud > -18.5 && loud < -15.0 } else { loud > -22.0 && loud < -17.5 }
         i.release_all()
         // -100 dB comes at 5/3 of the release.
-        let release = if catalog.preset(WAVETABLE, index) is .Some(p) { p.values[catalog.WT_RELEASE.to_u64()] } else { 0.0 }
+        let release = if catalog.first_preset(WAVETABLE, index) is .Some(p) { p.values[catalog.WT_RELEASE.to_u64()] } else { 0.0 }
         let (tail, _) = play_stereo(mut i, [], (release * 80_000.0).to_u64() + 480)
         assert peak(tail) < 1.0 && !i.active()
         for key in [36u32, 60, 84] {
