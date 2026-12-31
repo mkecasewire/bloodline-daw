@@ -101,3 +101,17 @@ test('tiles join exactly and the colours darken monotonically in every channel',
     }
   }
 })
+
+test('paintStrip matches between aligned fast path and unaligned fallback and clamps extreme values', () => {
+  const levels = Float32Array.from([-150, -96, -48, 0, 12, Number.NaN, -Infinity, Infinity])
+  const aligned = new Uint8ClampedArray(4 * 2 * 4)
+  const backing = new Uint8ClampedArray(4 * 2 * 4 + 1)
+  const unaligned = backing.subarray(1)
+  paintStrip(aligned, 4, 0, levels, 4, 2)
+  paintStrip(unaligned, 4, 0, levels, 4, 2)
+  assert.deepEqual(aligned, unaligned)
+  // Extreme low and NaN map to the same quietest colour; extreme high maps to the loudest.
+  assert.deepEqual(aligned.slice(16, 20), aligned.slice(20, 24))
+  assert.deepEqual(aligned.slice(4, 8), aligned.slice(8, 12))
+  assert.deepEqual(aligned.slice(12, 16), aligned.slice(28, 32))
+})
