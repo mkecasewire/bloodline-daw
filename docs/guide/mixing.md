@@ -602,12 +602,29 @@ that gets lost in mono. Each line says what you can try.
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
 
+## Compare with a finished song
+
+Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
+Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
+The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.
+
+- Choose **Bass**, **Middle** or **Highs** to hear the same part of the sound on both sides.
+  **Full sound** brings back the other frequencies.
+- While listening to the reference, press **Mark start**, then **Mark end**. Turn on **Loop marks**
+  to repeat that passage. The marks stay with the reference in this browser.
+- **Match a song…** uses the whole reference as the goal for the settings below.
+- **End comparison** returns to the unfiltered mix. **Remove** forgets the selected reference.
+
+Only one reference is decoded at a time. The files and marks stay out of the project. Switching and
+filtering change only what you hear. Recordings and exports never contain the reference.
+
 ## Match a song
 
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
-computer. The song file is only measured on your computer and is never stored or added to
-the project. Choose an **Amount** and press **Start** to see what differs in plain words
+computer. A file opened directly in **Match a song…** is only measured on your computer.
+It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
 and the suggested settings for an equaliser, a compressor and a limiter.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.

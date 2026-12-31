@@ -60,6 +60,7 @@ export const PANELS = [
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('tuning', 'Tuning of the song…'),
+  panel('reference songs', 'Reference songs…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('new instrument', 'New instrument from recordings…'),
