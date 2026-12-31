@@ -159,6 +159,7 @@ export const PANELS = [
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
+  panel('match the timing', { name: 'Lead', about: 'Clip at' }, 'Select above too', 'Match the timing…'),
   panel('swell before', audio, 'Swell before…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('export versions of the song', 'Export versions: instrumental, voices…'),

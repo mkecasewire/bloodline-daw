@@ -437,6 +437,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Names, order and cuts of takes", msg: .Takes { msg: .Panel }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
+        Command { name: "Match the timing…", msg: .Words { msg: .Open }, needs: .Clips, lanes: true },
         Command { name: "Put clips where they were recorded", msg: .Recorded { act: .Picked }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },

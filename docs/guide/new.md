@@ -11,6 +11,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
+- **Bring doubled voices in time with the lead.** Select the lead, then the doubles, and choose how close the words come. Listen before
+  you apply it. [Match the timing…](app) Read more in [The arrangement](arrangement.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

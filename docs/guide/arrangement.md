@@ -315,6 +315,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
+| **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -354,6 +355,27 @@ delete the group and add the voices again.
 
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
+
+## Match the timing of doubled voices
+
+Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
+clips that sing along, up to eight. Right-click one of them and choose **Edit audio › Match the timing…**. [Match the timing…](app)
+
+1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
+   it stays as it is.
+3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
+4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
+5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
+6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
+   project.
+
+The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+or end a little earlier or later if there is room on its track.
+
+It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
+**Time › Line up** first or drag it.
 
 ## Let a swell lead into a word
 

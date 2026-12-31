@@ -89,6 +89,12 @@ priv struct Moments { count: u64, values: Vec<f32>, active: Vec<bool> }
 
 priv fn Moments.new(x: [f32], rate: f64) -> Option<Moments> {
     let count = (x.len().to_f64() / rate * MOMENTS).to_u64() + 1
+    Moments.heard_at(x, rate, [t.to_f64() / MOMENTS for t in 0..count])
+}
+
+/// The moments at these seconds of a recording. None if all are silent.
+fn Moments.heard_at(x: [f32], rate: f64, seconds: [f64]) -> Option<Moments> {
+    let count = seconds.len()
     let n = power_of_two((0.04 * rate).to_u64())
     let width = rate / n.to_f64()
     let edges: Vec<u64> = [std.num.min(n / 2, std.f64.round(100.0 * std.f64.exp2(b.to_f64() / 6.0) / width).to_u64()) for b in 0..=BANDS]
@@ -96,7 +102,7 @@ priv fn Moments.new(x: [f32], rate: f64) -> Option<Moments> {
     let totals: Vec<f32> = Vec.with_capacity(count)
     let loudest: f32 = 0.0
     for t in 0..count {
-        let middle = std.f64.round(t.to_f64() * rate / MOMENTS).to_i64()
+        let middle = std.f64.round(seconds[t] * rate).to_i64()
         let s = spectrum(x, middle - (n / 2).to_i64(), n, n, true)
         let total: f32 = 0.0
         for b in 0..BANDS {
@@ -152,7 +158,7 @@ priv fn unit(mut v: [f32]) {
 }
 
 /// The moments from last to first.
-priv fn Moments.reversed(m: Moments) -> Moments {
+fn Moments.reversed(m: Moments) -> Moments {
     let values: Vec<f32> = Vec.with_capacity(m.values.len())
     let active: Vec<bool> = Vec.with_capacity(m.count)
     for t in 0..m.count {
