@@ -343,6 +343,8 @@ priv fn export_mix(mut out: dawproject.Track, effects: [session.Device], lanes: 
     // A frozen recording has its effects in it.
     if !frozen {
         for d in effects {
+            // One after the other its branches would sound like something else, so a Split stays out with all that is in it.
+            if d.branch != 0 { lost.effects += 1; continue }
             if exported_effect(d, mut lost) is .Some(x) { out.devices.push(x); ids.push(d.id) } else { lost.effects += 1 }
         }
     }

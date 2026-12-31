@@ -57,9 +57,9 @@ priv fn Model.rank_effects(mut m: Model) {
     for t in p.tracks {
         if t.plays_frozen(p.bpm) { continue }
         let freeze = t.kind == session.TRACK && !m.song.can_freeze(t.id).is_empty()
-        h.chain(t.name, t.id, t.effects.view_of(), freeze)
+        h.chain(t.name, t.id, session.used_devices(t.effects), freeze)
     }
-    h.chain("Main", 0, p.main_effects.view_of(), false)
+    h.chain("Main", 0, session.used_devices(p.main_effects), false)
     h.rows.sort_by { a, b => b.weight.cmp(a.weight) }
     m.heavy.devices = h.devices
     m.heavy.timed = move h.timed

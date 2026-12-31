@@ -44,7 +44,7 @@ test "what cannot be in a branch is refused, and a place between its devices is 
     for (split, branch, kind) in [(7u32, 1u32, catalog.SPLIT), (7, 3, catalog.DELAY), (7, 0, catalog.DELAY), (11, 1, catalog.DELAY), (99, 1, catalog.DELAY), (7, 1, catalog.NOTE_SCALE), (7, 1, catalog.SYNTH), (7, 1, PLUGIN)] {
         assert s.add_to_branch(split, branch, kind).is_none()
     }
-    assert !s.move_to_branch(7, 7, 1) && !s.move_to_branch(8, 7, 3) && !s.move_to_branch(6, 7, 1) && s.revision() == rev
+    assert !s.move_to_branch(7, 7, 1) && !s.move_to_branch(8, 7, 5) && !s.move_to_branch(6, 7, 1) && s.revision() == rev
     let inner = s.add_effect(1, catalog.SPLIT, 2) ?? 0
     assert branches_of(s, 1) == [(7u32, 0u32), (9, 1), (8, 2), (10, 2), (inner, 0), (11, 0)]
     assert !s.move_to_branch(inner, 7, 1)
@@ -103,4 +103,29 @@ test "a frozen track keeps its Split" {
     assert s.freeze([(1, render)]) && planned_branches(s).is_empty()
     assert !s.move_to_branch(8, 7, 1)
     assert s.unfreeze([1]) && s.project() == before && planned_branches(s).len() == 5
+}
+
+priv fn step(mut s: Session, id: u32, down: bool, chain: Vec<(u32, u32)>) { assert s.step_effect(id, down) && branches_of(s, 1) == chain }
+
+test "steps lead through the branches and out again" {
+    let s = split_rack()
+    // Up through both branches to the front.
+    step(mut s, 11, false, [(7, 0), (9, 1), (8, 2), (10, 2), (11, 2)])
+    step(mut s, 11, false, [(7, 0), (9, 1), (8, 2), (11, 2), (10, 2)])
+    step(mut s, 11, false, [(7, 0), (9, 1), (11, 2), (8, 2), (10, 2)])
+    step(mut s, 11, false, [(7, 0), (9, 1), (11, 1), (8, 2), (10, 2)])
+    step(mut s, 11, false, [(7, 0), (11, 1), (9, 1), (8, 2), (10, 2)])
+    step(mut s, 11, false, [(11, 0), (7, 0), (9, 1), (8, 2), (10, 2)])
+    assert !s.step_effect(11, false)
+    // The Split goes with all of it, and the way down is the same.
+    step(mut s, 7, false, [(7, 0), (9, 1), (8, 2), (10, 2), (11, 0)])
+    step(mut s, 7, true, [(11, 0), (7, 0), (9, 1), (8, 2), (10, 2)])
+    assert !s.step_effect(7, true)
+    step(mut s, 11, true, [(7, 0), (11, 1), (9, 1), (8, 2), (10, 2)])
+    step(mut s, 9, true, [(7, 0), (11, 1), (9, 2), (8, 2), (10, 2)])
+    step(mut s, 10, true, [(7, 0), (11, 1), (9, 2), (8, 2), (10, 0)])
+    // A plugin jumps over it, both ways.
+    let plugin = s.add_plugin(1, ID, "P", "V", 0) ?? 0
+    step(mut s, plugin, true, [(7, 0), (11, 1), (9, 2), (8, 2), (plugin, 0), (10, 0)])
+    step(mut s, plugin, false, [(plugin, 0), (7, 0), (11, 1), (9, 2), (8, 2), (10, 0)])
 }

@@ -453,7 +453,8 @@ priv fn Model.put_copy(mut m: Model, r: CopyRun, zones: [f64], samples: [u32]) -
     let made = m.song.duplicate_track(r.track) ?? return .None
     if !m.song.frozen_tracks(made).is_empty() && !m.song.unfreeze([made]) { return .None }
     if r.baked && m.song.track(made) is .Some(t) {
-        let gone = [d.id for d in t.effects if d.on && !catalog.is_note_effect(d.kind)]
+        // A Split takes along what is in it.
+        let gone = [d.id for d in session.used_devices(t.effects) if d.branch == 0 && !catalog.is_note_effect(d.kind)]
         for id in gone { if !m.song.remove_device(id) { return .None } }
     }
     if m.song.set_sampled(made, zones, samples).is_none() { return .None }

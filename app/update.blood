@@ -340,6 +340,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
             if menu is .Track { id } { choose_track(mut m, id) }
+            if menu is .AddEffect && m.dock is .Some(d) { m.dock = .Some(Dock { into: 0, ..d }) }
             m.menu = menu
         }
         .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Marker) }

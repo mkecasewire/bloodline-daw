@@ -13,6 +13,8 @@ const HEADER_WORDS = 20
 const MAX_TRACKS = 256
 const GROUP = 1
 const RETURN = 2
+/** A device's role counts the branches of a Split in steps of this. */
+const BRANCH = 65536
 /** Which lane of a track holds its delay. */
 const DELAY = 2
 /** The shape of a motion that follows the sound of a track. */
@@ -534,7 +536,8 @@ function readSong(plan, named) {
   for (const device of devices) device.params = take(device.row[4])
   for (const device of devices) device.samples = take(device.row[5])
   for (const device of devices) {
-    const role = device.row[2]
+    // Above the role is the branch of a Split that it is in.
+    const role = device.row[2] % BRANCH
     // The track whose sound controls the effect.
     device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
     tracks[device.row[1]]?.devices.push(device)
@@ -588,7 +591,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
     if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
-  const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
+  const roleOf = ({ row, key }) => (key ? row[2] - (row[2] % BRANCH) + 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && track !== open && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target)

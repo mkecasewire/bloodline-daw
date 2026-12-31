@@ -1,0 +1,211 @@
+/// The branches of a Split in the effects panel: a column of settings for each, the button that adds an effect to it, and the
+/// ways into a branch and out of it. `session/split.blood` has the rules.
+namespace app;
+
+/// The row above the settings, with the names of the branches.
+pub const SPLIT_HEADS_H: f64 = 27.0
+priv const IN_A_BRANCH: str = "Plugins cannot be in a branch of a Split."
+
+// A column for each branch in use, and on the right what goes for all of them. The borders stand below the branches.
+priv fn split_settings(x: session.Device) -> Vec<u32> {
+    let n = catalog.split_branches(x.params)
+    let shown: Vec<u32> = []
+    for what in 0..catalog.SPLIT_EACH {
+        for b in 0..n { shown.push(catalog.split_param_of(b, what).to_u32()) }
+        shown.push(if what == 0 { catalog.SPLIT_BY.to_u32() } else if what == 1 && x.params[catalog.SPLIT_BY] < catalog.BY_MIDDLE { catalog.SPLIT_COUNT.to_u32() } else { x.params.len().to_u32() })
+    }
+    if x.params[catalog.SPLIT_BY] == catalog.BY_FREQUENCY { for i in 0..n - 1 { shown.push((catalog.SPLIT_BORDERS + i).to_u32()) } }
+    shown
+}
+
+// The head of the column names the branch.
+priv fn split_setting_name(index: u32, name: str) -> str {
+    let i = index.to_u64()
+    if i < catalog.SPLIT_FIRST { return name.clone() }
+    ["Volume", "Pan", "Mute", "Solo"][(i - catalog.SPLIT_FIRST) % catalog.SPLIT_EACH].clone()
+}
+
+priv fn split_ways() -> Vec<str> { ["All to each", "Frequency", "Middle and sides", "Left and right"] }
+
+// What a branch, counted from 1, gets of the sound.
+fn branch_name(x: session.Device, branch: u32) -> str {
+    let n = catalog.split_branches(x.params)
+    let b = branch.to_u64()
+    let by = x.params[catalog.SPLIT_BY]
+    if b > n || by == catalog.BY_COPY { return "Branch $branch" }
+    if by == catalog.BY_MIDDLE { return if b == 1 { "Middle" } else { "Sides" } }
+    if by == catalog.BY_SIDE { return if b == 1 { "Left" } else { "Right" } }
+    let hz = [x.params[catalog.SPLIT_BORDERS + i] for i in 0..n - 1]
+    hz.sort_by { p, q => p.total_cmp(q) }
+    let .Some(p) = catalog.param(catalog.SPLIT, catalog.SPLIT_BORDERS.to_u32()) else { return "Branch $branch" }
+    let names = [setting_text(p, f) for f in hz]
+    if b == 1 { "Below ${names[0]}" } else if b == n { "Above ${names[n - 2]}" } else { "${names[b - 2]} to ${names[b - 1]}" }
+}
+
+// The Split that an effect is in.
+fn Model.split_around(m: Model, id: u32) -> Option<session.Device> {
+    let .Some(d) = m.dock else { return .None }
+    let chain = m.chain(d.track)
+    let .Some(k) = chain.find_index({ x => x.id == id }) else { return .None }
+    if session.split_of(chain, k) is .Some(i) { .Some(chain[i].clone()) } else { .None }
+}
+
+priv fn draw_split_heads(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (columns, w) = m.columns(x)
+    v.row("heads", ui.Box { h: px(SPLIT_HEADS_H), gap: CELL_GAP.to_f32() }) { mut v =>
+        for b in 1..columns.to_u32() { v.row_at("head", b.to_u64(), ui.Box { w: px(w), h: .Fill, align: .Center, justify: .End }) { mut v =>
+            let name = branch_name(x, b)
+            let add_w = if w < 130.0 { 21.0 } else { 46.0 }
+            write(mut v, name, 0.0, 6.0, w - add_w - 4.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            button(mut v, "add", if w < 130.0 { "+" } else { "+ Add" }, .Plain, add_w, 21.0, false, Msg.Device { msg: .AddInto { branch: b } })
+            v.describe(0, "Add an effect to $name")
+        } }
+    }
+}
+
+// What a listener may not expect of these settings, or where the open effect is.
+priv fn split_note(m: Model, d: Dock, x: session.Device) -> str {
+    if m.split_around(x.id) is .Some(s) {
+        let name = branch_name(s, x.branch)
+        if x.branch.to_u64() > catalog.split_branches(s.params) { return "In branch ${x.branch}, which the Split does not use. Not heard." }
+        return if s.on { "In the Split: $name" } else { "In the Split that is switched off. Not heard." }
+    }
+    if x.kind != catalog.SPLIT { return "" }
+    let chain = m.chain(d.track)
+    let inside = [y.clone() for y in chain[d.row + 1..session.split_end(chain, d.row)]]
+    let used = catalog.split_branches(x.params)
+    if inside.view_of().any({ y => y.branch.to_u64() > used }) { return "Effects in branches that are not in use are not heard." }
+    if !x.on { return if inside.is_empty() { "" } else { "So are the effects in it." } }
+    if x.params[catalog.SPLIT_BY] == catalog.BY_COPY { return "The branches add up: $used without effects are ${short_number(20.0 * std.f64.log10(used.to_f64()), 0)} dB louder than one." }
+    if inside.is_empty() { "Add an effect to a branch. Until then the sound stays as it is." } else { "" }
+}
+
+// In the row of the chain: the branch, so that what belongs together is seen together.
+priv fn draw_branch_mark(mut v: ui.View<Msg>, branch: u32, ink: u32) {
+    block(mut v, 31.0, 0.0, 2.0, DEVICE_H, rgb(SIGNAL))
+    write(mut v, "$branch", 37.0, 6.0, 9.0, 14.0, ink, ui.Font.sized(11.0, 0))
+}
+
+// Adding
+
+/// Opens the list of effects to add one to a branch of the open Split.
+fn Model.add_into(mut m: Model, branch: u32) {
+    let .Some(d) = m.dock else { return }
+    m.dock = .Some(Dock { into: branch, ..d })
+    m.menu = .AddEffect
+}
+
+// Where an added effect goes: behind the open one, and behind all that is in an open Split.
+fn Model.place_after(m: Model, d: Dock) -> u64 {
+    let chain = m.chain(d.track)
+    if d.device == 0 || d.row >= chain.len() { return 0 }
+    if chain[d.row].branch != 0 { d.row + 1 } else { session.split_end(chain, d.row) }
+}
+
+// The Split and the branch that an added effect goes into, if it is to go into one.
+fn Model.branch_goal(m: Model, d: Dock) -> Option<(u32, u32)> {
+    if d.into != 0 { return .Some((d.device, d.into)) }
+    let .Some(x) = m.song.device(d.device) else { return .None }
+    let branch = x.branch
+    if m.split_around(d.device) is .Some(s) { .Some((s.id, branch)) } else { .None }
+}
+
+/// Adds an effect behind the open one, or to the branch that was asked for.
+fn Model.add_here(mut m: Model, d: Dock, kind: u32) -> Option<u32> {
+    let at = m.place_after(d)
+    m.dock = .Some(Dock { into: 0, ..d })
+    let .Some((split, branch)) = m.branch_goal(d) else { return m.song.add_effect(d.track, kind, at) }
+    // Between two of a branch it joins them by its place.
+    let chain = m.chain(d.track)
+    let last = d.into != 0 || at >= chain.len() || chain[at].branch == 0
+    if !last || !session.fits_in_branch(kind) { return m.song.add_effect(d.track, kind, at) }
+    if m.song.add_to_branch(split, branch, kind) is .Some(id) { return .Some(id) }
+    m.song.add_effect(d.track, kind, at)
+}
+
+// Why these effects are not in the branch they were put into, or nothing. A plugin runs outside of the engine, which cannot
+// wait for it in the middle of a Split.
+priv fn stays_out(m: Model, ids: [u32]) -> str {
+    for id in ids { if m.song.device(id) is .Some(x) {
+        if x.kind == session.PLUGIN { return "$IN_A_BRANCH It is behind the Split." }
+        if x.kind == catalog.SPLIT { return "A Split cannot be in a branch of another. It is behind it." }
+    } }
+    ""
+}
+
+/// Whether a place of a chain is between the devices of a Split.
+fn Model.is_in_split(m: Model, track: u32, at: u64) -> bool {
+    let chain = m.chain(track)
+    at < chain.len() && chain[at].branch != 0
+}
+
+/// Puts effects that were placed behind the last one of a branch into that branch.
+fn Model.join_branch(mut m: Model, near: u32, ids: [u32]) {
+    let branch = if m.song.device(near) is .Some(x) { x.branch } else { 0 }
+    let .Some(s) = m.split_around(near) else { return }
+    for id in ids {
+        let fits = m.song.device(id) is .Some(x) && x.branch == 0 && session.fits_in_branch(x.kind)
+        if fits { let _ = m.song.move_to_branch(id, s.id, branch) }
+    }
+}
+
+// Moving
+
+/// Moves effects into a branch, or out of their Split for branch 0, as one undo step.
+fn Model.to_branch(mut m: Model, ids: [u32], split: u32, branch: u32) {
+    if ids.is_empty() { return }
+    // A row of them that leaves keeps its order.
+    let all = ids.to_vec()
+    if branch == 0 { all.reverse() }
+    m.song.begin()
+    for id in all {
+        if m.song.move_to_branch(id, split, branch) { continue }
+        m.song.cancel()
+        let kind = if m.song.device(id) is .Some(x) { x.kind } else { 0 }
+        m.notice = if kind == session.PLUGIN { IN_A_BRANCH.clone() } else if kind == catalog.SPLIT { "A Split cannot be in a branch of another." }
+            else { "This effect cannot be in a branch of a Split." }
+        return
+    }
+    m.song.commit()
+    m.pick_device(ids[0])
+}
+
+/// Handles the commands of the search: the next branch, from outside the first one of the nearest Split, or out of it.
+fn Model.next_branch(mut m: Model, ids: [u32], out: bool) {
+    let .Some(d) = m.dock else { return }
+    if ids.is_empty() { return }
+    let x = if m.song.device(ids[0]) is .Some(x) { x.to_owned() } else { return }
+    if m.split_around(x.id) is .Some(s) {
+        if out { m.to_branch(ids, s.id, 0) } else { m.to_branch(ids, s.id, x.branch % catalog.split_branches(s.params).to_u32() + 1) }
+        return
+    }
+    if out { m.notice = "This effect is not in a Split."; return }
+    if m.near_split(d) is .Some(s) { m.to_branch(ids, s.id, 1) } else { m.notice = "Add a Split to this chain first." }
+}
+
+// The Split of the open effect, or the one before it, or the first one behind it.
+fn Model.near_split(m: Model, d: Dock) -> Option<session.Device> {
+    let chain = m.chain(d.track)
+    let best: Option<session.Device> = .None
+    for k in 0..chain.len() { if chain[k].kind == catalog.SPLIT && k != d.row && (best.is_none() || k < d.row) { best = .Some(chain[k].clone()) } }
+    best
+}
+
+// The lines of the menu of an effect that lead into a branch or out of it: a name, the Split and the branch.
+priv fn branch_choices(m: Model) -> Vec<(str, u32, u32)> {
+    let out: Vec<(str, u32, u32)> = []
+    let .Some(d) = m.dock else { return out }
+    if d.instrument { return out }
+    let x = if m.song.device(d.device) is .Some(x) { x.to_owned() } else { return out }
+    if catalog.is_note_effect(x.kind) { return out }
+    let .Some(s) = m.near_split(d) else { return out }
+    for b in 1..catalog.split_branches(s.params).to_u32() + 1 { if b != x.branch { out.push(("Move to ${branch_name(s, b)}", s.id, b)) } }
+    if x.branch != 0 { out.push(("Take out of the Split", s.id, 0)) }
+    out
+}
+
+priv fn draw_branch_choices(mut v: ui.View<Msg>, choices: [(str, u32, u32)], w: f64) {
+    for (name, split, branch) in choices { v.col_ix(branch.to_u64(), ui.Box {}) { mut v =>
+        item(mut v, "branch", name, w, false, Msg.Chain { msg: .ToBranch { split, branch } })
+    } }
+}

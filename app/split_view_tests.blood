@@ -1,0 +1,116 @@
+/// Drives the panel of a Split with real events.
+namespace app;
+
+// The effects of the first track with their branches.
+priv fn branched(r: Rig) -> Vec<(u32, u32)> { [(d.kind, d.branch) for d in r.m.song.project().tracks[0].effects] }
+
+// Adds an effect with the button over a branch, which counts from 1.
+priv fn add_over(mut r: Rig, branch: u64, name: str) {
+    // The first button of this name is that of the chain.
+    press_on(mut r, "+ Add", branch)
+    r.reveal(name)
+    press_on(mut r, name, r.controls(name).len() - 1)
+}
+
+priv fn split_rig() -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Split")
+    r
+}
+
+test "effects are added to the branches of a Split, and one step brings each back" {
+    let r = split_rig()
+    add_over(mut r, 2, "Delay")
+    assert branched(r) == [(catalog.SPLIT, 0u32), (catalog.DELAY, 2)] && r.m.notice.is_empty()
+    // Behind the open one, in the same branch.
+    add_named(mut r, "Gate")
+    press_on(mut r, "Split", 0)
+    add_over(mut r, 1, "Limiter")
+    let all = [(catalog.SPLIT, 0u32), (catalog.LIMITER, 1), (catalog.DELAY, 2), (catalog.GATE, 2)]
+    assert branched(r) == all
+    // The button of the chain adds behind the whole Split.
+    press_on(mut r, "Split", 0)
+    add_named(mut r, "Reverb")
+    assert branched(r)[4] == (catalog.REVERB, 0u32)
+    // Up, into the last branch.
+    press_on(mut r, "Up", 0)
+    assert branched(r)[4] == (catalog.REVERB, 2u32)
+    press_on(mut r, "Down", 0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert branched(r) == all
+    // Without its Split nothing is left of it.
+    press_on(mut r, "Split", 0)
+    r.m.desk.picked = [d.id for d in r.m.chain(r.m.song.project().tracks[0].id)]
+    r.key(0, 127.0)
+    assert branched(r).is_empty()
+    r.key(CTRL, 122.0)
+    assert branched(r) == all
+}
+
+test "a plugin and a second Split stay out of the branches and say so" {
+    let r = split_rig()
+    add_over(mut r, 1, "Delay")
+    let delay = edited(r)
+    add_named(mut r, "Split")
+    assert branched(r) == [(catalog.SPLIT, 0u32), (catalog.DELAY, 1), (catalog.SPLIT, 0)] && r.m.notice.contains("cannot be in a branch")
+    let track = r.m.song.project().tracks[0].id
+    let plugin = r.m.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 9) ?? 0
+    r.m.pick_device(plugin)
+    r.m.notice = ""
+    let rev = r.m.song.revision()
+    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: false } })
+    assert r.m.notice == "Plugins cannot be in a branch of a Split." && r.m.song.revision() == rev
+    // Dragged between two of a branch it goes behind them.
+    let split = r.m.chain(track)[0].id
+    assert r.m.song.add_to_branch(split, 1, catalog.GATE).is_some()
+    let _ = r.m.put_effects([plugin], track, track, 2, false)
+    assert r.m.chain(track)[3].id == plugin && r.m.notice.contains("behind the Split")
+    // Out of the Split and into the next branch.
+    r.m.pick_device(delay)
+    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: false } })
+    assert r.m.song.device(delay) is .Some(d) && d.branch == 2
+    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: true } })
+    assert r.m.song.device(delay) is .Some(e) && e.branch == 0
+}
+
+priv fn name_over(r: Rig, branch: u32) -> str { if r.m.song.device(edited(r)) is .Some(x) { branch_name(x, branch) } else { "" } }
+
+test "the panel names the ranges and shows the settings of the branches in use" {
+    let r = split_rig()
+    assert name_over(r, 1) == "Below 500 Hz" && name_over(r, 2) == "Above 500 Hz"
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.SPLIT_COUNT.to_u32(), 3.0) && r.m.song.set_device_param(id, catalog.SPLIT_BORDERS.to_u32(), 5000.0)
+    // The borders count from low to high.
+    assert name_over(r, 1) == "Below 3 kHz" && name_over(r, 2) == "3 kHz to 5 kHz" && name_over(r, 3) == "Above 5 kHz"
+    r.redraw()
+    assert r.controls("Mute").len() + r.controls("Branch 3 mute").len() > 0 && !r.controls("Branch 3 volume").is_empty() && r.controls("Branch 4 volume").is_empty()
+    // Every setting that shows is one of the Split, each once.
+    let .Some(d) = r.m.dock else { fail NotFound {} }
+    for by in 0..4u32 { for count in 2..5u32 {
+        assert r.m.song.set_device_param(id, catalog.SPLIT_BY.to_u32(), by.to_f64()) && r.m.song.set_device_param(id, catalog.SPLIT_COUNT.to_u32(), count.to_f64())
+        let .Some(x) = r.m.song.device(id) else { fail NotFound {} }
+        let shown = [i for i in r.m.shown_settings(d, x) if i.to_u64() < x.params.len()]
+        let n = catalog.split_branches(x.params)
+        assert shown.len() == 4 * n + (if by < 2 { 2 } else { 1 }) + (if by == 1 { n - 1 } else { 0 })
+        for i in shown { assert [k for k in shown if k == i].len() == 1 }
+        r.redraw()
+    } }
+}
+
+test "a chain with a Split is kept in My sounds and comes back with its branches" {
+    let r = split_rig()
+    add_over(mut r, 2, "Delay")
+    let old = branched(r)
+    r.m.save_sound("Wide", true, 0)
+    let book = std.json.encode(r.m.own.book)
+    let track = r.m.song.project().tracks[0].id
+    let first = r.m.chain(track)[0].id
+    assert r.m.song.remove_device(first) && r.m.load_sounds(std.bytes.of_str(book))
+    let id = r.m.own.book.sounds[0].id
+    r.m.use_sound(id, false)
+    assert branched(r) == old
+    // A branch without a Split is no sound.
+    assert !r.m.load_sounds(std.bytes.of_str(book.replace("\"kind\":48", "\"kind\":13")))
+}

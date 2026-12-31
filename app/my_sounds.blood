@@ -204,7 +204,7 @@ fn Model.own_for(m: Model, x: session.Device) -> Vec<u64> {
 
 priv fn Model.holds_chain(m: Model, chain: [session.Device], s: OwnSound) -> bool {
     if chain.len() != s.devices.len() { return false }
-    for i in 0..chain.len() { if chain[i].on != s.devices[i].on || !m.holds(chain[i], s.devices[i]) { return false } }
+    for i in 0..chain.len() { if chain[i].on != s.devices[i].on || chain[i].branch != s.devices[i].branch || !m.holds(chain[i], s.devices[i]) { return false } }
     true
 }
 
@@ -288,7 +288,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone() })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), branch: if chain { d.branch } else { 0 } })
     }
     out
 }
@@ -430,12 +430,15 @@ priv fn place_sampled(mut m: Model, track: u32, from: session.Device, pairs: [(u
 priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> Option<u32> {
     let first = s.devices[0].clone()
     if s.chain {
-        for d in m.chain(goal.track) { if !m.song.remove_device(d.id) { return .None } }
+        for d in m.chain(goal.track) { if d.branch == 0 && !m.song.remove_device(d.id) { return .None } }
         let shown = 0u32
+        let split = 0u32
         let ids: Vec<u32> = []
         for i in 0..s.devices.len() {
             let .Some(id) = add_saved(mut m, goal.track, s.devices[i], i) else { return .None }
             if !s.devices[i].on && !m.song.set_device_on(id, false) { return .None }
+            if s.devices[i].branch != 0 && !m.song.move_to_branch(id, split, s.devices[i].branch) { return .None }
+            if s.devices[i].kind == catalog.SPLIT { split = id }
             if i == 0 { shown = id }
             ids.push(id)
         }
@@ -987,6 +990,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         if s.id == 0 || s.id >= MAX_SOUND_ID || (seen.get(s.id) ?? false) { return .None }
         seen.insert(s.id, true)
         if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else { 1 }) { return .None }
+        if !session.branches_in_order(s.devices) { return .None }
         if s.follows.len() > session.MAX_MOTIONS || s.macros.len() > session.MAX_MACROS.to_u64() { return .None }
         if s.follows.view_of().any({ f => f.position >= s.devices.len() || f.motion.shape != catalog.FOLLOW || f.motion.track != 0 }) { return .None }
         for d in mut s.devices {
@@ -1013,7 +1017,7 @@ priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound) -> bool
     if x.name != y.name || x.follows != y.follows || x.macros != y.macros || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
     for i in 0..x.devices.len() {
         let (d, e) = (x.devices[i].clone(), y.devices[i].clone())
-        if d.on != e.on || !same_state(d, e) || plugin_state(d) != plugin_state(e) { return false }
+        if d.on != e.on || d.branch != e.branch || !same_state(d, e) || plugin_state(d) != plugin_state(e) { return false }
         for k in 0..d.samples.len() {
             if d.samples[k] == 0 && e.samples[k] == 0 { continue }
             let .Some(p) = a.audio(d.samples[k]) else { return false }

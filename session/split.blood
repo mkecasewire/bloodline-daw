@@ -86,7 +86,8 @@ priv fn settle_chain(mut chain: Vec<Device>) {
     chain = made
 }
 
-priv fn branches_in_order(chain: [Device]) -> bool {
+/// Whether every device with a branch is behind a Split that has it, one branch after the other.
+pub fn branches_in_order(chain: [Device]) -> bool {
     let last: u32 = 0
     let inside = false
     for d in chain {
@@ -97,8 +98,8 @@ priv fn branches_in_order(chain: [Device]) -> bool {
     true
 }
 
-/// Puts an effect at the end of a branch of a Split in its chain, or behind the Split it is in for branch 0. False, changing
-/// nothing, if it cannot be there, and for a branch that the Split does not use.
+/// Puts an effect at the end of a branch of a Split in its chain, or behind the Split for branch 0. False, changing nothing, if it
+/// cannot be there. A branch that the Split does not use now takes effects too, but nobody hears them.
 pub fn Session.move_to_branch(mut s: Session, id: u32, split: u32, branch: u32) -> bool {
     let .Some((track, from)) = find_effect(s.p, id) else { return false }
     let .Some((other, _)) = find_effect(s.p, split) else { return false }
@@ -110,10 +111,12 @@ pub fn Session.move_to_branch(mut s: Session, id: u32, split: u32, branch: u32) 
     finish(mut s, move before)
 }
 
-/// Adds an effect with its default settings to the end of a branch. `.None` under the same conditions as `move_to_branch` and
-/// when there is no room.
+/// Adds an effect with its default settings to the end of a branch. `.None` under the same conditions, for a
+/// branch that the Split does not use, and when there is no room.
 pub fn Session.add_to_branch(mut s: Session, split: u32, branch: u32, kind: u32) -> Option<u32> {
     if branch == 0 || !fits_in_branch(kind) { return .None }
+    let used = if s.device(split) is .Some(x) && x.kind == catalog.SPLIT { catalog.split_branches(x.params) } else { return .None }
+    if branch.to_u64() > used { return .None }
     let before = s.p.clone()
     let d = make_device(mut s.p, kind)
     let id = d.id
@@ -125,7 +128,7 @@ priv fn put_in_branch(mut s: Session, split: u32, branch: u32, d: Device) -> boo
     let .Some((track, k)) = find_effect(s.p, split) else { return false }
     let done = false
     edit_chain(mut s.p, track) { mut chain =>
-        let fits = branch == 0 || chain[k].kind == catalog.SPLIT && fits_in_branch(d.kind) && branch.to_u64() <= catalog.split_branches(chain[k].params)
+        let fits = branch == 0 || chain[k].kind == catalog.SPLIT && fits_in_branch(d.kind) && branch.to_u64() <= catalog.SPLIT_MOST
         if fits && chain.len() < MAX_EFFECTS {
             let end = split_end(chain, k)
             let at = if branch == 0 { end } else { k + 1 + [x.id for x in chain[k + 1..end] if x.branch <= branch].len() }
@@ -134,6 +137,57 @@ priv fn put_in_branch(mut s: Session, split: u32, branch: u32, d: Device) -> boo
         }
     }
     done
+}
+
+/// Moves an effect a step up or down in its chain: within its branch, then into the next one, and out of the Split at its ends.
+/// Beside a Split it goes into the branch there. A Split takes its branches along, and what cannot be in one jumps over all of it.
+/// False at the end of the chain.
+pub fn Session.step_effect(mut s: Session, id: u32, down: bool) -> bool {
+    let .Some((track, k)) = find_effect(s.p, id) else { return false }
+    let before = s.p.clone()
+    let done = false
+    edit_chain(mut s.p, track) { mut chain =>
+        if step_place(chain, k, down) is .Some((at, branch)) {
+            let end = if chain[k].kind == catalog.SPLIT { split_end(chain, k) } else { k + 1 }
+            let moved = [x.clone() for x in chain[k..end]]
+            moved[0].branch = branch
+            let made = [x.clone() for x in chain[..k]]
+            made.append_move([x.clone() for x in chain[end..]])
+            let rest = [x.clone() for x in made[at..]]
+            made.truncate(at)
+            made.append_move(move moved)
+            made.append_move(move rest)
+            chain = made
+            done = true
+        }
+    }
+    if !done { return false }
+    finish(mut s, move before)
+}
+
+// Where the effect at place `k` goes with a step: its place among the others, and its branch.
+priv fn step_place(chain: [Device], k: u64, down: bool) -> Option<(u64, u32)> {
+    let d: view Device = chain[k]
+    if split_of(chain, k) is .Some(split) {
+        let same = if down { k + 1 < chain.len() && chain[k + 1].branch == d.branch } else { chain[k - 1].branch == d.branch }
+        if same { return .Some((if down { k + 1 } else { k - 1 }, d.branch)) }
+        if !down { return .Some(if d.branch > 1 { (k, d.branch - 1) } else { (split, 0) }) }
+        if d.branch.to_u64() < catalog.split_branches(chain[split].params) { return .Some((k, d.branch + 1)) }
+        return .Some((split_end(chain, split) - 1, 0))
+    }
+    let fits = fits_in_branch(d.kind)
+    if !down {
+        if k == 0 || catalog.is_note_effect(d.kind) != catalog.is_note_effect(chain[k - 1].kind) { return .None }
+        let from = split_of(chain, k - 1) ?? k - 1
+        if chain[from].kind != catalog.SPLIT || !fits { return .Some((from, 0)) }
+        // Not into a branch that nobody hears.
+        let last = catalog.split_branches(chain[from].params).to_u32()
+        return .Some((from + 1 + [x.id for x in chain[from + 1..k] if x.branch <= last].len(), last))
+    }
+    let next = if d.kind == catalog.SPLIT { split_end(chain, k) } else { k + 1 }
+    if next >= chain.len() || catalog.is_note_effect(d.kind) != catalog.is_note_effect(chain[next].kind) { return .None }
+    if chain[next].kind != catalog.SPLIT { return .Some((k + 1, 0)) }
+    .Some(if fits { (k + 1, 1) } else { (split_end(chain, next) - (next - k), 0) })
 }
 
 priv fn check_branches(chain: Vec<Device>) fails { LoadError } {

@@ -141,10 +141,13 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
                 } else { m.notice = "No room for another instrument. Remove a device first." }
                 return
             }
-            let at = if d.device == 0 { 0 } else { d.row + 1 }
+            let at = m.place_after(d)
+            let inside = m.branch_goal(d).is_some()
+            m.dock = .Some(Dock { into: 0, ..d })
             if m.song.add_plugin(d.track, x.id, x.name, x.vendor, at) is .Some(device) {
                 m.used_plugin(id)
                 m.pick_device(device)
+                if inside { m.notice = stays_out(m, [device]) }
                 m.ask(PLUGIN_WINDOW, device.to_f64())
                 focus_row(m, mut cmds)
             } else { m.notice = "A track holds up to ${session.MAX_EFFECTS} effects. Remove one first." }

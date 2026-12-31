@@ -48,6 +48,10 @@ pub enum ChainMsg {
     /// Copies the settings that are heard to the others.
     Match
     Reset
+    /// Moves the selected effects into a branch of a Split, or out of it for branch 0.
+    ToBranch { split: u32, branch: u32 }
+    /// The same for the next branch, or out of the Split.
+    NextBranch { out: bool }
 }
 
 /// The selected effects in the order of the chain. Empty without an open chain.
@@ -173,6 +177,7 @@ priv fn Model.paste_onto(mut m: Model, tracks: Vec<u32>, bare: bool) -> bool {
             m.notice = no_place(m, track, all)
             return false
         }
+        if m.dock is .Some(d) && d.track == track && !d.instrument { m.join_branch(d.device, placed.ids) }
         if m.song.track(track) is .Some(t) && t.instrument is .Some(d) && placed.ids.contains(d.id) && unnamed(t.name) { name_after(mut m, track, device_name(d)) }
         cut_off += placed.cut_off
         left_out += placed.left_out
@@ -222,7 +227,7 @@ priv fn after_chosen(m: Model, track: u32) -> u64 {
     let ids = m.chosen_effects()
     let at: u64 = 0
     let chain = m.chain(track)
-    for i in 0..chain.len() { if ids.contains(chain[i].id) { at = i + 1 } }
+    for i in 0..chain.len() { if ids.contains(chain[i].id) { at = if chain[i].branch != 0 { i + 1 } else { session.split_end(chain, i) } } }
     at
 }
 
@@ -261,7 +266,10 @@ pub fn Model.on_chain(mut m: Model, msg: ChainMsg, mut cmds: ui.Cmds<Msg>) {
         .Duplicate => {
             let .Some(d) = m.dock else { return }
             if ids.is_empty() { return }
+            m.song.begin()
             let placed = m.song.paste_effects(m.song.copy_effects(ids), d.track, after_chosen(m, d.track))
+            m.join_branch(ids[ids.len() - 1], placed.ids)
+            m.song.commit()
             if placed.ids.is_empty() { m.notice = no_place(m, d.track, []) } else { show_placed(mut m, placed) }
             focus_row(m, mut cmds)
         }
@@ -272,6 +280,8 @@ pub fn Model.on_chain(mut m: Model, msg: ChainMsg, mut cmds: ui.Cmds<Msg>) {
         .Switch => m.switch_sides(id)
         .Match => { let _ = m.song.match_settings(id) }
         .Reset => m.reset_device(id)
+        .ToBranch { split, branch } => m.to_branch(ids, split, branch)
+        .NextBranch { out } => m.next_branch(ids, out)
     }
 }
 
@@ -283,7 +293,10 @@ priv fn Model.switch_sides(mut m: Model, id: u32) {
 /// Removes effects as one undo step. False if one of them could not go.
 pub fn Model.remove_effects(mut m: Model, ids: [u32]) -> bool {
     m.song.begin()
-    for id in ids { if !m.song.remove_device(id) { m.song.cancel(); return false } }
+    for id in ids {
+        // What is in a chosen Split has gone with it.
+        if !m.song.remove_device(id) && m.song.device(id).is_some() { m.song.cancel(); return false }
+    }
     m.song.commit()
     m.check_dock()
     true
@@ -369,10 +382,12 @@ pub fn Model.drop_strip_effect(mut m: Model, from: u32, id: u32, copy: bool) {
 /// Moves or copies effects to a place of a chain as one undo step, and gives their ids there. An open panel goes along.
 pub fn Model.put_effects(mut m: Model, ids: [u32], from: u32, track: u32, at: u64, copy: bool) -> Vec<u32> {
     let held = m.song.copy_effects(ids)
+    let inside = m.is_in_split(track, at)
     let placed = if copy { m.song.paste_effects(held, track, at) } else { m.song.move_effects(ids, track, at) }
     if placed.ids.is_empty() { m.notice = no_place(m, track, held); return [] }
     if m.dock is .Some(d) && d.track != track && (d.track == from || copy) { m.target_effects(track) }
     show_placed(mut m, placed)
+    if inside && stays_out(m, placed.ids) != "" { m.notice = stays_out(m, placed.ids) }
     placed.ids
 }
 
@@ -437,7 +452,8 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let w: f64 = 170.0
     let held = !m.desk.held.is_empty()
     let .Some(d) = m.dock else { return }
-    panel(mut v, m, x, y, w, if held { 8.0 } else { 6.0 } * ITEM_H) { mut v =>
+    let branches = branch_choices(m)
+    panel(mut v, m, x, y, w, (if held { 8.0 } else { 6.0 } + branches.len().to_f64()) * ITEM_H) { mut v =>
         shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Chain { msg: .Copy { cut: true } })
         shortcut_item(mut v, "Copy", "Ctrl+C", w, Msg.Chain { msg: .Copy { cut: false } })
         if held {
@@ -447,6 +463,7 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         item(mut v, "sound", "Copy all of the track", w, false, Msg.Chain { msg: .Take { track: d.track, what: .Sound, cut: false } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Chain { msg: .Duplicate })
         item(mut v, "reset", "Reset settings", w, false, Msg.Chain { msg: .Reset })
+        draw_branch_choices(mut v, branches, w)
         shortcut_item(mut v, "Remove", "Delete", w, Msg.Device { msg: .Remove })
     }
 }

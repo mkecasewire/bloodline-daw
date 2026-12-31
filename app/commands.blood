@@ -576,6 +576,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
         Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },
         Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Move the effect to the next branch of the Split", msg: .Chain { msg: .NextBranch { out: false } }, needs: .Effect },
+        Command { name: "Take the effect out of the Split", msg: .Chain { msg: .NextBranch { out: true } }, needs: .Effect },
         Command { name: "Cut the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: true } }, needs: .Plain, track: true },
         Command { name: "Copy the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: false } }, needs: .Plain, track: true },
         Command { name: "Duplicate the instrument on a new track", msg: .Chain { msg: .Twice { track: id, what: .Instrument } }, needs: .Plain, track: true },

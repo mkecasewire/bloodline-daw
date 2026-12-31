@@ -51,7 +51,7 @@ priv fn Model.put_chain(mut m: Model, index: u32, replace: bool) {
     m.song.begin()
     let first = 0u32
     let ok = true
-    if replace { for x in m.sound_effects(d.track) { ok = ok && m.song.remove_device(x.id) } }
+    if replace { for x in m.sound_effects(d.track) { ok = ok && (x.branch != 0 || m.song.remove_device(x.id)) } }
     for e in c.effects {
         let made: Option<u32> = if ok { add_saved(mut m, d.track, ready_device(e), session.MAX_EFFECTS) } else { .None }
         let .Some(id) = made else { ok = false; break }
