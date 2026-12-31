@@ -36,6 +36,11 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// The dialog that records a hardware synth for export, with an input that this computer lacks.
+const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => void chooseReturn([{ name: 'Lead', start: 0, end: 8 }], {
+  recorder: { opened: () => true, recording: () => false, inputChannels: () => 2 },
+  context: {}, delay: 0.02, settings: { delays: {} }, inputName: 'Box', remember() {},
+}).catch(() => {}))`
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
@@ -135,6 +140,9 @@ export const PANELS = [
   panel('REAPER project', 'Save as REAPER project…'),
   panel('AAF export', 'Save as AAF session…'),
   panel('pack of loops', 'Pack of loops to give away…'),
+  panel('click for the band', 'Click for the band…'),
+  panel('convert files', 'Convert files…', { recordings: ['Kick.wav', 'Snare.wav'] }),
+  panel('convert files to MP3', 'Convert files…', { click: 'MP3' }),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
   { name: 'tracks of one song', open: [{ recordings: ['Night Kick.wav', 'Night Bass.wav', 'Night Pad L.wav', 'Night Pad R.wav', 'Night Voice.wav'] }, { run: 'new Promise((done) => setTimeout(done, 3000))' }, 'Open files as the tracks of one song…'], after: [] },
@@ -146,7 +154,9 @@ export const PANELS = [
   panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  { name: 'record the synth', open: [{ run: synthReturn }], after: [] },
   panel('practice', 'Practise…'),
+  { name: 'practice with many tracks', open: [...Array(3).fill('Add audio track'), 'Practise…', { click: 'Later tracks' }, { click: 'Quiet' }], after: Array(3).fill(undo) },
   panel('ears', 'Train your ears…'),
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
@@ -155,6 +165,7 @@ export const PANELS = [
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
+  panel('credits', 'Credits: who wrote, played and sang…', { click: 'Add the tracks' }),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),
   ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),
@@ -177,6 +188,7 @@ export const PANELS = [
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
+  { name: 'something went wrong', open: ['Something went wrong…'], after: [{ run: "document.getElementById('fault')?.close()" }] },
   { name: 'built-in sounds', open: ['Built-in sounds'], after: ['Project audio'] },
   panel('unused files', 'Remove unused audio files…'),
   panel('repeat', audio, 'Repeat the selection…'),
@@ -234,7 +246,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Six operators', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Six operators', 'Four sounds', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
   { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
   { name: 'instrument Six operators, algorithms', open: [...instrument('Six operators').open, { click: 'Algorithm 6' }] },
@@ -263,6 +275,8 @@ export const PANELS = [
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
   { name: 'effect Step pattern, patterns to start from', open: [notes, 'Add effect on notes: Step pattern', { click: 'Effect sound' }, { click: 'Chord rhythms' }], after: [undo] },
   morePages('Synth'),
+  { name: 'between two sounds', open: [notes, 'Use instrument: Synth', 'Between two sounds…', { click: 'Next sound on the right' }, { click: 'Very different' }], after: [] },
+  { name: 'between two sounds, the list', open: [notes, 'Use instrument: Synth', 'Between two sounds…', { click: 'Sound on the left' }], after: [] },
   { name: 'instrument Synth, last', open: [...instrument('Synth').open, { maybe: 'Earlier' }] },
   ...[1, 2, 3, 4].map((n) => ({ name: `instrument Wavetable, page ${n + 1}`, open: [...instrument('Wavetable').open, ...Array(n).fill({ maybe: 'More' })] })),
   { name: 'instrument Wavetable, tables', open: [...instrument('Wavetable').open, { click: 'Osc A table' }] },
@@ -281,8 +295,9 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
+  { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'sounds made for Vital', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.vital', import.meta.url)) }], after: [] },
   { name: 'aaf session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aaf', import.meta.url)) }], after: [] },
@@ -356,7 +371,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
-  [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
+  [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],

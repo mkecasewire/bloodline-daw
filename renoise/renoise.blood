@@ -12,6 +12,8 @@ pub struct Zone {
     pub loud: u8
     /// The first frame of the part that repeats, and the one after its last, in frames of the file.
     pub loop_part: Option<(u64, u64)> = .None
+    /// That part goes back and forth. The host writes its way back behind it.
+    pub turns: bool = false
 }
 
 /// One instrument and sample offset on one output track, plus the track mix envelopes.
@@ -30,6 +32,9 @@ pub struct Song {
     pub instruments: Vec<Vec<Zone>> = []
     pub parts: Vec<Part> = []
 }
+
+// The longest loop whose way back is written out, in frames.
+priv const LONGEST_WAY_BACK: u64 = 10_000_000
 
 priv fn refuse(reason: str) -> dawproject.Refused { dawproject.Refused { reason: reason.clone() } }
 
@@ -131,11 +136,13 @@ priv fn instruments(mut song: Song, d: dawproject.Doc, root: u32) fails { dawpro
             let root_key = key(d, map, "BaseNote", 48.0).to_f64()
             song.files.push("Instrument $i / Sample ${zones.len()}")
             let part = loop_part(d, sample)
+            let mode = text(d, sample, "LoopMode")
+            let turns = mode == "PingPong" && part is .Some((from, to)) && to - from <= LONGEST_WAY_BACK
             if part.is_some() {
-                if text(d, sample, "LoopMode") != "Forward" { turning += 1 }
+                if mode != "Forward" && !turns { turning += 1 }
                 if text(d, sample, "LoopRelease") == "true" { ending += 1 }
             }
-            zones.push(Zone { file: song.files.len() - 1, root: root_key, low, high, soft, loud, loop_part: part })
+            zones.push(Zone { file: song.files.len() - 1, root: root_key, low, high, soft, loud, loop_part: part, turns })
         }
         song.instruments.push(move zones)
     }

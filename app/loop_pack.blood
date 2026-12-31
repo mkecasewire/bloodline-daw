@@ -275,7 +275,7 @@ pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
 priv fn Model.open_loop_pack(mut m: Model) {
     m.loop_pack.top = 0
     m.loop_pack.out.clear()
-    if m.loop_pack.maker.value.is_empty() { m.loop_pack.maker.set(m.export_ui.artist.value) }
+    if m.loop_pack.maker.value.is_empty() { m.loop_pack.maker.set(m.known_artist()) }
     let cells = m.song.project().cells.view_of().any({ c => c.clip.is_some() })
     m.loop_pack.from = if cells && (m.launch.open || m.song.project().clips.is_empty()) { .Cells } else { .Clips }
     if m.loop_pack.from is .Clips && !m.picked.is_empty() {

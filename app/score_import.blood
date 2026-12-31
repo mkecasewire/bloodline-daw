@@ -87,6 +87,7 @@ priv fn score_rows(s: scoreread.Music) -> Vec<(str, str)> {
         out.push((p.name.clone(), if p.notes == 0 { "no notes, left out" } else { "$sound, ${counted(p.notes, "note")}" }))
     }
     if !s.chords.is_empty() { out.push(("Chords", "${counted(s.chords.len(), "chord symbol")} on the chord line")) }
+    if s.slows > 0 { out.push(("Tempo", "slows to 75% at ${counted(s.slows, "mark")} like “rit.” if the song is empty")) }
     for x in s.left_out { out.push(("Left out", x.clone())) }
     out
 }

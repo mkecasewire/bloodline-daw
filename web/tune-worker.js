@@ -11,7 +11,7 @@ const NONE = new Float32Array(0)
 /**
  * Corrects a clip `{ settings, rate, frames, dur }`, of which `read(from, to)` gives the channels between two frames. Hands every
  * piece of the result to `write(at, channels)`, in order, which has to copy it, and to `found` the notes that are known so far,
- * whenever there are more. Returns all of them: start, end, pitch sung and target of each. Throws if there is no single voice.
+ * whenever there are more, or none if it ends without a single voice. Returns all of them: start, end, pitch sung and target of each. Throws if there is no single voice.
  */
 export async function tuneClip(x, { settings, rate, frames, dur }, { read, write, progress = () => {}, found = () => {} }) {
   const { root, steps, own, strength, glide, vibrato } = settings
@@ -38,7 +38,11 @@ export async function tuneClip(x, { settings, rate, frames, dur }, { read, write
       progress(0.2 + 0.5 * Math.max(0, done))
     }
     const all = notes(x.tune_find)
-    if (!all.length) throw Error('No clear single voice was found in this clip, so it was not changed')
+    if (!all.length) {
+      // The first notes must not stand beside the message.
+      found(all)
+      throw Error('No clear single voice was found in this clip, so it was not changed')
+    }
     let sent = x.tune_start(job, strength, glide, vibrato) ? 0 : -1
     const outs = [alloc(x, PIECE * 4), alloc(x, PIECE * 4)]
     const change = async (left, right, stereo) => {
