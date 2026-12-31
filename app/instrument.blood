@@ -259,9 +259,13 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         }
         return synth_page(d.page).to_vec()
     }
-    if x.kind == catalog.SAMPLED { return sampled_settings(x) }
-    let drums = catalog.is_drums(x.kind)
     let size = page_size(m, x.kind)
+    if x.kind == catalog.SAMPLED {
+        let all = sampled_settings(x)
+        let from = std.num.min(d.page.to_u64(), (all.len() - 1) / size) * size
+        return all[from..std.num.min(all.len(), from + size)].to_vec()
+    }
+    let drums = catalog.is_drums(x.kind)
     let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
@@ -338,17 +342,20 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, move next)
         original_button(mut v, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
-        if pages > 1 {
-            button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
-            v.stack("page", ui.Box { w: px(44.0), h: px(20.0) }) { mut v =>
-                write(mut v, "${page + 1} / $pages", 0.0, 3.0, 44.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
-            }
-            button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
-        }
+        if pages > 1 { setting_pages(mut v, page, pages) }
     }
     if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
     if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }
     if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
+}
+
+/// Turns the pages of an instrument with more settings than fit.
+priv fn setting_pages(mut v: ui.View<Msg>, page: u64, pages: u64) {
+    button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
+    v.stack("page", ui.Box { w: px(44.0), h: px(20.0) }) { mut v =>
+        write(mut v, "${page + 1} / $pages", 0.0, 3.0, 44.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+    }
+    button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
 }
 
 // Below the width of five columns the synth uses the same paged controls as FM.

@@ -307,6 +307,13 @@ pub fn Session.clip(s: Session, id: u32) -> Option<view Clip> {
     s.p.clips.get_view(clip_index(s.p, id) ?? std.u64.MAX)
 }
 
+/// Those of the ids that clips have, in the same order.
+pub fn Session.known_clips(s: Session, ids: [u32]) -> Vec<u32> {
+    if ids.is_empty() { return [] }
+    let known = id_set([c.id for c in s.p.clips])
+    [id for id in ids if known.contains(id)]
+}
+
 /// The beat a clip ends on.
 pub fn Clip.end(c: Clip, bpm: Tempo) -> f64 { c.beat_at(c.dur, bpm) }
 
@@ -451,6 +458,20 @@ priv fn clean_name(name: str) -> Option<str> {
 }
 
 priv fn has(ids: [u32], id: u32) -> bool { ids.any({ x => x == id }) }
+
+// For looking up many ids, where `has` would go through all of them each time.
+priv fn id_set(ids: [u32]) -> Set<u32> {
+    let out = Set.with_capacity<u32>(ids.len())
+    for id in ids { let _ = out.insert(id) }
+    out
+}
+
+// Where each clip is in `clips`, by its id.
+priv fn clip_places(p: Project) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.new()
+    for i in 0..p.clips.len() { out.insert(p.clips[i].id, i) }
+    out
+}
 
 priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 
