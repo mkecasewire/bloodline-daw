@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { convertPluginSettings, secondsOf, unpackSet } from './live-set.js'
+import { convertPluginSettings, decodeSetFile, secondsOf, unpackSet } from './live-set.js'
 import { indexOf, listed, walk } from './live-sets.js'
 
 const findInFolder = async (folder, wanted, about) => (await indexOf(walk(folder))).search(wanted, about)
@@ -20,6 +20,23 @@ test('a small file that unpacks to too much is refused', async () => {
 })
 
 const named = (name) => Object.assign(Error(name), { name })
+
+test('set audio goes straight to the decoder and companion bytes are read just once', async () => {
+  const original = new File(['RIFFaudio'], 'take.wav')
+  const header = async (file) => file.slice(0, 4).text()
+  assert.equal(await decodeSetFile(original, (file) => {
+    assert.equal(file, original)
+    return header(file)
+  }), 'RIFF')
+
+  let reads = 0
+  const remote = { arrayBuffer() { reads++; return original.arrayBuffer() } }
+  assert.equal(await decodeSetFile(remote, header), 'RIFF')
+  assert.equal(reads, 1)
+  await assert.rejects(decodeSetFile(original, async () => { throw named('NotFoundError') }), /no longer be opened/)
+  await assert.rejects(decodeSetFile(original, async () => { throw Error('damaged') }), /cannot read this kind/)
+})
+
 /** A folder handle over nested objects, whose leaves are files. */
 const handle = (name, entries) => ({
   kind: 'directory',

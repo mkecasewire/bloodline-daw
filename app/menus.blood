@@ -2,6 +2,8 @@
 namespace app;
 
 pub const ITEM_H: f64 = 24.0
+/// The width of the menu of a setting.
+pub const SETTING_MENU_W: f64 = 124.0
 priv const GROUP_GAP: f64 = 7.0
 
 /// Draws the open menu, if any.
@@ -49,8 +51,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .TrackViews => draw_views_menu(mut v, m)
         .HiddenToo => draw_hidden_too(mut v, m)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
-        .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
-            draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
+        .Choice { index, x, y } => {
+            let (w, h) = m.choice_size(index)
+            panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
         .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
@@ -82,6 +85,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CopySound => draw_copy_sound(mut v, m)
         .KeepPlayed => ask_keep(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
+        .Tidy => draw_tidy(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }

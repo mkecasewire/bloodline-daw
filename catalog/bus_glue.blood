@@ -1,0 +1,75 @@
+/// Settings of the compressor for buses, the names of its choices and sounds to start from.
+namespace catalog
+
+/// The level from which it turns down.
+pub const GLUE_THRESHOLD: u64 = 0
+/// How much it turns down above that, a place in `GLUE_RATIOS`.
+pub const GLUE_RATIO: u64 = 1
+/// How fast it takes hold, a place in `GLUE_ATTACKS`.
+pub const GLUE_ATTACK: u64 = 2
+/// How fast it lets go, a place in `GLUE_RELEASES`, or one more for a release that adapts to the music.
+pub const GLUE_RELEASE: u64 = 3
+/// Gain after it.
+pub const GLUE_MAKEUP: u64 = 4
+/// How much of the sound is changed.
+pub const GLUE_MIX: u64 = 5
+/// The most that it may turn down.
+pub const GLUE_MOST: u64 = 6
+/// It hears less of what is below this. `LOW_CUT_OFF` hears all.
+pub const GLUE_LOW_CUT: u64 = 7
+/// On for the middle and the sides apart, off for both sides together.
+pub const GLUE_APART: u64 = 8
+/// Overtones that come with how much it turns down.
+pub const GLUE_COLOUR: u64 = 9
+/// Number of parameters.
+pub const GLUE_PARAMS: u64 = 10
+
+/// The ratio of each choice.
+pub const GLUE_RATIOS: [f64; 3] = [2.0, 4.0, 10.0]
+/// The milliseconds of each choice of `GLUE_ATTACK`.
+pub const GLUE_ATTACKS: [f64; 6] = [0.1, 0.3, 1.0, 3.0, 10.0, 30.0]
+/// The milliseconds of each choice of `GLUE_RELEASE` but the last.
+pub const GLUE_RELEASES: [f64; 6] = [50.0, 100.0, 200.0, 400.0, 800.0, 1600.0]
+
+priv fn bus_glue_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        GLUE_THRESHOLD => .Some(knob("Threshold", "dB", -40.0, 0.0, -15.0))
+        GLUE_RATIO => .Some(choice("Ratio", 2.0, 0.0))
+        GLUE_ATTACK => .Some(choice("Attack", 5.0, 4.0))
+        GLUE_RELEASE => .Some(choice("Release", 6.0, 6.0))
+        GLUE_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
+        GLUE_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        GLUE_MOST => .Some(knob("At most", "dB", 1.0, 40.0, 40.0))
+        GLUE_LOW_CUT => .Some(knob("Less bass", "Hz", LOW_CUT_OFF, 500.0, LOW_CUT_OFF))
+        GLUE_APART => .Some(choice("Mid/side", 1.0, 0.0))
+        GLUE_COLOUR => .Some(knob("Colour", "%", 0.0, 100.0, 20.0))
+        _ => .None
+    }
+}
+
+/// What the choices of a setting are called, empty if it has none or is a switch.
+pub fn bus_glue_choices(index: u32) -> Vec<str> {
+    match index.to_u64() {
+        GLUE_RATIO => ["2 : 1", "4 : 1", "10 : 1"]
+        GLUE_ATTACK => ["0.1 ms", "0.3 ms", "1 ms", "3 ms", "10 ms", "30 ms"]
+        GLUE_RELEASE => ["50 ms", "100 ms", "200 ms", "400 ms", "800 ms", "1.6 s", "Adaptive"]
+        _ => []
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct BusGlueSound {
+    pub name: str
+    pub values: [f64; 10]
+}
+
+/// Six starting points for groups and the whole mix.
+pub const BUS_GLUE_SOUNDS: [BusGlueSound; 6] = [
+    //                            threshold, ratio, attack, release, makeup, mix, at most, less bass, mid/side, colour
+    BusGlueSound { name: "Drums together", values: [-16.0, 1.0, 4.0, 1.0, 3.0, 100.0, 10.0, 60.0, 0.0, 30.0] }
+    BusGlueSound { name: "Whole mix, gently", values: [-12.0, 0.0, 5.0, 6.0, 1.0, 100.0, 4.0, 90.0, 0.0, 10.0] }
+    BusGlueSound { name: "Thick drums beneath", values: [-32.0, 2.0, 2.0, 1.0, 12.0, 35.0, 40.0, 20.0, 0.0, 60.0] }
+    BusGlueSound { name: "Voices as one", values: [-20.0, 1.0, 3.0, 6.0, 3.0, 100.0, 8.0, 120.0, 0.0, 15.0] }
+    BusGlueSound { name: "Guitars and keys", values: [-18.0, 0.0, 4.0, 3.0, 2.0, 100.0, 6.0, 100.0, 0.0, 25.0] }
+    BusGlueSound { name: "Calm middle, free sides", values: [-18.0, 0.0, 4.0, 6.0, 2.0, 100.0, 6.0, 90.0, 1.0, 10.0] }
+]
