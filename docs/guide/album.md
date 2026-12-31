@@ -24,7 +24,7 @@ The album works through one song at a time. **Stop** cancels the whole job. The 
 ## Mix songs into a set
 
 An album keeps its songs apart. In a set for a party or a stream, each song runs into the next in time.
-Choose **Project** then **Finish and share** then [Mix songs into a set…](app).
+Choose **Project** then **Save and send** then [Mix songs into a set…](app).
 
 1. Choose a saved song and **Add song**, or use **Add files** for finished WAV, FLAC or MP3 files. For a file, Bloodline
    finds the tempo, the key and the first bar. Correct **Tempo** and **First bar (s)** if the join sounds out of step.
