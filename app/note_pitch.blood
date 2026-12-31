@@ -1,0 +1,213 @@
+/// The pitch of single notes in the note editor: a line over each note that bends, drawn with the pointer, and slides from one note to
+/// the next. The line goes up and down with the rows of the grid.
+namespace app;
+
+// This close to a semitone, in semitones, a drawn line is on it.
+priv const MAGNET: f64 = 0.2
+// How exactly a drawn line is kept, in semitones.
+priv const LINE_SLACK: f64 = 0.03
+priv const NO_NEXT: str = "There is no later note to slide to."
+
+/// The line being drawn over a note, and where the pointer began and is, as beats of the note and semitones.
+pub struct PitchLine { pub ix: u64, priv before: Vec<session.Point>, pub line: Vec<session.Point>, priv from: (f64, f64), priv last: (f64, f64) }
+
+/// Turns the drawing of pitches on or off.
+fn Roll.draw_pitch(mut r: Roll) {
+    r.bending = !r.bending
+    r.drawing = false
+}
+
+/// What to tell about pitch lines while they can be drawn.
+fn Roll.pitch_hint(r: Roll) -> str {
+    if !r.bends_each { return "The instrument of this track bends all notes together, so it does not play lines over single notes." }
+    if r.hover is .Line { .. } || r.line.is_some() { return "Drag to draw the pitch of the note. Shift draws a straight line, Alt ignores the semitones. Press P to stop." }
+    "Point at a note and drag to draw its pitch. Press P to stop."
+}
+
+/// Takes the bends of the notes in the list from the song.
+pub fn Roll.show_lines(mut r: Roll, s: session.Session) {
+    r.lines.clear()
+    for n in r.list { if s.curves_of(n) is .Some(c) && !c.bend.is_empty() { r.lines.insert(n.curve, c.bend.clone()) } }
+}
+
+priv fn Roll.line_of(r: Roll, n: notes.Note) -> Vec<session.Point> {
+    if n.curve == 0 || !r.lines.contains(n.curve) { return [] }
+    try { r.lines.get(n.curve)?.clone() } catch { std.NotFound { .. } => [] }
+}
+
+// The note whose line a press draws: one under the pointer that is not selected, or else the selected one at this time.
+fn Roll.line_under(r: Roll, x: f64, y: f64) -> Option<u64> {
+    let over: Option<u64> = match r.hit_note(r.list, r.origin, x, y) { .Note { ix } => .Some(ix), .End { ix } => .Some(ix), _ => .None }
+    if over is .Some(ix) && !r.picked[ix] { return over }
+    let beat = r.beat_at(x) - r.origin
+    let at = r.list.len()
+    for i in 0..r.list.len() {
+        if !r.picked[i] || beat < r.list[i].start || beat > r.list[i].start + r.list[i].length { continue }
+        // Of several selected notes only the one under the pointer.
+        if at < r.list.len() { return over }
+        at = i
+    }
+    if at < r.list.len() { .Some(at) } else { over }
+}
+
+// The pitch at a height in the grid, also between two rows.
+priv fn Roll.tone_at(r: Roll, y: f64) -> f64 {
+    let last = r.rows_shown.len() - 1
+    let row = last.to_f64() + 0.5 - (y + r.top) / PITCH_H
+    if row <= 0.0 { return r.rows_shown[0].to_f64() + row }
+    if row >= last.to_f64() { return r.rows_shown[last].to_f64() + row - last.to_f64() }
+    let k = std.f64.floor(row).to_u64()
+    let (low, high) = (r.rows_shown[k].to_f64(), r.rows_shown[k + 1].to_f64())
+    low + (high - low) * (row - k.to_f64())
+}
+
+// The reverse of `tone_at`.
+priv fn Roll.y_at(r: Roll, tone: f64) -> f64 {
+    let last = r.rows_shown.len() - 1
+    let k = std.slice.partition_point(r.rows_shown.view_of()) { p => p.to_f64() <= tone }
+    let row = if k == 0 { tone - r.rows_shown[0].to_f64() } else if k > last { last.to_f64() + tone - r.rows_shown[last].to_f64() } else {
+        let (low, high) = (r.rows_shown[k - 1].to_f64(), r.rows_shown[k].to_f64())
+        (k - 1).to_f64() + (tone - low) / (high - low)
+    }
+    (last.to_f64() + 0.5 - row) * PITCH_H - r.top
+}
+
+// Where the pointer is in a note, in beats from its start and semitones from its key.
+priv fn Roll.line_spot(r: Roll, n: notes.Note, t: Touch) -> (f64, f64) {
+    let value = r.tone_at(t.y) - n.pitch.to_f64()
+    let near = std.f64.round(value)
+    if !t.alt && std.f64.abs(value - near) < MAGNET { value = near }
+    (std.f64.clamp(r.beat_at(t.x) - r.origin - n.start, 0.0, n.length), std.f64.clamp(value, -session.MAX_NOTE_BEND, session.MAX_NOTE_BEND))
+}
+
+/// Begins a line over note `ix`, which it selects.
+fn Roll.press_line(mut r: Roll, ix: u64, t: Touch) {
+    let n = r.list[ix]
+    let before = r.line_of(n)
+    let at = r.line_spot(n, t)
+    r.line = .Some(PitchLine { ix, before: before.clone(), line: before, from: at, last: at })
+}
+
+/// Goes on with the line to where the pointer is, or with Shift straight from the press on.
+fn Roll.pull_line(mut r: Roll, t: Touch) {
+    let held = std.mem.replace(mut r.line, .None)
+    let .Some(l) = move held else { return }
+    let at = r.line_spot(r.list[l.ix], t)
+    l.line = if t.shift { drawn_line(l.before, l.from, at) } else { drawn_line(l.line, l.last, at) }
+    l.last = at
+    let n = r.list[l.ix]
+    r.held = .Some((std.num.clamp(n.pitch + std.f64.round(at.1).to_i32(), 0, PITCHES - 1), n.velocity))
+    r.line = .Some(move l)
+}
+
+/// Keeps the line that was drawn.
+fn Roll.finish_line(mut r: Roll) {
+    let held = std.mem.replace(mut r.line, .None)
+    let .Some(l) = move held else { return }
+    let made = session.thin_points(l.line, LINE_SLACK)
+    if made != l.before { r.bent.push((l.ix, made)) }
+}
+
+// A line with a straight piece in the place of what was between two moments. Before it nothing changes, and after it the line goes on to
+// its next point, or stays where it is.
+priv fn drawn_line(xs: [session.Point], a: (f64, f64), b: (f64, f64)) -> Vec<session.Point> {
+    let (first, last) = if a.0 <= b.0 { (a, b) } else { (b, a) }
+    let out = [p for p in xs if p.beat < first.0]
+    let old = if xs.len == 0 { 0.0 } else { curve_at(xs, first.0, false) }
+    if first.0 > 0.0 && old != first.1 { out.push(session.Point { beat: first.0, value: old }) }
+    out.push(session.Point { beat: first.0, value: first.1 })
+    if last.0 > first.0 { out.push(session.Point { beat: last.0, value: last.1 }) } else if a.1 != b.1 { out[out.len() - 1].value = b.1 }
+    for p in xs { if p.beat > last.0 { out.push(p) } }
+    out
+}
+
+/// Lets each selected note slide to the next one: the next selected note, or for the last the one that follows it.
+fn Roll.slide_on(mut r: Roll) {
+    let mine = [i for i in 0..r.list.len() if r.picked[i]]
+    if mine.is_empty() { r.notice = "Select the note that slides to the next one first."; return }
+    let alone = mine.len() == 1
+    let made: Vec<(u64, Vec<session.Point>)> = []
+    let far = false
+    for i in mine {
+        let n = r.list[i]
+        let next: Option<notes.Note> = .None
+        for k in i + 1..r.list.len() {
+            let x = r.list[k]
+            if x.start - n.start < notes.MIN_LENGTH || (!alone && !r.picked[k]) { continue }
+            // Of a chord the nearest.
+            if next is .Some(y) && (x.start > y.start || (x.pitch - n.pitch).abs() >= (y.pitch - n.pitch).abs()) { continue }
+            next = .Some(x)
+        }
+        let .Some(to) = next else { continue }
+        let by = (to.pitch - n.pitch).to_f64()
+        if std.f64.abs(by) > session.MAX_NOTE_BEND { far = true; continue }
+        let end = std.f64.min(n.length, to.start - n.start)
+        let from = end - std.f64.min(r.some_unit(), end / 2.0)
+        let old = r.line_of(n)
+        let line = [p for p in old if p.beat < from]
+        line.push(session.Point { beat: from, value: if old.is_empty() { 0.0 } else { curve_at(old, from, false) } })
+        line.push(session.Point { beat: end, value: by })
+        made.push((i, line))
+    }
+    if made.is_empty() { r.notice = if far { "A note bends by up to 48 semitones, and the next note is further away." } else { NO_NEXT } }
+    r.bent = move made
+}
+
+/// Lets the selected notes stay on their pitch again.
+fn Roll.straighten(mut r: Roll) {
+    r.bent = [(i, []) for i in 0..r.list.len() if r.picked[i] && !r.line_of(r.list[i]).is_empty()]
+    if r.bent.is_empty() { r.notice = "Select notes with a line over them first." }
+}
+
+/// Keeps the lines that the last message made, as one change of the list. The brightness and the pressure of the notes stay.
+fn Roll.keep_lines(mut r: Roll, mut s: session.Session) {
+    let made = std.mem.replace(mut r.bent, [])
+    if made.is_empty() { return }
+    let before = r.list.clone()
+    for (ix, bend) in made {
+        let c = session.NoteCurves { bend: bend.clone() }
+        if s.curves_of(r.list[ix]) is .Some(x) { c.brightness = x.brightness.clone(); c.pressure = x.pressure.clone() }
+        r.list[ix].curve = s.keep_curves(c) ?? 0
+    }
+    r.finish(before)
+    r.show_lines(s)
+    if !r.bends_each { r.notice = r.pitch_hint() }
+}
+
+// The lines of the notes in view, over them.
+fn paint_pitch_lines(mut v: ui.View<Msg>, r: Roll) {
+    let (w, h) = (r.grid_w(), r.grid_h())
+    let runs: Vec<(Vec<(f64, f64)>, f64)> = []
+    for i in 0..r.list.len() {
+        let n = r.list[i]
+        let from = r.x_of(n.start + r.origin)
+        let to = r.x_of(n.start + n.length + r.origin)
+        if to < 0.0 || from > w { continue }
+        let drawn = r.line is .Some(l) && l.ix == i
+        let line = if r.line is .Some(l) && l.ix == i { l.line.clone() } else { r.line_of(n) }
+        if line.is_empty() && !drawn && !(r.bending && r.picked[i]) { continue }
+        let run: Vec<(f64, f64)> = [(from, r.y_at(n.pitch.to_f64() + if line.is_empty() { 0.0 } else { line[0].value }))]
+        for p in line {
+            if p.beat >= n.length { break }
+            let at = (r.x_of(n.start + p.beat + r.origin), r.y_at(n.pitch.to_f64() + p.value))
+            let last = run[run.len() - 1]
+            if at.0 - last.0 >= 1.0 || std.f64.abs(at.1 - last.1) >= 1.0 { run.push(at) }
+        }
+        run.push((to, r.y_at(n.pitch.to_f64() + if line.is_empty() { 0.0 } else { curve_at(line, n.length, false) })))
+        runs.push((run, if r.picked[i] { 2.0 } else { 1.5 }))
+    }
+    if runs.is_empty() { return }
+    v.canvas_static("lines", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        for (run, width) in runs { for i in 1..run.len() {
+            let (a, b) = (run[i - 1], run[i])
+            if b.0 < 0.0 || a.0 > w { continue }
+            c.line(
+                ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32())
+                ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(TEXT) },
+            )
+        } }
+    })
+}
+
+/// The button that shows that pitches are drawn, and ends it.
+fn draw_pitch_button(mut v: ui.View<Msg>) { button(mut v, "pitch", "Pitch", .On, PITCH_TOOL_W, 23.0, false, Msg.Roll { msg: .Line }) }
