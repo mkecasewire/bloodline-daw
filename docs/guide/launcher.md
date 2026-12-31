@@ -165,15 +165,17 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
+play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
 of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
 the click and the marked sounds.
 
-The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
-song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
+This browser remembers the marks for each song, also after a reload or a crash. They are not in the file of the song, so mark
+a guide track again on another computer. If the marks can't be read, a message says so, and a clock or timecode from another
+device does not start the song until you press Play. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 

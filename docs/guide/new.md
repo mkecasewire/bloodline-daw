@@ -697,6 +697,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
   quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
   for that. See [Launching loops](launcher.md).
+- **What you marked Listen first stays private after a reload.** The browser remembers the marks for each song. You can also mark
+  groups and returns, and the top line says how many are marked. [Second output…](app) See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
 - **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice

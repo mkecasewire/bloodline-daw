@@ -1687,7 +1687,9 @@ app_firefox(h)                                   the browser is Firefox, which k
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
 app_seconds(h, chosen: u32, whole: bool, names: [u8]) -> bool   what can be the second output, one name a line; chosen from 1, 0 none
-app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids marked Listen first; numbers needed
+app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids of what only it has, with the tracks in marked groups; numbers needed
+app_marks(h, mut out: [u32]) -> u32   the ids that a person marked Listen first, for the host to keep; numbers needed
+app_use_marks(h, marks: [u32]) -> bool   takes them back after the song was opened; false for too many
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
@@ -3992,8 +3994,15 @@ output in the frame in which Main would have it. A marked cell takes its track t
 frame, and only its last value from before dies away where it was. When another source follows a marked cell, that cell ends and
 the instrument and effects of the track are emptied, so none of it is ever in Main. The engine is told only while
 a second output is chosen; without one there is a check for each track. With a marked track nothing stands in for
-groups and Main, as when a cell plays. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
+groups and Main, as when a cell plays. For the engine a marked group is itself and all tracks in it (`Model.set_apart`), so nothing of
+them reaches a return; they pass by the effects and the fader of the group. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
 not know them. An export mutes the marked tracks in its own plan (`withoutTracks`), and refuses if a plugin on a bus already has them.
+
+`web/listen-first.js` keeps the marks in `localStorage` under `bloodline.listen-first:` and the number of the song, as
+`{ marks, second }`, written with each change. The page gives them back when a song opens, and `enginePlan` tells the engine the marks right
+before each plan, so none is heard without them; what lost its mark follows after the plan. If the settings lost the second output,
+`second` brings it back; `null` in the setting says that a person chose none. While the marks of a song can't be read, a clock or timecode
+from outside can't start it until a person presses Play.
 
 The worklet gives it as a third output. `web/second-output.js` connects that to other channels of the same context, in the same block as
 Main, or sends it to an AudioContext on another device. There `ClockFollower` plays it 40 ms later, bends its speed by at most 0.2%

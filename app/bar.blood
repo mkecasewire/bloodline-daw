@@ -26,7 +26,10 @@ priv const BAR_COMPANION: f64 = 1000.0
 priv const BAR_COMPANION_NAME: f64 = 1400.0
 
 /// The width that the bar has for all but the button for the companion, which matters more than what else fits.
-pub fn Model.bar_w(m: Model) -> f64 { m.w - companion_w(m) }
+pub fn Model.bar_w(m: Model) -> f64 { m.w - companion_w(m) - marked_w(m) }
+
+// The button that says how many are marked "Listen first", and the gap beside it.
+priv fn marked_w(m: Model) -> f64 { if m.marked_text().is_empty() { 0.0 } else { 104.0 } }
 
 // Export stays, so on a middling window the button for the companion takes this place instead.
 priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_EXPORT || m.w < BAR_EXPORT) }
@@ -73,7 +76,11 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
             icon_button(mut v, "undo", tr(lang, "bar.undo"), .Undo, if can { .Plain } else { .Off }, 40.0, 34.0, false, Msg.Undo)
         }
         v.space()
-        v.stack("place", ui.Box { w: px(66.0), h: .Fill }) { mut v => write(mut v, session.position_text(m.playhead(), m.bars()), 0.0, 11.0, 64.0, 16.0, TEXT, ui.Font.aligned(12.0, FACE_DIGITS, .Right)) }
+        v.stack("place", ui.Box { w: px(66.0), h: .Fill }) { mut v =>
+            let marked = m.marked_text()
+            write(mut v, session.position_text(m.playhead(), m.bars()), 0.0, if marked.is_empty() { 11.0 } else { 4.0 }, 64.0, 16.0, TEXT, ui.Font.aligned(12.0, FACE_DIGITS, .Right))
+            write(mut v, marked, 0.0, 21.0, 64.0, 12.0, TEXT, ui.Font.aligned(9.0, 0, .Right))
+        }
         menu_button(mut v, "name", tr(lang, "bar.project_menu"), m.song.project().name, std.f64.clamp(m.w - 280.0, 60.0, 180.0), .Project, m.menu, lang)
     }
 }
@@ -188,6 +195,11 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
 priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     let lang = m.prefs.lang
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+        let marked = m.marked_text()
+        if !marked.is_empty() {
+            button(mut v, "marked", marked, .On, 94.0, 24.0, false, Msg.Preferences { page: .Second })
+            v.describe(0, "Only the second output has these tracks and cells. Opens its page.")
+        }
         if m.w >= BAR_COMPANION && (m.companion_here() || m.companion_ready()) {
             let (w, here) = (companion_w(m) - 10.0, m.companion_here())
             let text = if here { tr(lang, "bar.companion_on") } else if w < 100.0 { tr(lang, "bar.companion") } else { tr(lang, "bar.companion_launch") }
@@ -242,7 +254,7 @@ pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
     let project = name_w(mut v, m) + 63.0 + if m.bar_w() >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
     let transport = if m.shows_extras() { 512.0 } else if m.tight() { 366.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
-    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m)) / 2.0 + if m.tight() { 63.0 } else { 98.0 }
+    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m) - marked_w(m)) / 2.0 + if m.tight() { 63.0 } else { 98.0 }
 }
 
 // A button with a small arrow that opens a menu, or closes it when it is open.
