@@ -173,3 +173,23 @@ test "the hands move a setting of the same track, and note values belong to each
     assert copy.project() == s.project()
     assert load_reason(mut copy, s.save().replace("\"shape\":${catalog.BY_CHANCE}", "\"shape\":${catalog.BY_WHEEL}")) == "invalid motion of a setting"
 }
+
+test "a track whose levels are played cannot be frozen, and a frozen or plugin track offers no hands" {
+    let s = fixture()
+    let synth = s.set_instrument(1, catalog.SYNTH) ?? 0
+    let volume = at_level(1, 0)
+    let cutoff = Control { track: 1, target: synth, param: catalog.SYNTH_CUTOFF }
+    let played = Motion { shape: catalog.BY_STRENGTH, ..swing_of(0, 0.5) }
+    assert s.add_note_clip(1, "Notes", 40.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 60 }]).is_some()
+    assert !s.can_freeze(1).is_empty()
+    assert s.set_motion(volume, played)
+    assert s.can_freeze(1).is_empty()
+    assert s.clear_motion(volume) && s.set_motion(cutoff, played)
+    // What moves a device is in the audio.
+    assert !s.can_freeze(1).is_empty()
+    assert s.set_motion(volume, swing_of(0, 0.5)) && !s.can_freeze(1).is_empty()
+    let plugin = s.add_plugin(1, "84E8DE5F92554F5396FAE4133C935A18", "Echo", "Maker", 0) ?? 0
+    assert plugin != 0 && !s.can_be_played(volume) && !s.set_motion(volume, played)
+    assert s.set_device_on(plugin, false) && s.can_be_played(volume)
+    assert s.freeze([(1, 1)]) && !s.can_be_played(volume) && !s.set_motion(volume, played)
+}

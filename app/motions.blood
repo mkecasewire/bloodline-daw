@@ -106,6 +106,7 @@ pub fn motion_items(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
 pub fn Model.pasted_motion(m: Model, of: session.Control) -> Option<session.Motion> {
     let .Some(x) = m.copied_motion else { return .None }
     if x.track != 0 && !m.song.follow_choices(of).view_of().any({ id => id == x.track }) { return .None }
+    if catalog.is_played(x.shape) && !m.song.can_be_played(of) { return .None }
     .Some(session.Motion { param: of.param, notes: x.notes && m.song.can_start_with_notes(of), ..x.clone() })
 }
 

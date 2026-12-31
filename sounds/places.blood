@@ -1,0 +1,617 @@
+/// Loops of places: weather, water, animals, rooms, streets and machines, all calculated from noise and simple tones.
+///
+/// A place is a sum of layers, each of which has no seam and is set to a loudness of its own. Single events, such as drops
+/// or calls, are many and much alike, so that none tells when the loop comes round.
+namespace sounds
+
+@derive(Copy, Eq)
+priv enum Place {
+    RainLight, RainHeavy, RainRoof, RainWindow, RainWoods, WindSoft, WindStorm, WindWhistle, WindLeaves
+    WavesShore, WavesFar, Jetty, Stream, River, Waterfall, Underwater, Cave, Campfire, Fireplace, ThunderFar, ThunderRain
+    Crickets, Meadow, Frogs, BirdsFar, BirdsDawn, RoomQuiet, Hall, Fan, Fridge, Vent, Train, Plane, StreetFar, StreetWet
+    Crowd, Cafe, Applause, Machines, Space
+}
+
+/// Steady noise that wanders in level and colour.
+@derive(Copy)
+struct PlaceAir {
+    mode: audio.SvfMode = .LowPass
+    hz: f32 = 1000.0
+    q: f32 = 0.6
+    // Above this the noise falls by 6 dB an octave; 0 for white noise.
+    soft: f32 = 0.0
+    // How far the level and the filter wander, in octaves each way, and about how often in the loop.
+    sway: f32 = 0.0
+    open: f32 = 0.0
+    turns: u32 = 3
+}
+
+/// Noise that rises and falls again and again: waves, gusts, cars and thunder.
+@derive(Copy)
+struct PlaceSwell {
+    count: u64 = 6
+    seconds: f32 = 6.0
+    // The part of its time in which one rises.
+    rise: f32 = 0.35
+    // The filter at rest, and how many octaves it opens.
+    hz: f32 = 300.0
+    open: f32 = 2.0
+    soft: f32 = 0.0
+    // How far one passes from side to side.
+    travel: f32 = 0.0
+}
+
+/// Short sounds: drops, crackles, claps and knocks.
+@derive(Copy)
+struct PlaceHit {
+    hz: f32 = 1000.0
+    // Octaves by which they differ, each way.
+    spread: f32 = 0.5
+    ms: f32 = 20.0
+    // Noise through a filter, or a tone that moves by `bend` octaves.
+    noise: bool = false
+    bend: f32 = 0.0
+    q: f32 = 1.5
+}
+
+/// Animals that repeat a call of short pulses, each at its own pace.
+@derive(Copy)
+struct PlaceCall {
+    animals: u64 = 6
+    // Seconds from call to call, and how much each differs from that, from 0 for none to 1.
+    every: f64 = 1.0
+    loose: f32 = 0.1
+    pulses: u32 = 3
+    pulse_ms: f32 = 15.0
+    gap_ms: f32 = 15.0
+    hz: f32 = 4500.0
+    spread: f32 = 0.1
+    // Octaves by which a pulse moves, and by which the pulses of one call differ.
+    bend: f32 = 0.0
+    tune: f32 = 0.0
+}
+
+priv fn build_place(place: Place, seconds: f64) -> Bus {
+    let b = Bus.new((seconds * RATE + 0.5).to_u64(), true)
+    match place {
+        .RainLight => {
+            b.place_air(0.0, 1, mode: .HighPass, hz: 2600.0, soft: 6000.0, sway: 0.2)
+            b.place_hits(-5.0, 60.0, 2, hz: 3800.0, spread: 0.9, ms: 9.0, noise: true)
+            b.place_hits(-11.0, 14.0, 3, hz: 1500.0, spread: 0.6, ms: 28.0, bend: 0.5)
+        }
+        .RainHeavy => {
+            b.place_air(0.0, 4, mode: .HighPass, hz: 700.0, soft: 3500.0, sway: 0.25)
+            b.place_air(-7.0, 5, hz: 420.0, sway: 0.3, turns: 5)
+            b.place_hits(-8.0, 160.0, 6, hz: 2400.0, spread: 1.0, ms: 12.0, noise: true)
+        }
+        .RainRoof => {
+            b.place_hits(0.0, 130.0, 7, hz: 1500.0, spread: 0.5, ms: 38.0, noise: true, q: 9.0)
+            b.place_hits(-5.0, 45.0, 8, hz: 620.0, spread: 0.3, ms: 55.0, noise: true, q: 12.0)
+            b.place_air(-7.0, 9, mode: .BandPass, hz: 2300.0, sway: 0.3)
+            b.reverb(0.7, 0.5, 0.2)
+        }
+        .RainWindow => {
+            b.place_hits(0.0, 34.0, 10, hz: 1900.0, spread: 0.6, ms: 16.0, noise: true, q: 4.0)
+            b.place_hits(-6.0, 12.0, 11, hz: 520.0, spread: 0.4, ms: 30.0, bend: -0.4)
+            b.place_air(-3.0, 12, hz: 900.0, soft: 500.0, sway: 0.4)
+            b.reverb(0.5, 0.6, 0.15)
+        }
+        .RainWoods => {
+            b.place_air(0.0, 13, mode: .BandPass, hz: 3200.0, q: 0.5, sway: 0.4)
+            b.place_hits(-4.0, 40.0, 14, hz: 1100.0, spread: 0.8, ms: 18.0, noise: true, q: 2.5)
+            b.place_calls(-19.0, 15, animals: 4, every: 5.0, loose: 0.8, pulses: 4, pulse_ms: 80.0, gap_ms: 50.0, hz: 3100.0, spread: 0.3, bend: -0.3, tune: 0.3)
+            b.reverb(1.4, 0.6, 0.25)
+        }
+        .WindSoft => {
+            b.place_air(0.0, 16, hz: 420.0, soft: 200.0, sway: 0.7, open: 0.6, turns: 3)
+            b.place_air(-8.0, 17, mode: .BandPass, hz: 900.0, q: 1.2, sway: 0.9, open: 0.4, turns: 4)
+        }
+        .WindStorm => {
+            b.place_air(0.0, 18, hz: 700.0, soft: 160.0, sway: 0.5, open: 0.8, turns: 5)
+            b.place_swells(-3.0, 19, count: 9, seconds: 6.0, rise: 0.45, hz: 260.0, open: 1.8, soft: 400.0, travel: 0.5)
+            b.place_air(-12.0, 20, mode: .BandPass, hz: 640.0, q: 9.0, sway: 0.8, open: 0.4, turns: 6)
+        }
+        .WindWhistle => {
+            b.place_air(0.0, 21, mode: .BandPass, hz: 720.0, q: 22.0, sway: 0.7, open: 0.35, turns: 4)
+            b.place_air(-5.0, 22, mode: .BandPass, hz: 1130.0, q: 26.0, sway: 0.8, open: 0.3, turns: 5)
+            b.place_air(-4.0, 23, hz: 380.0, soft: 200.0, sway: 0.6, open: 0.4, turns: 4)
+            b.reverb(1.6, 0.5, 0.2)
+        }
+        .WindLeaves => {
+            b.place_air(0.0, 24, mode: .BandPass, hz: 3800.0, q: 0.5, sway: 0.8, open: 0.3, turns: 4)
+            b.place_hits(-9.0, 90.0, 25, hz: 4200.0, spread: 0.7, ms: 14.0, noise: true)
+            b.place_air(-7.0, 26, hz: 350.0, soft: 200.0, sway: 0.7, turns: 4)
+        }
+        .WavesShore => {
+            b.place_swells(0.0, 27, count: 7, seconds: 7.5, rise: 0.3, hz: 450.0, open: 3.2, soft: 2500.0, travel: 0.3)
+            b.place_air(-9.0, 28, hz: 500.0, soft: 200.0, sway: 0.3)
+            b.place_air(-14.0, 29, mode: .HighPass, hz: 3500.0, sway: 0.5, turns: 5)
+        }
+        .WavesFar => {
+            b.place_air(0.0, 30, hz: 420.0, soft: 180.0, sway: 0.5, open: 0.3, turns: 5)
+            b.place_swells(-2.0, 31, count: 9, seconds: 9.0, rise: 0.45, hz: 160.0, open: 1.7, soft: 500.0)
+        }
+        .Jetty => {
+            b.place_hits(0.0, 9.0, 32, hz: 420.0, spread: 0.6, ms: 110.0, bend: 0.8)
+            b.place_swells(-1.0, 33, count: 26, seconds: 1.6, rise: 0.25, hz: 300.0, open: 1.8, travel: 0.4)
+            b.place_air(-7.0, 34, hz: 600.0, soft: 250.0, sway: 0.4, turns: 5)
+        }
+        .Stream => {
+            b.place_hits(0.0, 75.0, 35, hz: 850.0, spread: 0.9, ms: 45.0, bend: 0.45)
+            b.place_air(-3.0, 36, mode: .BandPass, hz: 1700.0, q: 0.5, sway: 0.25, turns: 7)
+        }
+        .River => {
+            b.place_air(0.0, 37, mode: .BandPass, hz: 650.0, q: 0.5, sway: 0.3, open: 0.2, turns: 5)
+            b.place_hits(-7.0, 60.0, 38, hz: 480.0, spread: 0.8, ms: 70.0, bend: 0.4)
+            b.place_air(-9.0, 39, mode: .HighPass, hz: 2500.0, sway: 0.4, turns: 4)
+        }
+        .Waterfall => {
+            b.place_air(0.0, 40, hz: 6000.0, soft: 900.0, sway: 0.12, turns: 7)
+            b.place_air(-6.0, 41, hz: 180.0, sway: 0.3, turns: 6)
+        }
+        .Underwater => {
+            b.place_air(0.0, 42, hz: 190.0, soft: 90.0, sway: 0.5, open: 0.4, turns: 3)
+            b.place_hits(-5.0, 11.0, 43, hz: 330.0, spread: 0.7, ms: 80.0, bend: 1.0)
+            b.reverb(2.2, 0.8, 0.5)
+            b.filter(.LowPass, 700.0)
+        }
+        .Cave => {
+            b.place_hits(0.0, 3.2, 44, hz: 1250.0, spread: 0.5, ms: 60.0, bend: 0.5)
+            b.place_air(-7.0, 45, hz: 260.0, soft: 120.0, sway: 0.4, turns: 4)
+            b.reverb(3.4, 0.35, 0.9)
+        }
+        .Campfire => {
+            b.place_air(0.0, 46, hz: 380.0, soft: 200.0, sway: 0.5, open: 0.4, turns: 9)
+            b.place_hits(-1.0, 26.0, 47, hz: 2600.0, spread: 1.0, ms: 7.0, noise: true, q: 1.0)
+            b.place_hits(-8.0, 5.0, 48, hz: 900.0, spread: 0.6, ms: 35.0, noise: true, q: 2.0)
+            b.place_air(-14.0, 49, mode: .HighPass, hz: 4000.0, sway: 0.6, turns: 8)
+        }
+        .Fireplace => {
+            b.place_air(0.0, 50, hz: 220.0, soft: 110.0, sway: 0.5, open: 0.4, turns: 8)
+            b.place_hits(-4.0, 12.0, 51, hz: 1500.0, spread: 0.8, ms: 10.0, noise: true, q: 1.2)
+            b.reverb(0.6, 0.6, 0.25)
+        }
+        .ThunderFar => {
+            b.place_swells(0.0, 52, count: 11, seconds: 8.5, rise: 0.2, hz: 90.0, open: 1.3, soft: 90.0, travel: 0.5)
+            b.place_swells(-5.0, 53, count: 34, seconds: 1.8, rise: 0.15, hz: 80.0, open: 1.6, soft: 120.0, travel: 0.4)
+            b.place_air(-7.0, 54, hz: 700.0, soft: 300.0, sway: 0.4)
+            b.reverb(3.0, 0.7, 0.4)
+        }
+        .ThunderRain => {
+            b.place_air(0.0, 55, mode: .HighPass, hz: 900.0, soft: 3000.0, sway: 0.3, turns: 4)
+            b.place_swells(-2.0, 56, count: 12, seconds: 7.5, rise: 0.2, hz: 100.0, open: 1.4, soft: 100.0, travel: 0.5)
+            b.place_hits(-9.0, 70.0, 57, hz: 2600.0, spread: 0.9, ms: 12.0, noise: true)
+        }
+        .Crickets => {
+            b.place_calls(0.0, 58, animals: 7, every: 0.75, loose: 0.08, pulses: 3, pulse_ms: 17.0, gap_ms: 16.0, hz: 4400.0, spread: 0.12)
+            b.place_calls(-8.0, 59, animals: 5, every: 0.42, loose: 0.05, pulses: 9, pulse_ms: 9.0, gap_ms: 8.0, hz: 5900.0, spread: 0.1)
+            b.place_air(-7.0, 60, hz: 450.0, soft: 200.0, sway: 0.4)
+            b.reverb(1.2, 0.5, 0.2)
+        }
+        .Meadow => {
+            b.place_calls(0.0, 61, animals: 9, every: 1.3, loose: 0.3, pulses: 26, pulse_ms: 10.0, gap_ms: 7.0, hz: 6800.0, spread: 0.25)
+            b.place_calls(-7.0, 62, animals: 4, every: 3.8, loose: 0.7, pulses: 6, pulse_ms: 60.0, gap_ms: 40.0, hz: 3600.0, spread: 0.3, bend: 0.3, tune: 0.2)
+            b.place_air(-6.0, 63, mode: .BandPass, hz: 1800.0, q: 0.5, sway: 0.7, turns: 4)
+        }
+        .Frogs => {
+            b.place_calls(0.0, 64, animals: 8, every: 1.5, loose: 0.3, pulses: 11, pulse_ms: 13.0, gap_ms: 9.0, hz: 1150.0, spread: 0.4, bend: 0.1)
+            b.place_calls(-5.0, 65, animals: 5, every: 2.2, loose: 0.4, pulses: 2, pulse_ms: 120.0, gap_ms: 60.0, hz: 430.0, spread: 0.3, bend: 0.25)
+            b.place_air(-6.0, 66, hz: 700.0, soft: 250.0, sway: 0.4)
+            b.reverb(1.5, 0.5, 0.3)
+        }
+        .BirdsFar => {
+            b.place_calls(0.0, 67, animals: 7, every: 3.4, loose: 0.8, pulses: 5, pulse_ms: 95.0, gap_ms: 55.0, hz: 3000.0, spread: 0.4, bend: -0.35, tune: 0.35)
+            b.place_calls(-5.0, 68, animals: 4, every: 2.9, loose: 0.7, pulses: 9, pulse_ms: 38.0, gap_ms: 30.0, hz: 4100.0, spread: 0.3, bend: 0.4, tune: 0.1)
+            b.place_air(-4.0, 69, hz: 900.0, soft: 250.0, sway: 0.5, turns: 4)
+            b.filter(.LowPass, 5200.0)
+            b.reverb(2.4, 0.4, 0.7)
+        }
+        .BirdsDawn => {
+            b.place_calls(0.0, 70, animals: 8, every: 2.4, loose: 0.8, pulses: 7, pulse_ms: 70.0, gap_ms: 35.0, hz: 3300.0, spread: 0.5, bend: 0.5, tune: 0.4)
+            b.place_calls(-3.0, 71, animals: 5, every: 3.1, loose: 0.7, pulses: 14, pulse_ms: 28.0, gap_ms: 22.0, hz: 4800.0, spread: 0.3, bend: -0.6, tune: 0.15)
+            b.place_calls(-7.0, 72, animals: 3, every: 3.6, loose: 0.5, pulses: 3, pulse_ms: 260.0, gap_ms: 90.0, hz: 540.0, spread: 0.1, bend: -0.12, tune: 0.05)
+            b.place_air(-9.0, 73, mode: .BandPass, hz: 1500.0, q: 0.5, sway: 0.5, turns: 4)
+            b.reverb(1.8, 0.45, 0.35)
+        }
+        .RoomQuiet => {
+            b.place_air(0.0, 74, hz: 500.0, soft: 120.0, sway: 0.15)
+            b.place_air(-8.0, 75, mode: .BandPass, hz: 2200.0, q: 0.5, sway: 0.1)
+            b.place_hum(-10.0, 50.0, 4, 1.2, 0.05)
+        }
+        .Hall => {
+            b.place_air(0.0, 76, hz: 320.0, soft: 140.0, sway: 0.3, open: 0.2, turns: 4)
+            b.place_hits(-9.0, 5.0, 77, hz: 700.0, spread: 0.8, ms: 45.0, noise: true, q: 3.0)
+            b.reverb(4.0, 0.4, 0.9)
+        }
+        .Fan => {
+            b.place_air(0.0, 78, mode: .BandPass, hz: 480.0, q: 0.5, soft: 900.0)
+            b.place_throb(11.5, 0.3)
+            b.place_hum(-6.0, 92.0, 5, 1.0, 0.15)
+            b.place_air(-9.0, 79, mode: .HighPass, hz: 2200.0, soft: 4000.0)
+        }
+        .Fridge => {
+            b.place_hum(0.0, 50.0, 9, 0.7, 0.1)
+            b.place_air(-6.0, 80, hz: 600.0, soft: 250.0, sway: 0.2)
+            b.place_hits(-15.0, 6.0, 81, hz: 480.0, spread: 0.5, ms: 60.0, bend: 0.5)
+            b.reverb(0.5, 0.6, 0.15)
+        }
+        .Vent => {
+            b.place_air(0.0, 82, mode: .BandPass, hz: 340.0, q: 0.8, sway: 0.1, turns: 5)
+            b.place_air(-5.0, 83, mode: .BandPass, hz: 1300.0, q: 0.6, sway: 0.15, turns: 7)
+            b.place_hum(-12.0, 118.0, 3, 1.0, 0.1)
+        }
+        .Train => {
+            b.place_air(0.0, 84, hz: 260.0, soft: 110.0, sway: 0.3, turns: 7)
+            b.place_air(-8.0, 85, mode: .BandPass, hz: 1100.0, q: 0.5, sway: 0.3, turns: 5)
+            // The two axles of a carriage over each joint of the rails.
+            b.place_knocks(-3.0, 1.25, [0.0, 0.17], 86, hz: 95.0, spread: 0.1, ms: 130.0, bend: -0.5)
+            b.place_knocks(-9.0, 1.25, [0.0, 0.17], 87, hz: 750.0, spread: 0.1, ms: 45.0, noise: true, q: 1.5)
+            b.place_hum(-13.0, 74.0, 4, 1.0, 0.2)
+        }
+        .Plane => {
+            b.place_air(0.0, 88, hz: 900.0, soft: 200.0, sway: 0.1, turns: 5)
+            b.place_air(-7.0, 89, mode: .BandPass, hz: 2400.0, q: 0.5)
+            b.place_hum(-9.0, 88.0, 6, 0.9, 0.2)
+        }
+        .StreetFar => {
+            b.place_air(0.0, 90, hz: 420.0, soft: 130.0, sway: 0.25, turns: 5)
+            b.place_swells(-2.0, 91, count: 15, seconds: 6.5, rise: 0.5, hz: 180.0, open: 1.6, soft: 300.0, travel: 0.8)
+            b.place_babble(-15.0, 4, 1600.0, 92)
+            b.reverb(1.6, 0.6, 0.3)
+        }
+        .StreetWet => {
+            b.place_swells(0.0, 93, count: 14, seconds: 5.0, rise: 0.5, hz: 900.0, open: 2.2, soft: 3500.0, travel: 0.9)
+            b.place_air(-5.0, 94, hz: 500.0, soft: 160.0, sway: 0.3, turns: 5)
+            b.place_air(-8.0, 95, mode: .HighPass, hz: 3000.0, sway: 0.2)
+        }
+        .Crowd => {
+            b.place_babble(0.0, 22, 2400.0, 96)
+            b.place_air(-9.0, 97, hz: 500.0, soft: 200.0, sway: 0.2)
+            b.reverb(1.6, 0.5, 0.5)
+        }
+        .Cafe => {
+            b.place_babble(0.0, 13, 3200.0, 98)
+            // Cups and spoons.
+            b.place_hits(-9.0, 3.4, 99, hz: 3100.0, spread: 0.4, ms: 110.0)
+            b.place_hits(-12.0, 5.0, 100, hz: 1900.0, spread: 0.6, ms: 25.0, noise: true, q: 4.0)
+            b.place_air(-10.0, 101, hz: 700.0, soft: 250.0, sway: 0.2)
+            b.reverb(0.9, 0.5, 0.3)
+        }
+        .Applause => {
+            b.place_hits(0.0, 210.0, 102, hz: 1250.0, spread: 0.5, ms: 26.0, noise: true, q: 1.4)
+            b.place_air(-5.0, 103, mode: .BandPass, hz: 1500.0, q: 0.5, sway: 0.2, turns: 5)
+            b.reverb(1.5, 0.4, 0.3)
+        }
+        .Machines => {
+            b.place_hum(0.0, 49.0, 10, 0.6, 0.25)
+            b.place_air(-3.0, 104, mode: .BandPass, hz: 900.0, q: 0.5, sway: 0.2, turns: 6)
+            b.place_knocks(-2.0, 0.8, [0.0, 0.3], 105, hz: 420.0, spread: 0.1, ms: 90.0, noise: true, q: 3.0)
+            b.place_knocks(-6.0, 0.5, [0.0, 0.0], 106, hz: 1900.0, spread: 0.1, ms: 60.0, noise: true, q: 8.0)
+            b.reverb(2.2, 0.4, 0.4)
+        }
+        .Space => {
+            b.place_hum(0.0, 55.0, 5, 0.9, 0.5)
+            b.place_hum(-7.0, 82.5, 4, 0.8, 0.6)
+            b.place_air(-4.0, 107, mode: .BandPass, hz: 520.0, q: 5.0, sway: 0.7, open: 0.8, turns: 2)
+            b.place_air(-12.0, 108, mode: .BandPass, hz: 3200.0, q: 6.0, sway: 0.8, open: 0.6, turns: 3)
+            b.reverb(4.0, 0.3, 0.8)
+        }
+    }
+    b
+}
+
+/// Adds a layer at `db`, by its loudness.
+priv fn Bus.place_layer(mut b: Bus, layer: Bus, db: f32) {
+    let g = audio.db_to_lin(db - 20.0 - layer.loudness())
+    for i in 0..b.data.len() { b.data[i] += layer.data[i] * g }
+}
+
+/// Moves between -1 and 1 without a pattern to notice, and comes back to its start as `x` goes from 0 to 1.
+priv fn place_wander(x: f32, turns: u32, seed: u64) -> f32 {
+    let rng = audio.hash_event_seed(seed, 1, 0)
+    let sum: f32 = 0.0
+    for k in 0..3u32 { sum += audio.fast_sin01((turns * (k + 1) + k).to_f32() * x + audio.rng_u01(mut rng)) }
+    sum / 3.0
+}
+
+/// White noise that falls above `hz`, about as loud as without.
+@derive(Copy)
+priv struct PlaceNoise { a: f32, gain: f32, l: f32 = 0.0, r: f32 = 0.0 }
+
+priv fn PlaceNoise.new(hz: f32) -> PlaceNoise {
+    if hz <= 0.0 { return PlaceNoise { a: 1.0, gain: 1.0 } }
+    let a = 1.0 - std.f32.exp(-6.2831855 * hz / RATE_F)
+    PlaceNoise { a, gain: std.f32.sqrt((2.0 - a) / a) }
+}
+
+/// The two sides share most of it, so that it is wide and keeps its level in mono.
+@inline
+priv fn PlaceNoise.step(mut n: PlaceNoise, mut rng: u64) -> (f32, f32) {
+    let middle = audio.rng_bipolar(mut rng)
+    let side = audio.rng_bipolar(mut rng) * 0.6
+    n.l += n.a * (middle + side - n.l)
+    n.r += n.a * (middle - side - n.r)
+    (n.l * n.gain, n.r * n.gain)
+}
+
+fn Bus.place_air(mut b: Bus, db: f32, seed: u64, p: PlaceAir) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 2, 0)
+    let noise = PlaceNoise.new(p.soft)
+    let fl = audio.CytomicSvf.new(p.hz, p.q)
+    let fr = audio.CytomicSvf.new(p.hz, p.q)
+    let level: f32 = 1.0
+    // The end runs on over the start for half a second, one fading out as the other fades in.
+    let fade: u64 = 24_000
+    let idx: u64 = 0
+    for i in 0..b.frames + fade {
+        if i % 64 == 0 && (p.sway != 0.0 || p.open != 0.0) {
+            let w = place_wander((idx.to_f64() / b.frames.to_f64()).to_f32(), p.turns, seed)
+            level = audio.fast_exp2(p.sway * w)
+            let hz = std.num.min(p.hz * audio.fast_exp2(p.open * w), 16_000.0)
+            fl.set_params(hz, p.q)
+            fr.set_params(hz, p.q)
+        }
+        let (x, y) = noise.step(mut rng)
+        let g = level
+        if i < fade { g *= audio.fast_sin01(0.25 * i.to_f32() / fade.to_f32()) }
+        if i >= b.frames { g *= audio.fast_sin01(0.25 + 0.25 * (i - b.frames).to_f32() / fade.to_f32()) }
+        layer.data[idx * 2] += fl.step(p.mode, x) * g
+        layer.data[idx * 2 + 1] += fr.step(p.mode, y) * g
+        idx += 1
+        if idx == b.frames { idx = 0 }
+    }
+    b.place_layer(layer, db)
+}
+
+fn Bus.place_swells(mut b: Bus, db: f32, seed: u64, p: PlaceSwell) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 3, 0)
+    let slot = b.frames.to_f64() / p.count.to_f64()
+    for k in 0..p.count {
+        let start = ((k.to_f64() + 0.5 * audio.rng_u01(mut rng).to_f64()) * slot).to_u64()
+        let n = (p.seconds * RATE_F * (0.85 + 0.3 * audio.rng_u01(mut rng))).to_u64()
+        let gain = 0.75 + 0.25 * audio.rng_u01(mut rng)
+        let way: f32 = if k % 2 == 0 { p.travel } else { -p.travel }
+        let noise = PlaceNoise.new(p.soft)
+        let fl = audio.CytomicSvf.new(p.hz, 0.6)
+        let fr = audio.CytomicSvf.new(p.hz, 0.6)
+        let (g, gl, gr): (f32, f32, f32) = (0.0, 1.0, 1.0)
+        let idx = start % b.frames
+        for i in 0..n {
+            if i % 64 == 0 {
+                let t = i.to_f32() / n.to_f32()
+                let up = if t < p.rise { t / p.rise } else { 1.0 - (t - p.rise) / (1.0 - p.rise) }
+                g = up * up * (3.0 - 2.0 * up)
+                let hz = std.num.min(p.hz * audio.fast_exp2(p.open * g), 16_000.0)
+                fl.set_params(hz, 0.6)
+                fr.set_params(hz, 0.6)
+                let (pl, pr) = audio.equal_power_pan(way * (2.0 * t - 1.0))
+                gl = pl * g * gain
+                gr = pr * g * gain
+            }
+            let (x, y) = noise.step(mut rng)
+            layer.data[idx * 2] += fl.step(.LowPass, x) * gl
+            layer.data[idx * 2 + 1] += fr.step(.LowPass, y) * gr
+            idx += 1
+            if idx == b.frames { idx = 0 }
+        }
+    }
+    b.place_layer(layer, db)
+}
+
+/// One short sound, `size` loud. It starts and ends in silence.
+priv fn Bus.place_hit(mut b: Bus, at: u64, size: f32, mut rng: u64, p: PlaceHit) {
+    let hz = std.num.min(p.hz * audio.fast_exp2(audio.rng_bipolar(mut rng) * p.spread), 15_000.0)
+    let n = (p.ms * (0.7 + 0.6 * audio.rng_u01(mut rng)) * 48.0).to_u64()
+    let (gl, gr) = audio.equal_power_pan(audio.rng_bipolar(mut rng) * 0.8)
+    let fall = std.f32.exp(-5.5 / n.to_f32())
+    let bend = audio.fast_exp2(p.bend / n.to_f32())
+    let f = audio.CytomicSvf.new(hz, p.q)
+    let step = hz / RATE_F
+    let phase: f32 = 0.0
+    let env = size
+    let idx = at % b.frames
+    for i in 0..n {
+        let g = env
+        if i < 24 { g *= i.to_f32() / 24.0 }
+        if n - i < 48 { g *= (n - i).to_f32() / 48.0 }
+        let x = if p.noise { f.step(.BandPass, audio.rng_bipolar(mut rng)) } else { audio.fast_sin01(phase) }
+        phase += step
+        step *= bend
+        env *= fall
+        b.data[idx * 2] += x * g * gl
+        b.data[idx * 2 + 1] += x * g * gr
+        idx += 1
+        if idx == b.frames { idx = 0 }
+    }
+}
+
+/// Short sounds at random, `rate` a second, spread evenly over the loop.
+fn Bus.place_hits(mut b: Bus, db: f32, rate: f64, seed: u64, p: PlaceHit) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 4, 0)
+    let count = (rate * b.frames.to_f64() / RATE).to_u64()
+    for k in 0..count {
+        let at = ((k.to_f64() + audio.rng_u01(mut rng).to_f64()) * b.frames.to_f64() / count.to_f64()).to_u64()
+        let u = audio.rng_u01(mut rng)
+        layer.place_hit(at, 0.25 + 0.75 * u * u, mut rng, p)
+    }
+    b.place_layer(layer, db)
+}
+
+/// Two knocks about every `every` seconds, `after` seconds later each, in the time of a machine.
+fn Bus.place_knocks(mut b: Bus, db: f32, every: f64, after: [f64; 2], seed: u64, p: PlaceHit) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 5, 0)
+    let count = std.f64.round(b.frames.to_f64() / RATE / every).to_u64()
+    for k in 0..count {
+        for late in after {
+            let at = (k.to_f64() * b.frames.to_f64() / count.to_f64() + late * RATE).to_u64()
+            layer.place_hit(at, 0.8 + 0.2 * audio.rng_u01(mut rng), mut rng, p)
+        }
+    }
+    b.place_layer(layer, db)
+}
+
+fn Bus.place_calls(mut b: Bus, db: f32, seed: u64, p: PlaceCall) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 6, 0)
+    let long = b.frames.to_f64()
+    for a in 0..p.animals {
+        let hz = p.hz * audio.fast_exp2(audio.rng_bipolar(mut rng) * p.spread)
+        let size = 0.6 + 0.4 * audio.rng_u01(mut rng)
+        let (gl, gr) = audio.equal_power_pan(audio.rng_bipolar(mut rng) * 0.8)
+        // A whole number of calls goes into the loop.
+        let count = std.f64.round(long / RATE / (p.every * (0.85 + 0.3 * audio.rng_u01(mut rng).to_f64()))).to_u64()
+        let first = audio.rng_u01(mut rng).to_f64()
+        for k in 0..count {
+            let late = p.loose.to_f64() * audio.rng_u01(mut rng).to_f64()
+            let at = ((k.to_f64() + first + late) * long / count.to_f64()).to_u64()
+            for q in 0..p.pulses {
+                let n = (p.pulse_ms * 48.0).to_u64()
+                let start = at + (q.to_f32() * (p.pulse_ms + p.gap_ms) * 48.0).to_u64()
+                let step = hz * audio.fast_exp2(p.tune * audio.rng_bipolar(mut rng)) / RATE_F
+                let bend = audio.fast_exp2(p.bend / n.to_f32())
+                let g = size * (0.7 + 0.3 * audio.rng_u01(mut rng))
+                let phase: f32 = 0.0
+                let idx = start % b.frames
+                for i in 0..n {
+                    let swell = audio.fast_sin01(0.5 * i.to_f32() / n.to_f32())
+                    let x = audio.fast_sin01(phase) * swell * swell * g
+                    phase += step
+                    step *= bend
+                    layer.data[idx * 2] += x * gl
+                    layer.data[idx * 2 + 1] += x * gr
+                    idx += 1
+                    if idx == b.frames { idx = 0 }
+                }
+            }
+        }
+    }
+    b.place_layer(layer, db)
+}
+
+/// The hum of a machine: `parts` harmonics of about `hz`, falling by their number to the power of `fall`. Each beats slowly
+/// by `depth`. All go a whole number of times into the loop.
+fn Bus.place_hum(mut b: Bus, db: f32, hz: f64, parts: u32, fall: f32, depth: f32) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed((hz * 10.0).to_u64(), 7, 0)
+    let whole = b.frames.to_f32()
+    for h in 1..=parts {
+        let cycles = std.f64.round(hz * h.to_f64() * b.frames.to_f64() / RATE).to_u64()
+        let slow = 2 + (audio.rng_u01(mut rng) * 7.0).to_u64()
+        let gain = std.f32.exp(-fall * std.f32.ln(h.to_f32())) * (0.6 + 0.4 * audio.rng_u01(mut rng))
+        // The sides are up to an eighth of a turn apart.
+        let apart = 0.125 * audio.rng_bipolar(mut rng)
+        let (at, beat): (u64, u64) = (0, 0)
+        for i in 0..b.frames {
+            let g = gain * (1.0 - depth * (0.5 + 0.5 * audio.fast_sin01(beat.to_f32() / whole)))
+            let phase = at.to_f32() / whole
+            layer.data[i * 2] += audio.fast_sin01(phase) * g
+            layer.data[i * 2 + 1] += audio.fast_sin01(phase + apart) * g
+            at += cycles
+            while at >= b.frames { at -= b.frames }
+            beat += slow
+            if beat >= b.frames { beat -= b.frames }
+        }
+    }
+    b.place_layer(layer, db)
+}
+
+/// Lets the level of all so far pulse about `hz` times a second, as blades do.
+fn Bus.place_throb(mut b: Bus, hz: f64, depth: f32) {
+    let turns = std.f64.round(hz * b.frames.to_f64() / RATE)
+    for i in 0..b.frames {
+        let x = turns * i.to_f64() / b.frames.to_f64()
+        let g = 1.0 - depth * (0.5 + 0.5 * audio.fast_sin01((x - std.f64.floor(x)).to_f32()))
+        b.data[i * 2] *= g
+        b.data[i * 2 + 1] *= g
+    }
+}
+
+/// People who talk at once, without words: a buzz through two resonances that change with every syllable.
+fn Bus.place_babble(mut b: Bus, db: f32, people: u64, bright: f32, seed: u64) {
+    let layer = Bus.new(b.frames, true)
+    let rng = audio.hash_event_seed(seed, 8, 0)
+    for who in 0..people {
+        let pitch = 95.0 * audio.fast_exp2(1.2 * audio.rng_u01(mut rng))
+        let size = 0.5 + 0.5 * audio.rng_u01(mut rng)
+        let (gl, gr) = audio.equal_power_pan(audio.rng_bipolar(mut rng) * 0.8)
+        let at = (audio.rng_u01(mut rng) * RATE_F).to_u64()
+        let left: u32 = 0
+        let end = at + b.frames
+        while at < end {
+            if left == 0 {
+                // A breath, then the next few words.
+                at += ((0.2 + 0.6 * audio.rng_u01(mut rng)) * RATE_F).to_u64()
+                left = 4 + (audio.rng_u01(mut rng) * 9.0).to_u32()
+            }
+            left -= 1
+            let n = ((0.1 + 0.14 * audio.rng_u01(mut rng)) * RATE_F).to_u64()
+            let step = pitch * audio.fast_exp2(0.3 * audio.rng_bipolar(mut rng)) / RATE_F
+            let low = audio.CytomicSvf.new(300.0 + 450.0 * audio.rng_u01(mut rng), 5.0)
+            let high = audio.CytomicSvf.new(900.0 + 1400.0 * audio.rng_u01(mut rng), 7.0)
+            let phase: f32 = 0.0
+            let idx = at % b.frames
+            for i in 0..n {
+                let buzz = 1.0 - 2.0 * phase + 0.15 * audio.rng_bipolar(mut rng)
+                let swell = audio.fast_sin01(0.5 * i.to_f32() / n.to_f32())
+                let x = (low.step(.BandPass, buzz) + 0.5 * high.step(.BandPass, buzz)) * swell * size
+                phase += step
+                if phase >= 1.0 { phase -= 1.0 }
+                layer.data[idx * 2] += x * gl
+                layer.data[idx * 2 + 1] += x * gr
+                idx += 1
+                if idx == b.frames { idx = 0 }
+            }
+            at += n * 4 / 5
+        }
+    }
+    layer.filter(.LowPass, bright)
+    b.place_layer(layer, db)
+}
+
+/// Gives a loop `frames` frames, heard across its seam. A place is so long that `convert` would take seconds.
+fn Bus.place_resample(mut b: Bus, frames: u64) {
+    if frames == b.frames || frames == 0 { return }
+    let step = b.frames.to_f64() / frames.to_f64()
+    // A windowed sinc in 256 steps between two frames, narrower where the new rate is lower.
+    let phases: u64 = 256
+    let cut = 0.94 / std.f64.max(1.0, step)
+    let half = std.f64.ceil(16.0 / cut).to_u64()
+    let taps = half * 2
+    let table: Vec<f32> = Vec.with_capacity((phases + 1) * taps)
+    for p in 0..=phases {
+        for k in 0..taps {
+            let x = k.to_f64() - (half - 1).to_f64() - p.to_f64() / phases.to_f64()
+            let u = x / half.to_f64()
+            let y = std.f64.PI * x * cut
+            let sinc = if y.abs() < 1.0e-9 { 1.0 } else { std.f64.sin(y) / y }
+            let window = 0.42 + 0.5 * std.f64.cos(std.f64.PI * u) + 0.08 * std.f64.cos(2.0 * std.f64.PI * u)
+            table.push(if u.abs() >= 1.0 { 0.0 } else { (cut * sinc * window).to_f32() })
+        }
+    }
+    let out: Vec<f32> = Vec.with_capacity(frames * 2)
+    for i in 0..frames {
+        let at = i.to_f64() * step
+        let whole = at.to_u64()
+        let between = (at - whole.to_f64()) * phases.to_f64()
+        let row = between.to_u64()
+        let part = (between - row.to_f64()).to_f32()
+        let from = row * taps
+        let idx = (whole + b.frames * 2 + 1 - half) % b.frames
+        let (l, r): (f32, f32) = (0.0, 0.0)
+        for k in 0..taps {
+            let g = table[from + k] + (table[from + taps + k] - table[from + k]) * part
+            l += b.data[idx * 2] * g
+            r += b.data[idx * 2 + 1] * g
+            idx += 1
+            if idx == b.frames { idx = 0 }
+        }
+        out.push(l)
+        out.push(r)
+    }
+    b.data = move out
+    b.frames = frames
+}

@@ -398,7 +398,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, own: [OwnTable], ranges:
     let low_hz = std.f64.exp2(std.f64.min(ranges[cutoff].high, p[cutoff] + n.brighter(values))).to_f32()
     let low_q = (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32()
     if jump || low_hz != v.low_hz || low_q != v.low_q {
-        v.low.aim(low_hz, low_q, rate.to_f32(), v.wide)
+        v.low.aim(low_hz, low_q, rate.to_f32(), v.wide, true)
         v.low_hz = low_hz
         v.low_q = low_q
     }

@@ -76,7 +76,7 @@ pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
     if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
     let played = catalog.is_played(motion.shape)
-    if (motion.notes && !with_notes(s.p, id)) || (played && id.is_macro()) { return false }
+    if (motion.notes && !with_notes(s.p, id)) || (played && !s.can_be_played(id)) { return false }
     if follows && !has(s.follow_choices(id), motion.track) { return false }
     let x = Motion {
         param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, if catalog.has_direction(motion.shape) { -1.0 } else { 0.0 }, 1.0)
@@ -137,10 +137,20 @@ priv fn rename_followed(mut t: Track, ids: [(u32, u32)]) {
     for d in mut t.effects { change_original(mut d) { mut x => rename_key(mut x, ids) } }
 }
 
-/// Whether the hands can move a control: that of a track with an instrument, and no macro.
+/// Whether the hands can move a control: that of a track whose instrument plays in the engine, and no macro. A plugin and a frozen
+/// track are only audio there, so nothing says what is played.
 pub fn Session.can_be_played(s: Session, id: Control) -> bool {
-    !id.is_macro() && s.can_swing(id) && track_index(s.p, id.track) is .Some(i) && s.p.tracks[i].instrument.is_some()
+    if id.is_macro() || !s.can_swing(id) { return false }
+    let t: view Track = s.p.tracks[track_index(s.p, id.track) ?? return false]
+    t.instrument.is_some() && t.output.is_none() && t.frozen.is_none() && last_plugin(s.p, t.id).is_none()
 }
+
+/// Whether what is played moves the volume, pan or a send of a track. That is not in the audio of a frozen track.
+pub fn Track.levels_played(t: Track) -> bool {
+    any_played(t.motions) || t.sends.view_of().any({ x => any_played(x.motions) })
+}
+
+priv fn any_played(all: Vec<Motion>) -> bool { all.view_of().any({ x => catalog.is_played(x.shape) }) }
 
 /// Whether a motion of this control can start with each note.
 pub fn Session.can_start_with_notes(s: Session, id: Control) -> bool { with_notes(s.p, id) }

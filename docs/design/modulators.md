@@ -146,8 +146,9 @@ copied track plays its own. On a track without an instrument they rest. Their `d
   follows the last note, and rests until the first one after a start or a seek.
 - The random value comes from the seed, the key and the place of the note in milliseconds, so an export repeats it. Notes
   played by hand are counted instead.
-- A macro cannot have them, because its movement is worked out before the engine plays. The pedal is not recorded. The volume, pan and
-  sends of a frozen track rest, because its instrument does not play.
+- A macro cannot have them, because its movement is worked out before the engine plays. The pedal is not recorded. A frozen track and
+  one with a plugin have no player in the engine, so `can_be_played` is false there, and `can_freeze` leaves out a track whose
+  volume, pan or a send is played.
 
 ## Drawn shapes
 

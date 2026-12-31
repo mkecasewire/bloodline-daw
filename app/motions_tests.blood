@@ -198,3 +198,15 @@ test "the panel has what is played only on a track with an instrument" {
     r.press_button("Sine")
     assert motion_at(r.m, of) is .Some(y) && y.shape == 0 && y.depth == 0.5
 }
+
+test "freezing says why when what is played moves the volume" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.song.set_instrument(track, catalog.SYNTH)
+    let of = session.Control { track, target: 0, param: 0 }
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: catalog.BY_STRENGTH, beats: 4.0, depth: 0.5 })
+    r.m.on_render(.Freeze { id: track })
+    assert r.m.notice.starts_with("Not frozen: what you play moves the volume")
+    r.m.copied_motion = .Some(session.Motion { param: 0, shape: catalog.BY_STRENGTH, beats: 4.0, depth: 0.5 })
+    assert r.m.pasted_motion(of).is_some() && r.m.pasted_motion(session.Control { track: 0, target: 0, param: 0 }).is_none()
+}

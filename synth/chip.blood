@@ -86,6 +86,7 @@ struct ChipVoice {
     changes: [f32; 16] = [0.0; 16]
     next: u64 = 0
     sum: f32 = 0.0
+    shine: strings.Shine = strings.Shine.new()
 }
 
 struct Chip {
@@ -202,6 +203,7 @@ priv fn Chip.aim(c: Chip, mut t: ChipVoice, n: Note, v: Values, age: u64) {
     }
     let place = n.place + n.bend(v) + t.motion.slide + vibrato + c.list.pitch[step].to_f64()
     let hz = std.num.min(440.0 * std.f64.exp2((place - 69.0) / 12.0), CHIP_HIGHEST * c.rate)
+    t.shine.set(n.finger.now.push(), hz, c.rate)
     let wave = v.target(catalog.CHIP_WAVE).to_u32()
     if wave != t.wave {
         t.wave = wave
@@ -287,7 +289,7 @@ fn Chip.render(mut c: Chip, mut notes: Notes, at: u64, mut left: [f32], mut righ
             t.sum = t.sum * c.keep + t.changes[t.next]
             t.changes[t.next] = 0.0
             t.next = (t.next + 1) & 15
-            let y = t.sum * (n.step(c.amp, c.sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())).to_f32()
+            let y = t.shine.next(t.sum.to_f64()).to_f32() * (n.step(c.amp, c.sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())).to_f32()
             left[k] += y
             right[k] += y
             if !n.used { break }

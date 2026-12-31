@@ -73,7 +73,7 @@ priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo, depth
     for k in 0..4u64 {
         let base = FM_OP + k.to_u32() * 6
         let carrier = k == 0 || route == .Additive4 || (route == .TwoTwo && k == 2)
-        let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) / rate) * 4.5, 0.0, 1.0)
+        let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) * rate_above(rate) / rate) * 4.5, 0.0, 1.0)
         let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) * depth }
         let level = values.now(base + 1) * gain
         levels[k] = (if carrier || pressed == 1.0 { level } else { std.f64.min(1.0, level * pressed) }).to_f32()
@@ -166,7 +166,7 @@ fn FmTone.aim(mut t: FmTone, n: Note, values: Values, course: Course, rate: f64,
     if t.filtered {
         let octaves = values.now(catalog.FM_CUTOFF) + sway.octaves
         let q = audio.fast_exp2((4.5 * values.now(catalog.FM_RESONANCE) - 0.5).to_f32())
-        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true)
+        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true, true)
     }
     (moved, std.f64.max(0.0, 1.0 + sway.shape))
 }
