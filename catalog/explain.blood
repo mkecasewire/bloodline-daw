@@ -1315,7 +1315,7 @@ priv const HOLD_TEXTS: [str; 3] = [
 
 priv const ORNAMENT_TEXTS: [str; 11] = [
     "What is added: one quick note before yours, a turn around it, a short shake, a long one, or the cuts of an Irish roll.",
-    "Whether the quick note lies above or below yours. A turn and a roll use both, and this one comes first.",
+    "Off, the quick note lies above yours, and on, below it. A turn and a roll use both, and begin with this one.",
     "How far away the quick notes are. In the key takes the next note of the song's key, C major without one; 1 st is a half step.",
     "What sounds the moment you press a key: what is usual for the ornament, your own note, or the quick note beside it.",
     "Which notes get it: every one, those you hold for a while, those you play hard, or those you play while the switch key is down.",

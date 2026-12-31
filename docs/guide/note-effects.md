@@ -165,8 +165,8 @@ launcher and what you play, and they all play the same notes. The clips keep onl
 
 - **Ornament** is a **Grace note**, a **Turn**, a **Mordent**, a **Trill** or a **Roll** as on an Irish flute. A trill goes on until you
   let go. The others end on your note, which stays as long as you hold the key.
-- **Neighbour** takes the note **Above** or **Below** yours. **Distance** is the next note **In the key** of the song, or a number of half
-  steps. Without a key of the song it is C major.
+- The quick note lies above yours, or below it with **Neighbour below**. **Distance** is the next note **In the key** of the song, or a
+  number of half steps. Without a key of the song it is C major.
 - **On the beat** says what sounds the moment you press a key: **Your note**, **Its neighbour**, or what is usual for the ornament.
 - **Decorate** chooses the notes: every one, only **Long notes**, only **Hard notes**, or **With a switch key**, which adds ornaments to
   the notes you play while you hold that key and makes no sound itself.

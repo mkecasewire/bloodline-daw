@@ -102,7 +102,6 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Kind of hold" => ["Until next chord", "Until pressed again", "Fixed bass note"]
         "Ornament" => ["Grace note", "Turn", "Mordent", "Trill", "Roll"]
-        "Neighbour" => ["Above", "Below"]
         "Distance" => ["In the key"]
         "On the beat" => ["As usual", "Your note", "Its neighbour"]
         "Decorate" => ["Every note", "Long notes", "Hard notes", "With a switch key"]
