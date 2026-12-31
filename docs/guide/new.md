@@ -96,6 +96,16 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
+  Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
+- **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
+  too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
+- **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
+  [Export song or tracks as WAV…](app) Read more in [Export](export.md).
+- **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
+  start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
+  **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
 - **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
