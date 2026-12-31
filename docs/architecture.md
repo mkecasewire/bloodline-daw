@@ -4095,6 +4095,9 @@ sentence, how to try it, and a button `[Name of the command](app)` where the sea
 sentences with those in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
 stored and nothing is told. `app/news.blood` shows the line in the status bar.
 
+The page itself marks the entries that are not in the setting `newsRead`, compared in the same way. That one holds what was there when the
+person last reached the end of the page or pressed **Mark all as seen**; it begins as a copy of `news`, or with everything.
+
 ### What a control does
 
 Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
