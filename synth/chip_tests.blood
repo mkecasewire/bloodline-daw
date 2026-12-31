@@ -1,0 +1,207 @@
+/// The chip: its waves, its lists, and that it plays with the hand and the song like the others.
+namespace synth
+
+priv fn chip(rate: f64, settings: [(u32, f64)]) -> Instrument {
+    let i = make(CHIP, rate)
+    set_all(mut i, [(catalog.CHIP_VELOCITY, 0.0), (catalog.CHIP_SUSTAIN, 1.0), (catalog.CHIP_LEVEL, 0.4)])
+    set_all(mut i, settings)
+    i
+}
+
+priv fn chip_own(rate: f64, pitch: [f64], level: [f64], pulse: [f64], back: f64, more: [(u32, f64)]) -> Instrument {
+    let i = chip(rate, [(catalog.CHIP_LIST, 13.0), (catalog.CHIP_OWN_STEPS, pitch.len().to_f64()), (catalog.CHIP_OWN_BACK, back)])
+    for k in 0..pitch.len() {
+        set_all(mut i, [(catalog.CHIP_OWN_PITCH + k.to_u32(), pitch[k]), (catalog.CHIP_OWN_LEVEL + k.to_u32(), level[k]), (catalog.CHIP_OWN_PULSE + k.to_u32(), pulse[k])])
+    }
+    set_all(mut i, more)
+    i
+}
+
+// The part of the frames in which a pulse is up.
+priv fn chip_up(xs: [f32]) -> f64 {
+    let low = 0.0f32
+    let high = 0.0f32
+    for x in xs { low = std.num.min(low, x); high = std.num.max(high, x) }
+    let count = 0u64
+    for x in xs { if x > (low + high) / 2.0 { count += 1 } }
+    count.to_f64() / xs.len().to_f64()
+}
+
+test "a list goes to its next step at the right time at every rate, clock and length" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for (clock, hold) in [(0.0f64, 1.0f64), (1.0, 1.0), (1.0, 3.0)] {
+            // Loud and silent in turns.
+            let i = chip_own(rate, [24.0, 24.0], [15.0, 0.0], [0.0, 0.0], 1.0, [(catalog.CHIP_CLOCK, clock), (catalog.CHIP_HOLD, hold)])
+            assert i.note_on(69, 1.0)
+            let step = rate * hold / (if clock == 0.0 { 50.0 } else { 60.0 })
+            let xs = play(mut i, [], (20.5 * step).to_u64())
+            for k in 0..10u64 {
+                let end = ((2 * k + 1).to_f64() * step).to_u64()
+                let next = ((2 * k + 2).to_f64() * step).to_u64()
+                // It holds until the end of a step and is gone two ticks later, and the other way round.
+                assert peak(xs[end - 40..end]) > 0.2 && peak(xs[end + 20..next - 2]) < 0.02 && peak(xs[next..next + 60]) > 0.2
+            }
+        }
+    }
+}
+
+test "a list changes pitch and pulse width, goes back to a step or stays on the last" {
+    for (back, last) in [(2.0f64, 5.0f64), (0.0, 7.0)] {
+        // Steps of a tenth of a second.
+        let i = chip_own(48_000.0, [0.0, 5.0, 7.0], [15.0, 15.0, 15.0], [1.0, 2.0, 3.0], back, [(catalog.CHIP_HOLD, 5.0), (catalog.CHIP_CLOCK, 0.0)])
+        assert i.note_on(57, 1.0)
+        let xs = play(mut i, [], 19_200)
+        for (k, semitones, up) in [(0u64, 0.0f64, 0.125f64), (1, 5.0, 0.25), (2, 7.0, 0.5), (3, last, if back == 0.0 { 0.5 } else { 0.25 })] {
+            let part = xs[4800 * k + 100..4800 * k + 4700]
+            assert cents_off(part, hertz(57.0 + semitones), 48_000.0).abs() < 5.0
+            // Whole cycles only.
+            let cycle = 48_000.0 / hertz(57.0 + semitones)
+            assert (chip_up(part[..(16.0 * cycle).to_u64()]) - up).abs() < 0.02
+        }
+    }
+}
+
+test "the pulse has its four widths at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for smooth in [0.0f64, 1.0] {
+            for (k, up) in [(0.0f64, 0.125f64), (1.0, 0.25), (2.0, 0.5), (3.0, 0.75)] {
+                let i = chip(rate, [(catalog.CHIP_PULSE, k), (catalog.CHIP_SMOOTH, smooth)])
+                assert i.note_on(45, 1.0)
+                let xs = play(mut i, [], rate.to_u64() / 2)
+                assert (chip_up(xs[4000..4000 + (20.0 * rate / 110.0).to_u64()]) - up).abs() < 0.01
+            }
+        }
+    }
+}
+
+test "the triangle has sixteen heights and the drawn wave the ones that are set" {
+    for wave in [1.0f64, 3.0] {
+        let i = chip(48_000.0, [(catalog.CHIP_WAVE, wave)])
+        for k in 0..32u32 { assert i.set(catalog.CHIP_DRAWN + k, if k < 8 { 15.0 } else { 0.0 }) }
+        assert i.note_on(33, 1.0)
+        let xs = play(mut i, [], 24_000)
+        // Heights on which it rests, in one cycle of 873 frames.
+        let seen: Vec<f32> = []
+        for j in 12_001..12_880u64 {
+            let x = xs[j]
+            if (x - xs[j - 1]).abs() < 0.0005 && !seen.any({ y => (y - x).abs() < 0.01 }) { seen.push(x) }
+        }
+        assert seen.len() == if wave == 1.0 { 16 } else { 2 }
+        if wave == 3.0 { assert (chip_up(xs[12_000..12_873]) - 0.25).abs() < 0.01 }
+    }
+}
+
+test "noise is the same twice, hisses when long and has the pitch of the key when short" {
+    for short in [0.0f64, 1.0] {
+        let settings: [(u32, f64); 3] = [(catalog.CHIP_WAVE, 2.0), (catalog.CHIP_NOISE, short), (catalog.CHIP_SMOOTH, 1.0)]
+        let (a, b) = (chip(48_000.0, settings), chip(48_000.0, settings))
+        assert b.note_on(40, 1.0)
+        let _ = play(mut b, [], 5000)
+        b.silence()
+        let _ = play(mut b, [], 1000)
+        assert a.note_on(57, 1.0) && b.note_on(57, 1.0)
+        let xs = play(mut a, [], 24_000)
+        assert xs == play(mut b, [], 24_000) && peak(xs) > 0.2
+        // At 187.5 Hz a cycle is 256 frames.
+        let i = chip(48_000.0, settings)
+        i.tune_keys(only(57, 69.0 + 12.0 * std.f64.log2(187.5 / 440.0)))
+        assert i.note_on(57, 1.0)
+        let ys = play(mut i, [], 24_000)
+        let apart = 0.0f32
+        for j in 10_000..10_256u64 { apart = std.num.max(apart, (ys[j] - ys[j + 256]).abs()) }
+        assert (apart < 0.02) == (short == 1.0)
+    }
+}
+
+// The size of what lies between the overtones of a high note, against the note.
+priv fn chip_folded(smooth: f64) -> f64 {
+    let i = chip(48_000.0, [(catalog.CHIP_SMOOTH, smooth), (catalog.CHIP_PULSE, 1.0)])
+    i.tune_keys(only(100, 69.0 + 12.0 * std.f64.log2(2900.0 / 440.0)))
+    assert i.note_on(100, 1.0)
+    let xs = play(mut i, [], 60_000)
+    let worst = 0.0f64
+    // Overtones 13 to 20 fold back to these.
+    for k in 9..21u64 {
+        let hz = (48_000.0 - 2900.0 * k.to_f64()).abs()
+        if hz > 16_000.0 { continue }
+        worst = std.num.max(worst, level_at(xs[10_000..58_000], hz, 48_000.0))
+    }
+    worst / level_at(xs[10_000..58_000], 2900.0, 48_000.0)
+}
+
+test "smooth edges leave nothing audible folded back, and sharp ones little" {
+    let (sharp, smooth) = (chip_folded(0.0), chip_folded(1.0))
+    let _ = dbg("folded sharp=$sharp smooth=$smooth")
+    assert smooth < 0.001 && sharp < 0.05 && sharp > 3.0 * smooth
+}
+
+test "every starting sound of the chip is as loud as those of the Synth and ends" {
+    for index in 0..catalog.preset_count(CHIP) {
+        let p = catalog.preset(CHIP, index) ?? catalog.Preset { name: "", values: [] }
+        let i = make(CHIP, 48_000.0)
+        for k in 0..param_count(CHIP) { assert i.set(k, p.values[k.to_u64()]) }
+        let one = p.values[catalog.CHIP_ONE_VOICE.to_u64()] == 1.0
+        // Drums and effects are played alone.
+        let hit = p.values[catalog.CHIP_LIST.to_u64()] >= 10.0
+        let chord = [57u32, 60, 64, 69]
+        for key in (if one || hit { chord[2..3] } else { chord[..] }) { assert i.note_on(key, 0.8) }
+        let (l, r) = play_stereo(mut i, [], 96_000)
+        let both: Vec<f32> = Vec.with_capacity(192_000)
+        for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        let top = peak(both)
+        assert loud > -24.0 && loud < -16.0 && top < 0.8
+        i.release_all()
+        let _ = play_stereo(mut i, [], 2 * 48_000)
+        assert !i.active()
+    }
+}
+
+test "a drum of the chip gives its voice back while the key is still down" {
+    let i = chip(48_000.0, [(catalog.CHIP_WAVE, 2.0), (catalog.CHIP_LIST, 12.0)])
+    assert i.note_on(60, 1.0) && i.active()
+    let _ = play(mut i, [], 9600)
+    assert !i.active() && i.note_on(60, 1.0) && i.active()
+}
+
+test "one voice of the chip slides to the next key and back" {
+    let i = chip(48_000.0, [(catalog.CHIP_ONE_VOICE, 1.0), (catalog.CHIP_GLIDE, 0.05), (catalog.CHIP_WAVE, 1.0)])
+    assert i.note_on(57, 1.0)
+    let _ = play(mut i, [], 4000)
+    assert i.note_on(64, 1.0)
+    let up = play(mut i, [], 24_000)
+    assert i.voices() == 1 && cents_off(up[6000..], hertz(64.0), 48_000.0).abs() < 1.0
+    i.note_off(64)
+    let down = play(mut i, [], 24_000)
+    assert cents_off(down[6000..], hertz(57.0), 48_000.0).abs() < 1.0
+}
+
+test "each setting of the chip at either end stays finite and in bounds" {
+    for rate in [8000.0f64, 44_100.0, 192_000.0] {
+        for wave in 0..4u32 {
+            for index in 1..param_count(CHIP) {
+                let p = known(CHIP, index)
+                for value in [p.min, p.max] {
+                    let i = chip(rate, [(catalog.CHIP_WAVE, wave.to_f64()), (catalog.CHIP_LIST, 13.0), (index, value)])
+                    for key in [0u32, 60, 127] { assert i.note_on(key, 1.0) }
+                    let xs = play(mut i, [], 1500)
+                    assert !xs.any({ x => !x.is_finite() }) && peak(xs) < 7.0
+                }
+            }
+        }
+    }
+}
+
+test "changing every setting of the chip while it plays keeps it in bounds" {
+    let i = chip(48_000.0, [])
+    for key in [45u32, 57, 64] { assert i.note_on(key, 1.0) }
+    for round in 0..3u32 {
+        for index in 0..param_count(CHIP) {
+            let p = known(CHIP, index)
+            if index == catalog.CHIP_LEVEL { continue }
+            assert i.set(index, if round == 1 { p.max } else { p.min })
+            let xs = play(mut i, [], 77)
+            assert !xs.any({ x => !x.is_finite() }) && peak(xs) < 3.0
+        }
+    }
+}

@@ -1,0 +1,83 @@
+/// Plays a voice, a drum loop and chords through every setting that an effect starts from.
+namespace engine
+
+priv const START_RATE: f64 = 24_000.0
+// A bar at 120 beats per minute.
+priv const START_FRAMES: u64 = 48_000
+
+// Syllables of a synthetic voice, a buzz through three resonances with an S between them, as loud as the loops.
+priv fn sung() -> sounds.Audio {
+    let left: Vec<f32> = []
+    let phase = 0.0f64
+    let state = [(0.0f64, 0.0f64); 3]
+    for i in 0..START_FRAMES {
+        let t = i.to_f64() / START_RATE
+        let part = t * 2.5 - std.f64.floor(t * 2.5)
+        let word = std.f64.floor(t * 2.5).to_u64() % 4
+        phase += (150.0 + 12.0 * std.f64.sin(std.f64.TAU * 0.7 * t) + 3.0 * std.f64.sin(std.f64.TAU * 5.5 * t)) / START_RATE
+        phase -= std.f64.floor(phase)
+        let open = if part < 0.7 { std.f64.sin(std.f64.PI * part / 0.7) } else { 0.0 }
+        let buzz = (1.0 - 2.0 * phase) * open
+        let vowel = [[700.0f64, 1200.0, 2600.0], [400.0, 2000.0, 2700.0], [300.0, 850.0, 2400.0], [550.0, 1700.0, 2500.0]][word]
+        let sum = 0.0f64
+        for k in 0..3u64 {
+            let r = std.f64.exp(-std.f64.PI * 90.0 / START_RATE)
+            let (a, b) = state[k]
+            let y = (1.0 - r) * buzz + 2.0 * r * std.f64.cos(std.f64.TAU * vowel[k] / START_RATE) * a - r * r * b
+            state[k] = (y, a)
+            sum += y / (k + 1).to_f64()
+        }
+        // Differences of noise are mostly treble.
+        let hiss = if part > 0.75 && part < 0.95 { 0.05 * (catalog.chance(7, i) - catalog.chance(7, i + 1)) } else { 0.0 }
+        left.push((0.11 * sum + hiss).to_f32())
+    }
+    sounds.Audio { rate: START_RATE, right: left.clone(), left }
+}
+
+priv fn loudness_through(kind: u32, values: [f64], from: sounds.Audio) -> f32 {
+    let (left, right) = (from.left[0..START_FRAMES].to_vec(), from.right[0..START_FRAMES].to_vec())
+    if kind != 0 {
+        let .Some(d) = fx.Device.new(kind, START_RATE.to_f32()) else { assert false; return 0.0 }
+        for i in 0..values.len() { assert d.set(i.to_u32(), values[i]) }
+        assert d.set_tempo(120.0)
+        let at = 0u64
+        while at < START_FRAMES {
+            let end = std.num.min(at + 480, START_FRAMES)
+            d.process_at(mut left[at..end], mut right[at..end], at.to_f64() / START_RATE * 2.0, 120.0)
+            at = end
+        }
+    }
+    assert left.all({ x => x.is_finite() }) && right.all({ x => x.is_finite() })
+    let .Some(m) = meter.Meter.new(START_RATE.to_f32()) else { assert false; return 0.0 }
+    for i in 0..START_FRAMES / 480 { assert m.feed(left[i * 480..(i + 1) * 480], right[i * 480..(i + 1) * 480]) }
+    m.read().integrated_lufs
+}
+
+// The defaults and effects with sounds of their own, such as the amp, are older than the rule.
+priv fn check_starts(from: sounds.Audio) {
+    let before = loudness_through(0, [], from)
+    assert before > -30.0 && before < -18.0
+    for kind in catalog.EFFECTS {
+        for index in 1..catalog.effect_preset_count(kind) {
+            let .Some(p) = catalog.preset(kind, index) else { assert false; return }
+            let after = loudness_through(kind, p.values, from)
+            // A gate may remove a lot, but nothing falls silent.
+            assert after < before + 3.0 && after > before - 20.0
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "no setting to start from makes a voice more than 3 dB louder" { check_starts(sung()) }
+
+@timeout(ms: 120000)
+test "no setting to start from makes a drum loop more than 3 dB louder" {
+    let .Some(x) = sounds.render("harbour-drums", 120.0, START_RATE) else { assert false; return }
+    check_starts(x)
+}
+
+@timeout(ms: 120000)
+test "no setting to start from makes chords more than 3 dB louder" {
+    let .Some(x) = sounds.render("boulevard-chords", 120.0, START_RATE) else { assert false; return }
+    check_starts(x)
+}

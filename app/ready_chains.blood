@@ -1,0 +1,154 @@
+/// The ready chains of effects of `catalog/chains.blood`: their part of the list of chains, and putting one on a track.
+namespace app;
+
+priv const READY_W: f64 = 540.0
+priv const GROUPS_W: f64 = 84.0
+priv const READY_ROW_H: f64 = 38.0
+priv const READY_HEAD_H: f64 = 26.0
+// As many rows as the largest group has, so that the list keeps its size.
+priv const READY_ROWS: f64 = 6.0
+priv const READY_H: f64 = READY_HEAD_H + READY_ROWS * READY_ROW_H
+// Fewer own chains at a time than in other lists, because the ready ones stand below them.
+priv const OWN_ROWS: u64 = 5
+priv const PUT_W: f64 = 400.0
+
+/// What the list of ready chains asks for.
+@derive(Copy, Eq)
+pub enum ReadyMsg {
+    /// Shows the list for a track, or for Main with 0.
+    Open { track: u32 }
+    Group { group: u64 }
+    /// Puts a chain on the open track, after a question if effects are there.
+    Choose { index: u32 }
+    /// The answer: in place of the present effects, or behind them.
+    Put { index: u32, replace: bool }
+}
+
+/// Handles a message of the list.
+pub fn Model.on_ready(mut m: Model, msg: ReadyMsg) {
+    match msg {
+        .Open { track } => {
+            m.target_effects(track)
+            m.menu = .MySounds { view: .List { chain: true, first: 0 } }
+        }
+        .Group { group } => if m.dock is .Some(d) { m.own.group = .Some((d.track, group)) }
+        .Choose { index } => {
+            let .Some(d) = m.dock else { return }
+            if m.sound_effects(d.track).is_empty() { m.put_chain(index, false) } else { m.menu = .MySounds { view: .Ready { index } } }
+        }
+        .Put { index, replace } => m.put_chain(index, replace)
+    }
+}
+
+// The effects that a ready chain can replace. Those on notes stay, because a chain only changes the sound.
+priv fn Model.sound_effects(m: Model, track: u32) -> Vec<session.Device> { [d.clone() for d in m.chain(track) if !catalog.is_note_effect(d.kind)] }
+
+// Puts a chain on the open track as one undo step, or changes nothing after a notice.
+priv fn Model.put_chain(mut m: Model, index: u32, replace: bool) {
+    m.menu = .None
+    let .Some(d) = m.dock else { return }
+    let .Some(c) = catalog.chain(index) else { return }
+    m.song.begin()
+    let first = 0u32
+    let ok = true
+    if replace { for x in m.sound_effects(d.track) { ok = ok && m.song.remove_device(x.id) } }
+    for e in c.effects {
+        let made: Option<u32> = if ok { add_saved(mut m, d.track, ready_device(e), session.MAX_EFFECTS) } else { .None }
+        let .Some(id) = made else { ok = false; break }
+        if first == 0 { first = id }
+    }
+    if !ok {
+        m.song.cancel()
+        m.notice = "No room for “${c.name}”. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}."
+        return
+    }
+    m.song.commit()
+    m.dock = .Some(Dock { instrument: false, ..d })
+    m.pick_device(first)
+}
+
+priv fn ready_device(e: catalog.ChainEffect) -> session.Device { session.Device { id: 0, kind: e.kind, on: true, params: e.values.clone() } }
+
+// Whether these effects are this chain, unchanged.
+priv fn is_chain(devices: [session.Device], c: catalog.Chain) -> bool {
+    if devices.len() != c.effects.len() { return false }
+    for i in 0..devices.len() { if !devices[i].on || devices[i].kind != c.effects[i].kind || devices[i].params != c.effects[i].values { return false } }
+    true
+}
+
+// The group that shows: the chosen one, and on another track the one that suits it.
+priv fn Model.ready_group(m: Model, track: u32) -> u64 {
+    if m.own.group is .Some((of, group)) && of == track { return group }
+    let suits = if track == 0 { "Main" } else if m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS { "Drums" } else { "Voice" }
+    catalog.CHAIN_GROUPS[..].find_index({ g => g == suits }) ?? 0
+}
+
+// Drawing
+
+// The ready chains below the own ones: the groups on the left, and the chains of one beside them.
+priv fn draw_ready_chains(mut v: ui.View<Msg>, m: Model, track: u32) {
+    let shown = m.ready_group(track)
+    let devices = m.sound_effects(track)
+    v.col("ready", ui.Box { w: px(READY_W), h: px(READY_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, READY_W, 1.0, rgb(RULE))
+        write(mut v, "Ready chains", 10.0, 6.0, READY_W - 20.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        v.spacer("head", .Fill, px(READY_HEAD_H))
+        v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("groups", ui.Box { w: px(GROUPS_W), h: .Fill }) { mut v =>
+                for i in 0..catalog.CHAIN_GROUPS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "group", catalog.CHAIN_GROUPS[i], GROUPS_W, i == shown, ready_msg(.Group { group: i }))
+                } }
+            }
+            v.col("chains", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for index in 0..catalog.CHAIN_COUNT {
+                    if catalog.chain(index) is .Some(c) && c.group == catalog.CHAIN_GROUPS[shown] {
+                        v.col_ix(index.to_u64(), ui.Box {}) { mut v => ready_row(mut v, c, index, is_chain(devices, c)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn ready_row(mut v: ui.View<Msg>, c: catalog.Chain, index: u32, on: bool) {
+    let w = READY_W - GROUPS_W
+    v.stack("chain", ui.Box { w: px(w), h: px(READY_ROW_H) }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            corners: .Sharp, font: ui.Font.sized(0.0, 0)
+        })
+        v.button_box("press", c.name, .Fill, .Fill, style, ready_msg(.Choose { index }))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { 0 }, c.about)
+        v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, c.name, 10.0, 4.0, w - 20.0, 15.0, if on { WHITE } else { TEXT }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, c.about, 10.0, 19.0, w - 20.0, 15.0, if on { WHITE } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+// Asks whether a chain goes behind the effects of the track or takes their place.
+priv fn ask_ready(mut v: ui.View<Msg>, m: Model, index: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some(c) = catalog.chain(index) else { return }
+    let there = m.sound_effects(d.track).len()
+    let room = m.chain(d.track).len() + c.effects.len() <= session.MAX_EFFECTS
+    let text = if !room { "There is no room behind them: a track holds up to ${session.MAX_EFFECTS} effects." }
+        else if there == 1 { "One effect is there already. The ${c.effects.len()} new ones can go behind it." }
+        else { "$there effects are there already. The ${c.effects.len()} new ones can go behind them." }
+    panel(mut v, m, (m.w - PUT_W) / 2.0, m.h / 3.0, PUT_W, 104.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            whole_line(mut v, "text", "Put “${c.name}” on ${dock_name(m, d)}", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "more", text, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "replace", if there == 1 { "Replace it" } else { "Replace them" }, if room { .Plain } else { .On }, 90.0, 26.0, false, ready_msg(.Put { index, replace: true }))
+                if room { button(mut v, "behind", "Put behind", .On, 90.0, 26.0, false, ready_msg(.Put { index, replace: false })) }
+            }
+        }
+    }
+}
+
+priv fn ready_msg(msg: ReadyMsg) -> Msg { Msg.MySound { msg: .Ready { msg } } }
