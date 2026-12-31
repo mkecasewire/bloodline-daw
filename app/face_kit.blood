@@ -1,7 +1,130 @@
-/// The face of the acoustic kit in its window. See `face.blood`.
+/// The acoustic kit in its own window. The drums share the panel's keys, settings and ways of striking.
 namespace app;
 
-/// The width and height that it is drawn for.
-pub const KIT_FACE: (f64, f64) = (940.0, 560.0)
+pub const KIT_FACE: (f64, f64) = (960.0, 588.0)
 
-pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const STUDIO_PANEL: u32 = 0x232729
+priv const STUDIO_IVORY: u32 = 0xf6efe5
+priv const STUDIO_GOLD: u32 = 0xffc580
+priv const STUDIO_FAINT: u32 = 0xbec7c7
+
+// Centre of each skin or cymbal and the size of the playable area in art/kit.mjs, in KIT_PIECES order.
+priv const STUDIO_HITS: [(f64, f64, f64, f64); 9] = [
+    (316.0, 301.0, 138.0, 126.0), (188.0, 252.0, 107.0, 89.0)
+    (252.0, 136.0, 91.0, 78.0), (371.0, 132.0, 97.0, 82.0), (455.0, 273.0, 120.0, 106.0)
+    (76.0, 238.0, 96.0, 80.0), (551.0, 195.0, 122.0, 97.0)
+    (124.0, 88.0, 125.0, 99.0), (507.0, 77.0, 125.0, 96.0)
+]
+
+priv fn studio_title(mut v: ui.View<Msg>, name: str, left: f64, top: f64, width: f64) {
+    write(mut v, name, left, top, width, 16.0, STUDIO_GOLD, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+}
+
+priv fn studio_dials(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, size: f64, items: [(u32, str, f64)]) {
+    let at = left
+    for (index, label, width) in items {
+        at_place(mut v, 100 + index.to_u64(), at, top) { mut v =>
+            picture_knob(mut v, m, x, index, label, "knob-black-64", size, width, STUDIO_IVORY)
+        }
+        at += width
+    }
+}
+
+priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, chosen: u64) {
+    picture(mut v, "kit-room-1", 0, 16.0, 16.0, 632.0, 414.0)
+    // The two wall lamps show how much room is in the mix.
+    let light = 340.0 * m.travel_now(x, catalog.AK_ROOM)
+    if light > 0.0 {
+        for left in [16.0f64, 628.0] {
+            picture(mut v, "kit-lamp-1", 0, left, 223.0 - light / 2.0, 20.0, light)
+        }
+    }
+    let lit = m.lit_keys(d.track)
+    for i in 0..KIT_PIECES.len() {
+        let p = KIT_PIECES[i]
+        let (cx, cy, w, h) = STUDIO_HITS[i]
+        let hit = i == 0 && lit[catalog.AK_LOWEST.to_u64()]
+        for (key, _, _) in p.strikes { if key > 0 && lit[key.to_u64()] { hit = true } }
+        if hit { picture(mut v, "kit-light-9", i.to_u32(), cx + 16.0 - 88.0, cy + 16.0 - 84.0, 176.0, 168.0) }
+        if i == chosen { picture(mut v, "kit-mark-1", 0, cx + 6.0, cy + h * 0.4, 20.0, 20.0) }
+        let key = if i == chosen { catalog.DRUM_FIRST + d.pad } else { p.strikes[0].0 }
+        at_place(mut v, i, cx + 16.0 - w / 2.0, cy + 16.0 - h / 2.0) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("piece", p.name, px(w), px(h), clear, Msg.Instrument { msg: .Kit { msg: .Tap { key } } })
+            v.describe(if i == chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, m.taught(.KitPiece, "MIDI key $key"))
+            v.on_input(|move e| {
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(Msg.Instrument { msg: .Kit { msg: .Hit { key } } })
+                    .Up { .. } | .Cancel => if m.drums.down.is_some() { .Send(Msg.Instrument { msg: .Kit { msg: .Lift } }) } else { .Pass }
+                    _ => heed(m, e, .KitPiece)
+                }
+            })
+        }
+    }
+    // Both overheads share one distance. The knob below also gives keyboard access and an exact value.
+    let id = x.id
+    let y = 76.0 - 54.0 * m.travel_now(x, catalog.AK_DISTANCE)
+    picture(mut v, "kit-mics-1", 0, 262.0, y, 140.0, 32.0)
+    at_place(mut v, 10, 262.0, y) { mut v =>
+        let clear = invisible(mut v)
+        v.button_box("mics", "Overhead microphones", px(140.0), px(32.0), clear, Msg.Device { msg: .Nudge { index: catalog.AK_DISTANCE, up: true, fine: false } })
+        v.describe(0, "Drag up for more distance")
+        for (key, up) in [(ui.KeyIn.Up, true), (.Down, false)] {
+            v.on_key(key, ui.Mods {}, Msg.Device { msg: .Nudge { index: catalog.AK_DISTANCE, up, fine: false } })
+        }
+        v.on_input(|move e| {
+            e.rect.h = 54.0
+            pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.AK_DISTANCE) })
+        })
+    }
+}
+
+pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let .Some(d) = m.dock else { return }
+    let chosen = kit_chosen(d)
+    let p = KIT_PIECES[chosen]
+    block(mut v, 0.0, 0.0, KIT_FACE.0, KIT_FACE.1, rgb(0x111415))
+    block(mut v, 16.0, 442.0, 390.0, 130.0, rgb(STUDIO_PANEL))
+    block(mut v, 418.0, 442.0, 230.0, 130.0, rgb(STUDIO_PANEL))
+    block(mut v, 664.0, 16.0, 280.0, 210.0, rgb(STUDIO_PANEL))
+    block(mut v, 664.0, 238.0, 280.0, 334.0, rgb(STUDIO_PANEL))
+    block(mut v, 680.0, 425.0, 248.0, 1.0, rgb(0x495052))
+
+    studio_kit(mut v, m, d, x, chosen)
+    write(mut v, p.name, 680.0, 28.0, 120.0, 25.0, STUDIO_IVORY, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+    let shared = match p.first - catalog.AK_PIECES { 6 => "All toms", 15 => "Both crashes", _ => "MIDI key ${catalog.DRUM_FIRST + d.pad}" }
+    write(mut v, shared, 799.0, 32.0, 129.0, 17.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
+    let count = 0.0f64
+    for (key, _, _) in p.strikes { if key != 0 { count += 1.0 } }
+    at_place(mut v, 11, 680.0, 65.0) { mut v =>
+        group(mut v, "strikes") { mut v =>
+            for (key, word, _) in p.strikes {
+                if key == 0 { continue }
+                let on = key == catalog.DRUM_FIRST + d.pad
+                value_button_with(mut v, word, "$word of ${p.name}", word, if on { .On } else { .Plain }, 244.0 / count, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Instrument { msg: .Kit { msg: .Tap { key } } }) { mut v =>
+                    teach(mut v, m, .KitPlace, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$word, MIDI key $key")
+                }
+            }
+        }
+    }
+    studio_dials(mut v, m, x, 670.0, 104.0, 70.0, [(p.first, "Tuning", 96.0), (p.first + 1, "Length", 86.0), (p.first + 2, "Level", 86.0)])
+    studio_title(mut v, "WHOLE KIT", 680.0, 252.0, 150.0)
+    at_place(mut v, 12, 680.0, 280.0) { mut v => choice_row(mut v, m, x, catalog.AK_TOOL, [], 248.0) }
+    studio_dials(mut v, m, x, 668.0, 322.0, 50.0, [
+        (catalog.AK_SIZE, "Size", 60.0), (catalog.AK_TUNING, "Tuning", 86.0), (catalog.AK_DAMPING, "Damping", 66.0), (catalog.AK_LEVEL, "Level", 60.0)
+    ])
+    studio_title(mut v, "SNARE & HAT", 680.0, 439.0, 180.0)
+    studio_dials(mut v, m, x, 672.0, 467.0, 50.0, [
+        (catalog.AK_WIRES, "Wires", 88.0), (catalog.AK_BUZZ, "Buzz", 88.0), (catalog.AK_OPENING, "Hat opening", 88.0)
+    ])
+    studio_title(mut v, "MICROPHONES", 32.0, 454.0, 132.0)
+    write(mut v, "Drag the overheads up or down", 170.0, 454.0, 220.0, 16.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
+    studio_dials(mut v, m, x, 26.0, 480.0, 46.0, [
+        (catalog.AK_CLOSE, "Close", 74.0), (catalog.AK_ABOVE, "Above", 74.0), (catalog.AK_ROOM, "Room", 74.0)
+        (catalog.AK_DISTANCE, "Distance", 74.0), (catalog.AK_ROOM_LENGTH, "Room length", 74.0)
+    ])
+    studio_title(mut v, "RESPONSE", 434.0, 454.0, 160.0)
+    studio_dials(mut v, m, x, 425.0, 480.0, 46.0, [
+        (catalog.AK_VARIATION, "Variation", 72.0), (catalog.AK_VELOCITY, "Velocity", 72.0), (catalog.AK_WIDTH, "Width", 72.0)
+    ])
+}
