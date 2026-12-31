@@ -7,13 +7,13 @@
 Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
-1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
-2. Pick **1**, **2**, **4**, **8** or **16** bars. **Calm**, **Normal** and **Busy** change how much happens in each bar.
-3. Switch **Drums**, **Chords**, **Bass** and **Melody** on or off. Keep at least one part on.
+1. Choose a **Style**. The second column includes a short samba pulse, swung and broken beats, Highlife and seven beats to a bar. Watch for the time signature beside the name. Choose a key and a scale, such as C and Minor.
+2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
+3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
 4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
-5. Click **Another** beside a part to try a different version over the same chords. **Another idea** changes the whole pattern.
+5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. **Another idea** changes the whole pattern.
 
-If your song has [chords](chords.md) at the start marker, the chords, bass and melody follow them. Choose **New ones** beside
+If your song has [chords](chords.md) at the start marker, all parts except the drums follow them. Choose **New ones** beside
 **Chords** for an idea with chords of its own.
 
 ## Keep the parts you like
