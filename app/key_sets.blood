@@ -374,6 +374,7 @@ pub fn Model.on_key_sets(mut m: Model, msg: KeySetMsg) {
             m.shortcuts.set = look.set
             let name = KEY_SET_NAMES[look.set.to_u64()].clone()
             let from_file = look.file.is_some()
+            if from_file { m.take_offered_chains() }
             if look.file is .Some(list) { m.shortcuts.changed = list.clone() } else if !look.keep { m.shortcuts.changed.clear() }
             m.shortcuts.top = 0
             m.bind_keys()
@@ -411,7 +412,7 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
     let changes = [1u32 for x in look.rows if x.now != x.then].len()
     let mac_words = if look.set == KEY_SET_LOGIC && !(m.prefs.system is .Mac) { " Logic is for a Mac only: read Ctrl for its Command and Alt for its Option." } else if m.prefs.system is .Mac { " Alt is Option." } else { "" }
     let count = if changes == 0 { "No keys change." } else if changes == 1 { "The keys of 1 command change." } else { "The keys of $changes commands change." }
-    write(mut v, "$count$mac_words", KEY_SET_X, 66.0, w - KEY_SET_X - 14.0, 14.0, TEXT, small)
+    write(mut v, if from_file { "$count${m.offered_chains()}" } else { "$count$mac_words" }, KEY_SET_X, 66.0, w - KEY_SET_X - 14.0, 14.0, TEXT, small)
     let (now_x, then_x, lost_x) = (KEY_SET_X + 218.0, KEY_SET_X + 304.0, KEY_SET_X + 390.0)
     write(mut v, "Now", now_x, 86.0, 80.0, 14.0, DIM_TEXT, small)
     write(mut v, "Then", then_x, 86.0, 80.0, 14.0, DIM_TEXT, small)
@@ -460,6 +461,7 @@ pub fn app_key_file(handle: u64, mut out: [u8]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let lines: Vec<str> = [KEY_SET_HEAD, key_set_line(s.model.shortcuts.set)]
     for x in s.model.shortcuts.changed { lines.push("${x.0}\t${x.1}") }
+    lines.append_move(s.model.chain_lines())
     let text = std.text.join(lines, "\n")
     if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
     text.len().to_u32()
@@ -479,6 +481,7 @@ pub fn app_open_key_file(handle: u64, text: [u8]) -> bool {
     s.model.shortcuts.waiting = .None
     s.model.menu = .Preferences { page: .Keyboard }
     s.model.shortcuts.look = .Some(KeySetLook { set, file: .Some(hands) })
+    s.model.chains.offered = read_chains(all.replace("\r", ""))
     s.model.look_again()
     s.model.stale = true
     true

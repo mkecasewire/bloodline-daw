@@ -239,7 +239,7 @@ priv fn vtt_lines(rows: Vec<view str>) -> Vec<FileLine> {
     for x in mut out {
         let (text, words) = timed_words(x.text, x.at ?? 0.0, false)
         // What stands before the first time begins with the line.
-        if !words.is_empty() && words[0].at > 0 { words.insert(0, WordTime { at: 0, after: 0.0 }) catch { NotFound { .. } => () } }
+        if !words.is_empty() && words[0].at > 0 { let _ = try words.insert(0, WordTime { at: 0, after: 0.0 }) }
         let plain = std.text.Builder.new()
         let (inside, count): (bool, u32) = (false, 0)
         let gone: Vec<u32> = []

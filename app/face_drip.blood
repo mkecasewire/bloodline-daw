@@ -164,12 +164,13 @@ pub fn app_face_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut rect
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.face.front || !s.model.drip_front() { return 768 }
     let .Some(x) = s.model.open_drip() else { return 768 }
-    let .Some(f) = std.mem.replace(mut s.face, .None) else { return 768 }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return 768 }
+    let f = std.Box.into_inner(move kept)
     // The wave is that of the settings of the song, so a lane that moves them does not have it played again at every frame.
     if s.model.drag.is_none() { f.drip.listen(x.params) }
     let places: Vec<i32> = []
     let next = f.drip.frame(s.model.drip_stands(s.model.heard(x), still), w, h, dt, mut places)
-    s.face = .Some(f)
+    s.face = .Some(std.Box.new(move f))
     let count = std.num.min(places.len(), rects.len()) / 4
     for i in 0..count * 4 { rects[i] = places[i] }
     count.to_u32() + 256 * match next { .Rest => 0u32, .Dance => 1, .Move => 2 }
@@ -180,7 +181,7 @@ pub fn app_face_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut rect
 pub fn app_face_drip_pixels(handle: u64, x: u32, y: u32, w: u32, h: u32, mut out: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.face is .Some(f) && f.drip.read(x, y, w, h, mut out)
+    s.face is .Some(f) && f.view().drip.read(x, y, w, h, mut out)
 }
 
 /// Puts on a look of the front, 0 to 2, or keeps it for any other number. Returns the one it has.

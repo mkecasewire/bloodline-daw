@@ -9,6 +9,7 @@ import { openDriverOutput } from './driver-output.js'
 import { driverMargin } from './driver-worker.js'
 import { Engine } from './engine.js'
 import { createRecorder } from './recorder.js'
+import { lend } from './wasm.js'
 
 const settings = { id: '0'.repeat(32), rate: 48000, buffer: 128, inputs: [0, 1], outputs: [0, 1] }
 
@@ -106,6 +107,62 @@ test('40 tracks through the driver worker match the engine bit for bit, then the
   for (let i = 0; i < blocks; i++) assert.deepEqual(heard[i], expected[i])
   times.sort((a, b) => a - b)
   t.diagnostic(`Stand-in to worker and back in ms, median ${times[128].toFixed(2)}, p99 ${times[253].toFixed(2)}, worst ${times.at(-1).toFixed(2)}`)
+})
+
+test('channels 3 and 4 have exactly what the engine makes for the second output, and Main has nothing of it', { timeout: 20000 }, async t => {
+  if (!globalThis.WebSocket) return t.skip('Run with Node 22+ or --experimental-websocket')
+  const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+  const blocks = 100, frames = blocks * settings.buffer
+  // Two tracks with a sound each. Only the second output has track 2.
+  const plan = marked => Float64Array.from([2, 120, 4, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 1, marked ? 2 : 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
+    ...[0, 1, 0, 0, 1, 1, 0, 0, 1], ...(marked ? [1, 2, 0, 0, 1, 1, 0, 0, 1] : []), 0, 0])
+  const sounds = [1, 2].map(id => [id, Float32Array.from({ length: frames }, (_, i) => 0.1 * id * Math.sin(i * 0.03 * id))])
+  const render = (marks, words) => {
+    const engine = new Engine(new WebAssembly.Module(wasm), settings.rate)
+    for (const [id, sound] of sounds) assert.ok(engine.begin(id, 1, frames) && engine.write(id, 0, [sound]))
+    if (marks) lend(engine.x, [Uint32Array.from(marks)], (ptr, length) => engine.x.bl_second(engine.handle, 1, ptr, length))
+    assert.equal(engine.plan(words), 0)
+    engine.x.bl_play(engine.handle, 0)
+    return Array.from({ length: blocks }, () => {
+      const second = [new Float32Array(128), new Float32Array(128)]
+      engine.render(128, true)
+      if (marks) engine.second(...second)
+      return [engine.left.slice(), engine.right.slice(), ...second]
+    })
+  }
+  const expected = render([2], plan(true))
+  assert.ok(expected.some(block => block[2].some(Boolean)))
+  const heard = []
+  const done = {}
+  done.promise = new Promise(resolve => { done.resolve = resolve })
+  const server = serveDriver(0, { pace: 0, onOutput(at, channels) {
+    if (heard.length === blocks || (!heard.length && !channels.flatMap(channel => [...channel]).some(Boolean))) return
+    if (heard.push(channels) === blocks) done.resolve()
+  } })
+  let socket
+  server.on('upgrade', (_, connection) => { socket = connection })
+  t.after(() => { socket?.destroy(); server.close() })
+  await once(server, 'listening')
+  const original = globalThis.Worker
+  globalThis.Worker = browserWorker(server.address().port)
+  t.after(() => { globalThis.Worker = original })
+  const output = await openDriverOutput({ ...settings, outputs: [0, 1, 2, 3], onGone: assert.fail })
+  t.after(output.close)
+  const node = output.node('bloodline-engine', { processorOptions: { wasm } })
+  for (const [id, sound] of sounds) {
+    node.port.postMessage({ type: 'begin', id, channels: 1, frames })
+    node.port.postMessage({ type: 'write', id, at: 0, parts: [sound] })
+  }
+  node.port.postMessage({ type: 'second', what: 1, marks: [2] })
+  node.port.postMessage({ type: 'plan', words: plan(true) })
+  node.port.postMessage({ type: 'play', at: 0, seq: 1 })
+  await done.promise
+  output.close()
+  const alone = render(null, plan(false))
+  for (let i = 0; i < blocks; i++) {
+    assert.deepEqual(heard[i], expected[i])
+    assert.deepEqual(heard[i].slice(0, 2), alone[i].slice(0, 2))
+  }
 })
 
 for (const old of [false, true]) test(old ? 'an older companion still records' : 'three lost blocks are silence at their frames in a recording, with a mark there', { timeout: 20000 }, async t => {
