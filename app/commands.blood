@@ -148,6 +148,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
         Command { name: "Import Renoise song…", msg: .Dawproject { msg: .Renoise } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
+        Command { name: "Import Ardour session…", msg: .Reaper { msg: .Ardour } },
         Command { name: "Import Audacity project…", msg: .Audacity { msg: .Choose } },
         Command { name: "Import AAF session…", msg: .Aaf { msg: .Choose } },
         Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },

@@ -1,0 +1,135 @@
+/// The two kinds of time in a session. Until version 6 a time is a number of samples. Since version 7 it says what it counts: `a`
+/// stands before a very fine unit of real time, and `b` before a 1920th of a quarter note. A length then has its own place after `@`.
+namespace ardour
+
+priv const TICKS: f64 = 1920.0
+priv const CLOCKS: f64 = 282240000.0
+priv const MAX_TEMPOS: u64 = 2000
+
+// The tempo from a second on. It moves evenly over the beats to `to` until the next stretch begins, `beats` later.
+@derive(Copy)
+struct Stretch { at: f64, beat: f64, bpm: f64, to: f64, beats: f64 = 0.0 }
+
+struct Timing { rate: f64, clocks: f64, all: Vec<Stretch> }
+
+priv fn cut(x: f64) -> f64 { if x.is_finite() { std.f64.clamp(x, 0.0, MAX_SECONDS) } else { 0.0 } }
+
+// How far the tempo goes per beat, 0 for one that stays.
+fn Stretch.slope(s: Stretch) -> f64 { if s.beats > 0.0 && (s.to - s.bpm).abs() > 0.000001 { (s.to - s.bpm) / s.beats } else { 0.0 } }
+
+fn Timing.beat(t: Timing, seconds: f64) -> f64 {
+    let s = t.all[stretch_at(t.all, seconds, false)]
+    let past = std.f64.max(seconds - s.at, 0.0)
+    let k = s.slope()
+    s.beat + if k == 0.0 { past * s.bpm / 60.0 } else { s.bpm * (std.f64.exp(k * past / 60.0) - 1.0) / k }
+}
+
+fn Timing.second(t: Timing, beat: f64) -> f64 {
+    let s = t.all[stretch_at(t.all, beat, true)]
+    let past = std.f64.max(beat - s.beat, 0.0)
+    let k = s.slope()
+    s.at + if k == 0.0 { past * 60.0 / s.bpm } else { 60.0 * std.f64.ln((s.bpm + k * past) / s.bpm) / k }
+}
+
+// The last one that begins at or before a place.
+priv fn stretch_at(all: [Stretch], x: f64, by_beat: bool) -> u64 {
+    let (low, high) = (0u64, all.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if (if by_beat { all[mid].beat } else { all[mid].at }) <= x { low = mid + 1 } else { high = mid }
+    }
+    std.num.max(low, 1) - 1
+}
+
+// A time in seconds, or in beats if it counts those.
+@derive(Copy)
+enum Moment { Second { x: f64 }, Beat { x: f64 } }
+
+fn Timing.moment(t: Timing, text: str) -> Moment {
+    let word = text.trim()
+    if word.is_empty() { return .Second { x: 0.0 } }
+    let x = if word.byte(0) == 'a' || word.byte(0) == 'b' { parsed(word[1..]) ?? 0.0 } else { return .Second { x: cut((parsed(word) ?? 0.0) / t.rate) } }
+    if word.byte(0) == 'a' { .Second { x: cut(x / t.clocks) } } else { .Beat { x: cut(x / TICKS) } }
+}
+
+fn Timing.second_of(t: Timing, text: str) -> f64 { match t.moment(text) { .Second { x } => x, .Beat { x } => cut(t.second(x)) } }
+
+fn Timing.beat_of(t: Timing, text: str) -> f64 { match t.moment(text) { .Second { x } => cut(t.beat(x)), .Beat { x } => x } }
+
+// A length from a place, in seconds or beats.
+fn Timing.seconds_from(t: Timing, start: f64, text: str) -> f64 {
+    match t.moment(text) { .Second { x } => x, .Beat { x } => std.f64.max(cut(t.second(t.beat(start) + x)) - start, 0.0) }
+}
+
+fn Timing.beats_from(t: Timing, start: f64, text: str) -> f64 {
+    match t.moment(text) { .Second { x } => std.f64.max(cut(t.beat(t.second(start) + x)) - start, 0.0), .Beat { x } => x }
+}
+
+// Quarter notes written as whole ones and ticks.
+priv fn quarters(text: str) -> Option<f64> {
+    let parts = [p.clone() for p in text.split(":")]
+    if parts.len() > 2 { return .None }
+    let whole = parsed(parts[0]) ?? return .None
+    .Some(cut(whole + if parts.len() == 2 { (parsed(parts[1]) ?? 0.0) / TICKS } else { 0.0 }))
+}
+
+// Where a tempo or meter stands, in seconds. Before version 5 only its bar is known.
+fn Timing.place(t: Timing, d: dawproject.Doc, n: u32) -> Option<f64> {
+    if parsed(text_at(d, n, "sclock")) is .Some(x) { return .Some(cut(x / t.clocks)) }
+    for name in ["frame", "sample"] { if parsed(text_at(d, n, name)) is .Some(x) { return .Some(cut(x / t.rate)) } }
+    .None
+}
+
+priv fn read_tempo(d: dawproject.Doc, map: u32, rate: f64, mut set: reaper.Set) -> Timing fails { Refused } {
+    let clocks = number(d, map, "superclocks-per-second", CLOCKS)
+    let t = Timing { rate, clocks: if clocks >= 1.0 { clocks } else { CLOCKS }, all: [] }
+    let tempos: Vec<u32> = []
+    let meters: Vec<u32> = []
+    // Version 7 puts them into lists of their own.
+    for from in [map, d.child(map, "Tempos"), d.child(map, "Meters")] {
+        if from == 0 { continue }
+        for n in d.all(from, "Tempo") { tempos.push(n) }
+        for n in d.all(from, "Meter") { meters.push(n) }
+    }
+    if tempos.len() > MAX_TEMPOS || meters.len() > MAX_TEMPOS { fail refuse("It has more tempo changes than a song can hold") }
+    let unplaced = false
+    for n in tempos {
+        let note = number(d, n, "note-type", 4.0)
+        let bpm = (parsed(text_at(d, n, "npm")) ?? number(d, n, "beats-per-minute", 120.0)) * 4.0 / (if note >= 1.0 { note } else { 4.0 })
+        let to = (parsed(text_at(d, n, "enpm")) ?? number(d, n, "end-beats-per-minute", bpm)) * 4.0 / (if note >= 1.0 { note } else { 4.0 })
+        if !(bpm >= 1.0 && bpm <= 2000.0) { fail refuse("Its tempo is damaged") }
+        if !(to >= 1.0 && to <= 2000.0) { to = bpm }
+        let at = t.place(d, n) ?? if t.all.is_empty() { 0.0 } else { unplaced = true; continue }
+        if t.all.is_empty() { at = 0.0 } else {
+            let k = t.all.len() - 1
+            let last = t.all[k]
+            let long = at - last.at
+            if long < 0.0 { continue }
+            let far = std.f64.ln(last.to / last.bpm)
+            t.all[k].beats = long / 60.0 * if far.abs() < 0.000001 { last.bpm } else { (last.to - last.bpm) / far }
+            t.all.push(Stretch { at, beat: last.beat + t.all[k].beats, bpm, to })
+            continue
+        }
+        t.all.push(Stretch { at, beat: 0.0, bpm, to })
+    }
+    if t.all.is_empty() { t.all.push(Stretch { at: 0.0, beat: 0.0, bpm: 120.0, to: 120.0 }) }
+    let end = t.all.len() - 1
+    t.all[end].to = t.all[end].bpm
+    set.bpm = t.all[0].bpm
+    if t.all.len() > 1 {
+        for s in t.all {
+            set.tempos.push(reaper.Point { time: s.beat, value: s.bpm })
+            if s.beats > 0.0 { set.tempos.push(reaper.Point { time: s.beat + s.beats, value: s.to }) }
+        }
+    }
+    let first = true
+    for n in meters {
+        let above = std.f64.clamp(std.f64.round(number(d, n, "divisions-per-bar", 4.0)), 1.0, 256.0).to_u32()
+        let below = std.f64.clamp(std.f64.round(parsed(text_at(d, n, "note-value")) ?? number(d, n, "note-type", 4.0)), 1.0, 256.0).to_u32()
+        if first { set.numerator = above; set.denominator = below; first = false; continue }
+        let at = quarters(text_at(d, n, "quarters")) ?? (if t.place(d, n) is .Some(x) { t.beat(x) } else { unplaced = true; continue })
+        if set.meters.is_empty() || set.meters[set.meters.len() - 1].0 < at { set.meters.push((at, (above, below))) }
+    }
+    if unplaced { omit(mut set, "Changes of tempo and meter. Save the session with a newer Ardour first.") }
+    t
+}

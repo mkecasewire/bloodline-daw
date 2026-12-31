@@ -150,6 +150,69 @@ test('shortcuts still work after a right-click on Dismiss', async ({ page }) => 
   await press(page, 'Dismiss')
 })
 
+/** Runs in the companion's worker before its own script: a companion from before folders of sounds, with one instrument. */
+function olderCompanion() {
+  const TONE = { id: '0123456789ABCDEF0123456789ABCD02', name: 'Made-up Tone', vendor: 'Test', version: '1.0', instrument: true, kind: 'Instrument|Synth' }
+  const ANSWERS = {
+    hello: { version: 1, notes: true, settings: true, wheels: true, hands: true, sides: true, paired: false },
+    code: { key: 'ab'.repeat(32) },
+    list: { scanning: false, plugins: [TONE], failed: [] },
+    open: { ...TONE, plugin: 1, latency: 0, side: false, parameters: 0, window: true },
+    settings: { settings: [] },
+  }
+  globalThis.WebSocket = class {
+    constructor() {
+      globalThis.socket = this
+      this.readyState = 0
+      setTimeout(() => {
+        this.readyState = 1
+        this.onopen?.()
+      })
+    }
+
+    send(data) {
+      if (typeof data !== 'string') return
+      const [re, word] = data.split(' ')
+      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ re: Number(re), ...ANSWERS[word] }) }))
+    }
+
+    close() {}
+  }
+}
+
+test('an older companion is said to have stopped only once it has', async ({ page }) => {
+  await page.route('**/companion-worker.js', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: `(${olderCompanion})()\n${await response.text()}` })
+  })
+  const find = async (name) => {
+    await page.keyboard.press('Control+k')
+    await page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' }).fill(name)
+    await page.keyboard.press('Enter')
+  }
+  await find('Preferences: Plugins')
+  await press(page, 'Show a code')
+  await page.getByRole('textbox', { name: 'Code' }).fill('123456')
+  await press(page, 'Pair')
+  await expect(control(page, 'Look for new plugins')).toBeAttached()
+  await page.keyboard.press('Escape')
+  await find('Add instrument track')
+  await press(page, 'Synth')
+  await press(page, 'VST3 instrument…')
+  await press(page, 'Made-up Tone v1.0, Test, Instrument|Synth')
+  await stored(page, (p) => JSON.stringify(p).includes('Made-up Tone'))
+  // The list of plugins comes again.
+  await find('Preferences: Plugins')
+  await press(page, 'Look for new plugins')
+  await page.waitForTimeout(1000)
+  await expect(page.locator('#error')).toHaveText('')
+  // Once it really stops, the page says so.
+  await page.workers().find((worker) => worker.url().endsWith('companion-worker.js')).evaluate(() => socket.onclose())
+  await expect(page.locator('#error')).toHaveText(/^The Bloodline Companion app has stopped/)
+  await page.keyboard.press('Escape')
+  await press(page, 'Dismiss')
+})
+
 test('recording round a loop gives takes to choose from', async ({ page }) => {
   await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
   await stored(page, (p) => p.clips.length === 1)

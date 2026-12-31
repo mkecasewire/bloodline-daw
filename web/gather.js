@@ -29,6 +29,7 @@ const NAMES = [
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
   ['aaf', /\.aaf$/i],
+  ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
 ]
@@ -164,7 +165,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)

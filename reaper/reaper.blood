@@ -111,6 +111,12 @@ pub struct Clip {
     pub colour: u32 = 0
 }
 
+/// A track for the reader of another program to fill in.
+pub fn empty_track() -> Track { Track {} }
+
+/// A score for the reader of another program to fill in.
+pub fn empty_score() -> Score { Score {} }
+
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
 
 priv fn omit(mut set: Set, message: str) {
