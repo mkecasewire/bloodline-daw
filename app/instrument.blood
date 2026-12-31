@@ -197,7 +197,11 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
             m.song.set_device_param(id, i.to_u32(), values[i])
         }
     }
-    if kind == catalog.DRUMS { m.fill_kit(id, index) }
+    if kind == catalog.DRUMS {
+        // Names were for the sounds before.
+        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, "") }
+        m.fill_kit(id, index)
+    }
     if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
     m.check_dock()
     true
@@ -205,7 +209,7 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
 
 priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     let .Some(d) = m.dock else { return }
-    let left = FILES_W + 12.0
+    let left = m.column_w() + 12.0
     let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     match menu {
@@ -277,6 +281,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    if m.open_drums() is .Some((_, x)) { drum_strip(mut v, m, d, x); return }
     if m.song.device(d.device) is .Some(x) && catalog.has_pads(x.kind) {
         draw_samples(mut v, m, d, x.to_owned())
         return
@@ -330,14 +335,14 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else if side_envelope_w(x.kind) > 0.0 { column_settings(x.kind).len() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if is_keys(x.kind) { m.section_count(keys_sections(x.kind)) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if is_keys(x.kind) { m.section_count(keys_sections(x.kind)) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else if x.kind == catalog.DRUMS { 1 } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, Msg.Browse { msg: .Skip { down: false } })
-        button(mut v, "sound", name, .Field, if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Browse { msg: .Open })
+        button(mut v, "sound", name, .Field, if m.w < WIDE_W { 92.0 } else if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Browse { msg: .Open })
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, Msg.Browse { msg: .Skip { down: true } })
         original_button(mut v, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
@@ -348,7 +353,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if x.kind == catalog.WAVETABLE { draw_wavetable(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
     if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }
-    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) } else { draw_fields(mut v, m, d, x) }
+    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) } else if x.kind == catalog.DRUMS { draw_drums(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
 /// Turns the pages of an instrument with more settings than fit.
@@ -457,6 +462,8 @@ priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
         }
         // A pad that was silent for want of a sound is heard now.
         if empty && m.setting(d.device, source + 6) is .Some((_, level)) && level == 0.0 { m.song.set_device_param(d.device, source + 6, 0.7) }
+        // A name for the sound before does not fit the new one.
+        if d.layer == 0 { let _ = m.song.rename_pad(d.device, d.pad, "") }
         ok = m.song.set_device_param(d.device, source, catalog.PAD_SAMPLE.to_f64())
             && m.song.set_device_param(d.device, layers, std.f64.max(count, (d.layer + 1).to_f64()))
     }
@@ -466,10 +473,6 @@ priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
     }
     ok
 }
-
-priv const PAD_W: f64 = 48.0
-priv const PAD_H: f64 = 27.0
-priv const PAD_TOP: f64 = 5.0
 
 // Discard a possible clip preview from passing through the lanes before assigning the file.
 priv fn sample_touch(mut m: Model, t: Touch) -> bool {
@@ -488,15 +491,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     let left = t.x >= 8.0 && t.x < FILES_W - 8.0
     let file = left && t.y >= m.dock_top() + m.editor_h() - 58.0
     if kind == catalog.DRUMS {
-        let layers = PAD_TOP + 4.0 * PAD_H + 21.0
-        if left && y >= PAD_TOP && y < PAD_TOP + 4.0 * PAD_H {
-            let row = ((y - PAD_TOP) / PAD_H).to_u32()
-            let col = ((t.x - 8.0) / PAD_W).to_u32()
-            let pad = row * 4 + col
-            if pad != d.pad { select_pad(mut m, pad) }
-        } else if left && y >= layers && y < layers + 23.0 {
-            select_layer(mut m, ((t.x - 8.0) / 24.0).to_u32())
-        } else if !file { return true }
+        if !m.aim_drums(t.x, y) { return true }
     } else {
         let wave = left || m.on_sample_picture(t.x, t.y)
         if !wave && !file { return true }
@@ -541,9 +536,7 @@ priv fn draw_samples(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
-        if dev.kind == catalog.DRUM_SYNTH { draw_pads(mut v, m, d, dev, false); return }
-        draw_pads(mut v, m, d, dev, true)
-        sample_file(mut v, m, d, dev)
+        draw_pads(mut v, m, d, dev)
     }
 }
 
@@ -576,21 +569,26 @@ pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     for pad in 0..catalog.DRUM_PADS.to_u64() {
         let at = pad * catalog.PAD_PARAMS.to_u64()
         let source = x.params[at].to_u64()
+        let given = session.pad_name(x, pad.to_u32())
         let short = if source >= drums.len() { m.kit_pad_name(x, pad.to_u32()) } else { Option<str>.None }
-        let name = if x.params[at + 6] == 0.0 { "Silent" } else if source >= drums.len() {
+        let name = if !given.is_empty() { given } else if x.params[at + 6] == 0.0 { "Silent" } else if source >= drums.len() {
             if short is .Some(n) { n.clone() } else if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
         } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" }
         // The noise of a snare around a high, short tone.
         else if source == 1 && x.params[at + 1] >= 18.0 { "Stick" } else { drums[source].clone() }
         let before = [0u32 for s in seen if s == name].len()
         seen.push(name.clone())
-        out.push(if before > 0 && (source < drums.len() || short.is_some()) && name != "Silent" { "$name ${before + 1}" } else { name })
+        out.push(if before > 0 && given.is_empty() && (source < drums.len() || short.is_some()) && name != "Silent" { "$name ${before + 1}" } else { name })
     }
     out
 }
 
-// The drum synth has no layers.
-priv fn draw_pads(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device, layers: bool) {
+priv const PAD_W: f64 = 48.0
+priv const PAD_H: f64 = 27.0
+priv const PAD_TOP: f64 = 5.0
+
+// The pads of the drum synth. Those of the drum machine are in `drum_view.blood`.
+priv fn draw_pads(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device) {
     let names = m.pad_names(dev)
     let pad = ui.Insets { left: 8.0, top: PAD_TOP.to_f32(), right: 8.0, bottom: 0.0 }
     v.col("pads", ui.Box { h: .Fill, pad }) { mut v =>
@@ -613,15 +611,7 @@ priv fn draw_pads(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device, l
             }
         }
         v.row("title", ui.Box { h: px(21.0) }) { mut v =>
-            draw_pad_line(mut v, m, d, dev)
+            draw_pad_line(mut v, d)
         }
-        if layers { v.row("layers", ui.Box { h: px(23.0), gap: 1.0 }) { mut v =>
-            for layer in 0..catalog.PAD_LAYERS {
-                let selected = d.layer == layer
-                button(mut v, "layer$layer", "${layer + 1}", if selected { .On } else { .Plain }, 23.0, 23.0, false,
-                    Msg.Instrument { msg: .Layer { layer } })
-                v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}")
-            }
-        } }
     }
 }

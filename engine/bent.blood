@@ -59,11 +59,10 @@ fn Engine.bend_decks(mut e: Engine) -> u64 {
         let id = e.current.strips[i].id.to_u32()
         let .Some(began) = e.grid.launcher.began(id) else { continue }
         let end = e.grid.launcher.end(id) ?? continue
-        let .Cell(c, _) = e.grid.decks[k].now else { continue }
+        let .Cell(c, _, x) = e.grid.decks[k].now else { continue }
         if !slides {
             if e.grid.decks[k].bent is .Some(b) {
-                let next = b.even(began, end, bpm, e.rate)
-                turn(mut e.grid.decks[k], .Cell(next, voice_of(next, e.samples, declick)), to_frame(HOP_FADE_S, e.rate), true)
+                turn(mut e.grid.decks[k], lined_cell(b.even(began, end, bpm, e.rate), CellLine.placed(x, began, bpm, e.rate), e.samples, declick), to_frame(HOP_FADE_S, e.rate), true)
             }
             continue
         }
@@ -75,7 +74,7 @@ fn Engine.bend_decks(mut e: Engine) -> u64 {
             let head = c.offset.to_f64() + (now - std.num.min(now, c.start)).to_f64() * c.speed.to_f64()
             let base = head - (now.to_f64() - began) * bpm / (60.0 * e.rate) * per_beat
             let even = place_head(c, head, now, end, began)
-            e.grid.decks[k].now = .Cell(even, voice_of(even, e.samples, declick))
+            e.grid.decks[k].now = lined_cell(even, CellLine.placed(x, began, bpm, e.rate), e.samples, declick)
             e.grid.decks[k].bent = .Some(Bent { clip: c, base, per_beat, hop: now + to_frame(SHORTEST_HOP_S, e.rate) * (k % TURNS) / TURNS })
         }
         if e.grid.decks[k].bent is .Some(b) && b.hop <= now { e.hop(k, b, began, end) }
@@ -99,7 +98,7 @@ priv fn place_head(c: Clip, head: f64, now: u64, end: u64, began: f64) -> Clip {
 /// Brings a cell back to its place, or puts that off while a hit is in the way.
 priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     let now = e.grid.launcher.frame()
-    let .Cell(c, .Some(v)) = e.grid.decks[k].now else {
+    let .Cell(c, .Some(v), x) = e.grid.decks[k].now else {
         e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(LONGEST_HOP_S, e.rate)), ..b.clone() })
         return
     }
@@ -134,7 +133,7 @@ priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     let reach = if last { 0.0 } else if has_hit(l, r, want - free, want + long + fade + free, ms) { NEAR_HIT_S * e.rate } else { free }
     let to = best_fit(l, r, head, want, reach, fade.to_u64(), std.num.max(1, (e.rate / 4000.0).to_u64()))
     let moved = place_head(b.clip, to, now, end, began)
-    turn(mut e.grid.decks[k], .Cell(moved, voice_of(moved, e.samples, to_frame(DECLICK_S, e.rate))), fade.to_u64(), true)
+    turn(mut e.grid.decks[k], lined_cell(moved, x.clone(), e.samples, to_frame(DECLICK_S, e.rate)), fade.to_u64(), true)
     e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b.clone() })
 }
 

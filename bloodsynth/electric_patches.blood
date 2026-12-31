@@ -1,0 +1,128 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_electric_bank.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+@derive(Copy, Eq)
+enum ElectricSource {
+    Dune, Acid, Rubber, Iron, Fretless, Dub, Snap, Growl, Motor, Drop
+    Satin, Neon, Square, Sync, Quartz, Vowel, Air, Fifth, Tape, Laser
+    Choir, Strings, Garden, Shadow, Velvet, Sea, Brass, Orbit, Halo, Haze
+}
+
+/// Times in milliseconds. `sweep` adds octaves to the filter at the attack, which then fall away. `drift` sets the
+/// outer oscillators apart, in cents. Wire Snap, Pulse Motor and Laser Pluck
+/// have less `gain` than in the original (0.93, 0.81 and 0.89), so that every home key peaks near -12 dBFS.
+struct ElectricPatch {
+    name: str
+    source: ElectricSource
+    attack: f32
+    decay: f32
+    sustain: f32
+    release: f32
+    cutoff: f32
+    sweep: f32 = 0.0
+    resonance: f32 = 0.74
+    drive: f32 = 1.0
+    gain: f32
+    drift: f32 = 4.0
+    vibrato: f32 = 0.0
+    bend: f32 = 0.0
+    rate: f32 = 0.37
+    motion: f32 = 0.0
+    chorus: audio.EnsembleMode = .JunoI
+    mix: f32 = 0.0
+}
+
+/// In the order of the catalog, from sound 60.
+const ELECTRIC_PATCHES: [ElectricPatch; 30] = [
+    ElectricPatch { name: "Dune Bass",
+        source: .Dune, attack: 5.0, decay: 195.0, sustain: 0.54, release: 220.0, cutoff: 430.0,
+        sweep: 2.5, resonance: 0.82, drive: 1.28, gain: 0.68, bend: 0.8, drift: 2.2 }
+    ElectricPatch { name: "Acid Circuit",
+        source: .Acid, attack: 1.8, decay: 103.0, sustain: 0.42, release: 105.0, cutoff: 240.0,
+        sweep: 4.45, resonance: 3.75, drive: 1.66, gain: 0.69, bend: 0.32 }
+    ElectricPatch { name: "Rubber FM",
+        source: .Rubber, attack: 2.4, decay: 97.0, sustain: 0.47, release: 165.0, cutoff: 840.0,
+        sweep: 2.0, drive: 1.1, gain: 0.78, bend: 2.4, drift: 2.8 }
+    ElectricPatch { name: "Iron Stack",
+        source: .Iron, attack: 8.0, decay: 216.0, sustain: 0.63, release: 215.0, cutoff: 1370.0,
+        sweep: 1.8, drive: 3.2, gain: 0.45, drift: 12.5, motion: 0.34, rate: 0.93 }
+    ElectricPatch { name: "Fretless Bass",
+        source: .Fretless, attack: 12.0, decay: 370.0, sustain: 0.49, release: 187.0, cutoff: 740.0,
+        sweep: 1.7, gain: 0.79, bend: -0.72, vibrato: 8.5 }
+    ElectricPatch { name: "Hollow Dub",
+        source: .Dub, attack: 14.0, decay: 158.0, sustain: 0.51, release: 375.0, cutoff: 352.0,
+        sweep: 1.35, gain: 0.59, drive: 1.42, resonance: 1.1, motion: 0.25, drift: 3.5 }
+    ElectricPatch { name: "Wire Snap",
+        source: .Snap, attack: 1.6, decay: 176.0, sustain: 0.35, release: 109.0, cutoff: 990.0,
+        sweep: 3.1, gain: 0.6, bend: 1.17, drive: 1.37 }
+    ElectricPatch { name: "Growl Bass",
+        source: .Growl, attack: 16.0, decay: 178.0, sustain: 0.64, release: 258.0, cutoff: 1040.0,
+        sweep: 0.5, drive: 2.1, gain: 0.55, motion: 0.79, rate: 1.86, drift: 8.0 }
+    ElectricPatch { name: "Pulse Motor",
+        source: .Motor, attack: 3.0, decay: 142.0, sustain: 0.47, release: 125.0, cutoff: 495.0,
+        sweep: 2.8, resonance: 1.54, gain: 0.69, drift: 6.0, motion: 0.43, rate: 2.62 }
+    ElectricPatch { name: "Sine Drop",
+        source: .Drop, attack: 1.8, decay: 329.0, sustain: 0.22, release: 446.0, cutoff: 251.0,
+        sweep: 2.4, drive: 1.7, gain: 0.72, bend: 13.0 }
+    ElectricPatch { name: "Satin Lead",
+        source: .Satin, attack: 21.0, decay: 175.0, sustain: 0.61, release: 274.0, cutoff: 1600.0,
+        sweep: 1.1, drive: 1.4, gain: 0.62, mix: 0.15, drift: 5.5, vibrato: 14.0, bend: -1.4 }
+    ElectricPatch { name: "Neon Unison",
+        source: .Neon, attack: 8.0, decay: 219.0, sustain: 0.62, release: 245.0, cutoff: 2610.0,
+        sweep: 1.8, gain: 0.73, drive: 1.2, drift: 15.0, vibrato: 5.5, bend: -0.23, motion: 0.32 }
+    ElectricPatch { name: "Square Solo",
+        source: .Square, attack: 7.0, decay: 105.0, sustain: 0.64, release: 131.0, cutoff: 1365.0,
+        sweep: 2.5, resonance: 1.1, gain: 0.59, mix: 0.08, vibrato: 10.0, bend: -0.48 }
+    ElectricPatch { name: "Ember Sync",
+        source: .Sync, attack: 4.0, decay: 283.0, sustain: 0.78, release: 190.0, cutoff: 2350.0,
+        sweep: 1.0, resonance: 1.2, gain: 0.675, mix: 0.108, vibrato: 8.5, rate: 0.71, motion: 0.39 }
+    ElectricPatch { name: "Quartz FM",
+        source: .Quartz, attack: 6.0, decay: 288.0, sustain: 0.47, release: 575.0, cutoff: 4890.0,
+        sweep: 0.73, gain: 0.835, mix: 0.14, drift: 4.5, vibrato: 3.0 }
+    ElectricPatch { name: "Vowel Glide",
+        source: .Vowel, attack: 48.0, decay: 291.0, sustain: 0.82, release: 322.0, cutoff: 2890.0,
+        sweep: -0.7, gain: 0.647, mix: 0.1, vibrato: 11.0, bend: -0.37, rate: 0.64 }
+    ElectricPatch { name: "Air Reed",
+        source: .Air, attack: 33.0, decay: 169.0, sustain: 0.58, release: 251.0, cutoff: 2310.0,
+        sweep: 0.5, gain: 0.66, mix: 0.11, vibrato: 16.0, bend: -0.92, motion: 0.46 }
+    ElectricPatch { name: "Fifth Beam",
+        source: .Fifth, attack: 16.0, decay: 165.0, sustain: 0.57, release: 343.0, cutoff: 1490.0,
+        sweep: 1.95, gain: 0.678, drive: 1.3, drift: 7.0, vibrato: 4.5, motion: 0.4 }
+    ElectricPatch { name: "Tape Whistle",
+        source: .Tape, attack: 47.0, decay: 310.0, sustain: 0.8, release: 265.0, cutoff: 1780.0,
+        sweep: -0.75, gain: 0.577, mix: 0.115, vibrato: 18.0, bend: -2.0, rate: 0.97 }
+    ElectricPatch { name: "Laser Pluck",
+        source: .Laser, attack: 2.0, decay: 132.0, sustain: 0.23, release: 260.0, cutoff: 619.0,
+        sweep: 3.83, resonance: 2.1, gain: 0.75, drive: 1.33, bend: 3.67 }
+    ElectricPatch { name: "Cloud Choir",
+        source: .Choir, attack: 287.0, decay: 872.0, sustain: 0.85, release: 848.0, cutoff: 2040.0,
+        sweep: -1.5, gain: 0.79, mix: 0.219, chorus: .Solina, drift: 9.0, vibrato: 7.0, motion: 0.45, rate: 0.29 }
+    ElectricPatch { name: "Dawn Strings",
+        source: .Strings, attack: 163.0, decay: 1050.0, sustain: 0.79, release: 712.0, cutoff: 3350.0,
+        sweep: -0.84, gain: 0.66, mix: 0.28, chorus: .Solina, drift: 12.0, vibrato: 4.0, motion: 0.53, rate: 0.44 }
+    ElectricPatch { name: "Glass Garden",
+        source: .Garden, attack: 73.0, decay: 780.0, sustain: 0.65, release: 930.0, cutoff: 4970.0,
+        gain: 0.72, mix: 0.15, chorus: .JunoII, drift: 3.7, rate: 0.25, motion: 0.63 }
+    ElectricPatch { name: "Shadow Bloom",
+        source: .Shadow, attack: 391.0, decay: 865.0, sustain: 0.92, release: 833.0, cutoff: 810.0,
+        sweep: -1.6, gain: 0.59, drive: 1.29, drift: 5.0, motion: 0.6, rate: 0.18 }
+    ElectricPatch { name: "Velvet PWM",
+        source: .Velvet, attack: 185.0, decay: 587.0, sustain: 0.83, release: 611.0, cutoff: 1290.0,
+        sweep: 0.63, gain: 0.57, mix: 0.195, chorus: .JunoII, drift: 6.5, motion: 0.51, rate: 0.47 }
+    ElectricPatch { name: "Sea Mist",
+        source: .Sea, attack: 328.0, decay: 927.0, sustain: 0.78, release: 904.0, cutoff: 2880.0,
+        sweep: -0.42, gain: 0.76, mix: 0.163, drift: 9.0, vibrato: 5.0, motion: 0.97, rate: 0.27 }
+    ElectricPatch { name: "Cinema Brass",
+        source: .Brass, attack: 127.0, decay: 375.0, sustain: 0.8, release: 530.0, cutoff: 1890.0,
+        sweep: -2.88, gain: 0.525, mix: 0.165, resonance: 1.18, drive: 1.55, drift: 5.2, bend: -0.96 }
+    ElectricPatch { name: "Orbit Pad",
+        source: .Orbit, attack: 86.0, decay: 533.0, sustain: 0.81, release: 720.0, cutoff: 3180.0,
+        sweep: -0.5, gain: 0.645, drift: 4.0, rate: 1.36, motion: 0.74 }
+    ElectricPatch { name: "Solar Halo",
+        source: .Halo, attack: 251.0, decay: 614.0, sustain: 0.86, release: 925.0, cutoff: 4170.0,
+        sweep: -2.5, gain: 0.67, mix: 0.23, drift: 7.7, motion: 0.73, rate: 0.18 }
+    ElectricPatch { name: "Tape Haze",
+        source: .Haze, attack: 278.0, decay: 624.0, sustain: 0.76, release: 777.0, cutoff: 886.0,
+        sweep: 1.1, gain: 0.48, mix: 0.165, chorus: .JunoII, drive: 2.45, drift: 11.0, motion: 0.62, rate: 0.57 }
+]

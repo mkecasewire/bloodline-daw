@@ -73,6 +73,23 @@ To change a clip just once, right-click it. **Time › Tempo and pitch…** make
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
+## Move one hit
+
+Select a recording and double-click in the large waveform below the tracks. A mark appears
+at the nearest clear hit. If Bloodline finds none, it uses the place you clicked.
+Drag the mark to move the hit. Hold **Alt** to move it without snapping.
+Double-click a mark to remove it. **Undo** takes back one edit.
+
+A mark divides the recording into two clips. Dragging it changes the speed on both sides
+while keeping the outside ends in place. Each piece needs a steady tempo from 20 to 400 BPM
+and a speed from a quarter to four times the recorded speed. To copy the whole passage,
+select all its pieces. Contiguous pieces from the same recording in a Live set can work too.
+
+Search for **Edit beat marks** to show existing joins. Choose **50%** to move the clear hits
+in the selected piece halfway to the grid or **100%** to move them all the way.
+If two hits would land together, use a finer grid. Click **Done** to return to the usual waveform.
+These controls are for unlinked audio clips without takes.
+
 ## Change the tempo within a song
 
 Right-click the numbered ruler where the change should come and choose **Tempo and time

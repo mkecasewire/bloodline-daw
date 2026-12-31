@@ -124,9 +124,10 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     if p.tracks.len() > 0 && bottom < h && !m.reduced() {
         write(mut v, "Drop audio or MIDI here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
-    if !levels.is_empty() {
-        v.canvas_static("levels", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            for (ax, ay, bx, by) in levels[0..std.num.min(levels.len(), 4 * FADES)] {
+    // A canvas draws a limited number of strokes.
+    for part in 0..(levels.len() + 4 * FADES - 1) / (4 * FADES) {
+        v.canvas_static("levels$part", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            for (ax, ay, bx, by) in levels[4 * FADES * part..std.num.min(levels.len(), 4 * FADES * (part + 1))] {
                 c.line(
                     ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()),
                     ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },

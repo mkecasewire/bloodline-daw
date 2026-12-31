@@ -232,8 +232,9 @@ pub fn Model.on_line_point(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<M
 
 // Level lines
 
-/// The only selected clip, if it has sound for a level line.
+/// The cell whose details are open or the only selected clip, if it has sound for a level line.
 priv fn Model.level_clip(m: Model) -> Option<session.Clip> {
+    if m.menu is .CellDetails { return m.detailed_cell() }
     if m.picked.len() != 1 || m.mixer || m.launch.open { return .None }
     let c = m.song.clip(m.picked[0]) ?? return .None
     if m.has_notes(c) { .None } else { .Some(c.to_owned()) }
@@ -246,7 +247,7 @@ priv fn shown_points(c: session.Clip) -> Vec<u64> { [i for i in 0..c.line.len() 
 priv fn Model.point_beat(m: Model, c: session.Clip, k: u64) -> f64 { c.beat_at(c.line[k].at - c.offset, m.bpm()) }
 
 // The chosen point, if it is still there and in view of the clip.
-priv fn Model.level_point(m: Model, c: session.Clip) -> Option<u64> {
+fn Model.level_point(m: Model, c: session.Clip) -> Option<u64> {
     let (clip, k) = m.point_keys.point ?? return .None
     if clip == c.id && shown_points(c).contains(k) { .Some(k) } else { .None }
 }
@@ -266,19 +267,21 @@ priv fn level_element(id: u32) -> ui.Id {
 pub fn Model.on_level_line(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.drag.is_some() { return cmds }
     m.notice = ""
-    m.menu = .None
+    let cell = m.detailed_cell().is_some()
+    if !cell { m.menu = .None }
     if msg is .Escape && m.edit is .Some(e) && e.what is .Point { .. } { m.edit = .None } else { m.finish_edit() }
     let c = m.level_clip() ?? return cmds
-    if m.is_folded(c.track) { m.fold(c.track, false) }
+    if !cell && m.is_folded(c.track) { m.fold(c.track, false) }
     m.level_lines = true
     let line = LineAt.Level { clip: c.id }
     let before = m.song.revision()
     m.begin_run(line, is_move(msg))
     m.change_level(c, msg)
     m.end_run(line, is_move(msg), before)
-    if m.edit.is_none() { cmds.focus(level_element(c.id)) }
+    if m.edit.is_none() { cmds.focus(if cell { cell_settings_id().child("strip").child("line") } else { level_element(c.id) }) }
     let now = m.level_clip() ?? return cmds
     m.say(m.told_level(now))
+    if cell { return cmds }
     if m.level_point(now) is .Some(k) { show_beat(mut m, m.point_beat(now, k)) } else { show_beat(mut m, now.start) }
     cmds
 }
@@ -286,7 +289,8 @@ pub fn Model.on_level_line(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<M
 priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
     let mine = shown_points(c)
     let here = m.level_point(c)
-    let marker = m.key_beat()
+    // A cell has no marker, so its points begin at its start and go on a beat after the chosen one.
+    let marker = if m.menu is .CellDetails { if here is .Some(k) { std.f64.min(c.end(m.bpm()), m.point_beat(c, k) + 1.0) } else { 0.0 } } else { m.key_beat() }
     match msg {
         .Step { later } => {
             let next: Option<u64> = if here is .Some(k) { mine.find_index({ x => if later { x > k } else { x + 1 == k } }) }
@@ -352,7 +356,7 @@ priv fn Model.put_level(mut m: Model, c: session.Clip, k: u64, beat: Option<f64>
 
 /// The text of a point's place or level for typing. `.None` if the point is gone.
 pub fn Model.point_text(m: Model, clip: u32, k: u64, field: PointField) -> Option<str> {
-    let c = m.song.clip(clip) ?? return .None
+    let c = m.song.lined(clip) ?? return .None
     if k >= c.line.len() { return .None }
     .Some(if field is .Beat { place_text(m.point_beat(c, k), m.bars()) } else { gain_text(c.line[k].level) })
 }
@@ -362,7 +366,7 @@ pub fn Model.type_point(mut m: Model, clip: u32, k: u64, field: PointField, text
     let old = m.point_text(clip, k, field) ?? return
     // The text may be rounded, so leaving it as it is must not move anything.
     if text.trim() == old { return }
-    let c = (m.song.clip(clip) ?? return).to_owned()
+    let c = m.song.lined(clip) ?? return
     if field is .Beat {
         if parse_place(text, m.bars()) is .Some(beat) { m.put_level(c, k, .Some(beat), c.line[k].level) } else { m.notice = PLACE_HELP }
     } else if parse_gain(text) is .Some(level) && level <= session.MAX_LEVEL { m.put_level(c, k, .None, level) }
@@ -385,10 +389,7 @@ pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     if to <= from || tall <= 0.0 || rows[row].h == 0.0 { return }
     let here = m.level_point(c)
     v.col_at("level", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        let clear = invisible(mut v)
-        v.button_box("press", "Level line of ${c.name}", px(to - from), px(tall), clear, Msg.LevelLine { msg: .Enter })
-        v.describe(0, if here is .Some(k) { "${m.point_text(c.id, k, .Beat) ?? ""}, ${gain_text(c.line[k].level)}" } else { count_text(shown_points(c).len()) })
-        for x in m.shortcuts.line { if x.needs is .Line { v.on_key(x.key, x.mods, Msg.LevelLine { msg: x.msg.clone() }) } }
+        level_keys(mut v, m, c, "press", px(to - from), px(tall))
         v.on_key(.Escape, ui.Mods {}, Msg.PickClip { id: c.id })
     }
     let k = here ?? return
@@ -400,6 +401,14 @@ pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     }
 }
 
+// The element over a level line that takes its keys.
+priv fn level_keys(mut v: ui.View<Msg>, m: Model, c: session.Clip, key: str, w: ui.Sizing, h: ui.Sizing) {
+    let clear = invisible(mut v)
+    v.button_box(key, "Level line of ${c.name}", w, h, clear, Msg.LevelLine { msg: .Enter })
+    v.describe(0, if m.level_point(c) is .Some(k) { "${m.point_text(c.id, k, .Beat) ?? ""}, ${gain_text(c.line[k].level)}" } else { count_text(shown_points(c).len()) })
+    for x in m.shortcuts.line { if x.needs is .Line { v.on_key(x.key, x.mods, Msg.LevelLine { msg: x.msg.clone() }) } }
+}
+
 /// Where the place or level of a point is typed: over the clip, beside the point.
 pub fn draw_level_typing(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let .Some(e) = m.edit else { return }
@@ -408,7 +417,11 @@ pub fn draw_level_typing(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     if point >= c.line.len() { return }
     let row = rows.find_index({ r => m.song.project().tracks[r.ix].id == c.track }) ?? return
     let left = std.f64.clamp(m.x_of(m.point_beat(c, point)) + 10.0, 0.0, std.f64.max(0.0, m.timeline_w() - 100.0))
-    placed(mut v, "point", left, std.f64.clamp(rows[row].y + CLIP_HEAD_H + 2.0, 0.0, std.f64.max(0.0, m.lanes_h() - 24.0))) { mut v =>
+    level_field(mut v, e, field, left, std.f64.clamp(rows[row].y + CLIP_HEAD_H + 2.0, 0.0, std.f64.max(0.0, m.lanes_h() - 24.0)))
+}
+
+priv fn level_field(mut v: ui.View<Msg>, e: Edit, field: PointField, left: f64, top: f64) {
+    placed(mut v, "point", left, top) { mut v =>
         let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         let spec = ui.FieldSpec { w: px(92.0), h: px(21.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
         v.text_field("edit", if field is .Beat { "Position" } else { "Level" }, e.field, spec, |move change| Msg.Typed { change })

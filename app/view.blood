@@ -228,6 +228,7 @@ pub fn status_text(m: Model) -> str {
         .Chord { .. } | .ChordEdge { .. } | .ChordLane => m.chord_hint(if m.drag is .Some(d) { d.grab } else { m.hover })
         .LoopBar => "Drag to move the loop."
         .LoopEnd { .. } => "Drag to change the length of the loop."
+        .OwnSound { .. } => "Drag to a track or launcher column. Drop between tracks to make a new one."
         .File { .. } | .Builtin { .. } if m.launch.open => "Drag it to a cell. Double-click to put it into the selected cell."
         .File { .. } | .Builtin { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .ChordPad { .. } => "Hold to play the chord. Drag it to a track or below the tracks to write it as notes. Alt ignores the grid."
@@ -269,7 +270,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .PictureHandle { .. } => 1
+        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .PictureHandle { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Setting { id, index, .. } if m.has_point(id, index) => 2
@@ -289,7 +290,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
     let row = page.child("bar").child("row")
     let inside = match what {
         .Name => row.child("project")
-        .Point { .. } => page.child("middle").child("timeline").child("lanes-box").child("point")
+        .Point { clip, .. } => if m.song.cell_of(clip).is_some() { cell_settings_id().child("strip").child("point") } else { page.child("middle").child("timeline").child("lanes-box").child("point") }
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
         .Signature { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("other")
@@ -312,7 +313,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
-        .Turned { home, .. } | .Drawbars { home, .. } => home
+        .Turned { home, .. } | .Pad { home, .. } | .Drawbars { home, .. } => home
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }
@@ -333,7 +334,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
 /// The text field that stands in for a name or value while it is typed.
 pub fn edit_field(mut v: ui.View<Msg>, e: Edit, label: str, w: f64, h: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Macro { .. } | .Mix { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
+    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Macro { .. } | .Pad { .. } | .Mix { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
     v.text_field("edit", label, e.field, spec, |move change| Msg.Typed { change })
     v.on_key(.Enter, ui.Mods {}, Msg.EditEntered)
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)

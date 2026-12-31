@@ -1,4 +1,5 @@
 // Portable .bloodline project files: an uncompressed ZIP holding bloodline.json, project.json and 32-bit float WAVs.
+import { pluginEntries, readSounds } from './plugin-sounds.js'
 import { breathe } from './wasm.js'
 
 const FORMAT_VERSION = 1
@@ -272,11 +273,12 @@ async function packToBlob(entries, totalSize) {
 }
 
 /** The entries of an archive and its size, for `writeArchive`. */
-export function archive(jsonName, json, samples) {
+export function archive(jsonName, json, samples, plugins) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
   if (!(samples instanceof Map)) throw Error('Samples must be provided as a Map.')
 
-  if (2 + samples.size > MAX_ZIP_ENTRIES) {
+  const extras = pluginEntries(plugins)
+  if (2 + samples.size + extras.length > MAX_ZIP_ENTRIES) {
     throw Error('This project has too many audio files for a .bloodline file.')
   }
 
@@ -294,6 +296,7 @@ export function archive(jsonName, json, samples) {
     { name: 'bloodline.json', size: manifestBytes.length, chunks: () => byteChunks(manifestBytes) },
     { name: jsonName, size: json.length, chunks: () => byteChunks(json) },
     ...audio,
+    ...extras.map(([name, data]) => ({ name, size: data.length, chunks: () => byteChunks(data) })),
   ]
 
   // Each name is in its local header (30 bytes) and its directory record (46 bytes). Every offset is below the total.
@@ -303,11 +306,11 @@ export function archive(jsonName, json, samples) {
 }
 
 /** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
-export const packProject = (json, samples) => pack(PROJECT_ENTRY, json, samples)
+export const packProject = (json, samples, plugins) => pack(PROJECT_ENTRY, json, samples, plugins)
 
 /** Packs tracks in the same way. The name of the JSON entry says what a file holds. */
-export async function pack(jsonName, json, samples) {
-  const { entries, totalSize } = archive(jsonName, json, samples)
+export async function pack(jsonName, json, samples, plugins) {
+  const { entries, totalSize } = archive(jsonName, json, samples, plugins)
   let storageFull = false
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
@@ -735,5 +738,6 @@ export async function unpack(jsonName, blob, otherName, otherError) {
     }
   }
 
-  return { json, samples }
+  const plugins = await readSounds(entries, (entry) => readSlice(blob, entry.dataOffset, entry.size))
+  return plugins ? { json, samples, plugins } : { json, samples }
 }

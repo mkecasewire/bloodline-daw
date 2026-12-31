@@ -240,3 +240,24 @@ test('a chosen folder is listed one after the other, and its files are read by n
   assert.equal((await companion.sample('ab', 'Deep/a  b.wav')).name, 'a  b.wav')
   assert.equal(asked.at(-1), 'sample ab Deep/a  b.wav')
 })
+
+test('plugin output pairs use one message with bounded planar audio', async () => {
+  let truncate = false
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      if (typeof message === 'string') return hello(message, reply)
+      assert.equal(message.byteLength, 48 + 128 * 8)
+      assert.equal(new DataView(message).getUint32(0, true), 6)
+      const data = new ArrayBuffer(8240)
+      new Uint8Array(data).set(new Uint8Array(message, 0, 48))
+      new DataView(data).setUint32(44, 8, true)
+      for (let c = 0; c < 16; c++) new Float32Array(data, 48 + c * 512, 128).fill(c)
+      reply(truncate ? data.slice(0, -4) : data)
+    }),
+  })
+  const request = { left: new Float32Array(128), right: new Float32Array(128), pairs: 8, at: 0, bpm: 120, beatsPerBar: 4 }
+  const result = await companion.process(1, request)
+  assert.deepEqual(result.outputs.flat().map((side) => side[127]), Array.from({ length: 16 }, (_, i) => i))
+  truncate = true
+  await assert.rejects(companion.process(1, request), /layout/)
+})

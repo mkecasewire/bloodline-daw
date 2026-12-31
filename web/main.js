@@ -1,5 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { createAtRest } from './at-rest.js'
+import { pluginCopies } from './plugin-sounds.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -435,6 +437,13 @@ function offerUpdate(update) {
   updateNotice('A new version of Bloodline is ready.')
 }
 
+const stoppedPlugins = new Map()
+function pluginFault(device, name, repeated) {
+  if (name === undefined) stoppedPlugins.delete(device)
+  else stoppedPlugins.set(device, repeated ? `${name} stopped twice. It will stay off until you ask.` : `${name} stopped. The song plays without it.`)
+  drawNotice()
+}
+
 const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
 let warned = false
 const lines = new Set()
@@ -479,6 +488,22 @@ function drawNotice() {
       const button = document.createElement('button')
       button.textContent = text + ' What is heavy?'
       button.onclick = () => { takeBack(text); runCommand('What is heavy?') }
+      notice.append(button)
+    }
+  }
+  if (stoppedPlugins.size) {
+    const [device, text] = stoppedPlugins.entries().next().value
+    notice.setAttribute('role', 'alert')
+    notice.append((notice.childNodes.length ? '\n' : '') + text + ' ')
+    for (const label of ['Try again', 'Leave it off']) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => {
+        if (label === 'Leave it off') return pluginFault(device)
+        if (!liveCompanion) startCompanion()
+        pluginTracks.show(device)
+      }
       notice.append(button)
     }
   }
@@ -532,6 +557,7 @@ function sendHostState(save = saveState) {
 document.getElementById('dismiss').addEventListener('mousedown', (event) => event.preventDefault())
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
+  stoppedPlugins.clear()
   updateNotice('')
 })
 
@@ -563,13 +589,14 @@ const tab = {
     }
   },
 }
+const flac = createFlacStorage(loadEngine)
 const store = await openStore((text, error) => {
   show(text)
   if (error) {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac: createFlacStorage(loadEngine), askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }) })
+}, Date.now, tab.song, { flac, askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }) })
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
@@ -1056,7 +1083,8 @@ const copied = createCopied({
   enqueue,
   status,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders })
+const portable = pluginCopies({ store, renders, flac, convert, show })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders, portable })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
@@ -2197,6 +2225,7 @@ function pluginCalls() {
     stays: (device, setting) => !!ui.exports.app_plugin_stays(ui.handle, device, setting),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
+    outputs: (device, names) => woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(names))], (ptr, n) => ui.exports.app_plugin_outputs(ui.handle, device, ptr, n))),
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
@@ -2555,6 +2584,7 @@ async function saveNow(force = false) {
 
 // Whether the song played at the last report.
 let heardPlaying = false
+const hasNews = createAtRest()
 const gaps = createGapLog()
 const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
@@ -2597,7 +2627,7 @@ function onState(state) {
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
-  ui.wake()
+  if (hasNews(state)) ui.wake()
 }
 
 /** `kind` is 0 for what plays, 1 for the exported file, 2 for engine load and gaps, 3 for effect timings. */
@@ -4162,9 +4192,11 @@ function fileName(json) {
 }
 
 function saveCopy() {
-  const json = projectJson(ui.handle)
-  const saved = ui.exports.app_revision(ui.handle)
-  if (json.length) enqueue(() => saveProjectFile(json, saved))
+  enqueue(async () => {
+    await pluginTracks.flush()
+    const json = projectJson(ui.handle)
+    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle))
+  })
 }
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
@@ -4188,7 +4220,9 @@ async function saveProjectFile(whole, saved) {
       if (sample) samples.set(id, sample)
     }
     status('Writing the project file…')
-    const file = await packProject(json, samples)
+    const included = await portable.choose(pluginTracks, 'Save a copy')
+    if (included === null) return
+    const file = await packProject(json, samples, included)
     const name = `${fileName(json)}.bloodline`
     download(file, name)
     const missing = ids.length - samples.size
@@ -4222,7 +4256,7 @@ function checkProject(name, unpacked) {
   const json = withHiddenApp((app) => loadInto(app, unpacked.json) && projectJson(app))
   if (!json) throw Error(`${name} was not opened. ${whyRefused(unpacked.json, withHiddenApp(projectJson))}`)
   const ids = [...savedSampleIds(json)]
-  return { json, ids, samples: new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)])) }
+  return { json, ids, plugins: unpacked.plugins, samples: new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)])) }
 }
 
 async function openProjectFile(file) {
@@ -4241,11 +4275,11 @@ async function openProjectFile(file) {
 }
 
 /** Makes a song of its own from what `checkProject` gave. False, with the old song open, if it cannot be stored. */
-async function openChecked(name, { json, ids, samples }) {
+async function openChecked(name, { json, ids, samples, plugins }) {
   const stored = await switchSong(async () => {
     const stored = await store.openProject(json, samples, (count, total) => {
       status(`Storing the audio of ${name}: ${count} of ${total}…`)
-    }, () => projectJson(ui.handle))
+    }, () => projectJson(ui.handle), plugins)
     if (stored) replaceSong(json)
     return stored
   })
@@ -4265,8 +4299,10 @@ function sendTracks() {
     let done = ''
     status('Saving the tracks…')
     try {
-      const { file, missing } = await packTracks(json, (id) => store.sample(id))
       const { name: song, tracks } = JSON.parse(new TextDecoder().decode(json)).project
+      const included = await portable.choose(pluginTracks, 'Send tracks', new Set(tracks.map((t) => t.id)))
+      if (included === null) return
+      const { file, missing } = await packTracks(json, (id) => store.sample(id), included)
       const name = `${fileTitle(tracks.length === 1 ? tracks[0].name : `${song} tracks`)}.bloodtracks`
       download(file, name)
       if (missing.length) show(`${files(missing.length)} missing from storage could not be put into ${name}.`)
@@ -4346,6 +4382,10 @@ async function addFriendsTracks(tracks) {
   try {
     await addTracks(tracks, songRecordings((json, pairs) =>
       lend(exports, [json, Uint32Array.from(pairs.flat())], (...args) => exports.app_tracks_add(handle, ...args))))
+    if (tracks.plugins?.length) {
+      await portable.receive(tracks.plugins)
+      pluginTracks.refreshPortable()
+    }
   } catch (error) {
     status('')
     throw error
@@ -4707,6 +4747,7 @@ addEventListener(
 
 // Project versions. Flush an edit even when its autosave timer has not fired yet.
 async function saveCurrent() {
+  await pluginTracks.flush()
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 
@@ -5022,11 +5063,16 @@ async function saveBackup(versions, progress, signal) {
     unread = `your templates (${error.message})`
     return []
   })
-  let result
+  let plugins, result
   try {
+    plugins = await portable.backup(pluginTracks, songs, signal)
+    if (!plugins) return ''
     result = await writeBackup({
       songs, open, signal,
-      read: (id) => readBackupSong(store, id),
+      read: async (id) => {
+        const song = await readBackupSong(store, id)
+        return song && { ...song, plugins: plugins.files.get(id) }
+      },
       history: (await versions) && { versions: (id) => store.versionsOf(id), audio: (keys) => store.audio(keys) },
       sounds: await mySounds.file(),
       templates,
@@ -5038,13 +5084,15 @@ async function saveBackup(versions, progress, signal) {
     if (error?.name === 'QuotaExceededError') throw Error('There is not enough room for the backup. Free some disk space and try again.')
     throw error
   }
-  const { files: made, saved, missing, failed, versions: earlier, lost } = result
+  const { files: made, saved, missing, failed, versions: earlier, lost, without = [] } = result
   if (unread) failed.push(unread)
   const text = [
     `Backed up ${saved} of ${songs.length} songs${made > 1 ? ` in ${made} files. Keep all of them` : ''}.`,
     earlier ? `${earlier} earlier ${earlier === 1 ? 'version is' : 'versions are'} in it.` : '',
     lost ? `${lost} earlier ${lost === 1 ? 'version' : 'versions'} could not be read.` : '',
     missing ? `${files(missing)} were already missing from storage.` : '',
+    plugins.note,
+    without.length ? `With the sound of plugins, these songs were too large for the backup, so they are in it without: ${without.join(', ')}.` : '',
     failed.length ? `Not in it: ${failed.join(', ')}.` : '',
   ].filter(Boolean).join(' ')
   if (failed.length) return text
@@ -5112,8 +5160,8 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
       try {
         // Its audio is let go of before the versions come.
         const stored = await readSong(song).then((unpacked) => {
-          const { json, samples } = checkProject(song.name, unpacked)
-          return store.openProject(json, samples)
+          const { json, samples, plugins } = checkProject(song.name, unpacked)
+          return store.openProject(json, samples, undefined, undefined, plugins)
         })
         // The store has said why.
         if (!stored) {

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 92
+priv const VERSION: u64 = 96
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -307,6 +307,10 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
         check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0) && within(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), "invalid track")?
         check(t.kind <= RETURN, "invalid track")?
+        if t.output is .Some(wire) {
+            let (device, pair) = (wire.id, wire.pair)
+            check(t.kind == TRACK && t.instrument.is_none() && pair >= 1 && pair < 8 && output_source(p, device).is_some(), "invalid plugin output")?
+        }
         check(t.kind != RETURN || (t.group == 0 && !t.solo), "invalid return")?
         if t.group != 0 {
             let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }

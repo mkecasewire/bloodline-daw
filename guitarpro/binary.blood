@@ -63,7 +63,7 @@ priv fn text_of(bytes: [u8]) -> str {
             out.push(0x80 | (b & 63))
         }
     }
-    std.text.from_utf8(out) catch { std.Malformed => "" }
+    std.text.from_utf8(out) catch { std.Malformed => return "" }
 }
 
 // One byte with the length, then `size` bytes, or as many as the length says for 0.

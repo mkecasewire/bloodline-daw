@@ -247,7 +247,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. } | .Routes { .. }
                 || m.menu is .Delay { .. } && other is .Routes { .. } | .Edit { what: .Delay { .. } }
-                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .ToggleLevelLines | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
@@ -373,6 +373,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
+        .BeatMarks { amount } => m.mark_hits(amount)
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode
@@ -490,6 +491,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
         .Beat { msg: asked } => m.on_beat(asked)
+        .Drum { msg: asked } => m.on_drum(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
@@ -871,6 +873,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Level { knob } => gain_text(m.knob(knob))
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
+        .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) { m.pad_names(x)[pad.to_u64()].clone() } else { return }
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
@@ -914,6 +917,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !(if place is .Some(p) { m.song.rename_cell(p.row, p.track, text) } else { m.song.rename_clip(id, text) }) { m.notice = "Enter a clip name." }
         }
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
+        .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) && text.trim() != m.pad_names(x)[pad.to_u64()] { let _ = m.song.rename_pad(id, pad, text) }
         .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
         .Drawbars { id, .. } => m.set_registration(id, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }

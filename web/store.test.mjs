@@ -1084,6 +1084,23 @@ test('a second tab that opens a project file leaves the song of the first alone'
   assert.deepEqual(await other.project(), song('mine'))
 })
 
+test('portable plugin audio is scoped to its song, copied and removed with it', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('first'))
+  const first = s.song()
+  const records = [{ key: 'abc', data: Uint8Array.of(1, 2) }]
+  assert.ok(await s.openProject(song('second'), new Map(), undefined, undefined, records))
+  const second = s.song()
+  assert.deepEqual(await s.pluginSounds(), records)
+  assert.equal(await s.pluginSounds(first), undefined)
+  await s.keepPluginSounds(second, (old) => [...old, { key: 'def' }])
+  await s.copySong(second)
+  const other = (await s.songs()).find(({ id }) => id !== first && id !== second)
+  assert.equal((await s.pluginSounds(other.id)).length, 2)
+  await s.deleteSong(other.id)
+  assert.equal(await s.pluginSounds(other.id), undefined)
+})
+
 // The panel "Space".
 
 /** Locks as browsers have them, between the pages of one test. `closeAll` is what the end of a page does. */

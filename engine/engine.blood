@@ -209,9 +209,11 @@ priv struct Voice {
     curve_in: Curve = .Straight
     curve_out: Curve = .Straight
     speed: f64
-    /// The points of its line in the plan.
+    /// The points of its line in the plan, or in what a deck plays, the frame they count from and how many frames their unit has.
     first: u64 = 0
     count: u64 = 0
+    base: f64 = 0.0
+    scale: f64 = 1.0
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -1506,7 +1508,7 @@ priv fn mix_channel(v: Voice, points: [Point], source: [f32], edge: Edge, mut ou
         std.slice.copy_from(mut bent[0..n], source[v.offset + (from - v.start)..][0..n])
     }
     if v.count > 0 {
-        shape(points[v.first..v.first + v.count], from, mut bent[0..n])
+        shape(points[v.first..v.first + v.count], from, v.base, v.scale, mut bent[0..n])
     }
     mix_channel_src(v, bent[0..n], edge, from, to, stop, at, mut out)
 }
