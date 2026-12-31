@@ -373,7 +373,7 @@ Your friend drops it on Bloodline, listens to it alone or with their song, and p
    **Open one set…** for a single `.als` file.
 2. If recordings are missing, the window names their folder. Click **Choose folder…**, and **Add folder…** for more. In Live,
    **File › Collect All and Save** puts them all in one place beforehand.
-3. Click **Import**, and read the list of what came in, what changed and what was left out. **Import › What the import changed…** opens it again.
+3. Click **Import**, and read the list of what came in, what changed and what was left out. **Project › What the import changed…** opens it again.
 
 Clips, warping, notes, tracks, groups, returns, automation, tempo changes, the Session View, racks and many of Live's devices come across. Instruments and effects of
 Live become the closest ones here, so they can sound different. VST3 plugins come back if the companion runs.

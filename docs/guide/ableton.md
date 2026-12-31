@@ -17,7 +17,7 @@ and the one you had open stays under **Project › Songs…** in the project men
    close or reload the page.
 3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it opens a large set in step 1. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
-   **What the import changed…** under **Import** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
+   **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
 Locators become the parts of the song above the ruler.
 
