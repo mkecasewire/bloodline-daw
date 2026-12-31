@@ -133,6 +133,7 @@ export const PANELS = [
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
+  panel('AAF export', 'Save as AAF session…'),
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),

@@ -952,6 +952,7 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
 
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
@@ -1680,6 +1681,11 @@ app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one o
 app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
 app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
 app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_aaf_save_plan(h, rate: f64, mut out: [u8]) -> u32    takes down the song for "Save as AAF session", in frames at `rate`, and gives its recordings and what to render as JSON; 0 unless saving
+app_aaf_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those renders; 0 after a notice if it cannot be made
+app_aaf_save_made(h, facts: [f64]) -> bool       year, month, day, hour, minute, second, two numbers by chance, and of each file its frames (0 if missing), channels and how much louder it has to be played; then writes what lies around the files, false after a notice
+app_aaf_save_file(h, tail: bool, mut out: [u8]) -> u32    what lies before the files, or behind them; bytes needed
+app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
@@ -1817,6 +1823,10 @@ joins them after decoding.
 
 "Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
 renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
+"Save as AAF session" uses `335` to save (arg 0) or stop (-1). `web/aaf-export.js` calls the `app_aaf_save_*` functions and makes a WAV
+file of 24 bits of every recording and render, all at the rate of the engine. `aaf/write.blood` writes only what lies before and behind
+them, and the page puts them between, each from a multiple of 4096 bytes on. So the audio never passes through the memory of the app.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the

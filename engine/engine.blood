@@ -305,6 +305,8 @@ pub struct Engine {
     /// Stopped, but effects still sound. `tail` counts the frames since the stop.
     priv tailing: bool = false
     priv tail: u64 = 0
+    /// Where the making of sound was at the stop. That is ahead of `pos` by the delay of the effects, which go on from here.
+    priv tail_place: u64 = 0
     /// The tail's length counts from here: the stop, or the last key held by hand.
     priv tail_from: u64 = 0
     /// Fades what still rings after a second stop or a long tail.
@@ -805,6 +807,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
     e.jump = .None
     e.count_left = 0
     e.playing = to.play
+    let reached = e.pos
     if to.play && to.frame == 0 { e.restart_measuring() }
     e.pos = to.frame
     e.origin = to.frame
@@ -824,6 +827,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
+        e.tail_place = reached
     }
     if !e.live() { e.settle() }
     if to.play { e.forget_levels() }
@@ -903,6 +907,9 @@ priv fn Engine.count_tail(mut e: Engine, frames: u64) {
         e.settle()
     }
 }
+
+/// The place in the song of the sound being made. Effects run on from it after a stop.
+fn Engine.place(e: Engine) -> u64 { if e.tailing { e.tail_place + e.tail } else { e.pos } }
 
 priv fn Engine.tail_fade_at(e: Engine) -> u64 { e.tail_from + to_frame(TAIL_S - TAIL_FADE_S, e.rate) }
 
@@ -1091,7 +1098,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         }
     }
     if (if e.playing { e.pos } else { e.tail }) % STEP == 0 { e.limit_voices() }
-    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate,
+    let clock = EffectClock { frame: e.place(), rate: e.rate,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
