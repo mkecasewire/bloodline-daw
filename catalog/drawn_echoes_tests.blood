@@ -1,0 +1,32 @@
+namespace catalog
+
+test "drawn echoes: its number, settings and sounds" {
+    assert TAPS == 52 && is_effect(TAPS) && kind_name(TAPS) == .Some("Drawn echoes") && !takes_key(TAPS) && !looks_ahead(TAPS)
+    assert param_count(TAPS) == TAPS_PARAMS && preset_count(TAPS) == 6
+    assert taps_choices(TAPS_SPAN).len() == TAPS_SPANS.len() && taps_choices(TAPS_GRID).len() == TAPS_GRIDS.len()
+    check_patches(TAPS)
+    // A new one begins with the first shape of four beats.
+    let values = [p.default for p in params(TAPS)]
+    for i in 0..5u32 { assert values[(TAPS_TIMES + i).to_u64()] == taps_shape(0, 4.0)[i.to_u64()] && values[(TAPS_LEVELS + i).to_u64()] > 0.0 }
+}
+
+test "drawn echoes: an echo lies on the nearest line of the grid, never on the sound itself" {
+    assert taps_beat(18.75, 4.0, 3) == 0.75 && taps_beat(20.0, 4.0, 3) == 0.75 && taps_beat(20.0, 4.0, 0) == 1.0
+    assert taps_beat(0.0, 4.0, 3) == 0.25 && taps_beat(100.0, 4.0, 2) == 4.0 && taps_beat(8.33, 4.0, 2) == TAPS_GRIDS[2]
+    assert taps_beat(20.0, 4.0, TAPS_FREE) == 0.8 && taps_beat(0.0, 4.0, TAPS_FREE) == 0.0
+}
+
+test "drawn echoes: every shape fits every pattern, and does what its name says" {
+    for shape in 0..4u32 { for span in TAPS_SPANS {
+        let x = taps_shape(shape, span)
+        assert x.len() == (TAPS_PARAMS - TAPS_TIMES).to_u64()
+        for i in 0..x.len() { assert param(TAPS, TAPS_TIMES + i.to_u32()) is .Some(p) && p.accepts(x[i]) }
+        let there = [i for i in 0..16u64 if x[16 + i] > 0.0]
+        assert there.len() >= 2
+        for i in 1..there.len() {
+            assert x[i] > x[i - 1]
+            if shape == 1 { assert x[16 + i] > x[15 + i] } else if shape < 3 { assert x[16 + i] < x[15 + i] }
+        }
+        if shape == 0 { for i in there { assert taps_beat(x[i], span, taps_shape_grid(0)) == 0.75 * (i + 1).to_f64() } }
+    } }
+}

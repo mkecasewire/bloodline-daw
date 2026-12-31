@@ -104,3 +104,29 @@ test "plucked strings survive the ends of rate, key and wheel, and a short note 
         }
     }
 }
+
+// How strongly a pitch so many cents above G4 sounds in all of it.
+fn plucked_strength(x: [f64], cents: f64) -> f64 {
+    let hz = 440.0 * std.f64.exp2((cents / 100.0 - 2.0) / 12.0)
+    let (re, im) = (0.0f64, 0.0f64)
+    for k in 0..x.len() {
+        let u = std.f64.TAU * k.to_f64()
+        let w = x[k] * (0.5 - 0.5 * std.f64.cos(u / x.len().to_f64()))
+        re += w * std.f64.cos(u * hz / 48000.0)
+        im += w * std.f64.sin(u * hz / 48000.0)
+    }
+    re * re + im * im
+}
+
+test "the two strings of the mandolin lie around the key and not below it" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    assert i.set(catalog.BLOODSYNTH_SOUND, 37.0) && i.press(67, 67.0, 0.8, false)
+    let x: Vec<f64> = Vec.new()
+    for _ in 0..40 {
+        let l = [0.0f32; 2400]
+        let r = [0.0f32; 2400]
+        assert i.render(mut l, mut r)
+        for k in 0..2400u64 { x.push((l[k] + r[k]).to_f64()) }
+    }
+    assert plucked_strength(x, -4.0) > plucked_strength(x, -10.0)
+}

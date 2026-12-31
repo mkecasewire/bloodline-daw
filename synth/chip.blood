@@ -183,7 +183,7 @@ fn Chip.tick(mut c: Chip, mut notes: Notes, mut v: Values) {
             if t.step + 1 < c.list.count { t.step += 1 } else if c.list.back is .Some(k) { t.step = k } else { t.step = c.list.count - 1 }
         }
         t.motion.slide = if t.motion.slide.abs() <= t.motion.slide_step.abs() { 0.0 } else { t.motion.slide - t.motion.slide_step }
-        v.enter(CHIP, notes.slots[i].pitch, notes.ages[i])
+        v.enter(CHIP, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         c.aim(mut t, notes.slots[i], v, notes.ages[i])
         v.leave()
         c.voices[i] = t

@@ -109,10 +109,12 @@ pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 pub const BODY: u32 = catalog.BODY
 /// Places the sound anywhere around a listener with headphones.
 pub const AROUND: u32 = catalog.AROUND
+/// Up to sixteen echoes, each drawn by itself.
+pub const TAPS: u32 = catalog.TAPS
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 52] = catalog.EFFECTS
+pub const KINDS: [u32; 53] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -182,6 +184,7 @@ priv enum Unit {
     SteadyLevel(SteadyLevel)
     Around(Around)
     ChannelStrip(ChannelStrip)
+    DrawnEchoes(DrawnEchoes)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -285,6 +288,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.LEVELLER => .SteadyLevel(new_steady_level(hz))
         catalog.AROUND => .Around(new_around(hz))
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
+        catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -532,6 +536,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             channel_strip_set(mut u, i, value, snap)
             d.unit = .ChannelStrip(move u)
         }
+        .DrawnEchoes(u) => {
+            drawn_echoes_set(mut u, i, value, snap)
+            d.unit = .DrawnEchoes(move u)
+        }
     }
     true
 }
@@ -616,6 +624,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             u.bpm = bpm
             d.unit = .Doubler(move u)
         }
+        .DrawnEchoes(u) => {
+            u.bpm = bpm
+            d.unit = .DrawnEchoes(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -642,6 +654,7 @@ priv fn Device.place(d: Device) -> (f64, f64) {
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
         .Space(u) => (0.0f64, u.bpm)
+        .DrawnEchoes(u) => (0.0f64, u.bpm)
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         .Vowel(u) => vowel_beat(u)
@@ -874,6 +887,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .ChannelStrip(u) => {
             channel_strip_process(mut u, mut left, mut right)
             d.unit = .ChannelStrip(move u)
+        }
+        .DrawnEchoes(u) => {
+            drawn_echoes_process(mut u, mut left, mut right, bpm, fresh)
+            d.unit = .DrawnEchoes(move u)
         }
     }
 }
@@ -1135,6 +1152,10 @@ pub fn Device.reset(mut d: Device) {
         .ChannelStrip(u) => {
             channel_strip_reset(mut u)
             d.unit = .ChannelStrip(move u)
+        }
+        .DrawnEchoes(u) => {
+            drawn_echoes_reset(mut u)
+            d.unit = .DrawnEchoes(move u)
         }
     }
 }

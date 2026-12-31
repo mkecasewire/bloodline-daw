@@ -55,6 +55,18 @@ const songs = [
     }],
     lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
   }] },
+  // Eight echoes that move with the grid, through a change of tempo; the silent clip keeps the last ones in the song.
+  { name: 'Drawn echoes', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 900, kind: 52, on: true, params: [
+      0, 6, 50, 60, ...Array.from({ length: 16 }, (_, i) => 6 * (i + 1)), ...Array.from({ length: 16 }, (_, i) => i % 2 ? 0 : 70),
+      ...Array.from({ length: 16 }, (_, i) => 12 * i - 90), ...Array.from({ length: 16 }, (_, i) => 100 - 6 * i),
+    ] }],
+    lanes: [
+      { target: 900, param: 4, points: [{ beat: 0, value: 6 }, { beat: 1.5, value: 90 }] },
+      { target: 900, param: 20, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] },
+    ],
+    clips: [{}, { start: 4, gain: 0 }],
+  }] },
   { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
     lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
