@@ -25,6 +25,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
   beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
   in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make a video of the song to post.** Wide, square or tall, with your picture, something that moves and the lyrics.
+  [Video for posting…](app) Read more in [Export](export.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

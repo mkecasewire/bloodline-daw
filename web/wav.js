@@ -977,7 +977,7 @@ export async function exportFiles({
           const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
           files.push({ ...file, mime: blob.type, parts: [new Uint8Array(await blob.arrayBuffer())] })
         } else if (format === 'opus' || format === 'aac') {
-          onMix?.(mix)
+          onMix?.(mix, rate)
           const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
           if (deferCompressed && typeof AudioEncoder === 'undefined') {
             files.push({ ...file, deferred: true, mix: scaled, bitrate: Math.min(bitrate, MOST_BITRATE), tags: tags[i] })
