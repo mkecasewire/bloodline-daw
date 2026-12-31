@@ -30,6 +30,15 @@ test "a copy to give away keeps exactly what the clip plays, at the same place" 
     assert again.clip(clip) is .Some(d) && d.offset == offset && d.dur == dur && d.name == "Audio 1" && !again.can_undo()
 }
 
+test "a copy to give away does not keep the name of an unused file on its track" {
+    let s = Session.new()
+    let empty = s.add_track("My secret") ?? 0
+    let own = s.add_track("Choir") ?? 0
+    let _ = ten_steps(mut s, "My secret.wav")
+    let _ = s.leave_unheard()
+    assert s.track(empty) is .Some(a) && a.name == "Audio" && s.track(own) is .Some(b) && b.name == "Choir"
+}
+
 test "a copy to give away has no original of a covered word, not even in its waveform" {
     let s = Session.new()
     let track = s.add_track("Voice") ?? 0

@@ -22,7 +22,7 @@ priv const WATCHED: u64 = PEAK_OUT + 1
 // three seconds counts only once all of them came after it.
 priv const KEPT_CUTS: u64 = 90
 /// The scale of the bar, in dB.
-priv const CUT_RANGE: f64 = 24.0
+pub const CUT_RANGE: f64 = 24.0
 /// The quietest level behind the equaliser's curve, in dB.
 priv const SPECTRUM_LOW: f64 = -84.0
 

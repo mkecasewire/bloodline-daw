@@ -752,7 +752,8 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 - `add_note_clip` places one, `clip_notes` reads its list and `set_clip_notes` replaces it, or `set_notes_of` those of several. Notes are those of `notes/`, in
   beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
 - A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
-  the earlier, also a muted one.
+  the earlier, also a muted one. If a clip is split inside a held note, `hold_over` gives the part after the cut a list in which the
+  note is two; the part before keeps the whole one. Linked clips, muted notes and those that play by chance are left as they are.
 - A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
@@ -1633,6 +1634,8 @@ that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the
 `web/guard.js` is last before the speakers, for the first and the second output. Over +12 dBFS for more than 10 ms, or with a value that is
 not finite, it fades out in 5 ms and stays silent; the worklet reports, then says `tooLoud`. The page asks `app_loudest` for the track
 by the meters of that report, and `goOn` brings the sound back. Request 933 has the switch, 1 for on, kept in the setting `loudGuard`.
+Previews do not pass the worklet, so `web/to-ears.js` ends in the same guard, `web/guard-worklet.js`; each call of `toEars` ends its silence.
+It is loaded when an output opens. Until it is there, or if the browser cannot load it, nothing goes to the speakers there unless the switch is off.
 `web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
 found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
 setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
@@ -1899,6 +1902,7 @@ app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, 
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_track_colours(h, chosen: u32) -> bool        track colours for the next app_appearance and app_own_theme: 0 usual, 1 the second set
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
+app_track_hues(h, code: f64) -> f64                                  gets or sets the colours of the ten kinds of tracks and two switches, in one number (`TrackHues.code`); other values query without changing
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; add 8 for the built-in companion of the installed program; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
@@ -2150,7 +2154,7 @@ choose the folder with its audio (arg 0), take the files that have only the righ
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `301` use the output at place arg of `app_seconds` as the second one (0 none), `302` read `app_second` again, `460` play through the driver at place arg of `app_drivers` (0 the browser), `461` change its rate (place arg), buffer (1000 + place) or outputs (2000 + place), `462` show the driver's own window, `463` play a test tone, `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`; 9 and 10 are the usual and the second track colours), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
+storage, `1031` keep the number of `app_track_hues`, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`; 9 and 10 are the usual and the second track colours), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text, 3 WebVTT), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), and 2 more if they join the clips that are there, `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -4050,6 +4054,12 @@ at each 72-pixel boundary. A second video element reads thumbnails on idle callb
 cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
+`web/film.js` keeps the frame rate of each video in this browser and brings it back with `app_video_rate`.
+
+After another tempo the video begins on the same beat, and what belongs to a picture stays with it (`keep_with_film` in
+`session/video.blood`): a name on a cut or between two sixteenths, and audio at its own speed whose recording began with the video.
+When a tempo edit puts such a marker on a sixteenth, its optional `film` flag keeps it with the picture on the next edit,
+even after a reload. Moving the marker by hand or changing the video clears the flag.
 
 With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
@@ -4071,8 +4081,9 @@ part of the song do not wait.
 - `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
   (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a
   companion there are none.
-- `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
-  sent first.
+- `audio.loading()`: the engine while it starts, and recordings of which something is missing that is heard in the first ten seconds after the
+  start marker. That is sent first, and the rest of a long recording follows while the song plays. Should the song get to a place whose
+  recording is not there for a quarter of a second or more, the page says so.
 - The search for the companion of a page that was paired before, for two seconds at most.
 - The plan that has what became ready last. It goes to the engine before Play does.
 
@@ -4562,7 +4573,9 @@ reads only the FLAC blocks that hold a piece. A piece of a recording at another 
 where both rates share a frame, so it is, to the bit, that part of the whole recording converted.
 An export reads such recordings in the same pieces (`web/render-pieces.js`). The page keeps them and answers the `part` questions of
 `web/export-worker.js`. Every block waits for its pieces, and the export fails if `bl_sample_missed` says that one was not there. Stems, a page to
-listen, the trial of Finer and other renders outside playback still take whole recordings. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+listen, the trial of Finer and other renders outside playback still take whole recordings. Of samples sent whole, the chunk that a clip plays first goes first. Of one that is needed soon, the first 30 seconds are read alone if
+ that is less than half of it (`store.samplePart`), so that every long recording has a start before one is read whole. A file that was just
+ opened gives them from memory. Nothing is compressed to FLAC meanwhile. About 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
 a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
@@ -4617,6 +4630,7 @@ buttons for ideas of `app/idea.blood`. Use `Model.timeline_x`,
 the same for one `--seed`. It opens the song in headless Chrome or Chromium and prints how much work the page has for each frame
 while it scrolls, zooms, drags and plays. `--dist folder` measures another build, `--only dragging,playing` some of the actions.
 Compare two builds on the same quiet machine, in turns.
+`node tools/opening.mjs` measures from the click until a song with long recordings can be seen and until Play sounds.
 With `--notes` it measures the note editor with a clip of 20,000 notes instead, in a few seconds and without a browser.
 With `--many` the song has instead as many effects as a project holds, on 123 tracks with three sends each, and 60 rows
 in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.
@@ -4633,6 +4647,9 @@ little differently in a part. The hidden elements for the keyboard and screen re
 graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.
+
+`app/moving_zoom.blood` measures how long a picture takes while the timeline zooms. Over 40 ms, clips are drawn roughly until the zoom
+has rested for 250 ms: wide columns in the waveforms, no short fade lines and no names in narrow clips. Then they are drawn exactly.
 
 ### Offline startup and updates
 
