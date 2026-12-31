@@ -1,0 +1,159 @@
+/// Boxes: clips that are taken as one, such as those of a chorus on all its tracks. `session/boxes.blood` keeps them.
+///
+/// A press on a clip in a box selects all of them, at the place where it selects those on tracks that are edited together, so
+/// whatever works on the selection works on the box. A double click opens a box: then its clips are ordinary ones, until a press
+/// beside them.
+namespace app
+
+/// What the menu and the search ask for.
+@derive(Copy)
+pub enum BoxMsg {
+    /// Puts the selected clips into a box, or takes a box away if they are one.
+    Turn
+    /// Opens the box of the selected clips.
+    Open
+}
+
+priv const BOX_FEW: str = "Select two or more clips first."
+priv const BOX_TAG_H: f64 = 14.0
+
+/// The other clips in the box of a clip, unless that box is open.
+pub fn Model.box_mates(m: Model, id: u32) -> Vec<u32> {
+    let b = m.song.box_of(id) ?? return []
+    if b.id == m.box_open { return [] }
+    [x for x in m.song.boxed_in(b.id) if x != id]
+}
+
+/// Whether a clip lies in a box that is not open.
+pub fn Model.is_boxed(m: Model, id: u32) -> bool { m.song.box_of(id) is .Some(b) && b.id != m.box_open }
+
+/// The box that is selected, if all that is selected lies in one.
+pub fn Model.picked_box(m: Model) -> Option<session.ClipBox> {
+    if m.picked.is_empty() { return .None }
+    let b = m.song.box_of(m.picked[0]) ?? return .None
+    if m.picked.view_of().all({ x => m.song.box_of(x) is .Some(y) && y.id == b.id }) { .Some(b) } else { .None }
+}
+
+/// What a press takes hold of: the edges, fades and level lines of a clip in a closed box belong to the box.
+pub fn Model.box_grab(m: Model, grab: Grab) -> Grab {
+    let id = grab.clip() ?? return grab
+    if !m.is_boxed(id) { return grab }
+    match grab {
+        .Edge { .. } | .Fade { .. } => .Header { clip: id }
+        .FadeCurve { .. } | .Level { .. } | .AddLevel { .. } | .BendLevel { .. } => .Body { clip: id }
+        _ => grab
+    }
+}
+
+/// Opens the box of a clip and selects only that clip. False if it is in none, or its box is open.
+pub fn Model.open_box(mut m: Model, clip: u32) -> bool {
+    let b = m.song.box_of(clip) ?? return false
+    if b.id == m.box_open { return false }
+    m.box_open = b.id
+    m.picked = [clip]
+    m.range = .None
+    m.notice = "The box “${b.name}” is open. Change single clips, then click beside them to close it."
+    true
+}
+
+/// Closes the open box if a press is not on one of its clips.
+pub fn Model.leave_box(mut m: Model, grab: Grab) {
+    if m.box_open == 0 || (grab.clip() is .Some(id) && m.song.box_of(id) is .Some(b) && b.id == m.box_open) { return }
+    m.box_open = 0
+}
+
+/// Handles the commands of boxes.
+pub fn Model.on_box(mut m: Model, msg: BoxMsg) {
+    match msg {
+        .Turn => if m.picked_box() is .Some(b) {
+            let name = b.name.clone()
+            if m.song.unbox_clips(m.picked) { m.notice = "The clips of “$name” are on their own again." }
+        } else if m.song.box_clips(m.picked, m.box_name()) is .Some(id) {
+            m.box_open = 0
+            m.picked = m.with_twins(m.picked)
+            m.start_edit(.Box { id })
+        } else { m.notice = BOX_FEW }
+        .Open => {
+            let id = m.lead_clip() ?? 0
+            if !m.open_box(id) { m.notice = "Select a box first." }
+        }
+    }
+}
+
+// A name for a new box: that of the part of the song it begins in, or a number.
+priv fn Model.box_name(m: Model) -> str {
+    let p = m.song.project()
+    let start = session.MAX_BEATS
+    let used = Set.new<u32>()
+    for c in p.clips {
+        if m.is_picked(c.id) { start = std.f64.min(start, c.start) }
+        if c.boxed is .Some(b) { let _ = used.insert(b.id) }
+    }
+    let name = "Box ${used.len() + 1}"
+    for x in p.markers { if x.beat <= start + 0.001 && !x.name.is_empty() { name = x.name.clone() } }
+    name
+}
+
+// Where a box lies in the lanes: its edges, the lowest of its rows, and its name. None if no part of it shows.
+priv struct BoxFrame { id: u32, name: str, x: f64, y: f64, to: f64, bottom: f64 }
+
+priv fn box_frames(m: Model, rows: [Row]) -> Vec<BoxFrame> {
+    let p = m.song.project()
+    if !p.clips.view_of().any({ c => c.boxed.is_some() }) { return [] }
+    let at: Map<u32, u64> = Map.new()
+    for row in rows { let _ = at.insert(p.tracks[row.ix].id, row.folded_by ?? row.ix) }
+    let out: Vec<BoxFrame> = []
+    let known: Map<u32, u64> = Map.new()
+    for c in p.clips {
+        let .Some(b) = c.boxed else { continue }
+        let row = rows[at.get_cloned(c.track) ?? continue]
+        if row.h == 0.0 { continue }
+        let (x, to, y, bottom) = (m.x_of(c.start), m.x_of(c.end(p.bpm)), row.y, row.y + row.h - 1.0)
+        if known.get_cloned(b.id) is .Some(k) {
+            out[k].x = std.f64.min(out[k].x, x)
+            out[k].to = std.f64.max(out[k].to, to)
+            out[k].y = std.f64.min(out[k].y, y)
+            out[k].bottom = std.f64.max(out[k].bottom, bottom)
+        } else {
+            let _ = known.insert(b.id, out.len())
+            out.push(BoxFrame { id: b.id, name: b.name.clone(), x, y, to, bottom })
+        }
+    }
+    out
+}
+
+/// Draws a thin frame around each box, with its name at the bottom left. That of an open box is brighter.
+pub fn paint_boxes(mut v: ui.View<Msg>, m: Model, rows: [Row], w: f64, h: f64) {
+    for f in box_frames(m, rows) {
+        if f.to < 0.0 || f.x > w || f.bottom < 0.0 || f.y > h { continue }
+        let open = f.id == m.box_open
+        let ink = if open { rgb(ON) } else { rgb(OUTLINE) }
+        // What lies outside the view is cut off, so that a long box still shows its sides only where they are.
+        let (x, to) = (std.f64.max(-4.0, std.f64.floor(f.x) - 2.0), std.f64.min(w + 4.0, std.f64.floor(f.to) + 2.0))
+        let (y, bottom) = (std.f64.max(-4.0, f.y - 1.0), std.f64.min(h + 4.0, f.bottom + 1.0))
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x.to_f32(), y.to_f32(), (to - x).to_f32(), (bottom - y).to_f32())
+            fill: ui.Color.clear(), border_w: if open { 2.0 } else { 1.0 }, border_color: ink
+        })
+        let from = std.f64.max(0.0, x)
+        let room = std.f64.min(std.f64.min(to, w) - from, 8.0 + 6.5 * f.name.len().to_f64())
+        if room < 24.0 || bottom > h { continue }
+        block(mut v, from, bottom - BOX_TAG_H, room, BOX_TAG_H, ink)
+        write(mut v, f.name, from + 4.0, bottom - BOX_TAG_H, room - 6.0, BOX_TAG_H, LANE, ui.Font.sized(10.0, ui.FACE_BOLD))
+    }
+}
+
+/// The field over the name of a box while it is typed.
+pub fn draw_box_name(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let .Some(e) = m.edit else { return }
+    let .Box { id } = e.what else { return }
+    for f in box_frames(m, rows) {
+        if f.id != id { continue }
+        let wide = 160.0
+        let pad = ui.Insets {
+            left: std.f64.clamp(f.x, 0.0, std.f64.max(0.0, m.timeline_w() - wide)).to_f32()
+            top: std.f64.clamp(f.bottom - 21.0, 0.0, std.f64.max(0.0, m.lanes_h() - 21.0)).to_f32(), right: 0.0, bottom: 0.0
+        }
+        v.col("box-name", ui.Box { h: .Fill, pad }) { mut v => edit_field(mut v, e, "Name of the box", wide, 21.0) }
+    }
+}

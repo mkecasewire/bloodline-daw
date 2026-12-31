@@ -190,6 +190,7 @@ A striped edge marks a missing recording.
 | --- | --- |
 | Tune up and record what I play or sing | [Recording](recording.md) |
 | Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
+| Leave notes to yourself at a place in the song | [Notes to yourself](lyrics.md) |
 | Clean up, tune or take apart a recording | [Change and repair recordings](repair.md) |
 
 **Arrange**

@@ -155,8 +155,8 @@ them waits for the next. When the song stands still, the first key is heard at o
 
 ## Bend a note or add vibrato
 
-Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
-semitones. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by two
+semitones, or further if you choose so below. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
 At the top it moves the pitch half a semitone either way, five times a second.
 
 Both wheels affect the notes you play on the selected track, including the computer keys.
@@ -171,6 +171,16 @@ the middle, vibrato and pressure from the bottom up. To take them out, right-cli
 **Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Choose how far the wheel bends
+
+Leads often bend by seven or twelve semitones. Open the instrument and click **Bend 2 st** at the top, or click **±2 st** beside
+the [pitch bend under the notes](notes.md). Choose from 1 to 24 semitones, up and down alike. In a narrow window, right-click the
+track and choose **Choose how far the pitch wheel bends…**.
+
+This counts for the whole track, while you play, in recordings and in exports. Bends that are in its notes already change with
+it. A layer bends as far as the track whose notes it plays. A plugin or a synth outside the computer has a range of its own,
+which you set there. The curve stays, so you can go back at any time.
 
 ## Press harder for more
 

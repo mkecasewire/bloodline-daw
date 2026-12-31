@@ -213,8 +213,9 @@ For a cell of the launcher they always stay in the cell.
 ## Bend notes and add vibrato
 
 1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend**, **Modulation** or **Pressure**.
-2. Click to add points and drag them. The middle of **Pitch bend** is in tune, the top is two semitones
-   up and the bottom two down. More **Modulation** means more vibrato, and what
+2. Click to add points and drag them. The middle of **Pitch bend** is in tune, the top is as far up
+   as the wheel bends and the bottom as far down: two semitones, unless you click **±2 st** at the left and
+   [choose more](playing.md). More **Modulation** means more vibrato, and what
    **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.

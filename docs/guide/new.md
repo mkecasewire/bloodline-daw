@@ -151,6 +151,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its
+  track. MIDI files with wide bends come in and go out whole. See [Play an instrument](playing.md).
 - **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with
   the pointer, the number keys or a MIDI keyboard. [Chord pads](app) See [Play an instrument](playing.md).
 - **Hold a pad and let it repeat.** Held keys and pads strike again in time with the song, from 1/4 to 1/64. Press
@@ -357,6 +359,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and
+  press **Enter**. A flag marks the place, and a list keeps what is still open. [To do: notes to yourself](app) See
+  [Lyrics](lyrics.md).
+- **Keep the clips of a chorus together.** Put clips of several tracks into a box, and one click moves, copies, splits
+  or deletes them all. Double-click to change a single one. [Put clips into a box, or take it away](app) See [The
+  arrangement](arrangement.md).
 - **Try another order of the parts.** Drag verse, chorus and bridge to a new place, have one twice or leave it out,
   and listen before you decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) See
   [Build the whole song](song-parts.md).
@@ -876,6 +884,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
+  templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer
   and keep the last three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). See [Saving and
   backups](storage.md).
