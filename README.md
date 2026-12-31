@@ -167,10 +167,10 @@ For one audio clip, the menu has more:
 
 | Menu | What it offers |
 | --- | --- |
-| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
+| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
 | **Time** | **Beats…** to make a live recording keep time, and **Cut out pauses…** |
-| **Stretch** | **Tempo and pitch…** and **Fit to the song** |
+| **Stretch** | **Tempo and pitch…**, **Correct pitch…** for a voice and **Fit to the song** |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
