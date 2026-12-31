@@ -22,6 +22,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Recording](recording.md).
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in [Files](files.md).
+- **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
+  drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
+  [Choose an instrument](instruments.md) and [Mixing](mixing.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone

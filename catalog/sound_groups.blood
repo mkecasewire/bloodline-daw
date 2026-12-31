@@ -54,8 +54,8 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         TRANSITIONS => if index < preset_count(TRANSITIONS) { "Effect" } else { "" }
         DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
         BLOODSYNTH => bloodsynth_group(index)
-        SIX => placed(IN_SIX, index)
-        VECTOR => placed(IN_VECTOR, index)
+        SIX => if index.to_u64() < IN_SIX.len() { placed(IN_SIX, index) } else { placed(IN_SIX_MORE, index - IN_SIX.len().to_u32()) }
+        VECTOR => if index.to_u64() < IN_VECTOR.len() { placed(IN_VECTOR, index) } else { placed(IN_VECTOR_MORE, index - IN_VECTOR.len().to_u32()) }
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
         KICK => kick_group(index)
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
