@@ -81,11 +81,11 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
                     } }
                 }
                 v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
-                    for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0, align: .Center }) { mut v =>
+                    for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
                         let name = pitch_text(p.open[i].to_i32())
                         let number = p.open.len() - i
                         letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
-                        line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
+                        whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
                         letter_button(mut v, "down", "Lower string $number from $name", "−", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: -1 } })
                     } }
                 }

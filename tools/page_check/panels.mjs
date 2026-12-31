@@ -27,7 +27,7 @@ export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
   panel('note clip', notes, 'Show the selected clip below the tracks'),
-  panel('sheet music settings', notes, 'Sheet music settings…', { click: 'Both' }),
+  panel('sheet music settings', notes, 'Sheet music settings…', { click: 'Both' }, { click: 'Drop D' }),
   panel('command search', { press: 'k', modifiers: 2 }),
   toggled('automation', audio, 'Show or hide automation'),
   toggled('mixer', 'Mixer or arrangement'),

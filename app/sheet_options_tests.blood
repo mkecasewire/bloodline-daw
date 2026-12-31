@@ -21,3 +21,13 @@ test "sheet music settings follow track ids and only print the notepad on reques
     assert r.m.sheet_file.contains("<text>Moon&amp;sun</text>") && !r.m.sheet_file.contains("<unpitched>")
     assert r.m.sheet_file.contains("<root-step>C</root-step>") && r.m.sheet_file.contains("<kind>major</kind>")
 }
+
+test "the sheet music dialog stays open while its buttons change the track" {
+    let r = Rig.empty()
+    let (track, _) = sheet_track(mut r, "Guitar", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 40, 0.8)])
+    r.m.track = .Some(track)
+    r.run("Sheet music settings…")
+    for name in ["Tablature", "Drop D", "Lower string 6 from D2", "Lower string 6 from C#2", "Export this track"] { r.press_button(name) }
+    assert r.m.sheet_file.contains("<sign>TAB</sign>") && r.m.sheet_file.contains("<fret>4</fret>")
+    assert r.m.menu is .None
+}
