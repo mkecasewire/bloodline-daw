@@ -26,6 +26,22 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Credits
+
+Open the project menu and choose **Finish and share › Credits…**. Everything there is optional.
+
+- **Add the tracks** makes a row for each track that plays, so you only fill in who played it. Tick what else each person did.
+  **Share %** is a part of the writing. Bloodline says when the shares do not add up to 100.
+- **Add the recordings in use** lists the samples, with room for their licence.
+- **Copy as text**, **Print…** and **Save as CSV** make a credit sheet. Rows without a name stay off it.
+
+**Close** keeps what you typed, and Undo takes it back. Names you typed are offered again in this browser until you choose
+**Forget the names typed on this computer**.
+
+Files you export carry the artist, those who wrote as composer, and the ISRC. The ISRC belongs to the whole recording, so a loop, a part or a
+video goes without it. [A page to listen…](app) and **Save a copy** leave the credits out unless you tick them. Sent tracks and
+templates never hold them. A backup of all songs does.
+
 ## Podcasts and audiobooks
 
 Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has
@@ -35,8 +51,8 @@ Press **Shift+M** at the start of each chapter and name it. Export the **Whole m
 Open **Title, artist, picture…** to enter the author as **Artist**, set the episode number and add a picture.
 **Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
 
-The chapters travel with WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
-Bloodline has no MP3 encoder. For speech loudness, see [Finish a mix](finish.md).
+The chapters travel with MP3, WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
+For speech loudness, see [Finish a mix](finish.md).
 
 ## Each part of the song
 
@@ -47,6 +63,15 @@ part, such as **01 Intro** and **02 Verse**. What plays before the first named p
 - **Let it ring** plays each part alone and lets its effects die away.
 
 If a part would be too loud, all are turned down by the same amount.
+
+## An MP3 to send
+
+Choose **MP3** as the format. Every browser can make one, and nearly everything plays it.
+
+- **192 kbps** is a good start for music and **128 kbps** for speech. **320 kbps** is the most an MP3 can have.
+- It is written at 44.1 or 48 kHz. Any other rate becomes 48 kHz.
+- The file says how long the music is, so a loop or the songs of an album follow each other without a gap in players that read this.
+- Every MP3 leaves something out. Keep a WAV or FLAC of your mix for later work.
 
 ## Several formats at once
 

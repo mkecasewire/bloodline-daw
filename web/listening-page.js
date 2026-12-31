@@ -387,7 +387,7 @@ export function openListening(info, song, start, stop, jump) {
     <header><h2 id="listening-title">A page to listen</h2><button class="close">Close</button></header>
     <p class="title"></p>
     <label hidden><input type="checkbox"> Include a volume slider for each group</label>
-    <label class="credits" hidden><input type="checkbox"> Show the credits: names, what they did and the copyright line</label>
+    <label class="credits" hidden><input type="checkbox"> Show names, what they did and copyright</label>
     <p class="hint" hidden></p>
     <footer><span class="size"></span><button class="save">Save HTML</button></footer>
     <section>

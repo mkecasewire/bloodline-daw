@@ -14,11 +14,18 @@ test "credits are read, kept and undone, and tracks and recordings can fill them
 
 test "an export takes the composer and the code from the credits, and a part of the song has no code" {
     let r = dialog()
+    fill_in(mut r, .Artist, "Remembered")
     assert r.m.song.set_credits(session.Credits { artist: "Zoë", isrc: "NL-A1B-26-00001", people: [session.Credit { name: "Bo", wrote: true }, session.Credit { name: "Al", sang: true }] })
     r.redraw()
     r.click_on(0, "Export\u{2026}")
     let json = r.m.export_settings_json()
     assert json.contains("\"composer\":\"Bo\"") && json.contains("\"isrc\":\"NLA1B2600001\"") && json.contains("\"artist\":\"Zoë\"") && !json.contains("Al\"")
+    // The artist of the credits is not remembered for other songs.
+    let other = dialog()
+    assert other.m.load_export_prefs(std.bytes.of_str(json)) && other.m.export_ui.artist.value == "Remembered"
     r.m.on_export(.Range { range: .Loop })
     assert r.m.export_settings_json().contains("\"composer\":\"Bo\"") && r.m.export_settings_json().contains("\"isrc\":\"\"")
+    assert r.m.song.undo()
+    r.m.open_export()
+    assert r.m.export_ui.artist.value == "Remembered"
 }

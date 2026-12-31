@@ -155,6 +155,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.mixing.open { m.mixing.open = false }
             else if m.take_panel.open { m.take_panel.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.chord_shapes.open { m.chord_shapes.open = false }
             else if m.lyrics.large { m.lyrics.large = false }
             else if m.lyrics.open { m.keep_words(); m.lyrics.open = false }
             else if m.drummer.open { m.drummer.open = false }
@@ -524,6 +525,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
+            for id in [l.id for l in m.song.project().links] { m.song.set_link_solo(id, false) }
             m.song.commit()
         }
         .Nudge { knob, up } => m.nudge(knob, up)
@@ -565,7 +567,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
-        .Guide => m.ask(136, 0.0)
+        .Guide => m.ask(SHOW_GUIDE, 0.0)
         .News { read } => m.on_news(read)
         .Explain { msg: asked } => m.on_explain(asked)
         .Idea { action } => on_idea(mut m, action)
@@ -573,6 +575,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Live { msg: asked } => m.on_live(asked)
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
+        .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
@@ -637,6 +640,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
+        .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
         .SpreadTracks => { let _ = m.spread_tracks() }
@@ -872,6 +876,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+        .Link { id } => if m.link(id) is .Some(l) { l.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
             else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { m.cell_text(x, field) } else { return }
@@ -916,6 +921,7 @@ pub fn Model.finish_edit(mut m: Model) {
             m.song.commit()
             if !named { m.notice = "Enter a track name." }
         }
+        .Link { id } => if !m.song.rename_link(id, text) { m.notice = "Enter a name for this fader." }
         .Part { id } => if !m.song.rename_marker(id, text) { m.notice = "Enter a name for this part." }
         .ClipName { id } => {
             let place: Option<Place> = if m.song.cell_of(id) is .Some(c) { .Some(Place { row: c.row, track: c.track }) } else { .None }
