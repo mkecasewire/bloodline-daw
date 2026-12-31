@@ -469,7 +469,8 @@ async function readCentralDirectory(blob, cdOffset, cdSize, totalEntries) {
   return entries
 }
 
-async function verifyEntries(blob, entries, cdOffset) {
+/** `watch.read(bytes)` hears of every piece, and `watch.broken(entry)` may put up with an entry whose checksum is wrong. */
+async function verifyEntries(blob, entries, cdOffset, watch) {
   const ordered = [...entries.values()].sort((a, b) => a.localOffset - b.localOffset)
   let prevEnd = 0
   let workBytes = 0
@@ -531,13 +532,14 @@ async function verifyEntries(blob, entries, cdOffset) {
     for (let at = dataOffset; at < dataEnd; at += CHUNK_BYTES) {
       const len = Math.min(CHUNK_BYTES, dataEnd - at)
       crc = crcUpdate(crc, new Uint8Array(await readSlice(blob, at, len)))
+      watch?.read(len)
       workBytes += len
       if (workBytes >= YIELD_BYTES) {
         workBytes = 0
         await breathe()
       }
     }
-    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) {
+    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc && !watch?.broken(entry)) {
       throw Error('This project file is damaged (a file failed its checksum).')
     }
 
@@ -657,8 +659,8 @@ export async function unpackProject(blob) {
   return unpack(PROJECT_ENTRY, blob, TRACKS_ENTRY, 'This file holds tracks, not a whole song. Add them to a song instead.')
 }
 
-/** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
-export async function unpack(jsonName, blob, otherName, otherError) {
+/** Checks everything in a file but does not read its audio into memory. `watch` is that of `verifyEntries`. */
+async function openArchive(jsonName, blob, otherName, otherError, watch) {
   if (!blob || typeof blob.size !== 'number' || !Number.isInteger(blob.size) || blob.size < 0 || typeof blob.slice !== 'function') {
     throw Error('No project file was provided.')
   }
@@ -690,7 +692,7 @@ export async function unpack(jsonName, blob, otherName, otherError) {
 
   const entries = await readCentralDirectory(blob, eocd.cdOffset, eocd.cdSize, eocd.totalEntries)
   if (entries.has(otherName)) throw Error(otherError)
-  await verifyEntries(blob, entries, eocd.cdOffset)
+  await verifyEntries(blob, entries, eocd.cdOffset, watch)
 
   const manifestEntry = entries.get('bloodline.json')
   if (!manifestEntry) throw Error('This file is not a Bloodline project (missing bloodline.json).')
@@ -707,11 +709,40 @@ export async function unpack(jsonName, blob, otherName, otherError) {
   const wavSpecs = []
   for (let i = 0; i < sampleSpecs.length; i++) {
     const { id, entry } = sampleSpecs[i]
-    wavSpecs.push({ id, wav: await parseWavHeader(blob, entry) })
+    wavSpecs.push({ id, entry, wav: watch?.lost.has(entry) ? null : await parseWavHeader(blob, entry) })
     if ((i + 1) % YIELD_ITEMS === 0) await breathe()
   }
 
   const json = new Uint8Array(await readSlice(blob, projectEntry.dataOffset, projectEntry.size))
+  return { entries, json, wavSpecs }
+}
+
+const readEntry = (blob) => (entry, bytes = entry.size) => readSlice(blob, entry.dataOffset, bytes)
+
+/**
+ * Reads all of a file, in pieces, and gives `{ json, samples, broken }`: `samples` has `{ rate, sides, frames }` by id, without
+ * the audio, and `broken` the ids of those that are damaged. `read(bytes)` hears of every piece and may throw to stop.
+ * Throws like `unpack` if anything else is wrong.
+ */
+export async function inspect(jsonName, blob, read = () => {}) {
+  const lost = new Set()
+  const broken = (entry) => /^audio\/\d+\.wav$/.test(decodeName(entry.nameBytes)) && !!lost.add(entry)
+  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, undefined, '', { read, broken, lost })
+  await readSounds(entries, readEntry(blob), true)
+  const bad = new Set(wavSpecs.filter(({ wav }) => !wav).map(({ id }) => id))
+  // A recording that no list has keeps the file from opening as well. Its name says which it is.
+  const known = new Set(wavSpecs.map(({ entry }) => entry))
+  for (const entry of lost) if (!known.has(entry)) bad.add(Number(/\d+/.exec(decodeName(entry.nameBytes))[0]))
+  return {
+    json,
+    samples: new Map(wavSpecs.filter(({ wav }) => wav).map(({ id, wav: { rate, channelCount, frames } }) => [id, { rate, sides: channelCount, frames }])),
+    broken: [...bad],
+  }
+}
+
+/** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
+export async function unpack(jsonName, blob, otherName, otherError) {
+  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, otherName, otherError)
   const samples = new Map()
   let workBytes = 0
   let workItems = 0
@@ -750,6 +781,6 @@ export async function unpack(jsonName, blob, otherName, otherError) {
     }
   }
 
-  const plugins = await readSounds(entries, (entry) => readSlice(blob, entry.dataOffset, entry.size))
+  const plugins = await readSounds(entries, readEntry(blob))
   return plugins ? { json, samples, plugins } : { json, samples }
 }

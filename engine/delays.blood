@@ -86,17 +86,18 @@ priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64]) -
     let start = at
     let before = 0u64
     for i in c.first..c.limit {
-        if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.num.max(0, m.keys[m.key_of[i]].comes(begins, done) - before.to_i64()).to_u64()) }
+        if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.num.max(0, m.keys[m.key_of[i]].comes(begins, done) + m.ahead[i].to_i64() - before.to_i64()).to_u64()) }
         before += m.lags[i]
     }
     start = std.num.min(start, at + MAX_DELAY)
     let here = start
     for i in c.first..c.limit {
-        m.late[i] = here
+        // `here` is behind the Split already for what is in its branches.
+        m.late[i] = here - m.ahead[i]
         if m.key_of[i] != NO_UNIT {
             let k = m.key_of[i]
             let comes = m.keys[k].comes(begins, done)
-            m.keys[k].delay = std.num.clamp(here.to_i64() - comes, 0, MAX_DELAY.to_i64()).to_u64()
+            m.keys[k].delay = std.num.clamp(m.late[i].to_i64() - comes, 0, MAX_DELAY.to_i64()).to_u64()
         }
         here += m.lags[i]
     }
@@ -222,6 +223,7 @@ priv fn swap_lines(mut m: Mix, mut old: Mix) {
         }
     }
     for k in mut m.keys { if k.previous is .Some(i) { std.mem.swap(mut k.line, mut old.keys[i].line) } }
+    swap_forks(mut m, mut old)
     for o in mut m.outsides {
         if old.outsides.view_of().find_index({ x => x.id == o.id && x.delay == o.delay }) is .Some(i) { std.mem.swap(mut o, mut old.outsides[i]) }
     }
