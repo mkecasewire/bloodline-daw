@@ -4,7 +4,8 @@
 
 ## Add and arrange effects
 
-An effect changes the sound of all that a track plays. Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect.
+An effect changes the sound of all that a track plays. Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect, or type a part of its name, such as
+“comp”, and press **Enter**. In the mixer every strip has its own **+ Add**.
 It goes after the selected effect. The sound passes down the list in order.
 A chain holds up to 16 effects. See [VST3 plugins](plugins.md) for other effects.
 
@@ -145,6 +146,10 @@ had. After a change of your own the button says **Modified**.
 A good vocal sound is several effects in the right order. Open **FX** on a track, a group or Main and click **Chains**. Below
 your own chains are the ready ones, in groups: voice, drums, bass, guitar, keys, special ones such as an old tape or a
 telephone, and careful ones for Main. A line under each name says what it does. Click one to put it on the track.
+
+Eight chains for voice, drums and bass begin with a **Split**, so that a part of the sound stays as it is: **Clean low, dirty top** distorts
+only the upper part of a bass, and **Voice and two shadows** leaves the voice alone in the middle. Change **Volume** of a branch in the
+**Split** to have more or less of it.
 
 If the track has effects already, choose **Put behind** to add the new ones after them, or **Replace them** to take the old ones
 out. Effects on notes, such as an arpeggiator, stay either way. One **Undo** takes everything back.

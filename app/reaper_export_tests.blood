@@ -103,6 +103,18 @@ test "clips that blend overlap, and one at another speed keeps its pitch" {
     assert matches(clips[2].rate, 2.0) && clips[2].semitones == -2.0 && clips[2].preserve_pitch && matches(clips[2].dur, 4.0) && matches(clips[2].fade_in, 0.5)
 }
 
+test "muted clips of audio and notes are muted items" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "Pad", 8.0)
+    let t = m.song.add_track("Pads") ?? 0
+    let a = m.song.add_clip(t, id, 0.0) ?? 0
+    let b = m.song.add_note_clip(t, "Riff", 20.0, 2.0, [.{ start: 0.5, length: 1.0, pitch: 60 }]) ?? 0
+    assert m.song.add_clip(t, id, 40.0).is_some() && m.song.set_clip_gain(a, 0.5) && m.song.set_clip_mute([a, b], true)
+    let (_, text) = saved(mut m)
+    let track = reaper.read(std.bytes.of_str(text))?.tracks[0].clone()
+    assert [(c.mute, c.gain) for c in track.clips] == [(true, 0.5), (false, 1.0)] && text.split("MUTE 1 0").count({ _ => true }) == 3
+}
+
 test "notes, tempo changes, meters, parts, lanes and sends" {
     let m = Model.new(1280.0, 800.0)
     let echo = m.song.add_return("Echo") ?? 0

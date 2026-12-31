@@ -1,0 +1,6 @@
+/// Plays the ornaments of written music out as notes, for `scoreread` and `abc`. No UI, no host access.
+Package {
+    name: "ornaments"
+    caps: []
+    deps: []
+}

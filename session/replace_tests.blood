@@ -104,3 +104,25 @@ test "the audio of a cell is replaced like that of a clip, in one step, and stan
     assert !s.replace_audio(noted, made, 0.0, 3.0) && !s.replace_audio(cell, made, 0.0, 4.0)
     assert s.clear_cell(row, 2) && !s.replace_audio(cell, made, 0.0, 3.0)
 }
+
+test "clips move to new versions of their recordings with their lines and blends, and copies that were not chosen stay" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 2.0, 4.0)
+    let b = put_clip(mut s, 1, 4.0, 6.0)
+    assert s.crossfade(a, b, 0.1) is .Done && s.set_level_line(b, [LevelPoint { at: 1.0, level: 0.5 }, LevelPoint { at: 2.0, level: 1.5 }])
+    let copy = s.duplicate_linked([b])[0]
+    let (x, y, z) = (clip_with(s, a), clip_with(s, b), clip_with(s, copy))
+    let from = 0.25
+    let made = add_sample(mut s, 64000)
+    let before = s.save()
+    // Nothing moves if one does not fit.
+    assert !s.use_recordings([a, b], [NewRecording { old: x.sample, from: 50.0, sample: made }]) && s.save() == before
+    assert s.use_recordings([a, b], [NewRecording { old: x.sample, from, sample: made }])
+    let (p, q) = (clip_with(s, a), clip_with(s, b))
+    assert p.sample == made && q.sample == made && p.offset == x.offset - from && q.offset == y.offset - from
+    assert p.cross_out == x.cross_out && p.cross_out > 0.0 && q.cross_in == y.cross_in && q.start == y.start && q.dur == y.dur
+    assert q.level_at(q.offset + 0.5) == y.level_at(y.offset + 0.5) && clip_with(s, copy) == z
+    assert s.undo() && s.save() == before
+}
+
+priv fn clip_with(s: Session, id: u32) -> Clip { if s.clip(id) is .Some(c) { c.to_owned() } else { s.p.clips[0].clone() } }
