@@ -239,11 +239,11 @@ pub fn Model.drop_unseen(mut m: Model) {
     let live: Map<u32, bool> = Map.new()
     for t in m.song.project().tracks { if m.hides(t.id) { live.insert(t.id, true) } }
     m.views.hidden = live
-    for id in m.picked.clone() { if m.song.clip(id) is .Some(c) { let track = c.track; m.unhide(track) } }
+    for id in m.picked.clone() { if m.song.clip(id) is .Some(c) { let track = c.track; if m.hides_wholly(track) { m.unhide(track) } } }
     // There all tracks are in sight.
     if m.launch.open || m.mixer && m.views.whole_desk { return }
     if m.range is .Some(r) {
-        let tracks = [id for id in r.tracks if !m.hides(id)]
+        let tracks = [id for id in r.tracks if !m.hides_wholly(id)]
         m.range = if tracks.is_empty() { .None } else { .Some(Range { from: r.from, to: r.to, tracks }) }
     }
     let chosen = [id for id in m.tracks_picked if !m.hides(id)]

@@ -169,7 +169,8 @@ priv fn aim_tone(mut t: Tone, n: Note, v: Values, course: Course, rate: f64, ste
     let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + sway.octaves + n.brighter(v)
     // Q from 0.71, which has no peak, to 16.
     let q = audio.fast_exp2((4.5 * v.now(SYNTH_RESONANCE) - 0.5).to_f32())
-    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide)
+    // The voices run at this rate for a song at 48,000 Hz too, so there is nothing to match.
+    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide, false)
     let width = v.now(SYNTH_WIDTH)
     t.width.aim((std.f64.clamp(width + sway.shape / 2.0, 0.05, 0.95) - width).to_f32(), steps, jump)
     t.level.aim(sway.level.to_f32(), steps, jump)

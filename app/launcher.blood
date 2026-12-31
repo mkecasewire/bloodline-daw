@@ -275,8 +275,8 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             m.launch.focus = true
         }
         .Do { action } => {
-            m.launch.grid.emit(action, g)
-            m.grid_action()
+            if action is .Launch { if m.clip_at(m.cursor_place()) is .Some(id) { let _ = m.launch_cell(id) } }
+            else { m.launch.grid.emit(action, g); m.grid_action() }
             m.launch.focus = m.menu is .None && m.edit.is_none()
         }
         .Once { on } => if m.cursor_place() is .Some(p) { let _ = m.song.set_cell_once(p.row, p.track, on) }
@@ -330,7 +330,7 @@ pub fn Model.grid_action(mut m: Model) {
     let track = if at.col < m.launch.grid.tracks.len() { m.launch.grid.tracks[at.col].id } else { 0 }
     let row = if at.row < m.launch.grid.rows.len() { m.launch.grid.rows[at.row].id } else { 0 }
     match action {
-        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.launch_cell(id) }
+        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.press_cell(id, 0) }
         .LaunchRow => m.launch_row(row)
         .Stop => if track != 0 {
             let stop = from is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip.is_none()
@@ -417,12 +417,13 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
     true
 }
 
-/// Launches a cell, and with it the tracks that play the notes of its track.
-pub fn Model.launch_cell(mut m: Model, clip: u32) -> bool {
-    m.press_cell(clip, 0)
-}
+/// Launches a cell, and with it the tracks that play the notes of its track. For a menu or a command, which nobody lets go of:
+/// a cell that plays while it is held goes on like any other.
+pub fn Model.launch_cell(mut m: Model, clip: u32) -> bool { m.start_cell(clip, .None) }
 
-fn Model.press_cell(mut m: Model, clip: u32, input: u64) -> bool {
+fn Model.press_cell(mut m: Model, clip: u32, input: u64) -> bool { m.start_cell(clip, .Some(input)) }
+
+priv fn Model.start_cell(mut m: Model, clip: u32, by: Option<u64>) -> bool {
     let .Some(c) = m.song.cell_of(clip) else { return false }
     let .Some(x) = c.clip else { return false }
     let track = c.track
@@ -431,9 +432,10 @@ fn Model.press_cell(mut m: Model, clip: u32, input: u64) -> bool {
     if settings.mode == 2 && ((p.seq > 0.0 && p.next == clip.to_f64()) || (p.seq <= 0.0 && p.now == clip.to_f64())) {
         return m.stop_cell(track, settings.timing)
     }
-    let gate = settings.mode == 1 || settings.mode == 3
+    let gate = by.is_some() && (settings.mode == 1 || settings.mode == 3)
+    let input = by ?? 0
     if gate && m.launch.gates.view_of().any({ x => x.0 == input }) { return true }
-    let style = settings.timing + if settings.mode == 3 { 16 } else { 0 } + if settings.legato { 32 } else { 0 }
+    let style = settings.timing + if gate && settings.mode == 3 { 16 } else { 0 } + if settings.legato { 32 } else { 0 }
     if !m.send_launch(GO, clip.to_f64(), style.to_f64()) { return false }
     m.launch.gates.retain { g => g.1 != track }
     if gate { m.launch.gates.push((input, track, clip)) }

@@ -1,0 +1,31 @@
+/// How a finger makes one voice brighter or duller while it sounds.
+namespace strings
+
+// Octaves of level that its overtones gain or lose at most, and where they begin, as a multiple of the pitch.
+priv const SHINE_OCTAVES: f64 = 1.5
+priv const SHINE_FROM: f64 = 4.0
+
+/// A shelf over the overtones of a note. At rest it changes nothing.
+@derive(Copy)
+pub struct Shine {
+    priv more: f64 = 0.0
+    priv pull: f64 = 0.0
+    priv low: f64 = 0.0
+}
+
+/// At rest.
+pub fn Shine.new() -> Shine { Shine {} }
+
+/// From −1 for dull to 1 for bright, for a note of so many Hz.
+pub fn Shine.set(mut s: Shine, by: f64, hz: f64, rate: f64) {
+    s.more = if by == 0.0 { 0.0 } else { std.f64.exp2(SHINE_OCTAVES * by) - 1.0 }
+    s.pull = 1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(SHINE_FROM * hz / rate, 0.3))
+}
+
+/// The next sample.
+@inline
+pub fn Shine.next(mut s: Shine, x: f64) -> f64 {
+    if s.more == 0.0 { return x }
+    s.low += s.pull * (x - s.low)
+    x + s.more * (x - s.low)
+}
