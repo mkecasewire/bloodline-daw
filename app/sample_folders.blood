@@ -367,7 +367,7 @@ pub fn Model.list_marked(m: Model, mut rows: Vec<BuiltinRow>) {
 pub fn Model.list_own(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
     let mine: Vec<u32> = []
     for s in m.own.book.sounds {
-        let text = std.text.lower("${s.name} ${s.folder} ${s.tags} ${s.description} my sounds")
+        let text = std.text.lower("${s.name} ${s.folder} ${s.tags} my sounds")
         if words.all({ w => text.contains(w) }) { mine.push(s.id) }
     }
     if !mine.is_empty() {

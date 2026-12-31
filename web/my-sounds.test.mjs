@@ -290,7 +290,7 @@ test('library details survive a stale window and a file round trip with the orig
   const first = await withBell()
   const second = page()
   await second.sounds.start()
-  const saved = { ...bell.sounds[0], favourite: true, folder: 'Keys', tags: 'soft glass', description: 'Long release' }
+  const saved = { ...bell.sounds[0], favourite: true, folder: 'Keys', tags: 'soft glass' }
   first.change({ ...bell, sounds: [saved] })
   await first.sounds.keep()
   second.change({ ...bell, sounds: [{ ...bell.sounds[0], folder: 'Other' }] })

@@ -67,7 +67,7 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
 
 Open [My sounds](app) from the same lists or with **Ctrl+K**. Click a star to keep a favourite.
-Choose **Rename** to change the name, group, search words or short description. **Replace** keeps
+Choose **Rename** to change the name, group or search words. **Replace** keeps
 these details while updating the sound. Search for several words together, or choose **Favourites**.
 Sort by **Name**, **Date** (most recently added first) or **Group**.
 
