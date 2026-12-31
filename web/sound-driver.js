@@ -1,4 +1,5 @@
 // The choice of an ASIO driver: a setting of this browser, `soundDriver`, with { id, name, rate, buffer, pair }. `web/audio.js` plays through it.
+// Another pair can be the second output, which `web/second-output.js` keeps in the setting `second` as { kind: 'driver', id, at, name }.
 // See docs/design/sound-driver.md and app/sound_driver.blood.
 import { driverMargin } from './driver-worker.js'
 import { COMPANION, SYSTEM } from './plugins.js'
@@ -43,6 +44,7 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
   let output = null
   let words = ''
   let turn = 0
+  let opening = false
   const wanted = () => {
     const kept = settings.get('soundDriver')
     return typeof kept?.id === 'string' && typeof kept.name === 'string' ? kept : null
@@ -91,13 +93,23 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
     return { rate, buffer, pair }
   }
 
+  /** The pair that has the second output, or null. Main keeps its own pair. */
+  function secondPair(pair) {
+    const kept = settings.get('second')
+    const fits = kept?.kind === 'driver' && kept.id === wanted().id && Number.isInteger(kept.at) && kept.at >= 0 && kept.at < pairsOf(device).length
+    return fits && kept.at !== pair ? kept.at : null
+  }
+
   async function start(mine, asked) {
     const { rate, buffer, pair } = fitting(asked)
     const { id, name } = wanted()
     const inputs = device.listening ? device.inputs.slice(0, MOST_INPUTS).map((_, i) => i) : []
+    const second = secondPair(pair)
+    const two = (at) => [2 * at, 2 * at + 1]
     let why = ''
     const made = await audio.useDriver({
-      key: settings.get('companionKey'), id, rate, buffer, inputs, outputs: device.outputs.length > 1 ? [2 * pair, 2 * pair + 1] : [0],
+      key: settings.get('companionKey'), id, rate, buffer, inputs,
+      outputs: device.outputs.length > 1 ? [...two(pair), ...(second === null ? [] : two(second))] : [0],
       onLate: () => { if (mine === turn && output) tell() },
       onReset: () => { if (mine === turn) take() },
       onGone(reason) {
@@ -107,9 +119,10 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
     })
     if (mine !== turn) return true
     if (!made) return why || 'It did not open'
-    output = { info: made.info, panel: made.panel, pair }
+    output = { info: made.info, panel: made.panel, pair, second }
     settings.set('soundDriver', { id, name, rate, buffer, pair })
     words = ''
+    opening = false
     trouble('')
     tell()
     return true
@@ -117,6 +130,7 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
 
   function stopped(why) {
     output = null
+    opening = false
     words = `${line(why).replace(/[.\s]*$/, '.')}\nThe sound comes from the browser. Press the name to try again.`
     tell()
   }
@@ -132,6 +146,7 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
     }
     const mine = ++turn
     output = null
+    opening = true
     words = 'Opening the driver. If the companion asks about inputs,\nanswer in its window.'
     tell()
     try {
@@ -202,6 +217,7 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
         turn++
         settings.set('soundDriver', undefined)
         output = device = null
+        opening = false
         words = ''
         trouble('')
         await audio.useDriver(null)
@@ -221,6 +237,18 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
       if (argument >= 2000) return take({ pair: place }, true)
       if (argument >= 1000) return take({ buffer: buffersAt(rate, buffer)[place] }, true)
       return take({ rate: device.rates[place] }, true)
+    },
+
+    /** What the second output can have while a driver plays: `{ id, second, pairs }` with the free pairs as `{ at, name }`. Else null, or 'opening'. */
+    running() {
+      if (!output) return opening ? 'opening' : null
+      const pairs = pairsOf(device).map((name, at) => ({ at, name: `Outputs ${2 * at + 1} and ${2 * at + 2}: ${name}` }))
+      return { id: wanted().id, second: output.second, pairs: pairs.filter(({ at }) => at !== output.pair) }
+    },
+
+    /** Opens the driver again if the setting `second` asks for other outputs than it has now. */
+    async second() {
+      if (output && output.second !== secondPair(output.pair)) await take({}, true)
     },
 
     /** Request 462. */

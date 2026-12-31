@@ -318,3 +318,129 @@ test('a seek across three recordings keeps the playing piece and lookahead ahead
   assert.deepEqual(resident, new Set(['3/6', '3/7']))
   assert.deepEqual(dropped, ['3/5'])
 })
+
+test('removed pending clips are excluded from missing until re-added', async () => {
+  let resolveLoad
+  const uploads = createUploads({
+    read: () => new Promise((resolve) => { resolveLoad = resolve }),
+    playhead: () => 0,
+    send: async () => ({ ok: true }),
+    clock: () => 100,
+  })
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  uploads.want(new Map(), assert.fail)
+  assert.deepEqual(uploads.missing(0), [])
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  resolveLoad?.(null)
+  await settled()
+})
+
+/** Two recordings of three minutes that the store gives in parts. `heard` has the chunks as they arrive, and `read` what was read, in chunks. */
+function inParts(format) {
+  const LENGTH = 180
+  const it = { now: 0, read: [], heard: new Map([[1, []], [2, []]]) }
+  const sound = (at, count) => Float32Array.from({ length: count }, (_, i) => Math.floor((at + i) / CHUNK))
+  const part = (id, at, count) => {
+    it.read.push([id, at / CHUNK, count / CHUNK])
+    return { rate: RATE, channels: [sound(at, count)] }
+  }
+  it.uploads = createUploads({
+    readers: 2,
+    info: async () => ({ rate: RATE, frames: LENGTH * RATE, channels: 1, format }),
+    load: async (id, soon) => {
+      const [from, to] = soon ? [Math.floor(soon[0]), Math.ceil(soon[1])] : [0, LENGTH]
+      return { ...part(id, from * CHUNK, (to - from) * CHUNK), frames: LENGTH * RATE, at: from * CHUNK }
+    },
+    readRange: async (id, at, count) => part(id, at, count),
+    request: async ({ type, id, at, parts }) => {
+      if (type === 'write') {
+        assert.ok(parts[0].every((x) => x === at / CHUNK))
+        it.heard.get(id).push(at / CHUNK)
+        if (it.jump && it.heard.get(id).length === 5) it.now = it.jump
+      }
+      return { ok: true }
+    },
+    playhead: () => it.now,
+    makeRoom() {},
+  })
+  it.arrive = async () => {
+    it.uploads.want(new Map([1, 2].map((id) => [id, [clip(0, 0, LENGTH)]])), assert.fail)
+    while (it.uploads.arriving().length) await settled()
+  }
+  return it
+}
+
+test('of a recording that is stored in parts nothing is read twice, and its start comes first', async () => {
+  for (const format of [undefined, 'flac']) {
+    const it = inParts(format)
+    await it.arrive()
+    assert.deepEqual(it.read, [[1, 0, 30], [2, 0, 30], [1, 30, 150], [2, 30, 150]])
+    for (const chunks of it.heard.values()) assert.deepEqual(chunks, Array.from({ length: 180 }, (_, i) => i))
+  }
+})
+
+test('after a jump far into the song what is heard there comes first, and nothing of the sound is missing', async () => {
+  for (const format of [undefined, 'flac']) {
+    const it = inParts(format)
+    it.jump = 150
+    await it.arrive()
+    for (const chunks of it.heard.values()) {
+      // At most what was on its way comes before it.
+      const place = chunks.indexOf(150)
+      assert.ok(place < 10, `${place} chunks came before it`)
+      assert.deepEqual(chunks.slice(place, place + 30), Array.from({ length: 30 }, (_, i) => 150 + i))
+      assert.deepEqual([...chunks].sort((a, b) => a - b), Array.from({ length: 180 }, (_, i) => i))
+    }
+  }
+})
+
+test('while the song plays there is a chunk for each of the four blocks that a sound card asks for at once', async () => {
+  for (const [playing, most] of [[false, 2], [true, 4]]) {
+    let flying = 0
+    const uploads = createUploads({
+      readers: 1,
+      load: async () => ({ rate: RATE, channels: [new Float32Array(20 * CHUNK)] }),
+      request: ({ type }) => type === 'begin' ? Promise.resolve({ ok: true }) : new Promise(() => flying++),
+      // The clip comes long after the playhead, so nothing is in a hurry.
+      playhead: () => 0,
+      playing: () => playing,
+      makeRoom() {},
+    })
+    uploads.want(new Map([[1, [clip(1000, 0, 20)]]]), assert.fail)
+    await settled()
+    assert.equal(flying, most)
+  }
+})
+
+test('the start of the loop is needed soon when playback is about to jump back to it, and is waited for', async () => {
+  const written = [], answers = []
+  const uploads = createUploads({
+    readers: 1,
+    // Whoever reads only what follows the playhead never gets the rest.
+    load: async (id, soon) => {
+      if (!soon) return new Promise(() => {})
+      const at = Math.floor(soon[0]) * CHUNK
+      return { rate: RATE, frames: 90 * CHUNK, at, channels: [new Float32Array(Math.ceil(soon[1]) * CHUNK - at)] }
+    },
+    request: (message) => message.type === 'begin' ? Promise.resolve({ ok: true }) : new Promise((resolve) => {
+      written.push(message.at / CHUNK)
+      answers.push(() => resolve({ ok: true }))
+    }),
+    playhead: () => 70,
+    loop: () => ({ start: 0, end: 70.1 }),
+    makeRoom: assert.fail,
+  })
+  uploads.want(new Map([[7, [clip(0, 0, 90)]]]), assert.fail)
+  await settled()
+  assert.deepEqual(written, [70, 0])
+  answers.shift()()
+  for (let i = 0; i < 30 && uploads.missing(70).length; i++) {
+    await settled()
+    answers.shift()?.()
+    await settled()
+  }
+  assert.deepEqual(uploads.missing(70), [])
+  for (const second of [0, 5, 9, 70, 75, 80]) assert(written.includes(second), `second ${second} came first`)
+})

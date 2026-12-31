@@ -72,8 +72,15 @@ installer must not take them. A file that was opened, dropped or chosen goes the
 [electron-builder](https://github.com/electron-userland/electron-builder) (MIT) with NSIS (zlib licence). Welcome, licence, folder, shortcuts, progress, **Start Bloodline**. For this user alone, so Windows does not ask for an
 administrator. The program goes to `%LOCALAPPDATA%\Programs\Bloodline`.
 
+Both Windows packaging commands require the companion executable. Before an update or uninstall, the wizard uses native
+PowerShell to ask only the installed copy to close. If it cannot check the path or the program stays open, setup stops.
+
+An update runs the old uninstaller. A temporary subkey under each shared **Open with** list protects other programs’ values
+from older uninstallers that checked only for subkeys. The new installer removes its temporary entries. The uninstaller
+removes only Bloodline’s values and checks both values and subkeys before removing a shared key.
+
 **Uninstalling** removes the program, the kinds of files and all else that was registered. It asks about the songs, with **Keep them** as the default. An update never asks and never touches them.
-`Documents\Bloodline` always stays.
+`Documents\Bloodline` always stays. Only a full uninstall clears the updater cache.
 
 The name of the program for Windows is `io.github.mkecasewire.bloodline`, in electron-builder's `appId`. It must never change, or an update installs a second copy.
 

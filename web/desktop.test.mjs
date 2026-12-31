@@ -68,3 +68,54 @@ test('a Linux package requiring manual updates offers the release page only on r
   assert.equal(opened, 1)
   assert.deepEqual(messages, [])
 })
+
+test('a Mac is told what to do with the new version, and a broken release only on request', async t => {
+  let release = {}, daily, button
+  const messages = [], asked = []
+  globalThis.bloodlineDesktop = {
+    async ask(name, version) {
+      if (name === 'about') return { version: '0.1.0', packaged: true }
+      if (name === 'downloadUpdate') { asked.push(version); return { page: 'mac' } }
+      if (release) return release
+      throw Error('Incomplete release')
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  t.mock.method(globalThis, 'setInterval', work => { daily = work })
+  const { desktopUpdates } = await import('./desktop.js?mac')
+  desktopUpdates({
+    settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
+    offer(text, label, act) { button = { text, label, act } },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  release = null
+  await daily()
+  assert.equal(button, undefined)
+  assert.deepEqual(messages, [])
+  release = { version: '0.1.1', page: 'mac' }
+  await daily()
+  assert.equal(button.label, 'Open release page')
+  const steps = /close Bloodline.*Applications.*Replace.*Open Anyway.*songs stay/
+  assert.match(button.text, /^Bloodline 0\.1\.1 is available\./)
+  assert.match(button.text, steps)
+  assert.deepEqual(asked, [])
+  const { act } = button
+  button = undefined
+  await act()
+  assert.deepEqual(asked, ['0.1.1'])
+  assert.match(button.text, steps)
+  assert.deepEqual(messages, [])
+})
+
+test('on a Mac the menu bar runs commands of the page, and a refused microphone is not blamed on a browser', async t => {
+  let menu
+  globalThis.bloodlineDesktop = { system: 'darwin', on: (name, work) => { assert.equal(name, 'menu'); menu = work } }
+  t.after(() => delete globalThis.bloodlineDesktop)
+  const mac = await import('./desktop.js?menu')
+  const run = []
+  mac.followMenu(name => run.push(name))
+  menu('Undo')
+  assert.deepEqual(run, ['Undo'])
+  assert.equal(mac.inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'macOS does not let Bloodline use the microphone.')
+  assert.equal(mac.inputProblem({ message: 'No input' }), 'No input')
+})

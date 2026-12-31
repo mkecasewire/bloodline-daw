@@ -170,7 +170,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
+- **Print a score.** View the song or one part on A4 or Letter paper. The tempo stands above it. [Show as sheet music](app) See [Sheet
   music](sheet-music.md).
 - **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and
   more staves fit on a page. See [Sheet music](sheet-music.md).
@@ -188,6 +188,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
   long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
+- **Give the headphones their own outputs of an ASIO interface.** Choose another pair of the driver for the click and what you mark **Listen
+  first**, exactly in time with Main. [Second output…](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
@@ -487,6 +489,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
+- **Know a track by its colour.** Drums, basses, voices and seven other kinds get a colour each, in a whole song at once or by
+  itself for new tracks. A small drawing beside the name shows the kind. [Colour tracks by kind…](app) See [Arrange
+  audio](arrangement.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -1224,6 +1229,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
+  undo takes back all of it, and five are there to start with. [My chains…](app) See [Keyboard and mouse
+  shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or
   REAPER, and see first what changes. [Preferences: Keyboard](app) See [Keyboard and mouse shortcuts](shortcuts.md).
 - **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its
@@ -1246,7 +1254,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
-- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+- **Tell tracks apart without relying on hue.** **Easy to tell apart**, under **Colours of tracks…**, shows neighbouring colours in different
   brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
   automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and

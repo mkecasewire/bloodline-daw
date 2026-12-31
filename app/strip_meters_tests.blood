@@ -1,0 +1,108 @@
+namespace app;
+
+// A song that moves by itself in the mixer: a lane on the level, motions on a send and an equaliser, and a compressor.
+priv fn moving_strips() -> Rig {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let back = r.m.song.add_return("Echo") ?? 0
+    assert r.m.song.set_send(a, back, 0.5)
+    let level = session.Control { track: a, target: 0, param: 0 }
+    assert r.m.song.add_point(level, 0.0, 0.1) && r.m.song.add_point(level, 8.0, 1.5)
+    let eq = r.m.song.add_effect(a, catalog.EQUALISER, 0) ?? 0
+    assert r.m.song.add_effect(a, catalog.COMPRESSOR, 1).is_some()
+    let of = session.Control { track: a, target: eq, param: 1 }
+    assert r.m.song.set_motion(of, session.Motion { param: 1, shape: 0, beats: 2.0, depth: 0.5 })
+    r.m.mixer = true
+    r.redraw()
+    r
+}
+
+// The colours and places of all blocks and lines, and the words.
+priv fn strip_picture(r: Rig) -> str {
+    let quads: str = ""
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        quads.push("${at[0]} ${at[1]} ${at[2]} ${at[3]};")
+    }
+    let bytes = Vec.filled<u8>(60000, 0)
+    let _ = r.s.copy_text(mut bytes)
+    "$quads${r.s.shell.core.fb.strokes.len()} $bytes"
+}
+
+priv fn strips_hear(mut r: Rig, compressor: u32, i: u64) {
+    if i == 0 { r.m.transport(0.0, true) }
+    r.m.meters([(0.1 * (i % 7).to_f64()).to_f32() for _ in 0..8])
+    assert r.m.effect_cuts([compressor.to_f64(), 2.0 * (i % 4).to_f64()])
+    r.s.win.invalidate()
+}
+
+test "strips kept while a song plays look the same as strips drawn anew" {
+    let (kept, anew) = (moving_strips(), moving_strips())
+    let compressor = kept.m.song.project().tracks[0].effects[1].id
+    let last = strip_picture(kept)
+    for i in 0..12u64 {
+        strips_hear(mut kept, compressor, i)
+        strips_hear(mut anew, compressor, i)
+        anew.m.still += 1
+        kept.send(0, 0, 0.0, 0.0)
+        anew.send(0, 0, 0.0, 0.0)
+        let now = strip_picture(kept)
+        assert now == strip_picture(anew) && now != last && now.contains(" 25.0;")
+        last = move now
+    }
+}
+
+test "while only the meters move, the strips are not drawn again" {
+    let r = Rig.new()
+    r.m.mixer = true
+    r.redraw()
+    r.m.transport(0.0, true)
+    r.m.meters([0.5f32 for _ in 0..6])
+    let a = r.m.song.project().tracks[0].clone()
+    let before = r.m.strip_stamp(a.id, a.effects, 110.0)
+    r.send(0, 0, 0.0, 0.0)
+    r.m.meters([0.2f32 for _ in 0..6])
+    r.send(0, 0, 0.0, 0.0)
+    assert r.m.strip_stamp(a.id, a.effects, 110.0) == before
+    let _ = on(mut r.m, Msg.ToggleMute { id: a.id }, ui.Cmds.new())
+    assert r.m.strip_stamp(a.id, a.effects, 110.0) != before
+}
+
+// How often the meters moved in 60 pictures that take this long.
+priv fn meter_moves(mut r: Rig, ms: u64) -> u64 {
+    r.m.meter_pace = MeterPace {}
+    r.m.transport(0.0, true)
+    let moved: u64 = 0
+    let last = -1.0f64
+    for i in 0..60u64 {
+        r.m.meters([0.01f32 * (i + 1).to_f32() for _ in 0..6])
+        r.t += ms * 1000000
+        r.m.tick(r.t)
+        let now = r.m.strip_level(0).now
+        if now != last { moved += 1 }
+        last = now
+    }
+    moved
+}
+
+test "meters move less often on a page that falls behind, and show the last level at rest" {
+    let r = Rig.new()
+    r.m.mixer = true
+    assert meter_moves(mut r, 16) == 60
+    let few = meter_moves(mut r, 90)
+    assert few > 20 && few < 40
+    // The rest of a strip waits with them.
+    let a = r.m.song.project().tracks[0].clone()
+    let turns: Vec<u64> = []
+    for _ in 0..20 {
+        r.t += 90000000
+        r.m.tick(r.t)
+        let now = r.m.strip_stamp(a.id, a.effects, 110.0)
+        if !turns.contains(now) { turns.push(now) }
+    }
+    assert turns.len() == 10
+    r.m.transport(1.0, false)
+    r.m.meters([0.25f32 for _ in 0..6])
+    r.m.tick(r.t + 1000000)
+    assert r.m.strip_level(0).now == 0.25
+}

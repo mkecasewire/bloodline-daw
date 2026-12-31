@@ -1,0 +1,87 @@
+/// The level meters of the mixer's strips, which are drawn apart from the rest so that the rest is kept while they move.
+namespace app;
+
+// Below this many seconds a picture the page keeps up again, and above the second it has fallen behind.
+priv const KEEPS_UP_S: f64 = 0.035
+priv const BEHIND_S: f64 = 0.05
+// Then all that moves in the strips does so this often, in seconds.
+priv const METERS_S: f64 = 0.15
+
+/// How often the meters and the faders of the strips move by themselves.
+pub struct MeterPace {
+    /// Seconds from one picture to the next, smoothed.
+    pub each: f64 = 0.0
+    pub behind: bool = false
+    /// Seconds since they last moved, and what they showed.
+    pub waited: f64 = 0.0
+    pub shown: Vec<Level> = []
+    /// Counts how often that was, so that a strip knows whether it is due.
+    pub turn: u64 = 0
+}
+
+/// Takes up the levels for the next picture, `passed` seconds after the last. A page that has fallen behind does so less often.
+pub fn Model.pace_meters(mut m: Model, passed: f64) {
+    if !m.clock.playing || !m.mixer { m.meter_pace = MeterPace {}; return }
+    let each = m.meter_pace.each * 0.9 + passed * 0.1
+    m.meter_pace.each = each
+    m.meter_pace.behind = each > BEHIND_S || (m.meter_pace.behind && each > KEEPS_UP_S)
+    m.meter_pace.waited += passed
+    if m.meter_pace.behind && m.meter_pace.waited < METERS_S { return }
+    m.meter_pace.waited = 0.0
+    m.meter_pace.turn += 1
+    m.meter_pace.shown = if m.meter_pace.behind { m.levels.clone() } else { [] }
+}
+
+fn Model.strip_level(m: Model, i: u64) -> Level {
+    let all = if m.meter_pace.behind { m.meter_pace.shown.view_of() } else { m.levels.view_of() }
+    if i < all.len() { all[i] } else { Level {} }
+}
+
+/// The width at the right of a strip that its meters have.
+pub fn meters_room(narrow: bool) -> f64 { if narrow { 17.0 } else { 34.0 } }
+
+/// The meters beside the fader of a strip. `id` is 0 for the main track, and `first` the left channel's place in the levels.
+pub fn draw_meters(mut v: ui.View<Msg>, m: Model, id: u32, first: u64, w: f64, narrow: bool) {
+    let h = m.fader_h()
+    let long = h - 2.0 * FADER_PAD
+    v.stack("meters", ui.Box { w: px(w), h: px(m.fader_top() + h) }) { mut v =>
+        let (left, top) = (w - meters_room(narrow), m.fader_top() + FADER_PAD)
+        for i in 0..2 {
+            let x = left + 8.0 * i.to_f64()
+            block(mut v, x, top, 6.0, long, rgb(METER))
+            let high = std.f64.round(long * fader_at(m.strip_level(first + i).now))
+            block(mut v, x, top + long - high, 6.0, high, rgb(METER_LEVEL))
+        }
+        // The highest level since the last reset.
+        let held = m.looks.held.get_cloned(id) ?? 0.0
+        let peak = std.f64.round(long * fader_at(held))
+        if peak >= 2.0 { for x in [0.0f64, 8.0] { peak_mark(mut v, left + x, top + long - peak, 6.0, 2.0, held > 1.0) } }
+        limit_line(mut v, left, top - FADER_PAD + fader_y(long, 1.0), 14.0)
+    }
+}
+
+/// How far the line under an effect reaches that turns down, of `most`.
+pub fn Model.cut_w(m: Model, device: u32, most: f64) -> f64 { std.f64.round(most * std.f64.min(1.0, m.looks.cut(device) / CUT_RANGE)) }
+
+priv fn Model.mix_knob(m: Model, h: u64, knob: Knob) -> u64 {
+    let out = mix(mix(h, m.knob(knob).to_bits()), m.control_ink(m.control_of(knob), 0).to_u64())
+    if m.knob_swing(knob) is .Some(x) { mix(mix(mix(out, x.low.to_bits()), x.high.to_bits()), (x.now ?? -1.0).to_bits()) } else { out }
+}
+
+/// Everything that a strip shows besides its meters. Whatever moves in it by itself while a song plays belongs here; the
+/// rest moves `still` on.
+pub fn Model.strip_stamp(m: Model, id: u32, chain: [session.Device], w: f64) -> u64 {
+    let h = mix(mix(mix(m.still, m.song.revision()), w.to_bits()), if m.overs.contains(id) { 1 } else { 0 })
+    if m.meter_pace.behind { return mix(h, m.meter_pace.turn) }
+    h = mix(h, (m.looks.held.get_cloned(id) ?? 0.0).to_bits())
+    if id == 0 { h = m.mix_knob(h, .Master) } else {
+        h = m.mix_knob(m.mix_knob(h, .Volume { id }), .Pan { id })
+        if m.looks.shows(.Sends) { for (to, _) in shown_returns(m) { h = m.mix_knob(h, .Send { track: id, to }) } }
+        if m.link_shift(id) is .Some((gain, _)) { h = mix(h, gain.to_bits()) }
+    }
+    for x in chain {
+        if m.looks.cut(x.id) > 0.0 { h = mix(mix(h, x.id.to_u64()), m.cut_w(x.id, w).to_bits()) }
+        if x.kind == catalog.EQUALISER && !x.motions.is_empty() { for y in m.moved(x).params { h = mix(h, y.to_bits()) } }
+    }
+    h
+}

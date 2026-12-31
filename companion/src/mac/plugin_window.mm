@@ -1,16 +1,51 @@
 // The window around a plugin's view on macOS. A Mac counts in points on every screen, and so does the plugin, so nobody is told a scale.
+// Started by the installed Bloodline, these windows follow it: before its window while it or a plugin is used, and hidden when it is.
 #include "system.h"
 #include "../platform.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include <cstdlib>
 #include <unistd.h>
 
 const char* const VIEW_TYPE = Steinberg::kPlatformTypeNSView;
 void* frame_interface (const char*) { return nullptr; }
 
-namespace { class Window; }
+namespace {
+
+class Window;
+
+/** The installed Bloodline, which hands over its number to the companion, and so to each helper. 0 for the separate companion. */
+pid_t bloodline () {
+	static const pid_t number = [] {
+		const char* text = getenv ("BLOODLINE_APP");
+		return text ? atoi (text) : 0;
+	} ();
+	return number;
+}
+
+/** Whether Bloodline is in front, or one of its plugins, each of which runs in a program of its own. */
+bool bloodline_is_used () {
+	NSRunningApplication* front = NSWorkspace.sharedWorkspace.frontmostApplication;
+	if (!front) return false;
+	NSString* ours = NSBundle.mainBundle.bundleIdentifier;
+	return front.processIdentifier == bloodline () || front.processIdentifier == getpid () || (ours && [front.bundleIdentifier isEqualToString:ours]);
+}
+
+/** The number of Bloodline's window on the screen that is seen now, or 0. macOS tells this without asking the user. */
+NSInteger bloodline_window () {
+	NSArray* all = CFBridgingRelease (CGWindowListCopyWindowInfo (kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+	for (NSDictionary* one in all) {
+		if ([one[(__bridge NSString*) kCGWindowOwnerPID] intValue] == bloodline () && [one[(__bridge NSString*) kCGWindowLayer] intValue] == 0) {
+			return [one[(__bridge NSString*) kCGWindowNumber] integerValue];
+		}
+	}
+	return 0;
+}
+
+} // namespace
 
 @interface PluginWindowWatcher : NSObject <NSWindowDelegate>
 @property (nonatomic) Window* owner;
+- (void)follow;
 @end
 
 void make_menu () {
@@ -44,14 +79,17 @@ public:
 		auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | (resizable ? NSWindowStyleMaskResizable : 0);
 		window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 800, 600) styleMask:style backing:NSBackingStoreBuffered defer:NO];
 		window.releasedWhenClosed = NO;
-		window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
+		// With the installed Bloodline it may come onto the screen that Bloodline fills. A browser that does so stays alone.
+		window.collectionBehavior = bloodline () ? NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary : NSWindowCollectionBehaviorFullScreenNone;
 		window.title = @(title.c_str ());
 		watcher = [PluginWindowWatcher new];
 		watcher.owner = this;
 		window.delegate = watcher;
+		if (bloodline ()) [watcher follow];
 	}
 	~Window () override {
 		watcher.owner = nullptr;
+		[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:watcher];
 		window.delegate = nil;
 		[window close];
 	}
@@ -87,6 +125,12 @@ public:
 		wanted = false;
 		[window orderOut:nil];
 		if (!NSApp.active) return;
+		if (bloodline ()) {
+			// Gives the keyboard back. The windows of other plugins stay.
+			NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:bloodline ()];
+			[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+			return;
+		}
 		// Gives the keyboard back to the browser.
 		[NSApp hide:nil];
 		left = NSProcessInfo.processInfo.systemUptime;
@@ -111,6 +155,28 @@ public:
 		events.closed ();
 	}
 
+	/** Another program came to the front, or Bloodline was hidden or shown, or another screen is seen. */
+	void follow () {
+		if (!wanted) return;
+		NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:bloodline ()];
+		if (!app || app.hidden) {
+			[window orderOut:nil];
+			return;
+		}
+		NSInteger below = bloodline_window ();
+		if (bloodline_is_used ()) {
+			window.level = NSFloatingWindowLevel;
+			// Follows Bloodline to where it fills the screen, but not to a desktop that Bloodline is not on.
+			if (!window.visible || (below && !window.onActiveSpace)) [window orderFrontRegardless];
+			return;
+		}
+		// Under the other program, but still over Bloodline. A window that changes its level comes before all others there.
+		if (window.level == NSNormalWindowLevel || !window.visible) return;
+		window.level = NSNormalWindowLevel;
+		if (below) [window orderWindow:NSWindowAbove relativeTo:below];
+		else [window orderBack:nil];
+	}
+
 private:
 	NSWindow* window;
 	PluginWindowWatcher* watcher;
@@ -120,6 +186,7 @@ private:
 	NSTimeInterval left {-1};
 
 	void bring () {
+		if (bloodline ()) window.level = NSFloatingWindowLevel;
 		[NSApp unhideWithoutActivation];
 		[window makeKeyAndOrderFront:nil];
 		// macOS may refuse to take the keyboard away from the browser. This puts the window above it in any case.
@@ -131,6 +198,17 @@ private:
 } // namespace
 
 @implementation PluginWindowWatcher
+- (void)follow {
+	NSNotificationCenter* center = NSWorkspace.sharedWorkspace.notificationCenter;
+	for (NSNotificationName name in @[NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
+			NSWorkspaceDidUnhideApplicationNotification, NSWorkspaceActiveSpaceDidChangeNotification]) {
+		[center addObserver:self selector:@selector (changed:) name:name object:nil];
+	}
+}
+- (void)changed:(NSNotification*)note {
+	(void) note;
+	if (self.owner) self.owner->follow ();
+}
 - (NSSize)windowWillResize:(NSWindow*)window toSize:(NSSize)wanted {
 	(void) window;
 	return self.owner ? self.owner->allowed (wanted) : wanted;

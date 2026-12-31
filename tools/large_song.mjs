@@ -35,14 +35,19 @@ function random(seed) {
   }
 }
 
-// Quiet decaying hits: eight loops of eight seconds and one recording of three minutes.
-function recordings(next) {
-  return Array.from({ length: 9 }, (_, i) => {
-    const long = i === 8
+// Quiet decaying hits: eight loops of eight seconds, one recording of three minutes and as many more as `takes` says. Those
+// have 16 bits like most recordings, so the app stores them as FLAC.
+function recordings(next, takes) {
+  return Array.from({ length: 9 + takes }, (_, i) => {
+    const long = i >= 8
     const pitch = 0.01 + 0.03 * next()
-    const channel = Float32Array.from({ length: RATE * (long ? 180 : 8) }, (_, at) =>
-      0.1 * Math.sin(at * pitch) * Math.exp(-(at % 12000) / 4000))
-    return { name: long ? 'Long take' : `Loop ${i + 1}`, rate: RATE, channels: long ? [channel] : [channel, channel] }
+    const channel = Float32Array.from({ length: RATE * (long ? 180 : 8) }, (_, at) => {
+      const value = 0.1 * Math.sin(at * pitch) * Math.exp(-(at % 12000) / 4000)
+      // Adding 0 turns -0 into 0, which FLAC does not have.
+      return i > 8 ? Math.round(value * 32768) / 32768 + 0 : value
+    })
+    const name = i > 8 ? `Take ${i - 8}` : long ? 'Long take' : `Loop ${i + 1}`
+    return { name, rate: RATE, channels: long ? [channel] : [channel, channel] }
   })
 }
 
@@ -56,13 +61,16 @@ async function template(wasm) {
   return { x, handle, save, close: () => ui.close() }
 }
 
-/** The JSON and the audio of the large song. The same seed gives the same song. */
-export async function largeSong(wasm, seed = 1, many = false) {
+/**
+ * The JSON and the audio of the large song. The same seed gives the same song. As many of its first audio tracks as `takes` says
+ * have one recording of three minutes each instead of their clips, like tracks that are frozen.
+ */
+export async function largeSong(wasm, seed = 1, many = false, takes = 0) {
   const next = random(seed)
   const app = await template(wasm)
   const { x, handle } = app
   const samples = new Map()
-  for (const sample of recordings(next)) {
+  for (const sample of recordings(next, takes)) {
     const id = lend(x, [new TextEncoder().encode(sample.name)], (p, n) =>
       x.app_import_begin(handle, p, n, RATE, sample.channels.length, sample.channels[0].length))
     assert(id)
@@ -143,13 +151,18 @@ export async function largeSong(wasm, seed = 1, many = false) {
     playing[i % playing.length].lanes.push({ target: 0, param: i < playing.length ? 0 : 1, points })
   }
 
-  const audio = [...samples.keys()], long = audio.pop()
+  const audio = [...samples.keys()], whole = audio.splice(9), long = audio.pop()
   const audioClips = (CLIPS - NOTE_TRACKS * NOTE_CLIPS) / AUDIO_TRACKS
   let n = 0
   for (const track of playing) {
     if (track.instrument) {
       const { clip } = sources[n++ % 3]
       for (let i = 0; i < NOTE_CLIPS; i++) clips.push({ ...clip, id: newId(), track: track.id, start: 8 * i, dur: 8 })
+      continue
+    }
+    const take = whole.shift()
+    if (take) {
+      clips.push({ ...window, id: newId(), track: track.id, sample: take, name: samples.get(take).name, start: 0, offset: 0, dur: 180, tempo: 0 })
       continue
     }
     // Clips lie on a grid of six beats and last four to six, so that some touch. Six beats are three seconds.
@@ -162,7 +175,7 @@ export async function largeSong(wasm, seed = 1, many = false) {
       })
     }
   }
-  assert.equal(clips.length, CLIPS)
+  if (!takes) assert.equal(clips.length, CLIPS)
   return finish({ name: 'Large song', bpm: BPM, tracks, clips })
 }
 
