@@ -425,7 +425,7 @@ async function drumSteps() {
   await click('Drum steps')
   for (const step of [1, 5, 9, 13]) await click(`Kick step ${step} · 0%`)
   await click('Add to song')
-  await click('Close the ideas')
+  await click('Close')
   await stored('the drum steps', p => p.clips.some(c => c.name === 'Drum steps' && c.start === 0))
 }
 

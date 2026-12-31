@@ -843,7 +843,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
         v.on_key(.Backspace, ui.Mods {}, Msg.Device { msg: .Remove })
         v.on_input(|move e| { pointer(m, e, .Device { id }) })
         v.row("switch", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 154.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            device_switch(mut v, x, .Plain, 21.0, "Effect ${i + 1}")
+            device_switch(mut v, x, .Plain, 21.0, "Place ${i + 1} in the chain")
         }
     }
 }
