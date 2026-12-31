@@ -173,7 +173,7 @@ priv fn Model.topic(m: Model) -> Option<Topic> {
 pub fn Model.explaining(m: Model) -> Option<str> {
     if m.explain_h() == 0.0 || !m.notice.is_empty() || m.taking() || m.cell_taking() { return .None }
     if !m.finger_hint.is_empty() { return .Some(m.finger_hint.clone()) }
-    if m.topic() is .Some(t) { m.explanation(t) } else { .None }
+    if m.topic() is .Some(t) { m.explanation(t).map({ move text => m.with_own_keys(text) }) } else { .None }
 }
 
 /// What a control does. `.None` if nobody has written it yet.
@@ -284,7 +284,7 @@ priv fn control_text(topic: Topic) -> str {
 /// The explanation of a control for its description, or nothing while explanations are off.
 pub fn Model.about(m: Model, topic: Option<Topic>) -> str {
     if !m.explain.on { return "" }
-    if topic is .Some(t) { m.explanation(t) ?? "" } else { "" }
+    if topic is .Some(t) { m.with_own_keys(m.explanation(t) ?? "") } else { "" }
 }
 
 /// The value of a control for screen readers, with its explanation behind it.

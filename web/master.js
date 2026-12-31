@@ -231,7 +231,7 @@ export function createFinish({ context, sample, readPlan, readSpan = () => ({}),
       if (!LOSSY.includes(format)) return tell(`${label}.`)
       const rate = rateOf(format, mine.rate)
       const channels = await decode(blob, rate).catch(() => null)
-      if (!channels) return tell(`${label}. This browser cannot read it back to check its peaks.`)
+      if (!channels) return tell(`${label}. Bloodline cannot read it back to check its peaks.`)
       const { words, over } = await heardAs(module, channels, rate, mine.report[CEILING])
       tell(label + (words || '.'), over)
     } catch (error) {

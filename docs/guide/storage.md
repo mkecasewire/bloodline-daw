@@ -91,6 +91,18 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Move songs to the installed program
+
+1. Open the project menu in the browser where you made the songs. Under **Other programs**, choose **Move to the Bloodline app…**
+   and **Back up**. This takes earlier versions and available plugin sound along. If there is no download link yet,
+   use **Project › Back up all songs…** and tick both choices as described above. Your songs stay in the browser.
+2. In the installed program choose **Bring songs from your browser…** on the empty screen or under **Other programs**
+   in the project menu. Backups in Downloads appear newest first. Open one to take all its parts together.
+   If you saved it elsewhere, choose all its files together. Check for missing files before going on.
+3. Tick what you want and choose **Bring back**. Settings can include your shortcuts, grooves and lists of key names.
+   Repeat for each web address where you have songs. Songs with names already here start unticked. If two different
+   songs have the same name, tick the second one and choose **Keep both**.
+
 ## Take your settings to another computer
 
 Shortcuts, colours and the like belong to one browser. Take them along in a file.
@@ -135,7 +147,12 @@ folder…** starts there.
 
 ## Keep copies in a folder
 
-Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+In the installed program, copies are on from the start. Bloodline makes a **Bloodline** folder in **Documents** with
+the first copy. Choose **Show in folder** under **Project** in the project menu or beside a song in **Songs…** to see
+its latest copy. Opening a recognised copy offers the saved song first. Choose **Open separate copy** to work on it separately.
+To change the folder or stop copying, open **Preferences** and choose **Files**. The originals stay in Bloodline.
+
+In a browser, let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
 ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
 
 1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser

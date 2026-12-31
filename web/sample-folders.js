@@ -145,7 +145,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     const news = { roots: roots.map(({ id, name, state }) => ({ id, name, state })), ...out }
     out = { again: [], folders: [], files: [] }
     names = 0
-    if (!app.news(news)) report('The list of your sample folders could not be shown. Reload the page.')
+    if (!app.news(news)) report('The list of your sample folders could not be shown. Restart Bloodline.')
   }
   const tell = () => (timer ??= setTimeout(send, NEWS_MS))
 
@@ -183,7 +183,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
 
   const keep = ({ id, name, kind, handle, key, listing }) =>
     storage.put(`folder ${id}`, { id, name, kind, handle, key, listing }).catch((error) =>
-      report(`“${name}” is there until you close the page. It could not be kept: ${whyNotStored(error)}.`))
+      report(`“${name}” is there until you close Bloodline. It could not be kept: ${whyNotStored(error)}.`))
 
   /** Reads the names again. Those that are known stay visible until then, and stay if nothing changed. */
   async function read(root, top) {
@@ -276,7 +276,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     if (answer !== 'granted' && asked) answer = await root.handle.requestPermission(wanted)
     if (answer === 'granted') return read(root, root.handle)
     root.state = STATE.ask
-    if (asked) report(`The browser does not let Bloodline read “${root.name}”. Click “Allow” to be asked again.`)
+    if (asked) report(`Bloodline has no permission to read “${root.name}”. Click “Allow” to be asked again.`)
     tell()
   }
 
@@ -374,7 +374,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
           file = await fileOf(place)
         } catch (error) {
           if (error.name === 'NotFoundError') throw Error('it is not there any more. Look for new files in the menu of its folder')
-          if (error.name === 'NotAllowedError') throw Error('the browser does not let Bloodline read it')
+          if (error.name === 'NotAllowedError') throw Error('Bloodline has no permission to read it')
           throw error
         }
         return readSound({ file, kind: 'audio' }, decode)

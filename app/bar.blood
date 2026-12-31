@@ -42,7 +42,7 @@ priv fn Model.shows_follow(m: Model) -> bool { m.shows_extras() || (m.bar_w() >=
 priv fn companion_w(m: Model) -> f64 {
     // A narrow window has no room for both, and what the room may not hear matters more.
     let from = if m.marked_text().is_empty() { BAR_COMPANION } else { BAR_COMPANION + 180.0 }
-    if m.w < from || (!m.companion_here() && !m.companion_ready()) { 0.0 }
+    if m.prefs.installed_plugins || m.w < from || (!m.companion_here() && !m.companion_ready()) { 0.0 }
     else if m.companion_here() || m.w < BAR_COMPANION_NAME { 100.0 }
     else { 200.0 }
 }

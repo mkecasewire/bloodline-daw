@@ -496,7 +496,7 @@ priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
                 pencil_times(mut v, p, pw, ph)
                 write(mut v, "Draw the wave", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
-                write(mut v, pencil_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, ui.Font.sized(12.0, 0))
+                write(mut v, m.with_own_keys(pencil_hint(m)), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, ui.Font.sized(12.0, 0))
             }
             placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
                 group(mut v, "draw") { mut v =>
@@ -529,7 +529,7 @@ priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
                 paint_pencil(mut v, m, pw, ph)
                 let clear = invisible(mut v)
                 v.button_box("press", "Wave of the clip", .Fill, .Fill, clear, pencil_ask(.Ignore))
-                v.describe(0, pencil_hint(m))
+                v.describe(0, m.with_own_keys(pencil_hint(m)))
                 for (key, right) in [(ui.KeyIn.Left, false), (.Right, true)] { for end in [false, true] { v.on_key(key, ui.Mods { shift: end }, pencil_ask(.Place { right, end })) } }
                 for (key, more) in [(ui.KeyIn.Up, true), (.Down, false)] { v.on_key(key, ui.Mods {}, pencil_ask(.Tall { more })) }
                 let drawing = p.drawing

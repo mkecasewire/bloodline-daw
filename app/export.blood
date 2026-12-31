@@ -504,7 +504,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         }
         .WithFilm => {
             if m.song.project().video.is_none() {
-                m.notice = "The song has no video yet. Drop one on the page."
+                m.notice = "The song has no video yet. Drop one into Bloodline."
                 return
             }
             m.open_export()
@@ -1092,7 +1092,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("label", "Video", px(LABEL_W), px(16.0), label_style)
                     let no_opus = e.webm && !format_supported(.Opus, e.formats_mask)
                     export_toggle(mut v, "with", "With the video", is_film, running || no_opus || e.film_s <= 0.0, 104.0, Msg.ExportAct { act: .Film { on: !is_film } })
-                    let about = if no_opus { "WebM needs Opus in this browser" } else if !is_film { "" } else if e.webm { "One WebM file, the picture as it is" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
+                    let about = if no_opus { "WebM needs Opus here" } else if !is_film { "" } else if e.webm { "One WebM file, the picture as it is" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
                     v.text_box("about", about, .Fill, px(16.0), note_style)
                 }
                 if !e.film_note.is_empty() { v.text_box("why", e.film_note, .Fill, px(16.0), note_style) }
@@ -1152,7 +1152,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                             if aac { export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } }) }
                             export_choice(mut v, "plain", "Uncompressed", eff_fmt is .Wav, running, 98.0, Msg.ExportAct { act: .FilmSound { plain: true } })
                         }
-                        if !aac { v.text("no_aac", "This browser cannot make AAC", note_style) }
+                        if !aac { v.text("no_aac", "AAC is unavailable", note_style) }
                     } else { group(mut v, "choices") { mut v =>
                         export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 54.0, Msg.ExportAct { act: .Format { format: .Wav } })
                         export_choice(mut v, "aiff", "AIFF", eff_fmt is .Aiff, running, 54.0, Msg.ExportAct { act: .Format { format: .Aiff } })

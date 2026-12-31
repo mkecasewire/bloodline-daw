@@ -120,6 +120,10 @@ public:
 		Xutf8SetWMProperties (display, window, title.c_str (), title.c_str (), nullptr, 0, nullptr, &keyboard, &kind);
 		XChangeProperty (display, window, atom ("_NET_WM_NAME"), atom ("UTF8_STRING"), 8, PropModeReplace, reinterpret_cast<const unsigned char*> (title.data ()), static_cast<int> (title.size ()));
 		XSetWMProtocols (display, window, &closing, 1);
+		// The installed app owns these windows across the helper process boundary.
+		if (auto* owner = std::getenv ("BLOODLINE_X11_PARENT")) {
+			if (auto parent = std::strtoul (owner, nullptr, 10)) XSetTransientForHint (display, window, parent);
+		}
 		frame = this;
 	}
 	~Frame () override {
