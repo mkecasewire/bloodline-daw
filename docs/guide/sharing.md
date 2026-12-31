@@ -22,7 +22,7 @@ The list in this window lasts until you close or reload Bloodline. Times are mea
 2. Click the project name and choose **Save and send › Send tracks…**. For one track you can also open the arrow beside its name and choose **Export › Send as a file…**.
 3. Find the `.bloodtracks` download. Check for a missing audio warning before you share it. Send the file yourself.
 
-![In the project menu, choose Save and send, then Send tracks at the bottom.](sharing.png)
+![In the project menu, choose Save and send, then Send tracks.](sharing.png)
 
 The file carries clips, notes, effects, volume and recordings. A group brings its
 members. Select a return too if you want to include it. Effects on **Main** stay behind.

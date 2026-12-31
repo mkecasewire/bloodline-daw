@@ -102,3 +102,17 @@ pub fn lab_style(index: u32, mut out: [u8]) -> u32 {
     }
     n.to_u32()
 }
+
+/// The styles for the drum steps, those in this time signature first: a line for each with its number, its signature and its name,
+/// with tabs between them. The bytes of it all, written if `out` holds them.
+@export("lab_step_styles")
+pub fn lab_step_styles(top: u32, bottom: u32, mut out: [u8]) -> u32 {
+    let text = ""
+    // Bars of any other kind have no styles of their own.
+    let known = top <= 64 && bottom <= 64
+    for i in patterns.idea_styles_for(if known { top } else { 4 }, if known { bottom } else { 4 }) {
+        if patterns.idea_style(i) is .Some(s) { text.push("$i\t${s.numerator}/${s.denominator}\t${s.name}\n") }
+    }
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}

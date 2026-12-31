@@ -48,6 +48,12 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 
 ## When the sound breaks up
 
+If you see red marks on the **Main** meters, turn down **Main** and replay the
+passage. If a click always occurs at a cut, try a short [fade](arrangement.md)
+on that edge. For a click in the middle of a recording, see [Repair a click by drawing](repair.md). If the problem is in a new take, check the [input level](recording.md)
+and keep the page in view while recording.
+
+If it breaks up in many places, the computer may have too much to do.
 Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
 You can also click the message about fewer voices or effects being turned off.
 
@@ -79,138 +85,9 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
-## Repair a click by drawing
-
-For one click that **Tidy a voice…** and **Clean up…** did not find. Click the clip at the fault, right-click it and
-choose **Takes › Draw the wave…**. [Draw the wave…](app)
-
-1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
-   zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
-2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
-   place joins without an edge. Select all of the click, but not much more. Without a pointer, the arrow keys on the picture move the
-   place and **Shift** with them changes its length. Zoom in for finer steps.
-3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
-   line below the picture says how close to go, and one click goes there.
-4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
-   With **One side**, only the one you draw or select on changes.
-5. **Before** and **After** play half a second on both sides of the last change. **Apply** puts a new recording in the clip, as one step.
-
-The original recording stays in the project, and other clips that use it stay as they are. If the clip has linked copies, **Apply**
-makes it independent of them in the same step. The picture shows the recording
-without the level, fades, tempo and pitch of the clip.
-
-## Play hand percussion
-
-Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
-
-- Try **Maqsum**, **Saidi** or **Malfuf** for the contrast between low and high strokes on a darbuka. **Samai thaqil** and **Curcuna** use ten eighth notes.
-- Try **Dadra**, **Rupak** or **Teentaal** for tabla. Each counted pulse takes one eighth note here. Listen for the low drum dropping away in the lighter groups.
-- **Son clave** and **Rumba clave** run for two bars. In 3-2 the three strokes come first. In 2-3 they come second. **Agbadza bell** has seven strokes over twelve pulses.
-
-At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
-
-To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
-
-## Find a sound by typing
-
-Press **Ctrl+K** and type a word such as **lead**, **warm** or the name of an instrument. Below the commands, tracks, clips and files
-stand up to eight sounds, with the instrument of each beside its name. Your own sounds from **My sounds** are among them.
-
-- **Enter** or a click puts the sound on the chosen instrument track. If you changed the settings there or put in files, you
-  hear the new sound first and are asked before anything is lost.
-- If no instrument track is chosen, the sound comes on a new track. **Undo** takes the whole step back.
-- The last line, such as **All sounds with "lead"…**, opens **Find a sound** with your word typed in, so that you can
-  hear one after another. Read more in [Instruments](instruments.md).
-
-## Save your own sounds
-
-Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in
-other songs, click that name and choose **Save sound…**. Type a name and press **Enter**. Your
-sounds come first in the same list. The recordings of an instrument are kept too.
-
-To keep all effects of a track together, open **FX**, click **Chains** and choose
-**Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
-Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
-
-Open [My sounds…](app) from the same lists or with **Ctrl+K**. Click a star to keep a favourite.
-The star works in **My sounds**, the Sounds list and **Find a sound**. Stars you gave in either
-list are kept. **Favourites** in My sounds also shows built-in sounds you starred in the finder.
-With an instrument open, click one to try it. Click its star to remove it from both lists.
-
-Choose **Rename** to change the name, group or search words. **Replace** keeps
-these details while updating the sound. Search for several words together, or choose **Favourites**.
-Sort by **Name**, **Date** (most recently added first) or **Group**.
-
-From **Sounds › My sounds** on the left, drag a sound onto a track, between tracks to make a new
-one, or onto a launcher column to change the sound of that track. Motions that followed a track
-start off. To use them, select the sound in [My sounds…](app), click **Follow** until it names the
-source in this song, then click **Use** with the destination instrument or effects open.
-
-If a saved macro would take over a setting from another macro, choose **Replace macros** to
-allow it. In the finder you can hear the change before deciding. **Cancel** leaves the song
-alone. **Undo** restores the old sound and its macro assignments together.
-
-Tick several sounds to group or delete them together. Ticks stay when you change pages or search.
-Your sounds live in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
-click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
-into one file. Their recordings are always included.
-
-Click **Add from a file…** or drop the file on the page to bring sounds back, or to use them on
-another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
-not want and click **Add**. A sound marked **join details** adds its groups, search words and
-star to the copy you have. Untick it to keep your details as they are. Identical copies start
-unticked. If you deliberately tick one, or a different sound has the same name, the new copy gets a number.
-
-## Playable loops
-
-Click **Sounds** beside **Project audio**, then **Playable loops**. Or press **Ctrl+K** and type **Playable loops**.
-Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums that go together.
-
-- Click one and press **Play preview**. It repeats for two bars at the tempo of the song. The pitches fit the key
-  of the song, or C major if you haven't chosen one. **Key of the loops** changes the root. Drums keep their pads.
-- Drag it below the tracks for a new track with its own instrument and effect. Double-click a note clip to
-  [change the notes](notes.md). Click the little keys on the track to [change the sound](instruments.md).
-- Drag it onto a track with an instrument to use the notes with that sound instead. As with other clips, it
-  replaces what it covers. **Undo** takes back the whole drop.
-- You can also drop it into an empty cell of the [launcher](launcher.md). To keep a loop as audio instead of
-  notes, [bounce it in place](mixing.md).
-
-## Play a clip as an instrument
-
-Right-click an audio clip and choose **Sound › Play as instrument**. A new track below plays that part of
-the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
-keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
-plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
-
-**Sound › Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
-a clip by its name onto an open sampler or onto a pad.
-
-## Turn a loop into a new beat
-
-Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper waveform shows where
-the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
-clear hits.
-
-- **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
-- **Density** leaves hits out or repeats some.
-- **Fill at the end** makes the last beats busier.
-- **Another one** makes a new beat, and **Previous** goes back. The same number with the same choices
-  always gives the same beat, so you can note the number down.
-
-**Hear before** and **Hear after** repeat the loop in your song. **Use this beat** puts it there as
-ordinary clips, in place of the loop or on a new track below. On a new track both play together.
-**Undo** takes it back.
-
 ## A recording is missing
 
 A waveform can still be visible when the recording is missing. If you have a
 [project copy](storage.md) with the audio, save your current work before opening it.
 Otherwise, [import](files.md) the original recording again and rebuild the affected
 clips. Check the result before exporting.
-
-## The sound breaks up
-
-If you see red marks on the **Main** meters, turn down **Main** and replay the
-passage. If a click always occurs at a cut, try a short [fade](arrangement.md)
-on that edge. If the problem is in a new take, check the [input level](recording.md)
-and keep the page in view while recording.
