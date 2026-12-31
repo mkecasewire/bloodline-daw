@@ -46,7 +46,7 @@ test "controllers follow their lanes, and other settings and motions are refused
     assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[3] == 127.0
     assert !s.set_lane_points(Control { param: catalog.HARDWARE_CHANNEL, ..of }, [Point { beat: 0.0, value: 2.0 }])
     assert !s.set_motion(of, Motion { param: of.param, shape: 0, beats: 4.0, depth: 0.5 })
-    assert planned(s).len() > 0 && s.can_freeze(1).is_empty()
+    assert planned(s).len() > 0 && s.can_freeze(1) == [1]
 }
 
 test "the names of a hardware synth are saved, and damaged ones are refused" {
@@ -78,4 +78,14 @@ test "a macro that moves by itself goes on for a controller through a long song,
     assert s.set_cell_notes(row, 1, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
     let more = told(s).moves[0].points.clone()
     assert more[more.len() - 2] >= 2044.0 * beat
+}
+
+test "a recorded synth plays the return until the tempo changes, and unfreezes for edits" {
+    let (s, id) = outside_song()
+    let audio = add_sample(mut s, 200000)
+    assert s.freeze([(1, audio)]) && s.hardware().is_empty()
+    assert s.set_bpm(80.0) && s.outdated() == 1 && !s.hardware().is_empty()
+    assert s.set_bpm(60.0) && s.hardware().is_empty()
+    assert !s.set_device_on(id, false) && s.take_refusal()
+    assert s.unfreeze([1]) && !s.hardware().is_empty() && s.set_device_on(id, false)
 }

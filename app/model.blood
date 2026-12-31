@@ -166,7 +166,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, TrackViews, HiddenToo, Songs, Chord, ChordNotes, Dawproject, Score, UndoSteps, Tidy, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Clashes, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, Ride, PaintOut, Voice, NewBeat, LoopSong, PartOrder, Harmonies, Match, References, Followed { of: session.Control, x: f64, y: f64 }, CopySound, CutPauses, FirstSteps, NoteCheck }
+pub enum Menu { None, Songs, Chord, ChordNotes, Dawproject, UndoSteps, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 }, Tidy { id: u32 } }
@@ -348,7 +348,9 @@ pub enum Msg {
     LiveSets { msg: LiveSetsMsg }
     Reaper { msg: ReaperMsg }
     Dawproject { msg: DawprojectMsg }
+    Lmms { msg: LmmsMsg }
     Score { msg: ScoreMsg }
+    Tracker { msg: TrackerMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
     Zones { msg: ZonesMsg }
@@ -373,6 +375,7 @@ pub enum Msg {
     /// Moves the report of an import by lines.
     ScrollReport { by: i64 }
     Tuner
+    Mic { action: MicAction }
     Video
     DrumSteps
     Arm { id: u32 }
@@ -587,6 +590,7 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    pub copied_from: Vec<u32> = []
     /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
     pub hear_written: bool = true
     /// The height given to the note editor; 0 leaves it to the window.
@@ -702,7 +706,9 @@ pub struct Model {
     pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None
     pub dawproject: Option<DawprojectImport> = .None
+    pub lmms: Option<LmmsImport> = .None
     pub score: Option<ScoreImport> = .None
+    pub tracker: Option<TrackerImport> = .None
     pub sampled: SampledState = SampledState {}
     /// Recordings on their way into a new instrument, and the zones of the one whose panel is open.
     pub gathering: Option<Gathering> = .None

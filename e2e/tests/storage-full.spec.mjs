@@ -63,3 +63,21 @@ test('a project that does not fit leaves the last one complete, with all its sam
   await page.waitForFunction(() => globalThis.bl)
   expect(await page.evaluate(() => bl.onDisk())).toEqual({ name: 'last good', ids: [1, 2], lost: [] })
 })
+
+test('opening a song that exceeds the quota keeps the open song and its recording', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    await bl.store.putSample(1, { rate: 48000, channels: [bl.noise(256, 1)] })
+    await bl.store.saveProject(bl.project('Mine', [1]))
+    const audio = new Map([[1, { rate: 48000, channels: [bl.noise(2 ** 22, 2)] }]])
+    const opened = await bl.store.openProject(bl.project('Too large', [1]), audio)
+    return { opened, reports: bl.reports, disk: await bl.onDisk() }
+  })
+  expect(result).toEqual({
+    opened: false,
+    reports: [expect.stringMatching(/not opened: .*no storage space left/)],
+    disk: { name: 'Mine', ids: [1], lost: [] },
+  })
+  await visit(page)
+  expect(await page.evaluate(async () => (await bl.store.songs()).map(({ name }) => name))).toEqual(['Mine'])
+  expect(await page.evaluate(async () => bl.same(bl.noise(256, 1), 0, (await bl.store.sample(1)).channels[0], 0))).toBe(256)
+})

@@ -1,0 +1,43 @@
+/// Spoken-word export choices.
+namespace app
+
+/// A level to aim for on a complete mix of speech.
+@derive(Copy, Eq)
+pub enum SpokenGoal { Off, Podcast, Mono, Book }
+
+priv fn spoken_name(goal: SpokenGoal) -> str {
+    match goal { .Off => "", .Podcast => "podcast", .Mono => "mono", .Book => "book" }
+}
+
+// The aim is for one complete mix, never for stems or separate parts.
+fn Model.spoken_goal(m: Model) -> SpokenGoal {
+    if m.export_ui.stems || m.export_ui.dawproject || m.export_is_film() || !(m.export_effective_range() is .Song) { .Off }
+    else { m.export_ui.goal }
+}
+
+priv fn episode_number(e: ExportState) -> u32 {
+    let n = std.num.parse_u32(e.episode.value.trim()) catch { std.Malformed | std.Overflow => return 0 }
+    if n <= 65535 { n } else { 0 }
+}
+
+priv fn draw_spoken(mut v: ui.View<Msg>, m: Model) {
+    let e = m.export_ui
+    v.row("spoken", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        line(mut v, "label", "Speech goal", 11.0, 0, DIM_TEXT)
+        v.space()
+        group(mut v, "goal") { mut v =>
+            for (which, name, w) in [(SpokenGoal.Off, "None", 50.0f64), (.Podcast, "Podcast −16", 96.0), (.Mono, "Mono −19", 80.0), (.Book, "Audiobook", 92.0)] {
+                export_choice(mut v, name, name, e.goal == which, false, w, Msg.ExportAct { act: .Speech { goal: which } })
+            }
+        }
+    }
+    v.row("chapters", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let count = m.export_parts().len()
+        if count > 0 {
+            button(mut v, "copy", "Copy chapter times", .Plain, 136.0, 24.0, false, Msg.ExportAct { act: .CopyChapters })
+            line(mut v, "how", "Named parts become chapters in the mix.", 11.0, 0, DIM_TEXT)
+        } else {
+            line(mut v, "how", "Name parts with Shift+M to add chapters.", 11.0, 0, DIM_TEXT)
+        }
+    }
+}
