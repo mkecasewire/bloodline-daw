@@ -14,11 +14,11 @@ async function* read(blob) {
   for (let at = 0; at < blob.size; at += PIECE) yield new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer())
 }
 
-/** Puts `files`, each { name, blob } with a name of its own, into a ZIP. */
+/** Puts `files`, each { name, blob } with a name of its own, into a ZIP. One that is made on the way has { name, size, chunks() }. */
 export async function zipFiles(files, onProgress = () => {}, signal) {
   // The ZIP writer takes one character for each byte of a name.
-  const entries = files.map(({ name, blob }) => ({
-    name: String.fromCharCode(...new TextEncoder().encode(name)), size: blob.size, chunks: () => read(blob),
+  const entries = files.map(({ name, blob, size = blob.size, chunks = () => read(blob) }) => ({
+    name: String.fromCharCode(...new TextEncoder().encode(name)), size, chunks,
   }))
   const headers = new Set()
   let offset = 0

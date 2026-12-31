@@ -98,6 +98,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
+    (.Project, "Finish and share", "Pack of loops…", "Pack of loops to give away…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
     (.Project, "Finish and share", "Video", "Video")
     (.Project, "", "Mixer", "Mixer or arrangement")
@@ -167,6 +168,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
+    (.Clip, "Notes", "Pack of loops…", "Pack of loops to give away…")
     (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")
     (.Clip, "Takes", "Show takes", "Show or hide takes")
     (.Clip, "Takes", "Mark as good", "Mark this place of the take as good")
@@ -242,6 +244,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
+    (.Cell, "Edit", "Pack of loops…", "Pack of loops to give away…")
     (.Cell, "", "Assign to a controller…", "Launcher: Assign to a controller…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }

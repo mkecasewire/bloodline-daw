@@ -1,0 +1,560 @@
+/// "Pack of loops to give away…": clips, launcher cells or named parts, each as a file that loops, in one ZIP. The app says what
+/// belongs to it; `web/loop-pack.js` makes the files.
+namespace app;
+
+/// Asks the page to make the pack, or with an argument below 0 to stop.
+pub const EFF_LOOP_PACK: u32 = 283
+
+priv const PACK_W: f64 = 560.0
+priv const PACK_LABEL_W: f64 = 84.0
+priv const PACK_ROWS: u64 = 7
+priv const PACK_ROW_H: f64 = 22.0
+// The longest text that the person may type into a field, and the most bytes that a file name keeps of a name.
+priv const PACK_TEXT: u64 = 2000
+priv const PACK_NAME: u64 = 80
+priv const PACK_WORDS: [(str, str); 4] = [("Name", "{name}"), ("Tempo", "{tempo}"), ("Key", "{key}"), ("Number", "{number}")]
+
+/// What the loops are made from.
+@derive(Copy, Eq)
+pub enum PackFrom { Clips, Cells, Parts }
+
+/// The folders in the ZIP.
+@derive(Copy, Eq)
+pub enum PackFolders { None, Track, Kind }
+
+/// The texts that the person types.
+@derive(Copy, Eq)
+pub enum PackField { Names, Maker, May }
+
+/// What the panel and its command ask for.
+@derive(Copy)
+pub enum LoopPackMsg {
+    Open
+    From { from: PackFrom }
+    /// Takes one loop in or out, by its id, or all of them.
+    Toggle { id: u32 }
+    All { on: bool }
+    Effects { on: bool }
+    /// Tails go into the beginning, or are cut.
+    Fold { on: bool }
+    Bits { bits: u32 }
+    Rate { rate: u32 }
+    Mono { on: bool }
+    Midi
+    Folders { by: PackFolders }
+    /// Adds a word such as `{key}` to the names, by its place in the list.
+    Word { place: u64 }
+    Start
+    Stop
+    Close
+    /// A click beside the controls, which must not close the panel.
+    Stay
+}
+
+/// The choices of the panel and how far the page has got. They stay until the page closes.
+pub struct LoopPack {
+    pub from: PackFrom = .Clips
+    // The ids that stay out.
+    priv out: Vec<u32> = []
+    priv top: u64 = 0
+    pub effects: bool = true
+    pub fold: bool = true
+    pub bits: u32 = 24
+    pub rate: u32 = 48000
+    pub mono: bool = false
+    pub midi: bool = false
+    pub folders: PackFolders = .None
+    pub names: ui.TextField = starting_names()
+    pub maker: ui.TextField = ui.TextField {}
+    pub may: ui.TextField = ui.TextField {}
+    pub run: ExportRun = .Idle
+    pub progress: f64 = 0.0
+    pub note: str = ""
+    // What the page is making.
+    priv making: Vec<PackLoop> = []
+}
+
+/// One thing that can become a loop. A part has the track 0.
+pub struct PackLoop {
+    pub id: u32
+    pub of: session.LoopOf
+    pub name: str
+    pub track: u32
+    pub drums: bool
+    pub notes: bool
+}
+
+@derive(std.Json)
+priv struct PackFile {
+    name: str
+    path: str
+    // The file with its notes, "" for none.
+    midi: str
+    seconds: f64
+    // 0 if the tempo moves.
+    bpm: f64
+    key: str
+}
+@derive(std.Json)
+priv struct PackPlan { name: str, bits: u32, rate: u32, mono: bool, fold: bool, about: str, loops: Vec<PackFile> }
+
+priv fn starting_names() -> ui.TextField {
+    let field = ui.TextField {}
+    field.set("{name} {tempo}bpm {key}")
+    field
+}
+
+/// All that can become a loop from the chosen place, in the order of the song. A clip that repeats another one is left out.
+pub fn Model.pack_list(m: Model) -> Vec<PackLoop> {
+    let p = m.song.project()
+    let out: Vec<PackLoop> = []
+    match m.loop_pack.from {
+        .Clips => for t in p.tracks {
+            let own = [i for i in 0..p.clips.len() if p.clips[i].track == t.id]
+            own.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
+            let seen: Vec<u64> = []
+            for i in own {
+                let c: view session.Clip = p.clips[i]
+                if seen.view_of().any({ k => repeats(p.clips[k], c) }) { continue }
+                seen.push(i)
+                out.push(PackLoop { id: c.id, of: .Clip { id: c.id }, name: c.name.clone(), track: t.id, drums: is_drum_track(t), notes: m.song.holds_notes(c) })
+            }
+        }
+        .Cells => for r in p.rows {
+            for t in p.tracks {
+                let .Some(c) = m.song.cell(r.id, t.id) else { continue }
+                let .Some(x) = c.clip else { continue }
+                out.push(PackLoop { id: x.id, of: .Cell { clip: x.id }, name: x.name.clone(), track: t.id, drums: is_drum_track(t), notes: m.song.has_notes(x) })
+            }
+        }
+        .Parts => for i in 0..p.markers.len() {
+            let x: view session.Marker = p.markers[i]
+            let to = if i + 1 < p.markers.len() { p.markers[i + 1].beat } else { p.length() }
+            if to > x.beat { out.push(PackLoop { id: x.id, of: .Part { from: x.beat, to }, name: x.name.clone(), track: 0, drums: false, notes: false }) }
+        }
+    }
+    out
+}
+
+priv fn repeats(a: session.Clip, b: session.Clip) -> bool {
+    a.sample == b.sample && a.offset == b.offset && a.dur == b.dur && a.gain == b.gain && a.tempo == b.tempo && a.pitch == b.pitch
+        && a.fade_in == b.fade_in && a.fade_out == b.fade_out && a.line == b.line
+}
+
+priv fn is_drum_track(t: session.Track) -> bool { t.instrument is .Some(d) && catalog.is_drums(d.kind) || session.names_drums(t.name) }
+
+fn Model.pack_chosen(m: Model, list: Vec<PackLoop>) -> Vec<PackLoop> { [x.clone() for x in list if !m.loop_pack.out.contains(x.id)] }
+
+// "Drums", "Instruments", "Recordings" or "Parts".
+priv fn kind_folder(x: PackLoop) -> str { if x.track == 0 { "Parts" } else if x.drums { "Drums" } else if x.notes { "Instruments" } else { "Recordings" } }
+
+// A name that every system can hold, or "".
+priv fn pack_name(text: str) -> str {
+    let bytes = [if b < 32 || b == 127 || std.bytes.of_str("\\/:*?\"<>|").contains(b) { '_' } else { b } for b in std.bytes.of_str(text.trim())]
+    let whole = std.text.from_utf8_slice(bytes) catch { std.Malformed => return "" }
+    let kept = whole[0..whole.floor_char_boundary(std.num.min(whole.len(), PACK_NAME))].clone()
+    while kept.ends_with(".") || kept.ends_with(" ") { kept = kept[0..kept.len() - 1].clone() }
+    while kept.starts_with(".") || kept.starts_with(" ") { kept = kept[1..kept.len()].clone() }
+    kept
+}
+
+// The key of the song as other programs read it, such as F#m, or "".
+priv fn Model.pack_key(m: Model) -> str {
+    let .Some(k) = m.song.song_key() else { return "" }
+    // A minor third above the tonic, and none that is major.
+    let minor = match session.SONG_SCALES[k.scale.to_u64()] { .Major | .Lydian | .Mixolydian | .MajorPentatonic => false, _ => true }
+    "${PITCH_NAMES[k.tonic.to_u64()]}${if minor { "m" } else { "" }}"
+}
+
+// The pattern with its words filled in. What stood around an empty word closes up.
+priv fn fill_names(pattern: str, name: str, tempo: str, key: str, number: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < pattern.len() {
+        let rest = pattern[at..pattern.len()]
+        let found = for (_, word) in PACK_WORDS {
+            if !rest.starts_with(word) { continue }
+            out.push(match word { "{name}" => name, "{tempo}" => tempo, "{key}" => key, _ => number })
+            at += word.len()
+            break true
+        } else { false }
+        if found { continue }
+        let next = at + 1
+        while next < pattern.len() && pattern.floor_char_boundary(next) != next { next += 1 }
+        out.push(pattern[at..next])
+        at = next
+    }
+    while out.contains("  ") { out = out.replace("  ", " ") }
+    out = out.trim().clone()
+    while out.ends_with("_") || out.ends_with("-") || out.ends_with(" ") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// The path of each loop in the ZIP, without its ending. No two are the same, also where large and small letters are alike.
+pub fn Model.pack_paths(m: Model, list: Vec<PackLoop>) -> Vec<str> {
+    let taken: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    let key = m.pack_key()
+    for i in 0..list.len() {
+        let x: view PackLoop = list[i]
+        let number = "${i + 1}"
+        while number.len() < std.num.max(2, "${list.len()}".len()) { number = "0$number" }
+        let bpm = m.song.project().bpm.at(m.pack_from(x.of))
+        let name = pack_name(fill_names(m.loop_pack.names.value, x.name, short_number(bpm, 2), if x.drums { "" } else { key }, number))
+        if name.is_empty() { name = "Loop" }
+        let folder = match m.loop_pack.folders {
+            .None => ""
+            .Track => if m.song.track(x.track) is .Some(t) { pack_name(t.name) } else { "Parts" }
+            .Kind => kind_folder(x)
+        }
+        let path = if folder.is_empty() { name } else { "$folder/$name" }
+        let own = path.clone()
+        let n: u64 = 2
+        while !taken.insert(own.lower()) { own = "$path $n"; n += 1 }
+        out.push(own)
+    }
+    out
+}
+
+priv fn Model.pack_from(m: Model, of: session.LoopOf) -> f64 { if m.song.loop_span(of) is .Some(x) { x.0 } else { 0.0 } }
+
+// Why a loop cannot be made, or "".
+priv fn Model.pack_trouble(m: Model, x: PackLoop) -> str {
+    let why = m.song.loop_trouble(x.of, !m.loop_pack.effects) ?? return ""
+    let track = match why { .Gone => 0, .Silent { track } | .Outside { track } | .Plugin { track } | .Stretching { track } => track }
+    let on = if m.song.track(track) is .Some(t) { t.name.clone() } else { "Main" }
+    match why {
+        .Gone => "Nothing is heard in ${x.name}."
+        .Silent { .. } => "$on has no instrument that is on."
+        .Outside { .. } => "$on plays a synth outside the computer. Record it first."
+        .Plugin { .. } => "$on has a VST3 plugin. Bounce the clip first${if m.loop_pack.effects { ", or choose Dry" } else { "" }}."
+        .Stretching { .. } => "Audio on $on is still being stretched. Try again in a moment."
+    }
+}
+
+/// Handles a click in the panel.
+pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
+    let running = m.loop_pack.run is .Running
+    m.stale = true
+    if !(msg is .Open | .Close) { m.menu = .LoopPack }
+    if !running && !(msg is .Start | .Stop | .Stay) { m.loop_pack.run = .Idle; m.loop_pack.note = "" }
+    match msg {
+        .Open => {
+            m.finish_edit()
+            let p = m.song.project()
+            if p.clips.is_empty() && !p.cells.view_of().any({ c => c.clip.is_some() }) { m.menu = .None; m.notice = "There are no clips to make loops from yet."; return }
+            if !running { m.open_loop_pack() }
+            m.menu = .LoopPack
+        }
+        .Stop => if running { m.ask(EFF_LOOP_PACK, -1.0) }
+        .Close => m.menu = .None
+        .Stay => ()
+        .Start => if !running { m.start_loop_pack() }
+        _ if running => ()
+        .From { from } => { m.loop_pack.from = from; m.loop_pack.top = 0; m.loop_pack.out.clear() }
+        .Toggle { id } => if m.loop_pack.out.contains(id) { m.loop_pack.out.retain { x => x != id } } else { m.loop_pack.out.push(id) }
+        .All { on } => m.loop_pack.out = if on { [] } else { [x.id for x in m.pack_list()] }
+        .Effects { on } => m.loop_pack.effects = on
+        .Fold { on } => m.loop_pack.fold = on
+        .Bits { bits } => if bits == 16 || bits == 24 { m.loop_pack.bits = bits }
+        .Rate { rate } => if rate == 44100 || rate == 48000 { m.loop_pack.rate = rate }
+        .Mono { on } => m.loop_pack.mono = on
+        .Midi => m.loop_pack.midi = !m.loop_pack.midi
+        .Folders { by } => m.loop_pack.folders = by
+        .Word { place } => if place < PACK_WORDS.len {
+            let text = m.loop_pack.names.value.clone()
+            m.loop_pack.names.set(if text.is_empty() || text.ends_with(" ") { "$text${PACK_WORDS[place].1}" } else { "$text ${PACK_WORDS[place].1}" })
+        }
+    }
+}
+
+// Begins with what the person is looking at: the cells, or the selected clips.
+priv fn Model.open_loop_pack(mut m: Model) {
+    m.loop_pack.top = 0
+    m.loop_pack.out.clear()
+    if m.loop_pack.maker.value.is_empty() { m.loop_pack.maker.set(m.export_ui.artist.value) }
+    let cells = m.song.project().cells.view_of().any({ c => c.clip.is_some() })
+    m.loop_pack.from = if cells && (m.launch.open || m.song.project().clips.is_empty()) { .Cells } else { .Clips }
+    if m.loop_pack.from is .Clips && !m.picked.is_empty() {
+        // One that repeats an earlier clip is in the list as that one.
+        let p = m.song.project()
+        m.loop_pack.out = [x.id for x in m.pack_list() if m.song.clip(x.id) is .Some(c) && !p.clips.view_of().any({ k => k.track == c.track && m.is_picked(k.id) && repeats(k, c) })]
+    }
+}
+
+priv fn Model.start_loop_pack(mut m: Model) {
+    if m.taking() { m.notice = stop_first("make a pack"); return }
+    let list = m.pack_chosen(m.pack_list())
+    m.loop_pack.run = .Failed
+    if list.is_empty() { m.loop_pack.note = "Choose at least one loop."; return }
+    for x in list {
+        let why = m.pack_trouble(x)
+        if !why.is_empty() { m.loop_pack.note = why; return }
+    }
+    m.loop_pack.making = list
+    m.loop_pack.run = .Running
+    m.loop_pack.progress = 0.0
+    m.loop_pack.note = "Preparing\u{2026}"
+    m.ask(EFF_LOOP_PACK, 0.0)
+}
+
+/// Types into one of the fields.
+pub fn Model.type_loop_pack(mut m: Model, field: PackField, change: ui.FieldChange) {
+    if m.loop_pack.run is .Running { return }
+    m.loop_pack.run = .Idle
+    m.loop_pack.note = ""
+    m.stale = true
+    let edited = match field { .Names => m.loop_pack.names.clone(), .Maker => m.loop_pack.maker.clone(), .May => m.loop_pack.may.clone() }
+    let _ = edited.apply_change(change)
+    if edited.value.len() > PACK_TEXT { return }
+    match field { .Names => m.loop_pack.names = edited, .Maker => m.loop_pack.maker = edited, .May => m.loop_pack.may = edited }
+}
+
+/// How far the page is: 1 at work, 2 done, 3 failed and otherwise stopped.
+pub fn Model.set_loop_pack(mut m: Model, state: u32, progress: f64, note: str) {
+    m.loop_pack.run = match state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
+    m.loop_pack.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    m.loop_pack.note = note.clone()
+    if state != 1 {
+        m.loop_pack.making.clear()
+        // The panel may have been closed meanwhile.
+        if !(m.menu is .LoopPack) { m.notice = note.clone() }
+    }
+    m.stale = true
+}
+
+/// What the page is to make, as JSON. Empty if nobody asked for a pack.
+pub fn Model.loop_pack_plan(m: Model) -> str {
+    let s = m.loop_pack
+    if !(s.run is .Running) || s.making.is_empty() { return "" }
+    let p = m.song.project()
+    let paths = m.pack_paths(s.making)
+    let loops: Vec<PackFile> = []
+    for i in 0..s.making.len() {
+        let x: view PackLoop = s.making[i]
+        let (from, to) = m.song.loop_span(x.of) ?? (0.0, 0.0)
+        let steady = x.of is .Cell { .. } || p.bpm.holds(from, to)
+        loops.push(PackFile {
+            name: x.name.clone(), path: "${paths[i]}.wav", midi: if s.midi && !m.pack_midi(i.to_u32()).is_empty() { "${paths[i]}.mid" } else { "" }
+            seconds: m.song.loop_seconds(x.of), bpm: if steady { p.bpm.at(from) } else { 0.0 }, key: if x.drums { "" } else { m.pack_key() }
+        })
+    }
+    let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+    std.json.encode(PackPlan { about: m.pack_about(name), name, bits: s.bits, rate: s.rate, mono: s.mono, fold: s.fold, loops })
+}
+
+// The text file: who made the pack, what others may do with it, and what is in it.
+priv fn Model.pack_about(m: Model, name: str) -> str {
+    let s = m.loop_pack
+    let maker = s.maker.value.trim()
+    let may = s.may.value.trim()
+    let n = s.making.len()
+    let lines: Vec<str> = [
+        "$name loops", ""
+        "Made by: ${if maker.is_empty() { "not stated" } else { maker }}"
+        "What others may do with it: ${if may.is_empty() { "not stated. Ask the maker first." } else { may }}", ""
+        "${counted(n, "loop")}, ${if s.mono { "mono" } else { "stereo" }} WAV, ${s.bits} bits, ${s.rate} Hz. Each is as long as its bars and repeats without a gap."
+    ]
+    "${std.text.join(lines, "\r\n")}\r\n"
+}
+
+/// The plan of one of those loops, counted from 0; 0 if it cannot be made.
+pub fn Model.loop_pack_input(m: Model, place: u64, mut out: [f64]) -> u64 {
+    if place >= m.loop_pack.making.len() { return 0 }
+    m.song.loop_input(m.loop_pack.making[place].of, !m.loop_pack.effects, mut out)
+}
+
+/// The notes of one of those loops as a MIDI file; empty if it has none.
+pub fn Model.pack_midi(m: Model, place: u32) -> Vec<u8> {
+    if place.to_u64() >= m.loop_pack.making.len() { return [] }
+    let of = m.loop_pack.making[place.to_u64()].of
+    let p = m.song.project()
+    let (from, to) = m.song.loop_span(of) ?? return []
+    let song = midi.Song {}
+    write_time(p, from, mut song)
+    let long = to - from
+    // A cell keeps the tempo that the song begins with.
+    let last = if of is .Cell { .. } { 0.0 } else { long }
+    song.tempos.retain { x => x.beat == 0.0 || x.beat < last }
+    song.signatures.retain { x => x.beat == 0.0 || x.beat < last }
+    let clips = m.song.loop_clips(of)
+    let voices: u8 = 0
+    for t in p.tracks {
+        let own = [c.clone() for c in clips if c.track == t.id]
+        let list: Vec<midi.Note> = []
+        for c in own {
+            for n in notes.likely(m.song.placed_notes(c)) {
+                list.push(midi.Note {
+                    start: std.f64.max(0.0, n.start), length: n.length, pitch: n.pitch.to_u8()
+                    velocity: std.f64.clamp(std.f64.round(n.velocity * 127.0), 1.0, 127.0).to_u8(), mark: n.curve
+                })
+            }
+        }
+        if list.is_empty() { continue }
+        let channel = DRUM_CHANNEL
+        if !(t.instrument is .Some(d) && catalog.is_drums(d.kind)) {
+            channel = if voices < DRUM_CHANNEL { voices } else { voices + 1 }
+            voices = (voices + 1) % 15
+        }
+        let part = midi.Track { name: t.name.clone(), channel, notes: move list }
+        write_wheels(m.song, move own, 0.0, mut part)
+        song.tracks.push(move part)
+    }
+    if song.tracks.is_empty() { return [] }
+    match midi.write(spread_fingers(m.song, move song)) { .Ok(file) => move file.bytes, .Err(_) => [] }
+}
+
+/// The wheel over the panel scrolls the list.
+pub fn Model.wheel_loop_pack(mut m: Model, dy: f64) -> bool {
+    let rows = m.wheel_rows(dy, PACK_ROW_H)
+    m.loop_pack.top = std.num.min(scrolled(m.loop_pack.top, rows), std.u64.saturating_sub(m.pack_list().len(), PACK_ROWS))
+    m.stale = true
+    true
+}
+
+priv fn pack_msg(msg: LoopPackMsg) -> Msg { Msg.LoopPack { msg } }
+
+priv fn pack_row(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.text_box("label", label, px(PACK_LABEL_W), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+        body(mut v)
+    }
+}
+
+/// The panel.
+pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
+    let s: view LoopPack = m.loop_pack
+    let running = s.run is .Running
+    let list = m.pack_list()
+    let chosen = m.pack_chosen(list)
+    let h = 262.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64()
+    panel(mut v, m, (m.w - PACK_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), PACK_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Clicks beside a field must not close the panel.
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(pack_msg(.Stay))
+        v.decorative()
+        v.col("pack", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", "Give loops away as a pack", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            pack_row(mut v, "from", "Loops from") { mut v =>
+                group(mut v, "choices") { mut v =>
+                    export_choice(mut v, "clips", "Clips", s.from is .Clips, running, 64.0, pack_msg(.From { from: .Clips }))
+                    export_choice(mut v, "cells", "Launcher", s.from is .Cells, running, 74.0, pack_msg(.From { from: .Cells }))
+                    export_choice(mut v, "parts", "Named parts", s.from is .Parts, running, 90.0, pack_msg(.From { from: .Parts }))
+                }
+                v.space()
+                button(mut v, "all", "All", .Plain, 48.0, 24.0, false, pack_msg(.All { on: true }))
+                button(mut v, "none", "None", .Plain, 52.0, 24.0, false, pack_msg(.All { on: false }))
+            }
+            v.col("list", ui.Box { h: px(PACK_ROW_H * PACK_ROWS.to_f64()) }) { mut v =>
+                if list.is_empty() { line(mut v, "empty", match s.from { .Clips => "There are no clips in the song.", .Cells => "There are no clips in the launcher.", .Parts => "Name the parts of the song first." }, 11.0, 0, DIM_TEXT) }
+                for i in s.top..std.num.min(list.len(), s.top + PACK_ROWS) { v.col_ix(i, ui.Box { h: px(PACK_ROW_H) }) { mut v => pack_choice(mut v, m, list[i], running) } }
+            }
+            let shown = std.num.min(list.len(), s.top + PACK_ROWS)
+            line(mut v, "count", "${chosen.len()} of ${counted(list.len(), "loop")} chosen${if list.len() > PACK_ROWS { ", ${s.top + 1} to $shown shown. Scroll for more." } else { "" }}", 11.0, 0, DIM_TEXT)
+            pack_row(mut v, "sound", "Sound") { mut v =>
+                group(mut v, "effects") { mut v =>
+                    export_choice(mut v, "wet", "With effects", s.effects, running, 88.0, pack_msg(.Effects { on: true }))
+                    export_choice(mut v, "dry", "Dry", !s.effects, running, 48.0, pack_msg(.Effects { on: false }))
+                }
+                group(mut v, "tails") { mut v =>
+                    export_choice(mut v, "fold", "Tails into the beginning", s.fold, running, 152.0, pack_msg(.Fold { on: true }))
+                    export_choice(mut v, "cut", "Cut tails", !s.fold, running, 72.0, pack_msg(.Fold { on: false }))
+                }
+            }
+            pack_row(mut v, "file", "Files") { mut v =>
+                group(mut v, "bits") { mut v => for bits in [16u32, 24] { export_choice(mut v, "$bits", "$bits-bit", s.bits == bits, running, 52.0, pack_msg(.Bits { bits })) } }
+                group(mut v, "rate") { mut v =>
+                    export_choice(mut v, "44", "44.1 kHz", s.rate == 44100, running, 64.0, pack_msg(.Rate { rate: 44100 }))
+                    export_choice(mut v, "48", "48 kHz", s.rate == 48000, running, 56.0, pack_msg(.Rate { rate: 48000 }))
+                }
+                group(mut v, "sides") { mut v =>
+                    export_choice(mut v, "stereo", "Stereo", !s.mono, running, 54.0, pack_msg(.Mono { on: false }))
+                    export_choice(mut v, "mono", "Mono", s.mono, running, 50.0, pack_msg(.Mono { on: true }))
+                }
+                export_toggle(mut v, "midi", "MIDI too", s.midi, running, 68.0, pack_msg(.Midi))
+            }
+            pack_row(mut v, "folders", "Folders") { mut v => group(mut v, "choices") { mut v =>
+                export_choice(mut v, "none", "No folders", s.folders is .None, running, 78.0, pack_msg(.Folders { by: .None }))
+                export_choice(mut v, "track", "By track", s.folders is .Track, running, 70.0, pack_msg(.Folders { by: .Track }))
+                export_choice(mut v, "kind", "By kind", s.folders is .Kind, running, 66.0, pack_msg(.Folders { by: .Kind }))
+            } }
+            pack_text(mut v, "names", "File names", s.names, .Names)
+            pack_row(mut v, "words", "Add") { mut v => for i in 0..PACK_WORDS.len { button(mut v, PACK_WORDS[i].0, PACK_WORDS[i].0, if running { .Off } else { .Plain }, 62.0, 24.0, false, pack_msg(.Word { place: i })) } }
+            let example = if chosen.is_empty() { "" } else { "${m.pack_paths(chosen)[0]}.wav" }
+            whole_line(mut v, "example", if example.is_empty() { "Choose a loop to see its file name." } else { "Example: $example" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            pack_text(mut v, "maker", "Made by", s.maker, .Maker)
+            pack_text(mut v, "may", "Others may", s.may, .May)
+            v.space()
+            if running { line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT) } else {
+                whole_line(mut v, "note", if s.note.is_empty() { "“Made by” and “Others may” go into a text file in the ZIP." } else { s.note }, 11.0, 0, if s.run is .Failed { RED } else if s.note.is_empty() { DIM_TEXT } else { TEXT })
+            }
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, pack_msg(.Stop)) } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, pack_msg(.Close))
+                    button(mut v, "go", "Make the pack", if chosen.is_empty() { .Off } else { .On }, 110.0, 26.0, false, pack_msg(.Start))
+                }
+            }
+        }
+    } }
+}
+
+priv fn pack_text(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField, what: PackField) {
+    pack_row(mut v, key, label) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: px(PACK_W - 40.0 - PACK_LABEL_W), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+        v.text_field("value", label, field, spec, |move change| Msg.LoopPackText { field: what, change })
+        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+    }
+}
+
+// One loop of the list: its name, its track and how long it is.
+priv fn pack_choice(mut v: ui.View<Msg>, m: Model, x: PackLoop, running: bool) {
+    let on = !m.loop_pack.out.contains(x.id)
+    let (from, to) = m.song.loop_span(x.of) ?? (0.0, 0.0)
+    let track = if m.song.track(x.track) is .Some(t) { "  \u{00b7}  ${t.name}" } else { "" }
+    let label = "${x.name}$track  \u{00b7}  ${session.length_text(to - from, m.bars().change(from))}"
+    v.row("row", ui.Box { h: px(PACK_ROW_H), align: .Center, gap: 8.0 }) { mut v =>
+        button(mut v, "in", if on { "In" } else { "Out" }, if on { .On } else { .Plain }, 38.0, 20.0, false, pack_msg(.Toggle { id: x.id }))
+        v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, x.name)
+        whole_line(mut v, "name", label, 11.0, 0, if on { TEXT } else { DIM_TEXT })
+    }
+}
+
+/// Writes what to make as JSON, `{ name, bits, rate, mono, fold, about, loops: [{ name, path, midi, seconds, bpm, key }] }`. Returns
+/// the bytes it needs, 0 if nobody asked for a pack.
+@export("app_loop_pack_plan")
+pub fn app_loop_pack_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.loop_pack_plan(), mut out[0..len])
+}
+
+/// Writes the engine plan of one of those `loops` if `out` is long enough; returns the words it needs, 0 if it cannot be made.
+@export("app_loop_pack_input")
+pub fn app_loop_pack_input(handle: u64, place: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.loop_pack_input(place.to_u64(), mut out[0..len]).to_u32()
+}
+
+/// Writes the notes of one of the `loops` as a MIDI file; returns the bytes it needs, 0 if it has none.
+@export("app_loop_pack_midi")
+pub fn app_loop_pack_midi(handle: u64, place: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let made = s.model.pack_midi(place)
+    if out.len() >= made.len() { for i in 0..made.len() { out[i] = made[i] } }
+    made.len().to_u32()
+}
+
+/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed.
+@export("app_loop_pack_state")
+pub fn app_loop_pack_state(handle: u64, state: u32, progress: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_loop_pack(state, progress, text)
+}

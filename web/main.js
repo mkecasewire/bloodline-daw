@@ -42,6 +42,7 @@ import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
@@ -248,6 +249,7 @@ const EFFECT = {
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
+  loopPack: 283,
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
@@ -366,6 +368,8 @@ let jobs = Promise.resolve()
 // How much audio the tracks that are exported at once may hold. Only Chrome tells how much memory there is.
 const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
+// The controller of the pack of loops that is being made.
+let packing = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
@@ -1793,6 +1797,8 @@ function perform(effect, argument) {
     case EFFECT.chooseMidi:
       midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return (argument ? scorePicker : midiPicker).click()
+    case EFFECT.loopPack:
+      return argument < 0 ? packing?.abort() : saveLoopPack()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.showSheet: {
@@ -3845,6 +3851,40 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
   }
 }
 
+async function saveLoopPack() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  packing = abort
+  const read = (name, Type, ...args) => pull(exports, Type, (ptr, length) => exports[name](handle, ...args, ptr, length))
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_loop_pack_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A loop that has begun cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const { file, name, count } = await Promise.race([stopped, savePack({
+      app: {
+        plan: () => JSON.parse(new TextDecoder().decode(read('app_loop_pack_plan', Uint8Array)) || 'null'),
+        input: (place) => read('app_loop_pack_input', Float64Array, place),
+        midi: (place) => read('app_loop_pack_midi', Uint8Array, place),
+      },
+      rate: audio.sampleRate(),
+      load: (id) => audio.load(id),
+      make: async (job, transfer) => ask(new URL('./loop-pack.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    download(file, name)
+    say(2, 1, `Saved ${name} with ${count === 1 ? '1 loop' : `${count} loops`}.`)
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was saved.')
+    else say(3, 0, `The pack was not made: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    packing = null
+  }
+}
+
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
 async function findTempo({ rate, channels }) {
   try {
@@ -4627,6 +4667,8 @@ async function switchSong(enter) {
 
 /** Shows another project in the app. */
 function replaceSong(json = withHiddenApp(projectJson)) {
+  // The recordings of its loops belong to the song that goes.
+  packing?.abort()
   // Without the empty project in between, opening the same arrangement again would look like no change.
   return loadInto(ui.handle, withHiddenApp(projectJson)) && loadInto(ui.handle, json)
 }

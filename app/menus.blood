@@ -97,6 +97,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .ReaperSave => draw_reaper_save(mut v, m)
+        .LoopPack => draw_loop_pack(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
