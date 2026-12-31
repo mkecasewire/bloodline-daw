@@ -98,6 +98,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         REEDBOX => pick(REEDBOX_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
+        VECTOR => explain_vector(index)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -1596,6 +1597,44 @@ priv fn explain_phase_bend(index: u32) -> Option<str> {
     }
     let step = (index - PHASE_PITCH_ENV).to_u64()
     pick(PHASEBEND_TEXTS, 17 + step % 2)
+}
+
+priv const VECTOR_TEXTS: [str; 19] = [
+    "Moves the point from the two sounds on the left to the two on the right. In a corner you hear only that sound.",
+    "Moves the point from the two sounds at the bottom to the two at the top. Try the middle, where all four are heard.",
+    "The wave in this corner: A top left, B top right, C bottom left, D bottom right. Choose four that differ.",
+    CUTOFF_TEXT,
+    RESONANCE_TEXT,
+    "How far each note opens the filter at its start, in octaves. Below 0 it closes it instead; start at 1.",
+    "Mixes in two copies that drift in pitch, which makes the sound wide. Start at 0.3; at 0 it stays in the middle.",
+    "How fast those copies drift. Slow is calm, fast trembles; start at 0.5 Hz.",
+    "Lets the point travel through its own points. It starts anew with each note, or runs through the whole song.",
+    "How many beats one round of the path takes. 8 beats are two bars of 4/4. With Free, Path seconds counts.",
+    "How long one round of the path takes when Path length is Free. Start near 6 s.",
+    "How many of the eight points the path visits before it goes back to the first. Start with 4.",
+    ATTACK_TEXT,
+    DECAY_TEXT,
+    SUSTAIN_TEXT,
+    RELEASE_TEXT,
+    "How far into its wave this corner plays. Down is dull and round, up is bright; start at 0.7.",
+    "How far this corner is out of tune with the key. A few cents shimmer, 1200 is an octave up.",
+    "How loud this corner is against the other three. At 0 it is silent; start at 0.8.",
+]
+priv const VECTOR_FILTER_TEXTS: [str; 4] = [
+    "How long the filter takes to open as far as Filter envelope says. Start near 0.8 s for a slow bloom.",
+    "How long the filter takes to go from there to where it stays. Start near 2 s.",
+    "How far the filter stays open while you hold the key. At 0 it goes all the way back; start at 0.4.",
+    "How long the filter takes to close after you let go of the key. Start near 1 s.",
+]
+
+priv fn explain_vector(index: u32) -> Option<str> {
+    if index < VECTOR_WAVE + 4 { return pick(VECTOR_TEXTS, std.num.min(index, VECTOR_WAVE).to_u64()) }
+    if index < VECTOR_FILTER_ATTACK { return pick(VECTOR_TEXTS, (index - 3).to_u64()) }
+    if index < VECTOR_COLOUR { return pick(VECTOR_FILTER_TEXTS, (index - VECTOR_FILTER_ATTACK).to_u64()) }
+    if index < VECTOR_VELOCITY { return pick(VECTOR_TEXTS, (16 + (index - VECTOR_COLOUR) / 4).to_u64()) }
+    if index >= VECTOR_PLACES + 2 * VECTOR_MAX_POINTS { return .None }
+    if index >= VECTOR_PLACES { return .Some(if (index - VECTOR_PLACES) % 2 == 0 { "Where this point of the path is, from the sounds on the left to those on the right. Drag it in the square." } else { "Where this point of the path is, from the sounds at the bottom to those at the top. Drag it in the square." }) }
+    if index == VECTOR_VELOCITY { .Some(VELOCITY_TEXT) } else if index == VECTOR_PRESSURE { .Some(PRESSURE_TEXT) } else { .Some(LEVEL_TEXT) }
 }
 
 priv const REEDBOX_TEXTS: [str; 15] = [

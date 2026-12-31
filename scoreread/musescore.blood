@@ -235,7 +235,7 @@ priv fn muse_bar(d: Doc, p: MusePart, first: bool, i: u64, endings: [(u64, u64, 
         }
         for j in d.all(bar, "Jump") {
             let until = d.text(j, "playUntil")
-            w.out.push("<direction><direction-type><words>${if d.text(j, "jumpTo") == "start" { "D.C." } else { "D.S." }}${if until == "coda" || d.has(j, "continueAt") && !d.text(j, "continueAt").is_empty() { " al Coda" } else if until == "fine" { " al Fine" } else { "" }}</words></direction-type></direction>")
+            w.out.push("<direction><direction-type><words>${if d.text(j, "jumpTo") == "start" { "D.C." } else { "D.S." }}${if until == "fine" && !d.text(j, "continueAt").is_empty() { " al Fine e poi la Coda" } else if until == "coda" || d.has(j, "continueAt") && !d.text(j, "continueAt").is_empty() { " al Coda" } else if until == "fine" { " al Fine" } else { "" }}</words></direction-type></direction>")
         }
     }
     for s in p.staves {

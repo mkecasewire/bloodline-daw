@@ -261,6 +261,17 @@ test "a slide in the effect and one in the volume column of a row leave the volu
     assert reached
 }
 
+test "a vibrato and a glide in the volume column of a row bend together, and never back in time" {
+    // Two semitones up from the second row on, one in each tick, while the note shakes.
+    let m = read(xm_with_cells([0x83, 49, 1, 0x80, 0x9F, 51, 1, 0xF1, 4, 0x42, 0x80]))?
+    let bends = m.lines[0].bends.clone()
+    for k in 1..bends.len() { assert bends[k].beat >= bends[k - 1].beat }
+    assert bends[0].beat > 0.25
+    let shakes = bends.any({ x => x.beat < 0.5 && x.value > 2.1 })
+    let arrives = bends.any({ x => std.f64.abs(x.beat - 0.5) < 0.0001 && std.f64.abs(x.value - 2.0) < 0.0001 })
+    assert shakes && arrives
+}
+
 test "a note that fades as soon as it begins, under another, is long enough for a song" {
     // Two channels play the same instrument, and the first lets its key go in the first tick: K00.
     let m = read(xm_with_cells([0x9B, 49, 1, 20, 0, 0x83, 53, 1]))?

@@ -17,6 +17,23 @@ export function renoiseRate(bytes) {
   return 0
 }
 
+/** A copy of a decoded recording with the way back of its loop behind the loop, which then plays forward as one.
+ * `from` and `to` are frames of a file with `fileRate` frames per second, 0 if that is not known. */
+export function withWayBack({ rate, channels, ...rest }, fileRate, from, to) {
+  const size = channels[0].length
+  const place = (frame) => Math.round((frame * rate) / (fileRate || rate))
+  const start = place(from)
+  const end = Math.min(Math.max(place(to), start + 1), size)
+  if (!(from < to) || start >= end) return { ...rest, rate, channels }
+  return { ...rest, rate, channels: channels.map((data) => {
+    const out = new Float32Array(size + end - start)
+    out.set(data.subarray(0, end))
+    out.set(data.slice(start, end).reverse(), end)
+    out.set(data.subarray(end), 2 * end - start)
+    return out
+  }) }
+}
+
 export async function openRenoisePreview(blob, signal) {
   if (blob.size > 2 ** 30) throw Error('This Renoise archive is larger than 1 GB.')
   try {
