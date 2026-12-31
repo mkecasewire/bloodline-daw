@@ -224,7 +224,7 @@ pub fn preset_count(kind: u32) -> u32 {
         SPECTRAL => SPECTRAL_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW + SYNTH_SOUNDS
         FM => FM_EARLIER + FM_MORE
-        WAVETABLE => WT_PRESET_COUNT
+        WAVETABLE => WT_PRESET_COUNT + WT_MORE
         ORGAN | PIANO => keys_count(kind)
         STRINGS => (STRINGS_PRESETS.len() + MORE_STRINGS.len()).to_u32()
         GRANULAR => (GRANULAR_PRESETS.len() + MORE_GRAINS.len()).to_u32()
@@ -248,7 +248,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if index >= preset_count(kind) { return .None }
     if kind is ORGAN | PIANO { return keys_preset(kind, index) }
     if kind == STEP_FX { return .Some(step_sound(index)) }
-    if kind == WAVETABLE { return wavetable_preset(index) }
+    if kind == WAVETABLE { return if index < WT_PRESET_COUNT { wavetable_preset(index) } else { .Some(wavetable_more(index - WT_PRESET_COUNT)) } }
     if kind == NOTE_PATTERN { return pattern_preset(index) }
     if kind == PHASEBEND { return .Some(phase_bend_preset(index)) }
     if kind == TRANSITIONS { return .Some(transition_preset(index)) }

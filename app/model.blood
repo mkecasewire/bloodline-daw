@@ -45,6 +45,8 @@ pub enum Area {
     InstrumentEdge
     /// A knob, or a handle on a picture: what it changes sideways and what up and down.
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    /// An envelope or LFO of the wavetable, on its way to a control.
+    Source { from: u32 }
     /// The line with the chords.
     Chords
 }
@@ -94,6 +96,7 @@ pub enum Grab {
     /// The strip above an instrument, which sets its height.
     InstrumentEdge
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    Source { from: u32 }
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -706,6 +709,8 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The picture of the open Sampler or Granular.
+    pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub layers: LayerPanel = LayerPanel {}
