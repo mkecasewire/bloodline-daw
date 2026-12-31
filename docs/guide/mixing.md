@@ -93,6 +93,29 @@ the same timing. The mixer shows a delay beside where the track goes.
 Your microphone does not wait for these delays. An instrument that you play
 by hand does wait when another track is earlier, so set delays after recording.
 
+## Keep a voice at one level
+
+A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
+sounds less squeezed than a hard compressor.
+
+1. Select the clips of the voice and choose **Even out…** under **Sound** in the right-click menu. For all clips of a track use
+   the same entry in the track menu.
+2. The new line shows over the clips. Slide until it looks right: **Closeness** is how much of the difference goes away,
+   **New level every** is how long a part of a long phrase may be, and **At most** limits every step.
+3. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It listens to whole phrases, not to single syllables. Pauses, breaths and noise between phrases are never raised. The panel says
+how far the phrases are apart now and after. A line can raise a phrase by 6 dB and no more.
+
+**Above the other tracks** plays the song through silently and holds the voice at one distance from the rest, so that it grows with
+the chorus. It starts with the distance the voice usually has.
+
+If a clip already has a [level line](arrangement.md), choose **Replace the line** or **Keep it, add this**. What comes out is an
+ordinary level line: drag its points to change it. A line holds 32 points, so a long take is cut in some of its pauses. You
+hear no difference there.
+
+Put compressors and other effects after it as usual: they get an even voice and have less to do.
+
 ## Put a track in a room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
@@ -302,12 +325,14 @@ In a narrow window some of the numbers are left out.
 | **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Live tuning** | Correct the pitch of one voice, also while you sing. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
+| **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
@@ -346,6 +371,37 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 - **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
 - Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
   are; each has a place in the curve and a level.
+
+## Take the whistle out of a sound
+
+**Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
+
+1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
+   Then switch it off.
+3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
+4. **Works from** and **Works up to** leave the rest of the sound alone. **Lows**, **Mids** and **Highs** give more or less of the strength
+   below 1.5 kHz, between, and above 6 kHz.
+5. If something wider should count too, raise **Widest peak**. **Attack** and **Release** set how fast it comes and goes.
+
+Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
+The song stays in time, but switch it off while you play or sing through the track.
+
+## Correct a voice while singing
+
+1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+   **Use …** goes back to the key of the song.
+2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
+3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
+4. Turn up **Keep vibrato** to keep the singer's own movement around each note. Turn up **Leave alone**
+   to touch only what is further off than that. **Amount** sets how much of the way it goes.
+5. **Formants** makes the voice smaller or larger without changing the notes.
+
+Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
+It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
+9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
+To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
 
 ## Distort a part of the sound
 

@@ -119,6 +119,7 @@ export const PANELS = [
   panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
+  panel('even out', audio, 'Even out…'),
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('upside down', audio, 'Turn upside down…'),
@@ -142,8 +143,8 @@ export const PANELS = [
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Drone', 'Hardware synth'].map(instrument),
-  ...['Strings', 'Voices', 'Winds and brass'].map((name) => morePages(name)),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Drone', 'Acoustic drums', 'Hardware synth'].map(instrument),
+  ...['Strings', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
@@ -168,13 +169,14 @@ export const PANELS = [
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Clipper', 'Volume shape', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Clipper', 'Volume shape', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness'].map((name) => effect(name)),
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',

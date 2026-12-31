@@ -278,7 +278,7 @@ boundaries with the music.
 
 ## Edit one audio clip
 
-Right-click one audio clip. **Sound › Turn upside down…** flips the waveform above
+Right-click one audio clip. **Edit audio › Turn upside down…** flips the waveform above
 and below its centre line on both channels. This changes polarity. To play
 backwards, open **Edit audio** and choose **Reverse**.
 

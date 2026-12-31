@@ -14,6 +14,7 @@ Package {
         Dep { name: "patterns", caps: [] },
         Dep { name: "phrases", caps: [] },
         Dep { name: "remix", caps: [] },
+        Dep { name: "ride", caps: [] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
         Dep { name: "guitarpro", caps: [] },
