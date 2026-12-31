@@ -277,7 +277,7 @@ fn Model.stand_choices(m: Model, x: Lost) -> Vec<(str, StandChoice)> {
     let near: Vec<(u64, str, StandChoice)> = []
     let far: Vec<(str, StandChoice)> = []
     for k in m.vst.known {
-        if k.instrument != x.plays || m.vst.browser.hidden(k.id) { continue }
+        if k.instrument != x.plays || m.plugin_hidden(k.id) { continue }
         let text = if k.vendor.is_empty() { k.name.clone() } else { "${k.name}, ${k.vendor}" }
         let by = StandChoice { id: k.id.clone(), name: k.name.clone(), vendor: k.vendor.clone() }
         let n = likeness(x, k)

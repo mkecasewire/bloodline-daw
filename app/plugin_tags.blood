@@ -241,6 +241,7 @@ pub fn app_use_plugin_tags(handle: u64, json: [u8]) -> bool {
 }
 
 /// Whether to omit an installed plugin from the suggestions for missing ones.
-pub fn PluginBrowser.hidden(b: PluginBrowser, id: str) -> bool {
+pub fn Model.plugin_hidden(m: Model, id: str) -> bool {
+    let b: view PluginBrowser = m.vst.browser
     b.marked.lookup_str(id) is .Some(i) && b.marks.entries[i].hidden
 }
