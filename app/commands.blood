@@ -173,6 +173,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
         Command { name: "Put together an album…", msg: .OpenAlbum },
+        Command { name: "Mix songs into a set…", msg: .OpenSongMix },
         Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "First balance…", msg: .StartLevels { msg: .Open } },

@@ -42,6 +42,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Select time over folded tracks.** Drag from the lower part of a folded clip, below its name. Drag the name to move the clip.
   Read more in [The arrangement](arrangement.md).
+- **Mix your songs into one long set.** Put saved songs and finished files in order and choose how each runs into the next, bar on bar.
+  Open the set as a new song, or download it with a list of titles and times. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

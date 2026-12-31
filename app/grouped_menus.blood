@@ -53,6 +53,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Save and send", "Export sheet music", "Export sheet music of the song")
     (.Project, "Save and send", "REAPER project…", "Save as REAPER project…")
     (.Project, "Save and send", "A page to listen…", "A page to listen…")
+    (.Project, "Save and send", "Mix songs into a set…", "Mix songs into a set…")
     (.Project, "Save and send", "Send tracks…", "Send tracks as a file…")
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
