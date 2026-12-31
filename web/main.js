@@ -67,6 +67,7 @@ import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
+import { createWhatChanged } from './what-changed.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
@@ -300,6 +301,8 @@ const EFFECT = {
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
+  compareFile: 423,
+  bringTrack: 424,
   render: 181,
   reload: 147,
   takeNotes: 171,
@@ -386,6 +389,7 @@ const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
+const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
@@ -800,6 +804,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const whatChanged = createWhatChanged({ ui: () => ui, store, readSong: readSongFile, offer: offerTracks })
 const swells = createSwells({ ui: () => ui, store, strays, report: show })
 const renders = openRenders()
 let stretchModule
@@ -2125,6 +2130,12 @@ function perform(effect, argument) {
       const { samples } = friend
       const json = tracksJson()
       return enqueue(() => addFriendsTracks({ json, samples }))
+    }
+    case EFFECT.compareFile:
+      return comparePicker.click()
+    case EFFECT.bringTrack: {
+      const json = tracksJson()
+      return enqueue(() => whatChanged.bring(argument, json))
     }
     case EFFECT.copySound:
       return argument ? settle(capture.start()) : capture.stop()
@@ -4408,14 +4419,23 @@ function checkProject(name, unpacked) {
   return { json, ids, plugins: unpacked.plugins, samples: new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)])) }
 }
 
-async function openProjectFile(file) {
-  cancelDemo()
+/** Reads a song file and checks it in an app of its own. */
+async function readSongFile(file) {
   status(`Reading ${file.name}…`)
   try {
     const unpacked = await unpackProject(file).catch((error) => {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
-    if (await openChecked(file.name, checkProject(file.name, unpacked))) {
+    return checkProject(file.name, unpacked)
+  } finally {
+    status('')
+  }
+}
+
+async function openProjectFile(file) {
+  cancelDemo()
+  try {
+    if (await openChecked(file.name, await readSongFile(file))) {
       ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     }
   } finally {
@@ -4911,6 +4931,12 @@ setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
   if (file) enqueue(trackCard.around(() => openLiveSet(file, undefined, /\.alc$/i.test(file.name) ? [-1, -1] : undefined)))
+})
+
+comparePicker.addEventListener('change', () => {
+  const [file] = comparePicker.files
+  comparePicker.value = ''
+  if (file) enqueue(() => whatChanged.compare(file))
 })
 
 projectPicker.addEventListener('change', () => {

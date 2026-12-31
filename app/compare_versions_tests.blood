@@ -4,7 +4,7 @@ namespace app;
 priv fn since(r: Rig, saved: str) -> str {
     let then = session.Session.new()
     assert (try { then.load(std.bytes.of_str(saved))?; true } catch { session.LoadError { .. } => false })
-    std.text.join(differences(then, r.m.song), "\n")
+    std.text.join([x.text.clone() for x in differences(then, r.m.song)], "\n")
 }
 
 test "a song that did not change says nothing, however it was made" {
@@ -73,13 +73,13 @@ test "the list asks for a comparison, shows it, and goes back or restores" {
     r.redraw()
     r.versions(true)
     let _ = asked(mut r)
-    r.press_button("Compare")
+    r.press_button("What changed")
     assert asked(mut r) == "54:40" && r.m.versions.busy
     assert !r.m.compare_version(40, std.bytes.of_str("{}")) && r.m.compare_version(40, std.bytes.of_str(saved))
     r.redraw()
     assert r.controls("Keep this version").is_empty() && !r.m.versions.busy
     r.press_button("Back to the list")
-    assert r.controls("Compare").len() == 6
+    assert r.controls("What changed").len() == 6
     assert r.m.compare_version(39, std.bytes.of_str(saved))
     r.redraw()
     r.press_button("Restore this version")
@@ -97,11 +97,12 @@ test "a long comparison scrolls by its buttons and the wheel" {
     assert r.m.compare_version(40, std.bytes.of_str(empty))
     r.redraw()
     assert r.controls("Restore this version").is_empty()
+    // A heading and a sentence for each track, and 17 rows in view.
     for _ in 0..3 { r.press_button("More") }
-    assert top_line(r) == 14
+    assert top_line(r) == 43
     r.press_button("Up")
     assert top_line(r) == 0 && r.m.wheel(700.0, 400.0, 0.0, 1000.0, 0)
-    assert top_line(r) == 14
+    assert top_line(r) == 43
 }
 
 test "a version gets a name in its row, and an empty name lets go of it" {
@@ -125,4 +126,4 @@ test "a version gets a name in its row, and an empty name lets go of it" {
     assert asked(mut r) == "58:40"
 }
 
-priv fn top_line(r: Rig) -> u64 { if r.m.versions.compared is .Some(x) { x.top } else { 99 } }
+priv fn top_line(r: Rig) -> u64 { if r.m.changes is .Some(x) { x.top } else { 99 } }

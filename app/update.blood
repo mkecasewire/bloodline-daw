@@ -254,6 +254,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
+        .Changes { msg: asked } => m.on_changes(asked)
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
