@@ -54,6 +54,8 @@ pub enum PencilMsg {
     Tall { more: bool }
     All
     Go { right: f64 }
+    /// An arrow key while a place can be selected: moves the place, or only its end.
+    Place { right: bool, end: bool }
 }
 
 /// Asks the host for the samples that `app_pencil_want` names.
@@ -118,6 +120,7 @@ priv fn on_pencil(mut m: Model, msg: PencilMsg) {
         .Tall { more } => m.pencil.tall = std.f64.clamp(m.pencil.tall * if more { 2.0 } else { 0.5 }, 0.25, 256.0)
         .All => zoom_pencil(mut m, 0.5, m.tool.dur)
         .Go { right } => go_pencil(mut m, right)
+        .Place { right, end } => place_smooth(mut m, right, end)
     }
     m.stale = true
 }
@@ -314,6 +317,38 @@ priv fn drag_pencil(mut m: Model, x: f64, y: f64) {
     m.pencil.chosen = .Some((low, std.num.min(frames, high + 1)))
 }
 
+// The place for Smooth with the arrow keys, in steps of a hundredth of the view or one sample. The first key puts a place in the
+// middle, a tenth of the view long.
+priv fn place_smooth(mut m: Model, right: bool, end: bool) {
+    drop_pencil(mut m)
+    if !m.pencil.select || !pencil_close_enough(m) { go_pencil(mut m, if right { 0.2 } else { -0.2 }); return }
+    let (rate, frames, _) = pencil_sound(m)
+    let most = std.num.min(frames, std.num.max(1, std.f64.floor(MOST_SMOOTH * rate).to_u64()))
+    if most == 0 { return }
+    let view = m.pencil.span * rate
+    let step = std.num.max(1, std.f64.round(view / 100.0).to_u64())
+    m.pencil.note = ""
+    if m.pencil.chosen is .Some((from, to)) {
+        let (low, long) = (from, to - from)
+        if end {
+            let wished = if right { long + step } else { std.u64.saturating_sub(long, step) }
+            if wished > most { m.pencil.note = "Smooth takes up to 20 ms at once." }
+            long = std.num.min(std.num.clamp(wished, 1, most), frames - low)
+        } else { low = if right { std.num.min(low + step, frames - long) } else { std.u64.saturating_sub(low, step) } }
+        m.pencil.chosen = .Some((low, low + long))
+    } else {
+        let long = std.num.clamp(std.f64.round(view / 10.0).to_u64(), 1, most)
+        let middle = std.f64.round((m.pencil.left + m.pencil.span / 2.0) * rate).to_u64()
+        let low = std.num.min(std.u64.saturating_sub(middle, long / 2), frames - long)
+        m.pencil.chosen = .Some((low, low + long))
+    }
+    let (low, high) = m.pencil.chosen ?? (0u64, 0u64)
+    let (from, to) = (low.to_f64() / rate, high.to_f64() / rate)
+    // The view follows.
+    if from < m.pencil.left || to > m.pencil.left + m.pencil.span { let span = m.pencil.span; show_pencil(mut m, (from + to) / 2.0, span) }
+    m.say("${short_number(1000.0 * (to - from), 2)} ms from ${std.text.fmt_f64_fixed(from, 4)} s${if m.pencil.note.is_empty() { "" } else { ". ${m.pencil.note}" }}")
+}
+
 // A straight line of samples from the last place to this one.
 priv fn draw_pencil(mut m: Model, at: (u64, f64)) {
     let old = (m.pencil.last, m.pencil.value)
@@ -431,7 +466,7 @@ priv fn pencil_hint(m: Model) -> str {
         return "${counted(p.steps.len(), "change")}. Before and After play half a second around the last one. Go on, or Apply."
     }
     if !p.select { return "Drag to draw the samples anew. Ctrl and the wheel zoom in time, Alt and the wheel in height." }
-    if p.chosen.is_some() { "Smooth calculates this place from the wave on both sides." } else { "Drag over the click, up to 20 ms, then press Smooth." }
+    if p.chosen.is_some() { "Smooth calculates this place from the wave on both sides." } else { "Drag over the click, or use the arrow keys, with Shift for the length. Then press Smooth." }
 }
 
 priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
@@ -495,7 +530,7 @@ priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
                 let clear = invisible(mut v)
                 v.button_box("press", "Wave of the clip", .Fill, .Fill, clear, pencil_ask(.Ignore))
                 v.describe(0, pencil_hint(m))
-                for (key, right) in [(ui.KeyIn.Left, -0.2f64), (.Right, 0.2)] { v.on_key(key, ui.Mods {}, pencil_ask(.Go { right })) }
+                for (key, right) in [(ui.KeyIn.Left, false), (.Right, true)] { for end in [false, true] { v.on_key(key, ui.Mods { shift: end }, pencil_ask(.Place { right, end })) } }
                 for (key, more) in [(ui.KeyIn.Up, true), (.Down, false)] { v.on_key(key, ui.Mods {}, pencil_ask(.Tall { more })) }
                 let drawing = p.drawing
                 v.on_input(|move e| {
