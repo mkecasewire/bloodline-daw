@@ -139,7 +139,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or
   drop an `.abc` file. Its chords can play along. [Paste a tune in ABC notation…](app) See [Open songs from other
   programs](import.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names,
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
@@ -232,6 +232,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
+  drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
+  [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
   FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
   [Choose an instrument](instruments.md).
@@ -379,6 +382,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Try a verse without its second guitar.** Select clips and press **Alt+M**: they turn pale and silent, also in exports, and stay where
+  they are. Press it again to hear them. [Mute clips, or let them sound again](app) Read more in [The arrangement](arrangement.md).
 - **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and
   press **Enter**. A flag marks the place, and a list keeps what is still open. [To do: notes to yourself](app) See
   [Lyrics](lyrics.md).
@@ -462,6 +467,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Clean up and correct recordings
 
+- **Clean up and tune a best take in one go.** **Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take, or on all
+  clips that you select, and your takes stay. **Clean up…** stays open for the next fault. [Clean up the clip…](app)
+  Read more in [Recording](recording.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
   over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
   [Change and repair recordings](repair.md).
@@ -510,6 +518,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
+  Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
   Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
   [Measure, check and compare a mix](check-mix.md).
@@ -744,7 +754,15 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
-- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
+- **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
+  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  [Open songs from other programs](import.md).
+- **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
+  A file with too many clips brings the tracks that fit. Read more in
+  [Open songs from other programs](import.md).
+- **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
+  chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
+- **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
@@ -802,6 +820,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
+  **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
+  Read more in [Bring in a song from Ableton Live](ableton.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before

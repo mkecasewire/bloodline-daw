@@ -143,7 +143,7 @@ fn Conversion.instrument(mut c: Conversion, mut own: LiveDevices, t: reaper.Trac
     let drums = !plays && (on_drums > others || ["drum", "kit", "perc", "beat"].any({ x => name.contains(x) }))
     let (kind, choice) = if drums { (catalog.DRUMS, 0u32) } else { (catalog.SYNTH, sound_for(name)) }
     let device = new_device(kind)
-    let text = "The instrument is our drum machine."
+    let text = "The instrument is our drum machine. It stands in, level guessed."
     if drums {
         for key in 0..128u8 {
             let to = drum_key(key)
@@ -152,7 +152,7 @@ fn Conversion.instrument(mut c: Conversion, mut own: LiveDevices, t: reaper.Trac
         for p in t.parts { for n in scores[p.score].notes { if !has_pad(drum_key(n.key)) { c.no_pad += 1 } } }
     } else if catalog.preset(kind, choice) is .Some(p) {
         device.params = p.values.clone()
-        text = "The instrument is our Synth with the sound “${p.name}”."
+        text = "The instrument is our Synth with the sound “${p.name}”. It stands in, level guessed."
     }
     own.guess = .Some(text.clone())
     own.changed.push(move text)

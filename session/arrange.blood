@@ -330,7 +330,7 @@ pub fn Session.put_cell_of(mut s: Session, song: Arrangement, row: u32, track: u
     let id = new_id(mut s.p)
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, once: false
-        tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line
+        tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line, mute: c.mute
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }

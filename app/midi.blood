@@ -322,7 +322,7 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
         let out: Vec<midi.Note> = []
         let shown: Vec<session.Clip> = []
         for c in p.clips {
-            if c.track != t.id || (scope is .Clips && !m.is_picked(c.id)) { continue }
+            if c.track != t.id || c.mute.is_some() || (scope is .Clips && !m.is_picked(c.id)) { continue }
             shown.push(c.clone())
             for n in notes.likely(m.song.placed_notes(c)) {
                 out.push(midi_note(n, from))
@@ -336,7 +336,7 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
             while !sources.is_empty() && !shown.any({ c => !m.song.placed_wheels(c).is_empty() }) {
                 let id = sources[0]
                 sources.drop_front(1)
-                shown = [c.clone() for c in p.clips if c.track == id]
+                shown = [c.clone() for c in p.clips if c.track == id && c.mute.is_none()]
             }
         }
         if out.is_empty() { continue }
@@ -365,7 +365,7 @@ pub fn Model.chance_note(m: Model, scope: MidiScope) -> str {
     let taken = if scope is .Track { id } { m.song.taken_from(id) } else { [] }
     for c in m.song.project().clips {
         let wanted = match scope { .Song => true, .Track { id } => id == c.track || taken.contains(c.track), .Clips => m.is_picked(c.id) }
-        if wanted && m.song.placed_notes(c).any({ n => n.varies() }) {
+        if wanted && c.mute.is_none() && m.song.placed_notes(c).any({ n => n.varies() }) {
             return "Of the notes that play by chance, it has those above 50% and the likeliest of each group."
         }
     }
