@@ -61,7 +61,7 @@ priv fn key_set_lines(set: u32) -> Vec<(str, str, str, str)> {
             ("Save a copy", "Ctrl+S", "Ctrl+S", ""),
             ("Export song or tracks as WAV…", "Ctrl+Shift+R", "Ctrl+Shift+R", "Alt+Shift+R"),
             ("Export MIDI of the selected clips", "Ctrl+Shift+E", "Ctrl+Shift+E", ""),
-            ("Preferences: Audio", "Ctrl+,", "Ctrl+,", ""),
+            ("Preferences: Audio", "Ctrl+,", "Ctrl+,", "Alt+P"),
             ("Metronome on or off", "O", "O", ""),
             ("Clip launcher or arrangement", "Tab", "Tab", ""),
             ("Mixer or arrangement", "Ctrl+Alt+M", "Ctrl+Alt+M", ""),
@@ -145,7 +145,7 @@ priv fn key_set_lines(set: u32) -> Vec<(str, str, str, str)> {
             ("Open file", "", "Ctrl+O", ""),
             ("Save a copy", "", "Ctrl+S", ""),
             ("Export MIDI of the selected clips", "", "Ctrl+Alt+E", ""),
-            ("Preferences: Audio", "", "Ctrl+,", ""),
+            ("Preferences: Audio", "", "Ctrl+,", "Alt+P"),
             ("Metronome on or off", "", "K", ""),
             ("Loop on or off", "", "C", ""),
             ("Loop selection", "", "Ctrl+U", ""),
@@ -295,10 +295,11 @@ pub fn key_set_keys(all: [Command], set: u32, mac: bool, hands: [(str, str)]) ->
     if set == 0 { return (given, lost) }
     // The keys of a line may do something else outside it.
     let taken = [x.1.clone() for x in hands if !all.any({ c => c.name == x.0 && c.reach is .Line })]
-    let done: Vec<str> = []
+    // The commands of the set that have their keys, and which.
+    let done: Vec<(str, str)> = []
     // The program's own keys come before the replacements.
     for replace in [false, true] { for (name, win, apple, instead) in key_set_lines(set) {
-        if done.contains(name) || hands.any({ x => x.0 == name }) { continue }
+        if done.view_of().any({ x => x.0 == name }) || hands.any({ x => x.0 == name }) { continue }
         let keys = if mac || set == KEY_SET_LOGIC { apple } else { win }
         let .Some(at) = all.find_index({ c => c.name == name }) else { continue }
         if keys.is_empty() { continue }
@@ -306,14 +307,19 @@ pub fn key_set_keys(all: [Command], set: u32, mac: bool, hands: [(str, str)]) ->
         let there = own.contains(keys) || !key_set_lost(keys, mac)
         if !replace && !there { lost.push((name.clone(), keys.clone())); continue }
         let use_keys = if there { keys.clone() } else if instead.is_empty() { all[at].keys.clone() } else { instead.clone() }
-        done.push(name.clone())
+        done.push((name.clone(), use_keys.clone()))
         if use_keys.is_empty() || taken.contains(use_keys) { given.push((name.clone(), "")); continue }
         // Where the keys are among its own, all of these go on working.
         if !own.contains(use_keys) { given.push((name.clone(), use_keys.clone())) }
         taken.push(use_keys)
     } }
     for c in all {
-        if c.reach is .Line || c.keys.is_empty() || done.contains(c.name) || hands.any({ x => x.0 == c.name }) || !taken.contains(c.keys) { continue }
+        if c.reach is .Line || c.keys.is_empty() || given.view_of().any({ x => x.0 == c.name }) || hands.any({ x => x.0 == c.name }) || !taken.contains(c.keys) { continue }
+        if done.find_index({ x => x.0 == c.name }) is .Some(i) {
+            // It has another one of its own keys. That one is shown if its first belongs to something else.
+            if done[i].1 != c.keys { given.push(done[i].clone()) }
+            continue
+        }
         let free = [x.clone() for x in c.own_keys() if !taken.contains(x)]
         given.push((c.name.clone(), if free.is_empty() { "" } else { free[0].clone() }))
     }

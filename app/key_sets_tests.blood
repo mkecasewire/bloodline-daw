@@ -95,3 +95,28 @@ test "a file of keys comes back, is seen first, and another file is refused" {
     let (set, hands) = read_key_changes(r.m, file)
     assert set == 5 && hands == [("Undo", "Ctrl+U")]
 }
+
+test "a command whose first key was given away by hand shows and uses its other one" {
+    let r = key_set_rig()
+    let (_, hands) = read_key_changes(r.m, "Undo\t-")
+    r.m.shortcuts.changed = hands
+    key_set_ask(mut r, .Choose { set: 1 })
+    let .Some(look) = r.m.shortcuts.look.clone() else { assert false; return }
+    let rows = look.rows.clone()
+    assert rows.view_of().any({ x => x.name == "Zoom out" && x.then == "Ctrl+-" })
+    key_set_ask(mut r, .Take)
+    assert key_set_keys_of(r, "Undo") == "-" && key_set_keys_of(r, "Zoom out") == "Ctrl+-"
+    let .Some((key, mods)) = parse_keys("Ctrl+-") else { assert false; return }
+    assert r.m.shortcuts.bound.view_of().any({ b => b.name == "Zoom out" && b.key == key && b.mods == mods })
+}
+
+test "on a Mac every key of a set that cannot be used has another in its place" {
+    for set in 1..KEY_SET_NAMES.len() {
+        let r = key_set_rig()
+        assert r.m.set_system(2)
+        key_set_ask(mut r, .Choose { set: set.to_u32() })
+        let .Some(look) = r.m.shortcuts.look.clone() else { assert false; return }
+        let rows = look.rows.clone()
+        for x in rows { assert x.lost.is_empty() || !x.then.is_empty() }
+    }
+}
