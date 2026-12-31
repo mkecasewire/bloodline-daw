@@ -95,7 +95,7 @@ test "additive keys agree in playback and export while a chord bends and sheds a
 
 test "additive keys have sixteen starting sounds near the level of the Synth" {
     for index in 0..catalog.preset_count(ADDITIVE) {
-        let .Some(p) = catalog.preset(ADDITIVE, index) else { assert false; return }
+        let .Some(p) = catalog.first_preset(ADDITIVE, index) else { assert false; return }
         let i = make(ADDITIVE, 48000.0)
         for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
         assert i.set(catalog.ADDITIVE_ATTACK, 0.005) && i.note_on(57, 0.8)

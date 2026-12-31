@@ -198,6 +198,14 @@ itself**. It swings up and down in time with the song, without a lane. In the pa
 - **Follow track:** the setting moves with the loudness of a track you choose, for example a filter
   that opens with the drums. **Attack** and **Release** say how fast it comes and goes. An amount
   with a minus moves it down. The track still counts while it is muted.
+- **Played:** on a track with an instrument, what you play there moves the setting instead of the song. **Mod wheel**,
+  **Pressure**, **Pedal** and **Pitch wheel** go with your keyboard, so the wheel can open the filter of an effect.
+  Wheels and pressure recorded in a clip move the setting again when it plays, and in an export. The pedal works only
+  while you play. **Strength** moves it further for harder notes, **Key** up for keys above middle C and down below, and
+  **Random note** to another place for each note. Settings that every note has for itself, such as the cutoff of the
+  synth, do this for each note. All others follow the last note. An amount with a minus turns the movement around.
+  It is not offered on a track with a VST3 plugin or a frozen one. A track cannot be frozen while **Played** moves its volume,
+  pan or a send, because frozen audio has no notes.
 - **Start with each note:** offered for settings of an instrument that every note has for itself,
   such as the cutoff of the synth. Each note then begins its own round.
 
