@@ -566,6 +566,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     for b in mut i.basses { b.settle(i.values) }
     for q in mut i.vectors { q.settle(i.values) }
     for a in mut i.acoustic { kit_settle(mut a) }
+    for d in mut i.additives { d.crowd.reset() }
     for f in mut i.fm { f.sub.aim(i.values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), true) }
     for s in mut i.samplers { s.settle(i.values) }
     for s in mut i.sampled { s.settle(i.values) }

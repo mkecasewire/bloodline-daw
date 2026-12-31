@@ -205,7 +205,7 @@ test "all four curves produce distinct harmonic spectra and tube removes DC" {
     assert f1 < s1 * 0.7
 
     // Direct folding check: at +12 dB drive, a slow ramp from 0 to 0.7 folds back down past peak 1.0.
-    let df = device(SATURATOR, RATE, [(SAT_CURVE, SAT_FOLD.to_f64()), (SAT_DRIVE, 12.0), (SAT_TONE, 20_000.0)])
+    let df = device(SATURATOR, RATE, [(SAT_CURVE, SAT_FOLD.to_f64()), (SAT_DRIVE, 12.0), (SAT_TONE, 20_000.0), (SAT_OUTPUT, 0.0)])
     let ramp: Vec<f32> = Vec.with_capacity(400)
     for i in 0..400u64 { ramp.push((0.7 * i.to_f64() / 399.0).to_f32()) }
     let (rf, _) = both(mut df, ramp)
@@ -283,7 +283,7 @@ test "output scales gain accurately and channels stay independent" {
     }
 
     // Signal on left only leaves right at exact 0.0.
-    let stereo = device(SATURATOR, RATE, [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 24.0)])
+    let stereo = device(SATURATOR, RATE, [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 24.0), (SAT_OUTPUT, 0.0)])
     let left = sine(2000, 1000.0, 0.5, 48_000.0)
     let right = silence(2000)
     play(mut stereo, mut left, mut right, 256)
@@ -319,4 +319,12 @@ test "mix 0 returns exact 19-frame delayed input even at maximum drive and hosti
     assert lo[19..500] != probe[0..481]
     assert lo[1200..4000] == probe[1181..3981]
     assert ro[1200..4000] == probe[1181..3981]
+}
+
+test "the saturator keeps the level of a sound as it is added" {
+    // As loud as the built-in sounds, −18 LUFS.
+    let dry = sine(48_000, 440.0, 0.178, RATE.to_f64())
+    let d = device(SATURATOR, RATE, [])
+    let (wet, _) = both(mut d, dry)
+    assert std.f64.abs(db(rms(wet[24_000..]) / rms(dry[24_000..]))) < 1.0
 }
