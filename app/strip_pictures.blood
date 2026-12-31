@@ -146,7 +146,7 @@ priv fn draw_picture(mut v: ui.View<Msg>, m: Model, track: u32, chain: [session.
         block(mut v, 1.0, std.f64.floor(middle), wide - 2.0, 1.0, rgb(SOFT_RULE))
         let line = picture_line([m.moved(chain[i]).params.clone() for i in shown], m.rate())
         v.canvas_static("line", ui.Size { w: wide.to_f32(), h: PICTURE_H.to_f32() }, |mut ctx| {
-            let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ON) }
+            let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(LINK) }
             // A narrow picture needs fewer lines; each costs time in every frame.
             let by: u64 = if wide < 40.0 { 2 } else { 1 }
             let step = (wide - 2.0) * by.to_f64() / PICTURE_STEPS.to_f64()

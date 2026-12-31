@@ -119,6 +119,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
+        .Karaoke => if m.karaoke is .Some(x) { draw_karaoke(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
@@ -130,6 +131,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .OwnTable => own_table_panel(mut v, m)
         .NoteTones => draw_note_tones(mut v, m)
         .PaintOut => paint_panel(mut v, m)
+        .Pencil => pencil_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
@@ -306,8 +308,10 @@ pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, mov
 fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
     let frozen = frozen_count(m)
+    let long = m.bpm().between(r.from, r.to)
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if edit is .Remove { m.notice = "Removed ${short_number(long, 1)} seconds from every track." }
         if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {
         m.notice = "Cannot edit time while recording or beyond the project limits."
@@ -397,6 +401,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
             })
             v.stack_ix(i, ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
                 v.button_box("swatch", "Colour ${colour + 1}", .Fill, .Fill, swatch, make(colour))
+                v.describe(if chosen == colour { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
     } }

@@ -531,6 +531,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.WINDS && index == catalog.WINDS_MODEL { ["Flute", "Reed", "Brass"] }
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
         else if kind == catalog.CHIP { chip_choices(index) }
+        else if kind == catalog.VECTOR { vector_choices(index) }
         else if kind == catalog.LIVE_TUNE { catalog.live_tune_choices(index) }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
@@ -735,8 +736,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                         if d.instrument { panel_keys_button(mut v, m, d) }
-                        // A narrow window has no room for it. The command search still has it.
-                        if d.instrument && m.w - m.column_w() >= 802.0 { copy_sound_button(mut v, m, d) }
+                        if d.instrument && m.copy_button_fits(d) { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
@@ -888,6 +888,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.AMPCAP {
+            button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
+            v.describe(0, "Choose a .nam file. You can also drop it on this panel.")
+        }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
@@ -923,6 +927,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if !wide { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
+    if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
     draw_fields(mut v, m, d, x)
     if x.kind == catalog.ROOM && x.on {
         let warning = room_warning(m)
@@ -1025,7 +1030,7 @@ priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let step = w / 240.0
             for i in 0..240u64 {
                 let top = std.f64.round((h - 8.0) * (1.0 - levels[i])) + 4.0
-                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { ON } else { BUTTON_EDGE }))
+                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { LINK } else { BUTTON_EDGE }))
             }
         }
     }
@@ -1212,9 +1217,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     }
                 }
             }
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             return
         }
         let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
@@ -1334,7 +1337,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             let moved = m.moved(x)
             let line = [equaliser_db(moved.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
             v.canvas_static("line", ui.Size { w: out.w.to_f32(), h: out.h.to_f32() }, |mut ctx| {
-                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
+                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { LINK } else { BUTTON_EDGE }) }
                 for i in 0..CURVE_STEPS {
                     let (a, b) = (line[i], line[i + 1])
                     // What lies below the drawing is left out.
@@ -1354,7 +1357,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         let (a, b) = (std.f64.round(hx - out.x) - 8.0, std.f64.round(hy - out.y) - 8.0)
                         let chosen = band == d.band
-                        block(mut v, a, b, 17.0, 17.0, rgb(if on { ON } else { BUTTON_EDGE }))
+                        block(mut v, a, b, 17.0, 17.0, rgb(if on { if chosen { ON } else { LINK } } else { BUTTON_EDGE }))
                         if !chosen { block(mut v, a + 1.0, b + 1.0, 15.0, 15.0, rgb(WHITE)) }
                         write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { WHITE } else if on { ON } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
                     }

@@ -2172,35 +2172,44 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
 }
 
-test "unsupported systems hide the companion download and launch buttons" {
-    for (code, name) in [(3u32, "Linux"), (2, "macOS"), (0, "this device")] {
-        let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
-        assert r.m.set_system(code)
-        assert !r.m.set_system(4) && r.m.prefs.system == match code { 0 => System.Unknown, 1 => .Windows, 2 => .Mac, _ => .Linux }
-        assert r.m.set_companion(1, 0, "")
-        r.redraw()
-        assert r.controls("Launch Bloodline Companion App").is_empty()
-        assert r.controls("Companion").is_empty()
-        assert r.m.bar_w() == 1440.0
-        r.m.effects.clear()
-        let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
-        let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
-        assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
-        r.redraw()
-        assert r.controls("Look again").len() == 1
-        assert r.controls("Download…").is_empty()
-        assert r.controls("Launch companion").is_empty()
-        // A self-built companion that connects still shows in the bar.
-        assert r.m.set_companion(4, 2, "")
-        r.redraw()
-        r.key(0, 27.0)
-        assert r.controls("Companion on").len() == 1
-        assert r.m.bar_w() == 1340.0
-        // Check the wording and that every note fits inside the 376 px column.
-        assert system_name(r.m.prefs.system) == name
-        assert !companion_ready(r.m.prefs.system)
-    }
+test "Mac and Linux have the companion download and launch buttons" {
+    for system in [2u32, 3] {
     let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    assert r.m.set_system(system) && r.m.set_companion(1, 0, "")
+    r.redraw()
+    assert r.controls("Launch Bloodline Companion App").len() == 1
+    r.click_on(0, "Launch Bloodline Companion App")
+    r.redraw()
+    assert r.controls("Download…").len() == 1 && r.controls("Launch companion").len() == 1
+    }
+}
+
+test "an unknown system hides the companion download and launch buttons" {
+    let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    assert r.m.set_system(0)
+    assert !r.m.set_system(4) && r.m.prefs.system == System.Unknown
+    assert r.m.set_companion(1, 0, "")
+    r.redraw()
+    assert r.controls("Launch Bloodline Companion App").is_empty()
+    assert r.controls("Companion").is_empty()
+    assert r.m.bar_w() == 1440.0
+    r.m.effects.clear()
+    let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
+    let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
+    assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
+    r.redraw()
+    assert r.controls("Look again").len() == 1
+    assert r.controls("Download…").is_empty()
+    assert r.controls("Launch companion").is_empty()
+    // A self-built companion that connects still shows in the bar.
+    assert r.m.set_companion(4, 2, "")
+    r.redraw()
+    r.key(0, 27.0)
+    assert r.controls("Companion on").len() == 1
+    assert r.m.bar_w() == 1340.0
+    // Check the wording and that every note fits inside the 376 px column.
+    assert system_name(r.m.prefs.system) == "this device"
+    assert !companion_ready(r.m.prefs.system)
     r.s.win.invalidate()
     let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
         let font = ui.Font.sized(11.0, 0)
@@ -2344,13 +2353,15 @@ test "every track on its own is a choice of the export dialog, and the format of
     let (one, _) = r.m.export_expected_bytes()
     r.click_on(0, "FLAC")
     r.click_on(0, "Every track on its own")
-    // Stereo 24-bit WAV files, one for each track that is heard.
-    assert r.controls("FLAC").is_empty() && r.controls("Off").is_empty()
+    // Stereo files in the format of the mix, one for each track that is heard.
+    assert r.m.export_effective_format() is .Flac && r.controls("Also WAV").is_empty() && r.controls("Off").is_empty()
+    r.click_on(0, "WAV")
     let files = r.m.export_files()
     assert files == r.m.song.project().tracks.len() && r.m.export_expected_bytes() == (one * files, false)
     let first = r.m.song.project().tracks[0].id
     assert r.m.song.set_track_mute(first, true)
     assert r.m.export_files() == files - 1
+    r.click_on(0, "FLAC")
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
@@ -3145,6 +3156,29 @@ test "ripple commands appear for a range and edit even the unselected track in o
         r.key(CTRL, 122.0)
         assert clips(r) == START
     }
+}
+
+test "Shift+Delete takes the time of the chosen clips out of every track and says how long it was" {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start == 4.0]
+    r.key(SHIFT, DELETE)
+    assert clips(r) == "0:0+4 0:4+4" && r.m.notice.contains("2 seconds")
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "a sound dropped on a group gets a track in the group" {
+    let r = Rig.new()
+    let group = r.m.song.add_group("Music") ?? 0
+    let id = r.m.song.project().clips[0].sample
+    r.redraw()
+    let row = r.m.song.project().tracks.find_index({ t => t.id == group }) ?? 9
+    let y = r.m.lanes_y() + r.m.row_y(row) + 20.0
+    assert r.m.import_end(id, 700.0, y)
+    let .Some(made) = r.m.song.track(r.m.track ?? 0) else { assert false; return }
+    assert made.kind == session.TRACK && made.group == group
+    let count = r.m.song.project().tracks.len()
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == count - 1
 }
 
 // MIDI files

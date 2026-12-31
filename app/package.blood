@@ -22,9 +22,11 @@ Package {
         Dep { name: "phrases", caps: [] },
         Dep { name: "remix", caps: [] },
         Dep { name: "ride", caps: [] },
+        // Smooth in "Draw the wave…".
+        Dep { name: "edits", caps: [.Fs] },
         // How loud a relative of a sound is.
         Dep { name: "meter", caps: [.Fs] },
-        Dep { name: "fx", caps: [.Fs] },
+        Dep { name: "fx", caps: [.Fs] }, Dep { name: "captures", caps: [] },
         Dep { name: "harmony", caps: [.Fs] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },

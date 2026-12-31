@@ -17,7 +17,7 @@ function browser(stores = {}) {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
     // How many more values the disk takes before `quota` counts.
     room: 0,
-    open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
+    open: (wanted, options) => openStore((message) => env.messages.push(message), () => env.now, wanted, options),
     audioCount: () => stores.samples.size,
     stored: () => stores,
     songCount: () => stores.project.get('songs')?.songs.length ?? 0,
@@ -1783,7 +1783,7 @@ test('steps that an interrupted save left behind do not hide unused recordings',
   assert.equal((await s.space()).songs[0].unused, 4)
 })
 
-test('the song is written before its steps, and closing after any request leaves both, one or neither, never a wrong pair', async () => {
+test('closing after any request leaves a song with its own steps, the new ones or those from before', async () => {
   let seen = new Set()
   for (let step = 1; step < 40; step++) {
     const env = browser()
@@ -1800,12 +1800,12 @@ test('the song is written before its steps, and closing after any request leaves
     const [json, steps] = [await next.project(), await next.steps()]
     const name = JSON.parse(new TextDecoder().decode(json)).project.name
     assert.equal(name, saved ? 'second' : 'first', `step ${step}`)
-    if (steps) assert.deepEqual(steps.json, kept(name), `step ${step}`)
+    assert.deepEqual(steps?.json, kept(name), `step ${step}`)
     assert.deepEqual(await next.sample(2), audio(2))
     seen.add(`${name} ${!!steps}`)
     if (!crashed) break
   }
-  assert.deepEqual(seen, new Set(['first true', 'second false', 'second true']))
+  assert.deepEqual(seen, new Set(['first true', 'second true']))
 })
 
 test('without room, steps go before anything else, and failing to keep them is no error', async () => {
@@ -1827,4 +1827,109 @@ test('without room, steps go before anything else, and failing to keep them is n
   assert.equal(env.quota, 0, 'the disk was full once')
   assert.equal((await s.versions()).length, 1)
   assert.deepEqual([await s.project(), env.messages], [song('third'), []])
+})
+
+test('steps come along when a page closes before its last change is stored, the nearest ones if there is little room', async () => {
+  const stored = new Map()
+  let most = Infinity
+  globalThis.localStorage = {
+    getItem: (key) => stored.get(key) ?? null, removeItem: (key) => stored.delete(key),
+    setItem(key, text) {
+      if (text.length > most) throw new DOMException('full', 'QuotaExceededError')
+      stored.set(key, text)
+    },
+  }
+  const many = (n) => encodeSteps({ version: 1, undos: Array.from({ length: n }, (_, i) => ({ name: `step ${i}` })), redos: [], lists: [], texts: [] })
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('first'), undefined, many(1))
+  s.leave(song('last'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json, stored.size], [song('last'), many(40), 0])
+  most = 400
+  s.leave(song('later'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json], [song('later'), many(10)])
+  // Those of another song, as an older page would leave them, are not used.
+  s.leave(song('mine'), undefined, many(2))
+  stored.set('bloodline.left', new TextDecoder().decode(song('other')))
+  s = await env.open()
+  assert.deepEqual([await s.project(), await s.steps()], [song('other'), undefined])
+  delete globalThis.localStorage
+})
+const encodeSteps = (value) => new TextEncoder().encode(JSON.stringify(value))
+
+test('what can be made again makes room for a recording under way, the videos last', async () => {
+  const env = browser()
+  const gone = []
+  // Each takes away what is there once.
+  const way = (name) => async () => !gone.includes(name) && !!gone.push(name)
+  const s = await env.open(undefined, { dropSounds: way('sounds'), dropVideos: way('videos') })
+  await s.saveProject(song('other'), undefined, kept('other'))
+  await s.newSong()
+  await s.saveProject(song('open'), undefined, kept('open'))
+  await s.rescue.begin({ at: 0, track: 1 })
+  env.quota = 1
+  await s.rescue.piece(0, [Float32Array.of(1)])
+  assert.deepEqual([gone, !!stepsOf(env), !!stepsOf(env, 2)], [['sounds'], true, true])
+  env.quota = 1
+  await s.rescue.piece(1, [Float32Array.of(2)])
+  assert.deepEqual([gone, stepsOf(env), stepsOf(env, 2), env.messages], [['sounds'], undefined, undefined, []])
+  env.quota = 1
+  await s.rescue.piece(2, [Float32Array.of(3)])
+  assert.deepEqual(gone, ['sounds', 'videos'])
+  assert.match(env.messages.join(), /^Storage is running low. Removed the videos/)
+  // Now nothing is left to give.
+  env.quota = 1
+  await s.rescue.piece(3, [Float32Array.of(4)])
+  assert.match(env.messages[1], /The recording goes on, but a crash would lose it: the browser has no storage space left/)
+  const again = await env.open(2)
+  assert.equal((await again.rescue.read()).end, 3)
+  assert.deepEqual(await again.project(), song('open'))
+})
+
+test('a long recording is whole when the disk was full at its first, a middle or its last write', async () => {
+  const frames = 3 * (1 << 19) + 5
+  const long = { rate: 48000, channels: [Float32Array.from({ length: frames }, (_, i) => i % 1000)] }
+  const readChunk = async (i) => long.channels.map((data) => data.slice(i * 65536, (i + 1) * 65536))
+  for (const room of [0, 2, 4]) {
+    const env = browser()
+    let s = await env.open()
+    // A version with a recording of its own, which goes to make room.
+    await s.putSample(1, audio(1))
+    await s.saveProject(song('old', [{ id: 1 }]))
+    await s.keepVersion()
+    await s.saveProject(song('now'))
+    Object.assign(env, { quota: 1, room })
+    assert.equal(await s.putSampleChunks(2, { rate: 48000, sides: 1, frames, chunkFrames: 65536, readChunk }), true)
+    assert.equal(env.quota, 0, `the write after ${room} was refused`)
+    assert.deepEqual(env.messages, ['Storage is running low. Removed the oldest unnamed project version.'])
+    await s.saveProject(song('now', [{ id: 2 }]))
+    s = await env.open()
+    assert.deepEqual(await s.sample(2), long, `full after ${room}`)
+  }
+})
+
+test('a refused name says so, and undo steps give way to a new song and to a switch of variants', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('one'))
+  await s.newSong()
+  await s.saveProject(song('two'), undefined, kept('two'))
+  env.quota = Infinity
+  await assert.rejects(s.renameSong(1, 'new'), { message: 'The song keeps its old name: the browser has no storage space left for this site.' })
+  env.quota = 0
+  assert.deepEqual((await s.songs()).map((x) => x.name).sort(), ['one', 'two'])
+  await s.saveProject(song('two'), undefined, kept('two'))
+  await s.versions()
+  env.quota = 1
+  await s.newSong()
+  assert.equal(stepsOf(env, 2), undefined)
+  await s.saveProject(song('three'))
+  await s.tryVariant('Other')
+  await s.saveProject(song('three'), undefined, kept('three'))
+  await s.versions()
+  env.quota = 1
+  const [{ id }] = (await s.variants()).others
+  assert.equal(await s.switchVariant(id), true)
 })
