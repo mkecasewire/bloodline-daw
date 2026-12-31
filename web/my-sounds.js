@@ -289,6 +289,21 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       return parse(app.json()).sounds.length ? (await packAll()).file : null
     },
 
+    /** Reads a file of sounds: how many it has, and `add()`, which adds those that are not here yet and gives their number, or -1. */
+    async read(file) {
+      const read = await readSounds(file)
+      return {
+        count: read.sounds.length,
+        async add() {
+          await jobs
+          const found = await findKnown(read.listed.values(), read.samples, true)
+          offer = null
+          offerSounds('the settings', read.sounds, read.samples, Array.from(found, ([incoming, stored]) => ({ incoming, stored })))
+          return offer ? app.add() : -1
+        },
+      }
+    },
+
     /** Saves the sounds that the app has marked to a file, or all. */
     save: () => enqueue(async () => {
       await jobs

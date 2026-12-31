@@ -75,6 +75,23 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Take your settings to another computer
+
+Shortcuts, colours and the like belong to one browser. Take them along in a file.
+
+1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
+2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
+3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
+   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+
+The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
+grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
+ones you have.
+
+Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
+sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
 ## Check a backup
 
 A backup is only worth something if it can be opened. After **Back up**, click **Check this backup…** and choose the file you
@@ -119,6 +136,8 @@ Click **Save a copy** in that line.
 - **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
+- **Recordings that could be the same**: they are equally long. **Join** looks for those with exactly the same sound and stores them
+  once. All clips and names stay. A file that you drop again is stored once from the start.
 - **Undo steps**: what you can still take back in that song. They have no button.
 - **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of

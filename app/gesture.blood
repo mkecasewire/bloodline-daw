@@ -36,7 +36,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
         // Where clips overlap, the later one is heard and lies on top.
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
-        return grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
+        return m.box_grab(grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track)))
     }
     if m.fingers.now && y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) < 26.0 { grab_beside(m, track, x - m.timeline_x()) } else { .Lane }
 }
@@ -211,12 +211,14 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Handle { id, across, up } => .Handle { id, across, up }
         .Room => m.grab_room(t.x, t.y)
         .Drawbar { id, index } => .Drawbar { id, index }
+        .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
         .Key => .Key
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
     }
     if !(area is .Chords) { m.chords.picked.clear() }
+    if area is .Lanes { m.leave_box(grab) }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
         return
@@ -229,6 +231,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
+        if grab is .PadBorder { .. } { m.on_drum(.Evenly); return }
         if grab is .Drawbar { id, index } { m.reset_handle(id, .None, .Some(index)); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
@@ -249,6 +252,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if grab is .Detail { clip } && m.edit_mark(clip, t.x) { return }
+        if area is .Lanes && grab.clip() is .Some(id) && m.open_box(id) { return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
@@ -288,7 +292,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
@@ -342,7 +346,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
         m.drag = .Some(move d)
         return
     }
@@ -490,6 +494,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
+        .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
@@ -783,10 +788,10 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
     if d.was_picked && (d.shift || d.copy) {
-        let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
+        let out: Vec<u32> = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
         m.picked.retain { x => !out.contains(x) }
     } else if d.was_picked {
-        m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
+        m.picked = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
     }
     if !d.shift && !d.copy { start_at_clip(mut m, clip) }
 }

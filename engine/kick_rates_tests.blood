@@ -1,0 +1,15 @@
+/// All kicks, as `rates_tests.blood` tries one sound in five.
+namespace engine
+
+@timeout(ms: 600000)
+test "every kick sounds the same at twice the rate" {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    for index in 0..catalog.preset_count(catalog.KICK) {
+        let .Some(p) = catalog.preset(catalog.KICK, index) else { continue }
+        let (d, k) = worst_octave(rate_instrument(catalog.KICK, p.values, 48_000, low), rate_instrument(catalog.KICK, p.values, 96_000, high))
+        if d.abs() > 1.0 { apart.push("${p.name}: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+    }
+    assert apart == []
+}

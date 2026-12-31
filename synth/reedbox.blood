@@ -80,7 +80,7 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
     if shake > 0.0 { air *= 1.0 - 0.5 * shake * (1.0 - std.f64.cos(std.f64.TAU * key.stroke)) }
     let hands = v.now(catalog.REEDBOX_HANDS)
     if wheel == 2.0 { hands += (1.0 - hands) * wheels.depth }
-    let bend = if wheel == 0.0 { wheels.offset } else { 2.0 * wheels.bend }
+    let bend = if wheel == 0.0 { wheels.offset } else { wheels.bent() }
     let dip = v.now(catalog.REEDBOX_DIP) + if wheel == 3.0 { 2.0 * wheels.depth } else { 0.0 }
     let pitch = 440.0 * std.f64.exp2((n.place + bend + n.finger.offset - dip - 69.0) / 12.0) / rate
     let finer = rate_above(rate)

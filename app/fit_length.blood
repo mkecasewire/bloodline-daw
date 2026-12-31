@@ -264,8 +264,9 @@ priv fn fit_panel(mut v: ui.View<Msg>, m: Model) {
                 for i in 0..x.ways.len() {
                     v.row_at("way", i, ui.Box { w: .Fill, h: px(28.0) }) { mut v =>
                         let text = "${i + 1}.  ${fit_way_text(x.ways[i])}"
-                        value_button(mut v, "pick", "Way ${i + 1}", text, if i == x.picked { .On } else { .Plain }, FIT_W - 34.0, 26.0, ui.Font.sized(12.0, 0), fit_msg(.Pick { way: i }))
-                        v.describe(ui.SELECTABLE | if i == x.picked { ui.SELECTED } else { 0 }, fit_way_text(x.ways[i]))
+                        value_button_with(mut v, "pick", "Way ${i + 1}", text, if i == x.picked { .On } else { .Plain }, FIT_W - 34.0, 26.0, ui.Font.sized(12.0, 0), fit_msg(.Pick { way: i })) { mut v =>
+                            v.describe(ui.SELECTABLE | if i == x.picked { ui.SELECTED } else { 0 }, fit_way_text(x.ways[i]))
+                        }
                     }
                 }
                 if x.way() is .Some(way) {

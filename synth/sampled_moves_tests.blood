@@ -55,6 +55,10 @@ test "vibrato, an envelope and the wheel move the pitch by the cents of the file
         let b = with_zones([multisample.Zone { bend_up: 700.0, bend_down: -1200.0, ..z.clone() }])
         assert b.song_wheels(bend, 0.0, 0.0) && b.note_on(45, 1.0)
         assert cents_off(play(mut b, tape(), 16_384), hz, 48_000.0).abs() < 1.0
+        // Unless somebody chose a range for the track.
+        let own = with_zones([multisample.Zone { bend_up: 700.0, bend_down: -1200.0, ..z.clone() }])
+        assert own.bend_range(4.0) && !own.bend_range(25.0) && own.song_wheels(bend, 0.0, 0.0) && own.note_on(45, 1.0)
+        assert cents_off(play(mut own, tape(), 16_384), 110.0 * std.f64.exp2(bend / 3.0), 48_000.0).abs() < 1.0
     }
 }
 

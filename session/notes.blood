@@ -172,6 +172,8 @@ pub fn Session.try_notes_of(mut s: Session, all: [(u32, Vec<notes.Note>)]) -> bo
         let .Some(clean) = tidy(xs) else { return false }
         next.push((id, clean))
     }
+    // Played notes come out of order. The same ones are nothing new, or every frame would have a new song.
+    if s.tried == next { return true }
     s.tried = move next
     new_material(mut s)
     s.rev += 1

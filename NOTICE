@@ -1,0 +1,7 @@
+Bloodline is under the MIT licence, see LICENSE. This file names work of others that it learned from.
+
+neural-amp-modeler 0.13.0, 0.12.2, 0.12.0 and 0.10.0 (Python packages on PyPI)
+Copyright (c) 2019-2025 Steven Atkinson, MIT licence
+https://pypi.org/project/neural-amp-modeler/
+  The packages were read for the form of `.nam` files: the names in them, the order of the weights and the arithmetic of the layers.
+  `captures/` and `fx/amp_captures.blood` were written for Bloodline from that. They contain no code, weights or captures of the packages.

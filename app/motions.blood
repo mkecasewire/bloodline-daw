@@ -245,7 +245,7 @@ priv fn draw_steps(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
     v.row("counts", ui.Box { h: px(ITEM_H), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         v.stack("name", ui.Box { w: px(40.0), h: .Fill }) { mut v => write(mut v, "Steps", 0.0, 5.0, 40.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
         for count in COUNTS { v.col_ix(count, ui.Box {}) { mut v =>
-            value_button(mut v, "count", "$count steps", "$count", if n == count { .On } else { .Plain }, 34.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.SetMotion { of, to: with_steps(now, count) })
+            value_button_with(mut v, "count", "$count steps", "$count", if n == count { .On } else { .Plain }, 34.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.SetMotion { of, to: with_steps(now, count) }) { mut v => v.describe(if n == count { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
         } }
     }
     let here = std.f64.floor(m.playhead() / now.beats * n.to_f64())

@@ -20,8 +20,10 @@
   border: 1px solid var(--rule); background: repeating-linear-gradient(to right, var(--soft-rule) 0 1px, transparent 1px 48px) }
 </style>
 <link rel="stylesheet" href="help.css">
-<!-- The largest file. Without this the browser asks for it only after all scripts. -->
+<!-- The largest file. It is asked for first, and compiled while the scripts come. -->
 <link rel="preload" href="app.wasm" as="fetch" crossorigin>
+<!-- scripts -->
+<script type="module" async src="app-module.js"></script>
 <script id="startup" type="module" src="main.js"></script>
 <script>
   document.getElementById('startup').addEventListener('error', () => {

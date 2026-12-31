@@ -152,7 +152,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
+        bend_range: chosen_range(p, t.id), instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -223,8 +223,8 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let .Some(k) = track_index(b, id) else { return false }
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
-    x.instrument == y.instrument && x.layer == y.layer && x.effects == y.effects && device_lanes(x) == device_lanes(y)
-        && [Clip { link: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, ..c.clone() } for c in b.clips if c.track == id]
+    x.instrument == y.instrument && x.layer == y.layer && x.bend_range == y.bend_range && x.effects == y.effects && device_lanes(x) == device_lanes(y)
+        && [Clip { link: .None, boxed: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, boxed: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -524,10 +524,11 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.tracks = tracks
     mark_links(mut song, rows)
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None; c.boxed = .None }
     song.video = .None
     song.lyrics.clear()
     song.credits = .None
+    song.to_dos.clear()
     // Without that, they change no sound.
     if chords { song.key = p.key; song.chords = p.chords.clone() }
     song.mixes = []
