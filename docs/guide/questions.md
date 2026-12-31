@@ -32,14 +32,14 @@ Play the song and look at the two bars beside **Main** at the bottom right.
 - **Both move:** the song is fine. Check the plug and the balance in your computer's sound settings.
 - **Only one moves:** play one track at a time with **S** to find the one that does it. Drag its short slider to **C**, the middle.
 - **It is a recording from one microphone:** select its clip and press [Edit audio: Make mono](app). For the next take, arm the track with
-  **R**, then choose [Record the left input in mono](app).
-- **The bottom line has a red button such as "Left only":** you switched to one side to listen. Click it to hear both.
+  **R** and look at the input in the Recording panel. If it says **Inputs 1 + 2**, click it and choose just the one you use.
+- **The bottom line has a red button such as "Only the left side":** you switched to one side to listen. Click it to hear both.
 
 ## The sound crackles or breaks up
 
 - **The bars beside Main have a red mark on top:** the song is too loud, see "The sound is harsh and distorted" below.
 - **It happens at a different place each time:** your computer cannot keep up. Play the song and open [What is heavy?](app).
-  Press **Freeze** beside the track at the top of the list, and close other programs and tabs.
+  Press **Freeze** beside the first line of the list, and close other programs and tabs.
 - **It is always at the same place:** the crackle may be in the recording itself. Play that clip alone with **S**, and record it again if you must.
 
 ## There is a click where a clip begins or ends
@@ -70,8 +70,9 @@ microphone: browsers only name the devices after that. If you cannot choose ther
 
 ## The song goes round and round
 
-The loop is on. It repeats the part under the bar in the ruler. Press [Loop on or off](app). If just one part repeats while the rest goes on, it comes from the
-clip launcher: press [Launcher: All back to the song](app) after opening the [Clip launcher or arrangement](app).
+The loop is on. It repeats the part under the bar named **Loop** above the ruler. Press [Loop on or off](app). If just one part repeats while the
+rest goes on, it comes from the
+clip launcher. Open the [Clip launcher or arrangement](app) and press [Launcher: All back to the song](app).
 
 ## A track gets louder or quieter by itself
 
@@ -173,7 +174,8 @@ If the browser's data was cleared, only such a file can bring the song back. Mak
 
 ## A clip is there but its recording is missing
 
-The clip then plays nothing. The browser may have cleared the sound, or the page closed before it was stored.
+The clip still shows its wave but plays nothing. When you open the song, a line at the top says that an audio file is missing from storage. The
+browser may have cleared it, or the page closed before it was stored.
 
 - Import the same file again with [Import audio](app) and put it in the place of the clip.
 - If you have a saved copy of the song, open it with [Open file](app). It holds its recordings.
@@ -219,8 +221,8 @@ A clip that you drop on another one takes its place there. Press **Undo** if tha
 
 A recording keeps its own speed. Select its clip.
 
-- **It is a loop with a steady beat:** press [Fit to the song](app). If the button asks for a known tempo, open [Beats…](app) and
-  help Bloodline to find it.
+- **It is a loop with a steady beat:** press [Fit to the song](app). If the line at the bottom left says that the tempo is not known, open
+  [Tempo and pitch…](app), type the recording's tempo as **Original BPM** and the song's as **New BPM**, and press **Apply**.
 - **It should follow when you change the tempo later:** turn on **Follow tempo** at the bottom.
 - **The song should follow the recording:** open [Beats…](app) and choose **Tempo from this recording**.
 
