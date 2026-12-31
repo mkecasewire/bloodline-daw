@@ -817,6 +817,7 @@ pub struct Model {
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    pub live_reading: Option<LiveReading> = .None
     /// The first line of the report of the last import that shows.
     pub report_top: u64 = 0
     /// The Live sets found on the computer.
