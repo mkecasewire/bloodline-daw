@@ -1,0 +1,396 @@
+/// "Tidy up…": the list of what a messy song has too much of, names and colours for its tracks, and their order. What is ticked
+/// happens in one undo step. The host compares the sides of stereo files and makes the mono ones; see `web/tidy.js`.
+namespace app;
+
+/// Asks the host to do what `app_tidy_job` says.
+priv const TIDY_JOB: u32 = 275
+priv const TIDY_W: f64 = 640.0
+priv const TIDY_ROW_H: f64 = 26.0
+// What is above and below the list.
+priv const TIDY_TOP: f64 = 60.0
+priv const TIDY_FOOT: f64 = 46.0
+
+/// What the window asks for.
+@derive(Copy)
+pub enum TidyMsg {
+    Open
+    /// Ticks one thing that was found, by its place, or takes the tick away.
+    Tick { at: u64 }
+    TickName { id: u32 }
+    /// Types another name for a track.
+    Name { id: u32 }
+    /// The next kind for a track.
+    Kind { id: u32 }
+    /// The next colour for a kind.
+    Colour { at: u64 }
+    Sort
+    Group
+    Apply
+}
+
+/// A track that gets a name and a colour.
+priv struct TidyName { id: u32, old: str, name: str, colour: u32, kind: Option<TrackKind>, on: bool, typed: bool = false }
+
+@derive(Copy)
+priv enum TidyRow { Title { at: u64 }, Found { at: u64 }, Nothing, Colours, Named { at: u64 }, Sort, Group }
+
+/// The window. None of it is saved.
+pub struct Tidy {
+    priv found: Vec<session.Mess> = []
+    priv on: Vec<bool> = []
+    priv names: Vec<TidyName> = []
+    priv colours: [u32; 6] = [0, 1, 2, 3, 7, 5]
+    priv sorts: bool = false
+    priv groups: bool = false
+    priv top: u64 = 0
+    // Counts what the host was asked for: to compare the sides of files, or to make the ticked ones mono.
+    priv turn: u32 = 0
+    priv comparing: bool = false
+    priv making: bool = false
+}
+
+/// Handles one message.
+pub fn Model.on_tidy(mut m: Model, msg: TidyMsg) {
+    m.stale = true
+    if msg is .Open { m.open_tidy(); return }
+    if !(m.menu is .Tidy) || m.tidy.making { return }
+    m.finish_edit()
+    match msg {
+        .Tick { at } => if at < m.tidy.on.len() { m.tidy.on[at] = !m.tidy.on[at] }
+        .TickName { id } => for x in mut m.tidy.names { if x.id == id { x.on = !x.on } }
+        .Name { id } => m.start_edit(.Tidy { id })
+        .Kind { id } => m.next_kind(id)
+        .Colour { at } => if at < 6 { m.tidy.colours[at] = (m.tidy.colours[at] + 1) % session.PALETTE_SIZE }
+        .Sort => { m.tidy.sorts = !m.tidy.sorts; if !m.tidy.sorts { m.tidy.groups = false } }
+        .Group => { m.tidy.groups = !m.tidy.groups; if m.tidy.groups { m.tidy.sorts = true } }
+        .Apply => m.apply_tidy([])
+        .Open => ()
+    }
+}
+
+priv fn Model.open_tidy(mut m: Model) {
+    m.finish_edit()
+    m.notice = ""
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("tidy up"); return }
+    if m.song.project().tracks.is_empty() { m.notice = "There is nothing to tidy up yet."; return }
+    m.tidy.found = m.song.messes()
+    m.tidy.on = [m.is_plain_mess(x) for x in m.tidy.found]
+    m.name_tracks()
+    m.tidy.sorts = false
+    m.tidy.groups = false
+    m.tidy.making = false
+    m.tidy.top = 0
+    m.menu = .Tidy
+    m.tidy.comparing = !m.song.stereo_files().is_empty()
+    if m.tidy.comparing { m.ask_tidy() }
+}
+
+priv fn Model.ask_tidy(mut m: Model) {
+    m.tidy.turn = std.u32.wrapping_add(m.tidy.turn, 1)
+    m.ask(TIDY_JOB, 0.0)
+}
+
+// Whether something is ticked at first. An empty track with an instrument or effects was perhaps made ready to play.
+priv fn Model.is_plain_mess(m: Model, x: session.Mess) -> bool {
+    if x.kind != .Empty { return true }
+    m.song.track(x.track) is .Some(t) && t.instrument.is_none() && t.effects.is_empty() && !m.is_armed(t.id)
+}
+
+// Suggests names and colours for the tracks that stay.
+priv fn Model.name_tracks(mut m: Model) {
+    let p = m.song.project()
+    // Imported tracks often have one colour. Otherwise somebody chose them.
+    let grey = p.tracks.len() > 1 && p.tracks.view_of().all({ t => t.colour == p.tracks[0].colour })
+    let taken = [t.name.clone() for t in p.tracks]
+    let names: Vec<TidyName> = []
+    for t in p.tracks {
+        if t.kind != session.TRACK || m.tidy.found.view_of().any({ x => x.kind == .Empty && x.track == t.id }) { continue }
+        let plain = is_plain_name(t.name)
+        let found = m.kind_of_track(t)
+        let kind: Option<TrackKind> = if found is .Some(x) { .Some(x.0) } else { .None }
+        let name = t.name.clone()
+        if plain && found is .Some(x) { name = free_name(x.1, taken); taken.push(name.clone()) }
+        names.push(TidyName { id: t.id, old: t.name.clone(), on: name != t.name || grey && kind.is_some(), name, colour: t.colour, kind })
+    }
+    m.tidy.names = move names
+}
+
+// "Kick", or "Kick 2" if there is one.
+priv fn free_name(name: str, taken: Vec<str>) -> str {
+    if !taken.contains(name) { return name.clone() }
+    let n: u64 = 2
+    while taken.contains("$name $n") { n += 1 }
+    "$name $n"
+}
+
+priv fn Model.next_kind(mut m: Model, id: u32) {
+    let taken = [x.name.clone() for x in m.tidy.names if x.id != id]
+    for x in mut m.tidy.names {
+        if x.id != id { continue }
+        let at = if x.kind is .Some(k) { (TRACK_KINDS.find_index({ y => y == k }) ?? 0) + 1 } else { 0 }
+        x.kind = if at < TRACK_KINDS.len() { .Some(TRACK_KINDS[at]) } else { .None }
+        x.on = true
+        if x.typed || !is_plain_name(x.old) { continue }
+        x.name = if x.kind is .Some(k) { free_name(k.name(), taken) } else { x.old.clone() }
+    }
+}
+
+/// The name that a track would get, to type another one.
+pub fn Model.tidy_name(m: Model, id: u32) -> Option<str> {
+    for x in m.tidy.names { if x.id == id { return .Some(x.name.clone()) } }
+    .None
+}
+
+/// Where that name is typed.
+pub fn Model.tidy_field(m: Model, id: u32) -> ui.Id {
+    let at = m.tidy.names.find_index({ x => x.id == id }) ?? 0
+    let row = m.tidy.rows().find_index({ r => r is .Named { at: k } && k == at }) ?? 0
+    ui.Id.root().child("root").child("menu").child("place").child("box").child("tidy").index(row).child("named").child("name")
+}
+
+/// Takes the name that was typed.
+pub fn Model.set_tidy_name(mut m: Model, id: u32, name: str) {
+    if name.trim().is_empty() { m.notice = "Enter a track name."; return }
+    for x in mut m.tidy.names { if x.id == id && x.name != name.trim() { x.name = name.trim(); x.typed = true; x.on = true } }
+}
+
+priv fn Tidy.colour_of(t: Tidy, x: TidyName) -> u32 { if x.kind is .Some(k) { t.colours[TRACK_KINDS.find_index({ y => y == k }) ?? 0] } else { x.colour } }
+
+priv fn Tidy.monos(t: Tidy) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..t.found.len() { if t.on[i] && t.found[i].kind == .Mono { out.push(t.found[i].ids[0]) } }
+    out
+}
+
+priv fn Tidy.does_something(t: Tidy) -> bool { t.sorts || t.on.contains(true) || t.names.view_of().any({ x => x.on }) }
+
+// The kind of what stands in the list of tracks: that of a track, or for a group the one that most of its members have.
+priv fn Model.kind_inside(m: Model, id: u32) -> Option<TrackKind> {
+    let votes: Vec<u64> = [0 for _ in TRACK_KINDS]
+    for x in m.tidy.names {
+        let at = x.id
+        while at != id && m.song.track(at) is .Some(t) && t.group != 0 { at = t.group }
+        if at != id { continue }
+        if x.kind is .Some(k) { votes[TRACK_KINDS.find_index({ y => y == k }) ?? 0] += 1 }
+    }
+    let best: Option<u64> = .None
+    for i in 0..votes.len() { if votes[i] > 0 && (best is .None || best is .Some(b) && votes[i] > votes[b]) { best = .Some(i) } }
+    if best is .Some(b) { .Some(TRACK_KINDS[b]) } else { .None }
+}
+
+priv fn Model.tidy_places(m: Model) -> Vec<session.TidyPlace> {
+    let out: Vec<session.TidyPlace> = []
+    if !m.tidy.sorts { return out }
+    let all: Vec<(u32, u32, Option<TrackKind>)> = [(t.id, t.kind, m.kind_inside(t.id)) for t in m.song.project().tracks if t.group == 0 && t.kind != session.RETURN]
+    let i: u64 = 0
+    for k in TRACK_KINDS {
+        let tracks = [x.0 for x in all if x.2 == .Some(k) && x.1 == session.TRACK]
+        let groups = [x.0 for x in all if x.2 == .Some(k) && x.1 == session.GROUP]
+        // One track needs no group.
+        if m.tidy.groups && tracks.len() > 1 { out.push(session.TidyPlace { ids: tracks, group: .Some((k.name(), m.tidy.colours[i])) }) }
+        else { out.push(session.TidyPlace { ids: tracks }) }
+        out.push(session.TidyPlace { ids: groups })
+        i += 1
+    }
+    out
+}
+
+// Does what is ticked. `monos` are pairs of a stereo file and what the host made of it; without them it is asked first.
+priv fn Model.apply_tidy(mut m: Model, monos: [u32]) {
+    if !m.tidy.does_something() { m.notice = "Tick what to tidy up."; return }
+    if monos.is_empty() && !m.tidy.making && !m.tidy.monos().is_empty() {
+        m.tidy.making = true
+        m.tidy.comparing = false
+        m.ask_tidy()
+        return
+    }
+    let done = session.Tidying {
+        messes: [m.tidy.found[i].clone() for i in 0..m.tidy.found.len() if m.tidy.on[i]]
+        monos: [(monos[2 * i], monos[2 * i + 1]) for i in 0..monos.len() / 2]
+        names: [(x.id, x.name.clone(), m.tidy.colour_of(x)) for x in m.tidy.names if x.on]
+        places: m.tidy_places()
+    }
+    m.tidy.making = false
+    m.menu = .None
+    m.notice = if m.song.tidy(done) { "The song is tidied up. Undo brings everything back." } else { "The song could not take all of this. Try fewer ticks at once." }
+    m.prune()
+    m.check_keys()
+    m.clamp_view()
+}
+
+@derive(std.Json)
+priv struct TidyJob { turn: u32, make: bool, samples: Vec<u32>, names: Vec<str> }
+
+// What the host has to do, empty for nothing.
+fn Model.tidy_job(m: Model) -> str {
+    if !(m.menu is .Tidy) || !m.tidy.comparing && !m.tidy.making { return "" }
+    let samples = if m.tidy.making { m.tidy.monos() } else { m.song.stereo_files() }
+    std.json.encode(TidyJob { turn: m.tidy.turn, make: m.tidy.making, names: [m.file_name(id) for id in samples], samples })
+}
+
+priv fn Model.file_name(m: Model, id: u32) -> str { if m.song.sample(id) is .Some(x) { x.name.clone() } else { "" } }
+
+// The host is done. `ids` are the files with two equal sides, or pairs of a file and its mono copy.
+fn Model.end_tidy_job(mut m: Model, ids: [u32]) -> bool {
+    if m.tidy_job().is_empty() { return false }
+    m.stale = true
+    if m.tidy.making {
+        if ids.len() % 2 != 0 || ids.is_empty() { m.tidy.making = false; m.notice = "The mono files could not be made."; return false }
+        m.apply_tidy(ids)
+        return true
+    }
+    m.tidy.comparing = false
+    let possible = m.song.stereo_files()
+    for id in ids {
+        if !possible.contains(id) { continue }
+        m.tidy.found.push(session.Mess { kind: .Mono, track: 0, ids: [id] })
+        m.tidy.on.push(true)
+    }
+    true
+}
+
+/// Writes what the host has to do to tidy up as JSON if `out` is long enough; returns the bytes it needs, 0 for nothing.
+@export("app_tidy_job")
+pub fn app_tidy_job(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.tidy_job(), mut out[0..len])
+}
+
+/// Ends that job: with the stereo files that have the same on both sides, or with pairs of a file and its mono copy. False if
+/// there is none, or nothing was made.
+@export("app_tidy_done")
+pub fn app_tidy_done(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.end_tidy_job(ids)
+}
+
+// The list
+
+priv fn Tidy.rows(t: Tidy) -> Vec<TidyRow> {
+    let out: Vec<TidyRow> = [.Title { at: 0 }]
+    for at in 0..t.found.len() { out.push(.Found { at }) }
+    if t.found.is_empty() || t.comparing { out.push(.Nothing) }
+    if !t.names.is_empty() {
+        out.append_copy([TidyRow.Title { at: 1 }, .Colours])
+        for at in 0..t.names.len() { out.push(.Named { at }) }
+        out.append_copy([TidyRow.Title { at: 2 }, .Sort, .Group])
+    }
+    out
+}
+
+priv fn tidy_fits(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 60.0 - TIDY_TOP - TIDY_FOOT) / TIDY_ROW_H), 4.0, 22.0).to_u64() }
+
+/// Scrolls the list.
+pub fn Model.scroll_tidy(mut m: Model, rows: i64) {
+    let most = std.u64.saturating_sub(m.tidy.rows().len(), tidy_fits(m))
+    m.tidy.top = std.num.min(scrolled(m.tidy.top, rows), most)
+    m.stale = true
+}
+
+// What was found, and what taking it away does to the sound.
+priv fn Model.mess_text(m: Model, x: session.Mess) -> (str, str) {
+    let track = if x.track == 0 { "Main" } else if m.song.track(x.track) is .Some(t) { t.name.clone() } else { "" }
+    let n = x.ids.len()
+    let same = "Sounds the same"
+    match x.kind {
+        .Hidden => ("$track: ${if n == 1 { "a clip" } else { "$n clips" }} behind others, never heard", same)
+        .Off => ("$track: ${m.effect_name(x.ids[0])} is switched off", same)
+        .Idle => ("$track: ${m.effect_name(x.ids[0])} changes nothing", same)
+        .Overlaps => ("$track: ${if n == 1 { "an overlap" } else { "$n overlaps" }} under 5 ms", same)
+        .Gaps => ("$track: ${if n == 1 { "a gap" } else { "$n gaps" }} under 5 ms", "The clip before goes on")
+        .Spare => ("$track: a return without a send", same)
+        .Empty => if m.song.track(x.track) is .Some(t) {
+            let more = if t.instrument.is_some() { " with an instrument" } else if !t.effects.is_empty() { " with effects" } else { "" }
+            ("$track: ${if t.kind == session.GROUP { "an empty group" } else { "an empty track" }}$more", same)
+        } else { ("", "") }
+        .Mono => ("${m.file_name(x.ids[0])}: both sides are the same", "Becomes a mono file")
+    }
+}
+
+priv fn Model.effect_name(m: Model, id: u32) -> str { if m.song.device(id) is .Some(d) { catalog.kind_name(d.kind) ?? "An effect" } else { "" } }
+
+priv fn ask_tidying(msg: TidyMsg) -> Msg { Msg.Tidy { msg } }
+
+/// Draws the window.
+pub fn draw_tidy(mut v: ui.View<Msg>, m: Model) {
+    let rows = m.tidy.rows()
+    let shown = std.num.min(rows.len(), tidy_fits(m))
+    let top = std.num.min(m.tidy.top, rows.len() - shown)
+    let h = TIDY_TOP + TIDY_FOOT + TIDY_ROW_H * shown.to_f64()
+    panel(mut v, m, (m.w - TIDY_W) / 2.0, (m.h - h) / 2.0, TIDY_W, h) { mut v =>
+        v.stack("tidy", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "Tidy up", 14.0, 10.0, 200.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            write(mut v, "What is ticked happens in one undo step.", 14.0, 32.0, TIDY_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            for i in 0..shown {
+                let pad = ui.Insets { left: 8.0, top: (TIDY_TOP + TIDY_ROW_H * i.to_f64()).to_f32(), right: 8.0, bottom: 0.0 }
+                v.col_ix(top + i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => tidy_row(mut v, m, rows[top + i]) }
+            }
+            placed(mut v, "foot", 14.0, h - 36.0) { mut v => v.row("box", ui.Box { w: px(TIDY_W - 28.0), h: px(26.0), gap: 6.0 }) { mut v =>
+                if rows.len() > shown { whole_line(mut v, "more", "Rows ${top + 1} to ${top + shown} of ${rows.len()}. Scroll for the others.", 11.0, 0, DIM_TEXT) } else { v.space() }
+                button(mut v, "close", "Cancel", .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "apply", if m.tidy.making { "Making mono files…" } else { "Tidy up" }, if m.tidy.does_something() && !m.tidy.making { .On } else { .Off }, if m.tidy.making { 140.0 } else { 80.0 }, 26.0, false, ask_tidying(.Apply))
+            } }
+        }
+    }
+}
+
+priv fn tidy_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, w: f64, msg: TidyMsg) {
+    v.stack("row", ui.Box { w: px(w), h: px(TIDY_ROW_H) }) { mut v =>
+        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
+        if !on { block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(WHITE)) }
+        let wide = if note.is_empty() { 0.0 } else { 150.0 }
+        if w > 30.0 { write(mut v, name, 28.0, 6.0, w - 34.0 - wide, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        if !note.is_empty() { write(mut v, note, w - 156.0, 6.0, 150.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+        if on { placed(mut v, "tick", 6.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+        let clear = invisible(mut v)
+        v.button_box("press", name, .Fill, .Fill, clear, ask_tidying(msg))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, note)
+    }
+}
+
+// Room for a button with a colour at its left.
+priv fn coloured(w: f64) -> ui.Box { ui.Box { w: px(w), h: px(22.0), pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } } }
+
+priv fn tidy_row(mut v: ui.View<Msg>, m: Model, row: TidyRow) {
+    let t = m.tidy
+    let w = TIDY_W - 16.0
+    match row {
+        .Title { at } => v.stack("title", ui.Box { w: px(w), h: px(TIDY_ROW_H) }) { mut v =>
+            write(mut v, ["What it does not need", "Names and colours of the tracks", "Order of the tracks"][at], 6.0, 7.0, w - 12.0, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        }
+        .Found { at } => { let (text, note) = m.mess_text(t.found[at]); tidy_tick(mut v, text, note, t.on[at], w, .Tick { at }) }
+        .Nothing => v.stack("nothing", ui.Box { w: px(w), h: px(TIDY_ROW_H) }) { mut v =>
+            write(mut v, if t.comparing { "Comparing both sides of the stereo files…" } else { "Nothing was found. Tracks with automation, and those that others follow, always stay." }, 28.0, 6.0, w - 34.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        .Colours => v.row("colours", ui.Box { w: px(w), h: px(TIDY_ROW_H), gap: 4.0, align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..TRACK_KINDS.len() { v.col_ix(i, coloured(98.0)) { mut v =>
+                let name = TRACK_KINDS[i].name()
+                block(mut v, 0.0, 0.0, 12.0, 22.0, track_colour(t.colours[i]))
+                value_button(mut v, "colour", "Another colour for $name", name, .Plain, 86.0, 22.0, ui.Font.sized(11.0, 0), ask_tidying(.Colour { at: i }))
+            } }
+        }
+        .Named { at } => named_row(mut v, m, t.names[at])
+        .Sort => tidy_tick(mut v, "Drums, bass, chords, melody, voice and effects below each other", "", t.sorts, w, .Sort)
+        .Group => tidy_tick(mut v, "A group for each kind that has more than one track", "", t.groups, w, .Group)
+    }
+}
+
+priv fn named_row(mut v: ui.View<Msg>, m: Model, x: TidyName) {
+    v.row("named", ui.Box { w: px(TIDY_W - 16.0), h: px(TIDY_ROW_H), gap: 6.0, align: .Center }) { mut v =>
+        tidy_tick(mut v, "Change ${x.old}", "", x.on, 22.0, .TickName { id: x.id })
+        v.stack("old", ui.Box { w: px(200.0), h: px(22.0) }) { mut v => write(mut v, x.old, 0.0, 4.0, 200.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        v.stack("name", ui.Box { w: px(220.0), h: px(22.0) }) { mut v =>
+            if m.edit is .Some(e) && e.what == (Editing.Tidy { id: x.id }) { edit_field(mut v, e, "New name of ${x.old}", 220.0, 22.0) }
+            else { value_button(mut v, "type", "New name of ${x.old}", x.name, .Plain, 220.0, 22.0, ui.Font.sized(11.0, 0), ask_tidying(.Name { id: x.id })) }
+        }
+        v.col("kind", coloured(120.0)) { mut v =>
+            let kind = if x.kind is .Some(k) { k.name() } else { "No kind" }
+            block(mut v, 0.0, 0.0, 12.0, 22.0, track_colour(m.tidy.colour_of(x)))
+            value_button(mut v, "next", "Kind of ${x.old}: $kind", kind, .Plain, 108.0, 22.0, ui.Font.sized(11.0, 0), ask_tidying(.Kind { id: x.id }))
+        }
+    }
+}
