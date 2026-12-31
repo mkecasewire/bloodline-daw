@@ -43,7 +43,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
   saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+- **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
+  record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
+- **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion beats](app) adds a rhythm as notes you can edit. See [Sound](sound.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).

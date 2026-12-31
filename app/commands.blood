@@ -61,6 +61,8 @@ pub enum FindMsg {
     AddPlugin
     UseInstrument { kind: u32 }
     UseKit { index: u32 }
+    Percussion
+    HandBeat { index: u64 }
 }
 
 priv const FIND_W: f64 = 540.0
@@ -247,6 +249,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Crossfader: Quick cut", msg: .Crossfader { msg: .Curve { curve: .Cut } } },
         Command { name: "Crossfader: Slow curve", msg: .Crossfader { msg: .Curve { curve: .Slow } } },
         Command { name: "Drum steps", msg: .DrumSteps },
+        Command { name: "Percussion beats", msg: .Find { msg: .Percussion } },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
         Command { name: "Practise…", msg: .Practice { action: .Open } },
         Command { name: "Find clashes…", msg: .Clashes { action: .Open } },
@@ -564,6 +567,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -575,6 +579,10 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     }
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
+    }
+    for index in 0..patterns.HAND_BEATS.len() {
+        let b: view patterns.HandBeat = patterns.HAND_BEATS[index]
+        all.push(Command { name: "Add percussion: ${b.name} (${b.top}/${b.bottom})", msg: .Find { msg: .HandBeat { index } }, lanes: true })
     }
     for index in 0..sound_count(catalog.DRUMS) {
         if sound(catalog.DRUMS, index) is .Some(p) {
@@ -667,6 +675,15 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.menu = .None
             instrument_command(mut m, .Choose { kind })
         }
+        .Percussion => {
+            m.finish_edit()
+            m.menu = .Find
+            m.find.field = ui.TextField {}
+            m.find.field.set("Add percussion: ")
+            m.look_up()
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+        }
+        .HandBeat { index } => add_hand_beat(mut m, index)
         .UseKit { index } => if chosen_track(m) is .Some(id) { use_kit(mut m, id, index) }
     }
     cmds

@@ -343,6 +343,7 @@ In a narrow window some of the numbers are left out.
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
+| **Noise remover** | Take steady noise and hum out of a voice or a guitar while it plays or while you record. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Doubler** | Add two to eight more takes of a voice or guitar, each a little late, out of tune and wandering by itself. Nothing vanishes in mono. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
@@ -441,6 +442,20 @@ For a boomy voice, try **Dynamic EQ**. Turn on one of the six bands, choose
 some bass. A **Gain limit** of `-6` caps the cut at 6 dB. A positive limit boosts
 the band. **Attack** sets how quickly it changes. **Release** sets how long
 it takes to recover.
+
+## Take away noise and hum
+
+Put a **Noise remover** first on the track. With **Follow** on it finds the noise by itself in the pauses between words,
+which takes a moment after you press Play. That suits a voice. For music with long notes, teach it instead: press
+**Learn noise** and let one second of the noise alone be heard. It saves the noise with the song and turns **Follow** off.
+
+- **Amount** is how far down the noise goes. **Care** keeps quiet parts of the voice, and with less of it more noise goes.
+- **Floor** is the level below which nothing is taken away, so that the pauses do not sound dead.
+- **Hum** takes away the hum of the mains: **50 Hz** in Europe and most of the world, **60 Hz** in North America.
+  **Tones** says how many of its higher tones go too.
+- **Quick** has no delay at all, for hearing yourself while you record. It is less exact. Turn it off for the mix.
+
+A recording stays as it came in, so you can change all of this later.
 
 ## Make a rhythm with Glitch
 

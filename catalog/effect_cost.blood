@@ -6,6 +6,7 @@ namespace catalog
 pub fn effect_cost(kind: u32) -> u32 {
     match kind {
         ROOM => 93
+        LIVE_CLEAN => 88
         SATURATOR => 83
         SPECTRAL => 80
         SOFTEN => 78

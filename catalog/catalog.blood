@@ -72,6 +72,8 @@ pub const DRUM_BUS: u32 = 32
 pub const GRAINS: u32 = 33
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = 34
+/// Takes away steady noise and the hum of the mains.
+pub const LIVE_CLEAN: u32 = 41
 /// Shapes the sound like the vowels of a voice.
 pub const VOWEL: u32 = 43
 /// Makes one voice or guitar sound like several.
@@ -93,14 +95,14 @@ pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 45] = [
+pub const EFFECTS: [u32; 46] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
-    BUS_GLUE, MAKE_ROOM, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -214,6 +216,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUM_BUS => .Some("Drum bus")
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
+        LIVE_CLEAN => .Some("Noise remover")
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
         DOUBLER => .Some("Doubler")
@@ -301,6 +304,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRUM_BUS => drum_bus_param(index)
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
+        LIVE_CLEAN => live_clean_param(index)
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
         DOUBLER => doubler_param(index)
@@ -362,8 +366,8 @@ pub fn turns_down(kind: u32) -> bool {
         || kind == MAKE_ROOM
 }
 
-/// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN }
+/// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }

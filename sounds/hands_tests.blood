@@ -1,0 +1,37 @@
+namespace sounds
+
+@timeout(ms: 90000)
+test "hand percussion has distinct clean strikes at the intended pitches and decays" {
+    let seen: Vec<(u64, f32, f32)> = []
+    for i in 0..SOUNDS.len() {
+        let .Hand(index, _) = SOUNDS[i].recipe else { continue }
+        let a = assert_sound(i, 120.0, RATE)
+        let mark = (a.left.len(), a.left[103], a.left[214])
+        assert !seen.contains(mark)
+        seen.push(mark)
+        let (body, hz, ms, _, _) = HANDS[index]
+        // RMS windows 40% of the decay apart should differ by about 24 dB.
+        let span = (ms * 48.0 / 5.0).to_u64()
+        assert a.left.len() >= span * 4
+        let early = audio.measure_chunk(a.left[span..2 * span]).level_db
+        let late = audio.measure_chunk(a.left[3 * span..4 * span]).level_db
+        let fall = early - late
+        if !(fall > 15.0 && fall < 34.0) { std.test.fail_msg("${SOUNDS[i].id} fell by $fall dB") }
+        // The attack dies first. Measure correlation one period apart in the tail.
+        // A shaker instead has a broad noise band around its centre frequency.
+        let lag = (RATE_F / hz + 0.5).to_u64()
+        let energy = 0.0f32
+        let same = 0.0f32
+        let opposite = 0.0f32
+        for j in 2 * span..3 * span {
+            let x = a.left[j]
+            energy += x * x
+            same += x * a.left[j + lag]
+            opposite += x * a.left[j + lag / 2]
+        }
+        if !(same - opposite > energy * if body is .Seed { 0.14 } else { 0.32 }) {
+            std.test.fail_msg("${SOUNDS[i].id} expected $hz Hz")
+        }
+    }
+    assert seen.len() == HANDS.len() * 3
+}
