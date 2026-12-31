@@ -215,7 +215,13 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
         }
         .Notes { on } => m.ideas.notes = on
         .Follow { on } => m.ideas.follow = on
-        .Vary { index } => { m.ideas.seeds[index] = next_seed(mut m.ideas); m.ideas.touches[index] = 0 }
+        .Vary { index } => {
+            let old = m.ideas.seeds[3]
+            m.ideas.seeds[index] = next_seed(mut m.ideas)
+            m.ideas.touches[index] = 0
+            // The second voice goes with the melody, unless it was given a line of its own.
+            if index == 3 && m.ideas.seeds[4] == old { m.ideas.seeds[4] = m.ideas.seeds[3] }
+        }
         .Another => renew_idea(mut m.ideas)
         .Listen | .Add => {
             if m.taking() { m.notice = stop_first("use an idea"); return }

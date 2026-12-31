@@ -1505,6 +1505,7 @@ try {
     )
   }
   sendTrackViews()
+  sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
@@ -2733,7 +2734,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
-    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded)
+    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
@@ -4902,6 +4903,7 @@ async function switchSong(enter) {
   } finally {
     tab.song = store.song()
     sendTrackViews()
+    sendRecorded()
     if (store.writable()) session.open()
     restoring = false
     forceWhole = true
@@ -4927,6 +4929,11 @@ function replaceSong(json = withHiddenApp(projectJson)) {
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+}
+
+/** Tells the app when the stored files of the open song were recorded. */
+function sendRecorded() {
+  for (const [id, seconds] of store.recorded()) ui.exports.app_import_recorded(ui.handle, id, seconds, 0)
 }
 
 /** Only the open text and its recording links change. Keep the transport where it was. */
