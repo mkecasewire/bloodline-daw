@@ -491,6 +491,14 @@ priv fn Model.tour_corner(m: Model, w: f64, h: f64) -> (f64, f64) {
     corners[0]
 }
 
+/// Whether a point lies under the box of a tour, taken as large as it can be.
+fn Model.tour_covers(m: Model, x: f64, y: f64) -> bool {
+    if m.tours.tour.is_none() { return false }
+    let (w, h) = (std.f64.min(TOUR_W, m.w - 8.0), 76.0 + 6.0 * TOUR_LINE_H)
+    let (left, top) = m.tour_corner(w, h)
+    x >= left && x < left + w && y >= top && y < top + h
+}
+
 // Breaks a text into lines.
 priv fn tour_lines(mut v: ui.View<Msg>, text: str, w: f64, font: ui.Font) -> Vec<str> {
     let out: Vec<str> = []

@@ -718,6 +718,8 @@ const CALLS = {
     app_tours: ['h', 'id'],
     app_live_midi: ['h', 'text'],
     app_live_fingers: ['h'],
+    app_surface_keys: ['h'],
+    app_surface_at: ['h', 'time', 'time', 'time', 'out64'],
     app_finger_mode: ['h', 'channel'],
     app_input: ['h', 'channel', 'channels'],
     app_input_routes: ['h', 'ids'],

@@ -7,7 +7,7 @@ priv const USE_FINGERS: u32 = 260
 // Of a row in the panel for playing by hand, and the ways to tell fingers apart.
 priv const FINGERS_H: f64 = 28.0
 priv const FINGER_MODES: [str; 3] = ["Automatic", "Always", "Never"]
-priv const COMMON_NOTE: str = "This instrument bends all its notes together, by what the fingers share."
+const COMMON_NOTE: str = "This instrument bends all its notes together, by what the fingers share."
 
 /// The finger on a key moved at a second of the take: `what` is 0 for its pitch in semitones, 1 for its brightness and 2 for its pressure.
 @derive(Copy)

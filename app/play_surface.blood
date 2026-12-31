@@ -1,0 +1,229 @@
+/// A surface to play with fingers or the mouse, in the panel for playing by hand: rows of keys, each a fourth above the one below.
+/// The host follows the fingers (`web/play-surface.js`) and asks here which key lies where. See "Playing on a surface" in
+/// docs/architecture.md. None of it is in the project.
+namespace app;
+
+priv const SURFACE_W: f64 = 780.0
+priv const SURFACE_KEY_W: f64 = 46.0
+priv const SURFACE_KEY_H: f64 = 42.0
+priv const SURFACE_Y: f64 = 40.0
+priv const MOST_ROWS: f64 = 5.0
+// Below the keys: a line of words and two rows of buttons.
+priv const SURFACE_FOOT: f64 = 92.0
+priv const TOP_OCTAVE: i32 = 7
+priv const FOURTH: i32 = 5
+
+/// How the surface is set. It shows in place of the piano while `on`, as long as the panel is open.
+pub struct PlaySurface {
+    pub on: bool = false
+    /// Only the notes of the scale have a key.
+    pub alone: bool = false
+    /// Notes start in tune, and settle on the key under a finger that rests.
+    pub snap: bool = true
+    /// Up and down moves the modulation, otherwise the pressure.
+    pub modulation: bool = false
+    /// The octave of the lowest key.
+    pub octave: i32 = 3
+    // The key of a song without one, as it was when the panel opened, so that playing does not move the keys.
+    pub guess: session.SongKey = session.SongKey { tonic: 0, scale: 0 }
+}
+
+@derive(Copy, Eq)
+pub enum SurfaceMsg {
+    /// Opens the panel with the surface, or closes it.
+    Toggle
+    /// Changes between the surface and the piano.
+    Show { on: bool }
+    Alone { on: bool }
+    Snap
+    Modulation { on: bool }
+    Octave { up: bool }
+}
+
+// Where the keys lie in the window.
+@derive(Copy)
+priv struct SurfaceKeys { x: f64, y: f64, columns: i64, rows: i64 }
+
+/// Handles a message of the surface.
+pub fn Model.on_surface(mut m: Model, msg: SurfaceMsg) {
+    match msg {
+        .Toggle => {
+            let open = m.live_play.on && m.play_surface.on
+            m.play_surface.on = !open
+            if m.live_play.on == open { m.use_keys(!open) }
+        }
+        .Show { on } => m.play_surface.on = on
+        .Alone { on } => m.play_surface.alone = on
+        .Snap => m.play_surface.snap = !m.play_surface.snap
+        .Modulation { on } => m.play_surface.modulation = on
+        .Octave { up } => m.play_surface.octave = std.num.clamp(m.play_surface.octave + if up { 1 } else { -1 }, 0, TOP_OCTAVE)
+    }
+}
+
+fn Model.shows_surface(m: Model) -> bool { m.live_play.on && m.play_surface.on }
+
+priv fn Model.surface_key(m: Model) -> session.SongKey { m.song.song_key() ?? m.play_surface.guess }
+
+priv fn Model.surface_w(m: Model) -> f64 { std.f64.clamp(m.w - 16.0, 320.0, SURFACE_W) }
+
+priv fn Model.surface_keys(m: Model) -> SurfaceKeys {
+    let w = m.surface_w()
+    let below = m.h - m.status_h() - m.detail_h() - 8.0
+    let columns = std.f64.floor((w - 24.0) / SURFACE_KEY_W)
+    let rows = std.f64.clamp(std.f64.floor((below - BAR_H - SURFACE_Y - SURFACE_FOOT) / SURFACE_KEY_H), 1.0, MOST_ROWS)
+    let left = std.f64.max(0.0, (m.w - w) / 2.0) + std.f64.round((w - columns * SURFACE_KEY_W) / 2.0)
+    let top = std.f64.max(BAR_H, below - surface_h(rows)) + SURFACE_Y
+    SurfaceKeys { x: left, y: top, columns: columns.to_i64(), rows: rows.to_i64() }
+}
+
+priv fn surface_h(rows: f64) -> f64 { SURFACE_Y + rows * SURFACE_KEY_H + SURFACE_FOOT }
+
+// How many steps of the scale come nearest to a fourth.
+priv fn steps_to_fourth(tones: Vec<i32>) -> i64 {
+    let best: u64 = 1
+    for i in 1..tones.len() { if (tones[i] - FOURTH).abs() <= (tones[best] - FOURTH).abs() { best = i } }
+    best.to_i64()
+}
+
+/// The pitch of a key, counted from the left and from the bottom row. It can lie beyond those that MIDI has, and column -1 has one too.
+fn Model.surface_pitch(m: Model, column: i64, row: i64) -> i32 {
+    let key = m.surface_key()
+    let lowest = 12 * (m.play_surface.octave + 1) + key.tonic.to_i32()
+    if !m.play_surface.alone { return lowest + column.to_i32() + FOURTH * row.to_i32() }
+    let tones = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    let count = tones.len().to_i64()
+    // An octave more, so that the step below the lowest key counts from zero as well.
+    let step = column + row * steps_to_fourth(tones) + count
+    lowest + 12 * (step / count - 1).to_i32() + tones[(step % count).to_u64()]
+}
+
+// The key at a place of the window, by its column and its row from the bottom.
+priv fn Model.surface_spot(m: Model, x: f64, y: f64) -> Option<(i64, i64)> {
+    if !m.shows_surface() || !(m.menu is .None) || m.tour_covers(x, y) { return .None }
+    let k = m.surface_keys()
+    let (right, down) = ((x - k.x) / SURFACE_KEY_W, (y - k.y) / SURFACE_KEY_H)
+    if !(right >= 0.0 && right < k.columns.to_f64() && down >= 0.0 && down < k.rows.to_f64()) { return .None }
+    .Some((std.f64.floor(right).to_i64(), k.rows - 1 - std.f64.floor(down).to_i64()))
+}
+
+/// Draws the surface with its settings in place of the piano.
+fn draw_play_surface(mut v: ui.View<Msg>, m: Model) {
+    let k = m.surface_keys()
+    let (w, h) = (m.surface_w(), surface_h(k.rows.to_f64()))
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: std.f64.max(0.0, (m.w - w) / 2.0).to_f32(), top: (k.y - SURFACE_Y).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("play-surface", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: frame }) { mut v =>
+            let left = std.f64.round((w - k.columns.to_f64() * SURFACE_KEY_W) / 2.0)
+            draw_surface_words(mut v, m, left, w, h)
+            draw_surface_keys(mut v, m, k, left)
+            draw_sound_button(mut v, m, w)
+            draw_surface_settings(mut v, m, left, w, h)
+        }
+    }
+}
+
+priv fn draw_surface_words(mut v: ui.View<Msg>, m: Model, left: f64, w: f64, h: f64) {
+    let small = ui.Font.sized(11.0, 0)
+    let sounds = m.live_track()
+    write(mut v, m.live_words(), left, 13.0, std.f64.min(300.0, w - left - 100.0), 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    if sounds != 0 && w > 560.0 { write(mut v, "Scale: ${key_words(m.surface_key())}", w - left - 200.0, 14.0, 200.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+    let what = if m.play_surface.modulation { "modulation" } else { "pressure" }
+    let hint = if sounds != 0 && !m.follows_fingers(sounds) { COMMON_NOTE }
+        else { "Slide sideways to bend a note, and up or down for more $what." }
+    write(mut v, hint, left, h - SURFACE_FOOT + 6.0, w - 2.0 * left, 14.0, DIM_TEXT, small)
+}
+
+priv fn draw_surface_keys(mut v: ui.View<Msg>, m: Model, k: SurfaceKeys, left: f64) {
+    let key = m.surface_key()
+    let tones = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    let (small, bold) = (ui.Font.aligned(11.0, 0, .Center), ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+    block(mut v, left, SURFACE_Y, k.columns.to_f64() * SURFACE_KEY_W + 1.0, k.rows.to_f64() * SURFACE_KEY_H + 1.0, rgb(BUTTON_EDGE))
+    for row in 0..k.rows {
+        let y = SURFACE_Y + (k.rows - 1 - row).to_f64() * SURFACE_KEY_H
+        for column in 0..k.columns {
+            let pitch = m.surface_pitch(column, row)
+            if pitch < 0 || pitch > 127 { continue }
+            let x = left + column.to_f64() * SURFACE_KEY_W
+            let held = m.live_play.held[pitch.to_u64()]
+            let tone = (pitch + 12 - key.tonic.to_i32()) % 12
+            let home = tone == 0
+            block(mut v, x + 1.0, y + 1.0, SURFACE_KEY_W - 1.0, SURFACE_KEY_H - 1.0, rgb(if held { ON } else if tones.contains(tone) { IVORY } else { BASE }))
+            if home && !held { block(mut v, x + 1.0, y + SURFACE_KEY_H - 4.0, SURFACE_KEY_W - 1.0, 4.0, rgb(ON)) }
+            let name = PITCH_NAMES[(pitch % 12).to_u64()]
+            let text = if home { "$name${pitch / 12 - 1}" } else { name.clone() }
+            write(mut v, text, x, y + 14.0, SURFACE_KEY_W, 14.0, if held { WHITE } else { TEXT }, if home { bold } else { small })
+        }
+    }
+}
+
+priv fn draw_surface_settings(mut v: ui.View<Msg>, m: Model, left: f64, w: f64, h: f64) {
+    let s = m.play_surface
+    let pad = ui.Insets { left: left.to_f32(), top: (h - 64.0).to_f32(), right: left.to_f32(), bottom: 0.0 }
+    v.col("settings", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad }) { mut v =>
+        v.row("keys", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+            surface_button(mut v, "lower", "Octave down", "Octave \u{2212}", false, 62.0, .Octave { up: false })
+            surface_button(mut v, "higher", "Octave up", "Octave +", false, 62.0, .Octave { up: true })
+            surface_choice(mut v, "all", "Keys: all notes", "All notes", !s.alone, 62.0, "The notes of the scale are lighter", .Alone { on: false })
+            surface_choice(mut v, "alone", "Keys: only the scale", "Only the scale", s.alone, 88.0, "Every key is in the scale of the song", .Alone { on: true })
+            v.space()
+            if m.last.some && !m.taking() && w > 480.0 { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
+        }
+        v.row("moves", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+            surface_choice(mut v, "snap", "Snap to the keys", "Snap", s.snap, 48.0, "Notes start in tune and glide only while the finger moves", .Snap)
+            surface_choice(mut v, "pressure", "Up and down: pressure", "Pressure", !s.modulation, 64.0, "Each finger has its own", .Modulation { on: false })
+            surface_choice(mut v, "modulation", "Up and down: modulation", "Modulation", s.modulation, 74.0, "The finger that moved furthest counts for all", .Modulation { on: true })
+            v.space()
+            surface_button(mut v, "piano", "Show the piano", "Piano", false, 50.0, .Show { on: false })
+            button(mut v, "close", "Close", .Plain, 50.0, 24.0, false, Msg.Live { msg: .Toggle })
+        }
+    }
+}
+
+priv fn surface_button(mut v: ui.View<Msg>, key: str, label: str, text: str, on: bool, w: f64, msg: SurfaceMsg) {
+    value_button(mut v, key, label, text, if on { .On } else { .Plain }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Live { msg: .Surface { msg } })
+}
+
+priv fn surface_choice(mut v: ui.View<Msg>, key: str, label: str, text: str, on: bool, w: f64, about: str, msg: SurfaceMsg) {
+    surface_button(mut v, key, label, text, on, w, msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
+}
+
+/// A number that changes whenever the keys of the surface move or change, or 0 while it is closed. The host ends its notes then.
+@export("app_surface_keys")
+pub fn app_surface_keys(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let m = s.model
+    if !m.shows_surface() { return 0.0 }
+    let k = m.surface_keys()
+    let key = m.surface_key()
+    // Each part has room for all its values, so that no two settings share a number.
+    let sum = std.f64.round(k.x) * 16384.0 + std.f64.round(k.y)
+    for (value, room) in [(k.columns.to_f64(), 32.0f64), (k.rows.to_f64(), 8.0), (key.tonic.to_f64(), 12.0), (key.scale.to_f64(), 16.0), (m.play_surface.octave.to_f64(), 8.0), (if m.play_surface.alone { 1.0 } else { 0.0 }, 2.0)] {
+        sum = sum * room + value
+    }
+    sum + 1.0
+}
+
+/// What a finger does at a place of the window, if it lies on the surface: the pitch of the key there, the place as a pitch, which is that of
+/// the key at its middle and between two of them elsewhere, how loud a new note is, and 1 for Snap and for modulation instead of pressure.
+/// `row` is the height at which the finger began, whose row counts. Returns 5, or 0 beside the surface.
+@export("app_surface_at")
+pub fn app_surface_at(handle: u64, x: f64, y: f64, row: f64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let m = s.model
+    if m.surface_spot(x, y).is_none() { return 0 }
+    let .Some((column, up)) = m.surface_spot(x, row) else { return 0 }
+    let pitch = m.surface_pitch(column, up)
+    if pitch < 0 || pitch > 127 { return 0 }
+    // Between the middles of two keys.
+    let along = (x - m.surface_keys().x) / SURFACE_KEY_W - 0.5
+    let first = std.f64.floor(along)
+    let (low, high) = (m.surface_pitch(first.to_i64(), up).to_f64(), m.surface_pitch(first.to_i64() + 1, up).to_f64())
+    let words = [pitch.to_f64(), low + (high - low) * (along - first), m.live_play.velocity, if m.play_surface.snap { 1.0 } else { 0.0 }, if m.play_surface.modulation { 1.0 } else { 0.0 }]
+    if out.len >= words.len { for i in 0..words.len { out[i] = words[i] } }
+    words.len.to_u32()
+}

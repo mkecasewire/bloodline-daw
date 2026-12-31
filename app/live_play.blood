@@ -6,7 +6,7 @@ priv const USE_MIDI: u32 = 170
 /// How many beats apart held keys repeat, 0 for not at all.
 priv const REPEAT: u32 = 253
 
-pub const PLAY_W: f64 = 420.0
+pub const PLAY_W: f64 = 488.0
 priv const PLAY_H: f64 = 246.0
 priv const KEY_W: f64 = 34.0
 priv const KEY_H: f64 = 72.0
@@ -28,6 +28,7 @@ pub enum LiveMsg {
     Repeat { msg: RepeatMsg }
     /// Tells the fingers of a MIDI keyboard apart (MPE): 0 where they are found by themselves, 1 always, 2 never.
     Fingers { mode: u32 }
+    Surface { msg: SurfaceMsg }
 }
 
 /// What is played by hand. None of it is in the project.
@@ -69,6 +70,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
         .Repeat { msg: asked } => m.on_repeat(asked)
         .UseMidi => m.ask(USE_MIDI, 0.0)
         .Fingers { mode } => m.choose_fingers(mode)
+        .Surface { msg: asked } => m.on_surface(asked)
         .AddSynth => {
             m.song.begin()
             if m.song.add_track("Synth") is .Some(id) && m.song.set_instrument(id, catalog.SYNTH).is_some() {
@@ -87,6 +89,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
 /// Switches the computer keys between notes and shortcuts.
 pub fn Model.use_keys(mut m: Model, on: bool) {
     if on && m.chord_pads.on { m.use_pads(false) }
+    if on { m.play_surface.guess = m.song.chord_key() }
     m.live_play.on = on
     m.ask(USE_KEYS, if on { 1.0 } else { 0.0 })
     m.tell_late()
@@ -95,6 +98,7 @@ pub fn Model.use_keys(mut m: Model, on: bool) {
 /// Draws the panel at the bottom of the lanes. Everything around it stays in use.
 pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     if !m.live_play.on { return }
+    if m.play_surface.on { draw_play_surface(mut v, m); return }
     let late = late_effects(m)
     let play_h = PLAY_H + m.fingers_h() + if late.is_empty() { 0.0 } else { 28.0 }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -149,7 +153,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
     write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 44.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
     if x.midi {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
-        write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
+        write(mut v, names, 16.0, h - 30.0, PLAY_W - 316.0, 14.0, TEXT, small)
         draw_fingers(mut v, m, REPEAT_Y + 30.0)
     }
     if !late.is_empty() {
@@ -171,6 +175,8 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
         if !x.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
         v.space()
         if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
+        button(mut v, "surface", "Surface", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Surface { msg: .Show { on: true } } })
+        v.describe(0, "Play with fingers or the mouse on rows of keys")
         button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Toggle })
     }
 }

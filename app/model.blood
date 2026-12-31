@@ -810,6 +810,7 @@ pub struct Model {
     /// How many clips and cells wait for their stretched audio.
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
+    pub play_surface: PlaySurface = PlaySurface {}
     pub chord_pads: ChordPads = ChordPads {}
     pub loading: SongLoading = SongLoading {}
     pub moves: Moves = Moves {}
