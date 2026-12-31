@@ -234,6 +234,8 @@ priv struct Mix {
     voices: Vec<Voice>
     order: Vec<u64> = []
     buses: Vec<Bus> = []
+    /// Tracks in marked groups and the returns used only by them. Empty without a marked group.
+    grouped: Vec<bool> = []
     taps: Vec<Tap> = []
     dips: Vec<u64> = []
     /// The unit of each device of the plan.
@@ -463,6 +465,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     prepare_leads(mut e.next, mut e.units)
     prepare_delays(mut e.next, e.current)
     time_leads(mut e.next, e.units)
+    if !e.second.is_empty() { mark_groups(mut e.next, e.second[0].marks) }
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
     e.pending = true
@@ -1245,7 +1248,14 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         e.fill_outlets(i, n)
-        if !e.second.is_empty() || e.current.strips[i].aside.is_busy() { e.take_aside(i, n) }
+        if !e.second.is_empty() || e.current.strips[i].aside.is_busy() {
+            if in_marked_group(e.current, i) {
+                e.hear_group(i, n)
+                let _ = e.skip(i)
+                continue
+            }
+            e.take_aside(i, n)
+        }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
         // Once a mute has arrived, the next run or the next plan finds the strip switched off.
