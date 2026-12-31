@@ -25,3 +25,33 @@ test "reference songs switch from the panel and keyboard without changing the pr
     assert r.m.menu is .Match && r.m.effects[r.m.effects.len() - 1] == (259, 7.0)
     assert r.m.song.save() == before
 }
+
+priv fn blind_report(more: str) -> str {
+    "{\"names\":[\"Own\",\"Song, yesterday\"],\"exports\":1,\"chosen\":1,${more}\"note\":\"\"}"
+}
+
+priv fn Rig.take_report(mut r: Rig, more: str) {
+    assert r.m.show_references(std.bytes.of_str(blind_report(more)))
+    r.redraw()
+}
+
+test "a blind test between the mix and an export says nothing of which is which before its end" {
+    let r = Rig.new()
+    r.run("Reference songs")
+    r.take_report("")
+    r.click_on(0, "Blind test…")
+    r.take_report("\"blind\":\"A\",\"round\":2,")
+    let first = control_names(r)
+    r.take_report("\"blind\":\"B\",\"round\":2,")
+    // All that a screen reader can say is the same, but for which of the two buttons is on.
+    assert control_names(r) == first && r.m.notice == "Blind test, round 2 of 5."
+    assert !first.view_of().any({ x => x.contains("Hear mix") || x.contains("Hear export") })
+    r.click_on(0, "Hear A")
+    r.click_on(0, "B is better")
+    // A report that would give it away is refused.
+    assert !r.m.show_references(std.bytes.of_str(blind_report("\"blind\":\"A\",\"round\":2,\"hearing\":true,")))
+    r.take_report("\"blind\":\"end\",\"round\":5,\"rounds\":[\"1. You chose A, and that was the export.\"],")
+    assert spoken_value(r, "Back to the list") == "1. You chose A, and that was the export."
+    r.click_on(0, "Back to the list")
+    assert [e.1 for e in r.m.effects if e.0 == 259] == [0.0, 40.0, 41.0, 44.0, 45.0]
+}
