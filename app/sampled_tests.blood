@@ -91,3 +91,35 @@ test "a file with many controllers shows and lets a song move as many sliders as
     assert slider_name(instrument_of(m), 5 + 31) == .Some("Move31") && slider_name(instrument_of(m), 5 + 32) is .None
     assert m.song.set_device_param(instrument_of(m).id, 5 + 31, 0.5) && instrument_of(m).params[36] == 0.5
 }
+
+test "a SoundFont opened from a pinned sampled window keeps its target instead of replacing another track" {
+    let m = Model.new(1440.0, 900.0)
+    let track_a = m.song.add_track("A") ?? 0
+    let track_b = m.song.add_track("B") ?? 0
+    let a0 = add_tone(mut m, 4000)
+    let b0 = add_tone(mut m, 4100)
+    let zones = multisample.zone_words(multisample.Zone { loop_kind: .Always }, 8000.0, .None)
+    let inst_a = m.song.set_sampled(track_a, zones, [a0]) ?? 0
+    let inst_b = m.song.set_sampled(track_b, zones, [b0]) ?? 0
+    // Simulate opening the picker while the pinned window for A is in front, then restoring the main dock to B.
+    m.dock = .Some(Dock { track: track_a, device: inst_a, instrument: true })
+    sampled_command(mut m, .Open)
+    m.dock = .Some(Dock { track: track_b, device: inst_b, instrument: true })
+    let file = "[{\"path\":\"new.sfz\",\"text\":\"<region> sample=low.wav\"}]"
+    let next = add_tone(mut m, 4200)
+    assert m.open_sampled(1, "New", std.bytes.of_str(file), 0)
+    assert m.add_sampled([next], [0.0, -1.0, -1.0])
+    assert m.song.track(track_a) is .Some(ta) && ta.instrument is .Some(da) && da.samples == [next]
+    assert m.song.track(track_b) is .Some(tb) && tb.instrument is .Some(db) && db.id == inst_b && db.samples == [b0]
+
+    // If the initiating track is deleted before add_sampled finishes, nothing on B is replaced and no transaction stays open.
+    let updated_a = if m.song.track(track_a) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    m.dock = .Some(Dock { track: track_a, device: updated_a, instrument: true })
+    sampled_command(mut m, .Open)
+    m.dock = .Some(Dock { track: track_b, device: inst_b, instrument: true })
+    assert m.song.delete_track(track_a)
+    let stray = add_tone(mut m, 4300)
+    assert m.open_sampled(1, "Gone", std.bytes.of_str(file), 0)
+    assert !m.add_sampled([stray], [0.0, -1.0, -1.0]) && !m.song.in_gesture()
+    assert m.song.track(track_b) is .Some(tb2) && tb2.instrument is .Some(db2) && db2.id == inst_b && db2.samples == [b0]
+}
