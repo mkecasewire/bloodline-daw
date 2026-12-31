@@ -111,7 +111,7 @@ canvas,#seek{position:absolute;inset:0;width:100%;height:100%;margin:0}
 #groups label{justify-content:space-between}#groups input{flex:0 1 48%}
 form{border-top:1px solid var(--soft-rule);margin-top:24px;padding-top:8px}
 #words{font-size:clamp(20px,4.5vw,30px);line-height:1.3;min-height:4.4em;margin:16px 0;text-align:center}#words p{margin:0 0 .3em}
-#words mark{background:none;color:#12715a}#words small{font-weight:400;letter-spacing:0;color:#52606a;font-size:.7em}
+#words mark{background:none;color:var(--link)}#words small{font-weight:400;letter-spacing:0;color:var(--text);font-size:.7em}
 #credits{margin-top:20px}#credits p{margin:2px 0}
 li{margin:12px 0}li button{margin-right:10px}
 </style>
