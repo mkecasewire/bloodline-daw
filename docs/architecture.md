@@ -324,6 +324,7 @@ without new project fields or a new plan version.
 | 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
 | 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
 | 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
+| 45 | Harshness | Strength, sticks out by, widest peak, works from, works up to, hear what goes, mix, lows, mids, highs, attack, release, middle and sides |
 | 43 | Vowels | Vowel, voice, movement, from, to, time, sharpness, head size, drive, mix, path, loud at, attack, release, output |
 | 46 | Width | Amounts by pitch, time, tone and phase, middle below, widen above, turn, narrow if too wide, mix, pitch difference, time difference, widen up to |
 | 39 | Glue | Threshold, ratio, attack, release, makeup, mix, the most it turns down, low cut on what it hears, mid/side, colour |
@@ -354,6 +355,9 @@ Dry and wet levels change without rebuilding the response. Only these two can be
 Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
 as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
 shows no such needle.
+
+Harshness (45) works on windows of about 43 ms (2,048 frames at 44.1 and 48 kHz) and is late by a window and a quarter. It counts as an
+effect that turns down.
 
 Freeze and blur (37) works on windows of 1,024 to 8,192 frames, with the transform of `convolve/`. It is always 10,240 frames
 late, whatever the window, because only a whole plan lines the tracks up. The work for a window is spread over the time until

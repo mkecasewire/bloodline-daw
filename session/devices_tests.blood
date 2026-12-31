@@ -468,3 +468,14 @@ test "transitions follow a tempo slide through save, load and freeze" {
     assert copy.freeze([(1, render)]) && plan_kinds(planned(copy)).is_empty()
     assert copy.unfreeze([1]) && copy.project() == s.project() && plan_kinds(planned(copy)) == [119.0]
 }
+
+test "a saved song brings harshness back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.SOFTEN, 99) ?? 0
+    assert s.set_device_param(id, catalog.SOFT_STRENGTH.to_u32(), 15.0)
+    let lane = Control { track: 1, target: id, param: catalog.SOFT_OVER.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 4.0 }, Point { beat: 4.0, value: 12.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}

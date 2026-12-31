@@ -111,6 +111,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones in voices, cymbals and guitars by itself and turns
+  them down only while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that

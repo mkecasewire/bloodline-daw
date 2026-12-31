@@ -81,6 +81,8 @@ pub const VOWEL: u32 = catalog.VOWEL
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
+/// Turns down narrow bands that stick out, for as long as they do.
+pub const SOFTEN: u32 = catalog.SOFTEN
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
@@ -88,7 +90,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 40] = catalog.EFFECTS
+pub const KINDS: [u32; 41] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -146,6 +148,7 @@ priv enum Unit {
     Warmth(Warmth)
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
+    Soften(Soften)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -219,6 +222,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.WARMTH => .Warmth(new_warmth(hz))
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
+        catalog.SOFTEN => .Soften(new_soften(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -413,6 +417,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .SurroundWidth(u) => {
             surround_width_set(mut u, i, value, snap)
             d.unit = .SurroundWidth(move u)
+        }
+        .Soften(u) => {
+            soften_set(mut u, i, value, snap)
+            d.unit = .Soften(move u)
         }
     }
     true
@@ -679,6 +687,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             surround_width_process(mut u, mut left, mut right)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_process(mut u, mut left, mut right)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
@@ -877,6 +889,10 @@ pub fn Device.reset(mut d: Device) {
             surround_width_reset(mut u)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_reset(mut u)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
@@ -891,6 +907,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Pitcher(u) => pitcher_latency(u)
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
+        .Soften(u) => soften_latency(u)
         _ => 0
     }
 }
@@ -903,6 +920,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Limiter(u) => limiter_reduction(u)
         .Gate(u) => gate_reduction(u)
         .DeEsser(u) => de_esser_reduction(u)
+        .Soften(u) => soften_reduction(u)
         .DynamicEq(u) => u.reduction()
         .Multiband(u) => {
             // Upwards compression reports a negative reduction. Show only the largest cut.

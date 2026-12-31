@@ -282,6 +282,7 @@ In a narrow window some of the numbers are left out.
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
@@ -309,6 +310,21 @@ noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a
 
 **Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
 clearer and more electric. If it is too much, turn down **Mix**.
+
+## Take the whistle out of a sound
+
+**Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
+
+1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
+   Then switch it off.
+3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
+4. **Works from** and **Works up to** leave the rest of the sound alone. **Lows**, **Mids** and **Highs** give more or less of the strength
+   below 1.5 kHz, between, and above 6 kHz.
+5. If something wider should count too, raise **Widest peak**. **Attack** and **Release** set how fast it comes and goes.
+
+Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
+The song stays in time, but switch it off while you play or sing through the track.
 
 ## Distort a part of the sound
 
