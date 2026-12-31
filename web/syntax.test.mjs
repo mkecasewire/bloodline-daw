@@ -18,7 +18,7 @@ test('every script of the page parses', () => {
 // A function that a merge renamed parses all the same, and fails only once somebody presses its button.
 test('main.js calls no function that is gone', () => {
   const text = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
-  const ofBrowser = ['matchMedia', 'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame']
+  const ofBrowser = ['matchMedia', 'confirm', 'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame']
   const called = new Set(Array.from(text.matchAll(/(?<![.\w$])([a-z][\w$]*)\(/g), ([, name]) => name))
   const gone = [...called].filter((name) => !(name in globalThis) && !ofBrowser.includes(name) &&
     // Declared as a function or a method, or named without a call: imported, taken or assigned.
