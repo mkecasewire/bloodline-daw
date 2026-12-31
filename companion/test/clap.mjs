@@ -1,6 +1,6 @@
 // CLAP plugins, built with TEST_PLUGIN=ON. On Linux it needs a screen with a window manager, and xdotool, because it presses the mouse:
 // xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/BloodlineCompanion out/companion/RudeClap.clap [picture.png]'
-// The same with WINE=wine in front, and the .exe, checks the Windows program. On Windows and on a Mac itself it leaves the window out.
+// The same with WINE=wine in front, and the .exe, checks the Windows program. On Windows itself it leaves the window out, and on a Mac the plugin presses its own.
 // `node --test` loads this file on every system, so without a program it does nothing.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -220,6 +220,14 @@ async function use(app) {
     await until(() => told('hidden', rude.plugin).length || told('gone', rude.plugin).length)
     assert.equal(told('gone', rude.plugin).length, 0)
     step('its window opens and closes, and a hand on its knob is told')
+  } else if (kind === 'mac') {
+    await companion.show(rude.plugin)
+    await until(() => told('release', rude.plugin).length)
+    const [turned] = told('edit', rude.plugin)
+    assert.ok(turned.setting === 1 && Math.abs(turned.value - 0.25) < 0.01)
+    near((await play(rude.plugin)).left, (i) => noise[i] * 2 * turned.value)
+    await companion.hide(rude.plugin)
+    step('its window opens and is drawn, and what its knob does there is told')
   }
 
   // ---- Crashes
