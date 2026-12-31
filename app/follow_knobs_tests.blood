@@ -43,7 +43,7 @@ test "eight knobs are the main settings of what is open, and two buttons go on t
     assert r.m.followed().len() == 7
     // Another device begins with its first page.
     add_named(mut r, "Compressor")
-    assert r.knob_names() == "Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, Key low cut"
+    assert r.knob_names() == "Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, Sidechain low cut"
     // With four knobs, four at a time.
     r.with_knobs("F4 0 0")
     assert r.knob_names() == "Threshold, Ratio, Attack, Release"
