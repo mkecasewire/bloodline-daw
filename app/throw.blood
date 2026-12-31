@@ -1,0 +1,116 @@
+/// Holding "Throw" by the mouse, a key or a pad, and throwing the words of a selected piece of time.
+namespace app;
+
+/// What holds the throw. Each lets go only of its own.
+pub const THROW_BY_PAD: u32 = 1
+pub const THROW_BY_KEY: u32 = 2
+pub const THROW_BY_MOUSE: u32 = 4
+// A shorter press of the button is a click by somebody who does not know it yet.
+priv const THROW_TAP_NS: u64 = 250000000
+
+/// The switch that is held, and by what.
+pub struct ThrowHold {
+    priv by: u32 = 0
+    priv of: Option<session.Control> = .None
+    // When the mouse took the button, and whether it held on for long enough to be meant.
+    priv since: u64 = 0
+    priv meant: bool = false
+}
+
+/// What the button and the commands ask for.
+@derive(Copy, Eq)
+pub enum ThrowMsg {
+    Key
+    Down
+    Up
+    /// Says how the button is meant.
+    Tap
+    /// Throws what is selected, by automation.
+    Words
+}
+
+fn Model.on_throw(mut m: Model, msg: ThrowMsg) {
+    match msg {
+        .Key => { let _ = m.press_throw(THROW_BY_KEY) }
+        .Down => if m.press_throw(THROW_BY_MOUSE) { m.throwing.since = m.clock.now }
+        .Up => { let _ = m.lift_throw(THROW_BY_MOUSE); m.throwing.meant = m.clock.now - m.throwing.since > THROW_TAP_NS }
+        .Tap => if !std.mem.replace(mut m.throwing.meant, false) { m.notice = "Hold the button, the key X or an assigned pad while the word sounds." }
+        .Words => m.throw_words()
+    }
+    m.stale = true
+}
+
+priv fn Model.throw_in(m: Model, track: u32) -> Option<session.Control> {
+    for x in m.chain(track) { if x.kind == catalog.THROW { return .Some(session.Control { track, target: x.id, param: catalog.THROW_THROW }) } }
+    .None
+}
+
+// That of the open panel, or else the first on its track, on a chosen track or anywhere.
+priv fn Model.throw_goal(m: Model) -> Option<session.Control> {
+    if m.dock is .Some(d) {
+        if m.song.device(d.device) is .Some(x) && x.kind == catalog.THROW { return .Some(m.setting_control(d.device, catalog.THROW_THROW)) }
+        if m.throw_in(d.track) is .Some(of) { return .Some(of) }
+    }
+    for id in m.chosen_tracks() { if m.throw_in(id) is .Some(of) { return .Some(of) } }
+    for t in m.song.project().tracks { if m.throw_in(t.id) is .Some(of) { return .Some(of) } }
+    m.throw_in(0)
+}
+
+/// Turns Throw on until everything that holds it has let go. **Write** writes it.
+pub fn Model.press_throw(mut m: Model, by: u32) -> bool {
+    if m.throwing.by != 0 { m.throwing.by = m.throwing.by | by; return true }
+    let .Some(of) = m.throw_goal() else { m.notice = "Add the effect Throw to a track first."; m.stale = true; return false }
+    if m.writes_to(of) { take_hold(mut m, of, .Some(std.u64.MAX)) }
+    let _ = m.move_held(of, .Some(1.0), false)
+    if m.song.hold(of, 1.0).is_none() { return false }
+    m.throwing.by = by
+    m.throwing.of = .Some(of)
+    m.stale = true
+    true
+}
+
+/// Lets go. False if this did not hold it.
+pub fn Model.lift_throw(mut m: Model, by: u32) -> bool {
+    if m.throwing.by & by == 0 { return false }
+    m.throwing.by = m.throwing.by & ~by
+    let .Some(of) = m.throwing.of else { return false }
+    if m.throwing.by != 0 { return true }
+    m.throwing.of = .None
+    m.stale = true
+    if !m.move_held(of, .None, true) { m.song.let_go(of) }
+    true
+}
+
+/// Turns Throw on for the selected time, on each of its tracks. A track without the effect gets one at the end of its chain.
+priv fn Model.throw_words(mut m: Model) {
+    let (from, to, tracks) = if m.range is .Some(r) && r.to > r.from { (r.from, r.to, r.tracks.clone()) } else { m.notice = "Drag across a word in a clip first."; return }
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let done = false
+    for track in tracks {
+        if m.song.track(track).is_none() { continue }
+        let of = m.throw_in(track) ?? {
+            let .Some(id) = m.song.add_effect(track, catalog.THROW, m.chain(track).len()) else { continue }
+            session.Control { track, target: id, param: catalog.THROW_THROW }
+        }
+        m.write_runs(of, [[session.Point { beat: from, value: 1.0 }, session.Point { beat: to, value: 1.0 }]], false, 0)
+        if m.song.lane(of).is_some() { done = true }
+    }
+    if own { m.song.commit() }
+    m.notice = if done { "The selected words are thrown." } else { "Nothing was thrown. The track may be locked, or it cannot take an effect." }
+}
+
+/// The button that throws while it is held.
+priv fn throw_button(mut v: ui.View<Msg>, m: Model) {
+    v.stack("throw", ui.Box { w: px(104.0), h: px(23.0) }) { mut v =>
+        button(mut v, "hold", "Hold to throw", if m.throwing.by != 0 { .On } else { .Plain }, 104.0, 23.0, false, Msg.Throw { msg: .Tap })
+        v.describe(0, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad")
+        v.on_input(|move e| {
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(Msg.Throw { msg: .Down })
+                .Up { .. } | .Cancel => if m.throwing.by & THROW_BY_MOUSE != 0 { .Send(Msg.Throw { msg: .Up }) } else { .Pass }
+                _ => .Pass
+            }
+        })
+    }
+}

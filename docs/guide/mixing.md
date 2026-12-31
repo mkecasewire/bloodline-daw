@@ -230,3 +230,17 @@ and change the clips in the launcher: the track plays live with its instrument a
 audio for good. If it has clips in the launcher, these stay there with the instrument and effects, and the audio goes to a new
 track below. Bloodline asks before it does that. To do this with some clips only, select them, open the clip menu and choose
 **Edit › Bounce in place**. **Undo** takes back each of these.
+
+## Throw
+
+**Throw** (under **More**) is an echo and a room that hear nothing until you throw something in. The tail always rings out, and
+**Duck** keeps it down while the voice sings on. There are five ways to throw:
+
+- **A word:** drag across it in the clip, press **Ctrl+K** and choose **Throw the selected words**. Bloodline draws the automation
+  of **Throw**, and adds the effect if the track has none.
+- **By hand:** hold **Hold to throw** in the panel, or the key **X**. With **Write** on, what you do is written while the song plays.
+- **With a pad:** right-click **Play**, choose **Throw while held** and press the pad.
+- **With notes:** choose a track under **Notes from**. The sound is thrown while a note of that track sounds.
+- **By itself:** throws the end of each phrase that is followed by a pause longer than **Pause**, at most once in every **Wait**.
+
+At a **Mix** of 0 % the sound passes unchanged.

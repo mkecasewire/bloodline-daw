@@ -396,6 +396,7 @@ pub enum Msg {
     Pencil { msg: PencilMsg }
     Voice { msg: VoiceMsg }
     Cover { msg: CoverMsg }
+    Throw { msg: ThrowMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -888,6 +889,7 @@ pub struct Model {
     pub pencil: Pencil = Pencil {}
     pub voice: VoicePanel = VoicePanel {}
     pub cover: CoverPanel = CoverPanel {}
+    pub throwing: ThrowHold = ThrowHold {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
     /// Risers and crashes made for this project, across all visits to the sketch panel.
