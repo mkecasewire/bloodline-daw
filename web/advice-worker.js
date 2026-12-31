@@ -79,8 +79,8 @@ function join(parts) {
 }
 
 // A sidechain can run through groups and other devices. Keep their original row numbers and
-// routing, but send only this track to the output. Remove Main's devices and automation.
-function keyedStem(plan, index) {
+// routing, but send only this track to the output, or with `rest` everything but this track. Remove Main's devices and automation.
+export function keyedStem(plan, index, rest = false) {
   const devices = 20 + plan[8] * 6
   const params = devices + plan[9] * 6
   const slots = params + plan[10]
@@ -94,7 +94,9 @@ function keyedStem(plan, index) {
   if (mainClip) rows[15]--
   for (let i = 0; i < plan[8]; i++) {
     const at = 20 + 6 * i
-    if (i === index) rows[at + 5] = plan[8]
+    if (rest) {
+      if (i === index) rows[at + 3] = 0
+    } else if (i === index) rows[at + 5] = plan[8]
     else if (rows[at + 5] === plan[8]) rows[at + 3] = 0
   }
   // Devices are ordered by owner, so Main's are last.
@@ -123,7 +125,7 @@ function keyedStem(plan, index) {
 }
 
 // Keep sampler slots available throughout, and clip sources only from first to last use.
-function schedule(plan, rate, frames, source) {
+export function schedule(plan, rate, frames, source) {
   const uses = new Map()
   const edges = new Set()
   const keys = new Set()
@@ -169,6 +171,29 @@ async function load(engine, id, sample) {
   }
 }
 
+/** Renders a plan from the start, offline, and gives its sound to `feed` in pieces of up to `BLOCK` frames. */
+export async function renderPlan(engine, words, { begin, drop }, { frames, sample, feed, progress }) {
+  let first = 0
+  let last = 0
+  let latency = 0
+  for (let at = 0; at < frames + latency;) {
+    const size = Math.min(BLOCK, frames + latency - at)
+    while (first < begin.length && begin[first].start < at + size) await load(engine, begin[first++].id, sample)
+    if (!at) {
+      const code = engine.plan(words)
+      if (code || !engine.x.bl_play(engine.handle, 0)) throw Error(`Could not render the mix (code ${code})`)
+      latency = engine.x.bl_latency(engine.handle)
+    }
+    engine.render(size)
+    // Align clip edges and findings to the timeline, even with a lookahead limiter.
+    const skip = Math.min(size, Math.max(0, latency - at))
+    if (skip < size) feed([engine.left.subarray(skip), engine.right.subarray(skip)])
+    while (last < drop.length && drop[last].end <= at + size) engine.x.bl_sample_drop(engine.handle, drop[last++].id)
+    progress(Math.max(0, at - latency) / frames)
+    at += size
+  }
+}
+
 /** Run on a private snapshot. The caller may terminate this worker at any point. */
 export async function checkMix({ plan, rate, wasm, analyser, sample, progress, onClashes }) {
   if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Mix checks need a whole plan')
@@ -196,31 +221,17 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress, o
         engine.x.bl_close(engine.handle)
         engine.handle = engine.x.bl_open(rate)
       }
-      let first = 0
-      let last = 0
-      let latency = 0
-      for (let at = 0; at < frames + latency;) {
-        const size = Math.min(BLOCK, frames + latency - at)
-        while (first < begin.length && begin[first].start < at + size) await load(engine, begin[first++].id, sample)
-        if (!at) {
-          const code = engine.plan(words)
-          if (code || !engine.x.bl_play(engine.handle, 0)) throw Error(`Could not render the mix (code ${code})`)
-          latency = engine.x.bl_latency(engine.handle)
-        }
-        engine.render(size)
-        // Align clip edges and findings to the timeline, even with a lookahead limiter.
-        const skip = Math.min(size, Math.max(0, latency - at))
-        const channels = [engine.left.subarray(skip), engine.right.subarray(skip)]
-        if (skip < size && !lend(x, channels, (...args) => x.advice_feed(h, ...args))) {
-          throw Error('Invalid audio in the mix')
-        }
-        while (last < drop.length && drop[last].end <= at + size) engine.x.bl_sample_drop(engine.handle, drop[last++].id)
-        if (performance.now() >= nextUpdate) {
-          progress((i + Math.max(0, at - latency) / frames) / (tracks.length + 1))
+      await renderPlan(engine, words, { begin, drop }, {
+        frames, sample,
+        feed: (channels) => {
+          if (!lend(x, channels, (...args) => x.advice_feed(h, ...args))) throw Error('Invalid audio in the mix')
+        },
+        progress: (part) => {
+          if (performance.now() < nextUpdate) return
+          progress((i + part) / (tracks.length + 1))
           nextUpdate = performance.now() + 80
-        }
-        at += size
-      }
+        },
+      })
       if (!x.advice_finish(h)) throw Error('Could not finish a mix check')
     }
     const report = pull(x, Uint8Array, (p, n) => x.advice_report(h, p, n))
@@ -235,7 +246,7 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress, o
   }
 }
 
-if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
+if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   let deliver
   self.onmessage = async ({ data }) => {
     if ('sample' in data) return deliver(data.sample)
