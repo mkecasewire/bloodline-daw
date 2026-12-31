@@ -186,7 +186,7 @@ WAV and AIFF files say where they belong, so nobody has to line them up by hand 
 | WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](song-parts.md) as markers |
 | AIFF | The named parts as markers |
 
-With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Details…**.
 
 - This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
 - In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
@@ -196,14 +196,31 @@ With the range **Loop**, both also hold the ends of the loop and the root of the
 
 To bring such files back, see [Files and formats](files.md).
 
-## Artist, title and picture
+## Details for shops and players
 
-Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,
-artist, album, year and key, and choose a cover picture. A large picture is made smaller for the files.
+Click **Details…** to say what the files are. You can fill in the title, artist, album, track number, composer, lyricist, year, genre,
+language, copyright line and ISRC, and whether the song is explicit. Music players and most DAWs show some of this, and shops ask for it.
 
-Bloodline remembers the artist and the album. The picture stays until you close or reload the page and isn't kept in the song.
-The tempo is written by itself if it doesn't change during the song. This works for the whole mix, not for
-**Every track on its own**.
+- They are kept with the song, and undo takes them back. The next song starts with the last artist and album that you typed.
+- An empty artist, composer or ISRC is filled in from **Credits…**.
+- The **Key**, the **Episode** and the cover picture are not kept in the song. A large picture is made smaller for the files, and it stays until
+  you close or reload the page.
+- An **ISRC** has 12 characters: two letters, three letters or digits, and seven digits. Your distributor or the ISRC agency of your country
+  gives you one. Bloodline checks only its form, and never makes one up.
+- The ISRC goes only into a file of the whole song. Loops, single parts, videos and versions such as an instrumental are recordings of their own.
+- If the song has [lyrics](lyrics.md), turn on **Words in the file** to put them into an MP3 or a FLAC. It is off for every song you open.
+- The tempo is written by itself if it doesn't change during the song.
+
+| Format | What it keeps |
+| --- | --- |
+| MP3, FLAC | Everything |
+| WAV, AIFF | Everything but the lyrics. Older programs do not show the ISRC and **Explicit** of a WAV |
+| Opus, M4A | Everything but the lyrics |
+
+A line in the window says what the formats you chose leave out. **Copy as text** puts the details on the clipboard for the form of a
+distributor, with the length, tempo and key of the song. The length ends with the last clip, without what still rings.
+
+This works for the whole mix, not for **Every track on its own**.
 
 ## Every track on its own
 

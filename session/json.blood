@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 137
+priv const VERSION: u64 = 139
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -386,6 +386,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_lyrics(p)?
+    if p.details is .Some(d) { check(valid_details(d), "invalid details of the song")? }
     check_credits(p)?
     check_imports(p)?
     check_to_dos(p)?

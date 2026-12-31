@@ -520,7 +520,7 @@ priv fn blend_slider(mut v: ui.View<Msg>, b: Blend, room: f64) {
             }
             let clear = invisible(mut v)
             v.button_box("press", "From the left sound to the right one", .Fill, .Fill, clear, blend_ask(.Ignore))
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, blend_ask(.Step { up })) }
             v.on_input(|move e| {
                 let to = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
