@@ -42,11 +42,19 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
     let lit = m.lit_keys(d.track)
     for i in 0..KIT_PIECES.len() {
         let p = KIT_PIECES[i]
-        let (cx, cy, w, h) = STUDIO_HITS[i]
+        let (cx, cy, _, h) = STUDIO_HITS[i]
         let hit = i == 0 && lit[catalog.AK_LOWEST.to_u64()]
         for (key, _, _) in p.strikes { if key > 0 && lit[key.to_u64()] { hit = true } }
         if hit { picture(mut v, "kit-light-9", i.to_u32(), cx + 16.0 - 88.0, cy + 16.0 - 84.0, 176.0, 168.0) }
         if i == chosen { picture(mut v, "kit-mark-1", 0, cx + 6.0, cy + h * 0.4, 20.0, 20.0) }
+    }
+    // Both overheads share one distance. The knob below also gives keyboard access and an exact value.
+    let id = x.id
+    let y = 76.0 - 54.0 * m.travel_now(x, catalog.AK_DISTANCE)
+    picture(mut v, "kit-mics-1", 0, 262.0, y, 140.0, 32.0)
+    for i in 0..KIT_PIECES.len() {
+        let p = KIT_PIECES[i]
+        let (cx, cy, w, h) = STUDIO_HITS[i]
         let key = if i == chosen { catalog.DRUM_FIRST + d.pad } else { p.strikes[0].0 }
         at_place(mut v, i, cx + 16.0 - w / 2.0, cy + 16.0 - h / 2.0) { mut v =>
             let clear = invisible(mut v)
@@ -61,10 +69,6 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
             })
         }
     }
-    // Both overheads share one distance. The knob below also gives keyboard access and an exact value.
-    let id = x.id
-    let y = 76.0 - 54.0 * m.travel_now(x, catalog.AK_DISTANCE)
-    picture(mut v, "kit-mics-1", 0, 262.0, y, 140.0, 32.0)
     at_place(mut v, 10, 262.0, y) { mut v =>
         let clear = invisible(mut v)
         v.button_box("mics", "Overhead microphones", px(140.0), px(32.0), clear, Msg.Device { msg: .Nudge { index: catalog.AK_DISTANCE, up: true, fine: false } })
@@ -90,10 +94,17 @@ pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 664.0, 238.0, 280.0, 334.0, rgb(STUDIO_PANEL))
     block(mut v, 680.0, 425.0, 248.0, 1.0, rgb(0x495052))
 
-    studio_kit(mut v, m, d, x, chosen)
+    // Paint all texts before any child container is added: write paints nothing on a container with children.
     write(mut v, p.name, 680.0, 28.0, 120.0, 25.0, STUDIO_IVORY, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
     let shared = match p.first - catalog.AK_PIECES { 6 => "All toms", 15 => "Both crashes", _ => "MIDI key ${catalog.DRUM_FIRST + d.pad}" }
     write(mut v, shared, 799.0, 32.0, 129.0, 17.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
+    studio_title(mut v, "WHOLE KIT", 680.0, 252.0, 150.0)
+    studio_title(mut v, "SNARE & HAT", 680.0, 439.0, 180.0)
+    studio_title(mut v, "MICROPHONES", 32.0, 454.0, 132.0)
+    write(mut v, "Drag the overheads up or down", 170.0, 454.0, 220.0, 16.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
+    studio_title(mut v, "RESPONSE", 434.0, 454.0, 160.0)
+
+    studio_kit(mut v, m, d, x, chosen)
     let count = 0.0f64
     for (key, _, _) in p.strikes { if key != 0 { count += 1.0 } }
     at_place(mut v, 11, 680.0, 65.0) { mut v =>
@@ -108,22 +119,17 @@ pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     studio_dials(mut v, m, x, 670.0, 104.0, 70.0, [(p.first, "Tuning", 96.0), (p.first + 1, "Length", 86.0), (p.first + 2, "Level", 86.0)])
-    studio_title(mut v, "WHOLE KIT", 680.0, 252.0, 150.0)
     at_place(mut v, 12, 680.0, 280.0) { mut v => choice_row(mut v, m, x, catalog.AK_TOOL, [], 248.0) }
     studio_dials(mut v, m, x, 668.0, 322.0, 50.0, [
         (catalog.AK_SIZE, "Size", 60.0), (catalog.AK_TUNING, "Tuning", 86.0), (catalog.AK_DAMPING, "Damping", 66.0), (catalog.AK_LEVEL, "Level", 60.0)
     ])
-    studio_title(mut v, "SNARE & HAT", 680.0, 439.0, 180.0)
     studio_dials(mut v, m, x, 672.0, 467.0, 50.0, [
         (catalog.AK_WIRES, "Wires", 88.0), (catalog.AK_BUZZ, "Buzz", 88.0), (catalog.AK_OPENING, "Hat opening", 88.0)
     ])
-    studio_title(mut v, "MICROPHONES", 32.0, 454.0, 132.0)
-    write(mut v, "Drag the overheads up or down", 170.0, 454.0, 220.0, 16.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
     studio_dials(mut v, m, x, 26.0, 480.0, 46.0, [
         (catalog.AK_CLOSE, "Close", 74.0), (catalog.AK_ABOVE, "Above", 74.0), (catalog.AK_ROOM, "Room", 74.0)
         (catalog.AK_DISTANCE, "Distance", 74.0), (catalog.AK_ROOM_LENGTH, "Room length", 74.0)
     ])
-    studio_title(mut v, "RESPONSE", 434.0, 454.0, 160.0)
     studio_dials(mut v, m, x, 425.0, 480.0, 46.0, [
         (catalog.AK_VARIATION, "Variation", 72.0), (catalog.AK_VELOCITY, "Velocity", 72.0), (catalog.AK_WIDTH, "Width", 72.0)
     ])
