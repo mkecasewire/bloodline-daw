@@ -1,0 +1,269 @@
+/// Reads sounds made for the synth Vital into plain data: its settings by name, its connections, and the waves of its three tables.
+///
+/// A file is JSON. This was written from the names in such files alone, without the code of Vital. A table has groups of
+/// components with `keyframes`, each with a `position` from 0 to 256 and a cycle in `wave_data`: 2,048 numbers of 32 bits in Base64.
+namespace vital
+
+/// The numbers of one wave, as in a table of our Wavetable.
+pub const WAVE: u64 = 2048
+/// The most waves of a table. More would make every song with it large.
+pub const MOST_WAVES: u64 = 65
+/// The most connections of a sound.
+pub const MAX_CONNECTIONS: u64 = 64
+priv const LAST_PLACE: u64 = 256
+priv const MAX_SETTINGS: u64 = 4000
+priv const MAX_FRAMES: u64 = 4096
+priv const MIN_CYCLE: u64 = 16
+priv const MAX_CYCLE: u64 = 8192
+priv const MAX_TEXT: u64 = 60
+
+/// Why a file is not read, as the end of a sentence.
+pub struct Refused { pub reason: str }
+
+/// A setting by its name in the file. Always finite.
+pub struct Setting { pub name: str, pub value: f64 }
+
+/// Something that moves a setting.
+pub struct Connection { pub from: str = "", pub to: str = "" }
+
+/// The table of an oscillator.
+pub struct Table {
+    pub name: str = ""
+    /// Waves of `WAVE` numbers from -1 to 1, evenly from its start to its end. None if it is not made of drawn cycles, or they are damaged.
+    pub waves: Vec<f32> = []
+    /// True if the file changes the cycles afterwards, or mixes several.
+    pub altered: bool = false
+    /// True if cycles were left out because there are more than `MOST_WAVES` places.
+    pub thinned: bool = false
+}
+
+/// One sound.
+pub struct Sound {
+    pub name: str = ""
+    pub author: str = ""
+    pub settings: Vec<Setting> = []
+    /// By place, which numbers their settings `modulation_1_amount` and so on. A free one has empty names.
+    pub connections: Vec<Connection> = []
+    pub tables: Vec<Table> = []
+    /// How many points the shape of each LFO has.
+    pub shapes: Vec<u64> = []
+}
+
+/// The value of a setting, or `other` for one that the file does not have.
+pub fn Sound.value(s: Sound, name: str, other: f64) -> f64 {
+    if s.settings.find_index({ x => x.name == name }) is .Some(i) { s.settings[i].value } else { other }
+}
+
+/// Reads a sound. Settings and tables that make no sense are left out; JSON that is damaged is refused.
+pub fn read(data: [u8]) -> Sound fails { Refused } {
+    let out = Sound {}
+    let found = try { read_file(data, mut out)? } catch { std.json.Bad { .. } => fail Refused { reason: "the file is damaged" } }
+    if !found { fail Refused { reason: "it is not a sound made for Vital" } }
+    out
+}
+
+priv fn read_file(data: [u8], mut out: Sound) -> bool fails { std.json.Bad } {
+    let root = std.json.Cursor.new(data)
+    if root.kind()? != .Object { return false }
+    // A file that ends early or goes on after its end is damaged too.
+    let whole = root
+    whole.skip_value()?
+    if !whole.at_end() { return false }
+    let found = false
+    loop {
+        let .Some(f) = root.next_field()? else { break }
+        if f.key_eq("preset_name") { out.name = short_text(f.value)? }
+        if f.key_eq("author") { out.author = short_text(f.value)? }
+        if f.key_eq("settings") && f.value.kind()? == .Object { found = read_settings(f.value, mut out)? }
+    }
+    found
+}
+
+priv fn short_text(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    if c.kind()? != .Str { return "" }
+    let raw = c.as_str()?
+    let text = ""
+    // Control characters would break the line it is shown in.
+    for x in raw.chars() { if text.len() >= MAX_TEXT { break }; if x >= 32 && x != 127 { std.text.push_scalar(mut text, x) } }
+    text.trim().clone()
+}
+
+priv fn read_settings(at: std.json.Cursor, mut out: Sound) -> bool fails { std.json.Bad } {
+    let c = at
+    out.settings.clear()
+    loop {
+        let .Some(f) = c.next_field()? else { break }
+        match f.value.kind()? {
+            .Number => {
+                if out.settings.len() >= MAX_SETTINGS || f.key_raw.len() > MAX_TEXT { continue }
+                // A number that is too large for a computer counts as missing.
+                let value = f.value.as_f64() catch { std.json.Bad { .. } => continue }
+                if value.is_finite() { out.settings.push(Setting { name: f.key_str()?, value }) }
+            }
+            .Array => {
+                if f.key_eq("modulations") { out.connections = read_connections(f.value)? }
+                if f.key_eq("wavetables") { out.tables = read_tables(f.value)? }
+                if f.key_eq("lfos") { out.shapes = read_shapes(f.value)? }
+            }
+            _ => ()
+        }
+    }
+    out.settings.any({ x => x.name == "osc_1_level" || x.name == "osc_1_on" })
+}
+
+priv fn read_connections(at: std.json.Cursor) -> Vec<Connection> fails { std.json.Bad } {
+    let c = at
+    let out: Vec<Connection> = []
+    loop {
+        if out.len() >= MAX_CONNECTIONS { break }
+        let .Some(e) = c.next_elem()? else { break }
+        let one = Connection {}
+        if e.kind()? == .Object {
+            loop {
+                let .Some(f) = e.next_field()? else { break }
+                if f.key_eq("source") { one.from = short_text(f.value)? }
+                if f.key_eq("destination") { one.to = short_text(f.value)? }
+            }
+        }
+        out.push(one)
+    }
+    out
+}
+
+priv fn read_shapes(at: std.json.Cursor) -> Vec<u64> fails { std.json.Bad } {
+    let c = at
+    let out: Vec<u64> = []
+    loop {
+        if out.len() >= 8 { break }
+        let .Some(e) = c.next_elem()? else { break }
+        let points: u64 = 0
+        if e.kind()? == .Object {
+            loop {
+                let .Some(f) = e.next_field()? else { break }
+                if f.key_eq("num_points") && f.value.kind()? == .Number { points = f.value.as_u64() catch { std.json.Bad { .. } => 0 } }
+            }
+        }
+        out.push(points)
+    }
+    out
+}
+
+priv fn read_tables(at: std.json.Cursor) -> Vec<Table> fails { std.json.Bad } {
+    let c = at
+    let out: Vec<Table> = []
+    loop {
+        if out.len() >= 3 { break }
+        let .Some(e) = c.next_elem()? else { break }
+        let one = Table {}
+        if e.kind()? == .Object {
+            loop {
+                let .Some(f) = e.next_field()? else { break }
+                if f.key_eq("name") { one.name = short_text(f.value)? }
+                if f.key_eq("groups") && f.value.kind()? == .Array { read_groups(f.value, mut one)? }
+            }
+        }
+        out.push(one)
+    }
+    out
+}
+
+// The first component with drawn cycles is the table. Everything besides would change its sound.
+priv fn read_groups(at: std.json.Cursor, mut out: Table) fails { std.json.Bad } {
+    let groups = at
+    loop {
+        let .Some(g) = groups.next_elem()? else { break }
+        if g.kind()? != .Object { continue }
+        loop {
+            let .Some(f) = g.next_field()? else { break }
+            if !f.key_eq("components") || f.value.kind()? != .Array { continue }
+            let parts = f.value
+            loop {
+                let .Some(p) = parts.next_elem()? else { break }
+                if p.kind()? != .Object { continue }
+                if !out.waves.is_empty() { out.altered = true; return }
+                if !(read_waves(p, mut out) catch { std.json.Bad { .. } => false }) { out.altered = true }
+            }
+        }
+    }
+}
+
+// The waves of a component. False for another kind of component or a damaged one.
+priv fn read_waves(part: std.json.Cursor, mut out: Table) -> bool fails { std.json.Bad } {
+    let .Some(frames) = part.opt_field("keyframes")? else { return false }
+    let places = places_of(frames)?
+    if places.is_empty() { return false }
+    // The widest steps that meet every cycle.
+    let step = LAST_PLACE
+    for p in places { while p % step != 0 { step /= 2 } }
+    let alone = places.all({ p => p == places[0] })
+    let thinned = !alone && step < LAST_PLACE / (MOST_WAVES - 1)
+    if thinned { step = LAST_PLACE / (MOST_WAVES - 1) }
+    let count = if alone { 1 } else { LAST_PLACE / step + 1 }
+    // Between two cycles a wave is a blend of both.
+    let blends: Vec<(u64, u64, f64)> = []
+    for i in 0..count {
+        let place = i * step
+        let (before, after) = (places.len(), places.len())
+        for k in 0..places.len() {
+            if places[k] <= place && (before == places.len() || places[k] >= places[before]) { before = k }
+            if places[k] >= place && (after == places.len() || places[k] < places[after]) { after = k }
+        }
+        if before == places.len() { before = after }
+        if after == places.len() { after = before }
+        let gap = places[after] - places[before]
+        blends.push((before, after, if gap > 0 { (place - places[before]).to_f64() / gap.to_f64() } else { 0.0 }))
+    }
+    // One pass over the file, which may be long.
+    let cycles: Vec<(u64, Vec<f64>)> = []
+    let c = frames
+    for k in 0..places.len() {
+        let .Some(e) = c.next_elem()? else { break }
+        if !blends.any({ b => b.0 == k || b.1 == k }) { continue }
+        let .Some(cycle) = cycle_of(e)? else { return false }
+        cycles.push((k, cycle))
+    }
+    let peak: f64 = 0.0
+    for x in cycles { for y in x.1 { peak = std.f64.max(peak, y.abs()) } }
+    if peak == 0.0 { peak = 1.0 }
+    let waves: Vec<f32> = Vec.with_capacity(count * WAVE)
+    for (before, after, share) in blends {
+        let .Some(a) = cycles.find_index({ x => x.0 == before }) else { return false }
+        let .Some(b) = cycles.find_index({ x => x.0 == after }) else { return false }
+        for i in 0..WAVE { waves.push(((cycles[a].1[i] * (1.0 - share) + cycles[b].1[i] * share) / peak).to_f32()) }
+    }
+    out.waves = move waves
+    out.thinned = thinned
+    true
+}
+
+priv fn places_of(frames: std.json.Cursor) -> Vec<u64> fails { std.json.Bad } {
+    let c = frames
+    let out: Vec<u64> = []
+    loop {
+        if out.len() >= MAX_FRAMES { break }
+        let .Some(e) = c.next_elem()? else { break }
+        out.push(std.f64.round(std.f64.clamp(e.f64_or("position", 0.0)?, 0.0, LAST_PLACE.to_f64())).to_u64())
+    }
+    out
+}
+
+// One drawn cycle, brought to our length.
+priv fn cycle_of(frame: std.json.Cursor) -> Option<Vec<f64>> fails { std.json.Bad } {
+    let .Some(text) = frame.opt_str("wave_data")? else { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed => return .None }
+    let n = bytes.len() / 4
+    if bytes.len() % 4 != 0 || n < MIN_CYCLE || n > MAX_CYCLE { return .None }
+    let cycle: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let word = bytes[4 * i].to_u32() | (bytes[4 * i + 1].to_u32() << 8) | (bytes[4 * i + 2].to_u32() << 16) | (bytes[4 * i + 3].to_u32() << 24)
+        let x = std.f32.from_bits(word)
+        if !x.is_finite() { return .None }
+        cycle.push(x.to_f64())
+    }
+    if n == WAVE { return .Some(move cycle) }
+    .Some([{
+        let at = i * n / WAVE
+        let part = (i * n % WAVE).to_f64() / WAVE.to_f64()
+        cycle[at] * (1.0 - part) + cycle[(at + 1) % n] * part
+    } for i in 0..WAVE])
+}
