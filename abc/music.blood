@@ -1,0 +1,579 @@
+/// The lines of a tune: bars, notes, repeats and the words below them, as they are written.
+namespace abc
+
+priv const MAX_LINE_WORDS: u64 = 1000
+priv const USUAL_VELOCITY: u8 = 90
+priv const LEVELS: [(str, u8); 9] = [("pppp", 30), ("ppp", 30), ("pp", 45), ("p", 60), ("mp", 75), ("mf", 90), ("f", 105), ("ff", 120), ("fff", 127)]
+priv const JUMPS: [str; 9] = ["segno", "coda", "D.S.", "D.C.", "D.S.alcoda", "D.S.alfine", "D.C.alcoda", "D.C.alfine", "fine"]
+// Without a number, so many notes of a tuplet take the time of these. 0 is 3 in 6/8 and its like and 2 in other metres.
+priv const TUPLETS: [u64; 10] = [0, 0, 3, 2, 3, 0, 2, 0, 3, 0]
+
+/// A note in a bar. `tied` holds it into the next one of the same pitch.
+@derive(Copy)
+priv struct Hit { at: u64, length: u64, pitch: u8, velocity: u8, tied: bool = false }
+
+/// A line of words that begins in a bar. `verse` counts from 0 among those of its `group`.
+priv struct Sung { at: u64, text: str, verse: u64, group: u64 }
+
+/// A bar as written, and the repeat signs at its ends. It plays `again` more times from the start of the repeat.
+priv struct Bar {
+    hits: Vec<Hit> = []
+    length: u64 = 0
+    opens: bool = false
+    again: u64 = 0
+    ends: bool = false
+    /// The rounds in which an ending that begins here is played.
+    rounds: Vec<(u64, u64)> = []
+    meter: Option<Meter> = .None
+    paces: Vec<(u64, f64)> = []
+    chords: Vec<(u64, str)> = []
+    sung: Vec<Sung> = []
+}
+
+// So many notes in the time of others, and how many of them are left.
+@derive(Copy)
+priv struct Tuplet { count: u64 = 1, time: u64 = 1, left: u64 = 0 }
+
+struct Voice {
+    id: str
+    name: str = ""
+    shift: i32 = 0
+    alters: [i32; 7] = [0; 7]
+    // The accidentals of this bar.
+    held: [Option<i32>; 7] = [.None; 7]
+    unit: u64 = EIGHTH
+    // From an `L:` field, not from the metre.
+    fixed: bool = false
+    meter: Meter = Meter { top: 4, bottom: 4 }
+    velocity: u8 = USUAL_VELOCITY
+    bars: Vec<Bar> = []
+    bar: Bar = Bar {}
+    at: u64 = 0
+    // Where the last note, chord or rest begins in `bar.hits`, and its length. Zero if a broken rhythm has nothing to change.
+    last: u64 = 0
+    lasted: u64 = 0
+    // Below zero the next note is the longer one.
+    broken: i32 = 0
+    tuplet: Tuplet = Tuplet {}
+    // Letters, octaves and pitches of notes with a tie: the accidental goes along over the bar line.
+    ties: Vec<(u64, i32, i32)> = []
+    // The same of the last note or chord.
+    sounding: Vec<(u64, i32, i32)> = []
+    // Where the notes of the last line of music are, for the words.
+    places: Vec<(u64, u64)> = []
+    line: u64 = 0
+    verse_line: u64 = 0
+    verse: u64 = 0
+}
+
+struct Reader {
+    voices: Vec<Voice> = []
+    now: u64 = 0
+    // The settings of the head, for every voice.
+    head: Voice
+    in_body: bool = false
+    key: Option<Key> = .None
+    sharps: i32 = 0
+    pace: Option<f64> = .None
+    pace_text: Option<str> = .None
+    order: str = ""
+    sections: Vec<(str, u64)> = []
+    below: Vec<str> = []
+    lost: Lost = Lost {}
+    line_no: u64 = 0
+    goes_on: bool = false
+    groups: u64 = 0
+    notes: u64 = 0
+    texts: u64 = 0
+    last_field: u8 = 0
+}
+
+fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
+    if raw.starts_with("%") {
+        if raw.starts_with("%%") && !raw.starts_with("%%%") { r.lost.orders += 1 }
+        return
+    }
+    if is_field(raw) { r.field(raw)?; return }
+    if !r.in_body || raw.trim().is_empty() { return }
+    let line = without_remark(raw).trim_end()
+    if !r.goes_on { r.line_no += 1 }
+    r.goes_on = line.ends_with("\\")
+    r.music(line)?
+}
+
+fn Reader.field(mut r: Reader, line: str) fails { Refused } {
+    let kind = line.byte(0)
+    let value = value_of(line)
+    let after = r.last_field
+    if kind != '+' { r.last_field = kind }
+    match kind {
+        'K' => r.set_key(value)
+        'M' => match meter_of(value) {
+            .Some(m) => r.set_meter(m)
+            .None => r.lost.odd += 1
+        }
+        'L' => match length_of(value) {
+            .Some(x) => if r.in_body { let v = r.voice()?; r.voices[v].unit = x } else { r.head.unit = x; r.head.fixed = true }
+            .None => r.lost.odd += 1
+        }
+        'Q' => if r.in_body { let v = r.voice()?; r.set_pace(v, value) } else { r.pace_text = .Some(value) }
+        'P' => if r.in_body {
+            let v = r.voice()?
+            let at = r.voices[v].bars.len() + if r.voices[v].is_fresh() { 0 } else { 1 }
+            if r.sections.len() < 1000 && !value.is_empty() && !r.sections.any({ x => x.0 == value && x.1 == at }) { r.sections.push((short(value, 60), at)) }
+        } else { r.order = short(value, 1000) }
+        'V' => r.set_voice(value)?
+        'w' => if r.in_body { r.words(value)? }
+        'W' => r.add_below(value)
+        's' => r.lost.symbols += 1
+        'm' => r.lost.macros += 1
+        'I' => r.lost.orders += 1
+        // More words of the line before, on a line of their own here.
+        '+' => if after == 'w' && r.in_body { r.add_below(value) }
+        _ => ()
+    }
+}
+
+fn Reader.add_below(mut r: Reader, text: str) {
+    if r.below.len() < MAX_WORDS { r.below.push(short(text, MAX_LINE_WORDS)) } else { r.lost.more = true }
+}
+
+// The voice that music now goes to. It is made at the first note if the tune names none.
+fn Reader.voice(mut r: Reader) -> u64 fails { Refused } {
+    if r.voices.is_empty() { r.voices.push(Voice { id: "", ..r.head.clone() }) }
+    r.now
+}
+
+fn Reader.set_voice(mut r: Reader, value: str) fails { Refused } {
+    let id = value.split(" ")[0].clone()
+    if id.is_empty() { return }
+    let at = r.voices.find_index({ v => v.id == id }) ?? r.voices.len()
+    if at == r.voices.len() {
+        if at == MAX_VOICES { fail refuse("It has more than $MAX_VOICES voices.") }
+        r.voices.push(Voice { id: id.clone(), ..r.head.clone() })
+    }
+    let named = setting(value, "name")
+    if named.is_none() { named = setting(value, "nm") }
+    if named is .Some(name) { r.voices[at].name = name.replace("\\n", " ") }
+    if shift_of(value) is .Some(by) { r.voices[at].shift = by }
+    if r.in_body { r.now = at }
+}
+
+fn Reader.set_key(mut r: Reader, value: str) {
+    let k = signs_of(value)
+    // A field may change only the clef.
+    let names = !value.is_empty() && !value.starts_with("clef") && !(value.byte(0) >= 'a' && value.byte(0) <= 'z') || value.is_empty() || value == "none"
+    if r.in_body {
+        if r.voices.is_empty() { r.voices.push(Voice { id: "", ..r.head.clone() }) }
+        let v = r.now
+        if names { r.voices[v].alters = k.alters; r.voices[v].held = [.None; 7] }
+        if shift_of(value) is .Some(by) { r.voices[v].shift = by }
+        return
+    }
+    r.in_body = true
+    r.key = k.key
+    r.sharps = k.sharps
+    r.head.alters = k.alters
+    if !r.head.fixed { r.head.unit = usual_length(r.head.meter) }
+    if r.pace_text.clone() is .Some(text) {
+        r.pace = tempo_of(text, r.head.unit)
+        if r.pace.is_none() { r.lost.odd += 1 }
+    }
+    let by = shift_of(value)
+    if by is .Some(x) { r.head.shift = x }
+    for i in 0..r.voices.len() {
+        r.voices[i].alters = k.alters
+        r.voices[i].unit = r.head.unit
+        r.voices[i].meter = r.head.meter
+        if by is .Some(x) && r.voices[i].shift == 0 { r.voices[i].shift = x }
+    }
+}
+
+fn Reader.set_meter(mut r: Reader, m: Meter) {
+    if !r.in_body { r.head.meter = m; return }
+    if r.voices.is_empty() { r.voices.push(Voice { id: "", ..r.head.clone() }) }
+    r.voices[r.now].meter = m
+    r.voices[r.now].bar.meter = .Some(m)
+}
+
+fn Reader.set_pace(mut r: Reader, v: u64, value: str) {
+    if tempo_of(value, r.voices[v].unit) is .Some(bpm) { let at = r.voices[v].at; r.voices[v].bar.paces.push((at, bpm)) } else { r.lost.odd += 1 }
+}
+
+// Whether nothing is in the bar yet.
+fn Voice.is_fresh(v: Voice) -> bool { v.at == 0 && v.bar.length == 0 }
+
+fn Voice.end_bar(mut v: Voice) fails { Refused } {
+    v.held = [.None; 7]
+    v.lasted = 0
+    if v.is_fresh() { return }
+    if v.bars.len() == MAX_BARS { fail refuse("It has more than $MAX_BARS bars.") }
+    v.bar.length = std.num.max(v.bar.length, v.at)
+    v.bars.push(std.mem.replace(mut v.bar, Bar {}))
+    v.at = 0
+}
+
+priv fn at_byte(line: str, i: u64) -> u8 { if i < line.len() { line.byte(i) } else { 0 } }
+
+// Digits at a place, up to `MAX_NUMBER`, and where they end.
+priv fn digits(line: str, from: u64) -> (Option<u64>, u64) {
+    let (n, i) = (0u64, from)
+    while is_digit(at_byte(line, i)) { n = std.num.min(n * 10 + (line.byte(i) - '0').to_u64(), MAX_NUMBER); i += 1 }
+    (if i > from { .Some(n) } else { .None }, i)
+}
+
+// A length such as "3", "3/2", "/" or "//", and where it ends.
+priv fn length_at(line: str, from: u64) -> ((u64, u64), u64) {
+    let (top, i) = digits(line, from)
+    let bottom: u64 = 1
+    while at_byte(line, i) == '/' {
+        let (n, end) = digits(line, i + 1)
+        bottom = std.num.min(bottom * std.num.max(n ?? 2, 1), MAX_NUMBER)
+        i = end
+    }
+    ((std.num.max(top ?? 1, 1), bottom), i)
+}
+
+// The length of the next note after tuplets and broken rhythm.
+fn Voice.take_length(mut v: Voice, size: (u64, u64)) -> u64 {
+    let ticks = v.unit * size.0 / size.1
+    if v.tuplet.left > 0 {
+        ticks = ticks * v.tuplet.time / v.tuplet.count
+        v.tuplet.left -= 1
+    }
+    if v.broken != 0 {
+        ticks = broken(ticks, v.broken < 0, v.broken.abs().to_u32())
+        v.broken = 0
+    }
+    std.num.min(ticks, WHOLE * 256)
+}
+
+priv fn broken(ticks: u64, longer: bool, times: u32) -> u64 { if longer { ticks * 2 - (ticks >> times) } else { ticks >> times } }
+
+// Makes the last note, chord or rest longer or shorter, and the next one the other way.
+fn Voice.break_rhythm(mut v: Voice, longer: bool, times: u32) {
+    if v.lasted == 0 { return }
+    let was = v.lasted
+    let ticks = broken(was, longer, times)
+    for i in v.last..v.bar.hits.len() { if v.bar.hits[i].length == was { v.bar.hits[i].length = ticks } }
+    v.at = v.at - was + ticks
+    v.lasted = ticks
+    v.broken = if longer { times.to_i32() } else { -times.to_i32() }
+}
+
+fn Voice.rest(mut v: Voice, ticks: u64) {
+    v.last = v.bar.hits.len()
+    v.lasted = ticks
+    v.at += ticks
+    v.ties.clear()
+}
+
+// The pitch of a note at a place, without its length. `.None` if there is none.
+priv struct Named { step: u64, octave: i32, sign: Option<i32>, end: u64 }
+
+priv fn note_at(line: str, from: u64) -> Option<Named> {
+    let (by, used) = sign_at(line, from)
+    let i = from + used
+    let c = at_byte(line, i)
+    let .Some(step) = letter_of(c) else { return .None }
+    let octave = if c >= 'a' { 6i32 } else { 5 }
+    i += 1
+    loop {
+        match at_byte(line, i) {
+            '\'' => if octave < 20 { octave += 1 }
+            ',' => if octave > -20 { octave -= 1 }
+            _ => break
+        }
+        i += 1
+    }
+    .Some(Named { step, octave, sign: if used > 0 { .Some(by) } else { .None }, end: i })
+}
+
+// An accidental holds for its letter in every octave until the bar ends.
+fn Voice.pitch_of(mut v: Voice, n: Named) -> i32 {
+    let base = n.octave * 12 + STEPS[n.step] + v.shift
+    if n.sign is .Some(by) { v.held[n.step] = .Some(by); return base + by }
+    for (step, octave, pitch) in v.ties { if step == n.step && octave == n.octave { return pitch } }
+    base + (v.held[n.step] ?? v.alters[n.step])
+}
+
+fn Reader.music(mut r: Reader, line: str) fails { Refused } {
+    let i: u64 = 0
+    // Several voices can share a line.
+    while i < line.len() {
+        let v = r.voice()?
+        if r.voices[v].line != r.line_no { r.voices[v].line = r.line_no; r.voices[v].places.clear() }
+        let c = line.byte(i)
+        let next = at_byte(line, i + 1)
+        match c {
+            ' ' | '\t' | '`' | ')' | '$' => i += 1
+            '|' | ':' => i = r.bar_line(v, line, i)?
+            '[' => {
+                if next is '|' | ':' { i = r.bar_line(v, line, i)? }
+                else if is_digit(next) { i = r.ending(v, line, i + 1)? }
+                else if at_byte(line, i + 2) == ':' && at_byte(line, i + 3) != '|' {
+                    let end = after(line, i, ']')
+                    let inner = line[i + 1..if line.byte(end - 1) == ']' { end - 1 } else { end }].clone()
+                    // Words and symbols need lines of their own.
+                    if is_field(inner) && !(inner.byte(0) is 'w' | 's' | '+') { r.field(inner)? }
+                    i = end
+                } else { i = r.chord(v, line, i + 1)? }
+            }
+            '"' => {
+                let end = after(line, i + 1, '"')
+                let text = line[i + 1..if end > i + 1 && line.byte(end - 1) == '"' { end - 1 } else { end }].trim()
+                if text.is_empty() || text.byte(0) is '^' | '_' | '<' | '>' | '@' { if !text.is_empty() { r.lost.remarks += 1 } }
+                else if r.texts < MAX_NOTES { r.texts += 1; let at = r.voices[v].at; r.voices[v].bar.chords.push((at, short(text, 40))) }
+                i = end
+            }
+            '!' | '+' => {
+                let end = after(line, i + 1, c)
+                if end == i + 1 || line.byte(end - 1) != c { i += 1; continue }
+                let name = line[i + 1..end - 1].clone()
+                if LEVELS.find_index({ x => x.0 == name }) is .Some(k) { r.voices[v].velocity = LEVELS[k].1 }
+                else if JUMPS.any({ x => x == name }) { r.lost.jumps += 1 } else { r.lost.signs += 1 }
+                i = end
+            }
+            '{' => { r.lost.grace += 1; i = after(line, i + 1, '}') }
+            '(' => if is_digit(next) { i = r.tuplet(v, line, i + 1) } else { i += 1 }
+            '.' => { if !(next is '(' | '-' | '|') { r.lost.signs += 1 }; i += 1 }
+            '-' => {
+                let last = r.voices[v].last
+                if r.voices[v].lasted > 0 {
+                    for k in last..r.voices[v].bar.hits.len() { r.voices[v].bar.hits[k].tied = true }
+                    r.voices[v].ties = r.voices[v].sounding.clone()
+                }
+                i += 1
+            }
+            '<' | '>' => {
+                let times: u32 = 0
+                while at_byte(line, i) == c { times += 1; i += 1 }
+                r.voices[v].break_rhythm(c == '>', std.num.min(times, 3))
+            }
+            '&' => {
+                let x = r.voices[v].at
+                if x > r.voices[v].bar.length { r.voices[v].bar.length = x }
+                r.voices[v].at = 0
+                r.voices[v].lasted = 0
+                i += 1
+            }
+            'z' | 'x' => {
+                let (size, end) = length_at(line, i + 1)
+                let ticks = r.voices[v].take_length(size)
+                r.voices[v].rest(ticks)
+                i = end
+            }
+            'Z' | 'X' => {
+                let (n, end) = digits(line, i + 1)
+                let ticks = if r.voices[v].meter.top == 0 { WHOLE } else { r.voices[v].meter.ticks() }
+                for k in 0..n ?? 1 {
+                    if k > 0 { r.voices[v].end_bar()? }
+                    r.voices[v].rest(ticks)
+                }
+                i = end
+            }
+            'y' => i = length_at(line, i + 1).1
+            '\\' => i += 1
+            _ => {
+                if c is '^' | '_' | '=' || letter_of(c).is_some() {
+                    let .Some(n) = note_at(line, i) else { r.lost.unknown += 1; i += 1; continue }
+                    let (size, end) = length_at(line, n.end)
+                    let start = r.voices[v].at
+                    let ticks = r.voices[v].take_length(size)
+                    r.begin_event(v)
+                    r.hit(v, n, start, ticks)?
+                    r.end_event(v, ticks, [])
+                    i = end
+                    continue
+                }
+                // The other letters are signs that a tune can choose.
+                if c is '~' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' { r.lost.signs += 1 }
+                else if c < 128 && !(c is '*' | ';' | '?' | '@' | '#') { r.lost.unknown += 1 }
+                i += 1
+            }
+        }
+    }
+}
+
+// The place behind the next such character, or the end of the line.
+priv fn after(line: str, from: u64, c: u8) -> u64 {
+    for i in from..line.len() { if line.byte(i) == c { return i + 1 } }
+    line.len()
+}
+
+fn Reader.begin_event(mut r: Reader, v: u64) {
+    let (bar, at) = (r.voices[v].bars.len(), r.voices[v].at)
+    r.voices[v].places.push((bar, at))
+    r.voices[v].last = r.voices[v].bar.hits.len()
+    r.voices[v].sounding.clear()
+}
+
+fn Reader.hit(mut r: Reader, v: u64, n: Named, at: u64, length: u64) fails { Refused } {
+    let pitch = r.voices[v].pitch_of(n)
+    if r.notes == MAX_NOTES { fail refuse("It has more than $MAX_NOTES notes.") }
+    r.notes += 1
+    r.voices[v].sounding.push((n.step, n.octave, pitch))
+    if pitch < 0 || pitch > 127 || length == 0 { r.lost.notes += 1; return }
+    let velocity = r.voices[v].velocity
+    r.voices[v].bar.hits.push(Hit { at, length, pitch: pitch.to_u8(), velocity })
+}
+
+// After a note or chord. The notes in `ties` go on into the next.
+fn Reader.end_event(mut r: Reader, v: u64, ticks: u64, move ties: Vec<(u64, i32, i32)>) {
+    r.voices[v].at += ticks
+    r.voices[v].lasted = ticks
+    r.voices[v].ties = move ties
+}
+
+// The notes in brackets from `from` on. The first one tells how long the chord is.
+fn Reader.chord(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Refused } {
+    let notes: Vec<(Named, (u64, u64), bool)> = []
+    let i = from
+    while i < line.len() && line.byte(i) != ']' {
+        let c = line.byte(i)
+        if c is '"' | '!' {
+            let end = after(line, i + 1, c)
+            if c == '!' { r.lost.signs += 1 } else if end > i + 2 {
+                let at = r.voices[v].at
+                if r.texts < MAX_NOTES { r.texts += 1; r.voices[v].bar.chords.push((at, short(line[i + 1..end - 1], 40))) }
+            }
+            i = end
+            continue
+        }
+        if c == '-' && !notes.is_empty() { let last = notes.len() - 1; notes[last].2 = true; i += 1; continue }
+        let .Some(n) = note_at(line, i) else { if !(c is ' ' | '.') { r.lost.unknown += 1 }; i += 1; continue }
+        let (size, end) = length_at(line, n.end)
+        if notes.len() < 64 { notes.push((move n, size, false)) } else { r.lost.notes += 1 }
+        i = end
+    }
+    if notes.is_empty() { return std.num.min(i + 1, line.len()) }
+    let (outer, end) = length_at(line, std.num.min(i + 1, line.len()))
+    let first = notes[0].1
+    let ticks = r.voices[v].take_length((std.num.min(first.0 * outer.0, MAX_NUMBER), std.num.min(first.1 * outer.1, MAX_NUMBER)))
+    let at = r.voices[v].at
+    r.begin_event(v)
+    let ties: Vec<(u64, i32, i32)> = []
+    for (n, size, tied) in notes {
+        let length = std.num.min(ticks * size.0 * first.1 / (size.1 * first.0), WHOLE * 256)
+        let before = r.voices[v].bar.hits.len()
+        r.hit(v, n, at, length)?
+        if tied {
+            ties.push(r.voices[v].sounding[r.voices[v].sounding.len() - 1])
+            if r.voices[v].bar.hits.len() > before { r.voices[v].bar.hits[before].tied = true }
+        }
+    }
+    r.end_event(v, ticks, move ties)
+    end
+}
+
+// "(3", "(3:2" or "(3:2:4": so many notes in the time of others.
+fn Reader.tuplet(mut r: Reader, v: u64, line: str, from: u64) -> u64 {
+    let (p, i) = digits(line, from)
+    let count = p ?? 0
+    if count < 2 || count > 99 { r.lost.unknown += 1; return i }
+    let (q, n) = (0u64, count)
+    if at_byte(line, i) == ':' {
+        let (x, end) = digits(line, i + 1)
+        q = x ?? 0
+        i = end
+        if at_byte(line, i) == ':' { let (y, last) = digits(line, i + 1); n = y ?? count; i = last }
+    }
+    if q == 0 && count < 10 { q = TUPLETS[count] }
+    let top = r.voices[v].meter.top
+    if q == 0 { q = if top > 3 && top % 3 == 0 { 3 } else { 2 } }
+    r.voices[v].tuplet = Tuplet { count, time: std.num.min(q, 99), left: n }
+    i
+}
+
+// A bar line with what stands around it, and an ending that follows at once.
+fn Reader.bar_line(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Refused } {
+    let (i, bars, before, behind) = (from, 0u64, 0u64, 0u64)
+    let ends = line.byte(i) == '['
+    if ends { i += 1 }
+    loop {
+        match at_byte(line, i) {
+            '|' => { bars += 1; if behind > 0 { break } }
+            ':' => if bars == 0 { before += 1 } else { behind += 1 }
+            ']' if bars > 0 && line.byte(i - 1) == '|' => ends = true
+            _ => break
+        }
+        i += 1
+    }
+    if bars == 0 {
+        if before < 2 { r.lost.unknown += 1; return i }
+        before = 1
+        behind = 1
+    }
+    r.voices[v].end_bar()?
+    if !r.voices[v].bars.is_empty() && r.voices[v].is_fresh() {
+        let last = r.voices[v].bars.len() - 1
+        r.voices[v].bars[last].again = std.num.max(r.voices[v].bars[last].again, std.num.min(before, 99))
+        if ends || bars > 1 { r.voices[v].bars[last].ends = true }
+    }
+    if behind > 0 { r.voices[v].bar.opens = true }
+    if is_digit(at_byte(line, i)) { r.ending(v, line, i)? } else { i }
+}
+
+// The rounds of an ending, such as "1", "1,3" or "1-3".
+fn Reader.ending(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Refused } {
+    r.voices[v].end_bar()?
+    let rounds: Vec<(u64, u64)> = []
+    let i = from
+    loop {
+        let (a, next) = digits(line, i)
+        let .Some(first) = a else { break }
+        let last = first
+        i = next
+        if at_byte(line, i) == '-' && is_digit(at_byte(line, i + 1)) { let (b, end) = digits(line, i + 1); last = b ?? first; i = end }
+        if rounds.len() < 16 { rounds.push((std.num.min(first, 99), std.num.min(last, 99))) }
+        if at_byte(line, i) == ',' && is_digit(at_byte(line, i + 1)) { i += 1 } else { break }
+    }
+    r.voices[v].bar.rounds = move rounds
+    i
+}
+
+// A line of words under the notes of the last line of music. Lines that follow each other are verses.
+fn Reader.words(mut r: Reader, value: str) fails { Refused } {
+    let v = r.voice()?
+    if r.voices[v].places.is_empty() { r.add_below(value); return }
+    if r.texts >= MAX_NOTES { r.lost.more = true; return }
+    r.texts += 1
+    if r.voices[v].verse_line != r.voices[v].line {
+        r.voices[v].verse_line = r.voices[v].line
+        r.voices[v].verse = 0
+        r.groups += 1
+    } else { r.voices[v].verse += 1 }
+    // Signs before the first word pass over notes.
+    let (k, i) = (0u64, 0u64)
+    let count = r.voices[v].places.len()
+    while i < value.len() && value.byte(i) is ' ' | '*' | '_' | '|' | '-' {
+        match value.byte(i) {
+            '*' | '_' => k += 1
+            '|' => if k < count { let bar = r.voices[v].places[k].0; while k < count && r.voices[v].places[k].0 == bar { k += 1 } }
+            _ => ()
+        }
+        i += 1
+    }
+    let text = words_of(value[i..])
+    if text.is_empty() { return }
+    let (bar, at) = r.voices[v].places[std.num.min(k, count - 1)]
+    let sung = Sung { at, text, verse: r.voices[v].verse, group: r.groups }
+    if bar < r.voices[v].bars.len() { r.voices[v].bars[bar].sung.push(move sung) } else { r.voices[v].bar.sung.push(move sung) }
+}
+
+// The words as one reads them: syllables together, without the signs that hold or skip notes.
+priv fn words_of(text: str) -> str {
+    let out = ""
+    let (quoted, joined, space) = (false, false, false)
+    for c in text.chars() {
+        if quoted { quoted = false; if space { out.push(" "); space = false }; out.push_char(c); joined = false; continue }
+        match c {
+            '\\' => quoted = true
+            '-' => joined = true
+            '_' => ()
+            ' ' | '\t' | '~' | '*' | '|' => if !joined && !out.is_empty() { space = true }
+            _ => { if space { out.push(" "); space = false }; out.push_char(c); joined = false }
+        }
+    }
+    short(out.trim(), MAX_LINE_WORDS)
+}

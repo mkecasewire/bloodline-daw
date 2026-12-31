@@ -1,0 +1,80 @@
+/// Tunes in ABC notation. All of them are made up for these tests.
+namespace abc
+
+priv fn one(text: str) -> Tune fails { Refused } { open(std.bytes.of_str(text))?.read(0)? }
+
+priv fn sounds(t: Tune) -> Vec<(f64, f64, u8)> { [(n.start, n.length, n.pitch) for n in t.song.tracks[0].notes] }
+
+priv fn pitches(t: Tune) -> Vec<u8> { [n.pitch for n in t.song.tracks[0].notes] }
+
+test "a jig like the first example of the standard" {
+    let t = one("X:1\nT:The Lantern Jig\nM:6/8\nL:1/8\nQ:3/8=110\nK:G\nD|:GBd gdB|cAF \"D7\"DFA:|\n|:c3 B2A|\"G\"G6:|\n")?
+    assert t.title == "The Lantern Jig" && (t.numerator, t.denominator) == (6, 8) && t.key == .Some(Key { tonic: 7, mode: .Major })
+    assert t.bpm == 165.0 && (t.written, t.played) == (5, 9)
+    // The note before the first bar line is the last of a bar. F is sharp in G.
+    assert sounds(t)[0] == (2.5, 0.5, 62) && sounds(t)[1] == (3.0, 0.5, 67)
+    assert pitches(t)[7..13] == [72, 69, 66, 62, 66, 69]
+    assert [(c.beat, c.text.clone()) for c in t.chords][0..3] == [(7.5, "D7"), (13.5, "D7"), (18.0, "G")]
+    assert t.end == 27.0 && t.left_out.is_empty()
+}
+
+test "a key with a mode, signs of its own and accidentals that hold for a bar" {
+    // Dorian on E has two sharps, like D major.
+    assert pitches(one("X:1\nK:E dorian\nE F G A B c d e\n")?) == [64, 66, 67, 69, 71, 73, 74, 76]
+    assert pitches(one("X:1\nK:Amix\nF G c\n")?) == [66, 67, 73]
+    assert pitches(one("X:1\nK:Bb\nB E A\n")?) == [70, 63, 69] && pitches(one("X:1\nK:F#m\nF G c d\n")?) == [66, 68, 73, 74]
+    assert pitches(one("X:1\nK:D Phr ^f\nF B E\n")?) == [66, 70, 63] && pitches(one("X:1\nK:D exp _b\nF B\n")?) == [65, 70]
+    // The sign holds in every octave until the bar line, and a tie takes it along.
+    assert pitches(one("X:1\nK:C\n^F f =F F|F _B-|B B\n")?) == [66, 78, 65, 65, 65, 70, 71]
+    assert pitches(one("X:1\nK:C\nC, C c c' c''\n")?) == [48, 60, 72, 84, 96]
+}
+
+priv fn played(music: str) -> str fails { Refused } {
+    let out = ""
+    for p in pitches(one("X:1\nM:1/4\nL:1/4\nK:C\n$music\n")?) { out.push(match p { 60 => "C", 62 => "D", 64 => "E", 65 => "F", _ => "G" }) }
+    out
+}
+
+test "a repeat with endings" {
+    assert played("|:C|D|1 E:|2 F|]G|")? == "CDECDFG"
+    assert played("C|D:|E|1 F:|[2 G||C")? == "CDCDEFEGC"
+    assert played("|:C|[1,3 D:|[2 E:|[4 F|]G")? == "CDCECDCFG"
+    assert played("|:C::D:|E")? == "CCDDE" && played("|::C::|D")? == "CCCD"
+}
+
+test "sections play in the order of the head" {
+    let t = one("X:1\nM:1/4\nL:1/4\nP:A(BA)2\nK:C\nP:A\nC|\nP:B\nD|\n")?
+    assert pitches(t) == [60, 62, 60, 62, 60] && [m.text.clone() for m in t.song.markers] == ["A", "B", "A", "B", "A"]
+}
+
+test "broken rhythm, tuplets, ties and chords" {
+    let t = one("X:1\nL:1/4\nM:none\nK:C\nC>D E<F G>>A (3ccc z c-c2 [CEG]2 [Ce]/|\n")?
+    let l = [(n.start, n.length) for n in t.song.tracks[0].notes]
+    assert l[0..6] == [(0.0, 1.5), (1.5, 0.5), (2.0, 0.5), (2.5, 1.5), (4.0, 1.75), (5.75, 0.25)]
+    assert std.f64.abs(l[7].0 - 6.0 - 2.0 / 3.0) < 0.0001 && l[9] == (9.0, 3.0)
+    assert l[10..] == [(12.0, 2.0), (12.0, 2.0), (12.0, 2.0), (14.0, 0.5), (14.0, 0.5)]
+}
+
+test "voices, their names, and words that follow the repeats" {
+    let t = one("X:1\nM:2/4\nL:1/4\nV:1 name=\"Fiddle\"\nV:2 clef=bass octave=-1\nK:C\nV:1\n|:CD|EF:|\nw:sing-ing in~the rain\nw:* o-ther words\nw:third _ one\nV:2\n|:c2|c2:|\n")?
+    assert [x.name.clone() for x in t.song.tracks] == ["Fiddle", "Voice 2"] && t.song.tracks[1].notes[0].pitch == 60
+    assert t.words == [
+        Words { beat: .Some(0.0), text: "singing in the rain" }, Words { beat: .Some(5.0), text: "other words" }, Words { beat: .None, text: "third one" }
+    ]
+}
+
+test "many tunes in one text, and what a tune leaves out" {
+    let b = open(std.bytes.of_str("%abc-2.1\nA letter: free words\n\nX:1\nT:One\nK:C\n{d}C ~D !trill!E|\n\nWords between.\n\nX:7\nT:Two\nK:D\nF|\n"))?
+    assert [x.title.clone() for x in b.tunes] == ["One", "Two"] && pitches(b.read(1)?) == [66]
+    assert b.read(0)?.left_out == ["1 group of grace notes", "2 ornaments and other signs"]
+}
+
+test "text that is not ABC, or has no notes, is refused" {
+    for text in ["", "Dear all: the tune is A B C.", "{\"X\": 1}", "X:1\nT:No key\nCDE|\n", "X:1\nK:C\n| z4 |\n", "\u{0}\u{1}\nK"] {
+        let refused = try { one(text)?; false } catch { Refused { .. } => true }
+        assert refused
+    }
+    // Numbers that no tune has.
+    let t = one("X:1\nM:99999/7\nL:1/0\nQ:1/4=1e99\nK:C\nC99999999999/99999999/// (99:99:99D (0 [E9999F/9999]9999 G,,,,,,,,,,,,,,,,,,,,,,,,,, Z9|:C::::::|\n")?
+    assert !t.left_out.is_empty() && t.song.tracks[0].notes.any({ n => n.pitch == 60 })
+}

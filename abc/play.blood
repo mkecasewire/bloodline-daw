@@ -1,0 +1,257 @@
+/// A tune written out: the bars in the order in which they are played, and what they hold on one line of time.
+namespace abc
+
+// A bar as all voices have it together.
+priv struct Frame { length: u64 = 0, opens: bool = false, again: u64 = 0, ends: bool = false, rounds: Vec<(u64, u64)> = [], meter: Meter = Meter {}, pace: f64 = 120.0 }
+
+fn Reader.frames(r: Reader) -> Vec<Frame> {
+    let out: Vec<Frame> = []
+    let count: u64 = 0
+    for v in r.voices { count = std.num.max(count, v.bars.len()) }
+    let (meter, pace) = (r.head.meter, r.pace ?? 120.0)
+    for i in 0..count {
+        let f = Frame { pace }
+        for k in 0..r.voices.len() {
+            if i >= r.voices[k].bars.len() { continue }
+            let b: view Bar = r.voices[k].bars[i]
+            f.length = std.num.max(f.length, b.length)
+            f.again = std.num.max(f.again, b.again)
+            if b.opens { f.opens = true }
+            if b.ends { f.ends = true }
+            if f.rounds.is_empty() { f.rounds = b.rounds.clone() }
+            if b.meter is .Some(m) { meter = m }
+            if !b.paces.is_empty() { pace = b.paces[b.paces.len() - 1].1 }
+        }
+        f.meter = meter
+        out.push(move f)
+    }
+    out
+}
+
+priv fn holds(rounds: [(u64, u64)], round: u64) -> bool { rounds.any({ x => x.0 <= round && round <= x.1 }) }
+
+// The last bar of the ending that begins at a bar.
+priv fn ending_end(frames: [Frame], from: u64, to: u64) -> u64 {
+    let i = from
+    while i + 1 < to && frames[i].again == 0 && !frames[i].ends && frames[i + 1].rounds.is_empty() && !frames[i + 1].opens { i += 1 }
+    i
+}
+
+// The last round that the endings beside each other from a bar on name.
+priv fn last_round(frames: [Frame], from: u64, to: u64) -> u64 {
+    let (i, last) = (from, 0u64)
+    while i < to && !frames[i].rounds.is_empty() {
+        let own: u64 = 0
+        for (_, b) in frames[i].rounds { own = std.num.max(own, b) }
+        last = std.num.max(last, own)
+        i = ending_end(frames, i, to) + 1
+    }
+    last
+}
+
+// Where a repeat goes back to, which round of it is played, whether that is inside an ending, and the last round that its
+// endings name.
+@derive(Copy)
+priv struct Repeat { start: u64, round: u64 = 1, inside: bool = false, last: u64 = 0 }
+
+// Adds the bars of a section with its repeats. False once there are too many.
+priv fn play_section(frames: [Frame], from: u64, to: u64, mut out: Vec<u64>) -> bool {
+    let r = Repeat { start: from }
+    let (i, until) = (from, 0u64)
+    while i < to {
+        if frames[i].opens && i != r.start { r = Repeat { start: i } }
+        if !frames[i].rounds.is_empty() {
+            if r.last == 0 { r.last = last_round(frames, i, to) }
+            until = ending_end(frames, i, to)
+            if !holds(frames[i].rounds, r.round) {
+                i = until + 1
+                // Nothing beside it is for this round.
+                if i >= to || frames[i].rounds.is_empty() { r = Repeat { start: i } }
+                continue
+            }
+            r.inside = true
+        }
+        if out.len() == MAX_BARS { return false }
+        out.push(i)
+        let more = if r.inside { r.round < r.last } else { r.round <= frames[i].again }
+        if frames[i].again > 0 && more {
+            i = r.start
+            r.round += 1
+            r.inside = false
+            continue
+        }
+        if frames[i].again > 0 || r.inside && i == until { r = Repeat { start: i + 1 } }
+        i += 1
+    }
+    true
+}
+
+// The sections of the head's `P:` field, such as "A(AB)3C", one letter each.
+priv fn sections_of(text: str) -> Vec<u8> {
+    let stack: Vec<Vec<u8>> = [[]]
+    let i: u64 = 0
+    // What a number behind it repeats.
+    let last: Vec<u8> = []
+    while i < text.len() {
+        let c = text.byte(i)
+        i += 1
+        if c == '(' { if stack.len() < 50 { stack.push([]) }; last = []; continue }
+        if c == ')' && stack.len() > 1 { last = stack.pop() ?? [] }
+        else if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' { last = [c] }
+        else { continue }
+        let (n, end) = digits(text, i)
+        i = end
+        let top = stack.len() - 1
+        for _ in 0..n ?? 1 { for x in last { if stack[top].len() < 1000 { stack[top].push(x) } else { break } } }
+    }
+    while stack.len() > 1 { let x = stack.pop() ?? []; let top = stack.len() - 1; for c in x { if stack[top].len() < 1000 { stack[top].push(c) } } }
+    stack[0].clone()
+}
+
+fn Reader.bar_order(mut r: Reader, frames: [Frame]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let sections = sections_of(r.order)
+    if !r.sections.is_empty() && sections.any({ c => r.sections.any({ x => x.0.byte(0) == c }) }) {
+        for c in sections {
+            let .Some(k) = r.sections.find_index({ x => x.0.byte(0) == c }) else { continue }
+            let from = std.num.min(r.sections[k].1, frames.len)
+            let to = frames.len
+            for x in r.sections { if x.1 > from { to = std.num.min(to, x.1) } }
+            if !play_section(frames, from, to, mut out) { r.lost.long = true; break }
+        }
+        if !out.is_empty() { return out }
+    }
+    if !play_section(frames, 0, frames.len, mut out) { r.lost.long = true }
+    out
+}
+
+priv fn beats(ticks: u64) -> f64 { ticks.to_f64() / QUARTER.to_f64() }
+
+fn Reader.finish(mut r: Reader) -> Tune fails { Refused } {
+    if !r.in_body { fail refuse("The tune has no K: line, so its music does not begin.") }
+    for i in 0..r.voices.len() { r.voices[i].end_bar()? }
+    if !r.voices.any({ v => v.bars.any({ b => !b.hits.is_empty() }) }) { fail refuse("The tune has no notes.") }
+    let frames = r.frames()
+    let order = r.bar_order(frames)
+    let out = Tune { bpm: r.pace ?? 120.0, key: r.key, written: frames.len(), played: order.len() }
+    let first = frames[order[0]].meter
+    if first.top > 0 { out.numerator = first.top.to_u32(); out.denominator = first.bottom.to_u32() }
+
+    // The notes before the first bar line end where a bar ends.
+    let lead = if first.top > 0 && frames[order[0]].length < first.ticks() { first.ticks() - frames[order[0]].length } else { 0 }
+    let starts: Vec<u64> = []
+    let now = lead
+    for i in order { starts.push(now); now += frames[i].length }
+    out.end = beats(now)
+
+    r.write_time(frames, order, starts, mut out)
+    r.write_words(order, starts, mut out)
+    let left = MAX_NOTES
+    for k in 0..r.voices.len() {
+        let notes = r.voices[k].play(order, starts, mut left)
+        if notes.is_empty() { continue }
+        let v: view Voice = r.voices[k]
+        let name = if !v.name.is_empty() { v.name.clone() } else if r.voices.len() == 1 { "Melody" } else { "Voice ${if v.id.is_empty() { "1" } else { v.id }}" }
+        out.song.tracks.push(midi.Track { name: short(name, MAX_TITLE), channel: 0, notes: move notes })
+    }
+    if left == 0 { r.lost.long = true }
+    if out.song.tracks.is_empty() { fail refuse("The tune has no notes.") }
+    if r.key is .Some(k) { out.song.keys.push(midi.Key { beat: 0.0, sharps: std.num.clamp(r.sharps, -7, 7).to_i8(), minor: k.mode is .Minor }) }
+    out.left_out = r.lost.lines()
+    out
+}
+
+// Tempos, time signatures, the names of the sections and the chords.
+fn Reader.write_time(mut r: Reader, frames: [Frame], order: [u64], starts: [u64], mut out: Tune) {
+    out.song.tempos.push(midi.Tempo { beat: 0.0, bpm: out.bpm })
+    let pace = out.bpm
+    let meter = Meter {}
+    for n in 0..order.len {
+        let i = order[n]
+        let m = frames[i].meter
+        if m.top > 0 && m != meter {
+            meter = m
+            if out.song.signatures.len() < MAX_CHORDS { out.song.signatures.push(midi.Signature { beat: if n == 0 { 0.0 } else { beats(starts[n]) }, numerator: m.top.to_u8(), denominator: m.bottom.to_u32() }) }
+        }
+        // A repeat goes back to the tempo it began with.
+        let begins = if i == 0 { out.bpm } else { frames[i - 1].pace }
+        if n > 0 && begins != pace && out.song.tempos.len() < MAX_CHORDS { pace = begins; out.song.tempos.push(midi.Tempo { beat: beats(starts[n]), bpm: pace }) }
+        for x in r.sections { if x.1 == i && out.song.markers.len() < 500 { out.song.markers.push(midi.Text { beat: beats(starts[n]), text: x.0.clone() }) } }
+        for v in r.voices {
+            if i >= v.bars.len() { continue }
+            if out.song.tempos.len() < MAX_CHORDS { for (at, bpm) in v.bars[i].paces {
+                pace = bpm
+                out.song.tempos.push(midi.Tempo { beat: beats(starts[n] + at), bpm })
+            } }
+            if v.bars[i].chords.is_empty() { continue }
+            if out.chords.len() >= MAX_CHORDS { r.lost.more = true; continue }
+            for (at, text) in v.bars[i].chords { out.chords.push(Chord { beat: beats(starts[n] + at), text: text.clone() }) }
+        }
+    }
+    out.song.tempos.sort_by { a, b => a.beat.cmp(b.beat) }
+    out.chords.sort_by { a, b => a.beat.cmp(b.beat) }
+    // Voices often name the same chord.
+    let kept: Vec<Chord> = []
+    for c in out.chords { if kept.is_empty() || c.beat > kept[kept.len() - 1].beat { kept.push(c.clone()) } }
+    if kept.len() > MAX_CHORDS { kept.truncate(MAX_CHORDS); r.lost.more = true }
+    out.chords = move kept
+}
+
+// Each round of a repeat sings its own verse. Verses without a round follow at the end, and so do the words below the tune.
+fn Reader.write_words(mut r: Reader, order: [u64], starts: [u64], mut out: Tune) {
+    let verses = Vec.filled(r.groups + 1, 0u64)
+    for v in r.voices { for b in v.bars { for s in b.sung { verses[s.group] = std.num.max(verses[s.group], s.verse + 1) } } }
+    let rounds = Vec.filled(r.voices[0].bars.len(), 0u64)
+    for v in r.voices { while rounds.len() < v.bars.len() { rounds.push(0) } }
+    for n in 0..order.len {
+        let i = order[n]
+        for v in r.voices {
+            if i >= v.bars.len() || v.bars[i].sung.is_empty() { continue }
+            if out.words.len() >= MAX_WORDS { r.lost.more = true; break }
+            for s in v.bars[i].sung {
+                if s.verse != std.num.min(rounds[i], verses[s.group] - 1) { continue }
+                let line = Words { beat: .Some(beats(starts[n] + s.at)), text: s.text.clone() }
+                if !out.words.any({ x => x.beat == line.beat && x.text == line.text }) { out.words.push(move line) }
+                if out.words.len() >= MAX_WORDS { break }
+            }
+        }
+        rounds[i] += 1
+    }
+    out.words.sort_by { a, b => (a.beat ?? 0.0).cmp(b.beat ?? 0.0) }
+    let rest: Vec<str> = []
+    for v in r.voices { for i in 0..v.bars.len() { for s in v.bars[i].sung { if s.verse >= rounds[i] { rest.push(s.text.clone()) } } } }
+    for x in r.below { rest.push(x.clone()) }
+    for text in rest {
+        if out.words.len() >= MAX_WORDS { r.lost.more = true; break }
+        out.words.push(Words { beat: .None, text: text.clone() })
+    }
+}
+
+// The notes of a voice, with ties joined. `left` is how many the tune may still have.
+fn Voice.play(v: Voice, order: [u64], starts: [u64], mut left: u64) -> Vec<midi.Note> {
+    // Start, end, pitch, velocity.
+    let notes: Vec<(u64, u64, u8, u8)> = []
+    // Notes that a tie holds: the place in `notes`.
+    let held: Vec<u64> = []
+    for n in 0..order.len {
+        if order[n] >= v.bars.len() { continue }
+        for h in v.bars[order[n]].hits {
+            let at = starts[n] + h.at
+            let before = held.find_index({ k => notes[k].2 == h.pitch && notes[k].1 == at })
+            if before is .Some(k) {
+                notes[held[k]].1 = at + h.length
+                if !h.tied { let place = held[k]; held = [x for x in held if x != place] }
+                continue
+            }
+            if left == 0 { break }
+            left -= 1
+            notes.push((at, at + h.length, h.pitch, h.velocity))
+            if h.tied {
+                held = [k for k in held if notes[k].1 >= starts[n]]
+                if held.len() < 64 { held.push(notes.len() - 1) }
+            }
+        }
+    }
+    notes.sort_by { a, b => a.0.cmp(b.0) }
+    [midi.Note { start: beats(a), length: beats(b - a), pitch, velocity } for (a, b, pitch, velocity) in notes]
+}
