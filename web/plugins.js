@@ -1,6 +1,6 @@
 // The connection to the companion app for the preferences: finding it, pairing, and the plugins it found.
-import { desktop } from './desktop.js'
 import { rememberFailures } from './plugin-list.js'
+import { desktop } from './desktop.js'
 import { connectCompanion, companionAddress } from './companion.js'
 
 // The numbers of `app_companion`.
@@ -57,10 +57,10 @@ export function createPlugins({ settings, host = desktop, onChange: reportState,
   let companion
   let connecting
   let waiting = false
+  let retrying = false
   // The installed program owns its companion, even when it could not start.
   const onChange = change => reportState(host ? { ...change, state: change.state + 8 } : change)
   host?.on('companion-changed', () => lookLater())
-  let retrying = false
 
   async function list() {
     const { plugins, failed, scanning } = await companion.list()

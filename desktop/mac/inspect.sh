@@ -8,7 +8,7 @@ resources=$app/Contents/Resources
 inner="$resources/companion/Bloodline Companion.app"
 fail() { echo "$1" >&2; exit 1 }
 
-for file in app.asar site/index.html site/app.wasm site/engine.wasm site/licences/index.json; do
+for file in app.asar app-update.yml site/index.html site/app.wasm site/engine.wasm site/licences/index.json; do
   [[ -s $resources/$file ]] || fail "Missing $file"
 done
 strange=$(find $app -name '*.blood' -o -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name '*.map' -o -name '*.test.*' -o -name '*.cpp' -o -name '*.mm')

@@ -1,0 +1,84 @@
+/// Bass guitar settings and factory presets in saved order.
+namespace catalog
+
+/// Number of strings, a place in `BG_STRINGS_LIST` (4 or 5 strings).
+pub const BG_STRINGS: u32 = 0
+/// Playing style, a place in `BG_PLAYS`.
+pub const BG_PLAY: u32 = 1
+/// Pickup position along the string from bridge to neck, in percent.
+pub const BG_PICKUP: u32 = 2
+/// Passive tone control from dark to bright, in percent.
+pub const BG_TONE: u32 = 3
+/// String winding type, a place in `BG_WINDINGS`.
+pub const BG_WINDING: u32 = 4
+/// Age of the strings from new (0) to old and warm (100), in percent.
+pub const BG_AGE: u32 = 5
+/// Amount of palm muting near the bridge, in percent.
+pub const BG_MUTE: u32 = 6
+/// Behaviour when a new note overlaps one on the same string, a place in `BG_OVERLAPS`.
+pub const BG_OVERLAP: u32 = 7
+/// Length of a slide between overlapping notes, in milliseconds.
+pub const BG_SLIDE_MS: u32 = 8
+/// Amount of finger and fret noise, in percent. Zero removes it.
+pub const BG_NOISE: u32 = 9
+/// How long an open note rings before fading, in seconds.
+pub const BG_SUSTAIN: u32 = 10
+/// Output level, in percent.
+pub const BG_LEVEL: u32 = 11
+/// Number of parameters.
+pub const BG_PARAMS: u32 = 12
+
+/// String-count choices by number.
+pub const BG_STRINGS_LIST: [str; 2] = ["4 strings", "5 strings"]
+/// Playing style choices by number.
+pub const BG_PLAYS: [str; 6] = ["Fingers", "Pick", "Slap", "Pop", "Auto slap", "Key switches"]
+/// String winding choices by number.
+pub const BG_WINDINGS: [str; 2] = ["Flatwound", "Roundwound"]
+/// Overlapping-note choices by number.
+pub const BG_OVERLAPS: [str; 2] = ["Hammer-on", "Slide"]
+
+/// One bass guitar setting in saved order.
+pub fn bass_guitar_param(index: u32) -> Option<Param> {
+    match index {
+        BG_STRINGS => .Some(choice("Strings", 1.0, 0.0))
+        BG_PLAY => .Some(choice("Play", 5.0, 0.0))
+        BG_PICKUP => .Some(knob("Pickup", "%", 5.0, 50.0, 18.0))
+        BG_TONE => .Some(knob("Tone", "%", 0.0, 100.0, 65.0))
+        BG_WINDING => .Some(choice("Winding", 1.0, 1.0))
+        BG_AGE => .Some(knob("Age", "%", 0.0, 100.0, 20.0))
+        BG_MUTE => .Some(knob("Palm mute", "%", 0.0, 100.0, 0.0))
+        BG_OVERLAP => .Some(choice("Overlap", 1.0, 0.0))
+        BG_SLIDE_MS => .Some(knob("Slide time", "ms", 10.0, 300.0, 65.0))
+        BG_NOISE => .Some(knob("Fret noise", "%", 0.0, 100.0, 25.0))
+        BG_SUSTAIN => .Some(knob("Sustain", "s", 0.3, 10.0, 3.8))
+        BG_LEVEL => .Some(knob("Level", "%", 0.0, 100.0, 80.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct BassGuitarPreset {
+    pub name: str
+    pub values: [f64; 12]
+}
+
+/// Sixteen starting points across finger, pick, slap, pop, muted, flatwound and five-string basses.
+pub const BASSGUITAR_PRESETS: [BassGuitarPreset; 16] = [
+    //                                              str, play, pick, tone, wind, age,  mute, ovlp, slide, noise, sus, lvl
+    BassGuitarPreset { name: "Classic finger",    values: [0.0, 0.0, 22.0, 62.0, 1.0, 25.0,  0.0, 0.0,  65.0, 25.0, 4.0, 82.0] }
+    BassGuitarPreset { name: "Warm neck fingers", values: [0.0, 0.0, 36.0, 40.0, 0.0, 45.0, 10.0, 0.0,  70.0, 15.0, 3.8, 84.0] }
+    BassGuitarPreset { name: "Old flatwound",     values: [0.0, 0.0, 32.0, 28.0, 0.0, 85.0, 25.0, 0.0,  80.0, 10.0, 2.6, 85.0] }
+    BassGuitarPreset { name: "Bridge growl",      values: [0.0, 0.0, 10.0, 85.0, 1.0, 10.0,  0.0, 0.0,  60.0, 35.0, 4.2, 78.0] }
+    BassGuitarPreset { name: "Bright pick",       values: [0.0, 1.0, 14.0, 88.0, 1.0,  5.0,  0.0, 0.0,  55.0, 40.0, 3.8, 78.0] }
+    BassGuitarPreset { name: "Muted pick",        values: [0.0, 1.0, 20.0, 48.0, 0.0, 35.0, 72.0, 0.0,  60.0, 18.0, 1.6, 82.0] }
+    BassGuitarPreset { name: "Tight rock pick",   values: [0.0, 1.0, 12.0, 75.0, 1.0, 15.0, 20.0, 0.0,  50.0, 30.0, 3.2, 80.0] }
+    BassGuitarPreset { name: "Funk slap",         values: [0.0, 2.0, 16.0, 92.0, 1.0,  5.0,  0.0, 0.0,  50.0, 45.0, 3.0, 78.0] }
+    BassGuitarPreset { name: "Bright pop",        values: [0.0, 3.0, 14.0, 95.0, 1.0,  5.0,  0.0, 0.0,  45.0, 42.0, 2.8, 76.0] }
+    BassGuitarPreset { name: "Auto slap groove",  values: [0.0, 4.0, 18.0, 82.0, 1.0, 12.0,  0.0, 0.0,  55.0, 35.0, 3.4, 80.0] }
+    BassGuitarPreset { name: "Key-switched bass", values: [0.0, 5.0, 20.0, 72.0, 1.0, 18.0,  0.0, 0.0,  60.0, 30.0, 3.8, 80.0] }
+    BassGuitarPreset { name: "Low five fingers",  values: [1.0, 0.0, 24.0, 58.0, 1.0, 20.0,  5.0, 0.0,  70.0, 22.0, 4.8, 82.0] }
+    BassGuitarPreset { name: "Five-string slap",  values: [1.0, 4.0, 16.0, 88.0, 1.0,  8.0,  0.0, 0.0,  55.0, 38.0, 3.6, 78.0] }
+    BassGuitarPreset { name: "Sliding ballad",    values: [0.0, 0.0, 30.0, 52.0, 0.0, 30.0,  0.0, 1.0, 110.0, 28.0, 5.2, 82.0] }
+    BassGuitarPreset { name: "Short palm mute",   values: [0.0, 0.0, 26.0, 38.0, 0.0, 40.0, 85.0, 0.0,  55.0, 12.0, 1.2, 84.0] }
+    BassGuitarPreset { name: "Clean studio",      values: [0.0, 0.0, 20.0, 70.0, 1.0, 15.0,  0.0, 0.0,  65.0,  0.0, 4.5, 80.0] }
+]

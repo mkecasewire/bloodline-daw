@@ -1,9 +1,11 @@
 // The program that shows Bloodline in a window of its own. See docs/design/desktop.md.
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } = require('electron')
+const { install } = require('./window.cjs')
 const { existsSync } = require('node:fs')
 const { join, resolve, sep } = require('node:path')
 const { pathToFileURL } = require('node:url')
 
+const linux = process.platform === 'linux' && require('./linux.cjs')
 const ORIGIN = 'bloodline://app'
 // Packed, the site lies beside the program. Otherwise it is the build of this checkout.
 const SITE = app.isPackaged ? join(process.resourcesPath, 'site') : resolve(__dirname, '../dist')
@@ -14,7 +16,16 @@ const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'speaker-selection', 'per
 if (process.env.BLOODLINE_DATA) app.setPath('userData', resolve(process.env.BLOODLINE_DATA))
 else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('userData', join(process.env.LOCALAPPDATA, 'Bloodline', 'data'))
 
+if (linux) linux.prepare(app, process.env)
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'bloodline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }])
+
+// Setting spellcheck on the window alone still lets the session fetch a dictionary from Google.
+app.on('session-created', current => {
+  current.setSpellCheckerEnabled(false)
+  current.setSpellCheckerLanguages([])
+  current.setSpellCheckerDictionaryDownloadURL(ORIGIN + '/dictionaries/')
+})
 
 let window, serveOpened
 const ours = (url) => url === ORIGIN || url?.startsWith(`${ORIGIN}/`)
@@ -39,28 +50,24 @@ function answer(name, work) {
 }
 
 function open() {
-  window = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 800, minHeight: 500, show: false, backgroundColor: '#c8c9ca', autoHideMenuBar: true,
+  window = install(require('electron'), answer, bounds => new BrowserWindow({
+    ...bounds, show: false, backgroundColor: '#c8c9ca', autoHideMenuBar: true,
     // The song plays on while the window is hidden.
-    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, spellcheck: false },
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, spellcheck: false, devTools: false },
+  }))
+  window.once('ready-to-show', () => {
+    window.show()
+    if (linux && app.isPackaged && !process.env.BLOODLINE_DATA) linux.startupNotice(app, window, dialog)
   })
-  window.once('ready-to-show', () => window.show())
   window.on('closed', () => { window = undefined })
   const page = window.webContents
-  // The page saves when it is about to close, and objects while something would be lost.
-  let asked = 0
-  page.on('will-prevent-unload', (event) => {
-    if (!asked++) return void setTimeout(() => window?.close(), 1000)
-    const quit = dialog.showMessageBoxSync(window, { type: 'question', message: 'Bloodline is still recording or saving. Close it anyway?', detail: 'What is not saved yet would be lost.', buttons: ['Close anyway', 'Go back'], defaultId: 1, cancelId: 1, noLink: true }) === 0
-    if (quit) event.preventDefault()
-    else asked = 0
-  })
   page.on('will-navigate', (event) => { if (!ours(event.url)) event.preventDefault() })
   page.setWindowOpenHandler(({ url }) => {
     if (ours(url)) return { action: 'allow' }
     if (/^https:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
+  protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
   window.loadURL(`${ORIGIN}/`)
 }
 
@@ -73,11 +80,20 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.whenReady().then(() => {
-    protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
     const { defaultSession } = session
     defaultSession.setPermissionRequestHandler((page, name, done) => done(ours(page?.getURL()) && ALLOWED.has(name)))
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
-    answer('about', () => ({ version: app.getVersion(), system: process.platform }))
+    answer('about', () => ({ version: app.getVersion(), system: process.platform, packaged: app.isPackaged }))
+    require('./downloads.cjs')(answer, app.getPath('downloads'))
+    const folders = linux ? {
+      dialog: {
+        showOpenDialog: options => dialog.showOpenDialog(window, options),
+        showMessageBox: options => dialog.showMessageBox(window, options),
+      },
+      shell: { showItemInFolder: file => linux.reveal(file, shell) },
+    } : { dialog, shell }
+    answer('copies', require('./copies.cjs').createCopies({ app, ...folders }))
     open()
+    require('./updates.cjs').updates(answer, app, window, ipcMain)
   })
 }

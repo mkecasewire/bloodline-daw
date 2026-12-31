@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { createReadStream } = require('node:fs')
 const { stat } = require('node:fs/promises')
 const { basename, resolve } = require('node:path')
+const { fileURLToPath } = require('node:url')
 const { Readable } = require('node:stream')
 
 module.exports = function openFiles(app, answer, page, argv = process.argv, development = process.defaultApp) {
@@ -15,7 +16,11 @@ module.exports = function openFiles(app, answer, page, argv = process.argv, deve
   function start(args, cwd) {
     // "electron ." has one more argument than the installed program.
     for (const name of args.slice(development ? 2 : 1)) {
-      if (name && !name.startsWith('-')) add(resolve(cwd, name))
+      if (!name || name.startsWith('-')) continue
+      // AppImage desktop launchers pass local files as URLs (%U).
+      if (process.platform === 'linux' && name.startsWith('file:')) {
+        try { add(fileURLToPath(name)) } catch {}
+      } else add(resolve(cwd, name))
     }
   }
   start(argv, process.cwd())

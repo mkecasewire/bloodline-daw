@@ -239,9 +239,11 @@ function sameDevices(a, b) {
  *   to a clip. Returns whether it was used; otherwise the key does what it always does.
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `tame(deviceId, event)`: the bytes that count in place of those of the event, or null for none; see midi-in.js.
+ * - `elsewhere`: `hear(deviceId, event)` says that a message of a MIDI input is played by somebody else, and `gone(deviceId)` hears that an
+ *   input was unplugged.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false, tame = (id, event) => event?.data } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false, tame = (id, event) => event?.data, elsewhere } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -505,6 +507,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
         port.onmidimessage = null
         attachedPorts.delete(deviceId)
         releaseMidiDevice(deviceId, now)
+        elsewhere?.gone(deviceId)
       }
     }
     for (const deviceId of [...midiState.keys()]) {
@@ -518,7 +521,9 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     for (const [deviceId, port] of byId) {
       if (selectedId !== null && selectedId !== deviceId) continue
       if (attachedPorts.get(deviceId) === port) continue
-      port.onmidimessage = (event) => handleMidiMessage(deviceId, event)
+      port.onmidimessage = (event) => {
+        if (closed || !elsewhere?.hear(deviceId, event)) handleMidiMessage(deviceId, event)
+      }
       attachedPorts.set(deviceId, port)
     }
 

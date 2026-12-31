@@ -1,6 +1,7 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { createEars } from './ears.js'
 import { createEvener } from './room.js'
+import { createGuard } from './guard.js'
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLayerChains } from './layer-chains.js'
@@ -14,6 +15,8 @@ import { warmCalls, warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
+// A stop fades for this long, in seconds.
+const FADE_S = 0.005
 // Of `bl_launch`: ask again before the next block.
 const LATER = 2
 // The highest level of `bl_shed`.
@@ -26,6 +29,9 @@ class Player extends AudioWorkletProcessor {
     // Number of the last transport command, echoed so the page can ignore reports from before it.
     this.seq = 0
     this.count = null
+    // The frame of the context where a counted song begins, and the second of the song where it stops again, if any.
+    this.starts = 0
+    this.until = null
     // Launches that wait for the next block, in order.
     this.launches = []
     this.elapsed = 0
@@ -48,6 +54,8 @@ class Player extends AudioWorkletProcessor {
     this.views = 0
     this.ears = createEars(sampleRate)
     this.room = createEvener(sampleRate)
+    // For the first and for the second output.
+    this.guards = [createGuard(sampleRate), createGuard(sampleRate)]
     this.load = createLoad(sampleRate)
     this.showLoad = false
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
@@ -126,6 +134,10 @@ class Player extends AudioWorkletProcessor {
       case 'begin':
       case 'write':
       case 'drop':
+      case 'beginPaged':
+      case 'writePiece':
+      case 'readyPiece':
+      case 'dropPiece':
         this.incoming.push(message)
         // During playback `process` takes them one by one: Firefox delivers every waiting message before it renders
         // again, and a long file would keep it from doing so.
@@ -180,6 +192,12 @@ class Player extends AudioWorkletProcessor {
         return
       case 'evenOut':
         this.room.set(message.sides)
+        return
+      case 'guard':
+        for (const guard of this.guards) guard.set(message.on)
+        return
+      case 'goOn':
+        for (const guard of this.guards) guard.release()
         return
       case 'hear':
         this.heard.set(message.inputs)
@@ -327,6 +345,8 @@ class Player extends AudioWorkletProcessor {
     // A newer transport command supersedes launches and a count that have not started yet.
     this.dropLaunches()
     if (this.count) this.answerCount(-1)
+    this.starts = 0
+    this.until = null
     this.seq = message.seq
     this.report()
   }
@@ -385,7 +405,7 @@ class Player extends AudioWorkletProcessor {
   }
 
   takeIn() {
-    const { type, id, channels, frames, at, parts, force, now } = this.incoming.shift()
+    const { type, id, channels, frames, pieceFrames, piece, at, parts, force, now } = this.incoming.shift()
     const { x, handle } = this.engine
     if (type === 'drop') {
       if (now) x.bl_sample_drop(handle, id)
@@ -394,6 +414,16 @@ class Player extends AudioWorkletProcessor {
       this.leaving.delete(id)
       if (force) this.leave(x.bl_sample_drop)
       this.answer(this.engine.begin(id, channels, frames))
+    } else if (type === 'beginPaged') {
+      this.leaving.delete(id)
+      if (force) this.leave(x.bl_sample_drop)
+      this.answer(this.engine.beginPaged(id, channels, frames, pieceFrames))
+    } else if (type === 'writePiece') {
+      this.answer(this.engine.writePiece(id, piece, at, parts), { position: this.made() })
+    } else if (type === 'readyPiece') {
+      this.answer(this.engine.readyPiece(id, piece))
+    } else if (type === 'dropPiece') {
+      this.answer(this.engine.dropPiece(id, piece))
     } else this.answer(this.engine.write(id, at, parts), { position: this.made() })
   }
 
@@ -495,7 +525,10 @@ class Player extends AudioWorkletProcessor {
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, ringing: !playing && !!x.bl_ringing(handle), mixing: !!x.bl_mixes_live(handle), peaks }
+    // How long a count-in still goes on.
+    const wait = (this.starts - currentFrame - ahead) / sampleRate
+    if (wait > 0) state.wait = wait
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.heard.on) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
@@ -531,12 +564,18 @@ class Player extends AudioWorkletProcessor {
       // Only here does currentFrame identify the first frame we are about to play.
       if (this.count) {
         const { x, handle } = this.engine
-        const { at, beats, seq } = this.count
+        const { at, beats, seq, until } = this.count
         const valid = Number.isFinite(at) && Number.isInteger(beats * 4) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
+        this.starts = currentFrame + wait
+        this.until = wait && Number.isFinite(until) && until > at ? until : null
         this.seq = seq
         this.report()
+      }
+      if (this.until !== null && this.made() + left.length / sampleRate + FADE_S >= this.until) {
+        this.until = null
+        this.engine.x.bl_stop(this.engine.handle)
       }
       if (this.launches.length) this.launch()
       this.heard.give(input)
@@ -569,6 +608,13 @@ class Player extends AudioWorkletProcessor {
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
       this.ears.apply(left, right)
       this.room.apply(left, right)
+      const tooLoud = this.guards[0].apply(left, right)
+      const secondToo = this.second && this.guards[1].apply(outputs[2][0], outputs[2][1])
+      if (tooLoud || secondToo) {
+        // The page finds the loudest track in this report.
+        this.report(left.length)
+        this.port.postMessage({ type: 'tooLoud' })
+      }
       if (this.incoming.length) this.takeIn()
       else if (this.leaving.size && (this.leaveIn -= left.length) <= 0) {
         this.leaveIn = sampleRate / 10

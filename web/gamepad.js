@@ -273,8 +273,8 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
 }
 
 /**
- * Keeps the switches of the panel in this browser, for each kind of controller. `read()` gives them as the app's number and
- * `use(player, choices)` sets them for the first (0) or second (1) controller.
+ * Keeps the switches of the panel in this browser, for each kind of controller. `read(player)` gives them as the app's number and
+ * `use(player, choices)` sets them, for the first (0) or second (1) controller.
  */
 export function createGamepadChoices({ settings, read, use }) {
   const saved = settings.get(GAMEPAD)
@@ -286,7 +286,7 @@ export function createGamepadChoices({ settings, read, use }) {
   function begin() {
     if (seen !== null) return
     if (kinds.has(here[0])) use(0, kinds.get(here[0]))
-    seen = read()
+    seen = [read(0), read(1)]
   }
 
   const save = () => settings.set(GAMEPAD, { last: here[0], kinds: Object.fromEntries(kinds) })
@@ -296,19 +296,24 @@ export function createGamepadChoices({ settings, read, use }) {
     found(player, kind) {
       begin()
       here[player] = kind
-      use(player, kinds.get(kind) ?? seen)
-      seen = read()
+      use(player, kinds.get(kind) ?? seen[0])
+      seen = [read(0), read(1)]
       if (player === 0) save()
     },
     /** Looks whether the person has changed a switch. */
     keep() {
       begin()
-      const now = read()
-      if (now === seen) return
-      seen = now
-      kinds.set(here[0], now)
-      if (here[1] === here[0]) use(1, now)
-      save()
+      for (const player of [0, 1]) {
+        const now = read(player)
+        if (here[player] === null || now === seen[player]) continue
+        seen[player] = now
+        kinds.set(here[player], now)
+        if (here[1 - player] === here[player]) {
+          use(1 - player, now)
+          seen[1 - player] = read(1 - player)
+        }
+        save()
+      }
     },
   }
 }

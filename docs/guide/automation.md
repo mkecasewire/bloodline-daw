@@ -1,12 +1,12 @@
 # Automation
 
-An automation lane changes a control while the song plays: a volume that fades out, a pan
-that wanders or an effect that comes in for the chorus. You hear it when you play the song,
-and it is in the WAV you export.
+An [automation](words.md#automation) lane changes a control while the song plays: a volume that fades out, a [pan](words.md#pan)
+that wanders or an [effect](words.md#effect) that comes in for the [chorus](words.md#chorus). You hear it when you play the song,
+and it is in the [WAV](words.md#wav) you export.
 
 ## Draw a volume fade
 
-1. Click the track you want to fade, then click **Automation** at the top right. A lane opens
+1. Click the [track](words.md#track) you want to fade, then click **Automation** at the top right. A lane opens
    below the track.
 2. Click in the lane where the fade should start.
 3. Click further right and lower down, where the fade should end.
@@ -37,7 +37,7 @@ The [level line of a clip](arrangement.md) and the strips for **Pitch bend**, **
 | --- | --- |
 | Move a point | Drag it. |
 | Type its place or value | Click the point, then click a value beside the lane. A fourth number, such as 17.3.1.50, is hundredths of the way to the next sixteenth. |
-| Ignore the grid | Hold **Alt** while you drag. |
+| Ignore the [grid](words.md#grid) | Hold **Alt** while you drag. |
 | Select a stretch of time | Hold **Shift** and drag. |
 | Draw freehand | Press **D** or click **Draw**, then drag. |
 | Remove the selected points | Press **Delete**. |
@@ -51,9 +51,9 @@ Each drag, drawing or typed value is one step for **Undo**.
 3. Move the point with the arrow keys. Hold **Shift** with Up or Down, or **Ctrl+Shift** with Left or Right, for small steps.
 4. Press **Ctrl+Left** or **Ctrl+Right** to go to another point.
 
-**P** types the place of the point and **T** its value. **J** adds a second point on the same beat, for a jump. All moves of one
-point in a row are one step for **Undo**. A screen reader hears each point, for example "Volume of Bass, bar 5 beat 1,
-−6.0 dB, 3 of 8". The same keys shape the [level line of a clip](arrangement.md): select the clip and press **L**.
+**P** types the place of the point and **T** its value. **J** adds a second point on the same [beat](words.md#beat), for a jump. All moves of one
+point in a row are one step for **Undo**. A screen reader hears each point, for example "Volume of Bass, [bar](words.md#bar) 5 beat 1,
+−6.0 [dB](words.md#db), 3 of 8". The same keys shape the [level line of a clip](arrangement.md): select the [clip](words.md#clip) and press **L**.
 [All keys for points](shortcuts.md).
 
 ## Change a stretch at once
@@ -105,7 +105,7 @@ farther end of the lane. Rounds repeat until the end of the selected time.
 
 The Bloodline Companion app must be running, in a version that lists settings. Bloodline says so if yours is too old.
 
-1. Click **FX** on the track and select the plugin. For an instrument, open its panel.
+1. Click **FX** on the track and select the [plugin](words.md#plugin). For an instrument, open its panel.
 2. Click **Automate a setting…**. If you just turned the knob you mean in the plugin's own window, click **Last knob moved**.
    Otherwise type part of its name and click it.
 3. Draw in the lane that opens. It shows values the way the plugin writes them, such as 2.4 kHz.
@@ -118,9 +118,9 @@ as missing. To remove such lanes, press **Ctrl+K**, choose **Automation of setti
 
 Move a control while you listen, and Bloodline writes the lane for you.
 
-1. Click **Write** beside **Automation**, or at the top of the mixer. It turns red.
+1. Click **Write** beside **Automation**, or at the top of the [mixer](words.md#mixer). It turns red.
 2. Play the song.
-3. Drag a volume, a pan, a send or a setting of an effect or instrument. You hear it at once,
+3. Drag a volume, a pan, a [send](words.md#send) or a setting of an effect or instrument. You hear it at once,
    and the control is red while you hold it.
 4. Let go. The control returns to what its lane had, within a fifth of a second. A control that had no lane
    stays where you left it.
@@ -143,8 +143,8 @@ Click the small arrow beside **Write** to choose how moves are written. The choi
 
 - **Touch** writes while you hold a control, as described above.
 - **Stay** goes on with the last value after you let go, until the song stops. Use it to set a level for the rest of the song. In a
-  loop it soon covers the whole loop. Move the control again whenever you like. **Escape** forgets only the move in your hand.
-- **Trim** keeps the lane that is there and raises or lowers it by what you move. Pull a fader down by 2 dB and hold it, and
+  [loop](words.md#loop) it soon covers the whole loop. Move the control again whenever you like. **Escape** forgets only the move in your hand.
+- **Trim** keeps the lane that is there and raises or lowers it by what you move. Pull a [fader](words.md#fader) down by 2 dB and hold it, and
   everything that passes is 2 dB lower, with its rises and falls. A control without a lane just moves, as if **Write** were off.
 
 A level at silence stays silent in a trim. If you trim a knob in the window of a plugin, you hear the knob where you hold it, and
@@ -184,7 +184,7 @@ A blue control follows its lane. Change the lane, or right-click the control and
 ## Make a setting move by itself
 
 Right-click a setting of an effect or instrument, a volume, a pan or a send and choose **Move by
-itself**. It swings up and down in time with the song, without a lane. In the panel you choose:
+itself**. It [swings](words.md#swing) up and down in time with the song, without a lane. In the panel you choose:
 
 - **Shape:** how it moves, for example smoothly (**Sine**) or in jumps (**Square**).
   **Steps** goes through a row of up to 32 values: drag across the bars to draw them. **Random**
@@ -195,16 +195,16 @@ itself**. It swings up and down in time with the song, without a lane. In the pa
 - **Amount:** how far it goes to either side.
 - **Drawn:** click in the drawing to add a point and drag it. Double-click a point to remove it. Points
   hold on to sixteenths of the round. Hold **Alt** to place them freely.
-- **Follow track:** the setting moves with the loudness of a track you choose, for example a filter
-  that opens with the drums. **Attack** and **Release** say how fast it comes and goes. An amount
-  with a minus moves it down. The track still counts while it is muted.
+- **Follow track:** the setting moves with the loudness of a track you choose, for example a [filter](words.md#filter)
+  that opens with the drums. [**Attack**](words.md#attack) and [**Release**](words.md#release) say how fast it comes and goes. An amount
+  with a minus moves it down. The track still counts while it is [muted](words.md#mute).
 - **Played:** on a track with an instrument, what you play there moves the setting instead of the song. **Mod wheel**,
   **Pressure**, **Pedal** and **Pitch wheel** go with your keyboard, so the wheel can open the filter of an effect.
   Wheels and pressure recorded in a clip move the setting again when it plays, and in an export. The pedal works only
   while you play. **Strength** moves it further for harder notes, **Key** up for keys above middle C and down below, and
   **Random note** to another place for each note. Settings that every note has for itself, such as the cutoff of the
-  synth, do this for each note. All others follow the last note. An amount with a minus turns the movement around.
-  It is not offered on a track with a plugin or a frozen one. A track cannot be frozen while **Played** moves its volume,
+  [synth](words.md#synthesiser), do this for each note. All others follow the last note. An amount with a minus turns the movement around.
+  It is not offered on a track with a plugin or a [frozen](words.md#freeze) one. A track cannot be frozen while **Played** moves its volume,
   pan or a send, because frozen audio has no notes.
 - **Start with each note:** offered for settings of an instrument that every note has for itself,
   such as the cutoff of the synth. Each note then begins its own round.
@@ -224,18 +224,18 @@ with **Sine** drifts from side to side. A volume with **Steps** and a length of 
 rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
 the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
 so check the main meter. With **Follow track** and an amount with a minus, music steps back whenever
-the voice sings, without a compressor.
+the voice sings, without a [compressor](words.md#compressor).
 
 ## Automate arpeggios and other effects on notes
 
-The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and
+The settings of the effects in front of an instrument, such as [**Arpeggiator**](words.md#arpeggiator), [**Chord**](words.md#chord) and [**Scale**](words.md#scale), have lanes too, and
 **Write** records them. A note takes the settings that hold when it starts and keeps them to its end. An arpeggio
 changes with its next step, so a lane for **Step** can go from eighths to sixteenths within one held chord. Keys that you
-play while the song runs follow the lanes in the same way. Clips in the launcher do not: they use the values you
+play while the song runs follow the lanes in the same way. Clips in the [launcher](words.md#launcher) do not: they use the values you
 set by hand. These settings cannot **Move by itself**.
 
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
 - While the song plays, the open window of a plugin shows its knobs moving with their lanes.
-- A switch, such as the ping-pong of a delay, changes halfway between two points.
+- A switch, such as the ping-pong of a [delay](words.md#delay), changes halfway between two points.

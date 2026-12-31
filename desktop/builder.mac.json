@@ -1,7 +1,7 @@
 {
   "appId": "io.github.mkecasewire.bloodline",
   "directories": { "output": "../out/desktop", "buildResources": "mac" },
-  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json"],
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{map,ts,tsx,pem,key,pfx,p12}", "!**/{test,tests,__tests__}/**"],
   "afterPack": "./licences.mjs",
   "extraResources": [
     {
@@ -14,7 +14,7 @@
       "to": "companion/Bloodline Companion.app"
     }
   ],
-  "publish": null,
+  "publish": { "provider": "generic", "url": "https://github.com/mkecasewire/bloodline-daw/releases/download/app/" },
   "electronFuses": {
     "runAsNode": false,
     "enableNodeOptionsEnvironmentVariable": false,

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 139
+priv const VERSION: u64 = 142
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -29,6 +29,8 @@ priv struct SavedSample {
     bpm: f64 = 0.0
     @std.Json(omit_empty)
     beats: Vec<BeatPart> = []
+    @std.Json(omit_empty)
+    gaps: Vec<InputGap> = []
     @std.Json(omit_empty)
     click: Option<bool> = .None
     @std.Json(omit_empty)
@@ -73,7 +75,7 @@ pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s,
 /// is different, and `load` refuses it.
 pub fn Session.save_apart(s: Session, base: bool) -> str {
     let p = if base && s.base is .Some(b) { b.clone() } else { s.p.clone() }
-    let project = filled(short_texts(s), p)
+    let project = filled(short_texts(s), s.samples, p)
     let used = Vec.filled(s.texts.len(), false)
     mark_texts(s.texts, project, mut used)
     written(s, p, move project, if used.contains(true) { VERSION + APART } else { VERSION })
@@ -82,7 +84,7 @@ pub fn Session.save_apart(s: Session, base: bool) -> str {
 priv fn encoded(s: Session, p: Project) -> str { written(s, p, move with_texts(s, p), VERSION) }
 
 priv fn written(s: Session, p: Project, move project: Project, version: u64) -> str {
-    let samples = [SavedSample {
+    let samples = [SavedSample { gaps: x.gaps.clone(),
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), covers: x.covers.clone(), click: if x.click { .Some(true) } else { .None }
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
@@ -113,6 +115,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
     if version < 133 { keep_loudness(mut f.project) }
+    part_cell_points(mut f.project)
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -268,9 +271,12 @@ priv fn unique(move ids: Vec<u32>) -> bool {
 priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError } {
     check(saved.len() <= MAX_SAMPLES, "too many samples")?
     let samples: Vec<Sample> = []
+    let marks: u64 = 0
     for x in saved {
         check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
         check(x.bpm == 0.0 || within(x.bpm, MIN_BPM, MAX_BPM), "invalid sample")?
+        marks += x.gaps.len()
+        check(marks <= 5000 && x.gaps.view_of().all({ g => g.at >= 0.0 && g.at < x.frames.to_f64() / x.rate && g.long > 0.0 && g.long <= 4000000000.0 }), "invalid recording gaps")?
         check(valid_beats(x.beats, x.frames.to_f64() / x.rate), "invalid beats in a recording")?
         let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
         check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
@@ -283,7 +289,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
-        samples.push(Sample {
+        samples.push(Sample { gaps: x.gaps.clone(),
             id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), covers: x.covers.clone(), click: x.click == .Some(true), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })

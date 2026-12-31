@@ -1,53 +1,70 @@
 import assert from 'node:assert/strict'
-import { open } from '../tools/browser.mjs'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { collectSite } from '../tools/build.mjs'
+import { desktop, followWindow, inputProblem } from './desktop.js'
 
-test('the website keeps its words and does not need a program', async () => {
-  const web = await import('./desktop.js?website')
-  assert.equal(web.wording('website', 'program'), 'website')
-  web.desktopGuide(null)
-})
-
-test('the installed program never asks to protect site data or warns about site quotas', async t => {
-  globalThis.bloodlineDesktop = {}
+test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
+  const calls = [], messages = [], prefs = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      calls.push(name)
+      if (name === 'about') return { version: '0.1.0' }
+      throw Error('offline')
+    },
+  }
   t.after(() => { delete globalThis.bloodlineDesktop })
-  const { askToKeep, warnAboutSpace, whyNotStored } = await import('./song-space.js')
-  assert.equal(warnAboutSpace({ usage: 99, quota: 100 }), false)
-  await askToKeep({ storage: { persist: assert.fail }, settings: { get: assert.fail }, tell: assert.fail, asksPerson: false })
-  assert.equal(whyNotStored({ name: 'QuotaExceededError' }), 'Bloodline has no storage space left')
+  const { desktopUpdates } = await import('./desktop.js?daily')
+  let daily
+  t.mock.method(globalThis, 'setInterval', (work, period) => {
+    assert.equal(period, 86_400_000)
+    daily = work
+  })
+  const settings = new Map()
+  const actions = desktopUpdates({
+    settings, inform: text => messages.push(text),
+    preferences: (version, on) => prefs.push([version, on]),
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['about', 'checkUpdate'])
+  await daily()
+  assert.deepEqual(messages, [])
+  actions.toggle()
+  await daily()
+  assert.equal(calls.length, 3)
+  assert.equal(settings.get('lookForUpdates'), false)
+  assert.deepEqual(prefs.at(-1), ['0.1.0', false])
+  await actions.check()
+  assert.equal(calls.length, 4)
+  assert.match(messages.at(-1), /connection/)
 })
 
-// Exercise the real guide DOM without building or running the editor.
-test('the installed guide has About and Windows help without site-only advice', { skip: !process.env.BLOODLINE_BROWSER }, async t => {
-  const root = mkdtempSync(join(tmpdir(), 'bloodline-words-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  cpSync(new URL('../docs/guide/', import.meta.url), join(root, 'docs/guide'), { recursive: true })
-  mkdirSync(join(root, 'web'))
-  mkdirSync(join(root, 'dist'))
-  writeFileSync(join(root, 'web/index.html'), '<main><!-- guide-pages --></main>')
-  collectSite(root)
-  const news = readFileSync(join(root, 'dist/index.html'), 'utf8')
-  const guide = readFileSync(join(root, 'dist/guide.html'), 'utf8')
-  const source = readFileSync(new URL('desktop.js', import.meta.url)).toString('base64')
-  const page = await open('about:blank')
-  t.after(() => page.close())
-  const shown = await page.run(`(async () => {
-    document.body.innerHTML = ${JSON.stringify(news + guide)}
-    globalThis.bloodlineDesktop = { ask: async () => ({ version: '1.0.0' }) }
-    globalThis.fetch = async () => ({ ok: true, json: async () => [{ name: 'Electron', file: 'licences/0.txt' }] })
-    const { desktopGuide } = await import('data:text/javascript;base64,${source}')
-    desktopGuide(document.body)
-    await new Promise(done => setTimeout(done))
-    return {
-      words: [...document.querySelectorAll('article')].map(x => x.textContent).join(' '),
-      licence: document.querySelector('#guide-about a')?.textContent,
-    }
-  })()`)
-  assert.equal(shown.licence, 'Electron')
-  assert.ok(shown.words.includes('Smart App Control') && shown.words.includes('AboutBloodline 1.0.0'))
-  assert.equal(shown.words.match(/site data|private window|ask the browser|clear.{0,24}browser|keep this site|another tab\b/gi), null)
+test('a browser keeps its own input advice and needs no window host', () => {
+  assert.equal(desktop, null)
+  followWindow(() => assert.fail('read window state'), () => assert.fail('saved'))
+  assert.equal(inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'Browser advice')
+})
+
+test('a Linux package requiring manual updates offers the release page only on request', async t => {
+  let opened = 0, button
+  const messages = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      if (name === 'about') return { version: '0.1.0', packaged: true }
+      if (name === 'checkUpdate') return { version: '0.1.1', page: 'deb' }
+      if (name === 'downloadUpdate') { opened++; return { page: 'deb' } }
+      assert.fail(name)
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  t.mock.method(globalThis, 'setInterval', () => {})
+  const { desktopUpdates } = await import('./desktop.js?deb')
+  desktopUpdates({
+    settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
+    offer(text, label, act) { button = { text, label, act } },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(opened, 0)
+  assert.equal(button.label, 'Open release page')
+  await button.act()
+  assert.equal(opened, 1)
+  assert.deepEqual(messages, [])
 })
