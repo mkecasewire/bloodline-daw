@@ -306,6 +306,8 @@ pub struct Session {
     priv at_hand: Vec<u32> = []
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
+    // See `choose_hand_style`.
+    priv hand_styles: Vec<(u32, u32)> = []
     // See `turn_down`.
     priv quieter: f64 = 1.0
     // See `name_setting`.
@@ -367,6 +369,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.awake = []
     s.at_hand = []
     s.held.clear()
+    s.hand_styles.clear()
     s.quieter = 1.0
     s.loop_woken = false
     s.wrote = 0
@@ -613,7 +616,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
-    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b)
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b) && same_styles(a, b)
         && same_macro_lanes(a.lanes, a.macros, b.macros, track_devices(a))
 }
 
@@ -1557,9 +1560,10 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         if has_lists { note_rows(lists, p, take, ends) } else { [[] for _ in p.tracks] }
     } else { [] }
     if has_renders { for i in 0..rows.len() { if renders[i].is_some() && !gives_notes(p, p.tracks[i].id) { rows[i].clear() } } }
+    let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
+    if whole && has_lists { put_switches(p, take, mut rows, mut grid) }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
-    let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
     // Cells whose sound has gone through the plugins of their track. What comes before those is in it already.
     let heard_cells: Vec<Option<Render>> = []
     let trims: Vec<Option<(Render, u64)>> = if has_renders { renders.clone() } else { [] }

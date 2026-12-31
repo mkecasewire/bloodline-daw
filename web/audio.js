@@ -701,6 +701,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive(pedal)
     },
 
+    /** Moves a controller of an instrument in the companion, from 0 to 1. */
+    control(track, setting, value) {
+      sendLive({ type: 'control', track, setting, value })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },

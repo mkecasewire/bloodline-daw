@@ -216,6 +216,7 @@ The engine reads lanes at the end of each timeline step of up to 64 frames, or a
 It ramps stereo gains and sends to the new values over the step. Devices smooth their own changes, with
 whole settings rounded after interpolation. A lane overrides the stored control until a whole plan removes it.
 
+A note of velocity 2 is a key switch of a playing style, for a plugin or a synth outside; the engine lets it be silent.
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track. A muted clip or cell (`mute`, since version 134) of audio has gain 0, and one of notes sends neither notes nor
 wheels. Linked copies share it, as they share the gain.
@@ -328,7 +329,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 140, and versions 1 to 139 still open. The number must rise with every new stored field, because
+- Saved files have version 141, and versions 1 to 140 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -758,6 +759,25 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 what four fingers can hold, and sorts by a cost in fingers. A capo only moves the open strings. `app/chord_shapes.blood` is the panel for
 guitar, ukulele and piano; its choices belong to the window and are not saved. Request `331` renders the plan of `app_grip_plan`, a song of
 its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
+
+## Playing styles in `session`
+
+`session/styles.blood` has the list of an instrument (`Device.styles`, since version 141) and [the design](design/playing-styles.md) its reasons.
+A note names a style by its number in `notes.Note.style`; 0 and a number that is not in the list are the first one.
+In a file, a list of notes has `styles`: the place of a note and its style by turns, only for those that are not 0.
+
+- `put_switches` puts the key switches among the notes of a plan, after the effects on notes and for each layer by its own list. What effects make has the
+  style of the note it was made from. Without a list the plan is the one it always was.
+- For plugins and synths outside, a key switch has the velocity `SWITCH`, 2. The engine reads that as a silent note, and the page as a full one that
+  is sent once more after a jump (`styleBefore` in `web/played-stream.js`, `styleAt` in `web/midi-out.js`). A sampled instrument gets plain notes, and `Player.find_style` does the rest.
+- Controllers are steps that each hold until the next: for a plugin a row in `moves` of `app_plugin_list` or a cell, for a synth outside a row in `moves` of `app_hardware` with
+  128 and the number of the controller. There 256 is the program. A style with a channel of its own has 512 more for each channel in `what` and 1024 more in its keys.
+  Programs and channels do not reach plugins, because the companion takes neither.
+- A key switch that is written as a note still counts: notes behind it that name no style send nothing.
+- `switches_to_styles` and `styles_to_switches` turn the written keys of a track into styles and back; `styles_from_keys` makes a list of the marked ones.
+  Exports of notes call `with_switches`; a sheet does not.
+- `web/hand-styles.js` asks `app_hand_style` before each key that is pressed by hand and sends the style if the instrument may have another one by then.
+  `choose_hand_style` says which; without it that is the first.
 
 ## Notes to oneself in `session`
 

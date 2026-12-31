@@ -50,6 +50,7 @@ import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
+import { createHandStyles } from './hand-styles.js'
 import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { apart as layersApart } from './loop-layers.js'
@@ -1464,7 +1465,8 @@ let effected = new Set()
 
 /** A note of a layer: on a hardware synth, or else in the engine if the track that is played is `outside`. */
 function playLayer(note, outside = false, time) {
-  if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
+  const [layerTrack, layerPitch, layerVelocity, layerOn] = note
+  if (effected.has(layerTrack) || !midiOut.play(layerTrack, handStyles.place(layerTrack, layerPitch, layerOn), layerVelocity, layerOn, time)) outside && audio.live(...note)
 }
 const playedTrack = createPlayedTrack(settings)
 
@@ -1491,11 +1493,22 @@ function heardHits(track, hits) {
   ui.wake()
 }
 
+const handStyles = createHandStyles({
+  read: (track) => !ui || appFailed ? '' : new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_hand_style(ui.handle, track, ptr, length))),
+  playing: () => songPlaying,
+  key: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
+  moves(track, list) {
+    if (midiOut.style(track, list)) return
+    for (let i = 0; i < list.length; i += 2) pluginTracks.control(track, 2 ** 31 + list[i] - 128, list[i + 1] / 127)
+  },
+})
+
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
   if (on) pluginTracks.join(layerTracks)
+  if (on) for (const id of [track, ...layerTracks]) handStyles.before(id)
   if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
-  const outside = midiOut.play(track, pitch, velocity, on)
+  const outside = midiOut.play(track, handStyles.place(track, pitch, on), velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
   for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note, outside)
   if (outside) audio.lead(track, pitch, velocity, on)
@@ -1551,7 +1564,10 @@ const livePlay = createLivePlay({
   repeat: {
     step: audio.repeat,
     key(...key) {
-      if (key.at(-1)) pluginTracks.join(layerTracks)
+      if (key.at(-1)) {
+        pluginTracks.join(layerTracks)
+        for (const id of [key[0], ...layerTracks]) handStyles.before(id)
+      }
       pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key)
     },
     press: audio.repeatPress,
