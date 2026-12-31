@@ -342,6 +342,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   let monitoring = false
   // How many channels of the song there are.
   let songs = 0
+  // After a failure, wait for a new recording or a change of sources before trying the song alone again.
+  let retrySong = false
 
   context.addEventListener('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
@@ -437,12 +439,17 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
     listenToSong(songs ? node : null)
     if (songs) node.port.postMessage({ type: 'song', channels: songs })
+    retrySong = false
     return opened
   }
 
   /** Without a device, a node for the song alone. */
   async function openSong() {
     await loadWorklet()
+    connectSong()
+  }
+
+  function connectSong() {
     if (input || !songs || context.state === 'closed') return
     const node = createNode(0)
     input = attach({ track: null, node, monitor: null, nodes: [node], channels: 0 })
@@ -474,6 +481,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (from !== input) return
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
+    // A node for the song alone that fails would be made and fail again without end.
+    retrySong = !from.track
     close()
     onLost()
   }
@@ -488,7 +497,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
     if (track) onLevel(new Float32Array(0))
-    if (songs) openSong().catch((error) => onProblem(error.message, false))
+    if (songs && !retrySong) openSong().catch((error) => onProblem(error.message, false))
   }
 
   function receive(from, message) {
@@ -528,8 +537,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
       return
     }
-    take.losses++
-    take.lost += frames
+    take.gaps.push({ at, frames })
     // The first and any longer one at once, the total when the recording is stopped.
     if (frames <= take.longest) return
     take.longest = frames
@@ -555,8 +563,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       to: Infinity,
       interrupted: false,
       over: false,
-      losses: 0,
-      lost: 0,
+      gaps: [],
       longest: 0,
       quiet: 0,
       timer: 0,
@@ -626,13 +633,13 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (fit) mine.audio.next = Math.max(mine.audio.from, fit(mine.audio.next))
     try {
       const channels = await mine.audio.join()
-      if (mine.losses > 1) {
-        const total = seconds(mine.lost / rate)
-        onProblem(`This recording has ${mine.losses} gaps, about ${total} in all.`, false)
+      if (mine.gaps.length > 1) {
+        const total = seconds(mine.gaps.reduce((sum, { frames }) => sum + frames, 0) / rate)
+        onProblem(`This recording has ${mine.gaps.length} gaps, about ${total} in all.`, false)
       }
       // One that waited for sound can have been followed by the next.
       if (take === mine) take = null
-      return { rate, channels, startTime: mine.audio.from / rate }
+      return { rate, channels, startTime: mine.audio.from / rate, gaps: mine.gaps }
     } catch (error) {
       mine.result = null
       throw error
@@ -749,6 +756,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * meanwhile is not lost. The result has a `stop` like that of the recorder, for this recording only.
      */
     start(at = context.currentTime, onPiece = null, use, { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
+      // An unchanged routing sends no new song() request. The failed node already loaded the worklet.
+      if (retrySong && use?.every((channel) => channel >= SONG)) connectSong()
       requireReady()
       const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
       if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
@@ -896,16 +905,16 @@ export function startTake(recorder, rate, count, delay, { loop = null, marks = n
 
     /**
      * Resolves to the recording with `offset`, the second in it where the take starts, and `pass`, `takes` and `take` of
-     * `findTakes`. If `offset` is past its end, there is no take.
+     * `findTakes`, and with `gaps`, the frames `{ at, frames }` where sound is missing. If `offset` is past its end, there is no take.
      */
     async stop() {
-      const { channels, startTime } = await recorder.stop(undefined, (end) => {
+      const { channels, startTime, gaps = [] } = await recorder.stop(undefined, (end) => {
         // Only once: after a failure this is asked again with the end it gave.
         found ??= findTakes({ from: 0, end, played, loop, rate, marks })
         return found.end
       })
       const { pass, takes, take, offset } = found
-      return { rate, channels, startTime, pass, takes, take, offset: offset - startTime }
+      return { rate, channels, startTime, gaps, pass, takes, take, offset: offset - startTime }
     },
   }
 }

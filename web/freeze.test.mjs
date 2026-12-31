@@ -15,6 +15,8 @@ import { drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
 import { exportFiles, renderMix, songSpan } from './wav.js'
 
 const RATE = 48000
+// Node 20 has none, and Finish for release asks it for the memory of the computer.
+globalThis.navigator ??= {}
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 const engineModule = new WebAssembly.Module(bytes)
 const appModule = new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url)))

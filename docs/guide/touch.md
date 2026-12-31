@@ -8,7 +8,7 @@
 | --- | --- |
 | Tap | The same as a click. Two taps are a double click. |
 | Move two fingers | Scroll. Spread or pinch them to zoom. |
-| Hold still for half a second | The menu that a right click opens, also on a drum pad. The line at the bottom says what the thing under your finger does, until you touch again. |
+| Hold still for half a second | The menu that a right click opens, also on a drum pad. In the launcher it [chooses a cell](launcher.md), and held again that one shows its menu. The line at the bottom says what the thing under your finger does, until you touch again. |
 | Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. Your finger may land up to 22 pixels beside it. |
 | Drag with a pen | A pen works like the mouse: it edits wherever it touches. Your resting hand does nothing. |
 

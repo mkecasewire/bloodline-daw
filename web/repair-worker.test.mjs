@@ -57,7 +57,7 @@ test('each repair takes away its fault and keeps the sound, its length and its t
 test('a clip without the fault is refused with a reason, and so are bad settings', () => {
   const clip = { channels: [make(2, wave(440, 0.3))], offset: 0, dur: 2 }
   for (const [kind, reason] of [['noise', /noise/], ['hum', /hum/], ['clicks', /clicks/], ['pauses', /quiet/], ['clipped', /clipped/]]) {
-    assert.throws(() => run(kind, clip), reason)
+    assert.throws(() => run(kind, clip), (error) => reason.test(error.message) && error.nothing)
   }
   assert.throws(() => run('nothing', clip))
   assert.throws(() => run('hum', clip, { amount: NaN }))

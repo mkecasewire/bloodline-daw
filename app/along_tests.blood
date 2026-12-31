@@ -54,3 +54,20 @@ test "what a song has already stays unless the tick says otherwise" {
     r.redraw()
     assert r.controls("Chords").is_empty() && r.controls("Lyrics, instead of yours").is_empty()
 }
+
+test "an empty song takes the key and the tuning of the other one only with their ticks" {
+    let friend = along_friend()
+    assert friend.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    assert friend.set_tuning(.Some(session.Tuning { name: "Low", keys: [std.num.max(0, i - 1).to_f64() for i in 0..128i32] }))
+    let r = Rig.empty()
+    r.m.song = session.Session.new()
+    assert r.m.open_saved_tracks(std.bytes.of_str(friend.save()), [])
+    r.redraw()
+    assert along_line(r).is_empty()
+    r.press_button("Key: A minor")
+    assert along_line(r) == "Stays behind: key."
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+    assert r.m.song.song_key().is_none() && r.m.song.project().tuning == friend.project().tuning
+    assert r.m.notice.contains("with parts, lyrics, chords and tuning.")
+}

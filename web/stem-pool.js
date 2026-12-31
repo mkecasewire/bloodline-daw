@@ -1,4 +1,5 @@
 // Does the stems of an export side by side, each worker with one stem at a time.
+import { workerFault } from './late.js'
 
 /** A worker with the `scan`, `write` and `encode` of `createRenderer`. Both fail if it dies or stops answering. `sample` as in `exportStems`. */
 function openHand(song, sample, start, timeoutMs = 60_000) {
@@ -57,7 +58,7 @@ function openHand(song, sample, start, timeoutMs = 60_000) {
   }
   worker.onerror = (event) => {
     event.preventDefault?.()
-    fail(Error(event.message || 'A background task stopped'))
+    fail(Error(workerFault(event)))
   }
   worker.onmessageerror = () => fail(Error('A background task could not be read'))
 

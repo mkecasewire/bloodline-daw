@@ -22,9 +22,15 @@ test "an open hi-hat has a circle and only the closed one that ends it a plus" {
     let drums = score.Staff { clef: .Percussion, measures: [score.Measure { voices: [[hat(0, 42), hat(24, 46), hat(48, 42), hat(72, 42)], [clap]] }] }
     let bar = score.Bar { start: 0, length: 96, numerator: 4, denominator: 4, sharps: 0, minor: false }
     let part = score.Part { name: "Kit", channel: 9, drums: true, staves: [drums] }
-    let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0], "", false)
+    let text = pages(score.Score { parts: [part], bars: [bar.clone()] }, [0.0], "", false)
     let marks: Vec<str> = []
     for piece in text.split("\"mark\":\"") { marks.push(piece[0..1].clone()) }
     assert std.text.join(marks, "") == "{\"o+\"\""
+    // Two open drums in one chord have one circle.
+    let both = hat(0, 46)
+    both.heads.push(score.Head { pitch: 46, step: 1, octave: 5, alter: 0, shape: .CircleCross })
+    let open = score.Staff { clef: .Percussion, measures: [score.Measure { voices: [[both]] }] }
+    let kit = score.Part { name: "Kit", channel: 9, drums: true, staves: [open] }
+    assert pages(score.Score { parts: [kit], bars: [bar] }, [0.0], "", false).split("\"mark\":\"o\"").len() == 2
     assert text.contains("\"y\":3,\"pitch\":39,\"sign\":\"\",\"shape\":\"diamond\"")
 }
