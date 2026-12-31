@@ -134,7 +134,7 @@ test "a lane whose steps do nothing is paler, unless the song moves what it wait
     assert step_value_of(r, id, catalog.STEP_LEVELS) == 90.0
     r.write_from(0.0)
     take_hold(mut r.m, r.m.setting_control(id, catalog.STEP_LEVELS), .None)
-    assert step_bar(mut r, "Step 1 level") == RED
+    assert step_bar(mut r, "Step 1 level") == SIGNAL
     r.halt()
     for (index, name) in [(catalog.STEP_DEPTH, "Step 1 level"), (catalog.STEP_MOVES, "Step 1 move")] {
         assert r.m.song.set_lane_points(r.m.setting_control(id, index), [session.Point { beat: 0.0, value: 0.0 }])

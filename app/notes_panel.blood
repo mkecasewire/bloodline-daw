@@ -491,7 +491,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
                         v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
                     }
                 }
-                button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
+                close_button(mut v, "the notes", "Close", 64.0, 23.0, Msg.CloseNotes)
             }
         }
         v.on_input(|move e| { pointer(m, e, .NotesEdge) })

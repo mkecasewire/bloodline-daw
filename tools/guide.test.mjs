@@ -55,6 +55,66 @@ test('only news is inline, every page and picture is cached, and all local links
   assert.ok(!page.includes('data:image/png'))
 })
 
+// Names with a › that are not in a menu, and why.
+const elsewhere = new Map([
+  ['Preferences › Files › Space…', 'a button on that page'],
+  ['Issues › New issue', 'a page of GitHub'],
+  ['Pages › What is new', 'the list of pages in the window of the guide'],
+  ['Sounds › My sounds', 'a heading in the list on the left'],
+  ['Beats… › Straighten', 'a button in the panel that Beats… opens'],
+  ['Songs… › Take from this song…', 'a button in the panel that Songs… opens'],
+  ['Time › Place clips… › To the start marker', 'a line of the small menu that Place clips… opens'],
+])
+
+// Names that are in a group of one menu, and at first sight in another.
+const otherMenus = new Map([
+  ['Find similar…', 'the menu of a sound in the list on the left'],
+  ['Order of the parts…', 'the menu of the ruler'],
+])
+
+/** The ways through the menus in a page of the guide that the app does not have. */
+function strangeNames(markdown) {
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+  const menus = read('app/grouped_menus.blood')
+  const known = new Set(elsewhere.keys())
+  const labels = new Map()
+  for (const [, group, label, command] of menus.matchAll(/^ +\(\.\w+, "([^"]*)", "([^"]*)", "([^"]*)"\)/gm)) {
+    known.add(`${group} › ${label}`).add(`${group} › ${command}`)
+    if (labels.get(label) !== '') labels.set(label, group)
+  }
+  // Some lines change their name, such as Mute and Unmute.
+  for (const [, label, rest] of menus.matchAll(/^ +"([^"]+)" => (.*e\.label = .*)$/gm)) {
+    for (const [, other] of rest.matchAll(/e\.label = "([^"$]+)"/g)) known.add(`${labels.get(label)} › ${other}`)
+  }
+  const kinds = new Map(Array.from(read('catalog/catalog.blood').matchAll(/^ +(\w+) => \.Some\("([^"]+)"\)/gm), m => [m[1], m[2]]))
+  for (const [, list, group] of menus.matchAll(/^ +(catalog\.[\w. |]+) => "([^"]+)"$/gm)) {
+    for (const [, kind] of list.matchAll(/catalog\.(\w+)/g)) known.add(`${group} › ${kinds.get(kind)}`)
+  }
+  for (const [kind, name] of kinds) if (kind.startsWith('NOTE_')) known.add(`Notes › ${name}`).add(`Single notes › ${name}`)
+  for (const [, page] of read('app/commands.blood').matchAll(/Command \{ name: "Preferences: ([^":]+)"/g)) known.add(`Preferences › ${page}`)
+  const strange = []
+  for (const block of markdown.split(/\r?\n(?:\r?\n|(?=\||- |\d+\. ))/)) {
+    const text = block.replace(/\s+/g, ' ')
+    const names = Array.from(text.matchAll(/\*\*([^*]+)\*\*(?: › \[([^\]]+)\]\(app\))?/g), ([, bold, link]) => (link ? `${bold} › ${link}` : bold))
+    strange.push(...names.filter(name => name.includes(' › ') && !known.has(name)))
+    // What is in a group is not in sight when the menu opens.
+    for (const [, name] of text.matchAll(/(?:ight-click|menu of)[^.*]*(?:\*\*[^*]+\*\*[^.*]*)?choose \*\*([^*]+)\*\*/g)) {
+      if (labels.get(name) && !otherMenus.has(name)) strange.push(name)
+    }
+  }
+  return strange
+}
+
+test('every way through the menus that the guide names is in the app', () => {
+  assert.deepEqual(strangeNames('Choose **Sound ›\n  Find similar…**, **Sound › Find a pony…** or **Finish and share** › [Songs…](app).'), ['Sound › Find a pony…', 'Finish and share › Songs…'])
+  assert.deepEqual(strangeNames('Right-click the cell and choose **Insert stop** or **Edit › Insert stop**.'), ['Insert stop'])
+  const guide = new URL('../docs/guide/', import.meta.url)
+  const pages = readdirSync(guide).filter(name => name.endsWith('.md')).map(name => [name, readFileSync(new URL(name, guide), 'utf8')])
+  for (const [name, text] of pages) assert.deepEqual(strangeNames(text), [], name)
+  // The list of exceptions does not grow old.
+  for (const name of elsewhere.keys()) assert.ok(pages.some(([, text]) => text.replace(/\s+/g, ' ').includes(`**${name}**`)), name)
+})
+
 test('the search with Ctrl+K knows every question on its page, in the same order', () => {
   const page = readFileSync(new URL('../docs/guide/questions.md', import.meta.url), 'utf8')
   const app = readFileSync(new URL('../app/questions.blood', import.meta.url), 'utf8')

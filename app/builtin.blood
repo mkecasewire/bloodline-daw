@@ -468,7 +468,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     if !m.is_sound(index) { return }
     let chosen = m.preview.sound == .Some(index)
     let ink = if chosen { WHITE } else { TEXT }
-    let bg = fill(mut v, if chosen { CHOSEN } else { PANEL })
+    let bg = row_fill(mut v, if chosen { CHOSEN } else { PANEL }, chosen)
     let name = m.sound_title(index)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am, or the mood of a phrase.
@@ -540,8 +540,8 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
     if tall <= 0.0 { return }
-    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
     block(mut v, m.timeline_x() + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
+    picked_span(mut v, from, to, m.timeline_x(), m.timeline_w(), top, tall, rgb(ON).with_alpha(0.35))
     write(mut v, name, m.timeline_x() + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
 }
 

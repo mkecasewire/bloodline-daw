@@ -119,6 +119,35 @@ test "Smooth takes the click away on both sides, and up to 20 ms at once" {
     assert r.m.pencil.note == "Smooth takes up to 20 ms at once."
 }
 
+test "the arrow keys place Smooth without a pointer" {
+    let r = pencil_rig()
+    press_on(mut r, "Select", 0)
+    show_pencil(mut r.m, 0.1, 0.01)
+    pencil_feed(mut r)
+    r.tab_to("Wave of the clip")
+    r.key(0, 63235.0)
+    // A tenth of 480 samples, in the middle of the view.
+    assert r.m.pencil.chosen == .Some((4776u64, 4824u64)) && r.m.access.said.starts_with("1 ms from 0.0995 s")
+    r.key(0, 63235.0)
+    r.key(0, 63235.0)
+    r.key(0, LEFT)
+    assert r.m.pencil.chosen == .Some((4781u64, 4829u64))
+    for _ in 0..3 { r.key(SHIFT, LEFT) }
+    assert r.m.pencil.chosen == .Some((4781u64, 4814u64)) && job_request(r.m) == ""
+    r.key(SHIFT, 63235.0)
+    r.tab_to("Smooth")
+    r.key(0, 13.0)
+    let steps = pencil_steps(r)
+    assert steps.len() == 2 && steps[0].first == 4781 && steps[0].samples.len() == 38
+    // No longer than 20 ms, and never past the ends of the clip.
+    for _ in 0..300 { on(mut r.m, .Pencil { msg: .Place { right: true, end: true } }, ui.Cmds.new()) }
+    assert r.m.pencil.chosen == .Some((4781u64, 5741u64)) && r.m.pencil.note == "Smooth takes up to 20 ms at once."
+    for _ in 0..6000 { on(mut r.m, .Pencil { msg: .Place { right: true, end: false } }, ui.Cmds.new()) }
+    assert r.m.pencil.chosen == .Some((23040u64, 24000u64))
+    for _ in 0..6000 { on(mut r.m, .Pencil { msg: .Place { right: false, end: false } }, ui.Cmds.new()) }
+    assert r.m.pencil.chosen == .Some((0u64, 960u64)) && r.m.pencil.left <= 0.01
+}
+
 test "a drawn wave is one undo step, and other clips of the recording stay" {
     let r = pencil_rig()
     let clip = r.m.tool.clip

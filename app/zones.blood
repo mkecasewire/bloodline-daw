@@ -834,7 +834,10 @@ priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
             })
         } }
         if x.held is .Some(d) && d.part is .Frame {
-            block(mut v, std.f64.min(d.x, d.to_x), std.f64.min(d.y, d.to_y), (d.x - d.to_x).abs(), (d.y - d.to_y).abs(), rgb(ON).with_alpha(0.2))
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(std.f64.min(d.x, d.to_x).to_f32(), std.f64.min(d.y, d.to_y).to_f32(), (d.x - d.to_x).abs().to_f32(), (d.y - d.to_y).abs().to_f32())
+                fill: rgb(ON).with_alpha(0.2), border_w: 1.0, border_color: rgb(LINK)
+            })
         }
         // The root of each zone that has room for it. Zones in the same place have one name.
         let last: (f64, f64) = (-1.0, -1.0)
@@ -887,14 +890,14 @@ priv fn draw_zone_keys(mut v: ui.View<Msg>, m: Model) {
             let z: view multisample.Zone = m.zones.zones[m.zones.picked[0]].zone
             .Some((z.key_low, z.key_high, z.root))
         }
-        if range is .Some((low, high, _)) { block(mut v, low.to_f64() * kw, 0.0, (high.to_f64() - low.to_f64() + 1.0) * kw, KEYS_H, rgb(ON).with_alpha(0.3)) }
+        if range is .Some((low, high, _)) { picked_span(mut v, low.to_f64() * kw, (high.to_f64() + 1.0) * kw, 0.0, MAP_W, 0.0, KEYS_H, rgb(ON).with_alpha(0.3)) }
         for k in 0..128u64 {
             let x = std.f64.round(k.to_f64() * kw)
             let dark = [1u64, 3, 6, 8, 10].any({ n => n == k % 12 })
             if dark { block(mut v, x, 0.0, std.f64.floor(kw), 12.0, rgb(EBONY)) } else if k % 12 == 0 || k % 12 == 5 { block(mut v, x, 0.0, 1.0, KEYS_H, rgb(RULE)) }
         }
-        if range is .Some((_, _, root)) && root >= 0.0 && root <= 127.0 { block(mut v, std.f64.round(std.f64.round(root) * kw), 6.0, std.f64.ceil(kw), 6.0, rgb(RED)) }
-        if m.zones.sounding is .Some((key, _)) { block(mut v, std.f64.round(key.to_f64() * kw), 0.0, std.f64.ceil(kw), 12.0, rgb(ON)) }
+        if range is .Some((_, _, root)) && root >= 0.0 && root <= 127.0 { block(mut v, std.f64.round(std.f64.round(root) * kw), 6.0, std.f64.ceil(kw), 6.0, rgb(SIGNAL)) }
+        if m.zones.sounding is .Some((key, _)) { block(mut v, std.f64.round(key.to_f64() * kw), 0.0, std.f64.ceil(kw), 12.0, rgb(KEY_DOWN)) }
         for octave in 0..11u64 {
             let x = std.f64.round(octave.to_f64() * 12.0 * kw)
             write(mut v, "C${octave.to_i64() - 1}", x + 3.0, 13.0, 26.0, 12.0, TEXT, ui.Font.sized(10.0, 0))

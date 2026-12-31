@@ -18,7 +18,7 @@ and the one you had open stays under **Project › Songs…** in the project men
 3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it reads a large set in step 1. There it
    says how far it is, and **Cancel** stops it. You can go on playing and working on your song meanwhile. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
-   **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
+   **Project › What the import changed…** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
 Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
 right takes one away; what was imported stays. **Undo** of an import takes its list along.
