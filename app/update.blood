@@ -117,6 +117,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Score { m.score = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
+            if m.menu is .Practice { close_practice(mut m); return cmds }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
@@ -520,7 +521,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm_along(id)
-        .Record => m.record()
+        .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
+        .Practice { action } => on_practice(mut m, action)
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
@@ -682,6 +684,7 @@ priv fn replace(mut m: Model, demo: bool) {
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
+    close_practice(mut m)
     stop(mut m, 0.0)
     // The project stays until the host has saved it and has a new song.
     m.menu = .None

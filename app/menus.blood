@@ -66,6 +66,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
+        .Practice => practice_panel(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
