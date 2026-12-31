@@ -16,7 +16,7 @@ priv fn group_track(mut m: Model, id: u32) {
         && (parent == 0 || m.song.set_track_group(group, parent))
         && m.song.reorder_track(group, row) && m.song.set_track_group(id, group) {
         m.song.commit()
-        m.heights.remove(group)
+        m.row_added(group)
         choose_track(mut m, group)
     } else {
         m.song.cancel()

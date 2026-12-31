@@ -1,0 +1,227 @@
+/// Made-up recordings of one note, whose multiples and envelope are known, taken apart and played by the instruments.
+namespace resynth
+
+/// Twelve multiples in dB, with gaps that no plain wave has.
+priv const MADE_DB: [f64; 12] = [0.0, -9.0, -3.0, -16.0, -7.0, -22.0, -12.0, -10.0, -25.0, -18.0, -28.0, -21.0]
+
+priv struct Made {
+    rate: f64 = 48_000.0
+    hz: f64 = 220.0
+    seconds: f64 = 2.0
+    // Time to begin, and the time in which the first tone falls by 60 dB. Each higher one falls `faster` times that much more.
+    attack: f64 = 0.02
+    fall: f64 = 1.0e9
+    faster: f64 = 0.0
+    // Seconds of falling silent at the end.
+    release: f64 = 0.1
+    vibrato: f64 = 0.0
+    noise: f64 = 0.0
+    // Where the tones lie, if they are no multiples.
+    places: [f64; 12] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+}
+
+priv fn made_level(m: Made, h: u64, t: f64) -> f64 {
+    0.12 * std.f64.pow(10.0, MADE_DB[h] / 20.0) * std.f64.pow(0.001, t / m.fall * (1.0 + m.faster * h.to_f64()))
+}
+
+priv fn made_sound(m: Made) -> Vec<f32> {
+    let seed = 7u64
+    let turn = 0.0f64
+    [{
+        let t = i.to_f64() / m.rate
+        let sum = 0.0f64
+        for h in 0..12u64 { sum += made_level(m, h, t) * std.f64.sin(std.f64.TAU * std.f64.fract(turn * m.places[h]) + h.to_f64()) }
+        turn += m.hz * std.f64.exp2(m.vibrato * std.f64.sin(std.f64.TAU * 5.5 * t) / 1200.0) / m.rate
+        let gain = std.f64.min(1.0, t / m.attack) * std.f64.clamp((m.seconds - t) / m.release, 0.0, 1.0)
+        ((sum + m.noise * audio.rng_bipolar(mut seed).to_f64()) * gain).to_f32()
+    } for i in 0..(m.seconds * m.rate).to_u64()]
+}
+
+// The strength of a tone about a moment, with no help from the package, over a time that keeps its neighbours out.
+priv fn tone_at(x: [f32], rate: f64, hz: f64, seconds: f64, over: f64 = 0.04) -> f64 {
+    let n = (over * rate).to_u64()
+    let from = (seconds * rate).to_u64() - n / 2
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let y = x[from + i].to_f64() * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64()))
+        let u = std.f64.TAU * std.f64.fract(hz * (from + i).to_f64() / rate)
+        re += y * std.f64.cos(u)
+        im += y * std.f64.sin(u)
+    }
+    2.0 * std.f64.sqrt(re * re + im * im) / n.to_f64()
+}
+
+// How far a tone turns between two moments, as a pitch beside `hz` in cents.
+priv fn cents_from(x: [f32], rate: f64, hz: f64, at: f64) -> f64 {
+    let turned = [0.0f64; 2]
+    let gap = (0.02 * rate).to_u64()
+    for k in 0..2u64 {
+        let from = (at * rate).to_u64() + k * gap
+        let (re, im) = (0.0f64, 0.0f64)
+        for i in 0..4096u64 {
+            let y = x[from + i].to_f64() * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / 4096.0))
+            let u = std.f64.TAU * std.f64.fract(hz * (from + i).to_f64() / rate)
+            re += y * std.f64.cos(u)
+            im -= y * std.f64.sin(u)
+        }
+        turned[k] = std.f64.atan2(im, re) / std.f64.TAU
+    }
+    let d = turned[1] - turned[0]
+    d -= std.f64.round(d)
+    1200.0 * std.f64.log2(1.0 + d * rate / gap.to_f64() / hz)
+}
+
+priv fn db_of(x: f64) -> f64 { 20.0 * std.f64.log10(std.f64.max(x, 1.0e-9)) }
+
+priv fn key_hz(key: u32) -> f64 { 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0) }
+
+priv fn note_played(kind: u32, s: ToneSettings, waves: [f32], key: u32, seconds: f64, held: f64) -> Vec<f32> {
+    let .Some(i) = synth.Instrument.new(kind, 48_000.0) else { assert false; return [] }
+    for (id, value) in s.values { assert i.set(id, value) }
+    if kind == catalog.WAVETABLE { while i.own_table_step(0, 1, waves) { } }
+    assert i.note_on(key, 0.8)
+    let n = (seconds * 48_000.0).to_u64() / 128 * 128
+    let (left, right) = (Vec.filled(n, 0.0f32), Vec.filled(n, 0.0f32))
+    for k in 0..n / 128 {
+        if k == (held * 375.0).to_u64() { i.note_off(key) }
+        assert i.render(mut left[k * 128..(k + 1) * 128], mut right[k * 128..(k + 1) * 128], [], [])
+    }
+    left
+}
+
+// The mean and the largest difference in dB of the twelve multiples between the played note and what the recording had, apart from
+// one gain for all, at some moments after the start.
+priv fn made_apart(m: Made, played: [f32], hz: f64, moments: [f64]) -> (f64, f64) {
+    let off: Vec<f64> = []
+    for at in moments { for h in 0..12u64 {
+        off.push(db_of(tone_at(played, 48_000.0, hz * (h + 1).to_f64(), at, std.f64.max(0.04, 5.0 / hz))) - db_of(made_level(m, h, at)))
+    } }
+    let mean = 0.0f64
+    for x in off { mean += x / off.len().to_f64() }
+    let (sum, most) = (0.0f64, 0.0f64)
+    for x in off { sum += (x - mean).abs() / off.len().to_f64(); most = std.f64.max(most, (x - mean).abs()) }
+    (sum, most)
+}
+
+test "twelve known multiples come back, steady, with vibrato and with noise" {
+    for (name, m) in [
+        ("steady", Made {}), ("vibrato", Made { vibrato: 45.0 }), ("noise", Made { noise: 0.05 })
+        ("low", Made { hz: 61.7, rate: 44_100.0 }), ("high", Made { hz: 931.0 })
+    ] {
+        let t = take_apart(m.rate, made_sound(m), [])?
+        let mean = t.mean(0.1, 0.9)
+        let most = 0.0f64
+        for h in 0..12u64 { most = std.f64.max(most, (db_of(mean[h]) - db_of(made_level(m, h, 1.0))).abs()) }
+        let above = 0.0f64
+        for h in 12..t.count { above = std.f64.max(above, mean[h]) }
+        let cents = 1200.0 * std.f64.log2(t.hz / m.hz)
+        let _ = dbg("$name: worst $most dB, pitch $cents cents, wobble ${t.wobble}, noise ${t.noise}, stray ${t.stray}, held ${t.held}, ${t.count} multiples, the others below ${db_of(above) - db_of(mean[0])} dB, attack ${t.attack}, release ${t.release}, seconds ${t.seconds}")
+        assert most < 1.0 && cents.abs() < 3.0 && t.held && t.stray < 0.01
+        if m.vibrato > 0.0 { assert (t.wobble - 45.0).abs() < 6.0 } else { assert t.wobble < 3.0 }
+        if m.noise == 0.0 { assert t.noise < 0.05 } else { assert t.noise > 0.1 && t.noise < 0.4 }
+    }
+}
+
+test "the wavetable plays a held note in tune over five octaves with the multiples of the recording" {
+    let m = Made { hz: 226.0, vibrato: 30.0, seconds: 2.5 }
+    let t = take_apart(m.rate, made_sound(m), [])?
+    let waves = t.waves()
+    let s = t.wavetable(waves)
+    for key in [33u32, 45, 57, 69, 81] {
+        let x = note_played(catalog.WAVETABLE, s, waves, key, 1.5, 1.4)
+        let cents = cents_from(x, 48_000.0, key_hz(key), 0.5)
+        let (mean, most) = made_apart(m, x, key_hz(key), [0.3, 0.8, 1.2])
+        let _ = dbg("wavetable held, key $key: $cents cents, mean $mean dB, worst $most dB")
+        assert cents.abs() < 0.5 && mean < 0.5 && most < 1.5
+    }
+}
+
+test "the wavetable lets a plucked note fade as the recording did, as fast on every key" {
+    let m = Made { attack: 0.003, fall: 2.5, faster: 0.25, seconds: 3.0 }
+    let t = take_apart(m.rate, made_sound(m), [])?
+    assert !t.held
+    let waves = t.waves()
+    let s = t.wavetable(waves)
+    for key in [45u32, 57, 69] {
+        let x = note_played(catalog.WAVETABLE, s, waves, key, 2.0, 1.9)
+        let (mean, most) = made_apart(m, x, key_hz(key), [0.06, 0.2, 0.5])
+        let fall = db_of(tone_at(x, 48_000.0, key_hz(key), 1.05)) - db_of(tone_at(x, 48_000.0, key_hz(key), 0.05))
+        let _ = dbg("wavetable plucked, key $key: mean $mean dB, worst $most dB, first tone falls $fall dB in a second, wanted -24")
+        assert mean < 1.0 && most < 3.0 && (fall + 24.0).abs() < 1.0
+    }
+}
+
+test "Harmonics plays in tune, comes near a plain sound and says how far it is from an uneven one" {
+    let m = Made { hz: 226.0 }
+    let t = take_apart(m.rate, made_sound(m), [])?
+    let s = t.harmonics()
+    let x = note_played(catalog.ADDITIVE, s, [], 57, 1.5, 1.4)
+    let (mean, most) = made_apart(m, x, key_hz(57), [0.3, 1.0])
+    let _ = dbg("Harmonics, uneven: ${cents_from(x, 48_000.0, key_hz(57), 0.5)} cents, mean $mean dB, worst $most dB, it says ${s.off}")
+    assert cents_from(x, 48_000.0, key_hz(57), 0.5).abs() < 0.5 && s.off > 2.0
+    // A saw through a gentle filter.
+    let saw = Tones { hz: 220.0, seconds: 1.0, attack: 0.01, release: 0.2, held: true, noise: 0.0, stray: 0.0, wobble: 0.0, count: 40
+        levels: [{ let h = (k % 40 + 1).to_f64(); (1.0 / h / (1.0 + h / 12.0)).to_f32() } for k in 0..80u64] }
+    let plain = saw.harmonics()
+    let _ = dbg("Harmonics, filtered saw: ${plain.off} dB")
+    assert plain.off < 2.0
+    // What the panel draws is what the instrument plays.
+    let drawn = t.harmonics_plays(s)
+    let first = tone_at(x, 48_000.0, key_hz(57), 1.0)
+    for h in 1..12u64 {
+        let played = tone_at(x, 48_000.0, key_hz(57) * (h + 1).to_f64(), 1.0) / first
+        assert (db_of(played) - db_of(drawn[h] / drawn[0])).abs() < 0.5
+    }
+}
+
+test "both instruments begin about as loud as each other and never clip" {
+    for m in [Made {}, Made { attack: 0.003, fall: 2.5, seconds: 3.0 }] {
+        let t = take_apart(m.rate, made_sound(m), [])?
+        let waves = t.waves()
+        for (kind, s) in [(catalog.WAVETABLE, t.wavetable(waves)), (catalog.ADDITIVE, t.harmonics())] {
+            let x = note_played(kind, s, waves, 57, 0.5, 0.4)
+            let (sum, peak) = (0.0f64, 0.0f64)
+            for y in x[2400..9600] { sum += y.to_f64() * y.to_f64(); peak = std.f64.max(peak, y.to_f64().abs()) }
+            let _ = dbg("kind $kind: ${db_of(std.f64.sqrt(sum / 7200.0))} dB mean, peak $peak")
+            assert peak < 0.7 && db_of(std.f64.sqrt(sum / 7200.0)) > -24.0
+        }
+    }
+}
+
+test "a bell is refused, and one with a clear pitch is told by its tones between the multiples" {
+    let bell = Made { attack: 0.002, fall: 3.0, seconds: 3.0, places: [1.0, 2.0, 2.4, 3.0, 4.0, 4.5, 5.33, 6.67, 8.0, 9.3, 10.6, 11.3] }
+    let found: Option<ToneFault> = try { let _ = take_apart(48_000.0, made_sound(bell), [])?; .None } catch { f => .Some(f) }
+    assert found == .Some(.Uneven)
+    let clearer = Made { places: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.4, 8.0, 9.0, 10.0, 11.0, 12.0], ..bell }
+    let t = take_apart(48_000.0, made_sound(clearer), [])?
+    let _ = dbg("bell: stray ${t.stray}, noise ${t.noise}")
+    assert t.stray > 0.03
+}
+
+test "noise, silence, a click and a melody are refused" {
+    let seed = 3u64
+    let noise = [0.3 * audio.rng_bipolar(mut seed) for _ in 0..48_000u64]
+    let melody = made_sound(Made { seconds: 0.6 })
+    melody.append_copy(made_sound(Made { seconds: 0.6, hz: 294.0 }))
+    for (sound, why) in [
+        (noise.clone(), ToneFault.Unpitched), (Vec.filled(48_000, 0.0f32), .Short), (noise[0..600].to_vec(), .Short), ([], .Short), (move melody, .Moving)
+    ] {
+        let found: Option<ToneFault> = try { let _ = take_apart(48_000.0, sound, [])?; .None } catch { f => .Some(f) }
+        assert found == .Some(why)
+    }
+}
+
+test "opposite channels do not cancel, and the words of a note are read back whole" {
+    let left = made_sound(Made { seconds: 0.5 })
+    let right = [-x for x in left]
+    let t = take_apart(48_000.0, left, right)?
+    let words = t.words()
+    let .Some(back) = read_tones(words) else { assert false; return }
+    assert back.words() == words && back.steps() == t.steps() && (back.hz - 220.0).abs() < 0.2
+    for cut in [0u64, 8, 9, words.len() - 1] { assert read_tones(words[0..cut]).is_none() }
+    for (at, bad) in [(0u64, std.f64.NAN), (0, 0.0), (1, 0.0), (8, 0.0), (8, 1.0e5), (9, -1.0)] {
+        let broken = words.clone()
+        broken[at] = bad
+        assert read_tones(broken).is_none()
+    }
+}

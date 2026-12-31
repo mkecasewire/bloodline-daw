@@ -31,9 +31,9 @@ function fixture(channels, offset, dur) {
     memory,
     blood_alloc: () => 16,
     blood_free() {},
-    app_clip_source(handle, clip, ptr, length) {
-      if (length) new Float64Array(memory.buffer, ptr, length).set([7, offset, dur, 0, 0, 1])
-      return 6
+    app_pitch_source(handle, clip, ptr, length) {
+      if (length) new Float64Array(memory.buffer, ptr, length).set([7, offset, dur])
+      return 3
     },
     app_clip_pitch(handle, clip, ptr, length) {
       answers.push([clip, ...new Float64Array(memory.buffer, ptr, length)])

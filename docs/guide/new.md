@@ -11,6 +11,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
   over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
   [The arrangement](arrangement.md).
+- **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
+  ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
+- **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
+  as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
+- **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
+  and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
@@ -21,6 +27,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
+- **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
+  and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
+- **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
+  touch or turns the pedal round. [What comes in from MIDI…](app) Read more in [Play an instrument](playing.md).
+- **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a full version and its own
+  fill. Those in the time signature of your song come first. [Ideas](app) Read more in [Ideas](ideas.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
@@ -37,6 +49,17 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
+  Read more in [Launching loops](launcher.md).
+- **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).
+- **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no longer records
+  over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) Read more in [Recording](recording.md).
+- **Print the words with the chords above them.** The new sheet puts each chord over its syllable. Choose another key or a capo for the
+  paper, drag chords to their place, and save or open ChordPro files. [Lyrics: Sheet with words and chords…](app) Read more in
+  [Lyrics](lyrics.md).
+- **Play a plugin as a layer.** VST3 plugins and frozen tracks now sound with the keys you play and with launcher cells, and
+  effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own track.
+  [Add a layer](app) Read more in [Choose an instrument](instruments.md).
 - **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
   pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
   Read more in [Automation](automation.md).
@@ -60,6 +83,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
 - **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
   **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
+- **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen instrument track, or on a
+  new track if none is chosen. Read more in [Sound](sound.md).
+- **Make a song on a tablet with your fingers.** Hold a control to read what it does, hold a drum pad for its menu, draw on the
+  pictures in dialogs, and catch the end of a clip without aiming. Read more in [Tablets, pens and phones](touch.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
@@ -461,7 +488,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   raising pauses and breaths. Select the clips of the voice first. [Even out…](app) Read more in [Mixing](mixing.md).
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app). Compare the result with the
   original in **Clean up**. Read more in [The arrangement](arrangement.md).
-- **Cut out pauses.** Select one or more audio clips and choose **Edit audio › Cut out pauses…** to remove or split silent
+- **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. Read more in [The arrangement](arrangement.md).
 - **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the
   key of the song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in
