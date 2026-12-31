@@ -2047,8 +2047,8 @@ After each import the page tells the app which audio files came in together (`ap
 then. If at least three different ones last 40 seconds or more, and three quarters of all are as long as the longest to within a tenth, the
 status bar offers "Open as the tracks of one song". The command of that name works with all unused files of Project audio.
 
-`app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums, or everything if those
-have no beat, and hands that to `beats-worker.js`; the key comes from all but drums and effects. An even tempo is fitted through all beats and
+`app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums and hands that to
+`beats-worker.js`, and then everything, which tells where the bars begin, or all if the drums have no beat; the key comes from all but drums and effects. An even tempo is fitted through all beats and
 rounded as far as they allow. Only if they do not fit one does the song get the few tempos of `tempo_curve`. The files begin
 before a bar line of the song by as much as their first bar line is into them. Tempo, bars and key are only for a song with no other
 clips. Clips that the import itself made are replaced, if nobody has changed them. Left and right are joined before the gesture begins, so everything is

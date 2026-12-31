@@ -720,7 +720,7 @@ priv fn song_files_row(mut v: ui.View<Msg>, m: Model, row: SongFilesRow) {
         }
         .Choice { what } => { let (text, on) = m.song_files_choice(what); song_files_tick(mut v, text, "", on, w, .Set { what }) }
         .Stays => v.stack("stays", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
-            write(mut v, "Something is in the song already: it keeps its tempo, bars and key, and the files begin at the bar of the start marker.", 28.0, 6.0, w - 34.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "The song keeps its tempo, bars and key. The files begin at the bar of the start marker.", 28.0, 6.0, w - 34.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
     }
 }

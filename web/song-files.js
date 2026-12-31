@@ -4,6 +4,7 @@
 // More of a song tells nothing new.
 const MOST_S = 600
 const LOOK_AGAIN_MS = 250
+const SAME_BEAT_S = 0.07
 
 /** The recordings of `files` { id, at } together in mono, each `at` seconds after the first. Null if there is none. */
 export async function together(files, read, goesOn = () => true) {
@@ -55,6 +56,25 @@ export function beatsOf(audio, signal) {
   }).finally(() => worker.terminate())
 }
 
+/**
+ * The beats `words` with the bars of `others`, where both agree on the beats. Drums alone often do not tell the first beat of a bar from the third,
+ * but the chords do. Both are numbers of `beats_finish`.
+ */
+export function withBarsOf(words, others) {
+  const [bar, count] = words
+  if (others[0] !== bar) return words
+  const votes = new Array(bar).fill(0)
+  for (let i = 0, k = 0; i < count; i++) {
+    const time = words[2 + i]
+    while (k + 1 < others[1] && Math.abs(others[3 + k] - time) <= Math.abs(others[2 + k] - time)) k++
+    if (others[1] && Math.abs(others[2 + k] - time) < SAME_BEAT_S) votes[(others[2 + others[1] + k] - words[2 + count + i] + bar) % bar]++
+  }
+  const most = Math.max(...votes)
+  if (most * 2 <= count) return words
+  const by = votes.indexOf(most)
+  return Array.from(words, (word, i) => (i >= 2 + count && i < 2 + 2 * count ? (word + by) % bar : word))
+}
+
 /** What a search gives, or `none`: the files open without a tempo or a key too. */
 async function found(search, none) {
   try {
@@ -84,7 +104,10 @@ export async function runSongFilesJob(host, beats = beatsOf) {
       return mix && !stop.signal.aborted ? beats(mix, stop.signal) : []
     }, [])
     let words = await listen(drums)
-    if (!(words[1] > 0) && goesOn()) words = await listen(all)
+    if (goesOn() && drums.length < all.length) {
+      const others = await listen(all)
+      words = words[1] > 0 ? withBarsOf(words, others) : others
+    }
     const { key, runnerUp } = await found(async () => {
       const mix = goesOn() && await together(tones, host.read, goesOn)
       return mix ? host.key(mix, stop.signal) : {}

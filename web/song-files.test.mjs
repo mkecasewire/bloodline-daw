@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { joinSides, runSongFilesJob, together } from './song-files.js'
+import { joinSides, runSongFilesJob, together, withBarsOf } from './song-files.js'
 
 const mono = (values, rate = 4) => ({ rate, channels: [Float32Array.from(values)] })
 const audio = new Map([[1, mono([0.5, 0.5])], [2, mono([0.25, 0.25, 0.25, 0.25], 8)], [3, { rate: 4, channels: [Float32Array.of(1, 1), Float32Array.of(0, 0)] }]])
@@ -53,4 +53,11 @@ test('joined files are kept once the song has them, and dropped if the window wa
   const missing = hostOf({ make: true, pairs: [...pairs, { left: 1, right: 9, name: 'Vox' }] })
   await assert.rejects(runSongFilesJob(missing), /Vox is missing/)
   assert.deepEqual(missing.did, ['add Gtr', 'drop 50', ['done', [], []]])
+})
+
+test('the bars of all tracks go to the beats of the drums only where most beats agree', () => {
+  const words = (bar, times, places) => [bar, times.length, ...times, ...places, times.length, 0.9]
+  const drums = words(4, [0.5, 1, 1.5, 2, 2.5], [0, 1, 2, 3, 0])
+  assert.deepEqual(withBarsOf(drums, words(4, [1.02, 1.48, 2, 2.5], [3, 0, 1, 2])), words(4, [0.5, 1, 1.5, 2, 2.5], [2, 3, 0, 1, 2]))
+  for (const others of [[], words(3, [0.5, 1, 1.5], [1, 2, 0]), words(4, [], []), words(4, [0.75, 1.25, 1.75, 2.25], [2, 3, 0, 1])]) assert.equal(withBarsOf(drums, others), drums)
 })
