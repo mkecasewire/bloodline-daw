@@ -172,3 +172,24 @@ test('Stop while a file is written into a folder leaves no part of it, and one t
     assert.deepEqual([[...there], aborted, state, said, made.last(1).stage], [kept, kept.length ? 0 : 1, 0, note, stage])
   }
 })
+
+test('a cue sheet in a FLAC file is named as lost', async () => {
+  const flac = new Uint8Array(await (await convert(await wave('a.wav', { seconds: 0.5 }), { format: 'flac' })).blob.arrayBuffer())
+  // An empty block of the type of cue sheets, behind the first block.
+  const file = new Blob([flac.subarray(0, 42), Uint8Array.of(5, 0, 0, 0), flac.subarray(42)])
+  const settings = { ...CHOICES, format: 'flac' }
+  const about = async (blob) => describe(await convertFile({ wasm, sound: { rate: 44100, channels: [new Float32Array(22050).fill(0.1)] }, tags: await readTags(blob, { all: true }), settings }))
+  assert.match(await about(file), /cue sheet lost$/)
+  assert.doesNotMatch(await about(new Blob([flac])), /cue sheet/)
+})
+
+test('a file at another rate keeps its treble', async () => {
+  const hz = 15000
+  const tone = (rate, length) => Float32Array.from({ length }, (_, i) => 0.25 * Math.sin((2 * Math.PI * hz * i) / rate))
+  const made = await convertFile({ wasm, sound: { rate: 44100, channels: [tone(44100, 88200)] }, settings: { ...CHOICES, bits: 32, rate: 48000 } })
+  const { channels: [side] } = await decodeWaveBlob(x, made.blob, 0)
+  const wanted = tone(48000, 96000)
+  let worst = 0
+  for (let i = 24000; i < 72000; i++) worst = Math.max(worst, Math.abs(side[i] - wanted[i]))
+  assert.ok(20 * Math.log10(worst / 0.25) < -110, `${20 * Math.log10(worst / 0.25)} dB`)
+})

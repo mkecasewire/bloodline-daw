@@ -296,7 +296,7 @@ Turn a pile of sound files into another format without opening them in a song.
 - `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
 - Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
-- Sound with more than two channels becomes stereo.
+- Sound with more than two channels becomes stereo. A cue sheet in a FLAC file is not kept, and the list then says **cue sheet lost**.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 

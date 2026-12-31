@@ -1213,6 +1213,7 @@ const mySounds = createMySounds({
   download,
   make: renderPart,
   rate: () => audio.sampleRate(),
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),

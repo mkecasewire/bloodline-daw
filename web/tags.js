@@ -397,6 +397,7 @@ async function comments(read, at, end, out) {
     const eq = bytes.indexOf(61)
     if (eq > 0) {
       const name = ascii(bytes, 0, eq)
+      if (out.all && /^cuesheet$/i.test(name)) out.cueSheet = true
       if (/^(title|artist|bpm|tempo|key|initial ?key|album|date|year|tracknumber|tracktotal|totaltracks)$/i.test(name)) {
         const part = n <= 32 ? bytes.subarray(eq + 1) : await read(at + eq + 1, Math.min(n - eq - 1, 256), end)
         put(out, name, utf8.decode(part))
@@ -422,6 +423,7 @@ async function flac(read, size, out) {
       if (out.all) Object.assign(out, { rate: u24(b, 0) >> 4, sides: ((b[2] >> 1) & 7) + 1, bits: ((b[2] & 1) << 4) + (b[3] >> 4) + 1 })
     }
     if (type === 4) await comments(read, at, at + n, out)
+    if (type === 5 && out.all) out.cueSheet = true
     if (type === 6 && out.all && !out.picture) {
       const b = await read(at, n)
       const kind = 8 + u32(b, 4)
@@ -583,7 +585,7 @@ async function ogg(read, size, out) {
 /**
  * Read hints without decoding audio. Fields already read survive a malformed or unavailable range. With `all` come also the `album`,
  * `year`, `track` of so many `tracks`, the `picture` as a Blob, `rate`, `sides` and `bits` of the sound, and of a WAV or AIFF file the
- * `loop` { start, end }, the root as `note` and the `acid` chunk.
+ * `loop` { start, end }, the root as `note` and the `acid` chunk. `cueSheet` says that a FLAC or Ogg file has one.
  */
 export async function readTags(blob, { all = false } = {}) {
   const out = { all }

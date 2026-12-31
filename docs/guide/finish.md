@@ -51,7 +51,8 @@ changes the tone less and goes part of the way towards the loudness goal.
 4. Click the button that names the format, such as **Save WAV** or **Save MP3**. Look for your project name
    followed by **(finished)** in the download. You can save the same result in several formats.
 
-WAV, AIFF and FLAC have 24 bits and keep the sound exactly. Send one of these to a service that publishes your song. An **MP3** is
+WAV, AIFF and FLAC keep the sound without loss. Under **Bit depth**, stay with **24-bit** for a service that publishes your song. **16-bit**
+is for a CD or a service that asks for it, and a little noise (dither) keeps its quietest moments smooth. An **MP3** is
 smaller, and good for sending to friends. Compressing can lift single peaks above the limit of your goal. Bloodline
 reads an MP3, Opus or AAC file back once, shows its loudness and peaks, and says in red if they are over the limit. A higher
 **Bit rate** gets closer to it.

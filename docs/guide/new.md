@@ -875,6 +875,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Save a finished song with 16 bits.** WAV, AIFF and FLAC files of Finish for release can have 16 bits with dither, for a CD or a service
+  that asks for it. [Finish for release…](app) Read more in [Finish a mix for release](finish.md).
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).

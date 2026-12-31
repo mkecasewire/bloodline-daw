@@ -10,7 +10,7 @@ import { gather } from './gather.js'
 import { readTags } from './tags.js'
 import { instantiate, lend, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, wavPlace } from './wav-place.js'
-import { encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
+import { bringDown, encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
 
 // Below this the meter has heard nothing: silence, or less than the 400 ms that it needs.
 const UNHEARD = -70
@@ -84,8 +84,8 @@ function detailsOf({ title, artist, album, year, track, tracks, bpm, key, pictur
 /**
  * Reads a sound and, with `settings` from `app_convert_files_plan`, writes it again. `file` is a WAV or AIFF file; of any other the browser
  * has made the `sound` { rate, channels }. `tags` are those of `readTags` with `all`. Resolves to what the sound is like,
- * { seconds, rate, sides, bits, loudness }, with the new file as `blob`. `held` says that its peaks kept it from its goal. A file that
- * cannot be read here gives { unread }. If only the page can write the format, the `mix` and its `tags` come instead of the `blob`.
+ * { seconds, rate, sides, bits, loudness }, with the new file as `blob`. `held` says that its peaks kept it from its goal, and
+ * `cueSheet` that the old file has a cue sheet, which no new one gets. A file that cannot be read here gives { unread }. If only the page can write the format, the `mix` and its `tags` come instead of the `blob`.
  */
 export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
   const module = await WebAssembly.compile(wasm)
@@ -107,7 +107,9 @@ export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
   const [from, to] = cut ? soundingPart(channels, rate, cut, known) : [0, whole]
   if (to - from < whole) channels = channels.map((side) => side.subarray(from, to))
   const newRate = rateOf(format, Math.min(FASTEST, Math.max(SLOWEST, settings.rate || rate)))
-  let mix = await resampleMix({ blocks: twoSides(channels), frames: to - from }, rate, newRate)
+  const cutOut = { blocks: twoSides(channels), frames: to - from }
+  const better = rate !== newRate && await bringDown(instantiate(module), cutOut, rate, newRate, Math.max(1, Math.round((cutOut.frames * newRate) / rate)))
+  let mix = better || await resampleMix(cutOut, rate, newRate)
   sound.channels = channels = null
   const { frames } = mix
   const moved = (frame) => Math.min(frames, Math.round(((frame - from) * newRate) / rate))
@@ -129,7 +131,7 @@ export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
     if (!((format === 'wav' || format === 'aiff') && bits === 32)) loudness -= 20 * Math.log10(Math.max(1, mix.peak))
   }
   mix.mono = mono
-  const made = { seconds: frames / newRate, rate: newRate, sides: mono ? 1 : 2, loudness, held }
+  const made = { seconds: frames / newRate, rate: newRate, sides: mono ? 1 : 2, loudness, held, cueSheet: tags.cueSheet }
 
   const details = detailsOf(tags)
   const { x } = new Engine(module, newRate)
@@ -214,11 +216,12 @@ function lasting(seconds) {
 }
 
 /** What a file is like, in words for the list. */
-export function describe({ seconds, rate, sides, bits, loudness, held }) {
+export function describe({ seconds, rate, sides, bits, loudness, held, cueSheet }) {
   return [
     lasting(seconds), `${Number((rate / 1000).toFixed(3))} kHz`, bits && `${bits}-bit`,
     sides === 1 ? 'Mono' : sides === 2 ? 'Stereo' : sides && `${sides} channels`,
     loudness > UNHEARD ? `${number(loudness, 1)} LUFS${held ? ', held by its peaks' : ''}` : loudness !== undefined && 'Silent',
+    cueSheet && 'cue sheet lost',
   ].filter(Boolean).join(' · ')
 }
 

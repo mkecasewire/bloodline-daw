@@ -73,6 +73,15 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     worker.onmessageerror = () => fail('Could not read the clip tool result')
     worker.onmessage = ({ data }) => {
       if (job !== current || job.after) return
+      if (data?.nothing && part?.others) {
+        // The app leaves this clip out when it gets the same recording back.
+        job.after = { ...job.before, nothing: true }
+        worker.terminate()
+        job.worker = null
+        report(named(job, `${data.error}. It is left as it was.`))
+        job.resolve(true)
+        return progress(1)
+      }
       if (data?.error) return fail(data.error)
       if (Number.isFinite(data?.progress)) {
         // Reserve 1 for a result that can actually be heard and applied.
@@ -128,14 +137,14 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      imported = await importSample(result.settings?.name ?? job.tool, sample)
-      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
+      imported = result.nothing ? { id: result.sample } : await importSample(result.settings?.name ?? job.tool, sample)
+      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, result.nothing ? null : sample)) {
         throw Error('The clip could not be replaced')
       }
       stop()
       return true
     } catch (error) {
-      imported?.cancel()
+      imported?.cancel?.()
       if (job === current) {
         job.applying = false
         progress(1)
@@ -239,7 +248,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       const before = jobs.before
       if (original !== before.sample || from !== before.offset || length !== before.dur) return false
       if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
-      store.putSample(id, sample)
+      if (sample) store.putSample(id, sample)
       return true
     },
     // What "Correct pitch", "Remove a sound", "Tidy a voice" or "Cover a word" heard, for their panels.

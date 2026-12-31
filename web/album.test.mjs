@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { albumFiles, assemble, readTrack } from './album.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
+import { convertChannels } from './wav.js'
 
 const module = await WebAssembly.compile(await readFile(process.env.ALBUM_ENGINE || new URL('../dist/engine.wasm', import.meta.url)))
 const rate = 48000
@@ -104,6 +105,20 @@ test('a song with a finished stretched clip is read, and one whose stretch was d
   assert.ok(Math.abs(blocks[5][0][0] / 0.25 - 1) < 0.01, String(blocks[5][0][0]))
   samples.delete(stretched)
   await assert.rejects(read(), /stretched clips as a WAV first/)
+})
+
+test('a recording at another rate is brought to that of the album with the better filter', async () => {
+  const x = instantiate(module)
+  const channels = [Float32Array.from({ length: 4410 }, (_, i) => Math.sin(2 * i))]
+  // One device sample, recording 1.
+  const plan = new Float64Array(200)
+  plan[11] = plan[20] = 1
+  const host = { x, withHiddenApp: () => plan, store: { wholeSong: async () => ({ missing: 0, samples: new Map([[1, { rate: 44100, channels }]]) }) } }
+  let written
+  // It has enough once it has heard the recording.
+  const engine = { x, begin: () => true, write: (id, at, parts) => { written = parts[0].slice(); throw Error('enough') } }
+  await assert.rejects(readTrack(track('Old'), host, engine, new AbortController().signal), /enough/)
+  assert.deepEqual(written, (await convertChannels(x, channels, 44100, rate))[0])
 })
 
 test('stopping inside a read neither publishes the song nor starts the next one', async () => {

@@ -8,7 +8,7 @@ import { flacTags, wavTags } from './file-tags.js'
 import { fileName } from './stems.js'
 import { toEars } from './to-ears.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
-import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
+import { convertChannels, encodeFlac, encodeWav, renderMix } from './wav.js'
 
 export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
@@ -50,7 +50,7 @@ export async function readTrack(track, host, engine, signal) {
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)
     if (!sample) throw Error('A recording is missing. Try exporting the song as a WAV first.')
-    const channels = resampleChannels(sample.channels, sample.rate, RATE)
+    const channels = await convertChannels(engine.x, sample.channels, sample.rate, RATE, signal)
     if (!engine.begin(id, channels.length, channels[0].length)) throw Error('There is too much audio in this song.')
     for (const { at, parts } of chunks(channels)) {
       signal.throwIfAborted()

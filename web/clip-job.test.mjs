@@ -123,6 +123,17 @@ test('for several clips a tool gets more of the recording, only the clip is hear
   assert.deepEqual(errors, ['Voice: No hum'])
 })
 
+test('of several clips one with nothing to repair gives its own recording back, and no other is stored', async (t) => {
+  const { jobs, workers, errors, imported } = setup(t, { read: async () => ({ channels: [new Float32Array(480)], rate: 48000, offset: 0, dur: 0.01, sample: 5 }), replace: (...given) => replaced.push(given) })
+  const replaced = []
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.01, name: 'Voice', others: true } })
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.deepEqual([replaced, imported, errors], [[[3, 5, 0, 0.01, null]], [], ['Voice: No hum. It is left as it was.']])
+})
+
 test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
   const rate = 44100
   const channels = [new Float32Array(14991).fill(0.5)]
