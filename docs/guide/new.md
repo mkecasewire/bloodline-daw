@@ -538,6 +538,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
+- **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
+  drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct

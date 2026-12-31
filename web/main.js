@@ -18,6 +18,7 @@ import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
+import { createUnmix } from './desktop-unmix.js'
 import { harmony } from './listen.js'
 import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedSounds } from './builtin.js'
 import { createFolderKits } from './kit-from-folder.js'
@@ -765,7 +766,14 @@ const strays = createStrays({
   cancel: (id) => appFailed || ui.exports.app_import_cancel(ui.handle, id),
   changed: () => ui.wake(),
 })
-const listening = connectListening({ ui: () => ui, store, enqueue, report: show, preview: () => audio.preview })
+const unmix = createUnmix({
+  onState({ state, bytes, have, room }) {
+    if (!ui || appFailed) return
+    ui.exports.app_unmix_state(ui.handle, state === 'ready', bytes, have, room)
+    ui.wake()
+  },
+})
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show, preview: () => audio.preview, unmix })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = tool(show, async () => (await import('./hear-notes.js')).createHearNotes({ ui: () => ui, store, report: show }), 'stop')
 const findPitch = tool(show, async () => (await import('./clip-pitch.js')).createClipPitch({ ui: () => ui, store }))
@@ -1880,6 +1888,7 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
@@ -2107,7 +2116,8 @@ function perform(effect, argument) {
     const text = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_song_folder(ui.handle, ptr, n)))
     return enqueue(() => fileSongs(effect, argument, text))
   }
-  if (effect >= 60 && effect <= 64) return listening(effect, argument)
+  if (effect === 472 && !argument) return settle(unmix.remove())
+  if ((effect >= 60 && effect <= 64) || effect === 471 || effect === 472) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
   if (effect === VERSIONS.restore) return hold.replace('Bringing the version back…', (wanted) => versions(effect, argument, wanted), () => enqueue(() => versions()))

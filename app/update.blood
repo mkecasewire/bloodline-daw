@@ -340,7 +340,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
-    if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    if m.listening.source.is_some() && !listen_valid(m) {
+        if m.listening.action == .AI && !same_listen_clip(m) { m.notice = "The clip changed or was deleted. Split its parts again." }
+        close_listen(mut m)
+    }
     m.reduce()
     if exporting != (m.menu is .Export) && m.song.project().video.is_some() {
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
