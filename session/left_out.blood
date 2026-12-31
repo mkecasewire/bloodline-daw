@@ -19,7 +19,8 @@ pub fn Session.left_out(s: Session, rate: f64) -> Vec<u32> {
     let at = 20 + 6 * tracks + 6 * count
     for k in 0..count {
         let row = 20 + 6 * tracks + 6 * k
-        let role = plan[row + 2].to_u64()
+        // Above it is the branch of a Split.
+        let role = plan[row + 2].to_u64() % 65_536
         let settings = plan[row + 4].to_u64()
         ids.push(plan[row].to_u32())
         effects.push(catalog.LateEffect {

@@ -307,6 +307,21 @@ pub fn read_aaf(data: [u8]) -> u32 {
     0
 }
 
+/// Reads voices of a DX7. 0 read, 2 refused, or `BAD_OUTPUT`: a number that its synth does not have.
+@export("read_sysex")
+pub fn read_sysex(data: [u8]) -> u32 {
+    let f = sysex.read(data) catch { sysex.Refused { .. } => return 2 }
+    if f.voices.is_empty() || f.voices.len() > sysex.MAX_VOICES { return BAD_OUTPUT }
+    for v in f.voices {
+        if v.name.len() > 10 || v.algorithm > 31 || v.feedback > 7 || v.lfo_speed > 99 || v.lfo_pitch > 99 || v.lfo_wave > 5 || v.lfo_sense > 7 || v.transpose > 48 { return BAD_OUTPUT + 1 }
+        for o in v.ops {
+            if o.rates.any({ x => x > 99 }) || o.levels.any({ x => x > 99 }) || o.level > 99 || o.velocity > 7 || o.rate_scale > 7 { return BAD_OUTPUT + 2 }
+            if o.coarse > 31 || o.fine > 99 || o.detune > 14 || o.break_key > 99 || o.curves.any({ x => x > 3 }) || o.depths.any({ x => x > 99 }) { return BAD_OUTPUT + 3 }
+        }
+    }
+    0
+}
+
 /// Checks that everything the LMMS reader returns is finite, in range and names what exists.
 @export("read_lmms")
 pub fn read_lmms(data: [u8]) -> u32 {
@@ -332,6 +347,24 @@ pub fn read_lmms(data: [u8]) -> u32 {
 priv fn lmms_moves(xs: [lmms.Move]) -> bool {
     for i in 0..xs.len() { if !time(xs[i].beat) || !xs[i].value.is_finite() || i > 0 && xs[i].beat < xs[i - 1].beat { return false } }
     true
+}
+
+/// Checks that everything the reader of Hydrogen returns is finite, in range and names what exists.
+@export("read_hydrogen")
+pub fn read_hydrogen(data: [u8]) -> u32 {
+    let s = hydrogen.read(data) catch { hydrogen.Refused { .. } => return 2 }
+    if !time(s.bpm) || s.bpm == 0.0 || !time(s.gain) || !(s.late <= 1.0) || !(s.uneven <= 1.0) { return BAD_OUTPUT }
+    for i in s.instruments {
+        if !time(i.gain) || !(i.pan.abs() <= 1.0) || !time(i.decay) { return BAD_OUTPUT }
+        for l in i.layers { if !time(l.low) || !(l.high >= l.low && l.high <= 1.0) || !time(l.gain) || !l.pitch.is_finite() { return BAD_OUTPUT } }
+    }
+    for x in s.sections {
+        if !(x.length > 0.0) || !time(x.length) { return BAD_OUTPUT }
+        for n in x.notes { if n.instrument >= s.instruments.len() || !time(n.start) || n.start >= x.length || !time(n.length) || !(n.velocity > 0.0 && n.velocity <= 1.0) || !(n.chance >= 0.0 && n.chance <= 1.0) { return BAD_OUTPUT } }
+    }
+    for k in s.order { if k >= s.sections.len() { return BAD_OUTPUT } }
+    for i in 0..s.tempos.len() { if !time(s.tempos[i].0) || !time(s.tempos[i].1) || i > 0 && !(s.tempos[i].0 > s.tempos[i - 1].0) { return BAD_OUTPUT } }
+    0
 }
 
 /// Reads sheet music and checks the notes and marks as they are played. 0 read, 2 refused, or `BAD_OUTPUT`.

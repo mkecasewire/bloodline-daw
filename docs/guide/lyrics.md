@@ -43,7 +43,7 @@ during a take, but words and times cannot be changed until you stop. Press **Esc
 ## Open and save files
 
 **Import…** opens an `.lrc` or `.srt` file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. Karaoke files come in [with their notes](#sing-to-a-karaoke-file). The buttons beside **Save as** make a file. They are also in the **Export…** window.
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |

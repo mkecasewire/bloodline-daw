@@ -201,7 +201,7 @@ instrument changes within a track, the notes from there get a track of their own
 
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
-the song, and words become its [lyrics](lyrics.md#sing-to-a-karaoke-file) with their times. Other controllers do not
+the song, and words become its [lyrics](lyrics.md) with their times. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
@@ -379,6 +379,25 @@ What comes along:
 
 Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
 project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
+
+## Open songs and kits of Hydrogen
+
+Hydrogen is a free drum machine with many free kits. Drop a song (`.h2song`) or a kit (`.h2drumkit`) on the window, or press
+**Ctrl+K** and choose [Import from Hydrogen…](app). The preview names the licence, if the file has one, and what changes or stays
+behind. Nothing happens until you choose **Import**.
+
+- A **kit** becomes a new track in the open song, and one undo takes it away again. Its instruments go on the pads of the
+  **Drum machine**, with their level, pan, pitch and mute groups. A kit of more than 16 instruments takes more tracks.
+- A **song** becomes a new song, and the one you have open stays in **Songs…**. Each pattern is a clip, in the order of the song.
+  Copies of a pattern are linked, so a change to one changes them all. Swing, chances and changes of tempo come along, and human
+  touch becomes the effect of that name.
+- A song only names its recordings. Drop its kit or the folder with the recordings together with the song, or add them in the
+  preview with **Add kit or recordings**. Missing recordings stay silent.
+- If there is only one instrument, the **Sampler** plays all its layers by strength, and notes keep their pitch. A pad plays
+  the loudest layer, and the preview says which one.
+
+Filters, effects, further microphones, volume curves and the pitch of single notes on pads do not come along. A kit can
+be up to 512 MiB when unpacked. A damaged kit, or one with a file outside its own folder, is refused.
 
 ## Open a tracker module
 

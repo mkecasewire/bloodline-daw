@@ -264,7 +264,8 @@ export async function finishedFiles(engine, name, tracks, set, signal, report = 
   ]
 }
 
-function findBeats(sound, signal) {
+/** Listens to a finished file in a worker and returns the words of `beats_finish`. */
+export function findBeats(sound, signal) {
   const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
   return new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
