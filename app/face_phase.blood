@@ -4,6 +4,7 @@ namespace app;
 pub const PHASE_FACE: (f64, f64) = (1080.0, 542.0)
 
 priv const BEND_INK: u32 = 0xeff5ff
+priv const PHASE_FACE_SHAPES: [(str, f64); 3] = [("Volume", 10.0), ("Bend", 366.0), ("Pitch", 722.0)]
 
 priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32) {
     let index = catalog.PHASE_BEND_A + side
@@ -40,10 +41,8 @@ priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32)
 
 priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape: u64) {
     let first = phase_shape_first(shape)
-    let name = ["Volume", "Bend", "Pitch"][shape]
+    let (name, left) = PHASE_FACE_SHAPES[shape]
     let (line, each) = m.phase_line(x, first, 348.0, 98.0)
-    let left = 10.0 + 356.0 * shape.to_f64()
-    write(mut v, name, left, 338.0, 120.0, 16.0, BEND_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     at_place(mut v, 30 + shape, left, 358.0) { mut v =>
         v.stack("curve", ui.Box { w: px(348.0), h: px(98.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 348.0, 98.0, rgb(0x0c1421))
@@ -56,7 +55,6 @@ priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape
             }
         }
     }
-    block(mut v, left, 456.0, 348.0, 72.0, rgb(BASE))
     for step in 0..PHASE_STEPS {
         let pos = left + 58.0 * step.to_f64()
         let key = 100 + shape * 20 + step.to_u64()
@@ -69,6 +67,11 @@ priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape
 
 pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 1080.0, 542.0, rgb(0x202d40))
+    // A stack accepts paint only before its first child, including the scopes.
+    for (name, left) in PHASE_FACE_SHAPES {
+        write(mut v, name, left, 338.0, 120.0, 16.0, BEND_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        block(mut v, left, 456.0, 348.0, 72.0, rgb(BASE))
+    }
     phase_scope(mut v, m, x, 0)
     phase_scope(mut v, m, x, 1)
     let knobs: [(u32, str)] = [

@@ -34,10 +34,7 @@ priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         write(mut v, ["01    WAVE", "02    PITCH STEPS", "03    VOLUME"][i], left, 26.0, 260.0, 16.0, LCD_DARK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         for k in 0..5 { block(mut v, left, 48.0 + 20.0 * k.to_f64(), 280.0, 1.0, rgb(0xa8c67c)) }
     }
-    let drawn = x.params[catalog.CHIP_WAVE.to_u64()] == 3.0
-    if drawn {
-        at_place(mut v, 1, 36.0, 46.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 280.0, 88.0) }
-    } else {
+    if x.params[catalog.CHIP_WAVE.to_u64()] != 3.0 {
         let wave = chip_wave(x.params)
         for i in 0..64 {
             let y = std.f64.round(4.0 * wave[i * 4])
@@ -70,16 +67,37 @@ priv fn pocket_key(mut v: ui.View<Msg>, x: session.Device, index: u32, choice: u
 pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 960.0, 520.0, rgb(0x353449))
     block(mut v, 0.0, 510.0, 960.0, 10.0, rgb(0x252538))
+    // Finish painting the display and case before adding any controls to this stack.
     pocket_lcd(mut v, m, x)
+    let own = chip_owns_list(x.params)
+    if own {
+        for i in 0..3 {
+            write(mut v, ["Pitch", "Level", "Width"][i], 554.0, 250.0 + 84.0 * i.to_f64(), 100.0, 14.0, POCKET_INK, ui.Font.sized(11.0, 0))
+        }
+    } else {
+        for i in 0..12 {
+            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 296.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
+        }
+        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 452.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
+    }
+    if x.params[catalog.CHIP_WAVE.to_u64()] == 3.0 {
+        at_place(mut v, 1, 36.0, 46.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 280.0, 88.0) }
+    }
     for i in 0..4 {
         let left = 24.0 + 78.0 * i.to_f64()
         at_place(mut v, 10 + i, left, 164.0) { mut v => pocket_key(mut v, x, catalog.CHIP_WAVE, i, catalog.CHIP_WAVES[i], 74.0) }
         at_place(mut v, 14 + i, left, 202.0) { mut v => pocket_key(mut v, x, catalog.CHIP_PULSE, i, catalog.CHIP_PULSES[i], 74.0) }
     }
+    // Give Seventh chord and Fifth and octave room by borrowing from the shorter choices.
+    let widths: [f64; 7] = [72.0, 83.0, 86.0, 100.0, 104.0, 67.0, 55.0]
+    let left: f64 = 346.0
     for i in 0..catalog.CHIP_LISTS.len() {
-        at_place(mut v, 20 + i, 346.0 + (i % 7).to_f64() * 85.0, 164.0 + (i / 7).to_f64() * 38.0) { mut v =>
-            pocket_key(mut v, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 81.0)
+        let column = i % widths.len
+        if column == 0 { left = 346.0 }
+        at_place(mut v, 20 + i, left, 164.0 + (i / widths.len).to_f64() * 38.0) { mut v =>
+            pocket_key(mut v, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], widths[column])
         }
+        left += widths[column] + 4.0
     }
     let knobs: [(u32, str)] = [
         (catalog.CHIP_ATTACK, "Attack"), (catalog.CHIP_DECAY, "Decay"), (catalog.CHIP_SUSTAIN, "Sustain"), (catalog.CHIP_RELEASE, "Release")
@@ -87,7 +105,6 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         (catalog.CHIP_VIBRATO, "Vibrato"), (catalog.CHIP_VIBRATO_SPEED, "Speed"), (catalog.CHIP_VIBRATO_DELAY, "Delay")
         (catalog.CHIP_GLIDE, "Glide"), (catalog.CHIP_VELOCITY, "Velocity"), (catalog.CHIP_OWN_STEPS, "Steps"), (catalog.CHIP_OWN_BACK, "Repeat")
     ]
-    let own = chip_owns_list(x.params)
     for i in 0..knobs.len() {
         if !own && i >= 12 { continue }
         let (index, name) = knobs[i]
@@ -108,13 +125,7 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for i in 0..3 {
             let first = [catalog.CHIP_OWN_PITCH, catalog.CHIP_OWN_LEVEL, catalog.CHIP_OWN_PULSE][i]
             let y = 250.0 + 84.0 * i.to_f64()
-            write(mut v, ["Pitch", "Level", "Width"][i], 554.0, y, 100.0, 14.0, POCKET_INK, ui.Font.sized(11.0, 0))
             at_place(mut v, 70 + i, 554.0, y + 16.0) { mut v => newer_columns(mut v, m, x, first, 16, 380.0, 60.0) }
         }
-    } else {
-        for i in 0..12 {
-            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 296.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
-        }
-        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 452.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
     }
 }
