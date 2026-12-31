@@ -326,7 +326,7 @@ after it the song has its own tempo again. If something in the song cannot follo
 the same beats, and the bottom line says so.
 
 Notes that you played over a cell of notes join its clips, and end where those end. Elsewhere on the track they get a clip of their
-own. The wheels are not written: record them [into a cell](#record-a-loop) or into the song.
+own. The wheels are not written: record them into a cell or into the song.
 
 Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
