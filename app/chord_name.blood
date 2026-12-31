@@ -6,6 +6,8 @@ namespace app;
 @derive(Eq)
 pub struct NamedChord { pub name: str, pub other: str }
 
+priv fn NamedChord.called(c: NamedChord, names: NoteNames) -> NamedChord { NamedChord { name: names.shown(c.name), other: names.shown(c.other) } }
+
 // One way to read the notes. The lowest `cost` is the likeliest.
 priv struct ChordFit { name: str, cost: i32, two: bool }
 
@@ -173,7 +175,7 @@ pub fn Roll.chord(r: Roll) -> Option<NamedChord> {
             if start + n.length > at && !r.is_switch(n.pitch) { hold_chord(mut held, n) }
         }
     }
-    name_held(held, r.key_named)
+    if name_held(held, r.key_named) is .Some(c) { .Some(c.called(r.note_names)) } else { .None }
 }
 
 /// Whether the button that keeps the chords has room beside the notes, `down` pixels lower than for a clip alone.
@@ -185,7 +187,7 @@ pub fn Roll.chords_fit(r: Roll, down: f64) -> bool {
 
 /// The chords of notes between two beats of the song as a line such as "Chords: bar 1 C Am7, bar 3 F", or "" without any.
 /// `origin` is where beat 0 of the notes lies. A chord is written where it begins, and again only after another one.
-pub fn chord_line(list: [notes.Note], origin: f64, from: f64, to: f64, meter: session.Meter, key: Option<session.SongKey>) -> str {
+pub fn chord_line(names: NoteNames, list: [notes.Note], origin: f64, from: f64, to: f64, meter: session.Meter, key: Option<session.SongKey>) -> str {
     let all = [n for n in list if !n.mute && origin + n.start < to && origin + n.start + n.length > from]
     all.sort_by { a, b => a.start.cmp(b.start) }
     let out = std.text.Builder.new()
@@ -210,7 +212,7 @@ pub fn chord_line(list: [notes.Note], origin: f64, from: f64, to: f64, meter: se
         if c.name == last || c.name.contains("(no5)") { continue }
         let now = std.f64.floor(meter.bars(first) + 0.001).to_u64() + 1
         out.push_str(if bar == 0 { "Chords: bar $now " } else if now != bar { ", bar $now " } else { " " })
-        out.push_str(c.name)
+        out.push_str(names.shown(c.name))
         last = c.name.clone()
         bar = now
     }
@@ -232,7 +234,7 @@ pub fn Model.keep_chords(mut m: Model) {
         else { m.notice = "Select a note clip first."; return }
     m.stale = true
     if m.plays_drums(track) { m.notice = "Drums have no chords."; return }
-    let line = chord_line(m.song.sounding(track, list), from - offset, from, from + dur, m.bars(), m.song.song_key())
+    let line = chord_line(m.prefs.notes, m.song.sounding(track, list), from - offset, from, from + dur, m.bars(), m.song.song_key())
     if line.is_empty() { m.notice = "No chords found. They need notes that sound together."; return }
     let old = m.song.notepad()
     let text = if old.trim().is_empty() { line } else if old.ends_with("\n") { "$old$line" } else { "$old\n$line" }
@@ -255,7 +257,7 @@ priv fn some_held(m: Model) -> bool {
 /// The chord that is played by hand on a track, if keys are held.
 pub fn Model.played_chord(m: Model, track: u32) -> Option<NamedChord> {
     if track == 0 || !some_held(m) || m.plays_drums(track) { return .None }
-    name_held(m.live_play.held, m.song.song_key())
+    if name_held(m.live_play.held, m.song.song_key()) is .Some(c) { .Some(c.called(m.prefs.notes)) } else { .None }
 }
 
 /// Draws the held keys on a small keyboard with every key, and the chord above it. Nothing while no key is held.

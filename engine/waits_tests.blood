@@ -103,7 +103,9 @@ priv fn wait_values(ps: [catalog.Param], mut seed: u64) -> Vec<f64> {
     let out: Vec<f64> = []
     for p in ps {
         let part = 0.5 + 0.5 * audio.rng_bipolar(mut seed).to_f64()
-        out.push(if p.name is "Mix" | "Level" | "Output" || part < 0.4 { p.default } else if part < 0.5 { p.min } else if part < 0.6 { p.max } else { wait_other(p, p.default, mut seed) })
+        // Stop and start has to stop within the few beats of the sound, and let go again.
+        if p.name == "By itself" { out.push(1.0); continue }
+        out.push(if p.name is "Mix" | "Level" | "Output" | "Stop" || part < 0.4 { p.default } else if part < 0.5 { p.min } else if part < 0.6 { p.max } else { wait_other(p, p.default, mut seed) })
     }
     out
 }

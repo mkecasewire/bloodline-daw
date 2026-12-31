@@ -1,3 +1,5 @@
+import { shownKey } from './note-names.js'
+
 // Open strings in playing order, from the string closest to the player to the farthest.
 export const tunings = {
   Guitar: [40, 45, 50, 55, 59, 64],
@@ -24,7 +26,7 @@ export function nearestString(tuning, hz, reference = 440) {
     }
     midi = tuning[index]
   }
-  const note = names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1)
+  const note = shownKey(names[((midi % 12) + 12) % 12], midi)
   return { index, midi, note, cents: 100 * (key - midi) }
 }
 
