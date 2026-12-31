@@ -35,7 +35,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
   **Import › Put files where recorded** beside the project name.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
-- Bloodline knows the times until you close or reload the page or open another song.
+- Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
 
 ## Which files work
 
@@ -357,7 +357,7 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser.
+WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
-on note lines come across, but slides, plugin sounds, effects and sample loops do not.
+on note lines come across, but slides, plugin sounds and effects do not.
