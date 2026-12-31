@@ -152,6 +152,12 @@ priv fn throw_set(mut u: Throw, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index.to_u32() {
         catalog.THROW_THROW => { u.pressed = value >= 0.5; throw_open(mut u, snap) }
+        // The capture ring keeps moving while detection is off. Drop only the pending word, leaving any replay and tail intact.
+        catalog.THROW_AUTO => if value < 0.5 {
+            u.in_sound = false
+            u.sound_frames = 0
+            u.silent_frames = 0
+        }
         catalog.THROW_ECHO_TIME | catalog.THROW_FREE_MS => tap_to(mut u.delay, throw_delay_frames(u, u.bpm), snap)
         catalog.THROW_FEEDBACK => glide_to(mut u.feedback, std.num.clamp(value / 100.0, 0.0, 0.95), n)
         catalog.THROW_ROOM => glide_to(mut u.room, std.num.clamp(value / 100.0, 0.0, 1.0), n)

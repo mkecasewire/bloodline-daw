@@ -134,6 +134,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BADLINE => [(0, 1.0), (1, 80.0), (3, 4.0), (4, 100.0)]
         catalog.ENDLESS => [(catalog.ENDLESS_EVERY.to_u64(), 1.0), (catalog.ENDLESS_KIND.to_u64(), 1.0), (catalog.ENDLESS_MIX.to_u64(), 80.0)]
         catalog.CROWD => [(catalog.CROWD_PEOPLE.to_u64(), 12.0), (catalog.CROWD_FAR.to_u64(), 3.0), (catalog.CROWD_MIX.to_u64(), 80.0)]
+        catalog.THROW => [(catalog.THROW_THROW.to_u64(), 1.0), (catalog.THROW_ECHO_TIME.to_u64(), 0.0), (catalog.THROW_MIX.to_u64(), 80.0)]
         catalog.STOPPER => [(catalog.STOPPER_STOP_LENGTH.to_u64(), 0.0), (catalog.STOPPER_STOP_TIME.to_u64(), 0.05), (catalog.STOPPER_START_TIME.to_u64(), 0.05), (catalog.STOPPER_BACK.to_u64(), 0.1)]
         catalog.PHASEFIT => [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 1.37), (catalog.FIT_TURN, 2.0), (catalog.FIT_AT, 200.0), (catalog.FIT_MIX, 80.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
