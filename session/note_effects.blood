@@ -42,7 +42,7 @@ priv fn harmonies(p: Project, placed: bool) -> Vec<(f64, f64)> {
 }
 
 priv fn is_drum_track(t: Track) -> bool {
-    t.effects.view_of().any({ d => d.on && (d.kind == catalog.DRUMS || d.kind == catalog.DRUM_SYNTH) })
+    t.instrument is .Some(d) && d.on && catalog.is_drums(d.kind)
 }
 
 priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 6]>], except_idx: u64) -> Vec<(f64, f64)> {
@@ -50,9 +50,15 @@ priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 6]>], except_idx: u64)
     for k in 0..p.tracks.len() {
         if k == except_idx || p.tracks[k].mute || !is_drum_track(p.tracks[k]) { continue }
         for r in rows[k] {
-            if r[2] == 35.0 || r[2] == 36.0 { beats.push(r[5]) }
+            let key = notes.odds_key(r[2].to_u64())
+            if key == 35 || key == 36 { beats.push(r[5]) }
         }
     }
+    kick_course(move beats)
+}
+
+// Several kits can hit together. Trigger only one bass note at that beat.
+priv fn kick_course(move beats: Vec<f64>) -> Vec<(f64, f64)> {
     beats.sort_by { a, b => a.cmp(b) }
     let out: Vec<(f64, f64)> = []
     for b in beats {
@@ -64,7 +70,7 @@ priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 6]>], except_idx: u64)
 priv fn kick_beats_from_lists(p: Project, lists: Vec<NoteList>, except_track: u32) -> Vec<(f64, f64)> {
     let beats: Vec<f64> = []
     for c in p.clips {
-        if c.track == except_track { continue }
+        if c.track == except_track || c.mute.is_some() { continue }
         let .Some(t) = track_index(p, c.track) else { continue }
         if p.tracks[t].mute || !is_drum_track(p.tracks[t]) { continue }
         let .Some(k) = list_index(lists, c.sample) else { continue }
@@ -77,12 +83,27 @@ priv fn kick_beats_from_lists(p: Project, lists: Vec<NoteList>, except_track: u3
             beats.push(start)
         }
     }
-    beats.sort_by { a, b => a.cmp(b) }
-    let out: Vec<(f64, f64)> = []
-    for b in beats {
-        if out.is_empty() || b > out[out.len() - 1].0 + TOUCH { out.push((b, 1.0)) }
+    kick_course(move beats)
+}
+
+// Cells have no timeline position. Read the matching row in clip-local beats,
+// including cells stored after the bass and excluding Stops and covered tracks.
+priv fn cell_kicks(p: Project, lists: Vec<NoteList>, take: Take, cell: Cell) -> Vec<(f64, f64)> {
+    let beats: Vec<f64> = []
+    for c in p.cells {
+        if c.row != cell.row || c.track == cell.track || take.covers(c.track) { continue }
+        let .Some(x) = c.clip else { continue }
+        let .Some(t) = track_index(p, c.track) else { continue }
+        if x.mute.is_some() || p.tracks[t].mute || !is_drum_track(p.tracks[t]) { continue }
+        let .Some(k) = list_index(lists, x.sample) else { continue }
+        let xs: view Vec<notes.Note> = lists[k].notes
+        let (from, to) = part(xs, x.offset, x.dur)
+        for j in from..to {
+            let n = xs[j]
+            if !n.mute && (n.pitch == 35 || n.pitch == 36) { beats.push(std.f64.max(0.0, n.start - x.offset)) }
+        }
     }
-    out
+    kick_course(move beats)
 }
 
 /// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
