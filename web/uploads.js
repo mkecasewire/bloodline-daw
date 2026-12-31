@@ -40,33 +40,39 @@ export function neededAt(clips, at, now) {
  * (1) playhead + lookahead, (2) loop range, (3) clip starts.
  */
 export function neededPieces(clips, pieceFrames, rate, totalFrames, playhead, loop = null) {
-  if (!(totalFrames > 0) || !(pieceFrames > 0) || !(rate > 0)) return []
+  return [...piecePriorities(clips, pieceFrames, rate, totalFrames, playhead, loop).keys()]
+}
+
+// The same priority must mean the same thing across all recordings sharing the budget.
+const PLAYING = 0, AHEAD = 1, LOOP = 2, START = 3
+function piecePriorities(clips, pieceFrames, rate, totalFrames, playhead, loop) {
+  const order = new Map()
+  if (!(totalFrames > 0) || !(pieceFrames > 0) || !(rate > 0)) return order
   const numPieces = Math.ceil(totalFrames / pieceFrames)
-  if (!clips || !clips.length) return Array.from({ length: numPieces }, (_, i) => i)
-
-  const seen = new Set()
-  const order = []
-  const add = (piece) => {
-    const clamped = Math.max(0, Math.min(numPieces - 1, piece))
-    if (seen.has(clamped)) return
-    seen.add(clamped)
-    order.push(clamped)
+  if (!clips?.length) {
+    for (let i = 0; i < numPieces; i++) order.set(i, START)
+    return order
   }
-  const addRange = (fromFrame, toFrame) => {
-    const first = Math.floor(Math.max(0, Math.min(totalFrames - 1, fromFrame)) / pieceFrames)
-    const last = Math.floor(Math.max(0, Math.min(totalFrames - 1, toFrame)) / pieceFrames)
-    for (let p = first; p <= last; p++) add(p)
+  const index = frame => Math.floor(Math.max(0, Math.min(totalFrames - 1, frame)) / pieceFrames)
+  const addRange = (fromFrame, toFrame, priority) => {
+    const last = index(toFrame)
+    for (let p = index(fromFrame); p <= last; p++) if (!order.has(p)) order.set(p, priority)
   }
 
+  for (const { start, offset, dur, speed } of clips) {
+    if (playhead >= start && playhead < start + dur) {
+      order.set(index((offset + (playhead - start) * speed) * rate), PLAYING)
+    }
+  }
   const lookahead = pieceFrames / rate
   // 1. Playhead + lookahead
   for (const { start, offset, dur, speed } of clips) {
     if (playhead >= start && playhead < start + dur) {
       const from = (offset + (playhead - start) * speed) * rate
       const to = (offset + Math.min(dur, playhead - start + lookahead) * speed) * rate
-      addRange(from, Math.max(from, to))
+      addRange(from, Math.max(from, to), AHEAD)
     } else if (start > playhead && start <= playhead + lookahead) {
-      add(Math.floor(Math.max(0, offset * rate) / pieceFrames))
+      addRange(offset * rate, offset * rate, AHEAD)
     }
   }
   // 2. Loop range
@@ -77,13 +83,13 @@ export function neededPieces(clips, pieceFrames, rate, totalFrames, playhead, lo
       if (toSong <= fromSong) continue
       const from = (offset + (fromSong - start) * speed) * rate
       const to = (offset + (toSong - start) * speed) * rate - 1
-      addRange(from, Math.max(from, to))
+      addRange(from, Math.max(from, to), LOOP)
     }
   }
   // 3. Clip starts
   const byStart = [...clips].sort((a, b) => a.start - b.start)
   for (const { offset } of byStart) {
-    add(Math.floor(Math.max(0, offset * rate) / pieceFrames))
+    addRange(offset * rate, offset * rate, START)
   }
   return order
 }
@@ -127,63 +133,62 @@ export function createUploads({
   const pieceLength = (entry, piece) => Math.max(0, Math.min(entry.pieceFrames, entry.frames - piece * entry.pieceFrames))
   const pieceBytes = (entry, piece) => entry.channels * pieceLength(entry, piece) * 4
 
-  function residentBytes(except) {
+  function residentBytes() {
     let total = 0
     for (const entry of entries.values()) {
       if (!entry.paged) continue
-      if (entry !== except && entry.uploadingPiece != null) total += pieceBytes(entry, entry.uploadingPiece)
+      if (entry.uploadingPiece != null) total += pieceBytes(entry, entry.uploadingPiece)
       for (const piece of entry.resident) total += pieceBytes(entry, piece)
     }
     return total
   }
 
-  function playingPieces(entry, now) {
-    const active = new Set()
-    if (!entry.clips) return active
-    for (const { start, offset, dur, speed } of entry.clips) {
-      if (now >= start && now < start + dur) {
-        const frame = Math.max(0, Math.min(entry.frames - 1, Math.floor((offset + (now - start) * speed) * entry.rate)))
-        active.add(Math.floor(frame / entry.pieceFrames))
-      }
+  const priorities = (entry, now, currentLoop) =>
+    piecePriorities(entry.clips, entry.pieceFrames, entry.rate, entry.frames, now, currentLoop)
+
+  function nextPiece(entry, now, currentLoop) {
+    for (const [piece, priority] of priorities(entry, now, currentLoop)) {
+      if (!entry.resident.has(piece)) return { entry, piece, priority }
     }
-    return active
   }
 
   async function evictFor(candidate, piece, priority) {
-    const neededBytes = pieceBytes(candidate, piece)
-    if (residentBytes(candidate) + neededBytes <= maxResidentBytes) return true
-    const now = playhead()
-    const currentLoop = loop()
-    while (residentBytes(candidate) + neededBytes > maxResidentBytes) {
-      let victim = null
-      let worstRank = -1
+    let excess = residentBytes() + pieceBytes(candidate, piece) - maxResidentBytes
+    const victims = []
+    if (excess > 0) {
+      const now = playhead()
+      const currentLoop = loop()
       for (const entry of entries.values()) {
         if (!entry.paged || !entry.resident.size) continue
-        const order = neededPieces(entry.clips, entry.pieceFrames, entry.rate, entry.frames, now, currentLoop)
-        const rank = new Map(order.map((p, i) => [p, i]))
-        const active = entry.idle === undefined ? playingPieces(entry, now) : new Set()
+        const rank = entry.idle === undefined ? priorities(entry, now, currentLoop) : null
         for (const piece of entry.resident) {
-          if (active.has(piece) || entry.uploadingPiece === piece) continue
-          const score = entry.idle === undefined && rank.has(piece) ? rank.get(piece) : Infinity
-          if (score > worstRank || (score === worstRank && victim && entry.lastUsed < victim.entry.lastUsed)) {
-            worstRank = score
-            victim = { entry, piece }
-          }
+          const score = rank?.get(piece) ?? Infinity
+          // Only yield to a more urgent piece. Playing pieces have the highest priority.
+          if (score > priority) victims.push({ entry, piece, score })
         }
       }
-      // A periodic update must not evict lookahead just to re-fetch a lower ranked clip start.
-      if (!victim || worstRank <= priority) return false
-      victim.entry.resident.delete(victim.piece)
-      await request({ type: 'dropPiece', id: victim.entry.id, piece: victim.piece })
+      victims.sort((a, b) => b.score - a.score || a.entry.lastUsed - b.entry.lastUsed)
+      let count = 0
+      for (const victim of victims) {
+        excess -= pieceBytes(victim.entry, victim.piece)
+        count++
+        if (excess <= 0) break
+      }
+      if (excess > 0) return false
+      victims.length = count
     }
+
+    // Reserve the space before yielding. A refused request must never count against another uploader.
+    candidate.uploadingPiece = piece
+    if (victims.length) await Promise.all(victims.map(({ entry, piece }) => {
+      entry.resident.delete(piece)
+      return request({ type: 'dropPiece', id: entry.id, piece })
+    }))
     return true
   }
 
   async function uploadPiece(entry, piece, priority) {
-    entry.uploadingPiece = piece
     try {
-      await entry.begun
-      if (!current(entry)) return false
       if (!await evictFor(entry, piece, priority)) return false
       if (!current(entry)) return false
       const from = piece * entry.pieceFrames
@@ -211,19 +216,20 @@ export function createUploads({
     }
   }
 
-  async function pumpPaged(entry) {
+  async function pumpPaged(entry, next) {
     if (!entry.paged || entry.pumping || entry.failed || !current(entry)) return
     entry.pumping = true
     try {
+      await entry.begun
       for (;;) {
         if (!current(entry) || entry.idle !== undefined) return
-        const order = neededPieces(entry.clips, entry.pieceFrames, entry.rate, entry.frames, playhead(), loop())
-        const nextPiece = order.find((p) => !entry.resident.has(p))
-        if (nextPiece === undefined) {
+        next ??= nextPiece(entry, playhead(), loop())
+        if (!next) {
           if (waiting.has(entry)) settle(entry)
           return
         }
-        const ok = await uploadPiece(entry, nextPiece, order.indexOf(nextPiece))
+        const ok = await uploadPiece(entry, next.piece, next.priority)
+        next = null
         if (!ok) return
         if (waiting.has(entry)) settle(entry)
         // Read the latest position again: the transport may have moved while the piece was in flight.
@@ -245,7 +251,16 @@ export function createUploads({
     ordered = now
     for (const entry of waiting) place(entry, now)
     if (info && readRange) {
-      for (const entry of entries.values()) if (entry.paged) pumpPaged(entry)
+      // Reserve available slots for playback before dormant recordings can start another read.
+      const currentLoop = loop()
+      const pending = []
+      for (const entry of entries.values()) {
+        if (!entry.paged || entry.pumping || entry.failed || entry.idle !== undefined) continue
+        const next = nextPiece(entry, now, currentLoop)
+        if (next) pending.push(next)
+      }
+      pending.sort((a, b) => a.priority - b.priority)
+      for (const next of pending) pumpPaged(next.entry, next)
     }
   }
 

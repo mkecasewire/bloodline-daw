@@ -277,3 +277,44 @@ test('long recordings stream in pieces within budget and never evict the current
   await settled()
   assert.deepEqual(shortLoads, [2])
 })
+
+test('a seek across three recordings keeps the playing piece and lookahead ahead of distant starts', async () => {
+  const resident = new Set()
+  const dropped = []
+  let now = 0
+  const uploads = createUploads({
+    readers: 2,
+    pieceFrames: 2000,
+    maxResidentBytes: 16000, // Two seconds per piece and room for two pieces.
+    playhead: () => now,
+    makeRoom: assert.fail,
+    info: async () => ({ rate: 1000, channels: 1, frames: 310000 }),
+    readRange: async (_, from, count) => ({ channels: [new Float32Array(count)] }),
+    load: assert.fail,
+    request: async ({ type, id, piece }) => {
+      const key = id + '/' + piece
+      if (type === 'readyPiece') resident.add(key)
+      if (type === 'dropPiece') {
+        dropped.push(key)
+        resident.delete(key)
+      }
+      assert.ok(resident.size <= 2)
+      return { ok: true }
+    },
+  })
+  await uploads.want(new Map([0, 500, 1000].map((start, i) => [i + 1, [clip(start, 0, 310)]])), assert.fail)
+  await settled()
+  assert.deepEqual(resident, new Set(['1/0', '1/1']))
+  now = 1010
+  uploads.advance(true)
+  await settled()
+  assert.deepEqual(resident, new Set(['3/5', '3/6']))
+  assert.ok(!uploads.arriving().includes(3))
+  dropped.length = 0
+  for (now of [1010.5, 1011, 1012]) {
+    uploads.advance()
+    await settled()
+  }
+  assert.deepEqual(resident, new Set(['3/6', '3/7']))
+  assert.deepEqual(dropped, ['3/5'])
+})
