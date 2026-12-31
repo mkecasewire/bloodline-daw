@@ -115,6 +115,8 @@ const beat = [[36, 0, 0.25, 110], [38, 1, 0.25, 90], [42, 0.5, 0.25, 60], [42, 1
 const bend = ' CurveControl1X="0.5" CurveControl1Y="0" CurveControl2X="0.5" CurveControl2Y="1"'
 const ramp = (low, high) => [[0, low], [8, high, bend], [16, low], [16, high], [24, low]]
 
+const strengths = (soft, fullLow, fullHigh, loud) => `<VelocityRange>${v('Min', soft)}${v('Max', loud)}${v('CrossfadeMin', fullLow)}${v('CrossfadeMax', fullHigh)}</VelocityRange>`
+
 /** Each kind of set by its name. `x` writes it in the form of a version. */
 const KINDS = {
   'warped loops': (x) => x.set(x.strip('AudioTrack', { clips: x.audio([0, 16], [0, 4], { markers: steady, mode: 0 }) + x.audio([16, 21.5], [0, 4, 3], { markers: steady, pitch: -5, cents: 30, mode: 6, fades: [0.1, 0.2] }) + x.audio([32, 40], [-2, 6], { markers: steady, looped: false, gain: 0.4 }) })
@@ -132,6 +134,10 @@ const KINDS = {
   'drum rack and samplers': (x) => x.set(x.strip('MidiTrack', { clips: x.notes([0, 16], [0, 4], [...beat, [98, 2, 1]]), devices: x.rack('DrumGroupDevice', all(range(20), (i) => x.chain('DrumBranch', x.simpler('OriginalSimpler', x.part(`pad${i}.wav`, 0, 127), i % 3) + (i === 1 ? x.device('Saturator') : ''), `<BranchInfo>${v('ReceivingNote', 92 - i)}${v('SendingNote', 60)}${v('ChokeGroup', i % 2)}</BranchInfo>`))) + x.device('Compressor2') })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.device('MidiArpeggiator') + x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)) })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.simpler('MultiSampler', x.part('low.wav', 0, 59) + x.part('high.wav', 60, 127)) })
+    // A snare whose three chains play at different strengths, and a kick with ten recordings that fade into each other.
+    + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[38, 0, 1, 20], [38, 1, 1, 60], [38, 2, 1, 120], [36, 3, 1, 90]]), devices: x.rack('DrumGroupDevice',
+      x.chain('DrumBranch', x.rack('InstrumentGroupDevice', all([[1, 30], [31, 90], [91, 127]], ([soft, loud], i) => x.chain('InstrumentBranch', x.simpler('OriginalSimpler', x.part(`snare${i}.wav`, 0, 127)), `<ZoneSettings><KeyRange>${v('Min', 0)}${v('Max', 127)}${v('CrossfadeMin', 0)}${v('CrossfadeMax', 127)}</KeyRange>${strengths(soft, soft, loud, loud)}</ZoneSettings>`))), `<BranchInfo>${v('ReceivingNote', 90)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)
+      + x.chain('DrumBranch', x.simpler('MultiSampler', all(range(10), (i) => x.part(`kick${i}.wav`, 0, 127).replace(/<VelocityRange>.*?<\/VelocityRange>/, strengths(1 + 12 * i, (i ? 5 : 1) + 12 * i, i < 9 ? 12 + 12 * i : 127, i < 9 ? 16 + 12 * i : 127)))), `<BranchInfo>${v('ReceivingNote', 92)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)) })
     // Eight ranges of keys with three strengths, which fade into each other.
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[30, 0, 2, 20], [60, 2, 2, 60], [84, 4, 2, 127]]), devices: x.simpler('MultiSampler', all(range(24), (i) => x.part(`piano${i}.wav`, 24 + 8 * (i % 8), 33 + 8 * (i % 8))
       .replace(/<VelocityRange>.*?<\/VelocityRange>/, `<VelocityRange>${v('Min', 1 + 40 * (i >> 3))}${v('Max', 47 + 40 * (i >> 3))}${v('CrossfadeMin', (i >> 3 ? 8 : 1) + 40 * (i >> 3))}${v('CrossfadeMax', 40 + 40 * (i >> 3))}</VelocityRange>`))) })),
@@ -160,6 +166,13 @@ const KINDS = {
     return x.set(x.strip('MidiTrack', { targets: '<MidiControllers><ControllerTargets.0 Id="7006" /></MidiControllers>', clips: x.notes([0, 16], [0, 4], beat, { envelopes: curve }), devices: x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)).replace('<Globals>', `<Globals>${v('PitchBendRange', 12)}`) })
       + x.strip('MidiTrack', { clips: x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`) }))
   },
+  // One note that slides up and down while it is pressed, and the same behind an effect on notes, which cannot pass that on. In Live 11 and 12.
+  'slide and pressure': (x) => {
+    const list = (note, cc, points) => `<PerNoteEventList Id="${x.id()}" NoteId="${note}" CC="${cc}"><Events>${all(points, ([time, value]) => `<PerNoteEvent TimeOffset="${time}" Value="${value}" />`)}</Events></PerNoteEventList>`
+    const store = `<PerNoteEventStore><EventLists>${list(9, 74, [[0, 64], [1, 127], [2, 0]])}${list(9, -1, [[0, 0], [2, 127]])}${list(9, -2, [[0, 0], [1, 2048]])}</EventLists></PerNoteEventStore>`
+    const clips = () => x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`)
+    return x.set(x.strip('MidiTrack', { clips: clips(), devices: x.device('UltraAnalog') }) + x.strip('MidiTrack', { clips: clips(), devices: x.device('MidiChord') + x.device('UltraAnalog') }))
+  },
   'a large and odd song': (x) => x.set(all(range(70), (i) => x.strip(i % 2 ? 'MidiTrack' : 'AudioTrack', { clips: i % 2 ? all(range(12), (k) => x.notes([k * 16, k * 16 + 16], [0, 1], [[60, 0, 0.5]])) : all(range(6), (k) => x.audio([k * 16 + 0.001, k * 16 + 8], [0, 8], { markers: steady, name: `take${i}.wav`, looped: false, pitch: k - 3 })), devices: x.device('Eq8') + x.device('Compressor2') })) + x.strip('MidiTrack', { clips: x.notes([4000, 4000.03125], [0, 0.03125], [[60, 0, 0.03125]]) + x.notes([4001, 4009], [0, 0.0625], [[60, 0, 0.03125]]) }),
     { tempo: 480, more: `<Locators><Locators>${all(range(3), (i) => `<Locator Id="${i}">${v('Time', i * 16)}${v('Name', SECRET)}</Locator>`)}</Locators></Locators>` }),
   'extremes': (x) => x.set(x.strip('AudioTrack', { clips: x.audio([0, 0.03125], [0, 0.03125], { markers: four, looped: false }) + x.audio([1, 9], [0, 0.0625], { markers: four }) + x.audio([10, 14], [2, 4, 1.99], { markers: four }) + x.audio([20, 24], [0, 4], { markers: [[0, 0], [0.4, 0.8], [0.4000000001, 0.8], [3, 6]] }) + x.audio([24, 28], [0, 4], { markers: [[0, 0], [0.02, 1]], pitch: 48 }) + x.audio([28, 32], [0, 4], { markers: [[0, 0], [30, 1]], pitch: -48 }) + x.audio([32, 36], [0, 4], { markers: four, rate: 22050, seconds: 0.0005, name: 'dust.wav' }) + x.audio([40, 80], [20, 60], { markers: four }) + x.audio([80, 81], [0, 0], { looped: true }) })
@@ -171,7 +184,10 @@ const KINDS = {
   'an empty song': (x) => x.set(''),
 }
 
-/** Every kind in the form of every version, as `{ name, xml }`. */
+// What only newer versions can do, with the first of them.
+const SINCE = { 'slide and pressure': 11 }
+
+/** Every kind in the form of every version that has it, as `{ name, xml }`. */
 export function* madeUpSets() {
-  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
+  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) if (version >= (SINCE[kind] ?? 0)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
 }

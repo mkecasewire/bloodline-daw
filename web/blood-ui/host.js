@@ -3,7 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
 import { isClip, settling } from './settle.js' // Bloodline
-import { aim, gestures, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
+import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -1429,7 +1429,8 @@ export async function start(opts = {}) {
       if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
       const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
       const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
-      return [to.x - x, to.y - y]
+      const slider = controlsAt(to).find(c => c.value?.startsWith('\u0001slider'))
+      return [(slider ? grip(slider, to.x) : to.x) - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {

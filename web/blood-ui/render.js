@@ -1420,9 +1420,28 @@ function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, boun
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
 
+// Bloodline: of a text with this mark, only what stands before it is drawn, where it stands in the whole text.
+const PART = '\u0002'
+function paintPart(ink, r, scale) {
+  const text = r.text.replace(PART, '')
+  const font = ink.font = (FACES[r.face] ?? FACES[0]).replace('{s}', String(r.size))
+  const narrow = narrowing(ink, font, r.size)
+  const whole = ink.measureText(text).width * narrow
+  const part = ink.measureText(r.text.slice(0, r.text.indexOf(PART)).trimEnd()).width * narrow
+  const left = r.x + (r.align & 3) * (r.w - whole) / 2
+  ink.save()
+  ink.beginPath()
+  // Arabic and Hebrew begin at the right.
+  ink.rect(/[\u0590-\u08ff]/.test(text) ? left + whole - part : left, r.y, part, r.h)
+  ink.clip()
+  paintRun(ink, { ...r, text }, scale)
+  ink.restore()
+}
+
 // The canvas is in the state of `reset2dPaintState`.
 function paintRun(ink, r, scale) {
   if (!hasRunBox(r)) return
+  if (r.text.includes(PART)) return paintPart(ink, r, scale)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
   const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
   ink.font = font

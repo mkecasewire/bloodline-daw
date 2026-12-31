@@ -17,7 +17,7 @@ priv fn breath_all_there(kind: u32, w: f64, h: f64) {
             r.redraw()
             for i in 0..catalog.param_count(kind) {
                 let .Some(p) = catalog.param(kind, i) else { continue }
-                let choices = if is_chosen(p) && (p.max == 1.0 || i == catalog.WINDS_MODEL && kind == catalog.WINDS) { [choice_text(kind, i, p.min), "Off"].to_vec() } else { [p.name].to_vec() }
+                let choices = if is_chosen(p) && (p.max == 1.0 || i == catalog.WINDS_MODEL && kind == catalog.WINDS) { [choice_text(NoteNames {}, kind, i, p.min), "Off"].to_vec() } else { [p.name].to_vec() }
                 for name in choices { for (x, y, cw, ch) in r.controls(name) {
                     if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
                     assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H

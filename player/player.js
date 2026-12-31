@@ -1,4 +1,6 @@
+import { createAppearance } from '../appearance.js'
 import { unpackProject } from '../bundle.js'
+import { openSettings } from '../settings.js'
 import { instantiateLarge, lend, pull, mixPlan, planMaterial, planSeconds } from '../wasm.js'
 import { address, checkAudio, checkSize, download } from './source.js'
 import { output } from './sound.js'
@@ -10,6 +12,9 @@ const picker = byId('picker')
 const canvas = byId('wave')
 const status = byId('status')
 const text = new TextEncoder()
+// The page looks as the person chose in the app, and follows a change of the computer's theme.
+let redraw = () => {}
+createAppearance({ settings: openSettings(), root: document.documentElement, media: (query) => matchMedia(query), onChange: () => redraw() })
 
 function clock(seconds) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
@@ -48,15 +53,17 @@ function overview({ project, samples }, seconds) {
   const scale = canvas.height / Math.max(1, ...bins)
   const width = canvas.width / bins.length
   const ctx = canvas.getContext('2d')
+  const look = getComputedStyle(document.documentElement)
   return (fraction) => {
+    const [played, rest, cursorInk] = ['--signal', '--off-text', '--outline'].map((name) => look.getPropertyValue(name))
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const cursor = fraction * canvas.width
     for (let i = 0; i < bins.length; i++) {
       const height = Math.max(3, bins[i] * scale)
-      ctx.fillStyle = i * width < cursor ? '#a3152a' : '#7b8997'
+      ctx.fillStyle = i * width < cursor ? played : rest
       ctx.fillRect(i * width, (canvas.height - height) / 2, width - 1, height)
     }
-    ctx.fillStyle = '#741125'
+    ctx.fillStyle = cursorInk
     ctx.fillRect(Math.min(canvas.width - 6, cursor), 0, 6, canvas.height)
   }
 }
@@ -185,6 +192,7 @@ async function listen({ json, samples }, signal) {
       fail(error.message)
     }
   }
+  redraw = () => draw(at / seconds)
   state({ position: 0, playing: false })
   byId('empty').hidden = true
   byId('song').hidden = false

@@ -54,3 +54,28 @@ test "Play says when the crossfader keeps all that comes silent" {
     assert r.m.song.set_lane_points(session.crossfader(), [session.Point { beat: 0.0, value: 1.0 }]) && play_tells(mut r, 0.0) == ""
     assert r.m.song.undo() && r.m.song.set_side(r.m.song.project().tracks[0].id, .None) && play_tells(mut r, 0.0) == ""
 }
+
+test "exporting a song with nothing but muted clips says that all are muted" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    assert r.m.song.set_clip_mute(ids, true)
+    r.m.open_export()
+    r.m.effects.clear()
+    r.m.on_export(.Start)
+    assert r.m.export_ui.run is .Failed && r.m.export_ui.note == ONLY_MUTED
+    for act in [ExportAct.SongVideo, ExportAct.Listening] {
+        r.m.notice = ""
+        r.m.on_export(act)
+        assert r.m.notice == ONLY_MUTED
+    }
+    assert r.m.effects.is_empty()
+    // A project for another program takes them along, and one that is heard is enough.
+    r.m.on_export(.Dawproject { on: true })
+    r.m.on_export(.Start)
+    assert r.m.effects == [(EFF_DAWPROJECT_EXPORT, 0.0)]
+    r.m.export_ui.run = .Idle
+    r.m.on_export(.Tracks { on: false })
+    assert r.m.song.set_clip_mute([ids[0]], false)
+    r.m.on_export(.Start)
+    assert r.m.export_ui.run is .Running
+}

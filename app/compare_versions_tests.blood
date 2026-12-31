@@ -4,7 +4,7 @@ namespace app;
 priv fn since(r: Rig, saved: str) -> str {
     let then = session.Session.new()
     assert (try { then.load(std.bytes.of_str(saved))?; true } catch { session.LoadError { .. } => false })
-    std.text.join([x.text.clone() for x in differences(then, r.m.song)], "\n")
+    std.text.join([x.text.clone() for x in differences(NoteNames {}, then, r.m.song)], "\n")
 }
 
 test "a song that did not change says nothing, however it was made" {
@@ -46,8 +46,17 @@ test "effects, notes and automation say what is different in them" {
     let _ = r.m.song.add_effect(a, catalog.REVERB, 1)
     let text = since(r, saved)
     assert text.contains("New on “A”: 1 effect: Reverb.")
-    assert text.contains("Compressor on “A”: ${p.name} was ${setting_text(p, p.default)}, now ${setting_text(p, p.min)}.")
+    assert text.contains("Compressor on “A”: ${p.name} was ${setting_text(NoteNames {}, p, p.default)}, now ${setting_text(NoteNames {}, p, p.min)}.")
     assert text.contains("Changed on “A”: 1 clip: “Tune” at 6.1.1 (notes).")
+}
+
+test "a clip that was muted or is heard again is told" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    let saved = r.m.song.save()
+    assert r.m.song.set_clip_mute([ids[0]], true) && since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (now muted)."
+    let muted = r.m.song.save()
+    assert r.m.song.set_clip_mute([ids[0]], false) && since(r, muted) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (no longer muted)."
 }
 
 test "time signatures, chords and kept mixes are compared" {
@@ -68,10 +77,24 @@ test "lyrics and the chords above them are compared" {
     assert since(r, with_words) == "The chords above the lyrics are different."
     let then = session.Session.new()
     assert (try { then.load(std.bytes.of_str(with_words))?; true } catch { session.LoadError { .. } => false })
-    let said = differences(then, r.m.song)
+    let said = differences(NoteNames {}, then, r.m.song)
     assert said.len() == 1 && said[0].place == .Some((16.0, 16.0))
     assert r.m.song.set_lyrics([session.LyricLine { text: "Sing it", ..line.clone() }]) && since(r, with_words) == "The lyrics are different."
     assert r.m.song.set_lyrics([session.LyricLine { beat: .Some(20.0), ..line.clone() }]) && since(r, with_words) == "Lines of the lyrics begin at other times."
+}
+
+test "muted and boxed clips, to-do notes and credits are compared" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips if c.track == r.m.song.project().tracks[0].id]
+    let saved = r.m.song.save()
+    assert r.m.song.set_clip_mute([clips[0]], true)
+    assert since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (now muted)."
+    assert r.m.song.undo() && r.m.song.box_clips(clips, "Verse").is_some()
+    assert since(r, saved).contains("(box)")
+    assert r.m.song.undo() && r.m.song.add_to_dos([(4.0, "Louder here")]).is_some()
+    assert since(r, saved) == "The to-do notes are different."
+    assert r.m.song.undo() && r.m.song.set_credits(session.Credits { artist: "Ann" })
+    assert since(r, saved) == "The credits are different."
 }
 
 test "many clips are counted" {

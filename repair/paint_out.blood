@@ -12,7 +12,7 @@ pub struct Patch {
 
 /// How a removal went.
 @derive(Copy, Eq)
-pub enum Painted { Done, Refused, TooLarge }
+pub enum Painted { Done, Refused, TooLarge, TooLoud }
 
 /// A tone that was found: where it goes, and which of its overtones are there.
 pub struct Tone {
@@ -22,6 +22,8 @@ pub struct Tone {
 
 // Numbers held for one channel: about 200 MB for two.
 priv const MOST_CELLS: u64 = 12_000_000
+// As in `process`: +100 dB. Far louder samples would overflow in the spectrum.
+priv const LOUDEST: f32 = 1.0e5
 // Windows on either side that say what belongs into the gap.
 priv const AROUND: u64 = 8
 priv const MOST_PARTIALS: u32 = 32
@@ -128,6 +130,7 @@ pub fn Sample.paint_out(mut s: Sample, p: Patch) -> Painted {
     let base = std.num.max(2, std.num.min(half, std.f64.floor(low / bin).to_u64())) - 2
     let bins = std.num.min(half, std.f64.ceil(high / bin).to_u64() + 2) - base + 1
     if count * bins > MOST_CELLS { return .TooLarge }
+    for x in [s.left[..], s.right[..]] { if x.any({ v => v.is_finite() && v.abs() > LOUDEST }) { return .TooLoud } }
 
     // Every moment of the patch counts in all windows that hear it, so nothing of it is left at its edges.
     let marked = Vec.filled<bool>(count * bins, false)
@@ -471,7 +474,7 @@ pub fn repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut o
 
 /// Takes a shape out of the audio, in place. `points` are frame and Hz of each corner, or of the way of a tone if `partials`
 /// is not 0, as `repair_tone` writes them. `gain` is what stays, or negative to fill the place from what is around it.
-/// Returns 0 when done, 1 for bad input and 2 for a shape that is too large.
+/// Returns 0 when done, 1 for bad input, 2 for a shape that is too large and 3 for audio that is over 100 dB too loud.
 @export("repair_paint")
 pub fn repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32 {
     if rate < 8000 || rate > 192000 || !(right.is_empty() || right.len() == left.len()) || points.len() % 2 != 0 || points.len() > 8192 { return 1 }
@@ -487,6 +490,7 @@ pub fn repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64],
         .Done => ()
         .Refused => return 1
         .TooLarge => return 2
+        .TooLoud => return 3
     }
     for i in 0..left.len() { left[i] = s.left[i] }
     for i in 0..right.len() { right[i] = s.right[i] }

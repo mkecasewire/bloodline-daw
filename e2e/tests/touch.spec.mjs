@@ -127,7 +127,7 @@ test.describe('after the mouse', () => {
     const click = async (control) => { const box = await control.boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }
     await expect(named(page, 'Effects of Bass')).toBeAttached({ timeout: 30_000 })
     await click(named(page, 'Effects of Bass'))
-    const close = named(page, 'Close')
+    const close = named(page, 'Close the effects')
     const box = await close.boundingBox()
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 3)
     await expect(close).toHaveCount(0)
