@@ -268,7 +268,9 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
         50 => (-96.0, 96.0, false)
         55 | 60 => (0.0, 1.0, true)
         61 => (0.0, MAX_SLIDERS.to_f64(), true)
-        64 => (0.0, 1.0, true)
+        64 | 68 => (0.0, 1.0, true)
+        69 => (65536.0, 4294967295.0, true)
+        70 => (1.0, 65535.0, true)
         65 | 66 => (TIME.0, TIME.1, false)
         67 => (0.0, 36.0, false)
         _ => {
@@ -297,6 +299,10 @@ priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
     let all: Vec<(u64, f64)> = []
     let plain = Zone {}
     if z.reversed { all.push((64, 1.0)) }
+    if z.release_on_stop { all.push((68, 1.0)) }
+    // A tag and its voice limit fit together as two 16-bit numbers.
+    for t in z.tags { all.push((69, t.id.to_f64() * 65536.0 + t.limit.to_f64())) }
+    for id in z.silenced_by { all.push((70, id.to_f64())) }
     if z.loop_fade != plain.loop_fade { all.push((65, z.loop_fade)) }
     if z.glide != 0.0 { all.push((66, z.glide)) }
     if z.drive != 0.0 { all.push((67, z.drive)) }
@@ -393,6 +399,17 @@ priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
     if id == 65 { z.loop_fade = value; return true }
     if id == 66 { z.glide = value; return true }
     if id == 67 { z.drive = value; return true }
+    if id == 68 { z.release_on_stop = value == 1.0; return true }
+    if id == 69 {
+        if z.tags.len() >= MAX_VOICE_TAGS { return false }
+        z.tags.push(VoiceTag { id: value.to_u32() / 65536, limit: value.to_u32() % 65536 })
+        return true
+    }
+    if id == 70 {
+        if z.silenced_by.len() >= MAX_VOICE_TAGS { return false }
+        z.silenced_by.push(value.to_u32())
+        return true
+    }
     if id >= 300 {
         let i = id - 300
         if i >= z.routes.len() { return false }

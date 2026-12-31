@@ -1,0 +1,21 @@
+namespace engine
+
+test "Endless goes with the song, by hand through zero in a lane, and every block size gives the same" {
+    let first: Vec<f32> = []
+    for block in [128u64, 37, 4096] {
+        let e = open()
+        let hum = Vec.from_fn(16_000) { i => (0.4 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / 8000.0)).to_f32() }
+        assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, hum[..8000]) && e.write_sample(1, 0, 8000, hum[8000..])
+        let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.ENDLESS)])
+        // One lane with two points, for Move by hand.
+        words[17] = 1.0
+        words[18] = 2.0
+        words.append_copy([1.0, 0.0, catalog.ENDLESS_HAND.to_f64(), 2.0, 0.0, -1.0, 2.0, 1.0])
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, r) = render(mut e, 24_000, block)
+        if block == 128 { first = l.clone() }
+        assert l == first && l == r && loudest(l[4_000..15_000]) > 0.1 && loudest(l) < 1.0
+        // The last pieces end soon after the clip.
+        assert silent(l[20_000..])
+    }
+}

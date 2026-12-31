@@ -7,6 +7,8 @@ namespace fx
 /// The most frames one `Device.process` call takes.
 pub const MAX_BLOCK: u64 = 4096
 
+/// Degraded digital audio and radio.
+pub const BADLINE: u32 = catalog.BADLINE
 /// Device kinds. The codes are saved in projects, so they never change.
 pub const EQUALISER: u32 = catalog.EQUALISER
 /// Stereo-linked compressor.
@@ -120,10 +122,14 @@ pub const AMPCAP: u32 = catalog.AMPCAP
 pub const STOPPER: u32 = catalog.STOPPER
 /// Puts a pure low tone under a kick or a bass.
 pub const DEEP: u32 = catalog.DEEP
+/// Lets a sound rise or fall without an end.
+pub const ENDLESS: u32 = catalog.ENDLESS
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
+/// Lets a note hold and grow into feedback.
+pub const SINGBACK: u32 = catalog.SINGBACK
 /// Every kind, in menu order.
-pub const KINDS: [u32; 58] = catalog.EFFECTS
+pub const KINDS: [u32; 61] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -183,10 +189,12 @@ priv enum Unit {
     Vowel(Vowel)
     VolumeShape(VolumeShape)
     Stopper(Stopper)
+    Endless(Endless)
     Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
     Clipper(Clipper)
+    BadLine(BadLine)
     Worn(Worn)
     StepFx(StepFx)
     Warmth(Warmth)
@@ -198,6 +206,7 @@ priv enum Unit {
     ChannelStrip(ChannelStrip)
     DrawnEchoes(DrawnEchoes)
     AmpCapture(AmpCapture)
+    SingBack(SingBack)
     DeepEnd(DeepEnd)
 }
 
@@ -295,6 +304,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DOUBLER => .Doubler(new_doubler(hz))
         catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
+        catalog.BADLINE => .BadLine(new_bad_line(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
         catalog.WARMTH => .Warmth(new_warmth(hz))
@@ -306,7 +316,9 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
         catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
         catalog.STOPPER => .Stopper(new_stopper(hz))
+        catalog.ENDLESS => .Endless(new_endless(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
+        catalog.SINGBACK => .SingBack(new_sing_back(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
         _ => { return .None }
     }
@@ -507,6 +519,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             vowel_set(mut u, i, value, snap)
             d.unit = .Vowel(move u)
         }
+        .Endless(u) => {
+            endless_set(mut u, index, value, snap)
+            d.unit = .Endless(move u)
+        }
         .Stopper(u) => {
             stopper_set(mut u, i, value, snap)
             d.unit = .Stopper(move u)
@@ -530,6 +546,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Clipper(u) => {
             clipper_set(mut u, i, value, snap)
             d.unit = .Clipper(move u)
+        }
+        .BadLine(u) => {
+            bad_line_set(mut u, i, value, snap)
+            d.unit = .BadLine(move u)
         }
         .Worn(u) => {
             worn_set(mut u, i, value, snap)
@@ -579,6 +599,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             amp_capture_set(mut u, i, value, snap)
             d.unit = .AmpCapture(move u)
         }
+        .SingBack(u) => {
+            sing_back_set(mut u, index, value, snap)
+            d.unit = .SingBack(move u)
+        }
     }
     true
 }
@@ -588,6 +612,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
 pub fn Device.set_seed(mut d: Device, seed: u64) {
     let fresh = d.fresh
     match move d.unit {
+        .BadLine(u) => {
+            bad_line_seed(mut u, seed, fresh)
+            d.unit = .BadLine(move u)
+        }
         .Worn(u) => {
             worn_seed(mut u, seed, fresh)
             d.unit = .Worn(move u)
@@ -651,6 +679,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             vowel_set_tempo(mut u, bpm)
             d.unit = .Vowel(move u)
         }
+        .Endless(u) => {
+            endless_set_tempo(mut u, bpm)
+            d.unit = .Endless(move u)
+        }
         .Stopper(u) => {
             stopper_set_tempo(mut u, bpm)
             d.unit = .Stopper(move u)
@@ -703,6 +735,7 @@ priv fn Device.place(d: Device) -> (f64, f64) {
         .Vowel(u) => vowel_beat(u)
         .VolumeShape(u) => volume_shape_place(u)
         .Stopper(u) => stopper_place(u)
+        .Endless(u) => endless_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         .Doubler(u) => doubler_place(u)
@@ -884,6 +917,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             vowel_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Vowel(move u)
         }
+        .Endless(u) => {
+            endless_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Endless(move u)
+        }
         .Stopper(u) => {
             stopper_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Stopper(move u)
@@ -907,6 +944,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Clipper(u) => {
             clipper_process(mut u, mut left, mut right)
             d.unit = .Clipper(move u)
+        }
+        .BadLine(u) => {
+            bad_line_process(mut u, mut left, mut right)
+            d.unit = .BadLine(move u)
         }
         .Worn(u) => {
             worn_process(mut u, mut left, mut right)
@@ -955,6 +996,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .AmpCapture(u) => {
             amp_capture_process(mut u, mut left, mut right)
             d.unit = .AmpCapture(move u)
+        }
+        .SingBack(u) => {
+            sing_back_process(mut u, mut left, mut right)
+            d.unit = .SingBack(move u)
         }
     }
 }
@@ -1199,6 +1244,10 @@ pub fn Device.reset(mut d: Device) {
             vowel_reset(mut u)
             d.unit = .Vowel(move u)
         }
+        .Endless(u) => {
+            endless_reset(mut u)
+            d.unit = .Endless(move u)
+        }
         .Stopper(u) => {
             stopper_reset(mut u)
             d.unit = .Stopper(move u)
@@ -1222,6 +1271,10 @@ pub fn Device.reset(mut d: Device) {
         .Clipper(u) => {
             clipper_reset(mut u)
             d.unit = .Clipper(move u)
+        }
+        .BadLine(u) => {
+            bad_line_reset(mut u)
+            d.unit = .BadLine(move u)
         }
         .Worn(u) => {
             worn_reset(mut u)
@@ -1270,6 +1323,10 @@ pub fn Device.reset(mut d: Device) {
         .AmpCapture(u) => {
             amp_capture_reset(mut u)
             d.unit = .AmpCapture(move u)
+        }
+        .SingBack(u) => {
+            sing_back_reset(mut u)
+            d.unit = .SingBack(move u)
         }
     }
 }
