@@ -1024,7 +1024,7 @@ export async function openOutput() {
       const file = new Blob([...parts].sort(([a], [b]) => a - b).map(([, data]) => data), { type: 'application/zip' })
       // Chrome reports that it had no room for a Blob only when the Blob is read.
       await file.slice(-22).arrayBuffer().catch(() => {
-        throw Error('These files are too large for this browser to put in one file.')
+        throw Error('These files are too large for Bloodline to put in one file.')
       })
       return file
     },

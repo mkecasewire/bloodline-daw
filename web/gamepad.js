@@ -211,7 +211,7 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     const allowed = given || place === null || (await navigator.permissions?.query({ name: 'midi', sysex: !!options?.sysex }).catch(() => null))?.state === 'granted'
     if (allowed) {
       try {
-        if (!navigator.requestMIDIAccess) throw Error('Web MIDI is unavailable in this browser or context')
+        if (!navigator.requestMIDIAccess) throw Error('Web MIDI is unavailable in this window')
         raw = await navigator.requestMIDIAccess(options)
         given = true
       } catch (error) {

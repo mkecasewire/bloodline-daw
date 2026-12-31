@@ -157,7 +157,7 @@ pub fn draw_references(mut v: ui.View<Msg>, m: Model) {
                 draw_blind(mut v, m)
                 return
             }
-            whole_line(mut v, "privacy", "Only in this browser. Never in recordings, new exports or the saved song.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "privacy", "Only here. Never in recordings, new exports or the saved song.", 11.0, 0, DIM_TEXT)
             if x.names.is_empty() {
                 whole_line(mut v, "empty", "Add up to eight songs to compare with your mix at the same loudness.", 11.0, 0, TEXT)
                 whole_line(mut v, "later", "The last three exports of the whole song are kept here by themselves.", 11.0, 0, TEXT)

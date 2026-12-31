@@ -133,7 +133,7 @@ export function createOwnTables({ ui, pick, decode, decodeAt, read, keep, downlo
     async save(id) {
       const { exports: x, handle } = ui()
       const sample = await read(id)
-      if (!sample) return report('The audio of this table is not in this browser.')
+      if (!sample) return report('The audio of this table is not here.')
       const name = new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_table_name(handle, id, ptr, n)))
       download(tableFile(sample.channels[0]), `${name.replace(/[\\/:*?"<>|]/g, '_') || 'Table'}.wav`)
     },

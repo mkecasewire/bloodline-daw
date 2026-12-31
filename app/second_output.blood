@@ -106,7 +106,7 @@ pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
     let end = 40.0 + ITEM_H * (s.names.len() + 1).to_f64()
     write(mut v, "Second output, for example for headphones", x, 12.0, w - 110.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let lines: Vec<str> = if s.names.is_empty() {
-        ["No other output was found. It needs a device with more than two", "channels, or another device whose name the browser shows. For", "that, press Show my devices under Main output."]
+        ["No other output was found. It needs a device with more than two", "channels, or another device whose name appears here. For", "that, press Show my devices under Main output."]
     } else {
         ["Main has neither the click nor what is marked Listen first in", "the menu of a track or cell. Marked tracks play without sends.", "Channels of the main device are exactly in time. Another device", "is a little late: it is for listening, not for exact timing."]
     }

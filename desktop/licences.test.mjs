@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import afterPack from './licences.mjs'
+
+test('About includes every packed notice and packing fails if any licence is missing', async t => {
+  const appOutDir = mkdtempSync(join(tmpdir(), 'bloodline-pack-'))
+  t.after(() => rmSync(appOutDir, { recursive: true, force: true }))
+  function put(path, contents = path) {
+    mkdirSync(dirname(join(appOutDir, path)), { recursive: true })
+    writeFileSync(join(appOutDir, path), contents)
+  }
+  const updater = 'resources/app/node_modules/electron-updater/'
+  put(updater + 'package.json', JSON.stringify({ name: 'electron-updater', version: '1.0.0' }))
+  put('resources/companion/BloodlineCompanion.exe')
+  const files = ['LICENSE.electron.txt', 'LICENSES.chromium.html', updater + 'LICENSE',
+    'resources/site/bloodsynth/LICENSE.txt', 'resources/site/drip/LICENSE.txt',
+    'resources/site/drip/NOTICE.txt', 'resources/site/drip/LICENSE-Apache-2.0.txt']
+  for (const file of files) put(file)
+  await afterPack({ appOutDir })
+  const site = file => readFileSync(join(appOutDir, 'resources/site', file), 'utf8')
+  const list = JSON.parse(site('licences/index.json'))
+  const texts = list.map(entry => site(entry.file))
+  for (const file of files) assert.ok(texts.includes(file), file)
+  for (const file of ['LICENSE', 'NOTICE', 'companion/LICENSE-clap.txt', 'companion/LICENSE-vst3sdk.txt']) {
+    assert.ok(texts.includes(readFileSync(new URL('../' + file, import.meta.url), 'utf8')), file)
+  }
+  for (const file of files) {
+    rmSync(join(appOutDir, file))
+    await assert.rejects(afterPack({ appOutDir }), /ENOENT|Missing licence/)
+    put(file)
+  }
+})

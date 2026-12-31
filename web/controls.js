@@ -656,7 +656,7 @@ export function createControls({
       access = null
       learningKey = null
       knobs.cancel()
-      error = err?.message || 'Could not access MIDI devices. Check MIDI permission for this site.'
+      error = err?.message || 'Could not access MIDI devices. Check MIDI permission for Bloodline.'
       emitState()
       return false
     }

@@ -175,7 +175,7 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 124.0) }
         }
         .Refused => {
-            let reason = if c.error.is_empty() { "Could not access MIDI devices. Check MIDI permission for this site." } else { c.error }
+            let reason = if c.error.is_empty() { "Could not access MIDI devices. Check permission to use MIDI." } else { c.error }
             write(mut v, reason, text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             placed(mut v, "retry", text_x, 66.0) { mut v => button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
             v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 108.0) }
