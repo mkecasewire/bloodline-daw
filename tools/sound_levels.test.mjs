@@ -36,6 +36,11 @@ test('a sound is told what is wrong with it, and its trim stops at full level an
   assert.equal(trimOf({ group: 'Keys', sound, found }), 7)
   assert.equal(trimOf({ group: 'Keys', sound, found: { ...found, peak: -3 } }), 3.9)
   assert.equal(trimOf({ group: 'Keys', sound: { ...sound, values: [0.8] }, found }), 2.9)
+  // Near enough, a sound keeps the level that songs know it by. A new one has none yet, and one that is too loud must change.
+  const near = { ...found, lufs: -18.3 }
+  assert.equal(trimOf({ group: 'Keys', sound, found: near }), 1)
+  assert.equal(trimOf({ group: 'Keys', sound: { ...sound, trim: 0 }, found: near }), 0.3)
+  assert.equal(trimOf({ group: 'Keys', sound, found: { ...near, peak: 0.2 } }), 0.7)
 })
 
 test('an accepted sound may only be too quiet, and only by as much as is known', () => {
