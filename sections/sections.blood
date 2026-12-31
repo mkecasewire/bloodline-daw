@@ -1,0 +1,349 @@
+/// Finds the parts of a finished recording, such as verse and chorus. There is no trained model: the recording is only compared with
+/// itself.
+///
+/// 1. `beats` finds the bars. Where it hears none, the caller's bars are used and every border is a guess.
+/// 2. Each beat gets its loudness, its tone colour (how the sound is spread over eight bands) and its chord, found by `harmony`.
+/// 3. The four bars before each bar line are compared with the four after it, the novelty of Foote, "Automatic audio segmentation
+///    using a measure of audio novelty" (2000). A peak is a border.
+/// 4. Parts whose averages are close get the same letter. If two neighbours do, there is no border between them.
+namespace sections
+
+/// Most seconds one `Listener` takes.
+pub const LONGEST_S: f64 = 7200.0
+
+/// Bars that are compared on each side of a bar line, twice as many if they are short: `beats` may take half a bar for one. A shorter
+/// part is not found.
+priv const REACH: u64 = 4
+priv const SHORT_BAR_S: f64 = 1.65
+/// The unlikeness from which a bar line is a border, from which it is more than a guess, and below which two parts are alike. Chosen with
+/// the song templates of the app, whose weakest border has 0.43.
+priv const BORDER: f64 = 0.4
+priv const CLEAR: f64 = 0.6
+priv const ALIKE: f64 = 0.3
+/// The decibels that count as one step of unlikeness.
+priv const STEP_DB: f64 = 6.0
+/// What is this far below the loudest bar is silence at the start, and at the end what rings on. A recording below `SILENT_DB` is silent.
+priv const QUIET_DB: f64 = 45.0
+priv const TAIL_DB: f64 = 30.0
+priv const SILENT_DB: f64 = -70.0
+priv const BANDS: u64 = 8
+priv const LOW_HZ: f64 = 60.0
+priv const HIGH_HZ: f64 = 10_000.0
+/// Bars that a caller gives are at least this long.
+priv const SHORTEST_BAR_S: f64 = 0.25
+
+/// A part of the recording. It lasts until the next one, the last until the end.
+@derive(Copy, Eq, Show)
+pub struct Part {
+    /// Seconds from the start.
+    pub start: f64
+    /// Parts with the same number sound alike. The first one is 0.
+    pub letter: u32
+    /// How sure its border is, 0 to 1. Below `GUESS` it is a guess.
+    pub sure: f64
+    /// Average level in dB.
+    pub loud: f64
+}
+
+/// Borders less sure than this are guesses.
+pub const GUESS: f64 = 0.5
+
+/// Listens to a recording piece by piece.
+pub struct Listener {
+    priv rate: f64
+    priv heard: u64
+    priv beats: beats.Follower
+    priv chords: harmony.Analyzer
+    priv size: u64
+    priv window: Vec<f32>
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+    priv at: u64
+    /// Where each band begins, and where the last ends.
+    priv edges: Vec<u64>
+    /// For each frame its power, and that of each band.
+    priv power: Vec<f32>
+    priv tone: Vec<f32>
+}
+
+/// Starts listening, or returns none if the rate is not in 8000 to 192,000 Hz.
+pub fn Listener.new(rate: f32) -> Option<Listener> {
+    let .Some(follower) = move beats.Follower.new(rate) else { return .None }
+    let .Some(chords) = move harmony.Analyzer.new(rate) else { return .None }
+    let hz = rate.to_f64()
+    let size: u64 = 256
+    while size.to_f64() < 0.04 * hz { size *= 2 }
+    let edges: Vec<u64> = []
+    for b in 0..BANDS + 1 {
+        let edge = LOW_HZ * std.f64.pow(HIGH_HZ / LOW_HZ, b.to_f64() / BANDS.to_f64()) * size.to_f64() / hz
+        edges.push(std.num.clamp(std.f64.round(edge).to_u64(), 1, size / 2))
+    }
+    .Some(Listener {
+        rate: hz, heard: 0, beats: move follower, chords: move chords, size, window: audio.hann_window(size)
+        re: Vec.filled(size, 0.0f32), im: Vec.filled(size, 0.0f32), at: 0, edges: move edges, power: [], tone: []
+    })
+}
+
+/// Takes the next piece. For mono, `right` is empty. Refuses, and changes nothing, if the lengths differ, a sample is not finite
+/// or the recording gets longer than `LONGEST_S`.
+pub fn Listener.feed(mut l: Listener, left: [f32], right: [f32]) -> bool {
+    if (l.heard + left.len()).to_f64() > LONGEST_S * l.rate - 1.0 || !l.beats.feed(left, right) { return false }
+    let _ = if right.is_empty() { l.chords.feed_mono(left) } else { l.chords.feed_stereo(left, right) }
+    l.heard += left.len()
+    for i in 0..left.len() {
+        l.re[l.at] = left[i]
+        l.im[l.at] = if right.is_empty() { 0.0f32 } else { right[i] }
+        l.at += 1
+        if l.at == l.size { frame(mut l) }
+    }
+    true
+}
+
+// Left and right go through one transform, as the real and the imaginary part. That way sound that differs between them counts too.
+priv fn frame(mut l: Listener) {
+    l.at = 0
+    let power = 0.0f64
+    for i in 0..l.size {
+        power += l.re[i].to_f64() * l.re[i].to_f64() + l.im[i].to_f64() * l.im[i].to_f64()
+        l.re[i] *= l.window[i]
+        l.im[i] *= l.window[i]
+    }
+    l.power.push((power / l.size.to_f64()).to_f32())
+    audio.fft_radix2_inplace(mut l.re, mut l.im, l.size)
+    for b in 0..BANDS {
+        let sum = 0.0f64
+        for k in l.edges[b]..l.edges[b + 1] {
+            for j in [k, l.size - k] { sum += l.re[j].to_f64() * l.re[j].to_f64() + l.im[j].to_f64() * l.im[j].to_f64() }
+        }
+        l.tone.push(sum.to_f32())
+    }
+}
+
+/// What is compared: of one bar, or the average of several.
+priv struct Look { loud: f64, tone: [f64; 8], chord: [f64; 12] }
+
+priv fn average(looks: [Look]) -> Look {
+    let out = Look { loud: 0.0, tone: [0.0; 8], chord: [0.0; 12] }
+    let part = 1.0 / std.num.max(looks.len(), 1).to_f64()
+    for x in looks {
+        out.loud += part * x.loud
+        for i in 0..8u64 { out.tone[i] += part * x.tone[i] }
+        for i in 0..12u64 { out.chord[i] += part * x.chord[i] }
+    }
+    out
+}
+
+// 1 is a clear difference. The order of the chords does not count.
+priv fn unlike(a: Look, b: Look) -> f64 {
+    let loud = steps(std.f64.abs(a.loud - b.loud))
+    let sum = 0.0f64
+    for i in 0..BANDS { sum += (a.tone[i] - b.tone[i]) * (a.tone[i] - b.tone[i]) }
+    let tone = steps(std.f64.sqrt(sum / BANDS.to_f64()))
+    let (both, aa, bb) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..12u64 { both += a.chord[i] * b.chord[i]; aa += a.chord[i] * a.chord[i]; bb += b.chord[i] * b.chord[i] }
+    let chord = if aa < 0.001 || bb < 0.001 { 0.0 } else { 1.0 - both / std.f64.sqrt(aa * bb) }
+    std.f64.sqrt(loud * loud + tone * tone + chord * chord)
+}
+
+// Never more than 3, so that a pause does not outweigh all else, but always more for more: else a border would have no exact place.
+priv fn steps(db: f64) -> f64 { 3.0 * (1.0 - std.f64.exp(-db / (3.0 * STEP_DB))) }
+
+/// The parts of everything heard so far, in order. None are returned if nothing changes for good: silence, a steady tone, or the same
+/// loop throughout. `bars` are rising bar lines in seconds for a recording without a clear beat, or empty.
+pub fn Listener.finish(l: Listener, bars: [f64]) -> Vec<Part> {
+    let end = l.power.len().to_f64() * l.size.to_f64() / l.rate
+    let .Some(heard) = l.beats.finish(beats.Hints {}) else { return [] }
+    let count = std.num.max(heard.beats_per_bar.to_u64(), 1)
+    let lines = bar_lines(heard, end)
+    let clear = lines.len() > REACH
+    if !clear { lines = given_lines(bars, end); count = 4 }
+    let reach = if clear && lines[lines.len() - 1] / lines.len().to_f64() < SHORT_BAR_S { 2 * REACH } else { REACH }
+    if lines.len() <= 2 * reach { return [] }
+    let looks = look_at(l, lines, count)
+    // Silence before and after the music is no part of it.
+    let top = -200.0f64
+    for x in looks { top = std.f64.max(top, x.loud) }
+    if top < SILENT_DB { return [] }
+    let (from, to) = (0u64, looks.len())
+    while looks[from].loud < top - QUIET_DB { from += 1 }
+    while looks[to - 1].loud < top - TAIL_DB { to -= 1 }
+    if to - from < 2 * reach { return [] }
+    let found = borders(looks[from..to], reach)
+    let letters = letter(looks[from..to], mut found)
+    if found.is_empty() { return [] }
+    let parts: Vec<Part> = []
+    for i in 0..letters.len() {
+        let (a, b) = (if i == 0 { 0 } else { found[i - 1].0 }, if i < found.len() { found[i].0 } else { to - from })
+        let far = if i == 0 { 0.0 } else { found[i - 1].1 }
+        let sure = if i == 0 { 1.0 } else { far * far / (far * far + CLEAR * CLEAR) }
+        parts.push(Part { start: lines[from + a], letter: letters[i], sure: if clear { sure } else { std.f64.min(sure, 0.4) }, loud: average(looks[from + a..from + b]).loud })
+    }
+    parts
+}
+
+// The bar lines from the start of the recording to its end. Where no beat was heard, the bars go on as they are around it.
+priv fn bar_lines(heard: beats.Beats, end: f64) -> Vec<f64> {
+    let firsts: Vec<f64> = [heard.times[i] for i in 0..heard.times.len() if heard.place[i] == 0 && heard.times[i] < end]
+    if firsts.len() < REACH { return [] }
+    let steps = [firsts[i + 1] - firsts[i] for i in 0..firsts.len() - 1]
+    steps.sort()
+    let bar = steps[steps.len() / 2]
+    if bar < SHORTEST_BAR_S { return [] }
+    let out: Vec<f64> = []
+    let before = std.f64.floor(firsts[0] / bar + 0.02).to_u64()
+    for i in 0..before { out.push(std.f64.max(0.0, firsts[0] - (before - i).to_f64() * bar)) }
+    for i in 0..firsts.len() {
+        out.push(firsts[i])
+        let next = if i + 1 < firsts.len() { firsts[i + 1] } else { end }
+        let gap = std.f64.round((next - firsts[i]) / bar).to_u64()
+        for k in 1..std.num.max(gap, 1) { out.push(firsts[i] + (next - firsts[i]) * k.to_f64() / gap.to_f64()) }
+    }
+    out.push(end)
+    if rising(out) { out } else { [] }
+}
+
+priv fn given_lines(bars: [f64], end: f64) -> Vec<f64> {
+    let out = [b for b in bars if b >= 0.0 && b <= end]
+    if rising(out) { out } else { [] }
+}
+
+priv fn rising(lines: [f64]) -> bool {
+    for i in 1..lines.len() { if !(lines[i] - lines[i - 1] >= 0.5 * SHORTEST_BAR_S) { return false } }
+    true
+}
+
+// Describes each bar between two lines by the average of its beats.
+priv fn look_at(l: Listener, lines: [f64], count: u64) -> Vec<Look> {
+    let grid: Vec<f64> = []
+    for i in 0..lines.len() - 1 {
+        for k in 0..count { grid.push(lines[i] + (lines[i + 1] - lines[i]) * k.to_f64() / count.to_f64()) }
+    }
+    grid.push(lines[lines.len() - 1])
+    let chords: Vec<harmony.ChordSpan> = if l.chords.finish_on_beats(grid) is .Some(a) { [x for x in a.chords] } else { [] }
+    let span: u64 = 0
+    let per_s = l.rate / l.size.to_f64()
+    let out: Vec<Look> = []
+    let beats: Vec<Look> = []
+    for i in 0..grid.len() - 1 {
+        let first = std.num.min(std.f64.round(grid[i] * per_s).to_u64(), l.power.len() - 1)
+        let last = std.num.clamp(std.f64.round(grid[i + 1] * per_s).to_u64(), first + 1, l.power.len())
+        let x = Look { loud: 0.0, tone: [0.0; 8], chord: [0.0; 12] }
+        let power = 0.0f64
+        let all = 0.0f64
+        for f in first..last {
+            power += l.power[f].to_f64()
+            for b in 0..BANDS {
+                x.tone[b] += l.tone[f * BANDS + b].to_f64()
+                all += l.tone[f * BANDS + b].to_f64()
+            }
+        }
+        x.loud = decibels(power / (last - first).to_f64())
+        // Below a thousandth of the whole a band is hardly heard, and its level would only be noise.
+        for b in 0..BANDS { x.tone[b] = if all > 0.0 { decibels(std.f64.max(0.001, x.tone[b] / all)) } else { 0.0 } }
+        let middle = 0.5 * (grid[i] + grid[i + 1])
+        while span < chords.len() && chords[span].end <= middle { span += 1 }
+        if span < chords.len() && chords[span].chord is .Some(c) {
+            for step in tones(c.kind) { x.chord[(c.root.to_u64() + step) % 12] = 1.0 }
+        }
+        beats.push(x)
+        if beats.len() == count {
+            out.push(average(beats))
+            beats = []
+        }
+    }
+    out
+}
+
+priv fn decibels(power: f64) -> f64 { 10.0 * std.f64.log10(std.f64.max(power, 1e-20)) }
+
+priv fn tones(kind: harmony.ChordKind) -> Vec<u64> {
+    match kind {
+        .Major => [0, 4, 7]
+        .Minor => [0, 3, 7]
+        .Dominant7 => [0, 4, 7, 10]
+        .Minor7 => [0, 3, 7, 10]
+        .Sus2 => [0, 2, 7]
+        .Sus4 => [0, 5, 7]
+        .Power => [0, 7]
+    }
+}
+
+// The bars where something new begins and how unlike both sides are, no two closer than `reach`.
+priv fn borders(looks: [Look], reach: u64) -> Vec<(u64, f64)> {
+    let n = looks.len()
+    let news: Vec<f64> = Vec.filled(n, 0.0f64)
+    for i in reach..n - reach + 1 { news[i] = unlike(average(looks[i - reach..i]), average(looks[i..i + reach])) }
+    // Music that never stays the same has borders only where it changes more than usual.
+    let sorted = [x for x in news[reach..n - reach + 1]]
+    sorted.sort()
+    let least = std.f64.max(BORDER, sorted[sorted.len() / 2])
+    let out: Vec<(u64, f64)> = []
+    for i in 0..n {
+        if news[i] < least { continue }
+        let peak = true
+        for k in i.saturating_sub(reach - 1)..std.num.min(n, i + reach) {
+            if news[k] > news[i] || (news[k] == news[i] && k < i) { peak = false }
+        }
+        if peak { out.push((i, news[i])) }
+    }
+    out
+}
+
+// Gives each part a number, the same one to those that are alike, and takes away borders between neighbours that are.
+priv fn letter(looks: [Look], mut found: Vec<(u64, f64)>) -> Vec<u32> {
+    loop {
+        let letters: Vec<u32> = []
+        let known: Vec<Look> = []
+        let same: Option<u64> = .None
+        for i in 0..found.len() + 1 {
+            let (a, b) = (if i == 0 { 0 } else { found[i - 1].0 }, if i < found.len() { found[i].0 } else { looks.len() })
+            let mine = average(looks[a..b])
+            let best = known.len()
+            let least = ALIKE
+            for k in 0..known.len() {
+                let far = unlike(mine, known[k])
+                if far < least { least = far; best = k }
+            }
+            if best == known.len() { known.push(mine) }
+            if i > 0 && letters[i - 1] == best.to_u32() && same.is_none() { same = .Some(i - 1) }
+            letters.push(best.to_u32())
+        }
+        let .Some(gone) = same else { return letters }
+        found = [found[i] for i in 0..found.len() if i != gone]
+    }
+}
+
+/// The letter of a part, such as A, and after Z AA.
+pub fn letter_name(letter: u32) -> str {
+    let i = (letter % 26).to_u64()
+    let at = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i..i + 1]
+    if letter < 26 { "$at" } else { "${letter_name(letter / 26 - 1)}$at" }
+}
+
+/// Guesses what the parts are for from what repeats and how loud it is: the loudest of those that come back, or of all if none does, is
+/// the chorus. What comes once is an intro at the start, an outro at the end and after a chorus a bridge. The rest are verses. Parts with the same letter get the same name, others a number behind it.
+pub fn guess_names(parts: [Part]) -> Vec<str> {
+    let most = 0u32
+    for p in parts { most = std.num.max(most, p.letter + 1) }
+    let (chorus, loudest) = (most, -1000.0f64)
+    let once = most.to_u64() == parts.len()
+    for letter in 0..most {
+        let all = [p.loud for p in parts if p.letter == letter]
+        let sum = 0.0f64
+        for x in all { sum += x }
+        if (all.len() > 1 || once) && sum / all.len().to_f64() > loudest { loudest = sum / all.len().to_f64(); chorus = letter }
+    }
+    let first = parts.find_index({ p => p.letter == chorus }) ?? 0
+    let names: Vec<str> = []
+    let kinds: Vec<str> = []
+    for letter in 0..most {
+        let places = [i for i in 0..parts.len() if parts[i].letter == letter]
+        let name = if letter == chorus { "Chorus" } else if places.len() > 1 { "Verse" } else if places.contains(0) { "Intro" }
+            else if places.contains(parts.len() - 1) { "Outro" } else if places[0] > first { "Bridge" } else { "Verse" }
+        let before = 0u64
+        for x in kinds { if x == name { before += 1 } }
+        names.push(if before == 0 { name.clone() } else { "$name ${before + 1}" })
+        kinds.push(name)
+    }
+    [names[p.letter.to_u64()].clone() for p in parts]
+}

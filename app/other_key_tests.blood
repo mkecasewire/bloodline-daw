@@ -1,0 +1,120 @@
+/// Tests for "Change the key of the song…": defaults, preview/cancel, listen, and one-undo-step apply.
+namespace app
+
+test "other_key defaults drums off and voice tracks to voice stretch mode" {
+    let r = Rig.new()
+    let .Some(drums) = r.m.song.add_track("Drums") else { assert false; return }
+    let .Some(vox) = r.m.song.add_track("Lead Vocal") else { assert false; return }
+    open_other_key(mut r.m)
+    assert r.m.other_key.open && r.m.menu is .OtherKey
+    assert !r.m.other_key.tracks.contains(drums)
+    assert r.m.other_key.tracks.contains(vox)
+    assert r.m.other_key.voices.contains(vox)
+    cancel_other_key(mut r.m)
+    assert !r.m.other_key.open && r.m.menu is .None
+}
+
+test "other_key preview cancels cleanly and apply commits one undo step" {
+    let r = Rig.new()
+    let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    let before = r.m.song.save()
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 2 })
+    assert r.m.other_key.semitones == 2
+    assert r.m.song.song_key() == .Some(session.SongKey { tonic: 2, scale: 0 })
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.save() == before
+
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .SetKey { tonic: 3 })
+    assert r.m.other_key.semitones == 3
+    on_other_key(mut r.m, .Apply)
+    assert !r.m.other_key.open && r.m.menu is .None
+    assert r.m.song.song_key() == .Some(session.SongKey { tonic: 3, scale: 0 })
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "other_key listen toggles preview playback without committing" {
+    let r = Rig.new()
+    let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    let before = r.m.song.save()
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 5 })
+    on_other_key(mut r.m, .Listen)
+    assert r.m.other_key.open && r.m.song.in_gesture()
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.save() == before
+}
+
+priv fn other_key_rig() -> Rig {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    r
+}
+
+priv fn other_key(mut r: Rig, action: OtherKeyAction) { let _ = on(mut r.m, .OtherKey { action }, ui.Cmds.new()) }
+
+test "a preview of another key is not in what is saved, and asks for its audio" {
+    let r = other_key_rig()
+    let (before, apart) = (r.m.saved(), r.m.saved_apart())
+    other_key(mut r, .Open)
+    other_key(mut r, .Step { by: 2 })
+    assert r.m.song.project().clips[0].pitch == 2.0
+    assert r.m.saved() == before && r.m.saved_apart() == apart
+    assert !r.m.song.next_stretches(0.0, 4).list.is_empty()
+    // Anything else happens to the song as it was.
+    let _ = on(mut r.m, .Undo, ui.Cmds.new())
+    assert !r.m.other_key.open && r.m.saved() == before && r.m.song.stretches().is_empty()
+}
+
+test "a second target key counts from the key of the song, not from the preview" {
+    let r = other_key_rig()
+    other_key(mut r, .Open)
+    other_key(mut r, .SetKey { tonic: 2 })
+    other_key(mut r, .SetKey { tonic: 4 })
+    assert r.m.song.song_key() is .Some(k) && k.tonic == 4 && r.m.other_key.semitones == 4
+    r.redraw()
+    assert !r.controls("Change key").is_empty()
+    other_key(mut r, .Apply)
+    assert r.m.song.song_key() is .Some(k) && k.tonic == 4 && r.m.song.project().clips[0].pitch == 4.0
+}
+
+test "a loop on a track that is not ticked stays, in the preview and after it" {
+    let r = other_key_rig()
+    let track = r.m.song.add_track("Loops") ?? 0
+    let id = r.m.song.add_clip(track, sample(mut r.m, "Loop C major", 4.0), 0.0) ?? 0
+    other_key(mut r, .Open)
+    other_key(mut r, .ToggleTrack { id: track })
+    other_key(mut r, .Step { by: 2 })
+    assert r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
+    let preview = r.m.song.project().to_owned()
+    other_key(mut r, .Apply)
+    assert r.m.song.clip(id) is .Some(c) && c.pitch == 0.0 && r.m.song.project() == preview
+}
+
+test "every track can be reached, and recordings without a pitch stay until they are asked for" {
+    let r = other_key_rig()
+    let last: u32 = 0
+    for i in 0..12u32 { last = r.m.song.add_track("Track $i") ?? 0 }
+    let id = r.m.song.add_clip(last, sample(mut r.m, "Break", 2.0), 0.0) ?? 0
+    other_key(mut r, .Open)
+    other_key(mut r, .Step { by: 2 })
+    r.redraw()
+    assert !r.m.other_key.tracks.contains(last) && r.controls("Unpitched stay").is_empty()
+    other_key(mut r, .Turn { later: true })
+    r.redraw()
+    assert !r.controls("Unpitched stay").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
+    other_key(mut r, .ToggleTrack { id: last })
+    assert r.m.song.clip(id) is .Some(c) && c.pitch == 2.0
+}
+
+test "the dialog names tracks with notes that leave the keyboard" {
+    let r = other_key_rig()
+    let track = r.m.song.add_track("Bells") ?? 0
+    assert r.m.song.add_note_clip(track, "High", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 127, velocity: 0.8 }]).is_some()
+    other_key(mut r, .Open)
+    assert r.m.other_key.warnings.is_empty()
+    other_key(mut r, .Step { by: 1 })
+    assert r.m.other_key.warnings == ["1 note would leave the keyboard and will move by another octave: Bells."]
+}

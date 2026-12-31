@@ -125,8 +125,8 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         paint_lane(mut v, m, x, false, w, LANE_GAP, high, playing)
         paint_lane(mut v, m, x, true, w, ways, deep, playing)
         paint_ties(mut v, x, n, w, ties)
-        lane_name(mut v, "Level", LANE_GAP + high / 2.0 - 7.0, TEXT)
-        lane_name(mut v, if still { "Move" } else { catalog.STEP_MOVE_NAMES[moves.to_u64()] }, ways + deep / 2.0 - 7.0, if still { DIM_TEXT } else { TEXT })
+        lane_name(mut v, "Level", LANE_GAP + high / 2.0 - 7.0, lane_ink(m, x, false))
+        lane_name(mut v, if still { "Move" } else { catalog.STEP_MOVE_NAMES[moves.to_u64()] }, ways + deep / 2.0 - 7.0, lane_ink(m, x, true))
         lane_name(mut v, "Tied", ties + 2.0, TEXT)
         // Every fourth number, and all of them where there is room.
         let wide = w / n.to_f64()
@@ -146,6 +146,9 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
 }
 
+// Paler while the steps of the lane do nothing, like the name of any other setting.
+priv fn lane_ink(m: Model, x: session.Device, ways: bool) -> u32 { if m.waiting(x, lane_first(ways)).is_some() { OFF_TEXT } else { TEXT } }
+
 priv fn lane_name(mut v: ui.View<Msg>, name: str, top: f64, ink: u32) {
     write(mut v, name, 0.0, top, LANE_NAMES_W - 6.0, 14.0, ink, ui.Font.sized(11.0, 0))
 }
@@ -154,8 +157,7 @@ priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool,
     let first = lane_first(ways)
     let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
     let wide = w / n.to_f64()
-    let still = ways && x.params[catalog.STEP_MOVES.to_u64()] == catalog.STEP_NOTHING.to_f64()
-    let plain = if x.on && !still { LINK } else { BUTTON_EDGE }
+    let plain = if x.on && m.waiting(x, first).is_none() { LINK } else { BUTTON_EDGE }
     let id = x.id
     block(mut v, LANE_NAMES_W, top, w, h, rgb(TROUGH))
     for i in 0..n {

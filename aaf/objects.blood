@@ -1,0 +1,135 @@
+/// The objects in the container. Each is a storage with a stream of properties; those that belong to it lie in storages inside.
+namespace aaf
+
+priv const PLAIN: u16 = 0x82
+priv const STREAM: u16 = 0x42
+priv const ONE: u16 = 0x22
+priv const VECTOR: u16 = 0x32
+priv const SET: u16 = 0x3A
+priv const WEAK: u16 = 0x02
+
+// A property: its number, what kind it is, and where its bytes lie in the store.
+@derive(Copy)
+struct Prop { id: u16, kind: u16, at: u64, len: u64 }
+
+// An object. `class` is the last part of the number of its class, 0 for one that the format does not define.
+struct Thing { storage: u64, class: u8, props: Vec<Prop> }
+
+// A number of 16 bytes, in the order in which it is written down.
+priv fn id_at(data: [u8], at: u64) -> (u64, u64) {
+    let high = (number(data, at, 4) << 32) | (number(data, at + 4, 2) << 16) | number(data, at + 6, 2)
+    let low: u64 = 0
+    for k in 8..16u64 { low = (low << 8) | data[at + k].to_u64() }
+    (high, low)
+}
+
+fn Opening.thing(o: Opening, storage: u64) -> Thing {
+    let (low, high) = o.entries[storage].class
+    let known = (low & 0x00FF_FFFF_FFFF_FFFF) == 0x0000_0101_0D01_0101 && high == 0x0101_0602_342B_0E06
+    let t = Thing { storage, class: if known { (low >> 56).to_u8() } else { 0 }, props: [] }
+    let .Some(k) = o.child(storage, "properties") else { return t }
+    let data = o.stream(k)
+    if data.len() < 4 || data[0] != 0x4C { return t }
+    let base = o.entries[k].at ?? 0
+    let count = number(data, 2, 2)
+    let at = 4 + 6 * count
+    for i in 0..count {
+        if at > data.len() { break }
+        let len = number(data, 8 + 6 * i, 2)
+        if len > data.len() - at { break }
+        t.props.push(Prop { id: number(data, 4 + 6 * i, 2).to_u16(), kind: number(data, 6 + 6 * i, 2).to_u16(), at: base + at, len })
+        at += len
+    }
+    t
+}
+
+// The bytes of a property. Empty if the object does not have it in this kind.
+fn Opening.field(o: Opening, t: Thing, id: u16, kind: u16) -> [u8] {
+    for p in t.props { if p.id == id && p.kind == kind { return o.store[p.at..p.at + p.len] } }
+    o.store[0..0]
+}
+
+fn Opening.words(o: Opening, t: Thing, id: u16) -> str { wide_text(o.field(t, id, PLAIN)) }
+
+// A whole number of 1 to 8 bytes. With a sign if it has 8.
+fn Opening.count(o: Opening, t: Thing, id: u16) -> Option<f64> {
+    let data = o.field(t, id, PLAIN)
+    if data.is_empty() || data.len() > 8 { return .None }
+    let x = number(data, 0, data.len())
+    .Some(if x >= 0x8000_0000_0000_0000 { -((~x).to_f64() + 1.0) } else { x.to_f64() })
+}
+
+// The same for a number that cannot be large: 0 if it is missing or below.
+fn Opening.little(o: Opening, t: Thing, id: u16) -> u32 { std.f64.clamp(o.count(t, id) ?? 0.0, 0.0, 4294967295.0).to_u32() }
+
+priv fn signed(x: u64) -> f64 { if x >= 0x8000_0000 { x.to_f64() - 4294967296.0 } else { x.to_f64() } }
+
+// A fraction of two numbers.
+priv fn ratio(data: [u8]) -> Option<f64> {
+    if data.len() != 8 { return .None }
+    let below = signed(number(data, 4, 4))
+    if below == 0.0 { .None } else { .Some(signed(number(data, 0, 4)) / below) }
+}
+
+fn Opening.fraction(o: Opening, t: Thing, id: u16) -> Option<f64> { ratio(o.field(t, id, PLAIN)) }
+
+// A value that says its own type first. Only fractions are of use here.
+fn Opening.value(o: Opening, t: Thing, id: u16) -> Option<f64> {
+    let data = o.field(t, id, PLAIN)
+    if data.len() != 25 || data[0] != 0x4C { return .None }
+    ratio(data[17..])
+}
+
+fn Opening.id(o: Opening, t: Thing, id: u16) -> Option<(u64, u64)> {
+    let data = o.field(t, id, PLAIN)
+    if data.len() == 16 { .Some(id_at(data, 0)) } else { .None }
+}
+
+// The key of an object that is only pointed at.
+fn Opening.key(o: Opening, t: Thing, id: u16) -> [u8] {
+    let data = o.field(t, id, WEAK)
+    if data.len() < 5 { return data[0..0] }
+    data[5..std.num.min(data.len(), 5 + data[4].to_u64())]
+}
+
+fn Opening.target(o: Opening, t: Thing, id: u16) -> Option<(u64, u64)> {
+    let key = o.key(t, id)
+    if key.len() == 16 { .Some(id_at(key, 0)) } else { .None }
+}
+
+// The storage of the one object that a property holds.
+fn Opening.one(o: Opening, t: Thing, id: u16) -> Option<u64> {
+    let name = wide_text(o.field(t, id, ONE))
+    if name.is_empty() { .None } else { o.child(t.storage, name) }
+}
+
+// The storages of all objects that a property holds, in order.
+fn Opening.many(o: Opening, t: Thing, id: u16) -> Vec<u64> {
+    let set = !o.field(t, id, SET).is_empty()
+    let name = wide_text(o.field(t, id, if set { SET } else { VECTOR }))
+    let out: Vec<u64> = []
+    if name.is_empty() { return out }
+    let .Some(k) = o.child(t.storage, "$name index") else { return out }
+    let data = o.stream(k)
+    if data.len() < 12 { return out }
+    let (at, size) = (12u64, 4u64)
+    if set {
+        if data.len() < 15 { return out }
+        at = 15
+        size = 8 + data[14].to_u64()
+    }
+    let count = std.num.min(number(data, 0, 4), (data.len() - at) / size)
+    for i in 0..count {
+        let hex: Vec<u8> = []
+        hex.push_hex(number(data, at + i * size, 4), 0, .Lower)
+        if o.child(t.storage, "$name{${std.text.from_utf8_lossy(hex)}}") is .Some(x) { out.push(x) }
+    }
+    out
+}
+
+// The stream that a property names.
+fn Opening.recording(o: Opening, t: Thing, id: u16) -> Option<u64> {
+    let data = o.field(t, id, STREAM)
+    if data.len() < 3 { return .None }
+    o.child(t.storage, wide_text(data[1..]))
+}

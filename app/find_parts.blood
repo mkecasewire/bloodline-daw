@@ -1,0 +1,406 @@
+/// "Find its parts…": names the parts of a finished recording over the ruler. `sections` finds them in `web/sections-worker.js`. Borders
+/// that are sure become named parts of the song at once, as one undo step. The others are guesses: they are shown paler, on the ruler
+/// too, and become named parts when the person agrees.
+namespace app
+
+/// Commands of the panel and of the pale names on the ruler.
+@derive(Copy)
+pub enum FindPartsMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Makes a guess a named part, from the panel or from the ruler.
+    Agree { part: u64, panel: bool }
+    AgreeAll
+    /// Takes a guess off the ruler.
+    Forget { part: u64, panel: bool }
+    /// Names such as Verse and Chorus instead of letters.
+    Words { on: bool }
+    Cut
+}
+
+/// The parts of one clip. They are forgotten when it changes or loses all of their names. If all were guesses, they stay until none is left.
+pub struct FindParts {
+    source: Option<session.Clip> = .None
+    waiting: bool = false
+    progress: f64 = 0.0
+    found: Vec<sections.Part> = []
+    /// For each part its marker in the song, 0 while it is a guess and `GONE` when it was taken away.
+    marks: Vec<u32> = []
+    /// For each part whether its marker was made here, so that its name may change.
+    made: Vec<bool> = []
+    /// Nothing was sure, so there were no names to begin with.
+    only_guesses: bool = false
+    words: bool = false
+    /// The song has the bars of the recording.
+    on_bars: bool = false
+    note: str = ""
+}
+
+// Requests to the host: listen to the clip with id arg; stop.
+priv const FIND_PARTS: u32 = 365
+priv const STOP_PARTS: u32 = 366
+priv const GONE: u32 = std.u32.MAX
+priv const FIND_PARTS_W: f64 = 720.0
+priv const FIND_PARTS_H: f64 = 258.0
+priv const PARTS_WAVE_H: f64 = 72.0
+/// A border this near to a bar line of the song lies on it, in seconds.
+priv const ON_BAR_S: f64 = 0.04
+/// If the song has the bars of the recording, a border may be this much of a bar beside its line, where the beat is hard to hear. That is
+/// so if at least this many borders, and all there are, lie so near.
+priv const NEAR_BAR: f64 = 0.15
+priv const ENOUGH_NEAR: u64 = 3
+/// A part that the song already names this near keeps its name.
+priv const SAME_PART_S: f64 = 0.5
+
+priv fn same_range(a: session.Clip, b: session.Clip) -> bool {
+    a.sample == b.sample && a.start == b.start && a.offset == b.offset && a.dur == b.dur && a.tempo == b.tempo
+}
+
+// Forgets what no longer fits the song. Without its panel the search stops, but guesses stay on the ruler.
+fn Model.check_find_parts(mut m: Model) {
+    let .Some(c) = m.find_parts.source else { return }
+    let whole = m.song.clip(c.id) is .Some(now) && same_range(now, c)
+    if !whole || (!(m.menu is .FindParts) && m.find_parts.found.is_empty()) { m.forget_parts(); return }
+    if m.find_parts.found.is_empty() { return }
+    let left = false
+    for i in 0..m.find_parts.marks.len() {
+        let id = m.find_parts.marks[i]
+        if id == 0 || id == GONE { continue }
+        if m.song.marker(id).is_some() { left = true } else { m.find_parts.marks[i] = GONE }
+    }
+    if !left && !(m.find_parts.only_guesses && guesses_left(m.find_parts) > 0) { m.forget_parts() }
+}
+
+fn Model.forget_parts(mut m: Model) {
+    if m.find_parts.waiting { m.ask(STOP_PARTS, 0.0) }
+    let words = m.find_parts.words
+    m.find_parts = FindParts { words }
+    if m.menu is .FindParts { m.menu = .None }
+    m.stale = true
+}
+
+/// Handles a message of the panel or the ruler.
+pub fn Model.on_find_parts(mut m: Model, msg: FindPartsMsg) {
+    m.stale = true
+    if msg is .Open { open_find_parts(mut m); return }
+    if m.find_parts.source.is_none() { return }
+    // Every message closes the menu, so it opens again here, but not for a name on the ruler.
+    if !(msg is .Agree { panel: false, .. } | .Forget { panel: false, .. }) { m.menu = .FindParts }
+    if m.find_parts.found.is_empty() { return }
+    if m.taking() { m.notice = stop_first("change the parts of the song"); return }
+    match msg {
+        .Open | .Ignore => ()
+        .Agree { part, .. } => m.agree_parts([part])
+        .AgreeAll => m.agree_parts([i for i in 0..m.find_parts.marks.len()])
+        .Forget { part, .. } => if part < m.find_parts.marks.len() && m.find_parts.marks[part] == 0 { m.find_parts.marks[part] = GONE }
+        .Words { on } => m.name_parts(on)
+        .Cut => cut_parts(mut m)
+    }
+}
+
+priv fn open_find_parts(mut m: Model) {
+    m.finish_edit()
+    m.check_find_parts()
+    if m.taking() { m.notice = stop_first("look for parts"); return }
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let source = c.to_owned()
+    // What was found is still there.
+    if m.find_parts.source is .Some(old) && old.id == source.id && !m.find_parts.found.is_empty() { m.menu = .FindParts; return }
+    m.forget_parts()
+    let id = source.id
+    m.find_parts.source = .Some(source)
+    m.find_parts.waiting = true
+    m.menu = .FindParts
+    m.ask(FIND_PARTS, id.to_f64())
+}
+
+// Where a part begins in the song: on a bar line if it is next to one.
+priv fn part_beat(m: Model, c: session.Clip, part: sections.Part) -> f64 {
+    let beat = std.f64.max(0.0, c.beat_at(part.start, m.bpm()))
+    let bar = m.bars().beat_of(std.f64.round(m.bars().bars(beat)))
+    if m.find_parts.on_bars && beside_bar(m, beat) <= NEAR_BAR { return bar }
+    if std.f64.abs(m.bpm().between(std.f64.min(bar, beat), std.f64.max(bar, beat))) <= ON_BAR_S { bar } else { beat }
+}
+
+// How far a beat is from the nearest bar line, in bars.
+priv fn beside_bar(m: Model, beat: f64) -> f64 {
+    let at = m.bars().bars(beat)
+    std.f64.abs(at - std.f64.round(at))
+}
+
+priv fn found_names(x: FindParts, words: bool) -> Vec<str> {
+    if words { sections.guess_names(x.found) } else { [sections.letter_name(p.letter) for p in x.found] }
+}
+
+// Gives guesses a marker, all in one undo step. A part that the song names already keeps that name.
+fn Model.agree_parts(mut m: Model, parts: [u64]) {
+    let .Some(source) = m.find_parts.source else { return }
+    let c = source.clone()
+    let names = found_names(m.find_parts, m.find_parts.words)
+    let marks = m.find_parts.marks.clone()
+    let made = m.find_parts.made.clone()
+    m.song.begin()
+    for i in parts {
+        if i >= marks.len() || marks[i] != 0 { continue }
+        let beat = part_beat(m, c, m.find_parts.found[i])
+        let near = m.song.project().markers.view_of().find_index({ x => std.f64.abs(m.bpm().between(std.f64.min(x.beat, beat), std.f64.max(x.beat, beat))) < SAME_PART_S })
+        if near is .Some(k) { marks[i] = m.song.project().markers[k].id; continue }
+        let .Some(id) = m.song.add_marker(beat, names[i]) else { continue }
+        let _ = m.song.set_marker_colour(id, m.find_parts.found[i].letter % session.PALETTE_SIZE)
+        marks[i] = id
+        made[i] = true
+    }
+    m.song.commit()
+    m.find_parts.marks = marks
+    m.find_parts.made = made
+}
+
+// Changes the names that were given here. Those that a person changed stay.
+fn Model.name_parts(mut m: Model, words: bool) {
+    if words == m.find_parts.words { return }
+    let old = found_names(m.find_parts, !words)
+    let new = found_names(m.find_parts, words)
+    m.song.begin()
+    for i in 0..m.find_parts.marks.len() {
+        let id = m.find_parts.marks[i]
+        if m.find_parts.made[i] && m.song.marker(id) is .Some(x) && x.name == old[i] { let _ = m.song.rename_marker(id, new[i]) }
+    }
+    m.song.commit()
+    m.find_parts.words = words
+}
+
+// The beats to cut at: where the names of the second part and those after it stand now.
+priv fn part_cuts(m: Model) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 1..m.find_parts.marks.len() { if m.song.marker(m.find_parts.marks[i]) is .Some(x) { out.push(x.beat) } }
+    out
+}
+
+priv fn cut_parts(mut m: Model) {
+    let .Some(c) = m.find_parts.source else { return }
+    let made = m.song.split_at([c.id], part_cuts(m))
+    if made.is_empty() { m.notice = "This clip cannot be cut here. Unfreeze its track, or make room in the project."; return }
+    m.notice = "Cut into ${made.len()} clips, one for each part."
+    m.picked = made
+    m.forget_parts()
+}
+
+priv fn guesses_left(x: FindParts) -> u64 {
+    let n = 0u64
+    for id in x.marks { if id == 0 { n += 1 } }
+    n
+}
+
+priv fn take_parts(mut m: Model, clip: u32, progress: f64, rows: [f64]) -> bool {
+    m.check_find_parts()
+    if !m.find_parts.waiting || !(progress <= 1.0) { return false }
+    let .Some(source) = m.find_parts.source else { return false }
+    if source.id != clip { return false }
+    let dur = source.dur
+    m.stale = true
+    if progress >= 0.0 && progress < 1.0 { m.find_parts.progress = progress; return true }
+    m.find_parts.waiting = false
+    if progress < 0.0 { m.find_parts.note = "This recording could not be read."; return true }
+    let found: Vec<sections.Part> = []
+    let last = -1.0f64
+    if rows.len() % 4 != 0 || rows.len() > 4 * session.MAX_MARKERS { m.find_parts.note = "This recording has too many changes to name."; return true }
+    for i in 0..rows.len() / 4 {
+        let (start, letter, sure, loud) = (rows[4 * i], rows[4 * i + 1], rows[4 * i + 2], rows[4 * i + 3])
+        if !(start > last && start < dur + 0.1) || !whole(letter, 0.0, i.to_f64()) || !(sure >= 0.0 && sure <= 1.0) || !loud.is_finite() {
+            m.find_parts.note = "This recording could not be read."
+            return true
+        }
+        last = start
+        found.push(sections.Part { start, letter: letter.to_u32(), sure, loud })
+    }
+    if found.len() < 2 {
+        m.find_parts.note = "No borders were found: this recording sounds alike from beginning to end, or is shorter than eight bars."
+        return true
+    }
+    let sure = [i for i in 0..found.len() if found[i].sure >= sections.GUESS]
+    m.find_parts.marks = Vec.filled(found.len(), 0u32)
+    m.find_parts.made = Vec.filled(found.len(), false)
+    m.find_parts.only_guesses = sure.is_empty()
+    let bpm = m.bpm()
+    m.find_parts.on_bars = found.len() > ENOUGH_NEAR && found[1..].all({ p => beside_bar(m, source.beat_at(p.start, bpm)) <= NEAR_BAR })
+    m.find_parts.found = found
+    m.agree_parts(sure)
+    m.check_find_parts()
+    true
+}
+
+/// Gives the host the recording of the clip that waits for its parts, its offset and seconds, and then the bar lines of the song in
+/// seconds from the left edge of the clip, for a recording without a clear beat. Returns the numbers needed, 0 if none waits, and
+/// writes them if they fit.
+@export("app_parts_job")
+pub fn app_parts_job(handle: u64, clip: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(parts_job(s.model, clip), mut out)
+}
+
+priv fn parts_job(m: Model, clip: u32) -> Vec<f64> {
+    if !m.find_parts.waiting { return [] }
+    let .Some(c) = m.find_parts.source else { return [] }
+    if c.id != clip { return [] }
+    let words: Vec<f64> = [c.sample.to_f64(), c.offset, c.dur]
+    for beat in m.bars().every(1, c.start, c.end(m.bpm())) {
+        let inside = c.inside(beat, m.bpm())
+        if inside >= 0.0 && inside <= c.dur { words.push(inside) }
+    }
+    words
+}
+
+/// Takes the progress of the search from 0 to 1, or -1 if it failed. At 1, `rows` holds what `sections_finish` wrote. False if this
+/// clip does not wait any more.
+@export("app_parts_found")
+pub fn app_parts_found(handle: u64, clip: u32, progress: f64, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_parts(mut s.model, clip, progress, rows)
+}
+
+// No measuring here: this is a little more than most names need.
+priv fn part_name_w(name: str) -> f64 { 13.0 + 6.6 * name.len().to_f64() }
+
+/// The guesses in view, as places in the list with their names and their left and right sides from the timeline's left edge. They give
+/// way to the names of the song, in `names`.
+pub fn guessed_names(m: Model, names: [(u64, f64, f64)]) -> Vec<(u64, str, f64, f64)> {
+    let out: Vec<(u64, str, f64, f64)> = []
+    let x = m.find_parts
+    if x.source is .Some(c) && !m.reduced() && guesses_left(x) > 0 {
+        let words = found_names(x, x.words)
+        for i in 0..x.marks.len() {
+            if x.marks[i] != 0 { continue }
+            let from = std.f64.floor(m.x_of(part_beat(m, c, x.found[i])))
+            let to = from + part_name_w("${words[i]}?")
+            if to <= 0.0 || from >= m.timeline_w() { continue }
+            if names.any({ n => n.1 < to && n.2 > from }) || out.view_of().any({ n => n.2 < to && n.3 > from }) { to = from + 3.0 }
+            out.push((i, "${words[i]}?", from, to))
+        }
+    }
+    out
+}
+
+/// Paints the guesses on the ruler, before its text.
+pub fn paint_guesses(mut v: ui.View<Msg>, m: Model, guesses: [(u64, str, f64, f64)]) {
+    for (i, _, from, to) in guesses {
+        block(mut v, from, NAME_Y, to - from, NAME_H, rgb(PANEL))
+        block(mut v, from, NAME_Y, to - from, NAME_H, pale(m.find_parts.found[i].letter))
+        block(mut v, from, NAME_Y, 2.0, NAME_H, track_colour(m.find_parts.found[i].letter))
+    }
+}
+
+priv fn pale(letter: u32) -> ui.Color { track_colour(letter).with_alpha(0.35) }
+
+/// Writes the guesses. This goes before the buttons of the names, or they hide it.
+pub fn write_guesses(mut v: ui.View<Msg>, guesses: [(u64, str, f64, f64)]) {
+    for (_, name, from, to) in guesses { if to - from > 3.0 { write(mut v, name, from + 6.0, NAME_Y + 1.0, to - from - 7.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) } }
+}
+
+/// Puts a button over each guess that agrees with it.
+pub fn draw_guesses(mut v: ui.View<Msg>, m: Model, guesses: [(u64, str, f64, f64)]) {
+    for (i, name, from, to) in guesses {
+        let left = std.f64.max(0.0, from)
+        let pad = ui.Insets { left: left.to_f32(), top: NAME_Y.to_f32(), right: 0.0, bottom: 0.0 }
+        v.col_at("guess", i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => guess_button(mut v, m, i, false, name, to - left, NAME_H) }
+    }
+}
+
+priv fn guess_button(mut v: ui.View<Msg>, m: Model, i: u64, panel: bool, name: str, w: f64, h: f64) {
+    let clear = invisible(mut v)
+    v.button_box("agree", "Agree with $name", px(w), px(h), clear, Msg.FindParts { msg: .Agree { part: i, panel } })
+    v.describe(0, "A guess, ${percent(m.find_parts.found[i].sure)} sure. Click to make it a part of the song. Delete takes it away.")
+    v.on_key(.Delete, ui.Mods {}, Msg.FindParts { msg: .Forget { part: i, panel } })
+}
+
+priv fn find_parts_text(x: FindParts) -> str {
+    if x.waiting { return "Listening for changes… ${percent(x.progress)}" }
+    if x.found.is_empty() { return x.note.clone() }
+    let left = guesses_left(x)
+    let first = "${x.found.len()} parts. Those with the same name sound alike."
+    if left == 0 { return "$first Their names are over the ruler." }
+    "$first ${if left == 1 { "The pale one is a guess: click it to agree." } else { "The $left pale ones are guesses: click one to agree." }}"
+}
+
+priv fn find_parts_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.find_parts
+    let .Some(c) = x.source else { return }
+    let w = std.f64.min(FIND_PARTS_W, std.f64.floor(m.w) - 20.0)
+    let wide = w - 32.0
+    let any = !x.found.is_empty()
+    let left = guesses_left(x)
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - FIND_PARTS_H) / 2.0), w, FIND_PARTS_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.FindParts { msg: .Ignore })
+            v.decorative()
+            v.col("find_parts", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                line(mut v, "title", "Find its parts", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                v.stack("wave", ui.Box { w: px(wide), h: px(PARTS_WAVE_H + 34.0) }) { mut v => draw_found(mut v, m, c, wide) }
+                whole_line(mut v, "text", find_parts_text(x), 11.0, 0, TEXT)
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    if any {
+                        for (on, label, wide) in [(false, "A, B, C", 64.0f64), (true, "Verse, chorus", 92.0)] {
+                            button(mut v, label, label, if x.words == on { .On } else { .Plain }, wide, 26.0, false, Msg.FindParts { msg: .Words { on } })
+                            v.describe(if x.words == on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    }
+                    v.space()
+                    if left > 0 { button(mut v, "all", if left == 1 { "Agree with the guess" } else { "Agree with all $left" }, .Plain, 124.0, 26.0, false, Msg.FindParts { msg: .AgreeAll }) }
+                    if any { button(mut v, "cut", "Cut there", if part_cuts(m).is_empty() { .Off } else { .On }, 80.0, 26.0, false, Msg.FindParts { msg: .Cut }) }
+                    button(mut v, "close", if x.waiting { "Stop" } else { "Close" }, .Plain, 70.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}
+
+// The names, the waveform with the borders in it, and under each border how sure it is.
+priv fn draw_found(mut v: ui.View<Msg>, m: Model, c: session.Clip, w: f64) {
+    let x = m.find_parts
+    let top = 17.0
+    block(mut v, 0.0, top, w, PARTS_WAVE_H, rgb(LANE))
+    if x.waiting { block(mut v, 0.0, top, w * x.progress, PARTS_WAVE_H, rgb(LINK).with_alpha(0.15)) }
+    let peaks = Vec.filled<session.Peak>(std.num.max(1, w.to_u64()), session.Peak { min: 0.0, max: 0.0 })
+    let half = PARTS_WAVE_H * 0.46
+    if m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) {
+        for i in 0..peaks.len() {
+            let up = std.f64.clamp(half * peaks[i].max.to_f64(), 0.0, half)
+            let down = std.f64.clamp(half * -peaks[i].min.to_f64(), 0.0, half)
+            block(mut v, i.to_f64(), top + PARTS_WAVE_H / 2.0 - up, 1.0, 1.0 + up + down, rgb(WAVE))
+        }
+    }
+    if x.found.is_empty() || c.dur <= 0.0 { return }
+    let words = found_names(x, x.words)
+    let places = [std.f64.floor(std.f64.min(1.0, p.start / c.dur) * w) for p in x.found]
+    let shown: Vec<(u64, str, f64, f64)> = []
+    for i in 0..words.len() {
+        if x.marks[i] == GONE { continue }
+        let name = if x.marks[i] == 0 { "${words[i]}?" } else { words[i].clone() }
+        let end = if i + 1 < places.len() { places[i + 1] - 1.0 } else { w }
+        shown.push((i, name, places[i], std.f64.max(places[i] + 3.0, end)))
+    }
+    for (i, _, from, to) in shown {
+        let letter = x.found[i].letter
+        block(mut v, from, 0.0, to - from, 16.0, if x.marks[i] == 0 { pale(letter) } else { track_colour(letter) })
+        if i > 0 { block(mut v, from, 0.0, 2.0, top + PARTS_WAVE_H, rgb(SIGNAL).with_alpha(if x.marks[i] == 0 { 0.35 } else { 1.0 })) }
+    }
+    let free = 0.0f64
+    for (i, name, from, to) in shown {
+        if to - from >= part_name_w(name) - 5.0 { write(mut v, name, from + 5.0, 1.0, to - from - 5.0, 14.0, TEXT, ui.Font.sized(10.5, if x.marks[i] == 0 { 0 } else { ui.FACE_SEMIBOLD })) }
+        if i > 0 && from >= free && from + 34.0 <= w {
+            write(mut v, percent(x.found[i].sure), from, top + PARTS_WAVE_H + 3.0, 34.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+            free = from + 38.0
+        }
+    }
+    for (i, name, from, to) in shown {
+        if x.marks[i] != 0 { continue }
+        let pad = ui.Insets { left: from.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 }
+        v.col_at("guess", i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => guess_button(mut v, m, i, true, name, to - from, 16.0) }
+    }
+}

@@ -1,0 +1,332 @@
+/// "Add a fill…": puts a fill made from the drums of a clip, or a break, at the end of one of its bars or of every few.
+namespace app
+
+/// Commands of the panel.
+@derive(Copy)
+pub enum FillMsg {
+    Open
+    Break { on: bool }
+    Size { size: patterns.FillSize }
+    /// 0 to 4.
+    Busy { level: u32 }
+    /// What a break leaves: the kick or the hats.
+    Keep { hats: bool }
+    /// Every how many bars, 0 for a single one.
+    Every { bars: u32 }
+    /// Goes to another bar for a single one.
+    Bar { by: i64 }
+    Pick { idea: u32 }
+    Listen { idea: u32 }
+    /// Other fills of the same kinds.
+    Others
+    /// Writes the fill, also into the linked copies of the clip or only here.
+    Add { copies: bool }
+}
+
+/// The choices of the panel. They stay for the next clip.
+pub struct DrumFills {
+    clip: u32 = 0
+    leaves: bool = false
+    size: patterns.FillSize = .Half
+    busy: u32 = 2
+    hats: bool = false
+    every: u32 = 0
+    /// The bar of a single one, counted from the first of the clip.
+    bar: u64 = 0
+    idea: u32 = 0
+    attempt: u32 = 1
+    /// What plays. The song then holds it in a gesture that is always taken back.
+    heard: Option<u32> = .None
+    until: u64 = 0
+}
+
+priv const FILL_W: f64 = 540.0
+priv const FILL_H: f64 = 362.0
+priv const FILL_SIZES: [(str, patterns.FillSize); 3] = [("One beat", .Beat), ("Half a bar", .Half), ("A bar", .Bar)]
+priv const FILL_BUSY: [str; 5] = ["Light", "Calm", "Medium", "Lively", "Busy"]
+priv const FILL_EVERY: [(str, u32); 4] = [("Once", 0), ("4 bars", 4), ("8 bars", 8), ("16 bars", 16)]
+priv const NO_ROOM_FOR_FILL: str = "There is too little room for a fill here. Choose another bar, or leave something out."
+priv const FILL_KEEPS: [str; 2] = ["Only the kick", "Only the hats"]
+
+/// Whether a fill is being tried in the song.
+pub fn Model.trying_fill(m: Model) -> bool { m.fills.heard.is_some() && m.menu is .DrumFill && m.song.in_gesture() }
+
+/// Takes a fill that is being tried out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_fill(mut m: Model, msg: Msg) -> bool {
+    if m.fills.heard.is_none() || msg is .Fill { .. } | .Hover { .. } { return false }
+    m.quiet_fill()
+    msg is .PlayStop | .Continue | .Stop
+}
+
+/// Ends the trial when it has been heard, or when something else has closed the panel. Call it with every frame.
+pub fn Model.check_fill(mut m: Model) {
+    if m.fills.heard.is_some() && (!m.trying_fill() || !m.clock.playing || m.clock.now >= m.fills.until) { m.quiet_fill() }
+}
+
+/// Takes a fill that is being tried out of the song before a controller does something, or it would be kept with that. True if
+/// the press of Play only had to stop it.
+pub fn Model.end_fill_by_hand(mut m: Model, play: bool) -> bool {
+    if m.fills.heard.is_none() { return false }
+    m.quiet_fill()
+    play
+}
+
+priv fn Model.quiet_fill(mut m: Model) {
+    if m.fills.heard.is_none() { return }
+    m.fills.heard = .None
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+// The drums of a track, or `.None` if its keys are not known to be drums, and the keys that only switch.
+priv fn fill_keys(m: Model, c: session.Clip) -> Option<(patterns.DrumKeys, Vec<i32>)> {
+    let .Some(t) = m.song.track(c.track) else { return .None }
+    let .Some(x) = t.instrument else { return .None }
+    let switches = [k.key.to_i32() for k in x.key_names if k.is_switch]
+    let machine = catalog.is_drums(x.kind)
+    let names: Vec<(i32, str)> = [(k.key.to_i32(), k.name.clone()) for k in x.key_names if !k.is_switch]
+    let (first, given): (i32, Vec<str>) = if machine { (catalog.DRUM_FIRST.to_i32(), m.pad_names(x)) } else if x.kind == catalog.SAMPLED { m.kit_names(x) } else { (0, []) }
+    for i in 0..given.len() {
+        let key = first + i.to_i32()
+        if !given[i].is_empty() && !(names.any({ n => n.0 == key })) { names.push((key, given[i].clone())) }
+    }
+    let keys = patterns.drum_keys(names)
+    if !keys.kicks.is_empty() || !keys.snares.is_empty() { return .Some((keys, switches)) }
+    // Pads with names of their own, and a plugin without names whose clip looks like drums.
+    let usual = patterns.usual_drum_keys()
+    let looks = x.kind == session.PLUGIN && names.is_empty() && m.song.placed_notes(c).any({ n => usual.kicks.contains(n.pitch) }) && m.song.placed_notes(c).any({ n => usual.snares.contains(n.pitch) })
+    if machine || looks { .Some((usual, switches)) } else { .None }
+}
+
+// The bars that end in the clip, as the beats where they begin and end.
+priv fn fill_bars(m: Model, c: session.Clip) -> Vec<(f64, f64)> {
+    let (from, to) = (c.start, c.start + c.dur)
+    let out: Vec<(f64, f64)> = []
+    let k = std.f64.floor(m.bars().bars(from) + 0.000001)
+    while out.len() < 4096 {
+        let end = m.bars().beat_of(k + 1.0)
+        if end > to + 0.000001 { break }
+        out.push((m.bars().beat_of(k), end))
+        k += 1.0
+    }
+    // Less than a bar counts as one.
+    if out.is_empty() { out.push((from, to)) }
+    out
+}
+
+// A fill of the panel: its bar, and from where to where it goes.
+@derive(Copy)
+priv struct FillPlace { bar: f64, from: f64, to: f64 }
+
+priv fn fill_places(m: Model, c: session.Clip) -> Vec<FillPlace> {
+    let x: view DrumFills = m.fills
+    let bars = fill_bars(m, c)
+    let which: Vec<u64> = if x.every == 0 { [std.num.min(x.bar, bars.len() - 1)] } else { [k for k in 0..bars.len() if (k + 1) % x.every.to_u64() == 0] }
+    let all: Vec<FillPlace> = [{
+        let (bar, end) = bars[k]
+        let sign = m.bars().change(bar)
+        FillPlace { bar, from: std.f64.max(c.start, end - patterns.fill_long(sign.beats, sign.value, x.size)), to: end }
+    } for k in which]
+    // A break fits anywhere.
+    [p for p in all if x.leaves || p.to - p.from > patterns.FILL_SHORTEST]
+}
+
+priv fn as_drums(xs: [notes.Note], by: f64) -> Vec<patterns.Note> { [patterns.Note { start: n.start + by, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs if !n.mute] }
+
+// The clip's notes with the fills of one suggestion, and a clip that follows with the crash it begins with. Empty without a place for one.
+priv fn filled(m: Model, c: session.Clip, idea: u32) -> Vec<(u32, Vec<notes.Note>)> {
+    let x: view DrumFills = m.fills
+    let .Some((keys, switches)) = fill_keys(m, c) else { return [] }
+    let list = (m.song.clip_notes(c.id) ?? []).to_vec()
+    let origin = c.start - c.offset
+    // What is heard of it tells how it is played.
+    let beat = as_drums([n for n in list if n.start + origin >= c.start - 0.001 && n.start + origin < c.start + c.dur], origin)
+    let places = fill_places(m, c)
+    if places.is_empty() { return [] }
+    let out: Vec<(u32, Vec<notes.Note>)> = []
+    let kept = if x.hats { [k for k in keys.hats] } else { keys.kicks.clone() }
+    if x.hats { for k in keys.opens { kept.push(k) } }
+    let some = false
+    for i in 0..places.len() {
+        let p = places[i]
+        let sign = m.bars().change(p.bar)
+        let made = if x.leaves { [] } else { patterns.drum_fill(beat, keys, patterns.FillAsk {
+            from: p.from, to: p.to, bar: p.bar, dotted: patterns.is_dotted(sign.beats, sign.value), busy: x.busy
+            idea: (idea + i.to_u32()) % 6, seed: x.attempt.to_u64() * 1000 + i
+        }) }
+        // Without a fill the beat stays as it is.
+        if made.is_empty() && !x.leaves { continue }
+        some = true
+        list.retain { n => !patterns.in_fill_part(n.start + origin, p.from, p.to) || switches.contains(n.pitch) || (x.leaves && kept.contains(n.pitch)) }
+        for n in made { list.push(notes.Note { start: std.f64.max(0.0, n.start - origin), length: std.f64.min(n.length, p.to - n.start), pitch: n.pitch, velocity: n.velocity }) }
+        if p.to < c.start + c.dur - 0.01 {
+            if patterns.fill_crash(beat, keys, p.to) is .Some(n) { list.push(notes.Note { start: n.start - origin, length: std.f64.min(n.length, c.start + c.dur - n.start), pitch: n.pitch, velocity: n.velocity }) }
+            continue
+        }
+        // The beat goes on in the next clip. Copies of a clip have no crash of their own.
+        for y in m.song.project().clips {
+            if y.track != c.track || std.f64.abs(y.start - p.to) > 0.001 || !m.has_notes(y) || m.has_link([y.id]) { continue }
+            let next = m.song.clip_notes(y.id) ?? continue
+            let by = y.start - y.offset
+            if patterns.fill_crash(as_drums(next, by), keys, y.start) is .Some(n) {
+                let all = next.to_vec()
+                all.push(notes.Note { start: y.offset, length: std.f64.min(n.length, y.dur), pitch: n.pitch, velocity: n.velocity })
+                out.push((y.id, fill_in_order(move all)))
+            }
+        }
+    }
+    if !some { return [] }
+    out.push((c.id, fill_in_order(move list)))
+    out
+}
+
+priv fn fill_in_order(move xs: Vec<notes.Note>) -> Vec<notes.Note> {
+    xs.sort_by { a, b => a.start.cmp(b.start) }
+    xs
+}
+
+/// Handles a command of the panel.
+pub fn Model.on_fill(mut m: Model, msg: FillMsg) {
+    let was = m.fills.heard
+    m.quiet_fill()
+    if msg is .Open { open_fill(mut m); return }
+    if !(m.menu is .DrumFill) { return }
+    let .Some(c) = m.song.clip(m.fills.clip).cloned() else { m.menu = .None; return }
+    m.stale = true
+    match msg {
+        .Open => ()
+        .Break { on } => m.fills.leaves = on
+        .Size { size } => m.fills.size = size
+        .Busy { level } => m.fills.busy = std.num.min(level, 4)
+        .Keep { hats } => m.fills.hats = hats
+        .Every { bars } => m.fills.every = std.num.min(bars, 16)
+        .Bar { by } => {
+            let last = fill_bars(m, c).len() - 1
+            m.fills.bar = std.num.clamp(std.num.min(m.fills.bar, last).to_i64() + std.num.clamp(by, -1, 1), 0, last.to_i64()).to_u64()
+        }
+        .Pick { idea } => m.fills.idea = idea % 6
+        .Others => m.fills.attempt = m.fills.attempt % 1000000 + 1
+        .Listen { idea } => {
+            m.fills.idea = idea % 6
+            if was != .Some(idea % 6) { hear_fill(mut m, c) }
+        }
+        .Add { copies } => add_fill(mut m, c, copies)
+    }
+}
+
+priv fn open_fill(mut m: Model) {
+    let ids = [id for id in m.picked if m.song.clip_notes(id).is_some()]
+    let chosen: Option<session.Clip> = if ids.is_empty() { .None } else { m.song.clip(ids[0]).cloned() }
+    let .Some(c) = chosen else { m.notice = "Select a drum clip first."; return }
+    if m.taking() { m.notice = stop_first("add a fill"); return }
+    if fill_keys(m, c).is_none() { m.notice = "Fills are for drums. Choose a drum instrument, or name the keys of this one in the note editor."; return }
+    m.fills.clip = c.id
+    m.fills.bar = fill_bars(m, c).len() - 1
+    m.menu = .DrumFill
+    m.stale = true
+}
+
+priv fn hear_fill(mut m: Model, c: session.Clip) {
+    let places = fill_places(m, c)
+    let made = filled(m, c, m.fills.idea)
+    if made.is_empty() { m.notice = NO_ROOM_FOR_FILL; return }
+    m.song.begin()
+    if !m.song.set_notes_of(made) { m.song.cancel(); return }
+    m.fills.heard = .Some(m.fills.idea)
+    let p = places[0]
+    // With the bar before it and the beat after it.
+    let from = std.f64.max(c.start, p.from - m.bars().at(p.bar))
+    m.fills.until = m.clock.now + (m.bpm().between(from, p.to + 1.0) * 1000000000.0).to_u64()
+    let at = session.beats_to_seconds(from, m.bpm())
+    play(mut m, at)
+}
+
+priv fn add_fill(mut m: Model, c: session.Clip, copies: bool) {
+    let count = fill_places(m, c).len()
+    let made = filled(m, c, m.fills.idea)
+    if made.is_empty() { m.notice = NO_ROOM_FOR_FILL; return }
+    m.song.begin()
+    let free = copies || !m.has_link([c.id]) || m.song.unlink_clips([c.id])
+    if !free || !m.song.set_notes_of(made) {
+        m.song.cancel()
+        // A frozen track says so itself.
+        m.notice = "There is no room for more notes. A project holds up to ${session.MAX_NOTES}."
+        return
+    }
+    m.song.commit()
+    m.menu = .None
+    m.notice = "Added ${if count == 1 { "a" } else { "$count" }} ${if m.fills.leaves { "break" } else { "fill" }}${if count == 1 { "" } else { "s" }} to “${c.name}”. Undo takes ${if count == 1 { "it" } else { "them" }} back."
+}
+
+// The panel
+
+priv fn fill_choice(mut v: ui.View<Msg>, i: u64, text: str, on: bool, w: f64, msg: FillMsg) {
+    v.stack_ix(i, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
+        button(mut v, "option", text, if on { .On } else { .Plain }, w, 24.0, false, Msg.Fill { msg })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+priv fn fill_row(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+        write(mut v, label, 0.0, 5.0, 70.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+        v.stack("gap", ui.Box { w: px(70.0), h: px(24.0) }) { _ => () }
+        body(mut v)
+    }
+}
+
+/// Draws the panel.
+pub fn draw_fill(mut v: ui.View<Msg>, m: Model) {
+    let x: view DrumFills = m.fills
+    let .Some(c) = m.song.clip(x.clip) else { return }
+    let bars = fill_bars(m, c)
+    let places = fill_places(m, c)
+    let linked = m.has_link([c.id])
+    panel(mut v, m, (m.w - FILL_W) / 2.0, std.f64.max(4.0, (m.h - FILL_H) / 2.0), FILL_W, FILL_H) { mut v =>
+        v.col("fill", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "heading", "Add a fill to “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            fill_row(mut v, "what", "What") { mut v =>
+                fill_choice(mut v, 0, "Fill", !x.leaves, 100.0, .Break { on: false })
+                fill_choice(mut v, 1, "Leave something out", x.leaves, 130.0, .Break { on: true })
+            }
+            fill_row(mut v, "long", "Length") { mut v => for i in 0..3u64 { fill_choice(mut v, i, FILL_SIZES[i].0, x.size == FILL_SIZES[i].1, 80.0, .Size { size: FILL_SIZES[i].1 }) } }
+            fill_row(mut v, "where", "Every") { mut v =>
+                for i in 0..4u64 { fill_choice(mut v, i, FILL_EVERY[i].0, x.every == FILL_EVERY[i].1, 56.0, .Every { bars: FILL_EVERY[i].1 }) }
+                if x.every == 0 {
+                    let now = std.num.min(x.bar, bars.len() - 1)
+                    button(mut v, "less", "Bar before", if now == 0 { .Off } else { .Plain }, 70.0, 24.0, false, Msg.Fill { msg: .Bar { by: -1 } })
+                    v.text_box("bar", "Bar ${ruler_label(bars[now].0, m.bars())}", px(52.0), .Fixed { pt: 15.0 }, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(TEXT)) }))
+                    button(mut v, "more", "Bar after", if now + 1 >= bars.len() { .Off } else { .Plain }, 62.0, 24.0, false, Msg.Fill { msg: .Bar { by: 1 } })
+                }
+            }
+            if x.leaves {
+                fill_row(mut v, "keep", "What stays") { mut v => for i in 0..2u64 { fill_choice(mut v, i, FILL_KEEPS[i], x.hats == (i == 1), 100.0, .Keep { hats: i == 1 }) } }
+                v.row("hear", ui.Box { h: px(24.0) }) { mut v => button(mut v, "listen", if x.heard.is_some() { "Stop" } else { "Listen" }, .Plain, 64.0, 24.0, false, Msg.Fill { msg: .Listen { idea: x.idea } }) }
+            } else {
+                fill_row(mut v, "busy", "How busy") { mut v => for i in 0..5u64 { fill_choice(mut v, i, FILL_BUSY[i], x.busy.to_u64() == i, 64.0, .Busy { level: i.to_u32() }) } }
+                for row in 0..3u64 { v.row_ix(row, ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    for side in 0..2u64 { v.row_ix(side, ui.Box { w: px(240.0), gap: 4.0 }) { mut v =>
+                        let i = row + side * 3
+                        let name = patterns.FILL_IDEAS[i]
+                        fill_choice(mut v, 0, name, x.idea.to_u64() == i, 168.0, .Pick { idea: i.to_u32() })
+                        let on = x.heard == .Some(i.to_u32())
+                        value_button(mut v, "listen", if on { "Stop $name" } else { "Listen to $name" }, if on { "Stop" } else { "Listen" }, if on { .On } else { .Plain }, 60.0, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Fill { msg: .Listen { idea: i.to_u32() } })
+                    } }
+                } }
+            }
+            v.space()
+            whole_line(mut v, "note", if places.is_empty() && x.every == 0 { NO_ROOM_FOR_FILL } else if places.is_empty() { "The clip is shorter than ${x.every} bars. Choose Once, or make it longer." } else if linked { "This clip has linked copies. Should all of them change?" } else if x.every != 0 && !x.leaves { "Each of the ${places.len()} fills is a different one, beginning with the chosen one." } else { "The notes in this place are replaced. You can change the new ones like any others." }, 11.0, 0, if places.is_empty() || linked { TEXT } else { DIM_TEXT })
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if !x.leaves { button(mut v, "others", "Other fills", .Plain, 84.0, 26.0, false, Msg.Fill { msg: .Others }) }
+                v.space()
+                let look: Look = if places.is_empty() { .Off } else { .On }
+                if linked {
+                    button(mut v, "all", "Change all copies", look, 124.0, 26.0, false, Msg.Fill { msg: .Add { copies: true } })
+                    button(mut v, "one", "Only this clip", if places.is_empty() { .Off } else { .Plain }, 104.0, 26.0, false, Msg.Fill { msg: .Add { copies: false } })
+                } else { button(mut v, "add", if x.leaves { "Add break" } else if places.len() > 1 { "Add ${places.len()} fills" } else { "Add fill" }, look, 100.0, 26.0, false, Msg.Fill { msg: .Add { copies: true } }) }
+                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

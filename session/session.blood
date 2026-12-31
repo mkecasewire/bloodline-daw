@@ -241,6 +241,8 @@ pub struct Session {
     priv base: Option<Project>
     // First id reserved for temporary renders during practice, or zero outside practice.
     priv practice_from: u32 = 0
+    // Whether the open gesture is only tried.
+    priv trial: bool = false
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
@@ -255,7 +257,9 @@ pub struct Session {
     // What the host is stretching at the moment.
     priv making: Vec<Wanted> = []
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
-    priv tried: Option<(u32, Vec<notes.Note>)> = .None
+    priv tried: Vec<(u32, Vec<notes.Note>)> = []
+    // What a take has added so far; see `try_added`. Neither saved nor undone.
+    priv adding: Option<AddedNotes> = .None
     // See `hear_take`. Neither saved nor undone.
     priv heard_take: Option<(u32, u32)> = .None
     // The frozen tracks that play live, see `wake`.
@@ -315,11 +319,12 @@ priv fn replace_project(mut s: Session, move p: Project) {
     store_texts(mut s)
     s.base = .None
     s.practice_from = 0
+    s.trial = false
     s.renders.clear()
     s.named.clear()
     s.stretches.clear()
     s.making.clear()
-    s.tried = .None
+    s.tried = []
     s.heard_take = .None
     s.awake = []
     s.held.clear()
@@ -579,6 +584,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
     carry_books(mut s.p, before)
+    settle_branches(mut s.p)
     prune_macros(mut s.p)
     prune_links(mut s.p)
     prune_lanes(mut s.p)
@@ -658,7 +664,8 @@ priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     trim_notes(mut s)
 }
 
-// What an undo step holds: one or more invertible deltas (normally 1; > 1 when `write_moves` merges a pass).
+// What an undo step holds. The page keeps the newest ones for the next day: see `kept_steps.blood`, which writes and reads the
+// types down to `ProjectDelta` as JSON. A step has one or more invertible deltas (normally 1; > 1 when `write_moves` merges a pass).
 priv struct UndoStep {
     deltas: Vec<ProjectDelta>
     material: bool
@@ -697,10 +704,28 @@ priv fn diff_opt<T: Eq + Clone>(before: T, after: T) -> Option<T> {
     if before != after { .Some(before.clone()) } else { .None }
 }
 
+// The same for a field that may have nothing: `.Clear` if it had nothing before.
+priv fn swap_patch<T: std.Storable>(mut field: Option<T>, mut saved: std.FieldPatch<T>) {
+    if saved is .Unchanged { return }
+    let old = std.FieldPatch.into_option(std.mem.replace(mut saved, .Unchanged))
+    if move old is .Some(v) { saved = was_patch(std.mem.replace(mut field, move v)) }
+}
+
+priv fn diff_patch<T: Eq + Clone>(before: Option<T>, after: Option<T>) -> std.FieldPatch<T> {
+    if before != after { was_patch(before.clone()) } else { .Unchanged }
+}
+
+priv fn was_patch<T>(move x: Option<T>) -> std.FieldPatch<T> { if move x is .Some(value) { .Set { value: move value } } else { .Clear } }
+
+// An element of a list and its place there.
+@derive(std.Json)
+priv struct PatchItem<T> { at: u64, x: T }
+
 // Invertible patch for a `Vec<T>`: swaps only changed elements or the minimal differing span.
+@derive(std.Json)
 priv enum VecPatch<T> {
     None
-    Replace { items: Vec<(u64, T)> }
+    Replace { items: Vec<PatchItem<T>> }
     Splice { start: u64, len: u64, items: Vec<T> }
 }
 
@@ -708,9 +733,9 @@ priv fn diff_vec<T: Eq + Clone>(before: [T], after: [T]) -> VecPatch<T> {
     let n = before.len()
     let m = after.len()
     if n == m {
-        let items: Vec<(u64, T)> = []
+        let items: Vec<PatchItem<T>> = []
         for i in 0..n {
-            if before[i] != after[i] { items.push((i, before[i].clone())) }
+            if before[i] != after[i] { items.push(PatchItem { at: i, x: before[i].clone() }) }
         }
         return if items.is_empty() { .None } else { .Replace { items: move items } }
     }
@@ -732,7 +757,7 @@ priv fn apply_vec_patch<T: std.Storable>(mut target: Vec<T>, mut patch: VecPatch
         .None => {}
         .Replace { items } => {
             for pair in mut items {
-                std.mem.swap(mut target[pair.0], mut pair.1)
+                std.mem.swap(mut target[pair.at], mut pair.x)
             }
             patch = .Replace { items: move items }
         }
@@ -768,31 +793,53 @@ priv fn apply_vec_patch<T: std.Storable>(mut target: Vec<T>, mut patch: VecPatch
     }
 }
 
+@derive(std.Json)
 priv struct TrackPatch {
     index: u64
+    @std.Json(omit_empty)
     id: Option<u32> = .None
+    @std.Json(omit_empty)
     name: Option<str> = .None
+    @std.Json(omit_empty)
     colour: Option<u32> = .None
+    @std.Json(omit_empty)
     gain: Option<f64> = .None
+    @std.Json(omit_empty)
     pan: Option<f64> = .None
+    @std.Json(omit_empty)
     mute: Option<bool> = .None
+    @std.Json(omit_empty)
     solo: Option<bool> = .None
+    @std.Json(omit_empty)
     kind: Option<u32> = .None
+    @std.Json(omit_empty)
     group: Option<u32> = .None
+    @std.Json(omit_empty)
     sends: Option<Vec<Send>> = .None
-    instrument: Option<Option<Device>> = .None
+    @std.Json(omit_empty)
+    instrument: std.FieldPatch<Device> = .Unchanged
+    @std.Json(omit_empty)
     effects: Option<Vec<Device>> = .None
     lanes: VecPatch<Lane> = .None
+    @std.Json(omit_empty)
     motions: Option<Vec<Motion>> = .None
+    @std.Json(omit_empty)
     macros: Option<Vec<Macro>> = .None
+    @std.Json(omit_empty)
     delay: Option<f64> = .None
-    frozen: Option<Option<Frozen>> = .None
-    layer: Option<Option<Layer>> = .None
-    side: Option<Option<Side>> = .None
-    output: Option<Option<OutputPair>> = .None
-    joined: Option<Option<Joined>> = .None
+    @std.Json(omit_empty)
+    frozen: std.FieldPatch<Frozen> = .Unchanged
+    @std.Json(omit_empty)
+    layer: std.FieldPatch<Layer> = .Unchanged
+    @std.Json(omit_empty)
+    side: std.FieldPatch<Side> = .Unchanged
+    @std.Json(omit_empty)
+    output: std.FieldPatch<OutputPair> = .Unchanged
+    @std.Json(omit_empty)
+    joined: std.FieldPatch<Joined> = .Unchanged
 }
 
+@derive(std.Json)
 priv enum TrackListPatch {
     None
     Replace { items: Vec<TrackPatch> }
@@ -813,17 +860,17 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         kind: diff_opt(a.kind, b.kind)
         group: diff_opt(a.group, b.group)
         sends: diff_opt(a.sends, b.sends)
-        instrument: diff_opt(a.instrument, b.instrument)
+        instrument: diff_patch(a.instrument, b.instrument)
         effects: diff_opt(a.effects, b.effects)
         lanes: diff_vec(a.lanes, b.lanes)
         motions: diff_opt(a.motions, b.motions)
         macros: diff_opt(a.macros, b.macros)
         delay: diff_opt(a.delay, b.delay)
-        frozen: diff_opt(a.frozen, b.frozen)
-        layer: diff_opt(a.layer, b.layer)
-        side: diff_opt(a.side, b.side)
-        output: diff_opt(a.output, b.output)
-        joined: diff_opt(a.joined, b.joined)
+        frozen: diff_patch(a.frozen, b.frozen)
+        layer: diff_patch(a.layer, b.layer)
+        side: diff_patch(a.side, b.side)
+        output: diff_patch(a.output, b.output)
+        joined: diff_patch(a.joined, b.joined)
     })
 }
 
@@ -838,17 +885,17 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.kind, mut p.kind)
     swap_opt(mut t.group, mut p.group)
     swap_opt(mut t.sends, mut p.sends)
-    swap_opt(mut t.instrument, mut p.instrument)
+    swap_patch(mut t.instrument, mut p.instrument)
     swap_opt(mut t.effects, mut p.effects)
     apply_vec_patch(mut t.lanes, mut p.lanes)
     swap_opt(mut t.motions, mut p.motions)
     swap_opt(mut t.macros, mut p.macros)
     swap_opt(mut t.delay, mut p.delay)
-    swap_opt(mut t.frozen, mut p.frozen)
-    swap_opt(mut t.layer, mut p.layer)
-    swap_opt(mut t.side, mut p.side)
-    swap_opt(mut t.output, mut p.output)
-    swap_opt(mut t.joined, mut p.joined)
+    swap_patch(mut t.frozen, mut p.frozen)
+    swap_patch(mut t.layer, mut p.layer)
+    swap_patch(mut t.side, mut p.side)
+    swap_patch(mut t.output, mut p.output)
+    swap_patch(mut t.joined, mut p.joined)
 }
 
 priv fn diff_tracks(before: [Track], after: [Track]) -> TrackListPatch {
@@ -894,37 +941,66 @@ priv fn apply_track_list_patch(mut tracks: Vec<Track>, mut patch: TrackListPatch
     }
 }
 
+// What can be nothing in the project is a `FieldPatch` here: as an `Option` in an `Option` it would not come back from JSON.
+@derive(std.Json)
 priv struct ProjectDelta {
+    @std.Json(omit_empty)
     name: Option<str> = .None
+    @std.Json(omit_empty)
     bpm: Option<Tempo> = .None
+    @std.Json(omit_empty)
     beats_per_bar: Option<Meter> = .None
+    @std.Json(omit_empty)
     loop_on: Option<bool> = .None
+    @std.Json(omit_empty)
     loop_start: Option<f64> = .None
+    @std.Json(omit_empty)
     loop_end: Option<f64> = .None
+    @std.Json(omit_empty)
     metronome: Option<bool> = .None
+    @std.Json(omit_empty)
     master_gain: Option<f64> = .None
     tracks: TrackListPatch = .None
     clips: VecPatch<Clip> = .None
+    @std.Json(omit_empty)
     main_effects: Option<Vec<Device>> = .None
     main_lanes: VecPatch<Lane> = .None
+    @std.Json(omit_empty)
     main_motions: Option<Vec<Motion>> = .None
+    @std.Json(omit_empty)
     main_macros: Option<Vec<Macro>> = .None
+    @std.Json(omit_empty)
     rows: Option<Vec<Row>> = .None
     cells: VecPatch<Cell> = .None
+    @std.Json(omit_empty)
     markers: Option<Vec<Marker>> = .None
-    tuning: Option<Option<Tuning>> = .None
+    @std.Json(omit_empty)
+    tuning: std.FieldPatch<Tuning> = .Unchanged
+    @std.Json(omit_empty)
     others: Option<Vec<Other>> = .None
+    @std.Json(omit_empty)
     throws: Option<u32> = .None
-    video: Option<Option<Video>> = .None
-    key: Option<Option<SongKey>> = .None
+    @std.Json(omit_empty)
+    video: std.FieldPatch<Video> = .Unchanged
+    @std.Json(omit_empty)
+    key: std.FieldPatch<SongKey> = .Unchanged
+    @std.Json(omit_empty)
     chords: Option<Vec<SongChord>> = .None
+    @std.Json(omit_empty)
     take_books: Option<Vec<TakeBook>> = .None
+    @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
+    @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
-    last_mix: Option<Option<LastMix>> = .None
-    crossfader: Option<Option<Crossfader>> = .None
+    @std.Json(omit_empty)
+    last_mix: std.FieldPatch<LastMix> = .Unchanged
+    @std.Json(omit_empty)
+    crossfader: std.FieldPatch<Crossfader> = .Unchanged
+    @std.Json(omit_empty)
     links: Option<Vec<FaderLink>> = .None
+    @std.Json(omit_empty)
     next_id: Option<u32> = .None
 }
 
@@ -947,18 +1023,18 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         rows: diff_opt(a.rows, b.rows)
         cells: diff_vec(a.cells, b.cells)
         markers: diff_opt(a.markers, b.markers)
-        tuning: diff_opt(a.tuning, b.tuning)
+        tuning: diff_patch(a.tuning, b.tuning)
         others: diff_opt(a.others, b.others)
         throws: diff_opt(a.throws, b.throws)
-        video: diff_opt(a.video, b.video)
-        key: diff_opt(a.key, b.key)
+        video: diff_patch(a.video, b.video)
+        key: diff_patch(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
-        last_mix: diff_opt(a.last_mix, b.last_mix)
-        crossfader: diff_opt(a.crossfader, b.crossfader)
+        last_mix: diff_patch(a.last_mix, b.last_mix)
+        crossfader: diff_patch(a.crossfader, b.crossfader)
         links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
@@ -982,18 +1058,18 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.rows, mut d.rows)
     apply_vec_patch(mut p.cells, mut d.cells)
     swap_opt(mut p.markers, mut d.markers)
-    swap_opt(mut p.tuning, mut d.tuning)
+    swap_patch(mut p.tuning, mut d.tuning)
     swap_opt(mut p.others, mut d.others)
     swap_opt(mut p.throws, mut d.throws)
-    swap_opt(mut p.video, mut d.video)
-    swap_opt(mut p.key, mut d.key)
+    swap_patch(mut p.video, mut d.video)
+    swap_patch(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
-    swap_opt(mut p.last_mix, mut d.last_mix)
-    swap_opt(mut p.crossfader, mut d.crossfader)
+    swap_patch(mut p.last_mix, mut d.last_mix)
+    swap_patch(mut p.crossfader, mut d.crossfader)
     swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }
@@ -1002,7 +1078,7 @@ priv fn lane_patch_points(lp: VecPatch<Lane>) -> u64 {
     let n: u64 = 0
     match lp {
         .None => {}
-        .Replace { items } => { for (_, l) in items { n += l.points.len() } }
+        .Replace { items } => { for y in items { n += y.x.points.len() } }
         .Splice { items, .. } => { for l in items { n += l.points.len() } }
     }
     n
@@ -1039,7 +1115,7 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) { settings += device_settings_len(dev) }
+                if tp.instrument is .Set { value: dev } { settings += device_settings_len(dev) }
                 if tp.effects is .Some(ds) { for dev in ds { settings += dev.params.len() } }
                 points += lane_patch_points(tp.lanes)
             }
@@ -1065,12 +1141,12 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
     match d.clips {
         .None => {}
-        .Replace { items } => { if items.view_of().any({ pair => pair.1.sample == sample }) { return true } }
+        .Replace { items } => { if items.view_of().any({ y => y.x.sample == sample }) { return true } }
         .Splice { items, .. } => { if items.view_of().any({ c => c.sample == sample }) { return true } }
     }
     match d.cells {
         .None => {}
-        .Replace { items } => { if items.view_of().any({ pair => pair.1.clip is .Some(x) && x.sample == sample }) { return true } }
+        .Replace { items } => { if items.view_of().any({ y => y.x.clip is .Some(x) && x.sample == sample }) { return true } }
         .Splice { items, .. } => { if items.view_of().any({ c => c.clip is .Some(x) && x.sample == sample }) { return true } }
     }
     if d.others is .Some(xs) && xs.view_of().any({ x => has(x.kept.samples, sample) }) { return true }
@@ -1080,9 +1156,9 @@ priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) && has(dev.samples, sample) { return true }
+                if tp.instrument is .Set { value: dev } && has(dev.samples, sample) { return true }
                 if tp.effects is .Some(ds) && ds.view_of().any({ dev => has(dev.samples, sample) }) { return true }
-                if tp.frozen is .Some(.Some(f)) && f.sample == sample { return true }
+                if tp.frozen is .Set { value: f } && f.sample == sample { return true }
             }
         }
         .Splice { items, .. } => {
@@ -1099,12 +1175,12 @@ priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
 priv fn mark_delta_lists(lists: Vec<NoteList>, d: ProjectDelta, mut used: Vec<bool>) {
     match d.clips {
         .None => {}
-        .Replace { items } => { for (_, c) in items { if list_index(lists, c.sample) is .Some(k) { used[k] = true } } }
+        .Replace { items } => { for y in items { if list_index(lists, y.x.sample) is .Some(k) { used[k] = true } } }
         .Splice { items, .. } => { for c in items { if list_index(lists, c.sample) is .Some(k) { used[k] = true } } }
     }
     match d.cells {
         .None => {}
-        .Replace { items } => { for (_, c) in items { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
+        .Replace { items } => { for y in items { if y.x.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
         .Splice { items, .. } => { for c in items { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
     }
 }
@@ -1124,7 +1200,7 @@ priv fn mark_delta_texts(texts: Vec<Text>, d: ProjectDelta, mut used: Vec<bool>)
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) { mark_device_texts(texts, dev, mut used) }
+                if tp.instrument is .Set { value: dev } { mark_device_texts(texts, dev, mut used) }
                 if tp.effects is .Some(ds) { for dev in ds { mark_device_texts(texts, dev, mut used) } }
             }
         }
@@ -1159,6 +1235,22 @@ pub fn Session.begin_practice(mut s: Session) {
     s.practice_from = s.next_sample
 }
 
+/// Opens a gesture for what is only tried: it is taken back, not kept, if another gesture takes over. `keep_trial` keeps it.
+pub fn Session.begin_trial(mut s: Session) {
+    s.begin()
+    s.trial = true
+}
+
+/// Whether the open gesture is one of `begin_trial`.
+pub fn Session.in_trial(s: Session) -> bool { s.trial }
+
+/// Closes what was tried as one undo step.
+pub fn Session.keep_trial(mut s: Session) {
+    if !s.trial { return }
+    s.trial = false
+    s.commit()
+}
+
 /// Whether the open gesture is for practice.
 pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
 
@@ -1176,7 +1268,7 @@ pub fn Session.restart(mut s: Session) -> bool {
 
 /// Closes the gesture and records it as one undo step, if it changed anything.
 pub fn Session.commit(mut s: Session) {
-    if s.practising() { s.cancel(); return }
+    if s.practising() || s.trial { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
@@ -1188,6 +1280,7 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
+    s.trial = false
     if s.practising() {
         let first = s.practice_from
         s.stretches.retain { x => x.id < first }
@@ -1316,8 +1409,9 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
-    let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
+    if s.held.is_empty() && s.tried.is_empty() && s.adding.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    let (added, known) = with_added(s, turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))))
+    let (p, lists) = with_tried(added, known, s.tried)
     write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 

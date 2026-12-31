@@ -41,6 +41,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
+        SPLIT => pick(SPLIT_TEXTS, if i < SPLIT_BORDERS { i } else if i < SPLIT_FIRST { SPLIT_BORDERS } else { 3 + (i - SPLIT_FIRST) % SPLIT_EACH })
         SURROUND_WIDTH => pick(WIDTH_TEXTS, i)
         WARMTH => pick(WARMTH_TEXTS, i)
         DRUM_BUS => pick(DRUM_BUS_TEXTS, i)
@@ -59,6 +60,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
+        TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
         WINDS => pick(WINDS_TEXTS, i)
         NOTE_ARPEGGIATOR => pick(ARPEGGIATOR_TEXTS, i)
@@ -95,6 +97,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
+        SIX => explain_six(index)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -1161,6 +1164,16 @@ priv const ECHO_TEXTS: [str; 21] = [
     "How hard the repeats are pushed. Up is thicker and rougher; start around 20 %.",
 ]
 
+priv const SPLIT_TEXTS: [str; 7] = [
+    "What each branch gets: all of the sound, a range of frequencies, the middle or the sides, or left or right. To treat only the highs, take frequencies.",
+    "How many branches there are. Two are enough to mix a crushed copy under clean drums; three divide bass, middle and highs.",
+    "Where one range of frequencies ends and the next begins. Up gives more to the lower branch; bass ends at about 150 Hz.",
+    "How loud this branch is in the sum. All the way down is silent; with copies, start low and turn up until you miss it when it is gone.",
+    "Where this branch sits between left and right. Leave the bass in the middle.",
+    "Takes this branch out of the sum.",
+    "Only the branches with a solo are heard, to find out what is in them. Switch it off again after listening.",
+]
+
 priv const WIDTH_TEXTS: [str; 12] = [
     "Tunes the two sides slightly apart. Up is wider and shimmers a little; good for synths and backing voices, start at 30 %.",
     "Plays one side a moment later. Up pulls the sound apart; try 30 % on voices that sing in the background.",
@@ -1339,6 +1352,17 @@ priv const CHANNEL_STRIP_TEXTS: [str; 22] = [
     "The middle of what Low mid changes. Most recordings sound boxy somewhere between 250 and 500 Hz.",
     "The middle of what High mid changes. Words are clearest near 3 kHz, and the click of a kick lies there too.",
     "Above this lies what High turns up or down. Up touches only the air; start near 9 kHz.",
+]
+
+priv const TAPS_TEXTS: [str; 8] = [
+    "How long the pattern of echoes lasts. 4 beats are one bar of most songs. The echoes keep their places in it, closer together or further apart.",
+    "Which lines of the song the echoes snap to. Sixteenths are lively, triplets swing; choose Free to put them anywhere.",
+    "How much of the whole pattern comes back after its end. Up gives a longer trail that never gets too loud; start at 30 %.",
+    MIX_TEXT,
+    "When this echo comes, from the sound itself (0 %) to the end of the pattern (100 %). It snaps to the grid.",
+    "How loud this echo is. At 0 % it is not there.",
+    "Where this echo comes from: \u{2212}100 % is the left, 0 % the middle and 100 % the right.",
+    "How clear this echo is. Down makes it duller, as if it came from further away; 100 % leaves it as it is.",
 ]
 
 priv const RHYTHM_TEXTS: [str; 11] = [

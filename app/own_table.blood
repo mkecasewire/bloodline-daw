@@ -59,8 +59,8 @@ pub struct OwnTables {
     picture: Vec<f32> = []
     /// Grows with every new picture.
     drawn: u64 = 0
-    /// A table that the host has yet to keep, by its id.
-    made: Option<(u32, Vec<f32>)> = .None
+    /// Tables that the host has yet to keep, by their ids.
+    made: Vec<(u32, Vec<f32>)> = []
 }
 
 priv fn on_own_table(mut m: Model, msg: OwnTableMsg) {
@@ -198,7 +198,7 @@ priv fn use_table(mut m: Model) {
     m.song.commit()
     m.table.pictures.push(TablePicture { id, points: m.table.picture.clone() })
     let count = waves.len() / synth.OWN_WAVE
-    m.table.made = .Some((id, move waves))
+    m.table.made.push((id, move waves))
     m.ask(OWN_TABLE, id.to_f64())
     close_own_table(mut m)
     m.notice = "Oscillator ${if side == 0 { "A" } else { "B" }} plays “${m.table.name}”, ${counted(count, "wave")}."
@@ -378,14 +378,16 @@ pub fn app_table_over(handle: u64, x: f64, y: f64) -> bool {
     x.is_finite() && y.is_finite() && s.model.table_over(x, y)
 }
 
-/// Writes the audio of the table that was just made as this sample if `out` is long enough, and then forgets it. Returns the numbers needed.
+/// Writes the audio of a table that was just made as this sample if `out` is long enough, and then forgets it. Returns the numbers needed.
 @export("app_table_made")
 pub fn app_table_made(handle: u64, id: u32, mut out: [f32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let need = if s.model.table.made is .Some(made) && made.0 == id { made.1.len() } else { return 0 }
+    let .Some(k) = s.model.table.made.find_index({ x => x.0 == id }) else { return 0 }
+    let need = s.model.table.made[k].1.len()
     if out.len() < need { return need.to_u32() }
-    if std.mem.replace(mut s.model.table.made, .None) is .Some(made) { for i in 0..need { out[i] = made.1[i] } }
+    for i in 0..need { out[i] = s.model.table.made[k].1[i] }
+    s.model.table.made.retain({ x => x.0 != id })
     need.to_u32()
 }
 
