@@ -49,3 +49,26 @@ test "a file that is no AAF session leaves the song as it is" {
     assert r.m.menu is .None && r.m.notice == "Cannot import Talk. It is not an AAF file."
     assert r.m.feed_aaf([]) == 0 && !r.m.begin_aaf("Talk", -1.0)
 }
+
+test "an AAF session with surround, mute and pan that moves" {
+    let r = Rig.empty()
+    let p = aaf_song()
+    p.sounds[2].parts[0].channels = 6
+    p.tracks[0].mute = true
+    p.tracks[0].pans = [aaf.Point { at: 1.0, level: -1.0 }, aaf.Point { at: 2.0, level: 1.0 }]
+    r.m.show_aaf("Reel 1", p)
+    r.redraw()
+    r.press_button("Use single tracks")
+    r.redraw()
+    r.press_button("Mix to stereo")
+    r.redraw()
+    r.press_button("Use single tracks")
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.aaf_needs().contains("\"pick\":5")
+    let ids = [sample(mut r.m, "Sound", 2.0) for _ in 0..8]
+    assert r.m.build_aaf(ids, Vec.filled<u32>(8, 0))
+    let made = r.m.song.project()
+    assert made.tracks.len() == 7 && made.tracks[6].name == "Lost 6" && made.tracks[0].mute
+    assert made.tracks[0].lanes[0].param == session.PAN && made.tracks[0].lanes[0].points[1].beat == 4.0
+}

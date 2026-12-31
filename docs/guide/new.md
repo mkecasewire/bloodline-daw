@@ -14,6 +14,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
   start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
+  together get tracks side by side. [Import Ardour session…](app) Read more in [Files and formats](files.md).
+- **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
+  track of its own. [Import AAF session…](app) Read more in [Files and formats](files.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make
