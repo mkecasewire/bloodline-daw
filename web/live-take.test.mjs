@@ -9,7 +9,8 @@ function rig() {
   const sent = []
   const kept = []
   const take = createLiveTake({ rate: () => RATE, now: () => 12, keep: (events, seconds) => kept.push([events, seconds]), send: (at, ...rest) => sent.push([Math.round(at * 1000), ...rest].join(' ')),
-    turn: (at, ...rest) => sent.push(['wheels', Math.round(at * 1000), ...rest].join(' ')) })
+    turn: (at, ...rest) => sent.push(['wheels', Math.round(at * 1000), ...rest].join(' ')),
+    lift: (at, ...rest) => sent.push(['lift', Math.round(at * 1000), ...rest].join(' ')) })
   const note = (type, pitch, time) => take.note({ type, pitch, velocity: 0.5, time, track: 1, source: 'midi' })
   return { take, note, sent, kept }
 }
@@ -28,6 +29,16 @@ test('notes are timed from when the first beat was heard, also those before the 
   take.end()
   note('on', 62, 11)
   assert.deepEqual(sent, ['-200 60 0.5 true', '500 60 0.5 false'])
+})
+
+test('a key that goes up under the pedal is timed like the notes, and is nothing to store', async () => {
+  const { take, note, sent, kept } = rig()
+  take.lift({ pitch: 60, up: true, time: 9 })
+  await take.begin(Promise.resolve({ frame: 10 * RATE, latency: 0 }))
+  take.lift({ pitch: 60, up: true, time: 11 })
+  take.end()
+  assert.deepEqual(sent, ['lift 1000 60 true'])
+  assert.deepEqual(kept, [])
 })
 
 test('a song that cannot start is reported, and an older take sends nothing into the next', async () => {
