@@ -82,7 +82,7 @@ chosen in your computer's sound settings.
 ## Repair a click by drawing
 
 For one click that **Tidy a voice…** and **Clean up…** did not find. Click the clip at the fault, right-click it and
-choose **Edit audio › Draw the wave…**. [Draw the wave…](app)
+choose **Takes › Draw the wave…**. [Draw the wave…](app)
 
 1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
    zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.

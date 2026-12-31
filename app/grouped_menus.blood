@@ -139,9 +139,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
-    (.Clip, "Edit audio", "Tidy a voice…", "Tidy a voice…")
-    (.Clip, "Edit audio", "Draw the wave…", "Draw the wave…")
     (.Clip, "Edit audio", "Cut out pauses…", "Cut out pauses…")
+    (.Clip, "Edit audio", "Find its parts…", "Find its parts…")
     (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
     (.Clip, "Edit audio", "Swell before…", "Swell before…")
     (.Clip, "Edit audio", "Normalise…", "Edit audio: Normalise…")
@@ -150,6 +149,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Swap left and right", "Edit audio: Swap left and right")
     (.Clip, "Edit audio", "Remove offset", "Edit audio: Remove offset")
     (.Clip, "Edit audio", "Turn upside down…", "Turn upside down…")
+    (.Clip, "Edit audio", "Turn into drums…", "Turn into drums…")
     (.Clip, "Time", "Loop selection", "Loop selection")
     (.Clip, "Time", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Time", "Beats…", "Beats…")
@@ -168,13 +168,14 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Voice", "Stretch: Voice")
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
+    (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
+    (.Clip, "Stretch", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
-    (.Clip, "Edit audio", "Turn into drums…", "Turn into drums…")
-    (.Clip, "Notes", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
     (.Clip, "Notes", "Find the chords", "Find the chords")
+    (.Clip, "Notes", "Add a fill…", "Add a fill…")
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
@@ -186,6 +187,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Takes", "Use the best", "Use the best of the takes")
     (.Clip, "Takes", "Names, order and cuts", "Names, order and cuts of takes")
     (.Clip, "Takes", "Keep only what plays", "Keep only what plays of the takes")
+    (.Clip, "Takes", "Tidy a voice…", "Tidy a voice…")
+    (.Clip, "Takes", "Draw the wave…", "Draw the wave…")
+    (.Clip, "Takes", "Sound like this one…", "Sound like this one…")
 
     (.Empty, "", "Paste", "Paste")
     (.Empty, "", "New note clip", "New note clip")
@@ -201,6 +205,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Send to…", "Send track to…")
     (.Track, "Send and delay", "Track delay…", "Track delay…")
     (.Track, "Send and delay", "Even spread", "Even spread")
+    (.Track, "Send and delay", "Tracks in a room…", "Place the tracks in a room…")
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
     (.Track, "Send and delay", "Crossfader side B", "Put track on side B of the crossfader")
     (.Track, "Send and delay", "Off the crossfader", "Take track off the crossfader")
@@ -223,6 +228,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Sound and layers", "Copy the instrument", "Copy the instrument")
     (.Track, "Sound and layers", "Add a layer", "Add a layer")
     (.Track, "Sound and layers", "Notes from…", "Notes from…")
+    (.Track, "Sound and layers", "Tune to the song…", "Tune the drums to the song…")
     (.Track, "Sound and layers", "Split all drums", "Split all drums")
     (.Track, "Sound and layers", "Support with a sound…", "Support the track with a sound…")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
@@ -352,6 +358,11 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
+        "Sound like this one…" => {
+            let good = if m.menu is .Lane { x, y } { m.grab_lane(x, y).clip() ?? 0 } else { 0 }
+            e.msg = .Alike { msg: .Open { good } }
+            if e.why.is_empty() && alike_others(m, good).is_empty() { e.why = ALIKE_HOW }
+        }
         "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
