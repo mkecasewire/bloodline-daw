@@ -140,3 +140,34 @@ test "the loop and the playhead stay during a take, and the song map reaches the
     r.key(SHIFT, PAGE_DOWN)
     assert !r.m.song.project().loop_on && r.m.marker == 0.0 && r.m.notice == "Stop recording before you move the playhead."
 }
+
+priv fn first_part(r: Rig) -> f64 { r.m.song.project().markers[0].beat }
+
+test "a part goes to the nearest sentence with Alt or in a song that shows seconds, and to a bar otherwise" {
+    let r = Rig.new()
+    // Two seconds of silence, one of speech, one of silence and one of speech.
+    let data: Vec<f32> = [if i >= 16000 && i < 24000 || i >= 32000 { 0.5f32 } else { 0.0 } for i in 0..40000u64]
+    let id = r.m.song.begin_sample("talk", 8000.0, 1, 40000) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.song.add_clip(r.m.song.project().tracks[1].id, id, 20.0).is_some()
+    for clip in [c.id for c in r.m.song.project().clips if c.sample != id] { assert r.m.song.delete_clips([clip]) }
+    r.m.grid = .Bar
+    assert r.m.song.add_marker(16.0, "Answer").is_some()
+    r.redraw()
+    // The sentences begin on beats 24 and 28, at 12 and 14 seconds; make them lie off the bars.
+    assert r.m.song.move_clips([c.id for c in r.m.song.project().clips], 0.6, 0)
+    r.drag(0, (px_of(16.0) + 10.0, RULER), (px_of(24.2) + 10.0, RULER))
+    assert first_part(r) == 24.0
+    r.drag(ALT, (px_of(24.0) + 10.0, RULER), (px_of(28.0) + 10.0, RULER))
+    assert std.f64.abs(first_part(r) - 28.6) < 0.05
+    r.m.ruler = .Time
+    r.redraw()
+    r.drag(0, (px_of(first_part(r)) + 10.0, RULER), (px_of(25.0) + 10.0, RULER))
+    assert std.f64.abs(first_part(r) - 24.6) < 0.05
+    // Naming one goes there too, and music is no talk.
+    r.m.marker = 28.0
+    r.m.on_part(.Add)
+    r.key(0, 13.0)
+    assert r.m.song.project().markers.len() == 2 && std.f64.abs(r.m.song.project().markers[1].beat - 28.6) < 0.05
+    r.m.views.runs_on = [r.m.song.project().tracks[1].id]
+    assert r.m.near_sentence(28.0).is_none()
+}

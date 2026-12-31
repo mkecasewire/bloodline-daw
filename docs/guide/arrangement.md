@@ -311,6 +311,10 @@ boundaries with the music.
   the gap.
 - **Shift+Delete** does the same and also works with clips selected. Use it to take an
   answer out of a conversation: every voice stays in step.
+- If music lies under what was cut, the status bar then offers **Close the gap only on the voices**. The music runs on as it was, and the
+  voices, names of parts and lyrics move up. Bloodline takes a track for music if a **Compressor** or **Make room** on it follows a recording
+  under **Sidechain**, as in the podcast template. For any other, right-click its name and choose **Tracks together › Runs on when time is
+  removed**. There is no offer if the tempo changes behind the cut. This browser keeps the mark, not the saved file.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 

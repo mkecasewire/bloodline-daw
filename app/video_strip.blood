@@ -197,7 +197,7 @@ pub fn Model.on_picture(mut m: Model, action: Picture) {
         }
         .Mark => {
             m.marker = std.f64.clamp(session.seconds_to_beats(m.picture_time(), m.bpm()), 0.0, session.MAX_BEATS)
-            m.on_part(.Add)
+            m.name_part_at(m.marker)
         }
         .Fit => m.fit_pictures(film.start)
     }
@@ -245,4 +245,24 @@ priv fn Model.fit_from(mut m: Model, move points: Vec<session.TempoPoint>, first
     }
     m.range = .Some(Range { from: first, to: first + beats, tracks: r.tracks.clone() })
     m.notice = "Fitted ${short_number(beats, 0)} beats at ${short_number(bpm, 3)} BPM."
+}
+
+/// Whether somebody may have fitted the tempo to a video: the song has one, and no longer the tempo of a new song.
+pub fn Model.fitted_to_video(m: Model) -> bool { m.song.project().video.is_some() && m.bpm() != session.Tempo.steady(session.DEFAULT_BPM) }
+
+/// Asks before the tempo of a file takes the place of one that was fitted to the video.
+pub fn draw_use_tempo(mut v: ui.View<Msg>, m: Model, bpm: f64) {
+    let w = 380.0
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor(m.h / 3.0), w, 104.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", "Change the tempo to ${tempo_text(bpm)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", "Beats that were fitted to pictures of the video would leave them.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Keep the tempo", .Plain, 110.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Change it", .On, 90.0, 26.0, false, Msg.UseTempoNow { bpm })
+            }
+        }
+    }
 }

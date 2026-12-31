@@ -83,7 +83,8 @@ fn Model.take_song_files(mut m: Model, move files: Vec<SongFile>) -> bool {
     m.song_files.offered = []
     m.song_files.laid = []
     m.stale = true
-    if !looks_like_tracks(m, files) { return false }
+    if m.take_microphones(files, false) { return true }
+    if !looks_like_tracks(m, files) { return m.take_microphones(files, true) }
     let laid: Vec<session.Clip> = []
     for f in files {
         if !f.placed { continue }
@@ -132,17 +133,13 @@ pub fn Model.song_files_text(m: Model) -> str {
 
 /// The buttons before the offer in the status bar, as wide as those of `recorded_buttons`.
 pub fn song_files_buttons(mut v: ui.View<Msg>, m: Model) {
-    let h = m.status_h()
-    v.row("song-files", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        button(mut v, "open", "Open as the tracks of one song", .Plain, PUT_PLACE_W, 20.0, false, ask_song_files(.Open))
-        value_button(mut v, "close", "Leave the files as they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), ask_song_files(.Dismiss))
-    }
+    offer_buttons(mut v, m, "Open as the tracks of one song", "Leave the files as they are", ask_song_files(.Open), ask_song_files(.Dismiss))
 }
 
 priv fn ask_song_files(msg: SongFilesMsg) -> Msg { Msg.SongFiles { msg } }
 
 /// Notes the audio files of one import: JSON with id, name without its ending, whether it is silent and whether a clip was made of it.
-/// True if they look like the tracks of one song, which is then offered in the status bar.
+/// True if they look like the tracks of one song or like microphones of one talk, which is then offered in the status bar.
 @export("app_song_files")
 pub fn app_song_files(handle: u64, json: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
