@@ -21,7 +21,7 @@ export function createOpener(make) {
       if (!lend(x, [json], (ptr, length) => x.app_load(app, ptr, length))) throw Error(whyRefused(json, empty))
       return parse(save())
     } catch (error) {
-      throw error instanceof WebAssembly.RuntimeError ? Error('It is damaged, or too large for this browser.') : error
+      throw error instanceof WebAssembly.RuntimeError ? Error('It is damaged, or too large for Bloodline.') : error
     }
   }
 }

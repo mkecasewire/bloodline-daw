@@ -463,7 +463,7 @@ export function openListening(info, song, start, stop, jump, keep, omissions) {
     get('.hint').textContent = 'Shared effects can sound different. ' + (count > 1
       ? `The file includes a mix for normal playback. Adjusting sliders can use about ${memory} MB per audible group.`
       : 'Each group travels as separate audio.')
-    get('.size').textContent = !info.seconds ? 'There is no song to share yet.' : !format ? 'This browser cannot encode Opus or AAC.'
+    get('.size').textContent = !info.seconds ? 'There is no song to share yet.' : !format ? 'Bloodline cannot encode Opus or AAC.'
       : `About ${(bytes / 1e6).toFixed(2)} MB · ${format === 'opus' ? 'Opus' : 'AAC'} · about ${memory} MB to play`
   }
   groups.onchange()

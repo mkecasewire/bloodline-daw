@@ -119,7 +119,8 @@ pub fn Model.say(mut m: Model, text: str) { m.access.said = text.clone() }
 pub fn Model.spoken(m: Model) -> str {
     if m.clock.playing && !m.access.playing { return "" }
     if m.notice.is_empty() || m.notice == m.access.notice { return m.access.said.clone() }
-    if m.access.said.is_empty() { m.notice.clone() } else { "${m.access.said}. ${m.notice}" }
+    let notice = m.with_own_keys(m.notice)
+    if m.access.said.is_empty() { notice } else { "${m.access.said}. $notice" }
 }
 
 /// Forgets what was announced, and what was kept quiet during playback.
