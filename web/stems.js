@@ -4,7 +4,7 @@ import { Engine } from './engine.js'
 import { createPool } from './stem-pool.js'
 import { breathe, changesAt, chunks, followedRow, followsChords, isPlayed, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, roleFor, wholePlan } from './wasm.js'
 import { broadcast, toFrame, wavHead, wavPlace } from './wav-place.js'
-import { MAX_EXPORT_FRAMES, encodeFile, exportFilename, holdsFloats, resampleChannels } from './wav.js'
+import { MAX_EXPORT_FRAMES, convertChannels, encodeFile, exportFilename, holdsFloats } from './wav.js'
 
 const BLOCK = 4096
 // Blocks between pauses, and in one piece of a file: a few milliseconds of work.
@@ -412,7 +412,7 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
         missing.push(id)
         continue
       }
-      const channels = resampleChannels(found.channels, found.rate, rate)
+      const channels = await convertChannels(engine.x, found.channels, found.rate, rate, signal)
       if (!engine.begin(id, channels.length, channels[0].length)) throw Error(`"${track}" holds too much audio to export`)
       for (const { at, parts } of chunks(channels)) {
         engine.write(id, at, parts)

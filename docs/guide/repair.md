@@ -181,7 +181,7 @@ hear no difference there.
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
 
 **Even out…** needs a finished recording. For a microphone that you hear live, a stream or a whole group of voices, add the effect
-**Steady level** from **Loudness**. It listens to the last half second and moves the volume slowly, up and down.
+**Steady level** from **Loudness and tone**. It listens to the last half second and moves the volume slowly, up and down.
 
 - **Goal** is the loudness it aims for: about -20 LUFS for a voice in a song, -16 for a stream. **Raise at most** and **Lower at most**
   set how far it may go.
@@ -269,7 +269,8 @@ The tracks keep the clip's timing and fades. **Undo** takes the whole group away
 Choose **Import › Voice over other music…** in the project menu. You can also select two audio clips first.
 
 1. Choose a file for the voice and one for the music. **Swap the two** turns them around. Press **Put together** and wait: both songs
-   are split into their parts first, and Bloodline looks for their beats and keys.
+   are split into their parts first, and Bloodline looks for their beats and keys. If a clip or a file names its
+   tempo, such as `Song 112 BPM.wav`, that one counts.
 2. The voice gets the tempo of the music, and moves up or down by the fewest steps that make the keys agree.
 3. Up to three bars are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
    listen, and again to stop.
