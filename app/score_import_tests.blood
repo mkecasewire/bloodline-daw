@@ -1,7 +1,7 @@
 /// Sheet music: the preview, what comes in, and files that our own export wrote.
 namespace app;
 
-priv const SONG_XML: str = "<score-partwise><work><work-title>Evening</work-title></work><part-list><score-part id=\"P1\"><part-name>Soprano</part-name></score-part><score-part id=\"P2\"><part-name>Cello</part-name></score-part><score-part id=\"P3\"><part-name>Silent</part-name></score-part></part-list><part id=\"P1\"><measure><attributes><divisions>1</divisions><key><fifths>-1</fifths><mode>minor</mode></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes><harmony/><direction><direction-type><rehearsal>Verse</rehearsal></direction-type><sound tempo=\"96\"/></direction><note><pitch><step>D</step><octave>5</octave></pitch><duration>3</duration><lyric><text>and/or</text></lyric></note><barline><repeat direction=\"backward\"/></barline></measure></part><part id=\"P2\"><measure><note><pitch><step>D</step><octave>3</octave></pitch><duration>3</duration></note></measure></part><part id=\"P3\"><measure/></part></score-partwise>"
+priv const SONG_XML: str = "<score-partwise><work><work-title>Evening</work-title></work><part-list><score-part id=\"P1\"><part-name>Soprano</part-name></score-part><score-part id=\"P2\"><part-name>Cello</part-name></score-part><score-part id=\"P3\"><part-name>Silent</part-name></score-part></part-list><part id=\"P1\"><measure><attributes><divisions>1</divisions><key><fifths>-1</fifths><mode>minor</mode></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes><harmony><root><root-step>D</root-step></root><kind>minor</kind><bass><bass-step>F</bass-step></bass></harmony><harmony/><direction><direction-type><rehearsal>Verse</rehearsal></direction-type><sound tempo=\"96\"/></direction><note><pitch><step>D</step><octave>5</octave></pitch><duration>3</duration><lyric><text>and/or</text></lyric></note><barline><repeat direction=\"backward\"/></barline></measure></part><part id=\"P2\"><measure><note><pitch><step>D</step><octave>3</octave></pitch><duration>3</duration></note></measure></part><part id=\"P3\"><measure/></part></score-partwise>"
 
 test "sheet music shows a preview, and Import adds its parts" {
     let r = Rig.empty()
@@ -9,14 +9,22 @@ test "sheet music shows a preview, and Import adds its parts" {
     r.redraw()
     let .Some(x) = r.m.score else { assert false; return }
     assert score_summary(x.music) == "3 parts, 1 bar (2 with repeats), 96 BPM, 3/4"
-    assert ["${a}: $b" for (a, b) in score_rows(x.music)] == ["Soprano: Choir, 2 notes", "Cello: Cello, 2 notes", "Silent: no notes, left out", "Left out: 1 chord symbol"]
+    assert ["${a}: $b" for (a, b) in score_rows(x.music)] == ["Soprano: Choir, 2 notes", "Cello: Cello, 2 notes", "Silent: no notes, left out", "Chords: 2 chord symbols on the chord line", "Left out: 1 chord symbol"]
     r.press_button("Import")
     let p = r.m.song.project()
     assert r.m.menu is .None && [t.name.clone() for t in p.tracks] == ["Soprano", "Cello"] && clips(r) == "0:0+6 1:0+6"
     assert r.m.notice == "Imported 2 parts from tune at 96 BPM. Left out: 1 chord symbol."
     assert r.m.bars().at(0.0) == 3.0 && r.m.song.song_key() == .Some(session.SongKey { tonic: 2, scale: 1 }) && r.m.song.notepad() == "and/or"
     assert [x.name.clone() for x in p.markers] == ["Verse"]
-    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.song_key().is_none()
+    assert ["${c.beat.to_u64()}+${c.length.to_u64()} ${c.text()}" for c in r.m.song.chords()] == ["0+3 Dm/F", "3+3 Dm/F"]
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.song_key().is_none() && r.m.song.chords().is_empty()
+
+    // Chords that the song has already stay.
+    assert r.m.song.put_chord(session.SongChord { beat: 2.0, length: 1.0, root: 0, kind: 0, bass: 0 })
+    assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0)
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.song.chords().len() == 1 && r.m.notice.contains("2 chord symbols, as the song has chords there")
 }
 
 test "Escape leaves the song alone, and damaged sheet music is refused with a sentence" {
