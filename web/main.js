@@ -10,9 +10,7 @@ import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
-import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
-import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -30,9 +28,6 @@ import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { createCutPauses } from './cut-pauses.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
-import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
-import { parseProjectXml } from './dawproject.js'
-import { exportDawprojectArchive } from './dawproject-export.js'
 import { createIdeas } from './ideas.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -72,14 +67,11 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
-import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
-import { runMixJob } from './mixes.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
-import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
 const EFFECT = {
@@ -255,7 +247,23 @@ const appearance = createAppearance({ settings, root: document.documentElement, 
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
-const openGuide = createGuide(guide, surface, runCommand)
+// Keep the news line available at startup. Only build the search index when it is used.
+let guideReady
+function openGuide(page) {
+  guideReady ??= loadGuide().catch(error => {
+    guideReady = null
+    throw error
+  })
+  return settle(guideReady.then(open => open(page)))
+}
+
+async function loadGuide() {
+  const link = document.getElementById('guide-link')
+  const response = await fetch('./guide.html', { integrity: link.dataset.integrity })
+  if (!response.ok) throw Error('Could not load the guide. Please try again.')
+  link.insertAdjacentHTML('beforebegin', await response.text())
+  return createGuide(guide, surface, runCommand)
+}
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
@@ -1065,6 +1073,7 @@ try {
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
   if (appFailed) throw Error('The editor stopped during startup.')
+  document.getElementById('opening')?.remove()
   ui = opened
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
@@ -1123,6 +1132,7 @@ try {
   enqueue(() => recover(true), 0)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
+  document.getElementById('opening')?.remove()
   show(`Bloodline could not start: ${error.message}`)
 }
 
@@ -1385,7 +1395,7 @@ function perform(effect, argument) {
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.mixJob:
-      return enqueue(() => runMixJob(mixHost))
+      return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -1417,7 +1427,7 @@ function perform(effect, argument) {
       return enqueue(() => newSong(argument))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
-    case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
@@ -2480,7 +2490,7 @@ async function loadDemo(turn = demoTurn) {
   let importError = null
   try {
     const rate = audio.sampleRate()
-    const wasm = await loadEngine()
+    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), import('./demo-worker.js')])
     if (!isCurrent()) return
     const url = new URL('./demo-worker.js', import.meta.url)
     const pool = startDemoPool({
@@ -2700,6 +2710,7 @@ function chooseDawprojectFile() {
 }
 
 async function openDawproject(blob) {
+  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await import('./dawproject-import.js')
   if (!isDawprojectFile(blob)) return
   dawprojectSet?.abort?.abort()
   const abort = new AbortController()
@@ -2726,6 +2737,7 @@ async function openDawproject(blob) {
 }
 
 async function buildDawproject(pending) {
+  const { streamDawprojectAudio, matchDawprojectPaths } = await import('./dawproject-import.js')
   if (!pending || pending !== dawprojectSet) return
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
@@ -2772,6 +2784,10 @@ async function exportDawproject(soundMode) {
     sendExportState(1, 0.02, -200, -200, 0, 'Preparing DAWproject…')
     const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
     const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
+    const [{ parseProjectXml }, { exportDawprojectArchive }] = await Promise.all([
+      import('./dawproject.js'), import('./dawproject-export.js'),
+    ])
+    controller.signal.throwIfAborted()
     const exportPlan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
@@ -3107,7 +3123,7 @@ function setExportPicture(picture, name = '') {
 // What the export knows of a video, by its file.
 const filmsRead = new WeakMap()
 function readFilmOnce(file) {
-  if (!filmsRead.has(file)) filmsRead.set(file, readFilm(file))
+  if (!filmsRead.has(file)) filmsRead.set(file, import('./film-export.js').then(({ readFilm }) => readFilm(file)))
   return filmsRead.get(file)
 }
 
@@ -3474,6 +3490,7 @@ async function startExport(settings) {
     if (shot) {
       sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
       if (!shot.file) throw Error('The file of the video is not in this browser.')
+      const { filmFile } = await import('./film-export.js')
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, exportPicture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags })
@@ -3569,6 +3586,7 @@ picturePicker.addEventListener('change', async () => {
   picturePicker.value = ''
   if (!file) return
   try {
+    const { readCover } = await import('./cover.js')
     setExportPicture(await readCover(file), file.name)
   } catch (error) {
     show(error.message)
@@ -3619,10 +3637,12 @@ async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
+  const project = selection.some(file => /\.dawproject$/i.test(file.name))
+    && (await import('./dawproject-import.js')).findDawproject(selection)
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
-  else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
+  else if (project) await openDawproject(project)
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
   return true

@@ -118,10 +118,15 @@ function guidePage(folder, file, pages) {
   return `<article id="guide-${file.slice(0, -3)}" hidden>${text.split(/\n{2,}/).map(block).join('\n')}</article>`
 }
 
-function guidePages(folder) {
+function guidePages(folder, dist) {
   const others = readdirSync(folder).filter(file => file.endsWith('.md') && file !== 'README.md')
   const pages = ['README.md', ...others.sort()]
-  return pages.map(file => guidePage(folder, file, pages)).join('\n')
+  // Only the news titles are needed at startup. Keep their article in the
+  // page. The rest, including the pictures, belongs in the offline cache.
+  const news = pages.includes('new.md') ? guidePage(folder, 'new.md', pages) : ''
+  const library = pages.filter(file => file !== 'new.md').map(file => guidePage(folder, file, pages)).join('\n')
+  writeFileSync(join(dist, 'guide.html'), library)
+  return `<template id="guide-link" data-integrity="sha256-${hash(library).digest('base64')}"></template>${news}`
 }
 
 /** What besides the code decides the result: the compilers and Blood's own settings. */
@@ -156,7 +161,10 @@ export function collectSite(folder) {
     if (!statSync(join(web, path)).isFile()) continue
     if (file === 'index.html') {
       const html = readFileSync(join(web, path), 'utf8')
-      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => guidePages(join(folder, 'docs', 'guide'))))
+      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => {
+        paths.push('guide.html')
+        return guidePages(join(folder, 'docs', 'guide'), dist)
+      }))
     } else cpSync(join(web, path), join(dist, path))
     paths.push(file)
   }
