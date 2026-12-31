@@ -4,7 +4,7 @@ namespace app;
 
 /// Asks the page to make it, or with an argument below 0 to stop.
 pub const EFF_CLICK_TRACK: u32 = 314
-/// The recording that a click track in the song plays. Tracks that hold it stay out of every mix that leaves the app.
+/// The name of a new click in the song. What is a click is told by a mark on the recording, never by this; see `session/band_clicks.blood`.
 pub const CUE_CLICK: str = "Click for the band"
 
 priv const CUE_W: f64 = 500.0
@@ -86,18 +86,11 @@ struct BandTrack {
 @derive(std.Json)
 priv struct BandPlan { name: str, kind: str, rate: f64, frames: u64, lead: u64 }
 
-/// Whether a track holds the click for the band, so that no mix may have it.
-pub fn Model.is_band_track(m: Model, track: u32) -> bool {
-    m.song.project().clips.view_of().any({ c => c.track == track && m.is_band_click(c.sample) })
-}
-
-priv fn Model.is_band_click(m: Model, sample: u32) -> bool { m.song.sample(sample) is .Some(s) && s.name == CUE_CLICK }
-
 /// How long the song is without a click that was made before.
 fn Model.band_length(m: Model) -> f64 {
     let p = m.song.project()
     let end: f64 = 0.0
-    for c in p.clips { if !m.is_band_click(c.sample) { end = std.f64.max(end, c.end(p.bpm)) } }
+    for c in p.clips { if !m.song.is_click(c.sample) { end = std.f64.max(end, c.end(p.bpm)) } }
     end
 }
 
@@ -351,18 +344,20 @@ pub fn Model.set_band(mut m: Model, state: u32, progress: f64, note: str) {
     m.stale = true
 }
 
-/// Puts a finished recording of the click on a muted track of its own, or in place of the one that a click track holds. One undo step.
+/// Marks a finished recording as the click and puts it on a muted track of its own, or in place of an older click on a track that holds
+/// nothing else. Older clicks go, other clips stay where they are. One undo step. False for a recording that the song uses already, and
+/// if an old click is on a frozen track.
 pub fn Model.place_band(mut m: Model, sample: u32) -> bool {
-    if m.taking() || !m.is_band_click(sample) || !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
-    let old = [c.id for c in m.song.project().clips if m.is_band_click(c.sample)]
-    let track: Option<u32> = if old.is_empty() { .None } else if m.song.clip(old[0]) is .Some(c) { .Some(c.track) } else { .None }
+    if m.taking() || !(m.song.sample(sample) is .Some(s) && s.complete() && s.name == CUE_CLICK) || m.song.sample_in_use(sample) { return false }
+    let old = [c.id for c in m.song.project().clips if m.song.is_click(c.sample)]
+    let track: Option<u32> = for c in m.song.project().clips { if m.song.is_click(c.sample) && m.song.only_clicks(c.track) { break .Some(c.track) } } else { .None }
     m.song.begin()
-    if !old.is_empty() { let _ = m.song.delete_clips(old) }
-    if !m.place_clip(sample, track, 0.0) {
+    if !old.is_empty() && !m.song.delete_clips(old) || !m.place_clip(sample, track, 0.0) {
         m.song.cancel()
         return false
     }
     if track.is_none() && m.track is .Some(id) { let _ = m.song.set_track_mute(id, true) }
+    let _ = m.song.mark_click(sample)
     m.song.commit()
     m.clamp_view()
     m.stale = true
@@ -481,12 +476,18 @@ pub fn app_click_track_state(handle: u64, state: u32, progress: f64, note: [u8])
     s.model.set_band(state, progress, text)
 }
 
-/// Writes the ids of the tracks that hold a click for the band, which no mix may have; returns how many there are.
+/// Writes ids of what no mix may have; returns how many there are. `what` is 0 for the tracks that hold clicks for the band and nothing
+/// else, 1 for the sounds of clicks that clips play, and 2 for the tracks where a click is part of one finished sound with other clips.
 @export("app_click_tracks")
-pub fn app_click_tracks(handle: u64, mut out: [u32]) -> u32 {
+pub fn app_click_tracks(handle: u64, what: u32, mut out: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let ids = [t.id for t in s.model.song.project().tracks if s.model.is_band_track(t.id)]
+    let ids = match what {
+        0 => [t.id for t in s.model.song.project().tracks if s.model.song.only_clicks(t.id)]
+        1 => s.model.song.click_sounds()
+        2 => s.model.song.baked_clicks()
+        _ => []
+    }
     if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
     ids.len().to_u32()
 }

@@ -53,7 +53,7 @@ import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
 import { trySteps } from './kept-steps.js'
 import { openKeyNames } from './key-names.js'
-import { makeClick, withoutClicks } from './click-track.js'
+import { clicksNote, findClicks, makeClick, withoutClicks } from './click-track.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createGripSound } from './grip-sound.js'
@@ -2509,8 +2509,10 @@ function syncPlugins() {
   songLoading.check()
 }
 
-/** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
-/** The song as it is heard, or with `silent` everything in it. Only the first is a mix, which never has the click for the band. */
+/**
+ * The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. Only
+ * the first is a mix, which leaves out the click for the band.
+ */
 async function finishedPlan({ silent = false } = {}) {
   const what = silent ? 'clips' : 'heard'
   stretches.sync()
@@ -2523,12 +2525,12 @@ async function finishedPlan({ silent = false } = {}) {
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
-  return silent ? readPlan() : withoutClicks(readPlan(), clickTracks())
+  return silent ? readPlan() : withoutClicks(readPlan(), clicks())
 }
 
-/** The ids of the tracks that hold a click for the band. */
-function clickTracks() {
-  return [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, ptr, length))]
+/** The clicks for the band in the song. */
+function clicks() {
+  return findClicks((what) => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, what, ptr, length)))
 }
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
@@ -4288,7 +4290,7 @@ async function saveClickTrack() {
         if (abort.signal.aborted || !exports.app_click_track_place(handle, id)) {
           exports.app_import_cancel(handle, id)
           abort.signal.throwIfAborted()
-          throw Error('there is no room for it in the project')
+          throw Error('there is no room for it in the project, or the old click is on a frozen track')
         }
         await store.putSample(id, sample)
       },
@@ -4889,7 +4891,7 @@ async function startExport(settings, progress = null) {
 
     controller.signal.throwIfAborted()
     download(blob, name)
-    const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clickTracks().length ? 'Without the click for the band.' : ''].filter(Boolean).join(' ')
+    const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(clicks())].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {

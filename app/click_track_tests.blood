@@ -126,13 +126,41 @@ test "the click goes on a muted track, takes the place of an older one, and no m
     let first = cue_sound(mut r, CUE_CLICK)
     assert r.m.place_band(first) && r.m.song.project().tracks.len() == before + 1
     let track = r.m.song.project().tracks[before].id
-    assert r.m.song.project().tracks[before].mute && r.m.is_band_track(track) && !r.m.is_band_track(r.m.song.project().tracks[0].id)
+    assert r.m.song.project().tracks[before].mute && r.m.song.only_clicks(track) && !r.m.song.only_clicks(r.m.song.project().tracks[0].id)
     // A new one goes where the old one was, and what the person set stays.
     assert r.m.song.set_track_mute(track, false) && r.m.song.rename_track(track, "Clicks")
     let second = cue_sound(mut r, CUE_CLICK)
-    assert r.m.place_band(second) && r.m.song.project().tracks.len() == before + 1 && r.m.is_band_track(track)
+    assert r.m.place_band(second) && r.m.song.project().tracks.len() == before + 1 && r.m.song.only_clicks(track)
     assert [c.sample for c in r.m.song.project().clips if c.track == track] == [second] && !r.m.song.project().tracks[before].mute
     assert r.m.song.undo() && [c.sample for c in r.m.song.project().clips if c.track == track] == [first]
+}
+
+test "a new click keeps a vocal beside the old one, and a recording of the same name" {
+    let r = Rig.new()
+    let own = cue_sound(mut r, CUE_CLICK)
+    let own_track = r.m.song.add_track("Mine") ?? 0
+    let own_clip = r.m.song.add_clip(own_track, own, 2.0) ?? 0
+    let first = cue_sound(mut r, CUE_CLICK)
+    assert r.m.place_band(first)
+    let track = r.m.track ?? 0
+    assert track != own_track && r.m.song.only_clicks(track) && !r.m.song.only_clicks(own_track)
+    // The person's own recording is never taken for a new click.
+    assert !r.m.place_band(own) && !r.m.song.is_click(own)
+    // The click is shorter now, and a vocal lies where a new one would.
+    let vocal = r.m.song.add_clip(track, cue_sound(mut r, "Vocal"), 0.1) ?? 0
+    assert !r.m.song.only_clicks(track) && r.m.song.click_sounds() == [first]
+    let saved = r.m.song.save()
+    assert r.m.load(saved)
+    let kept = [c.clone() for c in r.m.song.project().clips if c.id == vocal || c.id == own_clip]
+    let tracks = r.m.song.project().tracks.len()
+    let second = cue_sound(mut r, CUE_CLICK)
+    assert kept.len() == 2 && r.m.place_band(second)
+    assert [c.clone() for c in r.m.song.project().clips if c.id == vocal || c.id == own_clip] == kept
+    assert r.m.song.click_sounds() == [second] && r.m.song.project().tracks.len() == tracks + 1
+    // The new one goes on a muted track of its own, and the next one takes its place there.
+    let new = r.m.track ?? 0
+    assert r.m.song.only_clicks(new) && r.m.song.track(new) is .Some(t) && t.mute
+    assert r.m.place_band(cue_sound(mut r, CUE_CLICK)) && r.m.track == .Some(new) && r.m.song.project().tracks.len() == tracks + 1
 }
 
 test "the panel fits, says what has no word, and opens from the export" {

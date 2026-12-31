@@ -786,7 +786,7 @@ const CALLS = {
     app_click_track_sound: ['h', 'time', 'out'],
     app_click_track_place: ['h', 'id'],
     app_click_track_state: ['h', 'channel', 'time', 'text'],
-    app_click_tracks: ['h', 'outu32'],
+    app_click_tracks: ['h', 'channel', 'outu32'],
     app_loop_pack_plan: ['h', 'out8'],
     app_loop_pack_input: ['h', 'channel', 'out64'],
     app_loop_pack_midi: ['h', 'channel', 'out8'],

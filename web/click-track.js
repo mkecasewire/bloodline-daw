@@ -6,7 +6,7 @@ import { alloc, breathe, chunks, planSamples } from './wasm.js'
 import { wavHead } from './wav-place.js'
 import { renderMix } from './wav.js'
 
-/** The name of the recording in the song, `CUE_CLICK` in the app. */
+/** The name of a new click in the song, `CUE_CLICK` in the app. It is known afterwards by a mark that the app keeps, not by this. */
 export const CLICK_NAME = 'Click for the band'
 const PIECE = 1 << 16
 const TRACK_WORDS = 6
@@ -16,19 +16,40 @@ const CLIP_WORDS = 9
 // A song this loud is turned down, so that 24 bits can hold it.
 const LOUDEST = 0.99
 
-/** A plan in which the tracks with these ids say nothing: neither they, nor what they send, nor what follows them. */
-export function withoutClicks(plan, ids) {
-  if (!ids.length || !plan.length) return plan
+/**
+ * What no mix may have, from `read(what)`, which calls `app_click_tracks`: the ids of the `tracks` with nothing but clicks for the band,
+ * the `sounds` of clicks, and the tracks in which a click is `baked` into one sound with other clips.
+ */
+export function findClicks(read) {
+  const [tracks, sounds, baked] = [0, 1, 2].map((what) => [...read(what)])
+  return { tracks, sounds, baked }
+}
+
+/** What an export says about the clicks; empty if there are none. */
+export function clicksNote({ tracks, sounds, baked }) {
+  if (baked.length) return 'The click for the band is in it: its track is frozen or has a plugin, with other clips beside the click. Move the click to a track of its own.'
+  return tracks.length || sounds.length ? 'Without the click for the band.' : ''
+}
+
+/**
+ * A plan without the clicks for the band. A track with nothing else says nothing: neither it, nor what it sends, nor what follows it.
+ * On other tracks only the clips of clicks are silent.
+ */
+export function withoutClicks(plan, { tracks, sounds }) {
+  if (!(tracks.length || sounds.length) || !plan.length) return plan
   const words = plan.slice()
   const silent = new Set()
   for (let i = 0; i < words[8]; i++) {
     const at = 20 + i * TRACK_WORDS
-    if (!ids.includes(words[at])) continue
+    if (!tracks.includes(words[at])) continue
     silent.add(i)
     words[at + 3] = 0
   }
   const clips = 20 + words[8] * TRACK_WORDS + words[9] * DEVICE_WORDS + words[10] + words[11] + words[12] * SEND_WORDS
-  for (let i = 0; i < words[15]; i++) if (silent.has(words[clips + i * CLIP_WORDS])) words[clips + i * CLIP_WORDS + 5] = 0
+  for (let i = 0; i < words[15]; i++) {
+    const at = clips + i * CLIP_WORDS
+    if (silent.has(words[at]) || sounds.includes(words[at + 1])) words[at + 5] = 0
+  }
   return words
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { A11Y, STRIDE } from './blood-ui/abi.js'
-import { CLICK_NAME, makeClick, playMiddle, withoutClicks } from './click-track.js'
+import { CLICK_NAME, findClicks, makeClick, playMiddle, withoutClicks } from './click-track.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
 import { renderMix } from './wav.js'
@@ -56,7 +56,7 @@ function openApp(level = 0.25) {
     load: (song) => assert(lend(x, [encode(JSON.stringify(song))], (ptr, n) => x.app_load(handle, ptr, n))),
     plan: () => read('app_plan', Float64Array, 0),
     done: () => x.app_click_track_state(handle, 2, 1, 0, 0),
-    clicks: () => [...read('app_click_tracks', Uint32Array)],
+    clicks: () => findClicks((what) => read('app_click_tracks', Uint32Array, what)),
     make: () => makeClick({
       ui: () => ({ exports: x, handle }),
       rate: RATE,
@@ -150,11 +150,11 @@ test('a click track that is heard in the app is not in the mix', async () => {
   const song = app.json()
   const track = song.project.tracks.at(-1)
   assert.equal(track.mute, true)
-  assert.deepEqual(app.clicks(), [track.id])
+  assert.deepEqual(app.clicks().tracks, [track.id])
   // Somebody turns it on, and the recording is still the click after the song is opened again.
   track.mute = false
   app.load(song)
-  assert.deepEqual(app.clicks(), [track.id])
+  assert.deepEqual(app.clicks().tracks, [track.id])
   const heard = await mixOf(app, app.plan())
   const mix = await mixOf(app, withoutClicks(app.plan(), app.clicks()))
   assert.ok(heard.peak > mix.peak + 0.1)
@@ -163,4 +163,51 @@ test('a click track that is heard in the app is not in the mix', async () => {
     assert.deepEqual(left, before.blocks[i][0])
     assert.deepEqual(right, before.blocks[i][1])
   }
+})
+
+test('a vocal beside the click and a recording of the same name stay, and are in the mix', async () => {
+  const app = openApp(0)
+  const make = async () => {
+    app.press('Export…', 'Click for the band…', 'A track in the song', 'Make the click')
+    await app.make()
+    app.done()
+    app.press('Close')
+  }
+  await make()
+  const tone = (level) => ({ rate: RATE, channels: [new Float32Array(2 * RATE).fill(level)] })
+  const vocal = app.add('Vocal', tone(0.2))
+  const own = app.add(CLICK_NAME, tone(0.3))
+  const song = app.json()
+  const track = song.project.tracks.at(-1)
+  const click = song.project.clips.find((c) => c.track === track.id)
+  const first = click.sample
+  // The click ends after 4 s, the vocal comes at 6 s, and the recording at 10 s on the first track.
+  click.dur = 4
+  track.mute = false
+  const long = { offset: 0, dur: 2, gain: 1, fade_in: 0, fade_out: 0 }
+  const top = song.project.tracks[0].id
+  song.project.clips = [click, { ...long, id: 901, track: track.id, sample: vocal, name: 'Vocal', start: 12 }, { ...long, id: 902, track: top, sample: own, name: CLICK_NAME, start: 20 }]
+  song.project.next_id = 1000
+  app.load(song)
+
+  const levels = async () => {
+    const { blocks } = await mixOf(app, withoutClicks(app.plan(), app.clicks()))
+    const left = Float32Array.from(blocks.flatMap(([side]) => [...side]))
+    const peak = (from, to) => left.subarray(from * RATE, to * RATE).reduce((most, x) => Math.max(most, Math.abs(x)), 0)
+    return [peak(0, 4), peak(6.5, 7.5), peak(10.5, 11)]
+  }
+  const before = await levels()
+  assert.equal(before[0], 0)
+  assert.ok(before[1] > 0.1 && before[2] > 0.15, String(before))
+  assert.deepEqual(app.clicks(), { tracks: [], sounds: [first], baked: [] })
+
+  await make()
+  const { project } = app.json()
+  assert.deepEqual(project.clips.filter((c) => c.id > 900 && c.id < 903).map((c) => [c.track, c.sample, c.start, c.dur]), [[track.id, vocal, 12, 2], [top, own, 20, 2]])
+  const added = project.tracks.at(-1)
+  assert.notEqual(added.id, track.id)
+  assert.equal(added.mute, true)
+  assert.deepEqual(app.clicks().tracks, [added.id])
+  assert.ok(!app.clicks().sounds.includes(first))
+  assert.deepEqual(await levels(), before)
 })

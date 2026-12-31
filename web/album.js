@@ -1,5 +1,5 @@
 // The album refers to saved songs. It never loads one into the open editor.
-import { withoutClicks } from './click-track.js'
+import { findClicks, withoutClicks } from './click-track.js'
 import { readCover } from './cover.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
@@ -43,7 +43,7 @@ export async function readTrack(track, host, engine, signal) {
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
-    return withoutClicks(read('app_plan', Float64Array, 0), [...read('app_click_tracks', Uint32Array)])
+    return withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what)))
   })
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)
