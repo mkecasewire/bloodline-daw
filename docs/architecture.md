@@ -1702,9 +1702,9 @@ app_parts_found(h, clip: u32, progress: f64, rows: [f64]) -> bool     its progre
 app_beats_hints(h, mut out: [f64]) -> u32       what a person has set, for `beats_hint`
 app_beats_clicks(h, mut out: [f64]) -> u32      seconds in the clip, and 1 on the first beat of a bar, else 0, for each beat
 app_beats_heard(h, seconds: f64)                where the clip is heard with clicks, negative when it has ended
-app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
+app_hear_mode(h) -> u32                           1 melody, 2 drums, 3 tablature, 0 if inactive or stale
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
-app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
+app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity, plus motion for tablature
 app_pitch_source(h, clip: u32, mut out: [f64]) -> u32    3 numbers: the recording whose pitch is to be found, and the start and length of the part in seconds; 0 if this clip does not wait
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
 app_note_source(h, clip: u32, mut out: [f64]) -> u32    3 numbers: the recording of the clip whose note is to be taken apart, and the start and length of the part in seconds; 0 if it does not wait
@@ -2673,6 +2673,11 @@ of the window. The host maps drum classes to kit keys 36, 38, 42, 46 and 45.
 panel. It converts times to beats at the song tempo, optionally snaps starts on the song grid, and bounds
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
+
+Write as tablature uses the same window and melody detector. For this request only, analysis job 6 returns motion
+in the fifth word of each note (0 none, 1 bend, 2 upward slide, 3 downward slide). The app keeps these notes in
+`app/sheet_riff.blood` until the panel closes. `engrave/riff.blood` chooses a path through five-fret hand positions
+and recomputes it after a string is pinned. Printing and MusicXML use those choices without adding a track.
 
 ## Between two sounds
 

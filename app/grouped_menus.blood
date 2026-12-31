@@ -190,6 +190,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
     (.Clip, "Stretch", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "New note clip", "New note clip")
+    (.Clip, "Notes", "Write as tablature…", "Write as tablature…")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
@@ -352,6 +353,8 @@ pub fn entries(m: Model) -> Vec<Entry> {
     let out: Vec<Entry> = []
     for (of, group, label, name) in menu_places() {
         if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
+        // One line in Notes is for editing a note clip or writing a recording as tablature.
+        if of is .Clip && ((name == "Edit notes" && one_recording(m)) || (name == "Write as tablature…" && !one_recording(m))) { continue }
         for c in all {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
