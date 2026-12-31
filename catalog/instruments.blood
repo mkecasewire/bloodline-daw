@@ -317,6 +317,14 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
     }
 }
 
+/// Whether an instrument bends each of its notes on its own. In the others all notes share the wheels.
+pub fn bends_each(kind: u32) -> bool {
+    match kind {
+        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND => true
+        _ => false
+    }
+}
+
 /// How many controllers a hardware synth can have.
 pub const HARDWARE_CONTROLLERS: u32 = 8
 /// The settings of a hardware synth. A bank, program or controller number at its smallest value is not sent.
@@ -328,6 +336,9 @@ pub const HARDWARE_DELAY: u32 = 4
 /// The value of controller `i` is setting `HARDWARE_VALUES + i`, and its number in MIDI `HARDWARE_NUMBERS + i`.
 pub const HARDWARE_VALUES: u32 = 5
 pub const HARDWARE_NUMBERS: u32 = 13
+
+/// Whether a setting picks the sound of a hardware synth, so that its lane holds each value until the next point.
+pub fn picks_program(kind: u32, index: u32) -> bool { kind == HARDWARE && index >= HARDWARE_BANK && index <= HARDWARE_PROGRAM }
 
 priv const HARDWARE_PARAMS: [Param; 5] = [
     Param { name: "Channel", unit: "", min: 1.0, max: 16.0, default: 1.0, whole: true },

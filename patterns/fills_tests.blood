@@ -1,0 +1,63 @@
+/// Fills for beats in 4/4 and 6/8, with a full kit and with a small one.
+namespace patterns
+
+// Two bars of eighths on the hats with a backbeat.
+fn fill_beat() -> Vec<Note> {
+    let out: Vec<Note> = []
+    for b in 0..8u64 {
+        let at = b.to_f64()
+        out.push(Note { start: at, length: 0.2, pitch: 42, velocity: 0.6 })
+        out.push(Note { start: at + 0.5, length: 0.2, pitch: 42, velocity: 0.5 })
+        out.push(Note { start: at, length: 0.2, pitch: if b % 2 == 0 { 36 } else { 38 }, velocity: 0.7 })
+    }
+    out
+}
+
+fn fill_ask(idea: u32, busy: u32) -> FillAsk { FillAsk { from: 4.0, to: 8.0, bar: 4.0, dotted: false, busy, idea, seed: 5 } }
+
+test "six fills differ, stay in their part, and are the same again" {
+    let beat = fill_beat()
+    let keys = usual_drum_keys()
+    for busy in 0..5u32 {
+        let seen: Vec<Vec<Note>> = []
+        for idea in 0..6u32 {
+            let xs = drum_fill(beat, keys, fill_ask(idea, busy))
+            assert !xs.is_empty() && xs.view_of().all({ n => n.start >= 4.0 && n.start < 8.0 && n.velocity <= 0.75 })
+            assert xs == drum_fill(beat, keys, fill_ask(idea, busy)) && !seen.contains(xs)
+            seen.push(xs)
+        }
+    }
+    for idea in 0..5u32 { assert drum_fill(beat, keys, fill_ask(idea, 0)).len() < drum_fill(beat, keys, fill_ask(idea, 4)).len() }
+}
+
+test "a fill swings as its beat does" {
+    let beat = fill_beat()
+    for b in 0..8u64 { beat.push(Note { start: b.to_f64() + 0.31, length: 0.1, pitch: 42, velocity: 0.4 }) }
+    let xs = drum_fill(beat, usual_drum_keys(), fill_ask(0, 4))
+    assert xs.len() == 16 && std.f64.abs(xs[1].start - 4.31) < 0.001 && std.f64.abs(xs[2].start - 4.5) < 0.001 && std.f64.abs(xs[3].start - 4.81) < 0.001
+    let shuffle: Vec<Note> = []
+    for b in 0..8u64 { for at in [0.0f64, 2.0 / 3.0] { shuffle.push(Note { start: b.to_f64() + at, length: 0.1, pitch: 42, velocity: 0.6 }) } }
+    let ys = drum_fill(shuffle, usual_drum_keys(), fill_ask(0, 4))
+    assert ys.len() == 12 && std.f64.abs(ys[1].start - 4.0 - 1.0 / 3.0) < 0.001
+}
+
+test "fills count as the bar does" {
+    assert fill_long(4, 4, .Beat) == 1.0 && fill_long(4, 4, .Half) == 2.0 && fill_long(4, 4, .Bar) == 4.0
+    assert fill_long(6, 8, .Beat) == 1.5 && fill_long(6, 8, .Half) == 1.5 && fill_long(6, 8, .Bar) == 3.0
+    assert fill_long(3, 4, .Half) == 2.0 && fill_long(7, 8, .Beat) == 1.0 && fill_long(7, 8, .Half) == 2.0 && fill_long(1, 8, .Beat) == 0.5
+    let ask = FillAsk { from: 3.0, to: 6.0, bar: 3.0, dotted: true, busy: 1, idea: 0, seed: 1 }
+    let xs = drum_fill([], usual_drum_keys(), ask)
+    assert !xs.is_empty() && xs.view_of().all({ n => std.f64.rem_euclid(n.start, 0.25) == 0.0 && n.start >= 3.0 && n.start < 6.0 })
+}
+
+test "a kit is known by its names, and one without toms plays what it has" {
+    let keys = drum_keys([(36, "Kick 2"), (24, "Kick"), (38, "Snare"), (42, "Hat"), (46, "Open Hat"), (43, "Tom 3"), (50, "Tom 1"), (55, "Vocal")])
+    assert keys.kicks == [36, 24] && keys.hats == [42] && keys.opens == [46] && keys.toms == [50, 43] && keys.crashes.is_empty() && fill_crash([], keys, 8.0).is_none()
+    let small = drum_keys([(36, "Kick"), (38, "Snare"), (42, "Closed")])
+    for idea in 0..6u32 {
+        let xs = drum_fill(fill_beat(), small, fill_ask(idea, 3))
+        assert !xs.is_empty() && xs.view_of().all({ n => n.pitch is 36 | 38 | 42 })
+    }
+    assert drum_fill(fill_beat(), DrumKeys {}, fill_ask(0, 3)).is_empty()
+    assert fill_crash(fill_beat(), usual_drum_keys(), 8.0) is .Some(n) && n.pitch == 49 && n.start == 8.0
+}

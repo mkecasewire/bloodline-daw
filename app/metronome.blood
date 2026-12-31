@@ -68,9 +68,10 @@ pub fn Model.toggle_metronome(mut m: Model) {
     if m.clicks.time is .Recording && !m.taking() { m.notice = "The metronome clicks only while you record. Right-click it to change that." }
 }
 
-/// Tells the host about new choices, and when a take changes whether the song has clicks.
+/// Tells the host about new choices, and when a take changes whether the song has clicks. The view of a phone cannot turn
+/// the metronome off, so there an idea that was recorded to it plays without.
 pub fn Model.tell_clicks(mut m: Model) {
-    let in_song = match m.clicks.time { .Always => true, .Recording => m.taking(), .CountIn => false }
+    let in_song = match m.clicks.time { .Always => m.taking() || !m.reduced(), .Recording => m.taking(), .CountIn => false }
     if m.clicks.told && in_song == m.clicks.in_song { return }
     m.clicks.told = true
     m.clicks.in_song = in_song
@@ -179,7 +180,7 @@ pub fn app_use_clicks(handle: u64, level: f64, sound: u32, parts: u32, time: u32
     defer { std.hot.box_put<State>(handle, move s) }
     if !(level >= LOW_DB && level <= HIGH_DB) || sound > 2 || parts == 0 || parts > 4 || time > 2 { return false }
     let when: ClickWhen = match time { 0 => .Always, 1 => .Recording, _ => .CountIn }
-    s.model.clicks = Clicks { level: std.f64.round(level), sound, parts, time: when, told: false, in_song: when is .Always }
+    s.model.clicks = Clicks { level: std.f64.round(level), sound, parts, time: when, told: false }
     s.model.tell_clicks()
     true
 }

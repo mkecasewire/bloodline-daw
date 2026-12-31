@@ -5,6 +5,9 @@ import { renameClips } from './wasm.js'
 const INDEX = 'plugins/index.json'
 const MAX_BYTES = 512 * 1024 ** 2
 const MAX_TRACKS = 1024
+// For the question before packing: what a stereo frame takes in 24-bit FLAC, and how many are packed in a second.
+const PACKED_FRAME = 4.2
+const PACKED_FRAMES_S = 3e6
 const filename = (i) => `plugins/${i + 1}.flac`
 
 // Adding tracks to another song assigns new ids. Preserve the order of all
@@ -75,6 +78,20 @@ export async function compressSounds(rows, flac, { most = MAX_BYTES, room = most
   return result
 }
 
+/** What the rows that fit into `most` bytes will take once packed, without packing them: `{ bytes, seconds, left }`. */
+function estimateSounds(rows, most) {
+  let [frames, count, left] = [0, 0, 0]
+  for (const { sound } of rows) {
+    const more = Math.ceil(sound.seconds * sound.rate)
+    if ((frames + more) * 8 > most || count >= MAX_TRACKS) left++
+    else [frames, count] = [frames + more, count + 1]
+  }
+  return { bytes: Math.ceil(frames * PACKED_FRAME), seconds: Math.ceil(frames / PACKED_FRAMES_S), left }
+}
+
+const aboutSize = ({ bytes, seconds }) =>
+  `${bytes < 1e6 ? 'under 1 MB' : `about ${Math.round(bytes / 1e6)} MB`} more, packed in about ${seconds === 1 ? '1 second' : `${seconds} seconds`}`
+
 export function pluginEntries(records = []) {
   if (!records.length) return []
   const index = new TextEncoder().encode(JSON.stringify(records.map(({ data, ...meta }) => meta)))
@@ -120,9 +137,9 @@ export async function restoreSound(row, flac) {
   return { ...sound, seconds, portable: true }
 }
 
-// Offer the exact added ZIP size after compression. No dialogue for songs
+// Offer the added size: `size` in words, or else the exact `bytes`. No dialogue for songs
 // without a finished plugin track, and Escape abandons the download.
-export function chooseSounds(title, bytes, note = '') {
+export function chooseSounds(title, bytes, note = '', size = `+${bytes.toLocaleString()} bytes, FLAC`) {
   if (!bytes) return Promise.resolve(false)
   return new Promise((resolve) => {
     const panel = document.createElement('dialog')
@@ -134,7 +151,7 @@ export function chooseSounds(title, bytes, note = '') {
     panel.setAttribute('aria-labelledby', heading.id)
     const label = document.createElement('label')
     const box = Object.assign(document.createElement('input'), { type: 'checkbox' })
-    label.append(box, ` With the sound of plugins (+${bytes.toLocaleString()} bytes, FLAC)`)
+    label.append(box, ` With the sound of plugins (${size})`)
     const left = document.createElement('p')
     left.textContent = note
     left.style.cssText = 'max-width:460px;margin:10px 0 0'
@@ -200,23 +217,35 @@ export function pluginCopies({ store, renders, flac, convert, show, most = MAX_B
       await store.keepPluginSounds(id, (rows) => [...rows.filter((r) => !keys.has(r.key)), ...records])
       loaded = undefined
     },
+    /** Asks before it packs anything. The records to take along, none, or null to stop. */
     async choose(tracks, title, ids) {
-      let records = []
-      let note
+      const tooMuch = (left, total) => (left ? `${left} of ${total} plugin tracks do not fit in one file, so their sound stays out.` : '')
       try {
-        const { left, failed, total, why, ...packed } = await compressSounds(await tracks.portableSounds(ids), flac, { most })
-        records = packed.records
-        note = [
-          left ? `${left} of ${total} plugin tracks do not fit in one file, so their sound stays out.` : '',
+        const offered = await tracks.portableSounds(ids)
+        const about = estimateSounds(offered, most)
+        const full = tooMuch(about.left, offered.length)
+        const include = await ask(title, about.bytes, full, aboutSize(about))
+        if (include === null) return null
+        if (!include) {
+          if (full && !about.bytes) show(full)
+          return []
+        }
+        // A plugin window may have changed a sound while the question was open. A key stands for one sound.
+        const keys = new Set(offered.map(({ key }) => key))
+        const rows = (await tracks.portableSounds(ids)).filter(({ key }) => keys.has(key))
+        const changed = offered.length - rows.length
+        const { records, left, failed, total, why } = await compressSounds(rows, flac, { most })
+        const note = [
+          changed ? `The sound of ${changed} of ${offered.length} plugin tracks changed meanwhile, so it stays out.` : '',
+          tooMuch(left, total),
           failed ? `The sound of ${failed} of ${total} plugin tracks could not be saved (${why}).` : '',
         ].filter(Boolean).join(' ')
+        if (note) show(note)
+        return records
       } catch (error) {
         show(`Saving without plugin audio. ${error.message}`)
         return []
       }
-      const include = await ask(title, extraBytes(records), note)
-      if (note && (include || !records.length)) show(note)
-      return include === null ? null : include ? records : []
     },
     /** `{ files, note }`: the sound for each song, and what to say about the songs that go without. Null to stop. */
     async backup(tracks, songs, signal) {

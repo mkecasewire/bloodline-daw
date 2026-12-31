@@ -1,0 +1,80 @@
+/// Settings of Around the head, which places a sound anywhere around a listener with headphones, and places to start from.
+namespace catalog
+
+/// Where the sound comes from, clockwise seen from above: 0 is in front, 90 at the right, 180 behind.
+pub const AROUND_DIRECTION: u32 = 0
+/// How far above or below the ears it is.
+pub const AROUND_HEIGHT: u32 = 1
+/// How far away it is.
+pub const AROUND_DISTANCE: u32 = 2
+/// How loud the first echoes from the walls, the floor and the ceiling are.
+pub const AROUND_ROOM: u32 = 3
+/// Whether and which way it goes round the listener, a place in `AROUND_TURNS`.
+pub const AROUND_TURN: u32 = 4
+/// Whether a round takes the time in `AROUND_EVERY`, not in `AROUND_SPEED`.
+pub const AROUND_SYNC: u32 = 5
+/// The time of one round, a place in `AROUND_BEATS`.
+pub const AROUND_EVERY: u32 = 6
+/// Rounds in a second when it turns freely.
+pub const AROUND_SPEED: u32 = 7
+/// Whether the sound only gets a place between two speakers.
+pub const AROUND_SPEAKERS: u32 = 8
+/// How much of the placed sound there is against the original.
+pub const AROUND_MIX: u32 = 9
+/// Number of parameters.
+pub const AROUND_PARAMS: u32 = 10
+
+/// The ways to go round, by number.
+pub const AROUND_TURNS: [str; 3] = ["Stays", "To the right", "To the left"]
+/// The beats that a round can take, by number.
+pub const AROUND_BEATS: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+priv const AROUND_LENGTHS: [str; 7] = ["1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
+
+priv fn around_param(index: u32) -> Option<Param> {
+    match index {
+        AROUND_DIRECTION => .Some(knob("Direction", "°", -180.0, 180.0, 45.0))
+        AROUND_HEIGHT => .Some(knob("Height", "°", -45.0, 90.0, 0.0))
+        AROUND_DISTANCE => .Some(knob("Distance", "m", 0.2, 10.0, 1.0))
+        AROUND_ROOM => .Some(knob("Room", "%", 0.0, 100.0, 30.0))
+        AROUND_TURN => .Some(choice("Turn", 2.0, 0.0))
+        AROUND_SYNC => .Some(choice("In time", 1.0, 1.0))
+        AROUND_EVERY => .Some(choice("Every", 6.0, 3.0))
+        AROUND_SPEED => .Some(knob("Speed", "Hz", 0.02, 2.0, 0.1))
+        AROUND_SPEAKERS => .Some(choice("For speakers", 1.0, 0.0))
+        AROUND_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// The names of a choice of Around the head, empty for any other setting.
+pub fn around_choices(index: u32) -> Vec<str> {
+    match index {
+        AROUND_TURN => [x.clone() for x in AROUND_TURNS]
+        AROUND_EVERY => [x.clone() for x in AROUND_LENGTHS]
+        _ => []
+    }
+}
+
+/// Whether a setting changes nothing with these values: how long a round takes, while the sound stays or the other one counts.
+pub fn around_idle(index: u32, values: [f64]) -> bool {
+    let stays = values[AROUND_TURN.to_u64()] == 0.0
+    let sync = values[AROUND_SYNC.to_u64()] != 0.0
+    index == AROUND_SYNC && stays || index == AROUND_EVERY && (stays || !sync) || index == AROUND_SPEED && (stays || sync)
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct AroundSound {
+    pub name: str
+    pub values: [f64; 10]
+}
+
+/// Six places to start from: four that stay and two that move.
+pub const AROUND_SOUNDS: [AroundSound; 6] = [
+    //                                           direction, height, distance, room, turn, in time, every, speed, for speakers, mix
+    AroundSound { name: "Whisper at the left ear", values: [-80.0, 0.0, 0.2, 5.0, 0.0, 1.0, 3.0, 0.1, 0.0, 100.0] }
+    AroundSound { name: "Right behind you", values: [170.0, 0.0, 1.2, 35.0, 0.0, 1.0, 3.0, 0.1, 0.0, 100.0] }
+    AroundSound { name: "Birds overhead", values: [30.0, 70.0, 4.0, 20.0, 0.0, 1.0, 3.0, 0.1, 0.0, 100.0] }
+    AroundSound { name: "Across the room", values: [-35.0, 0.0, 6.0, 70.0, 0.0, 1.0, 3.0, 0.1, 0.0, 100.0] }
+    AroundSound { name: "One round every two bars", values: [0.0, 0.0, 1.0, 25.0, 1.0, 1.0, 3.0, 0.1, 0.0, 100.0] }
+    AroundSound { name: "Slow fly", values: [90.0, 25.0, 0.6, 15.0, 2.0, 0.0, 3.0, 0.15, 0.0, 100.0] }
+]

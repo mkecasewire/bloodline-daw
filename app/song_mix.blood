@@ -1,0 +1,143 @@
+/// Songs that run into each other, as one new song: a clip for each on two tracks, with the tempo, the levels and the basses of the joins.
+/// `web/song-mix.js` has the panel and the sound of the songs. It calls this on a hidden surface.
+namespace app
+
+priv const OPEN_SONG_MIX: u32 = 360
+
+/// The songs fade into each other, and the basses change in the middle.
+pub const JOIN_BLEND: u32 = 0
+/// Both songs are loud, with the bass of one of them.
+pub const JOIN_BASS: u32 = 1
+/// One song ends and the next begins.
+pub const JOIN_CUT: u32 = 2
+
+// The bass of the song that has to wait, and up to where it goes.
+priv const NO_BASS_DB: f64 = -24.0
+priv const BASS_HZ: f64 = 200.0
+// The basses change in this many beats before the middle of the join, so that nothing clicks.
+priv const CHANGE_BEATS: f64 = 0.25
+// A song that stops at once, without a click.
+priv const STOP_S: f64 = 0.005
+priv const MOST_SONGS: u64 = 100
+
+/// A song of the set. Its sound is a sample of `bpm` whose first bar begins at `first` seconds.
+@derive(std.Json)
+pub struct MixPiece {
+    pub sample: u32
+    pub title: str
+    pub bpm: f64
+    pub first: f64
+    pub bars: u32
+    pub gain: f64
+    /// The join with the next song and its bars. The last song has none.
+    pub kind: u32
+    pub join: u32
+}
+
+/// The songs in order, which all have bars of `beats` notes of `value`.
+@derive(std.Json)
+pub struct SongMix { pub name: str, pub beats: u32, pub value: u32, pub pieces: Vec<MixPiece> }
+
+// What a track holds while its songs are laid.
+priv struct Deck { lanes: Vec<session.Point>, bass: f64 }
+
+priv fn Deck.jump(mut d: Deck, beat: f64, to: f64) {
+    if d.bass != to {
+        d.lanes.push(session.Point { beat, value: d.bass })
+        d.lanes.push(session.Point { beat, value: to })
+        d.bass = to
+    }
+}
+
+priv fn Deck.slide(mut d: Deck, beat: f64, to: f64) {
+    d.lanes.push(session.Point { beat: beat - CHANGE_BEATS, value: d.bass })
+    d.lanes.push(session.Point { beat, value: to })
+    d.bass = to
+}
+
+/// Replaces the song with the set. False, changing nothing, without complete samples or if a song is too short for its joins and
+/// for a bar or more in which the tempo goes to its own.
+pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
+    let count = x.pieces.len()
+    let .Some(signature) = session.Signature.new(x.beats, x.value) else { return false }
+    if m.taking() || count < 2 || count > MOST_SONGS { return false }
+    let bar = signature.long()
+    let tempos: Vec<session.TempoPoint> = []
+    let clips: Vec<session.Clip> = []
+    let parts: Vec<(f64, str)> = []
+    let decks = [Deck { lanes: [], bass: 0.0 }, Deck { lanes: [], bass: 0.0 }]
+    let start: f64 = 0.0
+    for i in 0..count {
+        let p = x.pieces[i].clone()
+        let .Some(s) = m.song.sample(p.sample) else { return false }
+        let long = s.seconds()
+        if !s.complete() || !(p.bpm >= session.MIN_BPM && p.bpm <= session.MAX_BPM) || !(p.first >= 0.0 && p.first < long) || !p.gain.is_finite() { return false }
+        if p.bars == 0 || p.bars > 100_000 || p.join > 1000 || p.kind > JOIN_CUT { return false }
+        let last = i + 1 == count
+        if !last && p.join == 0 { return false }
+        let end = start + p.bars.to_f64() * bar
+        // Where the next song begins.
+        let out = if last || p.kind == JOIN_CUT { end } else { end - p.join.to_f64() * bar }
+        let second = 60.0 / p.bpm
+        let clip = session.Clip {
+            id: 0, track: i.to_u32() % 2, sample: p.sample, name: p.title.clone(), start, offset: p.first
+            dur: if last { long - p.first } else { std.f64.min(long - p.first, (end - start) * second) }
+            gain: p.gain, fade_in: 0.0, fade_out: if last { 0.0 } else { STOP_S }, tempo: p.bpm
+        }
+        let deck: u64 = i % 2
+        if i == 0 { tempos.push(session.TempoPoint { beat: 0.0, bpm: p.bpm }) } else {
+            let before = x.pieces[i - 1].clone()
+            let together = before.join.to_f64() * bar
+            let free = out - start - together
+            if free < bar { return false }
+            if before.bpm != p.bpm {
+                tempos.push(session.TempoPoint { beat: start + together, bpm: before.bpm })
+                tempos.push(session.TempoPoint { beat: start + together + std.f64.min(together, free), bpm: p.bpm, ramp: true })
+            }
+            if before.kind == JOIN_CUT { decks[deck].jump(start, 0.0) } else {
+                decks[deck].jump(start, NO_BASS_DB)
+                decks[deck].slide(start + together / 2.0, 0.0)
+                clip.fade_in = (if before.kind == JOIN_BLEND { together } else { together / 4.0 }) * second
+                clip.curve_in = .Some(.Round)
+            }
+        }
+        if !last && p.kind != JOIN_CUT {
+            if out <= start { return false }
+            decks[deck].slide((out + end) / 2.0, NO_BASS_DB)
+            // The sound may end before its last bar does.
+            let fades = (if p.kind == JOIN_BLEND { end - out } else { (end - out) / 4.0 }) * second
+            clip.fade_out = std.f64.max(STOP_S, clip.dur - ((end - start) * second - fades))
+            clip.curve_out = .Some(.Round)
+        }
+        parts.push((start, p.title.clone()))
+        clips.push(move clip)
+        start = out
+    }
+    let tracks: Vec<session.Track> = []
+    for i in 0..2u64 {
+        let bass = session.new_device(1, catalog.EQUALISER)
+        bass.params[catalog.BAND_FREQ] = BASS_HZ
+        let lanes: Vec<session.Lane> = []
+        if !decks[i].lanes.is_empty() { lanes.push(session.Lane { target: 1, param: catalog.BAND_GAIN.to_u32(), points: decks[i].lanes.clone() }) }
+        tracks.push(session.Track {
+            id: i.to_u32(), name: if i == 0 { "Songs A" } else { "Songs B" }, colour: i.to_u32(), gain: 1.0, pan: 0.0, mute: false, solo: false
+            effects: [move bass], lanes
+        })
+    }
+    // Two songs at once are louder than one.
+    let limiter = session.new_device(1, catalog.LIMITER)
+    limiter.params[catalog.LIMIT_CEILING] = -1.0
+    let ids = [p.sample for p in x.pieces]
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.arrange(session.Arrangement { name: x.name.clone(), signature, tempos, parts, tracks, clips, main_effects: [move limiter] })
+}
+
+/// Makes the song of a hidden surface a set of the samples it holds. `json` is a `SongMix`. False if they do not fit.
+@export("app_song_mix")
+pub fn app_song_mix(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let x = std.json.decode_bytes<SongMix>(json) catch { std.json.Bad { .. } => return false }
+    s.model.mix_songs(x)
+}

@@ -232,3 +232,31 @@ test('createAudio keeps at most two chunk writes in flight at once', async () =>
     Object.assign(globalThis, saved)
   }
 })
+
+test('one worker decodes file after file, and by a new one after a failure', async () => {
+  const saved = { Worker: globalThis.Worker, fetch: globalThis.fetch }
+  const [made, ended] = [[], []]
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })
+  globalThis.Worker = class {
+    constructor() { made.push(this) }
+    postMessage({ wasm, file }) {
+      if (wasm) this.wasm = wasm
+      const ok = !!this.wasm && file !== 'broken'
+      queueMicrotask(() => this.onmessage({ data: { ok, sample: file } }))
+    }
+    terminate() { ended.push(this) }
+  }
+  try {
+    const audio = createAudio({ store: {}, readPlan: () => new Float64Array(), report() {}, onState() {} })
+    assert.equal(await audio.decodeAt('a', 48000), 'a')
+    assert.equal(await audio.decodeAt('b', 48000), 'b')
+    assert.equal(made.length, 1)
+    assert.equal(ended.length, 0, 'ending a worker while a song plays makes a gap')
+    await assert.rejects(audio.decodeAt('broken', 48000))
+    assert.deepEqual(ended, made)
+    assert.equal(await audio.decodeAt('c', 48000), 'c')
+    assert.equal(made.length, 2)
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})
