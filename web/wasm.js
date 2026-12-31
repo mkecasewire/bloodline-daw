@@ -39,8 +39,21 @@ export function lend(x, arrays, use) {
   }
 }
 
-/** Reads from an export that returns the length it needs and writes only if the slice is long enough. */
-export function pull(x, Type, read) {
+/**
+ * Reads from an export that returns the length it needs and writes only if the slice is long enough. With a good `guess` of
+ * the length, one call is enough.
+ */
+export function pull(x, Type, read, guess = 0) {
+  if (guess) {
+    const bytes = guess * Type.BYTES_PER_ELEMENT
+    const ptr = alloc(x, bytes)
+    try {
+      const length = read(ptr, guess) >>> 0
+      if (length <= guess) return new Type(x.memory.buffer, ptr, length).slice()
+    } finally {
+      x.blood_free(ptr, bytes)
+    }
+  }
   const need = read(0, 0) >>> 0
   if (!need) return new Type(0)
   const bytes = need * Type.BYTES_PER_ELEMENT

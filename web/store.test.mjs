@@ -18,6 +18,7 @@ function browser(stores = {}) {
     room: 0,
     open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
     audioCount: () => stores.samples.size,
+    stored: () => stores,
     songCount: () => stores.project.get('songs')?.songs.length ?? 0,
     backup: () => stores.project.get('before-songs'),
   }
@@ -707,6 +708,164 @@ test('a page that closes before its last change is stored loses nothing, and nev
   s.leave(song('too large'))
   assert.equal(await s.saveProject(song('still works')), true)
   delete globalThis.localStorage
+})
+
+// A song with a plugin for each of `settings`, as `app_save` and `app_save_apart` write it, and what `app_setting` reads.
+function plugins(name, settings, samples = []) {
+  const write = (version, state) => new TextEncoder().encode(JSON.stringify({ version, samples, project: {
+    name, bpm: 120, clips: [{ start: 6, dur: 2 }], tracks: settings.map((text) => ({ effects: [{ plugin: { name: '"state":"#1-1"', state: state(text) } }] })),
+  } }))
+  const key = (text) => `#${text.length}-${text.slice(0, 1)}`
+  const asked = []
+  const read = (wanted) => {
+    asked.push(wanted)
+    return new TextEncoder().encode(settings.find((text) => key(text) === wanted))
+  }
+  return { whole: write(66, (text) => text), apart: write(1000066, key), read, asked }
+}
+// The difference between two long lists of bytes would take minutes to print.
+const same = (a, b, message) => assert.ok(Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0, message)
+const long = (letter) => letter.repeat(20000)
+const settingsIn = (env) => [...env.stored().samples.keys()].filter((key) => String(key).startsWith('setting:')).length
+
+test('long settings are written once, and every song, version and copy has its own back', async () => {
+  const env = browser()
+  let s = await env.open()
+  assert.deepEqual([await s.project(), await s.project()], [undefined, undefined])
+  const one = plugins('one', [long('A'), long('B'), long('A')])
+  assert.equal(await s.saveProject(one.apart, one.read), true)
+  assert.deepEqual([one.asked.length, settingsIn(env)], [2, 2])
+  same(await s.project(), one.whole)
+  const [row] = await s.songs()
+  assert.ok(Math.abs(row.bytes - one.whole.length) < 10)
+  const first = await s.keepVersion('one')
+
+  // Only what is new, beside the small rest.
+  const two = plugins('two', [long('A'), long('C')])
+  assert.equal(await s.saveProject(two.apart, two.read), true)
+  assert.deepEqual(two.asked, ['#20000-C'])
+  assert.ok(env.stored().project.get('current').length < 1000)
+  assert.equal(settingsIn(env), 3)
+  same(await s.readVersion(first), one.whole)
+  // A backup reads the versions of any song.
+  same((await s.versionsOf(1)).find(({ name }) => name === 'one').json, one.whole)
+  await s.copySong(1)
+
+  s = await env.open()
+  same(await s.project(), two.whole)
+  assert.equal(await s.restoreVersion(first), true)
+  same(await s.project(), one.whole)
+  for (const { id } of await s.versions()) if (id !== first) same(await s.readVersion(id), two.whole)
+
+  // The copy keeps what the first song lets go of: its own two, and one more of the version that came along.
+  await s.openSong(2)
+  assert.equal(await s.deleteSong(1), true)
+  assert.equal(settingsIn(env), 3)
+  same((await s.versionsOf(2)).find(({ name }) => name === 'one').json, one.whole)
+  const copy = plugins('one copy', [long('A'), long('C')])
+  copy.whole = plugins('two copy', [long('A'), long('C')]).whole
+  same(await s.project(), copy.whole)
+  same(await s.readSong(2), copy.whole)
+  same((await s.wholeSong(2)).json, copy.whole)
+  // A whole song needs nothing beside it.
+  await s.saveProject(copy.whole)
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(settingsIn(env), 0)
+  same(await s.project(), copy.whole)
+  assert.deepEqual(env.messages, [])
+})
+
+test('a variant has its long settings when it is opened and in a backup', async () => {
+  const s = await browser().open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  await s.tryVariant('Second')
+  await s.saveProject(two.apart, two.read)
+  const [original] = (await s.variants()).others
+  same((await s.wholeSong(1, original.id)).json, one.whole)
+  same((await s.wholeSong(1, original.id, 'other')).json, plugins('other', [long('A')]).whole)
+  assert.equal(await s.switchVariant(original.id), true)
+  same(await s.project(), one.whole)
+  same((await s.wholeSong(1, (await s.variants()).others[0].id)).json, two.whole)
+})
+
+test('a page that ends while settings change leaves the song before or after, whole', async () => {
+  const [one, two] = [plugins('one', [long('A'), long('B')]), plugins('two', [long('B'), long('C')])]
+  for (let step = 1; step < 100; step++) {
+    const env = browser()
+    const s = await env.open()
+    await s.saveProject(one.apart, one.read)
+    env.crash = step
+    const saved = await s.saveProject(two.apart, two.read)
+    env.crash = Infinity
+    const found = await (await env.open()).project()
+    same(found, saved ? two.whole : one.whole, `step ${step}`)
+    if (saved) return assert.ok(step > 5)
+  }
+  assert.fail('The save never completed')
+})
+
+test('no room for new settings leaves the song and its settings as they were, and the next save has them', async () => {
+  const env = browser()
+  let s = await env.open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  env.quota = 1
+  assert.equal(await s.saveProject(two.apart, two.read), false)
+  assert.match(env.messages[0], /could not be saved: the browser has no storage space left/)
+  same(await s.project(), one.whole)
+  assert.equal(await s.saveProject(two.apart, two.read), true)
+  same(await (await env.open()).project(), two.whole)
+  assert.equal(settingsIn(env), 1)
+  // Without its settings, a song is not taken.
+  s = await env.open()
+  assert.equal(await s.saveProject(one.apart, () => new Uint8Array(0)), false)
+  same(await s.project(), two.whole)
+})
+
+test('what a closing page leaves has its settings, however many of its saves still happen', async () => {
+  const [one, two, back] = [plugins('one', [long('A')]), plugins('two', [long('B')]), plugins('back', [long('A')])]
+  for (let step = 1; step < 100; step++) {
+    const kept = new Map()
+    globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
+    const env = browser()
+    let s = await env.open()
+    await s.saveProject(one.apart, one.read)
+    // Stored settings need no second place.
+    s.leave(back.apart, back.read)
+    assert.deepEqual([[...kept.keys()], back.asked.length], [['bloodline.left-apart'], 0])
+    // This save lets go of the settings that the song has again after the next one.
+    env.crash = step
+    const saves = [s.saveProject(two.apart, two.read), s.saveProject(back.apart, back.read)]
+    s.leave(back.apart, back.read)
+    assert.deepEqual([...kept.keys()], ['bloodline.left'])
+    // The page is gone, so nothing in it can take this back.
+    const left = new Map(kept)
+    const [, done] = await Promise.all(saves)
+    for (const [key, text] of left) kept.set(key, text)
+    env.crash = Infinity
+    s = await env.open()
+    same(await s.project(), back.whole, `step ${step}`)
+    assert.equal(kept.size, 0)
+    delete globalThis.localStorage
+    back.asked.length = 0
+    if (done) return
+  }
+  assert.fail('The saves never completed')
+})
+
+test('a second tab opens the song as it was, although the first lets go of its settings', async () => {
+  const env = browser()
+  const s = await env.open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  env.owner = false
+  const other = await env.open()
+  await s.saveProject(two.apart, two.read)
+  same(await other.project(), one.whole)
+  same(await other.project(), one.whole)
+  assert.equal(await other.saveProject(one.apart, one.read), false)
+  same(await s.project(), two.whole)
 })
 
 function pageStorage() {

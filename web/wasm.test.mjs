@@ -155,6 +155,12 @@ test('lend and pull copy through wasm memory', () => {
   }
   assert.deepEqual([...pull(x, Float64Array, read)], [4, 5, 6])
   assert.equal(pull(x, Uint8Array, () => 0).length, 0)
+  // A guess that is large enough saves a call, and one that is too small does no harm.
+  for (const [guess, count] of [[3, 1], [50, 1], [2, 3]]) {
+    let calls = 0
+    assert.deepEqual([...pull(x, Float64Array, (ptr, length) => (calls++, read(ptr, length)), guess)], [4, 5, 6])
+    assert.equal(calls, count)
+  }
 })
 
 test('samples are converted only for another rate or more than two channels', () => {
