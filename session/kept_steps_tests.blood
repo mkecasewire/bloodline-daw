@@ -99,9 +99,10 @@ test "what had nothing before has nothing again after opening and undoing" {
     let s = fixture()
     s.add_clip(1, 1, 0.0)
     let states: Vec<str> = [s.save()]
-    let edits: [fn(mut Session) -> bool; 7] = [
+    let edits: [fn(mut Session) -> bool; 8] = [
         { mut x => x.set_song_key(.Some(SongKey { tonic: 2, scale: 0 })) }
         { mut x => x.set_side(1, .Some(.A)) }
+        { mut x => x.join_tracks([1, 3]) }
         { mut x => x.set_crossfader(0.2) }
         { mut x => x.set_video("Film", 1000.0, 0.0) }
         { mut x => x.set_instrument(2, catalog.SYNTH).is_some() }

@@ -33,6 +33,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         for d in mut t.effects { if old.find_index({ x => x == d.key }) is .Some(g) { d.key = new[g] } }
         rename_followed(mut t, ids)
         rename_layer(mut t, ids)
+        rename_joined(mut t, [(old[k], new[k]) for k in 0..old.len()])
         renew_parts(mut s.p, mut t)
         copies.push(move t)
     }
