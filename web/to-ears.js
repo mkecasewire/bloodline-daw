@@ -85,10 +85,13 @@ export function prepareEars(context) {
   const input = context.createGain()
   input.channelCount = 2
   input.channelCountMode = 'explicit'
-  ears = { context, input, last: context.createGain() }
-  ears.way = way(ears)
-  join(ears)
-  ears.ready = guard(ears)
+  const current = (ears = { context, input, last: context.createGain() })
+  current.way = way(current)
+  join(current)
+  const pending = guard(current).finally(() => {
+    if (current.ready === pending) current.ready = null
+  })
+  current.ready = current.failed || current.node ? null : pending
 }
 
 /** What to wait for before a sound begins, or it would lose its beginning; null once the guard is there or cannot be had. */

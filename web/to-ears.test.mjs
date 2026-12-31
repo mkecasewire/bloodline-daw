@@ -123,6 +123,32 @@ test('without a guard nothing reaches the speakers: not while it loads, and not 
   assert.equal(speakers(toEars(context)), 0)
 })
 
+test('absent audioWorklet or synchronous addModule throw clears ready without looping', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  evenPreviews(null)
+  const speakers = (node) => ways(node).length
+  const { earsReady } = await import('./to-ears.js')
+  for (const setup of [() => {}, (ctx) => { ctx.audioWorklet = { addModule() { throw Error('sync') } } }]) {
+    let missing = 0
+    guardPreviews(true, () => {}, () => missing++)
+    const context = new Page()
+    setup(context)
+    const preview = createPreview({ context: () => context, store: { sample: async () => ({ channels: [new Float32Array(9)], rate: 48000 }) }, report() {}, onState() {} })
+    t.after(() => preview.stop())
+    preview.select(1)
+    await preview.play()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(earsReady(context), null)
+    assert.equal(speakers(toEars(context)), 0)
+    assert.equal(missing, 1)
+    assert.equal(context.sources.length, 1)
+    // With protection off, playback proceeds normally.
+    guardPreviews(false)
+    assert.equal(speakers(toEars(context)), 1)
+    preview.stop()
+  }
+})
+
 test('a preview that is far too loud fades out, and the next one is heard', async (t) => {
   let Guard
   Object.assign(globalThis, {
