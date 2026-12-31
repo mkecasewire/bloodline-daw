@@ -13,6 +13,8 @@ priv const SWITCH_ROOM: f64 = EXPLAIN_W + 12.0
 pub enum Topic {
     Setting { id: u32, index: u32 }
     Field { field: ClipField }
+    /// A handle that moves two settings at once.
+    Pair { id: u32, across: u32, up: u32 }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
     /// The slider and the level of a send, which say the name of the return.
@@ -22,6 +24,12 @@ pub enum Topic {
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
     /// What shortens a list of sounds, and the favourites.
     SoundFilter, SoundSearch, SoundStar
+    /// The tabs over a panel, and the buttons that turn its pages.
+    ClipTab, InstrumentTab, EffectsTab, NotesTab, Page, PadView
+    // What is on a panel without being a setting.
+    Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
+    ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
+    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit
 }
 
 @derive(Copy)
@@ -77,7 +85,7 @@ pub fn Model.forget_explained(mut m: Model, before: Explained) {
     if m.drag.is_some() { return }
     let now = m.explained_now()
     // Another effect in the same panel has other settings.
-    let other = now.dock != before.dock && m.topic() is .Some(.Setting { .. })
+    let other = now.dock != before.dock && m.topic() is .Some(.Setting { .. } | .Pair { .. })
     let gone = other || now.mixer != before.mixer || now.launcher != before.launcher || before.detail && !now.detail || before.dock.is_some() && now.dock.is_none() || now.tracks < before.tracks
     // The keyboard goes back to where it was before a menu.
     if gone { m.explain.focus = .None }
@@ -118,6 +126,9 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .Handle { id, across, up } => topic_of_handle(id, across, up)
         // Columns side by side share their explanation.
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
+        .NotePattern => .Some(.NoteSteps)
+        .Source { .. } => .Some(.Source)
+        .PadBorder { .. } => .Some(.LayerBorder)
         _ => .None
     }
 }
@@ -125,19 +136,27 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
 priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
-        .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
+        .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
+        .Band { id, band } => {
+            let first = (band * catalog.BAND_PARAMS).to_u32()
+            .Some(.Pair { id, across: first + catalog.BAND_FREQ.to_u32(), up: first + catalog.BAND_GAIN.to_u32() })
+        }
         // Columns side by side share their explanation.
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
+        .NotePattern => .Some(.NoteSteps)
+        .Source { .. } => .Some(.Source)
+        .PadBorder { .. } => .Some(.LayerBorder)
         .DetailFade { right, .. } => .Some(.Field { field: if right { .FadeOut } else { .FadeIn } })
         _ => .None
     }
 }
 
-// Knobs and drawbars turn by a handle. One that moves two settings at once has none to explain.
+// Knobs and drawbars turn by a handle.
 priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option<Topic> {
     match (across, up) {
         (.Some(index), .None) | (.None, .Some(index)) => .Some(.Setting { id, index })
+        (.Some(side), .Some(high)) => .Some(.Pair { id, across: side, up: high })
         _ => .None
     }
 }
@@ -164,6 +183,10 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
             let .Some(d) = m.song.device(id) else { return .None }
             let text = catalog.explain(d.kind, index)
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
+        }
+        .Pair { id, across, up } => {
+            let .Some(d) = m.song.device(id) else { return .None }
+            catalog.explain_pair(d.kind, across, up)
         }
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
@@ -218,7 +241,40 @@ priv fn control_text(topic: Topic) -> str {
         .Duplicate => "Puts a copy right behind the clip. Press it several times to repeat a loop."
         .Delete => "Takes the clip out of the song. The recording stays in the list of files, and Undo brings the clip back."
         .Takes => "Goes through the recordings you made of this part. Show them below each other to pick the best pieces."
-        .Setting { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
+        .ClipTab => "Shows the selected clip: where it is, how loud, how it fades and how fast it plays."
+        .InstrumentTab => "Shows the instrument that plays the notes of this track. Start with one of its sounds, then turn one knob at a time."
+        .EffectsTab => "Shows what changes the sound of this track, such as an echo. The sound goes through the list from top to bottom."
+        .NotesTab => "Shows the notes of the clip, to draw new ones, move them and make them longer. Start with a few on the beat."
+        .Page => "Turns to other settings of this instrument. The number between the buttons says which page you see."
+        .PadView => "Shows one pad with all its settings, or the loudness and place of all pads side by side. Start with one pad."
+        .Pad => "Plays this drum and shows its settings. Press near its top for a loud hit, lower for a soft one. Drop a recording here to change it."
+        .KitPiece => "Plays this drum or cymbal and shows its settings. Many sound different at the edge than in the middle; try both."
+        .KitPlace => "Plays the drum struck at this place. The middle is full, the edge rings more. Try each before you write a beat."
+        .Layer => "Shows one of the recordings that this pad can hold for soft and loud hits, or to play in turn. Start with one."
+        .Operator => "Shows the settings of this tone. Some tones are heard, others only colour the tone they lead to. Start with one that is heard."
+        .Mover => "Shows something that moves the note: a slow wave that goes round, or a bend at its start. Start with a little vibrato."
+        .Shape => "Shows how the loudness, the brightness or the pitch of each note changes in six steps. Start with the volume."
+        .Band => "Chooses a band, so that you can set its numbers. Each works on one spot between bass and treble; start with one."
+        .Source => "Something that moves by itself with each note. Drag it onto a control to let it move that; start with LFO 1 on the pitch."
+        .Registration => "All nine drawbars as numbers from 0 to 8, the lowest first. Click to type them; 888000000 is a full sound to start from."
+        .Hear => "Plays a few notes with this sound, so that you can try sounds without a keyboard. The song stays as it is."
+        .ChooseFile => "Puts a recording on this pad, from the files of the song. A short one that starts at once works best."
+        .OwnTable => "Makes the tone from a recording of yours. A held note that slowly changes works best."
+        .SaveTable => "Saves the tone that you made from a recording as a file, to use it in another song or program."
+        .EchoShape => "Replaces the echoes with a ready pattern. Start from one of these, then drag its bars up and down."
+        .AddEcho => "Puts one more echo into the pattern. Then drag its bar for how loud it is and when it comes."
+        .NoteSteps => "Each column is a step in time, each row a note that you hold. Click to put a note there; start with one on every step."
+        .FitPhase => "Listens to another track and finds the settings with which the two give the most bass. Choose the bass for a kick."
+        .AddToBranch => "Adds an effect that changes only this part of the sound. The other parts stay as they are."
+        .LayerBorder => "Where soft hits end and louder ones begin, for the recordings on both sides. Drag it left to hear the louder one sooner."
+        .SoftBlend => "On, two recordings sound together where they meet, so that you do not hear the change. Start with it off."
+        .ByLoudness => "Puts the recordings in order from quiet to loud, and plays each for hits about as strong. Good for several hits of one drum."
+        .Evenly => "Gives each recording an equal share of the hits, from soft to loud."
+        .KickCurve => "Shows how the pitch of the kick falls, or how its loudness fades. Start with the pitch, and drag its two points."
+        .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
+        .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
+        .Credit => "Opens a page about who made this instrument, or about what you may do with it."
+        .Setting { .. } | .Pair { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 
@@ -228,11 +284,16 @@ pub fn Model.about(m: Model, topic: Option<Topic>) -> str {
     if topic is .Some(t) { m.explanation(t) ?? "" } else { "" }
 }
 
+/// The value of a control for screen readers, with its explanation behind it.
+pub fn Model.taught(m: Model, topic: Topic, value: str) -> str {
+    let about = m.about(.Some(topic))
+    if value.is_empty() || about.is_empty() { "${value}${about}" } else if value.ends_with(".") { "$value $about" } else { "$value. $about" }
+}
+
 /// Explains the button just drawn, to the eye and to screen readers. `flags` and `value` are what `describe` says of it anyway.
 pub fn teach(mut v: ui.View<Msg>, m: Model, topic: Topic, flags: u8, value: str) {
-    let about = m.about(.Some(topic))
-    v.describe(flags, if value.is_empty() || about.is_empty() { "${value}${about}" } else if value.ends_with(".") { "$value $about" } else { "$value. $about" })
-    if about.is_empty() { return }
+    v.describe(flags, m.taught(topic, value))
+    if m.about(.Some(topic)).is_empty() { return }
     v.on_input(|move e| { heed(m, e, topic) })
 }
 

@@ -320,18 +320,21 @@ priv fn drip_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         button(mut v, "star", "Favourite", if star { .On } else { .Plain }, 80.0, CHOICE_H, false, Msg.Drip { msg: .Star })
         teach(mut v, m, .SoundStar, if star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.DRIP_SOUNDS[now].name)
         v.space()
-        drip_credit(mut v)
+        drip_credit(mut v, m)
     }
 }
 
 // Who made it, with the way to it and to its licences.
-priv fn drip_credit(mut v: ui.View<Msg>) {
+priv fn drip_credit(mut v: ui.View<Msg>, m: Model) {
     v.stack("credit", ui.Box { w: px(FILES_W - 16.0), h: px(16.0) }) { mut v =>
         write(mut v, "Drip Synth by Dotan J. Nahum", 0.0, 1.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     }
     for (row, links) in [(0u64, [(DRIP_PAGE, "Open Drip Synth", 112.0f64), (DRIP_PAGE + 1, "Licence", 58.0)]), (1, [(DRIP_PAGE + 2, "Notice", 58.0), (DRIP_PAGE + 3, "Apache licence", 112.0)])] {
         v.row_ix(row, ui.Box { h: px(21.0), gap: 6.0 }) { mut v =>
-            for (page, name, w) in links { v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v => button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } }) } }
+            for (page, name, w) in links { v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v =>
+                button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } })
+                teach(mut v, m, .Credit, 0, "")
+            } }
         }
     }
 }

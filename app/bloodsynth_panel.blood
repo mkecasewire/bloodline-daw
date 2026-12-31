@@ -142,6 +142,7 @@ priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 v.row("play", ui.Box { h: px(CHOICE_H), gap: 5.0 }) { mut v =>
                     synth_switch(mut v, m, x, catalog.BLOODSYNTH_ROUND_ROBIN, .Some("Round robin"), 98.0)
                     button(mut v, "listen", "Listen", if m.clock.playing { .Off } else { .Plain }, 98.0, CHOICE_H, false, Msg.Instrument { msg: .Bloodsynth { msg: .Listen } })
+                    teach(mut v, m, .Hear, 0, "")
                 }
             }
         }

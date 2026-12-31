@@ -84,6 +84,7 @@ export async function sessionServer(dist) {
       session: {
         gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate,
         silent: (this.silentFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength,
+        load: this.load.last,
       },`)
   files.set('/worklet.js', countLoop + '\n' + files.get('/worklet.js'))
   await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', '      countReport(window, node, port, data.session)')
@@ -101,7 +102,7 @@ export async function sessionServer(dist) {
 }
 
 // Chrome may wait until its next collection to report the breakdown. Keep the age with the numbers.
-function observe() {
+export function observe() {
   const channel = new BroadcastChannel('long-session')
   const frames = []
   let workers = [], id = 0, last, memory, measuring = false

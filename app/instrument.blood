@@ -385,7 +385,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         blend_button(mut v, m, d, x)
         original_button(mut v, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
-        if pages > 1 { setting_pages(mut v, page, pages) }
+        if pages > 1 { setting_pages(mut v, m, page, pages) }
     }
     if is_keys(x.kind) { draw_keyboards(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.SYNTH { draw_synth(mut v, m, d, x); return }
@@ -397,12 +397,14 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
 }
 
 /// Turns the pages of an instrument with more settings than fit.
-priv fn setting_pages(mut v: ui.View<Msg>, page: u64, pages: u64) {
+priv fn setting_pages(mut v: ui.View<Msg>, m: Model, page: u64, pages: u64) {
     button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
+    teach(mut v, m, .Page, 0, "")
     v.stack("page", ui.Box { w: px(44.0), h: px(20.0) }) { mut v =>
         write(mut v, "${page + 1} / $pages", 0.0, 3.0, 44.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
     }
     button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
+    teach(mut v, m, .Page, 0, "")
 }
 
 priv fn sample_position(p: catalog.Param) -> bool {
@@ -650,7 +652,7 @@ priv fn draw_pads(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device) {
                         let look: Look = if selected { .On } else { .Plain }
                         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
                         v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad } })
-                        v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key ${catalog.DRUM_FIRST + pad}")
+                        teach(mut v, m, .Pad, if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key ${catalog.DRUM_FIRST + pad}")
                         let ink = v.style(ui.Style { color: .Some(rgb(if selected { WHITE } else { TEXT })), font: ui.Font.aligned(10.5, 0, .Center) })
                         v.text_box("text", name, .Fill, .Fill, ink)
                         v.decorative()

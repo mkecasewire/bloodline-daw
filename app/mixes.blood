@@ -114,7 +114,9 @@ pub fn Model.on_mixes(mut m: Model, msg: MixMsg) {
             if m.mixing.stage is .Comparing { m.hear_mix(true) }
         }
         .Export => {
-            if m.song.mixes().is_empty() || m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet."; return }
+            if m.song.mixes().is_empty() { m.notice = "There is nothing to export yet."; return }
+            let silent = m.silent_export()
+            if !silent.is_empty() { m.notice = silent; return }
             m.start_job(.Exporting)
         }
         .Rename { id } => m.start_edit(.Mix { id })

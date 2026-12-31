@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { Engine } from './engine.js'
+import { copySize, onlyParts, whatGoes } from './give-away.js'
+import { chunks, instantiate, lend, planSeconds, pull } from './wasm.js'
+import { renderMix } from './wav.js'
+
+test('a recording keeps the parts that are heard where they were, and nothing else', () => {
+  const left = Float32Array.from([1, 2, 3, 4, 5, 6, 7, 8]), right = left.map((x) => -x)
+  const { rate, channels } = onlyParts({ rate: 8000, channels: [left, right] }, [1, 3, 5, 6])
+  assert.equal(rate, 8000)
+  assert.deepEqual(channels.map((x) => [...x]), [[0, 2, 3, 0, 0, 6], [0, -2, -3, 0, 0, -6]])
+  assert.equal(left[7], 8)
+})
+
+test('the list names only what there is, and the size counts the audio', () => {
+  assert.deepEqual(whatGoes([0, 0, 0, 0, 0, 0]).length, 1)
+  const lines = whatGoes([1, 3, 130, 1, 2, 0])
+  assert.equal(lines.length, 6)
+  assert.match(lines[0], /^1 original recording of/)
+  assert.match(lines[2], /^2 min of sound/)
+  const json = new TextEncoder().encode(JSON.stringify({ samples: [{ channels: 2, frames: 1000 }] }))
+  assert.equal(copySize(json), json.length + 8000)
+})
+
+test('a copy without what cannot be heard sounds the same to the bit', async () => {
+  const [app, engine] = await Promise.all(['app', 'engine'].map(async (name) => WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))))
+  const x = instantiate(app)
+  const text = new TextEncoder()
+  const rate = 48000
+  const open = (saved) => {
+    const h = x.open_surface(1440, 900, 0)
+    if (saved) assert.ok(lend(x, [text.encode(JSON.stringify(saved))], (p, n) => x.app_load(h, p, n)))
+    return h
+  }
+  const saveOf = (h) => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))))
+  let seed = 1
+  const noise = () => Float32Array.from({ length: 6 * rate }, () => (seed = seed * 48271 % 2147483647) / 2147483647 - 0.5)
+  const own = open()
+  const samples = new Map()
+  for (const name of ['Secret voice.wav', 'Second.wav']) {
+    const channels = [noise(), noise()]
+    const id = lend(x, [text.encode(name)], (p, n) => x.app_import_begin(own, p, n, rate, 2, channels[0].length))
+    for (const { parts } of chunks(channels)) assert.ok(lend(x, parts, (...args) => x.app_import_feed(own, id, ...args)))
+    assert.ok(x.app_import_end(own, id, -1, -1))
+    samples.set(id, { rate, channels })
+  }
+  const song = saveOf(own)
+  const [first, second] = song.project.clips
+  const clip = (of, edits) => ({ ...of, track: first.track, id: song.project.next_id++, tempo: 0, ...edits })
+  // Two parts of the first recording, one at the speed of a tape, and one of the second.
+  song.project.clips = [
+    clip(first, { start: 0, offset: 1.20001, dur: 1, fade_in: 0.1 }),
+    clip(second, { start: 2, offset: 2.5, dur: 1 }),
+    clip(first, { start: 4, offset: 3.7, dur: 0.5, stretch_mode: 3, pitch: 3 }),
+  ]
+  const whole = open(song), given = open(song)
+  const left = pull(x, Float64Array, (p, n) => x.app_leave_unheard(given, p, n), 6)
+  assert.equal(left[5], 0)
+  assert.ok(left[2] > 4)
+  const less = saveOf(given)
+  assert.doesNotMatch(JSON.stringify(less), /Secret|Second/)
+  const cut = new Map(less.samples.map(({ id, frames }) => {
+    const sample = onlyParts(samples.get(id), pull(x, Float64Array, (p, n) => x.app_given_parts(given, id, p, n)))
+    assert.equal(sample.channels[0].length, frames)
+    return [id, sample]
+  }))
+  assert.equal(cut.get(first.sample).channels[0][1000], 0)
+
+  async function sound(saved, audio) {
+    const h = open(saved)
+    const plan = pull(x, Float64Array, (p, n) => x.app_plan(h, 0, p, n))
+    const e = new Engine(engine, rate)
+    for (const [id, { channels }] of audio) {
+      assert.ok(e.begin(id, 2, channels[0].length))
+      for (const { at, parts } of chunks(channels)) assert.ok(e.write(id, at, parts))
+    }
+    assert.ok(planSeconds(plan) > 2)
+    const out = []
+    for (const [l, r] of (await renderMix(e, plan, rate)).blocks) out.push(Buffer.from(l.slice().buffer), Buffer.from(r.slice().buffer))
+    e.x.bl_close(e.handle)
+    return Buffer.concat(out)
+  }
+  const [a, b] = [await sound(saveOf(whole), samples), await sound(less, cut)]
+  assert.ok(a.some((x) => x))
+  assert.ok(a.equals(b))
+})
