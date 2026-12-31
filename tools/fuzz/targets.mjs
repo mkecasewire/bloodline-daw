@@ -1024,7 +1024,7 @@ function calls(name, modules, seeds) {
           if (HANDLES.has(kind)) return token === 'h' ? it.handle : token === 'new' || token === 'old' ? (slots[kind]?.at(token === 'new' ? -1 : -2) ?? 0n) : BigInt(token)
           if (kind === 'revision') return BigInt(token)
           // The first instrument of the song.
-          if (token === 'player') return JSON.parse(new TextDecoder().decode(it.save())).project.tracks.find((t) => t.instrument)?.instrument.id ?? 0
+          if (token === 'player') return JSON.parse(new TextDecoder().decode(it.save()) || 'null')?.project.tracks.find((t) => t.instrument)?.instrument.id ?? 0
           if (token === 'end') return it.header[25]
           return isSlice(kind) ? slice(kind, token, seeds, made) : Number(token)
         })
