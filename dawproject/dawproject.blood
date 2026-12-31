@@ -194,6 +194,9 @@ priv struct Reader {
     // There are more clips or notes than fit, and the tracks that come without theirs.
     full: bool = false
     crowded: Vec<u64> = []
+    // One track can fill the whole song on its own. Keep the beginning and count the clips after it.
+    cut_track: Option<u64> = .None
+    omitted: u64 = 0
     repeat_count: u64 = 0
     cross_count: u64 = 0
     // Warped timelines at one speed instead of many, and recordings that no clip can stretch that far.
@@ -288,6 +291,9 @@ priv fn register_id(mut r: Reader, id: str, idx: u64) {
 }
 
 priv fn add_left_out_summary(mut r: Reader) {
+    if r.cut_track is .Some(i) {
+        r.project.left_out.push("“${r.project.tracks[i].name}” keeps its first $MAX_CLIPS clips. ${r.omitted} more clip(s) did not fit.")
+    }
     let crowded = [r.project.tracks[t].name.clone() for t in r.crowded]
     for name in crowded { r.project.left_out.push("“$name” comes without its clips: a song holds $MAX_CLIPS clips and $MAX_NOTES notes.") }
     if r.plugin_count > 0 {
@@ -531,6 +537,7 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
             if ctrack is .Some(tidx) {
                 for clip_el in r.doc.all(c, "Clip") {
                     if r.crowded.contains(tidx) { break }
+                    if r.cut_track == .Some(tidx) { r.omitted += 1; continue }
                     place_clip(mut r, clip_el, tidx, cunit)?
                     if r.full { empty_track(mut r, tidx) }
                 }
@@ -570,6 +577,12 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
 
 // Takes the clips of a track away, so that those of the other tracks fit.
 priv fn empty_track(mut r: Reader, track: u64) {
+    if r.project.tracks[track].audio_clips.len() + r.project.tracks[track].note_clips.len() == MAX_CLIPS {
+        r.cut_track = .Some(track)
+        r.omitted += 1
+        r.full = false
+        return
+    }
     r.project.tracks[track].audio_clips = []
     r.project.tracks[track].note_clips = []
     r.crowded.push(track)
