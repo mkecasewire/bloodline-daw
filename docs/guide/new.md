@@ -505,7 +505,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Mix
 
 - **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
-  loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+  loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
   Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
   [Measure, check and compare a mix](check-mix.md).
