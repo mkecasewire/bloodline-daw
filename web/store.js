@@ -222,14 +222,13 @@ function putSample(samples, key, sample, done) {
     return
   }
   samples.put({ rate, frames, count: channels.length }, key)
-  let at = 0
-  // One at a time, so that only one copy of a piece is in memory.
-  const next = () => {
-    if (at >= frames) return done?.()
-    samples.put(channels.map((data) => data.slice(at, at + PIECE)), [key, at]).onsuccess = next
-    at += PIECE
+  // Queue one sample's pieces in order so IndexedDB pipelines writes instead of stalling between each piece.
+  let lastReq = null
+  for (let at = 0; at < frames; at += PIECE) {
+    lastReq = samples.put(channels.map((data) => data.subarray(at, at + PIECE)), [key, at])
   }
-  next()
+  if (lastReq) lastReq.onsuccess = done
+  else done?.()
 }
 
 /** Atomically replaces a raw entry (and any raw pieces) with a verified FLAC entry inside a readwrite transaction. */
