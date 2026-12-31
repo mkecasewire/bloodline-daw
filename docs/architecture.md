@@ -2116,9 +2116,9 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 ### Space
 
-Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, and a song times 8 plus 2 removes the
+Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, and a song times 8 plus 2 removes the
 unused files of the open song, plus 3 deletes the versions without a name of any song, and plus 4 its stretched audio. The
-host answers each with `app_space` and `{ open, writable, note, plugins, shared, other, songs: [{ id, name, project, recordings, frozen,
+host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
 unused, stretched, versions, shared, unnamed }] }` in bytes, the largest song first.
 
 `store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound
@@ -2139,6 +2139,11 @@ What is deleted, and what never is:
   alone, and is refused otherwise. Without locks in the browser nothing is cleared.
 - A song with changes in `localStorage` from a page that was cut off has to be opened first.
 - Sound from plugins asks first: it can be made again only with the companion and every one of the plugins.
+
+When a write to `bloodline` is refused because the disk is full, `squeeze` in `web/store.js` lets go of one thing after another and
+tries again: the cache of `web/render-store.js`, the undo steps of all songs, then the videos, which it tells the person.
+Saving a song and storing a recording also delete the oldest versions without a name; the pieces of a recording under way
+do not. A transaction counts as written only at `complete`: a full disk can refuse it after each request has succeeded.
 
 `web/main.js` compares the browser's estimate each minute and warns once when less than 1 GB, or a tenth, is left.
 
