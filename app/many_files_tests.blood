@@ -1,0 +1,39 @@
+/// Selects several files of Project audio with a pointer and uses the buttons for them.
+namespace app;
+
+priv fn three_files() -> (Rig, Vec<u32>) {
+    let r = Rig.new()
+    let made = [sample(mut r.m, name, 1.0) for name in ["one", "three", "two"]]
+    r.redraw()
+    (move r, move made)
+}
+
+priv fn click_file(mut r: Rig, mods: u32, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(mods, x + w / 2.0, y + h / 2.0)
+}
+
+test "several files are heard in turn, put on tracks, saved and removed together" {
+    let (r, made) = three_files()
+    click_file(mut r, 0, "one")
+    click_file(mut r, SHIFT, "two")
+    assert r.m.files_picked == made
+    click_file(mut r, CTRL, "three")
+    assert r.m.files_picked == [made[0], made[2]]
+    r.m.effects.clear()
+    r.press_button("Play preview")
+    assert r.m.preview.sample == made[0] && r.m.next_file() && r.m.preview.sample == made[2] && !r.m.next_file()
+    assert r.m.effects == [(20, made[0].to_f64()), (20, made[2].to_f64())]
+    r.press_button("Save")
+    assert r.m.effects.contains((SAVE_FILES, 0.0))
+    let before = r.m.song.project().to_owned()
+    r.press_button("To tracks")
+    assert r.m.song.project().tracks.len() == 4 && r.m.picked.len() == 2
+    assert r.m.song.undo() && r.m.song.project() == before
+    // The undone step still needs both, and the third is free.
+    click_file(mut r, 0, "one")
+    click_file(mut r, CTRL, "three")
+    r.press_button("Remove")
+    r.press_button("Remove files")
+    assert r.m.song.sample(made[1]).is_none() && r.m.song.sample(made[0]).is_some() && r.m.notice == "Removed 1 file. The song or undo still needs 1."
+}

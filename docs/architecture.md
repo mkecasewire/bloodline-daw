@@ -312,7 +312,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 138, and versions 1 to 137 still open. The number must rise with every new stored field, because
+- Saved files have version 139, and versions 1 to 138 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -452,6 +452,7 @@ without new project fields or a new plan version.
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
+| 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
@@ -566,7 +567,8 @@ session edit, so undo and save need no separate preset field.
 ### Drip Synth
 
 `drip/` has an engine of its own. `synth` hands it notes, wheels and what one finger does (`catalog.bends_each`), and `app/drip_panel.blood`
-adds to the common panel the menu of its sounds by group and the credit.
+has its panel: the list with its filters, the knobs, and the credit. A tour through the list is one undo step (`Model.tour_sound`, shared with
+Bloodsynth) until something else changes the song, the list is filtered in another way or an instrument is opened.
 
 - **Numbers with gaps.** The sound is saved by its number in the original, from 0 to 753, and not every number has a sound. Its
   setting has `catalog.Param.gaps`: `accepts` is false for such a number, so a file or `set_device_param` with one is refused. `Slider.stepped`
@@ -578,7 +580,8 @@ adds to the common panel the menu of its sounds by group and the credit.
   still, an arpeggio played by hand runs on its own.
 - **High rates.** From 88,200 Hz on the engine runs at a half of the rate, from 176,400 Hz on at a quarter, and `drip.Instrument` brings the
   sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
-- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on.
+- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on. Behind the last
+  note of the song it calls `release_all`, because an export stops there and keeps what rings.
 
 ### Effects on notes
 
@@ -953,6 +956,7 @@ bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error 
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
 bl_sample_drop(h, id: u32) -> bool
+bl_sample_release(h, id: u32) -> bool            drops it unless it still sounds: false then, and the host asks again
 bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
@@ -999,8 +1003,14 @@ bl_view(h, sources: [u32]) -> bool               measures up to two tracks after
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
 bl_cuts(h, mut out: [f64]) -> u32                most each effect turned down since the last call: id and dB in pairs; the values needed
 bl_let_loops(h) -> bool                          loopers in later plans get memory and heed their pedals; an export never calls it
-bl_loops(h, mut out: [f64]) -> u32               four numbers for each looper with memory; the values needed
+bl_loops(h, mut out: [f64]) -> u32               six numbers for each looper with memory; the values needed
 bl_loop_read(h, device: u32, at: u32, mut left: [f32], mut right: [f32]) -> u32    part of a loop from a frame on; the frames of one round, 0 without one
+bl_loop_press(h, device: u32, which: u32) -> bool    presses a looper past its settings: a pedal 0 to 3, or 4 for Redo
+bl_loop_out(h, mut place: [u32], mut sound: [f32]) -> bool    a page of 2,048 samples that has to leave, and in `place` its device and key; false if all may stay
+bl_loop_wants(h, mut place: [u32]) -> bool       the page that has to come back
+bl_loop_in(h, device: u32, key: u32, sound: [f32]) -> bool    brings it; empty if it is lost, and then that layer and those beyond it cannot be reached
+bl_loop_layers(h, device: u32, mut out: [f64]) -> bool    frames, layers, a number that changes with them, half speed, backwards; false while a layer is added or changed
+bl_loop_page(h, device: u32, back: u32, part: u32, mut sound: [f32]) -> u32    1,024 frames as they were some layers ago: 0 none, 1 like one layer later, 2 written, 3 more than its key if the host has it
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -1525,13 +1535,19 @@ connect previews to `toEars(context)`, never to the destination. An `OfflineAudi
 the effects have already worked out, allocates nothing and goes with the same reports.
 
 `bl_loops` says for each looper its id, what it does (0 empty, 1 recording, 2 playing, 3 adding, 4 stopped, and 5 more while it
-waits for the bar), the seconds of its loop and the place in it. The four pedals of a looper (`catalog.is_press`) go from 0 to 2:
+waits for the bar), the seconds of its loop, the place in it and how many layers Undo and Redo can go. The four pedals of a looper (`catalog.is_press`) go from 0 to 2:
 each change to 1 or 2 is a press, so a pedal that springs back presses once. The session makes no undo step of them, and Undo
 leaves them where they are. Only `web/worklet.js` calls `bl_let_loops`, so exports pass the sound through and reserve
 nothing. Up to four loopers have memory: twice 60 seconds in stereo, 46 MB at 48 kHz. Its pages are touched only as a loop reaches them,
-and a layer copies a page before it adds to it, which is what its undo swaps back. A running looper keeps the engine awake in
+and a layer keeps a copy of a page before it adds to it. Undo and Redo swap these pages, so nothing is calculated back. Eight layers of a
+long loop do not fit, so `web/loop-layers.js` moves the pages of the layers furthest away to the memory of the worklet after a block, up to
+eight in each direction, and brings them back in time; a step waits for its last page. 32 pages stay free for the next layer.
+The loop itself never depends on the host: without it the oldest layers can no longer be undone. A running looper keeps the engine awake in
 a stopped song. A loop lives in the engine alone. Host request `354` reads it in parts and hands it to `app_loop_kept` as a
-sample; its argument is the effect, or 0 to only get the sound ready.
+sample. Its argument is the effect, or 0 to only get the sound ready, and 2^32 times what to do: 0 keeps the loop, 1 keeps the recording
+and every layer, each the difference of two states of the loop, and from 2 on it presses what `bl_loop_press` calls 0 and so on.
+A foot switch that stays down moves its macro back only at the next press. `Model.by_foot` turns that into a press if the person said
+so; the choice is kept with the settings of the computer (`loopStays`), not in the song.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
@@ -1615,7 +1631,9 @@ app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants mea
 app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
 app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
 app_loops(h, values: [f64]) -> bool              layout of bl_loops, empty without a looper
-app_loop_kept(h, device: u32, sample: u32) -> bool    puts the loop of a looper, imported as this sample, on a new track; false without room
+app_loop_kept(h, device: u32, samples: [u32]) -> bool    puts the loop of a looper, imported as one sample or one for each layer, on new tracks; false without room
+app_loop_at_risk(h) -> bool                      whether closing the page would lose a loop that is not in the song
+app_loop_stays(h, set: u32) -> bool              whether the person's foot switch stays down until the next press; 1 and 0 set it, others only ask
 app_measured(h, kind: u32, values: [f32]) -> bool    0 what plays, 1 the exported file (bl_measured, empty if export failed), 2 engine load and gaps, 3 effect times
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
@@ -1755,7 +1773,9 @@ app_firefox(h)                                   the browser is Firefox, which k
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
 app_seconds(h, chosen: u32, whole: bool, names: [u8]) -> bool   what can be the second output, one name a line; chosen from 1, 0 none
-app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids marked Listen first; numbers needed
+app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids of what only it has, with the tracks in marked groups; numbers needed
+app_marks(h, mut out: [u32]) -> u32   the ids that a person marked Listen first, for the host to keep; numbers needed
+app_use_marks(h, marks: [u32]) -> bool   takes them back after the song was opened; false for too many
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
@@ -2232,7 +2252,8 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   `setting_switch_name` ("Compressor, auto gain") and `device_switch` for effects. Tests find them with `switch_of`.
 - `step_app` (`app/focus_return.blood`) gives the focus back after Escape or a button named "Close…", "Cancel" or "Done": to the
   control that opened the panel, or to the one that lay closest to it. A panel needs nothing for that. Where a message moves
-  the focus itself, that counts.
+  the focus itself, that counts. What a click beside the panel gave the focus does not keep it, and `Model.follow_dock` opens nothing.
+- After a press on a place without a control, Tab goes on from the closest one (`web/blood-ui/from-here.js`).
 - A panel that stays open beside others uses `close_button`, whose name says what it closes.
 - Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
   work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
@@ -2414,7 +2435,13 @@ the CRC-32 of each entry before it. `web/settings-panel.js` shows what is in one
   `app_settings_keys` does not find.
 - Ids of MIDI ports mean nothing elsewhere, so the setting `controllers` keeps their `names`, and a file has these alone. Brought in, an id is
   `name:` and the name until `web/controls.js` meets a port called that. Two boxes of one name become one.
-- Effect `372`: 0 saves the file, 1 chooses one. `app_settings_sounds` adds the own sounds without their panel.
+- `web/settings-before.js` stores the way back in the database `bloodline-settings-before` before anything changes, and nothing is brought in
+  unless that transaction is on the disk. A copy is `{ format, made, parts, templates, sounds }`: for each part that is taken the
+  settings as they are stored, without those never chosen; for grooves and names of keys `{ was, brought }`; and the id and CRC-32 of each
+  template and own sound that came. Every file adds a copy. Going back uses the newest and deletes it once all is stored, so the
+  one before is next. A copy is checked when it is read, like a file. What was added is taken away only if it is still as it came.
+- An assignment that waits for its port gives way to one made on the same control of that port since.
+- Effect `372`: 0 saves the file, 1 chooses one, 2 shows what going back would change. `app_settings_kept` says whether it can. `app_settings_sounds` adds the own sounds without their panel.
 
 ## Copies in a folder
 
@@ -2526,7 +2553,9 @@ place in `track_rows` with a height of 0, as in a folded group, and `desk_tracks
 one rule: nothing hidden stays selected, and a hidden track on which an edit put the selected clips shows again. An edit that must
 reach hidden tracks goes through `asks_first`. None of it is in the project. The kept views belong to a song but not to its file:
 request `251` tells the page to take them with `app_track_views`, and `web/track-views.js` keeps them in the settings by the
-number of the song and gives them back through `app_use_track_views` after a song was opened.
+number of the song and gives them back through `app_use_track_views` after a song was opened. Folded tracks are kept in the same
+way (`app/kept_folds.blood`, request `431`), and so are the gaps in recordings (`app/recording_gaps.blood`): `web/recorder.js` counts them and
+the page gives them to `app_use_gaps`. Request `430` saves the files of `app_files_to_save`.
 
 `app/chord_name.blood` names chords for the editor and the panel to play. The kinds of `notes.Quality` come from there, and
 `MORE_CHORDS` adds the others. `name_held` tries every held key as the root and takes the cheapest reading in the key of the song.
@@ -4161,8 +4190,15 @@ output in the frame in which Main would have it. A marked cell takes its track t
 frame, and only its last value from before dies away where it was. When another source follows a marked cell, that cell ends and
 the instrument and effects of the track are emptied, so none of it is ever in Main. The engine is told only while
 a second output is chosen; without one there is a check for each track. With a marked track nothing stands in for
-groups and Main, as when a cell plays. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
+groups and Main, as when a cell plays. For the engine a marked group is itself and all tracks in it (`Model.set_apart`), so nothing of
+them reaches a return; they pass by the effects and the fader of the group. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
 not know them. An export mutes the marked tracks in its own plan (`withoutTracks`), and refuses if a plugin on a bus already has them.
+
+`web/listen-first.js` keeps the marks in `localStorage` under `bloodline.listen-first:` and the number of the song, as
+`{ marks, second }`, written with each change. The page gives them back when a song opens, and `enginePlan` tells the engine the marks right
+before each plan, so none is heard without them; what lost its mark follows after the plan. If the settings lost the second output,
+`second` brings it back; `null` in the setting says that a person chose none. While the marks of a song can't be read, a clock or timecode
+from outside can't start it until a person presses Play.
 
 The worklet gives it as a third output. `web/second-output.js` connects that to other channels of the same context, in the same block as
 Main, or sends it to an AudioContext on another device. There `ClockFollower` plays it 40 ms later, bends its speed by at most 0.2%
@@ -4184,8 +4220,10 @@ person last reached the end of the page or pressed **Mark all as seen**; it begi
 Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
 mixer and the clip are in `app/explain.blood`. While **Explain** is on, the status bar shows the text of the control under the
 pointer or the keyboard, and the control has it as its description. The bar is two lines high while the effects, an instrument,
-the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`. The host keeps the
-choice in the setting `explain`; it is on until somebody turns it off.
+the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`, and one in
+the title of a panel with `teach_title` (`app/explain_title.blood`), which adds the keys that its command has now. The tests list the
+other controls that still say nothing; these lists may only get shorter. The host keeps the choice in the setting `explain`; it is on
+until somebody turns it off.
 
 Some settings do nothing until another one has a certain value: the vowel while it moves by itself, the rate of an LFO that
 follows the song. `catalog/waits.blood` has a table of them. Such a control is paler but can still be moved, its automation,
@@ -4247,6 +4285,9 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 `web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
 written from its start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
+The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
+a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
+a new sample, those go at once.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
@@ -4328,6 +4369,14 @@ page. A panel, an import or an export that the first picture does not need belon
 the first call. The service worker stores all files on the first visit, so these work offline too. The page holds the hashes of the
 scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
 take it before it waits for a script.
+
+On the first visit the page shows how much of `app.wasm` has come. `web/app-module.js` counts the bytes against the size that the build
+writes into the page. If the connection ends, or nothing comes for 20 seconds, the page says so and has a button to reload. Then the
+engine is fetched, because Play needs it next, and only after it all other files, for use without a network.
+
+Until those are stored, a part that is needed later may not arrive. Whatever loads one goes through `web/late.js`, so that the person reads
+what to do instead of the browser's words: `arrive` for a script or a worklet, `fetchPart` for a wasm file, `workerFault` in `onerror` of a
+worker. None of them keeps a failure, so the next click tries again.
 
 ### What the page may do
 

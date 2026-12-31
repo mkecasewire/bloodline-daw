@@ -95,7 +95,7 @@ test "MuseScore: tremolos, slides and the two kinds of grace notes" {
 test "MuseScore: two chords that take turns fill their bar once" {
     let turns = [ "<Chord><durationType>whole</durationType><duration>1/2</duration>$sign<Note><pitch>$key</pitch></Note></Chord>" for (key, sign) in [(60u8, "<Tremolo><subtype>c32</subtype></Tremolo>"), (67, "")]]
     let m = muse_music("${muse_measure("", [std.text.join(turns, "")])}${muse_measure("", [muse_notes("72 whole")])}")?
-    assert shown(m, 0) == "0+2:60 2+2:67 4+4:72" && m.left_out == ["1 tremolo or other ornament"]
+    assert shown(m, 0) == "${std.text.join(["${round2(k.to_f64() / 8.0)}+0.13:${if k % 2 == 0 { 60u8 } else { 67 }}" for k in 0..32u64], " ")} 4+4:72" && m.left_out.is_empty() && m.ornaments == 1
 }
 
 test "damaged files of MuseScore are refused" {
