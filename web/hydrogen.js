@@ -173,7 +173,7 @@ export function connectHydrogen({ app, lend, pull, status, enqueue, buildSet }) 
     const { exports, handle, wake } = app()
     try {
       const { kit, name, bytes, files, folder } = await openHydrogenFile(selection)
-      if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_hydrogen_open(handle, ...slices))) return
+      if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_hydrogen_open(handle, ...slices, kit))) return
       const paths = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_hydrogen_needs(handle, ptr, size))))
       set = { kit, name, folder, needs: { files: paths, sources: paths.map((_, file) => ({ file, map: [] })) }, found: new Map() }
       add(files)

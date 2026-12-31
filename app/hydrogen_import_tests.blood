@@ -14,7 +14,7 @@ priv fn h2_song(head: str, instruments: str, a: str, b: str) -> str {
 }
 
 priv fn from_hydrogen(mut r: Rig, text: str, ids: [u32]) -> bool {
-    if !r.m.open_hydrogen("file", std.bytes.of_str(text)) { return false }
+    if !r.m.open_hydrogen("file", std.bytes.of_str(text), text.starts_with("<drumkit_info>")) { return false }
     r.redraw()
     r.press_button("Import")
     r.m.build_hydrogen(ids)
@@ -27,7 +27,7 @@ test "a song in the order A A B becomes linked clips of a drum machine" {
     let kick = sample(mut r.m, "kick", 1.0)
     let two = "${h2_instrument(0, "<volume>0.8</volume><muteGroup>3</muteGroup>", "${h2_layer("soft.wav", "0", "0.5")}${h2_layer("kick.wav", "0.5", "1")}")}${h2_instrument(4, "<isMuted>true</isMuted>", h2_layer("hat.wav", "0", "1"))}"
     let text = h2_song("<humanize_time>1</humanize_time><license>CC0</license>", two, "${h2_note(0, 0, "")}${h2_note(48, 4, "<key>D0</key>")}", h2_note(96, 0, ""))
-    assert r.m.open_hydrogen("file", std.bytes.of_str(text)) && r.m.song.project().tracks.is_empty()
+    assert r.m.open_hydrogen("file", std.bytes.of_str(text), false) && r.m.song.project().tracks.is_empty()
     assert r.m.hydrogen_needs() == "[\"Mine/kick.wav\",\"Mine/hat.wav\"]" && !r.m.hydrogen_found([1]) && r.m.hydrogen_found([1, 0])
     // Only after a press on Import.
     assert !r.m.build_hydrogen([kick, 0]) && from_hydrogen(mut r, text, [kick, 0]) && r.m.menu is .None
@@ -79,7 +79,23 @@ test "a file that Hydrogen did not write leaves the song as it is" {
     let r = Rig.new()
     let before = r.m.song.project().to_owned()
     for text in ["<song/>", "no", "<song><instrumentList><instrument><id>0</id></instrument></instrumentList></song>"] {
-        assert !r.m.open_hydrogen("x.h2song", std.bytes.of_str(text)) && r.m.notice.starts_with("Cannot import x.h2song. ") && r.m.menu is .None
+        assert !r.m.open_hydrogen("x.h2song", std.bytes.of_str(text), false) && r.m.notice.starts_with("Cannot import x.h2song. ") && r.m.menu is .None
     }
     assert !r.m.build_hydrogen([]) && r.m.hydrogen_needs() == "" && r.m.song.project() == before
+}
+
+test "a song that is called a kit, or a kit called a song, is refused and the open song keeps its undo steps" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.begin()
+    assert r.m.song.rename_track(track, "Mine")
+    r.m.song.commit()
+    let before = r.m.song.project().to_owned()
+    let list = "<instrumentList>${h2_instrument(0, "", h2_layer("kick.wav", "0", "1"))}</instrumentList>"
+    let song = "<song><bpm>120</bpm>$list</song>"
+    let kit = "<drumkit_info>$list</drumkit_info>"
+    assert !r.m.open_hydrogen("Tune", std.bytes.of_str(song), true) && r.m.notice.contains("holds a song") && r.m.menu is .None
+    assert !r.m.open_hydrogen("Kit", std.bytes.of_str(kit), false) && r.m.notice.contains("holds a kit") && r.m.menu is .None
+    assert !r.m.build_hydrogen([0]) && r.m.song.project() == before && r.m.song.undo()
+    assert r.m.open_hydrogen("Kit", std.bytes.of_str(kit), true)
 }

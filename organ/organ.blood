@@ -59,6 +59,9 @@ priv struct Voice {
     wheels: [f64; 9] = [0.0; 9]
     thirds: [f64; 9] = [0.0; 9]
     bending: f64 = 0.0
+    /// The finger on the key: a ratio of pitch, and how much brighter or duller, from -1 to 1.
+    finger: f64 = 1.0
+    shine: f64 = 0.0
 }
 
 /// Prepared voice slots, lookup table and shared modulation. Rendering borrows all storage.
@@ -174,7 +177,7 @@ pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
 
 priv fn Instrument.retune(mut i: Instrument, live: bool, ratio: f64) {
     for v in mut i.voices {
-        if v.used && v.live == live { v.tune(440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate * ratio) }
+        if v.used && v.live == live { v.tune(440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate * ratio * v.finger) }
     }
 }
 
@@ -193,8 +196,23 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
         if v.used && v.held && v.live != live && v.key == pitch {
             v.live = live
             let step = 440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate
-            v.tune(step * if live { i.live_ratio } else { i.written_ratio })
+            v.tune(step * (if live { i.live_ratio } else { i.written_ratio }) * v.finger)
         }
+    }
+}
+
+/// Whether a hand, or else the song, holds this key.
+pub fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool { i.voices.any({ v => v.used && v.held && v.key == pitch && v.live == live }) }
+
+/// Bends the note that this key holds by `semitones` of its own. The electric piano also gets brighter or duller, from -1 to 1.
+pub fn Instrument.touch(mut i: Instrument, pitch: u32, semitones: f64, by: f64) {
+    for v in mut i.voices {
+        if !v.used || !v.held || v.key != pitch { continue }
+        v.shine = by
+        let finger = std.f64.exp2(semitones / 12.0)
+        if v.finger == finger { continue }
+        v.finger = finger
+        v.tune(440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate * (if v.live { i.live_ratio } else { i.written_ratio }) * finger)
     }
 }
 
@@ -280,7 +298,9 @@ priv fn wheels(v: Voice, s: [f64], table: [f64], phase: f64) -> f64 {
 // The second bending mode is a brief, inharmonic component of the hammer strike.
 priv fn tine(v: Voice, s: [f64], table: [f64]) -> f64 {
     let a = v.tail * v.velocity
-    let g = a * s[16]
+    // A finger moves the tine nearer to the pickup or away from it.
+    let near = if v.shine > 0.0 { s[16] + (1.0 - s[16]) * v.shine } else { s[16] * (1.0 + v.shine) }
+    let g = a * near
     let third = 0.1875 * g * g
     let tone = v.wheels[2] * (1.0 - third) * sine(table, 2.0 * v.phase)
         + v.wheels[3] * 0.38 * g * sine(table, 4.0 * v.phase)

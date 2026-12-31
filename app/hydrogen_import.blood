@@ -54,10 +54,15 @@ priv fn hydrogen_command(mut m: Model, msg: HydrogenMsg) {
 }
 
 /// Shows what a song or the `drumkit.xml` of a kit holds, without touching the open song. False after a notice that says why not.
-pub fn Model.open_hydrogen(mut m: Model, name: str, data: [u8]) -> bool {
+pub fn Model.open_hydrogen(mut m: Model, name: str, data: [u8], kit: bool) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import from Hydrogen"); return false }
     let song = hydrogen.read(data) catch { hydrogen.Refused { reason } => { m.notice = "Cannot import $name. $reason"; return false } }
+    // The host adds a kit to the open song, but takes another way for a song, which replaces it.
+    if song.is_kit != kit {
+        m.notice = "Cannot import $name. ${if kit { "It is called a kit but holds a song. Rename it so that it ends in .h2song." } else { "It is called a song but holds a kit. Rename it to drumkit.xml." }}"
+        return false
+    }
     let plan = hydrogen_plan(song)
     if plan.racks.is_empty() { m.notice = "Cannot import $name. None of its instruments has a recording or notes."; return false }
     if plan.racks.len() > session.MAX_TRACKS || plan.clips > session.MAX_CLIPS || plan.files.len() > session.MAX_SAMPLES {
@@ -384,13 +389,13 @@ priv fn draw_hydrogen(mut v: ui.View<Msg>, m: Model, x: HydrogenImport) {
     }
 }
 
-/// Opens a preview from a `.h2song`, or from the `drumkit.xml` of a kit. False after a notice that says why not.
+/// Opens a preview from a `.h2song`, or with `kit` from the `drumkit.xml` of a kit. False after a notice that says why not.
 @export("app_hydrogen_open")
-pub fn app_hydrogen_open(handle: u64, name: [u8], data: [u8]) -> bool {
+pub fn app_hydrogen_open(handle: u64, name: [u8], data: [u8], kit: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
-    s.model.open_hydrogen(text, data)
+    s.model.open_hydrogen(text, data, kit)
 }
 
 /// Writes the paths of the recordings as JSON if `out` is long enough; returns the bytes it needs.

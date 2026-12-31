@@ -23,12 +23,17 @@ const NAMES = [
   ['live', /\.als$/i],
   ['clip', /\.alc$/i],
   ['renoise', /\.xrns$/i],
+  // Pictures of X11 have the same ending; the app says so when it reads one.
+  ['program', /\.xpm$/i],
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
   ['lmms', /\.mmpz?$/i],
   ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
+
+/** Whether a file is called like a program of the MPC. */
+export const isProgram = ({ name }) => /\.xpm$/i.test(name)
 
 // Files that systems add by themselves. `Icon\r` is a Mac folder's own picture.
 export const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
@@ -133,6 +138,16 @@ export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
     }
   }
   return { files, problems, notice, stopped: !!signal?.aborted }
+}
+
+/** The audio files of `source`, as for `gather`, by their names only: `{ webkitRelativePath, getFile }` for each. No file is opened. */
+export async function listAudio(source, limit) {
+  const files = []
+  for await (const { path, open } of walk(roots(source).map((item) => node(item)), [])) {
+    if (files.length >= limit) break
+    if (AUDIO_NAME.test(path)) files.push({ webkitRelativePath: path, getFile: open })
+  }
+  return files
 }
 
 /** A Live set is packed XML, and so is a Live clip. Presets are packed the same way but hold no set. */
