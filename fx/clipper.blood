@@ -467,6 +467,11 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
         let peaks = [pk_l, pk_r, std.num.max(pk_l, pk_r)]
         // The gains of a single channel are only heard for true peaks that are not fully linked.
         let from = if use_tp && link_w < 1.0 { 0u64 } else { 2 }
+        for c in 0..from {
+            // Unheard, they rest open, so that an old peak does not come back with them.
+            u.tp_gains[c][u.tp_g_pos] = 1.0
+            u.tp_rel[c] = 1.0
+        }
         for c in from..3 {
             u.tp_gains[c][u.tp_g_pos] = if peaks[c] > out_ceil && peaks[c] > 0.0 {
                 let g = out_ceil / peaks[c]
