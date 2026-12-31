@@ -1,0 +1,93 @@
+/// How late each effect makes the sound, and which effects to leave out while someone plays through them.
+namespace catalog
+
+/// The longest delay of one effect, and of all effects on a way through the song, that a player does not feel, in seconds.
+priv const UNFELT_S: f64 = 0.002
+priv const UNFELT_SUM_S: f64 = 0.005
+priv const NOBODY: u64 = std.u64.MAX
+
+/// An effect, or a place where a plugin works, as a plan has it. `owner` is a track by its place, or the number of tracks for
+/// the main track. `key` is the track that it follows, or -1, taken after the effects there or before them.
+@derive(Copy)
+pub struct LateEffect {
+    pub owner: u64
+    /// Its delay in frames.
+    pub delay: u64
+    pub key: i64 = -1
+    pub key_after: bool = false
+}
+
+/// How many frames late an effect with these settings is at a sample rate. The same as `fx.Device.latency`.
+pub fn delay_frames(kind: u32, settings: [f64], rate: f64) -> u64 {
+    match kind {
+        SATURATOR | DISTORTION => 19
+        CLIPPER => 27
+        LIMITER => std.f64.round(0.002 * rate).to_u64()
+        SPECTRAL => 10_240
+        PITCHER => std.f64.round((if is_on(settings, PITCHER_WAY) { 0.031 } else { 0.011 }) * rate).to_u64()
+        SOFTEN => {
+            let size = 1u64 << std.num.clamp(std.f64.round(std.f64.log2(rate * 0.0427)), 8.0, 13.0).to_u64()
+            size + size / 4
+        }
+        LIVE_CLEAN => {
+            if is_on(settings, CLEAN_QUICK.to_u64()) { return 0 }
+            let n = 64u64
+            while 1.5 * n.to_f64() <= 0.0247 * rate && n < 2048 { n *= 2 }
+            3 * (n / 4) - 1
+        }
+        _ => 0
+    }
+}
+
+priv fn is_on(settings: [f64], index: u64) -> bool { index < settings.len() && settings[index] >= 0.5 }
+
+/// Which effects a player should not have to wait for. Those over 2 ms go. If a way through the song is then still over 5 ms
+/// late, its longest go too, among equals the one nearest to the end, until none is. `ways` says which track sends its
+/// sound to which. All ways count, because all tracks wait for the latest.
+pub fn left_out(effects: [LateEffect], ways: [(u64, u64)], tracks: u64, rate: f64) -> Vec<bool> {
+    let most = std.f64.round(UNFELT_S * rate).to_u64()
+    let most_sum = std.f64.round(UNFELT_SUM_S * rate).to_u64()
+    let out = [x.delay > most for x in effects]
+    loop {
+        let (late, way) = latest_way(effects, ways, tracks, out)
+        if late <= most_sum { return out }
+        let pick = NOBODY
+        for i in way { if effects[i].delay > 0 && (pick == NOBODY || effects[i].delay > effects[pick].delay) { pick = i } }
+        if pick == NOBODY { return out }
+        out[pick] = true
+    }
+}
+
+/// How late the latest way through the song is, and the effects on it from its end to its start.
+priv fn latest_way(effects: [LateEffect], ways: [(u64, u64)], tracks: u64, out: [bool]) -> (u64, Vec<u64>) {
+    // When sound is at the start and at the end of each track's effects, and the effect that it comes from.
+    let start = Vec.filled(tracks + 1, (0u64, NOBODY))
+    let end = start.clone()
+    let before = Vec.filled(effects.len(), NOBODY)
+    // Tracks may stand in any order, but never go round in a circle.
+    for _ in 0..=tracks {
+        let now = start.clone()
+        for i in 0..effects.len() {
+            if out[i] { continue }
+            let x = effects[i]
+            let at = now[x.owner]
+            if x.key >= 0 {
+                let key = if x.key_after { end[x.key.to_u64()] } else { start[x.key.to_u64()] }
+                if key.0 > at.0 { at = key }
+            }
+            before[i] = at.1
+            now[x.owner] = (at.0 + x.delay, i)
+        }
+        let same = now == end
+        end = move now
+        for (from, to) in ways { if end[from].0 > start[to].0 { start[to] = end[from]; same = false } }
+        if same { break }
+    }
+    let way: Vec<u64> = []
+    let at = end[tracks].1
+    while at != NOBODY && way.len() < effects.len() {
+        way.push(at)
+        at = before[at]
+    }
+    (end[tracks].0, move way)
+}

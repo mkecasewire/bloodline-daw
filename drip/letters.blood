@@ -1,0 +1,109 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// drip's own typeface: one round-ended line, bent into letters.
+///
+/// A glyph is a width digit, then strokes. `L` is a line (x y x y) and `A` an arc (x y radius start
+/// sweep, in eighths of a turn). Digits are base 36. Eight units make the height of an `x`, and the
+/// baseline is at 4.
+namespace drip
+
+fn glyph(ch: u8) -> view str {
+    match ch {
+        'a' => "8A48408L848C"
+        'b' => "8A48408L040G"
+        'c' => "7A48416"
+        'd' => "8A48408L848G"
+        'e' => "8L0888A48407"
+        'f' => "5L242DA5D322L0C5C"
+        'g' => "8A48408L8C84A44453"
+        'h' => "8L040GA48404L8488"
+        'i' => "0L040CL0F0F"
+        'j' => "3L3C33A03362L3F3F"
+        'k' => "7L040GL076CL2974"
+        'l' => "0L040G"
+        'm' => "CL040CA39304L6469A99304LC4C9"
+        'n' => "8L040CA48404L8488"
+        'o' => "8A48408"
+        'p' => "8A48408L000C"
+        'q' => "8A48408L808C"
+        'r' => "6L040CA48413"
+        's' => "6A2A224L2C5CL2848A46264L4414"
+        't' => "5L2F27A57342L0C5C"
+        'u' => "8L0C08A48444L8C84"
+        'v' => "8L0C44L448C"
+        'w' => "CL0C34L346CL6C94L94CC"
+        'x' => "7L0C74L047C"
+        'y' => "8L0C44L8C20"
+        'z' => "7L0C7CL7C04L0474"
+        '0' => "8A4C404A48444L080CL888C"
+        '1' => "3L343GL3G0D"
+        '2' => "8A4C475L7904L0484"
+        '3' => "7A3D365A37355"
+        '4' => "8L646GL6G07L0787"
+        '5' => "8L7G1GL1G1BA48456"
+        '6' => "8A48408L1A5G"
+        '7' => "8L0G8GL8G34"
+        '8' => "8A4D308A47408"
+        '9' => "8A4C408L7A34"
+        '.' => "0L0404"
+        ',' => "1L1402"
+        ':' => "0L0606L0C0C"
+        ';' => "1L1402L1C1C"
+        '\'' => "0L0G0D"
+        '-' => "5L0858"
+        '+' => "6L0868L353B"
+        '/' => "5L035G"
+        '%' => "8L048GL1F1FL7575"
+        '#' => "8L242GL646GL0787L0D8D"
+        '[' => "4L4G0GL0G04L0444"
+        ']' => "4L0G4GL4G44L4404"
+        '\\' => "5L0G53"
+        '`' => "2L0G2D"
+        '<' => "4L4C08L0844"
+        '>' => "4L0C48L4804"
+        '=' => "6L0A6AL0666"
+        '!' => "0L0G08L0404"
+        _ => "4"
+    }
+}
+
+@inline(always)
+fn digit(b: u8) -> f32 {
+    let v = b.to_i32()
+    if v >= 65 { (v - 55).to_f32() } else { (v - 48).to_f32() }
+}
+
+/// A short line of text that is put together while the panel runs.
+@derive(Copy)
+pub struct Label { n: u64 = 0, b: [u8; 24] = [0; 24] }
+
+pub fn Label.add(mut l: Label, s: view str) {
+    for i in 0..s.len() {
+        if l.n < 24 {
+            l.b[l.n] = s.byte(i)
+            l.n += 1
+        }
+    }
+}
+
+pub fn Label.number(mut l: Label, value: i32) {
+    let v = value
+    if v < 0 {
+        l.add("-")
+        v = -v
+    }
+    let size = 1i32
+    while v / size >= 10 { size *= 10 }
+    while size > 0 {
+        let at = (v / size % 10).to_u64()
+        l.add("0123456789"[at..at + 1])
+        size /= 10
+    }
+}
+
+pub fn Label.width(l: Label, size: f32) -> f32 {
+    let w = 0.0f32
+    for i in 0..l.n { w += digit(glyph(l.b[i]).byte(0)) + 3.4 }
+    std.f32.max(w - 3.4, 0.0) * size / 8.0
+}
