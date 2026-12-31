@@ -154,6 +154,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.mixing.open { m.mixing.open = false }
             else if m.take_panel.open { m.take_panel.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.chord_shapes.open { m.chord_shapes.open = false }
             else if m.lyrics.large { m.lyrics.large = false }
             else if m.lyrics.open { m.keep_words(); m.lyrics.open = false }
             else if m.drummer.open { m.drummer.open = false }
@@ -569,6 +570,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Drummer { msg: asked } => m.on_drummer(asked)
         .Live { msg: asked } => m.on_live(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
+        .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)

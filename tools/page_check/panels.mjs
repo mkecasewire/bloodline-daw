@@ -72,6 +72,7 @@ export const PANELS = [
   toggled('lyrics', 'Lyrics'),
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
+  { name: 'chords to play', open: [...chord, { press: 'Escape' }, 'Chords to play: guitar, ukulele and piano'], after: ['Chords to play: guitar, ukulele and piano', undo, 'Show or hide the chord track'] },
   toggled('play an instrument', 'Play an instrument'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },

@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
+  [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

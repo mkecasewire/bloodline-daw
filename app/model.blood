@@ -280,6 +280,7 @@ pub enum Msg {
     /// For the built-in sounds; see `on_builtin`.
     Builtin { msg: BuiltinMsg }
     ChordPads { msg: PadsMsg }
+    Shapes { msg: ShapesMsg }
     TogglePreview
     Listen { action: ListenAction }
     Web { action: WebAction }
@@ -811,6 +812,7 @@ pub struct Model {
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
     pub chord_pads: ChordPads = ChordPads {}
+    pub chord_shapes: ChordShapes = ChordShapes {}
     pub loading: SongLoading = SongLoading {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}

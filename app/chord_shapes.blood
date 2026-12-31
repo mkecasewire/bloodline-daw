@@ -1,0 +1,335 @@
+/// The panel that shows how to play the present chord and the next one: a grip for guitar or ukulele, or keys of a piano, large
+/// enough to read from a music stand. The grips come from `harmony/shapes.blood`. Nothing of it is in the project.
+namespace app;
+
+// Asks the host to play the plan of `app_grip_plan`.
+priv const HEAR_GRIP: u32 = 331
+priv const GRIP_CHOICES: u64 = 3
+// Seconds from one string to the next.
+priv const GRIP_STRUM_S: f64 = 0.03
+priv const STEEL_GUITAR: u32 = 1
+priv const SHAPES_HEAD_H: f64 = 72.0
+priv const PIANO_STEPS: [u32; 7] = [0, 2, 4, 5, 7, 9, 11]
+
+/// What the chords are shown for.
+@derive(Copy, Eq)
+pub enum ShapesFor { Guitar, Ukulele, Piano }
+
+/// What the panel shows.
+pub struct ChordShapes {
+    pub open: bool = false
+    pub way: ShapesFor = .Guitar
+    pub capo: u32 = 0
+    /// Chords that are held in another way than the easiest: their name and the place of the grip in the list.
+    picked: Vec<(str, u64)> = []
+    /// The keys that are heard after a click, in the order of the strum.
+    heard: Vec<i32> = []
+}
+
+pub enum ShapesMsg {
+    Toggle
+    For { way: ShapesFor }
+    Capo { fret: u32 }
+    /// Holds a chord in another way.
+    Pick { chord: session.SongChord, at: u64 }
+    Hear { chord: session.SongChord }
+    /// Saves the lyrics with chords and a line of the grips.
+    Save
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_chord_shapes(mut m: Model, move msg: ShapesMsg) {
+    match move msg {
+        .Toggle => {
+            m.chord_shapes.open = !m.chord_shapes.open
+            if m.chord_shapes.open { m.menu = .None; m.lyrics.large = false }
+        }
+        .For { way } => if m.chord_shapes.way != way { m.chord_shapes.way = way; m.chord_shapes.picked.clear() }
+        .Capo { fret } => if fret <= harmony.MAX_CAPO { m.chord_shapes.capo = fret; m.chord_shapes.picked.clear() }
+        .Pick { chord, at } => {
+            let name = chord.text()
+            m.chord_shapes.picked.retain { x => x.0 != name }
+            if at > 0 { m.chord_shapes.picked.push((name, at)) }
+            m.hear_shape(chord)
+        }
+        .Hear { chord } => m.hear_shape(chord)
+        .Save => m.save_shapes()
+    }
+}
+
+/// The chord that sounds now, or at the start marker while nothing plays, and the next one with another name.
+pub fn Model.shape_chords(m: Model) -> (Option<session.SongChord>, Option<session.SongChord>) {
+    let beat = std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS)
+    let now = m.song.chord_at(beat)
+    let name = if now is .Some(c) { c.text() } else { "" }
+    for c in m.song.chords() { if c.beat > beat + 0.000001 && c.text() != name { return (now, .Some(c)) } }
+    (now, .None)
+}
+
+priv fn Model.shape_strings(m: Model) -> Vec<i32> { if m.chord_shapes.way is .Ukulele { harmony.UKULELE_STRINGS[0..].to_vec() } else { harmony.GUITAR_STRINGS[0..].to_vec() } }
+
+/// The ways to hold a chord, the easiest first. None for a piano.
+pub fn Model.chord_grips(m: Model, c: session.SongChord) -> Vec<harmony.GripShape> {
+    if m.chord_shapes.way is .Piano { return [] }
+    // The first string of a ukulele is not the lowest, so another bass has no place there.
+    let guitar = m.chord_shapes.way is .Guitar
+    let chord = if guitar { c } else { session.SongChord { bass: c.root, ..c } }
+    let tones = 0u32
+    for p in 0..12i32 { if chord.has(p) { tones |= 1u32 << p.to_u32() } }
+    harmony.find_grip_shapes(m.shape_strings(), c.root, tones, if guitar { .Some(c.bass) } else { .None }, m.chord_shapes.capo, GRIP_CHOICES)
+}
+
+// The place of the chosen grip among `count`.
+priv fn Model.picked_grip(m: Model, c: session.SongChord, count: u64) -> u64 {
+    let name = c.text()
+    for (x, at) in m.chord_shapes.picked { if x == name && at < count { return at } }
+    0
+}
+
+/// The keys of a chord on a piano: its bass, and the others close above it.
+pub fn piano_shape(c: session.SongChord) -> Vec<i32> { [p for p in 48 + c.bass.to_i32()..60 + c.bass.to_i32() if c.has(p)] }
+
+// A chord in words: `x32010`, or the names of its keys.
+priv fn Model.shape_text(m: Model, c: session.SongChord) -> str {
+    if m.chord_shapes.way is .Piano { return std.text.join([PITCH_NAMES[(p % 12).to_u64()].clone() for p in piano_shape(c)], " ") }
+    let grips = m.chord_grips(c)
+    if grips.is_empty() { "no grip" } else { grips[m.picked_grip(c, grips.len())].text() }
+}
+
+// Hearing
+
+priv fn Model.hear_shape(mut m: Model, c: session.SongChord) {
+    let grips = m.chord_grips(c)
+    m.chord_shapes.heard = if m.chord_shapes.way is .Piano { piano_shape(c) } else if grips.is_empty() { [] } else {
+        grips[m.picked_grip(c, grips.len())].pitches(m.shape_strings(), m.chord_shapes.capo)
+    }
+    if !m.chord_shapes.heard.is_empty() { m.ask(HEAR_GRIP, 0.0) }
+}
+
+// A plan that strums the keys on Strings, in a song of its own.
+priv fn grip_plan(keys: [i32]) -> Vec<f64> {
+    if keys.is_empty() { return [] }
+    let s = session.Session.new()
+    let track = s.add_track("Grip") ?? 0
+    let device = s.set_instrument(track, catalog.STRINGS) ?? 0
+    if catalog.preset(catalog.STRINGS, STEEL_GUITAR) is .Some(p) { for i in 0..p.values.len() { let _ = s.set_device_param(device, i.to_u32(), p.values[i]) } }
+    let late = session.seconds_to_beats(GRIP_STRUM_S, s.project().bpm)
+    let xs = [notes.Note { start: i.to_f64() * late, length: 4.0, pitch: keys[i], velocity: 0.7 } for i in 0..keys.len]
+    if s.add_note_clip(track, "Grip", 0.0, 6.0, xs).is_none() { return [] }
+    let none: Vec<f64> = []
+    let out = Vec.filled(s.plan(-1.0, mut none[0..0]), 0.0f64)
+    let len = out.len()
+    let _ = s.plan(-1.0, mut out[0..len])
+    out
+}
+
+/// Writes the plan that plays the grip clicked last if `out` is long enough. Returns the numbers it needs, 0 before the first.
+@export("app_grip_plan")
+pub fn app_grip_plan(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let plan = grip_plan(s.model.chord_shapes.heard)
+    if out.len() >= plan.len() { for i in 0..plan.len() { out[i] = plan[i] } }
+    plan.len().to_u32()
+}
+
+// The line on the sheet
+
+priv fn capo_words(fret: u32) -> str { if fret == 0 { "no capo" } else { "capo on fret $fret" } }
+
+/// The grips of the chords in the song, each once, as a line of text.
+pub fn Model.shapes_line(m: Model) -> str {
+    let names: Vec<str> = []
+    let out: Vec<str> = []
+    for c in m.song.chords() {
+        let name = c.text()
+        if names.contains(name) { continue }
+        out.push("$name ${m.shape_text(c)}")
+        names.push(name)
+    }
+    let on = match m.chord_shapes.way { .Guitar => "Guitar, ${capo_words(m.chord_shapes.capo)}", .Ukulele => "Ukulele, ${capo_words(m.chord_shapes.capo)}", .Piano => "Piano" }
+    "$on: ${std.text.join(out, " | ")}"
+}
+
+priv fn Model.save_shapes(mut m: Model) {
+    if m.song.chords().is_empty() { m.notice = "The song has no chords yet."; return }
+    m.keep_words()
+    if m.song.lyrics().is_empty() { m.notice = "The song has no lyrics yet. Open Lyrics and paste them."; return }
+    m.lyrics.file = "${m.shapes_line()}\n\n${m.song.write_lyrics(.Text, 0.0)}"
+    m.notice = "Saved the lyrics with chords and grips."
+    m.ask(SAVE_LYRICS, 2.0)
+}
+
+// Drawing
+
+priv fn ask_shapes(move msg: ShapesMsg) -> Msg { .Shapes { msg } }
+
+/// Draws the panel over all but the bar on top and the status bar.
+pub fn draw_chord_shapes(mut v: ui.View<Msg>, m: Model) {
+    if !m.chord_shapes.open { return }
+    let h = std.f64.max(0.0, m.h - BAR_H - m.status_h())
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("chord-shapes", ui.Box { w: .Fill, h: .Fill, style: over, pad: ui.Insets { left: 0.0, top: BAR_H.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sheet = v.style(ui.Style { bg: .Some(rgb(FIELD)), corners: .Sharp, overlay: true, blocks_input: true, clip_children: true })
+        v.stack("sheet", ui.Box { w: .Fill, h: px(h), style: sheet }) { mut v =>
+            if m.song.chords().is_empty() {
+                write(mut v, "The song has no chords yet.", 12.0, h * 0.42, m.w - 24.0, 28.0, TEXT, ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center))
+                write(mut v, "Write or find them on the chord track.", 12.0, h * 0.42 + 30.0, m.w - 24.0, 24.0, DIM_TEXT, ui.Font.aligned(14.0, 0, .Center))
+            } else {
+                let (now, next) = m.shape_chords()
+                let half = m.w / 2.0
+                draw_shape_side(mut v, m, "now", "Now", now, 0.0, half, h - SHAPES_HEAD_H)
+                draw_shape_side(mut v, m, "next", if next is .Some(c) { "Next, at ${ruler_label(c.beat, m.bars())}" } else { "Next" }, next, half, half, h - SHAPES_HEAD_H)
+            }
+            draw_shapes_head(mut v, m)
+        }
+    }
+}
+
+priv fn draw_shapes_head(mut v: ui.View<Msg>, m: Model) {
+    let x = m.chord_shapes
+    let row = ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }
+    v.col("head", ui.Box { w: .Fill, h: px(SHAPES_HEAD_H), gap: 6.0, pad: ui.Insets.all(9.0) }) { mut v =>
+        v.row("ways", row) { mut v =>
+            group(mut v, "for") { mut v => for (name, way) in [("Guitar", ShapesFor.Guitar), ("Ukulele", ShapesFor.Ukulele), ("Piano", ShapesFor.Piano)] {
+                value_button(mut v, name, "Show chords for $name", name, if x.way == way { .On } else { .Plain }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.For { way }))
+                v.describe(if x.way == way { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            } }
+            v.space()
+            button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, ask_shapes(.Toggle))
+        }
+        v.row("more", row) { mut v =>
+            if x.way != .Piano {
+                value_button(mut v, "less", "Capo one fret lower", "\u{2212}", if x.capo == 0 { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.max(x.capo, 1) - 1 }))
+                if x.capo == 0 { v.describe(ui.DISABLED, "") }
+                let words = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.aligned(12.0, 0, .Center) })
+                v.text_box("capo", if x.capo == 0 { "No capo" } else { "Capo on fret ${x.capo}" }, px(94.0), px(16.0), words)
+                let last = x.capo == harmony.MAX_CAPO
+                value_button(mut v, "more", "Capo one fret higher", "+", if last { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.min(harmony.MAX_CAPO, x.capo + 1) }))
+                if last { v.describe(ui.DISABLED, "") }
+            }
+            v.space()
+            button(mut v, "save", "Save with lyrics", .Plain, 104.0, 24.0, false, ask_shapes(.Save))
+            v.describe(0, "Saves the lyrics with chords as text, with a line of these grips")
+        }
+    }
+}
+
+// One chord: what it is, its name, its picture, and the other ways to hold it.
+priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, chord: Option<session.SongChord>, left: f64, w: f64, h: f64) {
+    let pad = ui.Insets { left: left.to_f32(), top: SHAPES_HEAD_H.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.stack("side", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let tall = std.f64.clamp(h * 0.15, 24.0, 84.0)
+        write(mut v, title, 8.0, 2.0, w - 16.0, 20.0, DIM_TEXT, ui.Font.aligned(14.0, 0, .Center))
+        let .Some(c) = chord else {
+            write(mut v, "\u{2013}", 8.0, 22.0, w - 16.0, tall * 1.25, DIM_TEXT, ui.Font.aligned(tall.to_f32(), 0, .Center))
+            return
+        }
+        let name = c.text()
+        let size = std.f64.min(tall, (w - 16.0) / std.f64.max(1.0, name.len().to_f64() * 0.72))
+        write(mut v, name, 8.0, 22.0, w - 16.0, tall * 1.25, TEXT, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center))
+        let top = 30.0 + tall * 1.25
+        let room = h - top - 40.0
+        if room < 40.0 { return }
+        let grips = m.chord_grips(c)
+        if m.chord_shapes.way is .Piano {
+            let wide = std.f64.min(w - 24.0, room * 3.4)
+            let high = std.f64.min(room, wide * 0.36)
+            v.stack("picture", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - wide) / 2.0).to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("keys", ui.Box { w: px(wide), h: px(high) }) { mut v =>
+                    paint_piano_shape(mut v, piano_shape(c), wide, high)
+                    hear_shape_button(mut v, m, c)
+                }
+            }
+            return
+        }
+        if grips.is_empty() { write(mut v, "No grip within four frets", 8.0, top + room * 0.4, w - 16.0, 20.0, DIM_TEXT, ui.Font.aligned(14.0, 0, .Center)); return }
+        let at = m.picked_grip(c, grips.len())
+        // Room at the left for the number of a fret, and the same at the right.
+        let wide = std.f64.min(w - 16.0, room * 0.95)
+        v.stack("picture", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - wide) / 2.0).to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("grip", ui.Box { w: px(wide), h: px(room) }) { mut v =>
+                paint_grip_shape(mut v, grips[at], wide, room)
+                hear_shape_button(mut v, m, c)
+            }
+        }
+        let one = std.f64.min(84.0, (w - 24.0) / GRIP_CHOICES.to_f64())
+        let all = one * grips.len().to_f64() + 4.0 * (grips.len() - 1).to_f64()
+        v.row("others", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: ((w - all) / 2.0).to_f32(), top: (h - 32.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..grips.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                let text = grips[i].text()
+                value_button(mut v, "other", "$name as $text", if one < 80.0 { "${i + 1}" } else { text }, if i == at { .On } else { .Plain }, one, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.Pick { chord: c, at: i }))
+                v.describe(if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            } }
+        }
+    } }
+}
+
+// The picture itself is the button.
+priv fn hear_shape_button(mut v: ui.View<Msg>, m: Model, c: session.SongChord) {
+    let clear = Option.Some(ui.Color.clear())
+    let style = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, corners: .Sharp })
+    v.button_box("hear", "Play ${c.text()}: ${m.shape_text(c)}", .Fill, .Fill, style, ask_shapes(.Hear { chord: c }))
+}
+
+priv fn paint_round(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, colour: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: rgb(colour), radius: (std.f64.min(w, h) / 2.0).to_f32() })
+}
+
+// The strings from above, the nut at the top. Everything is painted before the first text.
+priv fn paint_grip_shape(mut v: ui.View<Msg>, g: harmony.GripShape, w: f64, h: f64) {
+    let top = 0i32
+    for f in g.frets { top = std.num.max(top, f) }
+    let rows = 4u64
+    let first = if top <= 4 { 1 } else { g.low }
+    let gap = std.f64.min(w * 0.7 / (g.strings - 1).to_f64(), h * 0.86 / rows.to_f64())
+    let fret_h = h * 0.86 / rows.to_f64()
+    let left = (w - gap * (g.strings - 1).to_f64()) / 2.0
+    let y0 = h * 0.12
+    let right = left + gap * (g.strings - 1).to_f64()
+    for i in 0..=rows { block(mut v, left - 1.0, y0 + i.to_f64() * fret_h, right - left + 2.0, 1.0, rgb(DETAIL_RULE)) }
+    if first == 1 { block(mut v, left - 1.0, y0 - 5.0, right - left + 2.0, 6.0, rgb(TEXT)) }
+    for i in 0..g.strings { block(mut v, left + i.to_f64() * gap - 1.0, y0, 2.0, fret_h * rows.to_f64(), rgb(DETAIL_RULE)) }
+    let dot = std.f64.min(gap, fret_h) * 0.72
+    if g.barre_span() is .Some((a, b)) {
+        paint_round(mut v, left + a.to_f64() * gap - dot / 2.0, y0 + ((g.low - first).to_f64() + 0.5) * fret_h - dot / 2.0, (b - a).to_f64() * gap + dot, dot, ON)
+    }
+    let ring = std.f64.min(dot * 0.55, y0 - 8.0)
+    for i in 0..g.strings {
+        let x = left + i.to_f64() * gap
+        if g.frets[i] > 0 { paint_round(mut v, x - dot / 2.0, y0 + ((g.frets[i] - first).to_f64() + 0.5) * fret_h - dot / 2.0, dot, dot, ON) }
+        if g.frets[i] == 0 {
+            paint_round(mut v, x - ring / 2.0, y0 - 7.0 - ring, ring, ring, TEXT)
+            paint_round(mut v, x - ring / 2.0 + 2.0, y0 - 5.0 - ring, ring - 4.0, ring - 4.0, FIELD)
+        }
+    }
+    let size = std.f64.max(11.0, ring * 1.3)
+    for i in 0..g.strings { if g.frets[i] < 0 { write(mut v, "×", left + i.to_f64() * gap - size, y0 - 6.0 - ring / 2.0 - size * 0.65, size * 2.0, size * 1.3, TEXT, ui.Font.aligned(size.to_f32(), 0, .Center)) } }
+    if first > 1 {
+        let big = std.f64.clamp(fret_h * 0.3, 11.0, 30.0)
+        write(mut v, "$first", 0.0, y0 + (fret_h - big * 1.3) / 2.0, std.f64.max(0.0, left - dot / 2.0 - 4.0), big * 1.3, TEXT, ui.Font.aligned(big.to_f32(), 0, .Right))
+    }
+}
+
+// Two octaves from C, with the names on the keys of the chord.
+priv fn paint_piano_shape(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
+    let one = w / 14.0
+    block(mut v, 0.0, 0.0, w, h, rgb(BUTTON_EDGE))
+    let named: Vec<(f64, f64, i32, u32)> = []
+    for i in 0..14u64 {
+        let pitch = 48 + (i / 7).to_i32() * 12 + PIANO_STEPS[i % 7].to_i32()
+        let on = keys.any({ k => k == pitch })
+        block(mut v, i.to_f64() * one + 1.0, 1.0, one - 1.0, h - 2.0, rgb(if on { ON } else { IVORY }))
+        if on { named.push(((i.to_f64() + 0.5) * one, h - one * 0.75, pitch, WHITE)) }
+    }
+    for i in 0..14u64 {
+        if i % 7 == 2 || i % 7 == 6 { continue }
+        let pitch = 49 + (i / 7).to_i32() * 12 + PIANO_STEPS[i % 7].to_i32()
+        let on = keys.any({ k => k == pitch })
+        let x = (i.to_f64() + 1.0) * one
+        block(mut v, x - one * 0.32, 0.0, one * 0.64, h * 0.62, rgb(EBONY))
+        if on { block(mut v, x - one * 0.32 + 1.0, 1.0, one * 0.64 - 2.0, h * 0.62 - 2.0, rgb(ON)); named.push((x, h * 0.62 - one * 0.7, pitch, WHITE)) }
+    }
+    let size = std.f64.clamp(one * 0.42, 6.0, 22.0)
+    for (x, y, pitch, ink) in named { write(mut v, PITCH_NAMES[(pitch % 12).to_u64()], x - one * 0.5, y, one, size * 1.3, ink, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)) }
+}

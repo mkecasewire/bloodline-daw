@@ -1,0 +1,47 @@
+/// Tests for the panel with the chords to play, driven by its buttons.
+namespace app;
+
+priv fn shapes_rig() -> Rig {
+    let r = Rig.new()
+    let at = 0.0f64
+    for name in ["A#", "A#", "Cm/G", "F7"] {
+        let c = session.parse_chord(name) ?? session.SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+        assert r.m.song.put_chord(session.SongChord { beat: at, length: 4.0, ..c })
+        at += 4.0
+    }
+    r.m.on_chord_shapes(.Toggle)
+    r.redraw()
+    r
+}
+
+test "the shapes follow the song and the capo" {
+    let r = shapes_rig()
+    assert r.controls("Play A#: x13331").len() == 1 && r.controls("Play Cm/G: 335543").len() == 1
+    for _ in 0..3 { r.press_button("Capo one fret higher") }
+    assert r.controls("Play A#: 320003").len() == 1 && r.m.shapes_line().starts_with("Guitar, capo on fret 3: A# 320003 | Cm/G ")
+    // Two octaves at most for the bass and the rest.
+    r.press_button("Show chords for Piano")
+    assert r.controls("Play Cm/G: G C D#").len() == 1
+    r.press_button("Show chords for Ukulele")
+    for _ in 0..3 { r.press_button("Capo one fret lower") }
+    r.m.transport(4.5, true)
+    r.redraw()
+    assert r.controls("Play Cm/G: 0333").len() == 1 && r.controls("Play F7: 2310").len() == 1
+    r.key(0, 27.0)
+    assert !r.m.chord_shapes.open
+}
+
+test "another grip stays chosen, is strummed on Strings, and stands on the sheet" {
+    let r = shapes_rig()
+    let c = r.m.song.chords()[0]
+    let second = r.m.chord_grips(c)[1]
+    r.press_button("A# as ${second.text()}")
+    assert r.controls("Play A#: ${second.text()}").len() == 1
+    assert r.m.chord_shapes.heard == second.pitches(harmony.GUITAR_STRINGS, 0)
+    assert r.m.effects.view_of().any({ e => e.0 == HEAR_GRIP }) && !grip_plan(r.m.chord_shapes.heard).is_empty() && grip_plan([]).is_empty()
+    r.press_button("Save with lyrics")
+    assert r.m.notice.contains("no lyrics yet")
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Paper boats", beat: .Some(0.0) }])
+    r.press_button("Save with lyrics")
+    assert r.m.lyrics.file.starts_with("Guitar, no capo: A# ${second.text()} | Cm/G 335543 | F7 ") && r.m.lyrics.file.contains("Paper boats")
+}

@@ -19,6 +19,7 @@ Package {
         Dep { name: "remix", caps: [] },
         Dep { name: "ride", caps: [] },
         Dep { name: "fx", caps: [.Fs] },
+        Dep { name: "harmony", caps: [.Fs] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
         Dep { name: "guitarpro", caps: [] },
