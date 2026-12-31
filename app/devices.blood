@@ -111,6 +111,7 @@ pub fn Model.target_effects(mut m: Model, track: u32) {
 pub fn Model.follow_dock(mut m: Model, track: u32) {
     let .Some(d) = m.dock else { return }
     if d.track == track { return }
+    m.openings.followed = true
     m.target_effects(track)
     if d.instrument && m.song.track(track) is .Some(t) && t.instrument.is_some() {
         m.dock = .Some(Dock { track, instrument: true })
@@ -795,8 +796,9 @@ priv fn draw_chain(mut v: ui.View<Msg>, m: Model, d: Dock, chain: [session.Devic
         v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
             write(mut v, "Chain ${chain.len()} / ${session.MAX_EFFECTS}", 9.0, 10.0, 74.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             button(mut v, "sounds", "Chains", .Plain, 54.0, 23.0, false, Msg.Open { menu: .MySounds { view: .List { chain: true, first: 0 } } })
+            teach_title(mut v, m, .Chains, 0, "")
             button(mut v, "add", "+ Add", .Plain, 54.0, 23.0, false, Msg.Open { menu: .AddEffect })
-            v.describe(0, "Add an effect")
+            teach(mut v, m, .AddEffect, 0, "Add an effect")
         }
         let clip = v.style(ui.Style { clip_children: true })
         v.col("list", ui.Box { h: .Fill, style: clip, pad: ui.Insets { left: 0.0, top: 0.0, right: 1.0, bottom: 0.0 } }) { mut v =>
@@ -846,7 +848,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
         v.on_key(.Backspace, ui.Mods {}, Msg.Device { msg: .Remove })
         v.on_input(|move e| { pointer(m, e, .Device { id }) })
         v.row("switch", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 154.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            device_switch(mut v, x, .Plain, 21.0, "Place ${i + 1} in the chain")
+            device_switch(mut v, m, x, .Plain, 21.0, "Place ${i + 1} in the chain")
         }
     }
 }
@@ -889,7 +891,7 @@ priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let left = if x.on { 84.0 } else { 230.0 }
     write(mut v, detail, left, 10.0, m.w - FILES_W - left - 156.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     button(mut v, "recording", "Choose recording", .Plain, 132.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
-    v.describe(0, detail)
+    teach_title(mut v, m, .Recording, 0, detail)
 }
 
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
@@ -901,7 +903,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
         if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
-            value_button(mut v, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
+            title_button(mut v, m, .EffectSound, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 if x.kind == catalog.NOTE_PATTERN { ask_starts(.Open) } else { Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
@@ -912,13 +914,13 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
-        if x.kind == catalog.SPLIT { keep_level_button(mut v, x) }
+        if x.kind == catalog.SPLIT { keep_level_button(mut v, m, x) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if x.kind == catalog.AMPCAP {
             button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
-            v.describe(0, "Choose a .nam file. You can also drop it on this panel.")
+            teach_title(mut v, m, .Capture, 0, "You can also drop the file on this panel.")
         }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.LOOPER { draw_looper_title(mut v, m, x) }
@@ -926,19 +928,21 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
             button(mut v, "song_key", "Use the song's key, ${m.key_words(k)}", .Plain, 260.0, 23.0, false, Msg.Device { msg: .SongKey })
+            teach_title(mut v, m, .SongKey, 0, "")
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
         if m.played_open() { draw_notes_from(mut v, m, x) }
-        if x.kind != session.PLUGIN { original_button(mut v, x) }
+        if x.kind != session.PLUGIN { original_button(mut v, m, x) }
         if x.kind == catalog.EQUALISER {
             button(mut v, "expand", "Turn into Equaliser 8", .Plain, 142.0, 23.0, false, Msg.Device { msg: .ExpandEqualiser })
+            teach_title(mut v, m, .EightBands, 0, "")
         }
         if x.kind == catalog.LARGE_EQ {
             let on = x.params[catalog.LARGE_MATCH.to_u64()] != 0.0
             button(mut v, "level", "Match level", if on { .On } else { .Plain }, 82.0, 23.0, false,
                 Msg.Device { msg: .Set { index: catalog.LARGE_MATCH, value: if on { 0.0 } else { 1.0 } } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Match the level of the input")
+            teach(mut v, m, .Setting { id: x.id, index: catalog.LARGE_MATCH }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Match the level of the input")
         }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -949,8 +953,11 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             }
             let index = (d.band * catalog.BAND_PARAMS).to_u32()
             let on = x.params[index.to_u64()] != 0.0
-            named_switch(mut v, "on", "${device_name(x)}, band ${d.band + 1}", if on { "Band on" } else { "Band off" }, on, 62.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+            word_button(mut v, "on", "${device_name(x)}, band ${d.band + 1}", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
+                teach(mut v, m, .Setting { id: x.id, index }, pressed(on), if on { "Band on" } else { "Band off" })
+            }
             button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
+            teach_title(mut v, m, .ResetBand, 0, "")
         }
         // Those with sounds that do not start with the defaults have them in a wider button, above.
         if !wide { effect_sound(mut v, m, x) }
@@ -1008,13 +1015,13 @@ pub fn Model.has_sidechain(m: Model) -> bool {
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { NO_KEY }
     line(mut v, "follows", "Sidechain", 11.0, 0, TEXT)
-    value_button(mut v, "key", "Sidechain track", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    title_button(mut v, m, .Sidechain, "key", "Sidechain track", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
         for before in [true, false] {
             let on = x.key_before == before
             button(mut v, if before { "before" } else { "after" }, if before { "Before its effects" } else { "After its effects" }, if on { .On } else { .Plain }, FOLLOW_PLACE_W, 21.0, true, Msg.Device { msg: .KeyBefore { before } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            teach_title(mut v, m, .BeforeOrAfter, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
     }
 }

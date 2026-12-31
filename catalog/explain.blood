@@ -1199,7 +1199,7 @@ priv const DISTORTION_TEXTS: [str; 13] = [
     MIX_TEXT,
     "Takes away the deepest bass before the sound gets rough. Up is tighter and less muddy; start at 20 Hz.",
     "Lets the result go in again, until it howls. Raise it slowly with your speakers turned down; start at 0 %.",
-    "How high the howling is. Set it to a note of the song; 220 Hz is an A.",
+    "How high the howling is. Set it to a note of the song; 220 Hz is A3.",
     "Where the low part ends and the next begins. Put it above the bass to keep that clean; start at 150 Hz.",
     "Where the high part begins. Down puts more of a voice or guitar into it; start at 2.5 kHz.",
 ]
@@ -1648,7 +1648,7 @@ priv const FOLLOW_CHORDS_TEXTS: [str; 5] = [
     "What happens to notes outside the song's chord: snap to the chord, snap to its scale, or stay and play softer.",
     "How hard notes outside the chord play when Notes go to is set to stay and play softer. At 0 % they are left out.",
     "Keys below this pitch jump to the bass note of the current chord. Set to 0 to turn it off.",
-    "On, treats what you play as if it were over C and shifts it to follow each chord's root automatically.",
+    "On, treats what you play as if it were over the note C and shifts it to follow each chord's root automatically.",
     "On, a held note whose pitch changes stops and begins fresh on the new note, with a new start instead of a bend. Off lets it keep ringing; ignored when Notes go to is stay and play softer.",
 ]
 

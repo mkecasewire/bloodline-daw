@@ -136,7 +136,7 @@ fn draw_looper_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let has = m.loop_now(x.id) is .Some(now) && now.seconds > 0.0 && !(now.doing is .Recording)
     line(mut v, "loop", m.loop_text(x), 11.0, 0, TEXT)
     button(mut v, "keep", "Keep as a clip", if has { .On } else { .Off }, 104.0, 23.0, false, Msg.Looper { msg: .Keep { device: x.id } })
-    v.describe(0, "Puts the loop on a new track, where it is saved with the song")
+    teach_title(mut v, m, .KeepLoop, 0, "Puts the loop on a new track, where it is saved with the song")
 }
 
 /// Under the settings: how long a loop can be and what becomes of it.
