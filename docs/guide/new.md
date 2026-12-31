@@ -13,9 +13,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
-- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
-  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
-
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a beat, a whole song, a voice track, empty loops or one of eight styles, from house
@@ -1038,6 +1035,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
+  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list

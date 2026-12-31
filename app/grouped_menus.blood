@@ -369,7 +369,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
     }
     if kind is .Project && m.prefs.copies.installed {
         // Keep Project within twelve lines, even for imported songs.
-        if out.find_index({ e => e.label == "Copy for somebody else…" }) is .Some(i) { out[i].group = "Other programs" }
+        if out.find_index({ e => e.label == "Add tracks from a file…" }) is .Some(i) { out[i].group = "Import" }
         out.push(Entry { group: "Project", label: "Show in folder", keys: "", why: "", on: false, msg: .FolderCopies { action: .Show { id: 0 } } })
     }
     // Selected time without a clip is mostly there for a new one, and has nothing to stretch.
