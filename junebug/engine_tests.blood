@@ -157,6 +157,22 @@ test "the first assign mode lets old notes ring, the second one cuts them, and u
     assert e.voices() == 8
 }
 
+test "returning to unison does not revive a key released in Let ring" {
+    let e = dry("$OPEN;assign 2;release .002")
+    on(mut e, 60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 0")
+    let _ = hear(mut e, 4800)
+    e.note_off(60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 2")
+    on(mut e, 64)
+    assert loudest(hear(mut e, 4800)) > 0.01
+    e.note_off(64)
+    let _ = hear(mut e, 48000)
+    assert !e.active()
+}
+
 test "a key held since before the arpeggio ends when it is let go, and the step keeps its length" {
     let e = dry("$OPEN;assign 0;release .002;arp_rate 2")
     on(mut e, 60)
