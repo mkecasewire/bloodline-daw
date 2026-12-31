@@ -829,7 +829,7 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
                 let which = std.num.clamp(e.drums[i].which, 0, 10)
                 let early = k.scope == DUCK_ALL_BUT_KICK && which != 0
                 if e.drums[i].active == 0 || early != (turn == 0) || (split.bits >> which.to_u32()) & 1u32 == 1u32 { continue }
-                render_drum(mut e.drums[i], b.sr, tune, b.decay, b.bright, hiss, n, mut l, mut r)
+                render_drum(mut e.drums[i], b, tune, hiss, mut l, mut r)
             }
         }
         if drives { run_drive(mut e.fx, rack, mut l, mut r, n) }
@@ -862,7 +862,7 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
                 e.fx.ringing[which] = 10
                 let l: [f32; 16] = [0.0; 16]
                 let r: [f32; 16] = [0.0; 16]
-                render_drum(mut e.drums[i], b.sr, tune, b.decay, b.bright, hiss, n, mut l, mut r)
+                render_drum(mut e.drums[i], b, tune, hiss, mut l, mut r)
                 if times == 1 {
                     split.put(mut parts, which, k, l, r, n)
                     break
