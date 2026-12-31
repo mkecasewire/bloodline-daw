@@ -94,12 +94,20 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
     at_place(mut v, 5, 542.0, 195.0) { mut v => choice_row(mut v, m, x, catalog.KICK_CLICK_KIND, [], 202.0) }
+    picture(mut v, "case-felt-1", 0, 540.0, 111.0, 206.0, 81.0)
     let click = [(catalog.KICK_CLICK, "Amount"), (catalog.KICK_CLICK_HZ, "Pitch"), (catalog.KICK_CLICK_TIME, "Length")]
     for i in 0..click.len() {
         let (index, name) = click[i]
         at_place(mut v, 6 + i, 542.0 + 67.0 * i.to_f64(), 115.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 36.0, 67.0, KICK_INK) }
     }
     block(mut v, 0.0, 239.0, 760.0, 1.0, rgb(KICK_EDGE))
+    // Two separate pads of felt leave the divider and switch row clear.
+    for i in 0..2 {
+        picture(mut v, "case-felt-1", 0, 12.0 + 164.0 * i.to_f64(), 244.0, 164.0, 114.0)
+    }
+    for i in 0..3 {
+        picture(mut v, "case-felt-1", 0, 348.0 + 134.0 * i.to_f64(), 244.0, 134.0, 114.0)
+    }
     block(mut v, 344.0, 249.0, 1.0, 105.0, rgb(KICK_EDGE))
     let knobs: [(u32, str)] = [
         (catalog.KICK_TAIL, "Tail note"), (catalog.KICK_LENGTH, "Length"), (catalog.KICK_FROM, "Fall from"), (catalog.KICK_FALL, "Fall time")
@@ -114,5 +122,8 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     at_place(mut v, 20, 20.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_FOLLOW, .Some("Follow the keys"), 156.0) }
     at_place(mut v, 21, 184.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_STOP, .Some("Stop with the key"), 156.0) }
+    for (index, left) in [(catalog.KICK_FOLLOW, 25.0f64), (catalog.KICK_STOP, 189.0)] {
+        picture(mut v, "switch-rocker-2", if m.value_now(x, index) != 0.0 { 1 } else { 0 }, left, 364.0, 13.0, 21.0)
+    }
     write(mut v, "Drag the squares to shape the selected curve.", 362.0, 367.0, 378.0, 16.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
 }

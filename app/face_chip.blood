@@ -62,9 +62,9 @@ priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
 }
 
-priv fn pocket_key(mut v: ui.View<Msg>, x: session.Device, index: u32, choice: u64, label: str, w: f64) {
+priv fn pocket_key(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, choice: u64, label: str, w: f64) {
     let value = choice.to_f64()
-    button(mut v, "key $index $choice", label, if x.params[index.to_u64()] == value { .On } else { .Plain }, w, 32.0, false, Msg.Device { msg: .Set { index, value } })
+    button(mut v, "key $index $choice", label, if m.value_now(x, index) == value { .On } else { .Plain }, w, 32.0, false, Msg.Device { msg: .Set { index, value } })
 }
 
 pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
@@ -72,14 +72,18 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 510.0, 960.0, 10.0, rgb(0x252538))
     pocket_lcd(mut v, m, x)
     for i in 0..4 {
-        let left = 24.0 + 78.0 * i.to_f64()
-        at_place(mut v, 10 + i, left, 164.0) { mut v => pocket_key(mut v, x, catalog.CHIP_WAVE, i, catalog.CHIP_WAVES[i], 74.0) }
-        at_place(mut v, 14 + i, left, 202.0) { mut v => pocket_key(mut v, x, catalog.CHIP_PULSE, i, catalog.CHIP_PULSES[i], 74.0) }
+        let left = 16.0 + 64.0 * i.to_f64()
+        at_place(mut v, 10 + i, left, 164.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_WAVE, i, catalog.CHIP_WAVES[i], 60.0) }
+        at_place(mut v, 14 + i, left, 202.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_PULSE, i, catalog.CHIP_PULSES[i], 60.0) }
     }
     for i in 0..catalog.CHIP_LISTS.len() {
-        at_place(mut v, 20 + i, 346.0 + (i % 7).to_f64() * 85.0, 164.0 + (i / 7).to_f64() * 38.0) { mut v =>
-            pocket_key(mut v, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 81.0)
+        at_place(mut v, 20 + i, 276.0 + (i % 7).to_f64() * 96.0, 164.0 + (i / 7).to_f64() * 38.0) { mut v =>
+            pocket_key(mut v, m, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 92.0)
         }
+    }
+    // Pictures sit above the line work. Keep the pressed metal off the LCD and step editor.
+    for i in 0..3 {
+        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 244.0, 180.0, 204.0)
     }
     let knobs: [(u32, str)] = [
         (catalog.CHIP_ATTACK, "Attack"), (catalog.CHIP_DECAY, "Decay"), (catalog.CHIP_SUSTAIN, "Sustain"), (catalog.CHIP_RELEASE, "Release")
@@ -99,10 +103,12 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let switches: [(u32, str)] = [(catalog.CHIP_CLOCK, "60 Hz clock"), (catalog.CHIP_NOISE, "Short noise"), (catalog.CHIP_ONE_VOICE, "One voice")]
     for i in 0..switches.len() {
         let (index, name) = switches[i]
-        at_place(mut v, 60 + i, 24.0 + 171.0 * i.to_f64(), 458.0) { mut v =>
-            let on = x.params[index.to_u64()] != 0.0
+        let left = 24.0 + 171.0 * i.to_f64()
+        let on = m.value_now(x, index) != 0.0
+        at_place(mut v, 60 + i, left, 458.0) { mut v =>
             button(mut v, "switch $index", name, if on { .On } else { .Plain }, 164.0, 32.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
         }
+        picture(mut v, "button-lamp-2", if on { 1 } else { 0 }, left + 5.0, 464.0, 32.0, 20.0)
     }
     if own {
         for i in 0..3 {

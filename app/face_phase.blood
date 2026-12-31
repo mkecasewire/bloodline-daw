@@ -71,6 +71,10 @@ pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 1080.0, 542.0, rgb(0x202d40))
     phase_scope(mut v, m, x, 0)
     phase_scope(mut v, m, x, 1)
+    // Dark markings on the brushed rail, light markings on the scopes.
+    for i in 0..8 {
+        picture(mut v, "case-steel-1", 0, 135.0 * i.to_f64(), 226.0, 135.0, 108.0)
+    }
     let knobs: [(u32, str)] = [
         (catalog.PHASE_WAVE_A, "Wave A"), (catalog.PHASE_BEND_A, "Bend A"), (catalog.PHASE_VIBRATO, "Vibrato")
         (catalog.PHASE_RATE, "Rate"), (catalog.PHASE_VELOCITY, "Velocity"), (catalog.PHASE_PRESSURE, "Pressure")
@@ -81,7 +85,7 @@ pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let (index, name) = knobs[i]
         let big = i == 1 || i == 6 || i >= 11
         at_place(mut v, 50 + i, 7.0 + 82.0 * i.to_f64(), if big { 232.0 } else { 242.0 }) { mut v =>
-            picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 60.0 } else { 40.0 }, 82.0, BEND_INK)
+            picture_knob(mut v, m, x, index, name, "knob-metal-64", if big { 60.0 } else { 40.0 }, 82.0, 0x080d11)
         }
     }
     for i in 0..3 { phase_shape_face(mut v, m, x, i) }

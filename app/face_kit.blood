@@ -24,7 +24,7 @@ priv fn studio_dials(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64
     let at = left
     for (index, label, width) in items {
         at_place(mut v, 100 + index.to_u64(), at, top) { mut v =>
-            picture_knob(mut v, m, x, index, label, "knob-black-64", size, width, STUDIO_IVORY)
+            picture_knob(mut v, m, x, index, label, "knob-cream-64", size, width, STUDIO_IVORY)
         }
         at += width
     }
