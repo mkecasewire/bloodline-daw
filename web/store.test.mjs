@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
 import { createPreview } from './preview.js'
 import { openStore, whyRefused } from './store.js'
@@ -145,6 +146,21 @@ test('reusing an id cannot overwrite old audio, even for identical JSON', async 
   assert.equal(await s.readVersion(first.id), undefined)
   assert.equal(await s.restoreVersion(first.id), false)
   assert.equal(env.audioCount(), 1)
+})
+
+test('the time a file was recorded stays with its audio when the page closes, and goes with it', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, { ...audio(1), recorded: 12.5 })
+  await s.putSample(2, { ...audio(2), recorded: -1 })
+  await s.saveProject(song('both', [{ id: 1 }, { id: 2 }]))
+  s = await env.open()
+  assert.deepEqual(s.recorded(), [[1, 12.5]])
+  await s.saveProject(song('one', [{ id: 2 }]))
+  assert.deepEqual(s.recorded(), [])
+  // The version from when the page opened still had the audio.
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(env.stored().project.get('history').recorded.size, 0)
 })
 
 test('legacy numeric keys survive migration and a crash between staging audio and saving its project', async () => {
@@ -1084,6 +1100,23 @@ test('a second tab that opens a project file leaves the song of the first alone'
   assert.deepEqual(await other.project(), song('mine'))
 })
 
+test('portable plugin audio is scoped to its song, copied and removed with it', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('first'))
+  const first = s.song()
+  const records = [{ key: 'abc', data: Uint8Array.of(1, 2) }]
+  assert.ok(await s.openProject(song('second'), new Map(), undefined, undefined, records))
+  const second = s.song()
+  assert.deepEqual(await s.pluginSounds(), records)
+  assert.equal(await s.pluginSounds(first), undefined)
+  await s.keepPluginSounds(second, (old) => [...old, { key: 'def' }])
+  await s.copySong(second)
+  const other = (await s.songs()).find(({ id }) => id !== first && id !== second)
+  assert.equal((await s.pluginSounds(other.id)).length, 2)
+  await s.deleteSong(other.id)
+  assert.equal(await s.pluginSounds(other.id), undefined)
+})
+
 // The panel "Space".
 
 /** Locks as browsers have them, between the pages of one test. `closeAll` is what the end of a page does. */
@@ -1267,6 +1300,20 @@ test('stretched sound goes only if its recording is there, and never from under 
   const count = env.audioCount()
   await (await env.open(1)).makeRoom(copy, 'stretched')
   assert.equal(env.audioCount(), count)
+})
+
+test('a whole song has its finished stretches on request, and a deleted one is no missing recording', async () => {
+  const s = await browser().open()
+  await put(s, 'first', { used: [1, 2] })
+  await s.newSong()
+  await put(s, 'one', { used: [1], stretched: [[2, 1]] })
+  const id = s.song()
+  const read = () => s.wholeSong(id, undefined, undefined, { includeRenders: true })
+  assert.deepEqual((await read()).samples.get(2), tone(0.02))
+  await s.newSong()
+  await s.makeRoom(id, 'stretched')
+  const { samples, missing } = await read()
+  assert.deepEqual([[...samples.keys()], missing], [[1], 0])
 })
 
 test('a full disk, and a page that closes at any moment, leave everything or make the room', async () => {
@@ -1613,4 +1660,24 @@ test('versions of a backup come in one by one, share their audio, and one withou
   env.now += 31 * 24 * 60 * 60 * 1000
   await s.saveProject(song('changed', [{ id: 1 }]))
   assert.deepEqual((await s.versions()).filter(({ time }) => time <= old).map(({ id }) => id), [older])
+})
+
+test('a backup counts the versions whose data cannot be read', async () => {
+  const env = browser()
+  const s = await env.open()
+  for (const name of ['one', 'two', 'three']) {
+    await put(s, name, { used: [1] })
+    await s.keepVersion(name)
+  }
+  const [, two, one] = await s.versions()
+  env.stored().versions.set(two.id, Uint8Array.of(255))
+  env.stored().versions.delete(one.id)
+  const parts = []
+  const { saved, versions, lost } = await writeBackup({
+    songs: await s.songs(), read: s.wholeSong, history: { versions: s.versionsOf, audio: s.audio }, settings: {},
+    open: async () => ({ most: Infinity, put: async (data) => void parts.push(new Blob([data])), close() {}, async abort() {} }),
+  })
+  assert.deepEqual([saved, versions, lost], [1, 1, 2])
+  const { complete, songs } = await readBackup(new Blob(parts))
+  assert.deepEqual([complete, songs[0].versions.map(({ name }) => name)], [true, ['three']])
 })

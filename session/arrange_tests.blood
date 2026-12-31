@@ -205,3 +205,17 @@ test "long settings of plugins survive an arrangement, and a refused one leaves 
     other.tracks[0].effects.push(Device { id: 3, kind: 999999, on: true, params: [] })
     assert !s.arrange(move other) && s.texts.len() == 1 && s.save().contains(long)
 }
+
+test "clips of a song made elsewhere go on a track or into a cell, and keep their speed if they cannot follow" {
+    let (s, id) = with_sample()
+    let to = s.add_track("Mine") ?? 0
+    let row = s.add_row("One") ?? 0
+    let fast = Clip { tempo: 20.0, ..clip(7, id, 5.0, 1.0) }
+    let other = song([track(7)], [fast, clip(7, id, 9.0, 1.0)])
+    let made = s.put_clips_of(other, to, 2.0)
+    assert [(c.track, c.start, c.tempo) for c in s.project().clips] == [(to, 2.0, 0.0), (to, 6.0, 0.0)] && made.len() == 2
+    assert s.put_cell_of(other, row, to).is_some() && s.project().cells.len() == 1
+    let before = s.save()
+    assert s.put_clips_of(other, 99, 0.0).is_empty() && s.put_clips_of(song([], []), to, 0.0).is_empty() && s.put_cell_of(other, 99, to).is_none()
+    assert s.save() == before
+}

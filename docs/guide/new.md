@@ -8,6 +8,62 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
+  and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
+  [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
+- **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
+  menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
+  Read more in [The arrangement](arrangement.md).
+- **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
+  chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
+  [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
+- **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
+  [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
+- **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument and effects
+  below the tracks. Tracks saved as a set can join the open song too. Read more in [From Ableton Live](ableton.md).
+- **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
+  beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
+  in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
+  you like and play it. Read more in [Instruments](instruments.md).
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+  and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
+- **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
+  Read more in [Notes](notes.md).
+- **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
+  first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
+- **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
+  Read more in [Shortcuts](shortcuts.md).
+- **Keep a live voice at one level.** The new effect **Steady level** rides the volume of a microphone, a stream or a group of
+  voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
+- **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
+  [Play on a surface](app) Read more in [Play an instrument](playing.md).
+- **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
+  hollow instrument. See [Mixing](mixing.md).
+- **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
+  key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
+  half as fast. Read more in [Notes](notes.md).
+- **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
+  answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
+- **Start from forty more rhythms and melodies.** The effect on notes **Step pattern** now has 52 bass lines, arpeggios, chord rhythms
+  and melodies, each with a **Listen** button. They follow the chord you hold. [Effects of the track](app) Read more in
+  [Play and record](playing.md).
+- **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
+  Read more in [Files](files.md).
+- **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see
+  sounds you starred there or in the finder. [Saving and sharing sounds](sound.md)
+- **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
+  choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
+  [Save your own sounds](sound.md)
 - **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings
   start slowly or quickly. See [Mixing](mixing.md).
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
@@ -31,6 +87,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
   settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
+- **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup
+  for a computer without the plugins. Read more in [VST3 plugins](plugins.md).
 - **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
   shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
   ring-on release. Read more in [Instruments](instruments.md).
@@ -210,7 +268,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected
   device. The sustain pedal works there too. See [Instruments](instruments.md).
-- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
+- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5`, `.gpx` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
   older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).
@@ -254,7 +312,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   makes small differences in time, strength and length, the same each time the song plays.
   Read more in [Writing notes](notes.md).
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
-  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  rolls, before any instrument. Start from a ready pattern or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
   fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a
@@ -412,6 +470,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Pull drawbars on the Organ.** Pull them with the pointer or type a registration such as 88 8000 000. The Electric piano shows its
+  hammer and pickup, and SF2 and SFZ instruments show which keys play what. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
+- **Play any instrument with the pointer.** Two octaves of keys are now below every instrument, and they show the notes that sound.
+  [Keys below the instrument on or off](app) Read more in [Instruments](instruments.md).
 - **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
   Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
 - **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
@@ -433,6 +496,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
+- **Play the drum machine on its pads.** Sixteen large pads play when you press them and light up with the song. Right-click one to
+  rename, copy, swap or clear it. Beside them are the sound of the pad with its start and end to drag, its layers, and the level and pan
+  of all pads. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Bloodline in German, Spanish or Dutch.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
   preferences and parts of the menus, and nobody has checked the translations yet.
 - **Launch Bloodline Companion App.** On Windows, this button at the top starts the companion that runs your VST3 plugins. If you don't

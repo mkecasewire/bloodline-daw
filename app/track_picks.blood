@@ -86,6 +86,7 @@ pub fn Model.duplicate_tracks(mut m: Model, all: Vec<u32>) {
     if made.len() < ids.len() { m.notice = "Not all tracks could be duplicated. The project is full." }
     if made.is_empty() { return }
     choose_track(mut m, made[made.len() - 1])
+    m.follow_dock(made[made.len() - 1])
     m.tracks_picked = made
 }
 

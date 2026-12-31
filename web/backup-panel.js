@@ -107,7 +107,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
     add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
-    add(add(body, 'p'), 'small', 'Sound that VST3 plugins have processed stays out: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
+    add(add(body, 'p'), 'small', 'If finished sound of VST3 plugins is available, you can choose to include it in the next step.')
     measured ??= measure()
     const place = add(body, 'p')
     const { box: earlier } = tick(place, 'Earlier versions of the songs', chosen ?? false)

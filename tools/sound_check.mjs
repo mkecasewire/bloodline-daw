@@ -90,6 +90,14 @@ const songs = [
     effects: [{ id: 50, kind: 40, on: true, key: 102, key_before: true, params: [12, -45, 10, 150, 20, 12000, 0, 0, 100] }],
     lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 18 }] }],
   }, { mute: true, clips: [{ start: 0.5, dur: 0.4 }] }] },
+  { name: 'Steady level with automation', live: true, stereo: true, seconds: 2, project: { next_id: 100 }, tracks: [{
+    clips: [{ dur: 2 }],
+    effects: [{ id: 50, kind: 49, on: true, params: [-20, 24, 24, 2, -45, 6, 100] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -36 }, { beat: 2, value: -12 }] }],
+  }] },
+  { name: 'Steady level above another track, exported', seconds: 2, project: { next_id: 100 }, tracks: [{ gain: 0.3, clips: [{ dur: 2 }],
+    effects: [{ id: 50, kind: 49, on: true, key: 102, key_before: true, params: [-30, 24, 24, 2, -60, 9, 90] }],
+  }, { clips: [{ start: 0.5, dur: 1 }] }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
@@ -135,7 +143,8 @@ const songs = [
     clips: [{ sample: 900, dur: 4, tempo: 60 }],
   })).concat({ gain: 0 }) },
   // A beat for every drum and cymbal of the acoustic kit, with its pair above and its room. All is over when the song ends.
-  { name: 'Acoustic drums', seconds: 4, notes: [
+  // Its name has no "drum" in it: the clip of a recording called so begins with a stretch mode that notes cannot have.
+  { name: 'Acoustic kit', seconds: 4, notes: [
     { id: 920, notes: [35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59].flatMap((key, i) => [i / 8, 0.1, key, 0.8, 0]) },
   ], project: { next_id: 1000 }, tracks: [
     { instrument: { id: 930, kind: 118, on: true, params: [0, 0.7, 0.6, 0.5, 0.46, 1, 0, 0.15, 1, 0.3, 0.5, 0.9, 0.7, 0.6, 0.3, 0.7,

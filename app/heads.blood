@@ -12,7 +12,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
             let wide = m.heads_w() == HEADS_W
             // There is no room for both.
-            if !p.tracks.view_of().any({ t => t.solo }) { if wide && !p.tracks.is_empty() {
+            if !m.any_solo() { if wide && !p.tracks.is_empty() {
                 button(mut v, "views", "Tracks…", if m.views_h() > 0.0 { .On } else { .Plain }, 56.0, 22.0, false, Msg.Views { msg: .Toggle })
                 v.describe(if m.views_h() > 0.0 { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows only the tracks you choose, or all again")
             } else if p.tracks.is_empty() || m.reduced() { v.text("text", "Tracks", title) } } else { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
@@ -73,6 +73,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
             block(mut v, indent - 12.0, 0.0, 3.0, tall, track_colour(parent.colour))
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
+        draw_together(mut v, t, indent, tall)
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
         // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
         let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)
@@ -80,7 +81,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.${m.together_text(t)}")
         v.on_input(|move e| { pointer(m, e, .Head { id }) })
         v.row("controls", ui.Box { h: px(tall), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: if folded { 1.0 } else { 6.0 }, right: 8.0, bottom: 0.0 } }) { mut v =>
@@ -95,7 +96,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let hidden = if folded { m.autos_of(id).len() } else { 0 }
-                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
+                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind.clone() } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
                             let room = if status.is_empty() || narrow { wide } else { wide - 42.0 }
                             let name = if narrow && m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }
                             write(mut v, name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))

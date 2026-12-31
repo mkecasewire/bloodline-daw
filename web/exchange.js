@@ -18,7 +18,7 @@ function recordings(json) {
  * Puts the JSON of `Session.export_tracks` into a Blob with the audio it lists. `read(id)` resolves to a sample, or to
  * nothing. `missing` holds the names of recordings that could not be read.
  */
-export async function packTracks(json, read) {
+export async function packTracks(json, read, plugins) {
   const samples = new Map()
   const missing = []
   for (const { id, name } of recordings(json)) {
@@ -26,12 +26,12 @@ export async function packTracks(json, read) {
     if (sample) samples.set(id, sample)
     else missing.push(name)
   }
-  return { file: await pack(TRACKS_ENTRY, json, samples), missing }
+  return { file: await pack(TRACKS_ENTRY, json, samples, plugins), missing }
 }
 
 /** Unpacks a Blob of `packTracks` into `{ json, samples }`. Throws an Error for the user if it is anything else. */
 export async function unpackTracks(blob) {
-  const { json, samples } = await unpack(
+  const { json, samples, plugins } = await unpack(
     TRACKS_ENTRY,
     blob,
     PROJECT_ENTRY,
@@ -44,7 +44,7 @@ export async function unpackTracks(blob) {
     if (!sameFormat(item, describe(sample))) throw Error('This file is damaged (its audio does not match its tracks).')
     listed.set(item.id, sample)
   }
-  return { json, samples: listed }
+  return { json, samples: listed, ...(plugins && { plugins }) }
 }
 
 const describe = ({ rate, channels }) => ({ rate, channels: channels.length, frames: channels[0].length })

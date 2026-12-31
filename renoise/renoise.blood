@@ -10,6 +10,8 @@ pub struct Zone {
     pub high: u8
     pub soft: u8
     pub loud: u8
+    /// The first frame of the part that repeats, and the one after its last, in frames of the file.
+    pub loop_part: Option<(u64, u64)> = .None
 }
 
 /// One instrument and sample offset on one output track, plus the track mix envelopes.
@@ -99,7 +101,17 @@ priv fn key(d: dawproject.Doc, node: u32, name: str, fallback: f64) -> u8 {
     std.f64.clamp(number(text(d, node, name), fallback), 0.0, 127.0).to_u8()
 }
 
+// The part of a sample that repeats, if any.
+priv fn loop_part(d: dawproject.Doc, sample: u32) -> Option<(u64, u64)> {
+    let mode = text(d, sample, "LoopMode")
+    if mode != "Forward" && mode != "Backward" && mode != "PingPong" { return .None }
+    let from = std.f64.clamp(number(text(d, sample, "LoopStart"), 0.0), 0.0, 1e9).to_u64()
+    let to = std.f64.clamp(number(text(d, sample, "LoopEnd"), 0.0), 0.0, 1e9).to_u64()
+    if from < to { .Some((from, to)) } else { .None }
+}
+
 priv fn instruments(mut song: Song, d: dawproject.Doc, root: u32) fails { dawproject.Refused } {
+    let (turning, ending) = (0u64, 0u64)
     for inst in d.all(d.child(root, "Instruments"), "Instrument") {
         let i = song.instruments.len()
         if i >= 256 { fail refuse("There are too many Renoise instruments.") }
@@ -118,10 +130,17 @@ priv fn instruments(mut song: Song, d: dawproject.Doc, root: u32) fails { dawpro
             if high < low || loud < soft { fail refuse("A Renoise sample zone is reversed.") }
             let root_key = key(d, map, "BaseNote", 48.0).to_f64()
             song.files.push("Instrument $i / Sample ${zones.len()}")
-            zones.push(Zone { file: song.files.len() - 1, root: root_key, low, high, soft, loud })
+            let part = loop_part(d, sample)
+            if part.is_some() {
+                if text(d, sample, "LoopMode") != "Forward" { turning += 1 }
+                if text(d, sample, "LoopRelease") == "true" { ending += 1 }
+            }
+            zones.push(Zone { file: song.files.len() - 1, root: root_key, low, high, soft, loud, loop_part: part })
         }
         song.instruments.push(move zones)
     }
+    if turning > 0 { leave(mut song, "the way back of ${if turning == 1 { "1 loop, which plays" } else { "$turning loops, which play" }} forward instead") }
+    if ending > 0 { leave(mut song, "the end of ${if ending == 1 { "1 loop" } else { "$ending loops" }} at the end of a note, where the sample would play on") }
 }
 
 priv fn tracks(mut song: Song, d: dawproject.Doc, root: u32) fails { dawproject.Refused } {

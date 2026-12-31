@@ -123,7 +123,7 @@ fn Doc.is(d: Doc, n: u32, name: str) -> bool {
 
 fn Doc.name(d: Doc, n: u32) -> str {
     let x = d.nodes[n.to_u64()]
-    std.text.from_utf8_slice(d.data[x.name.to_u64()..x.name_end.to_u64()]) catch { std.Malformed => "" }
+    std.text.from_utf8_slice(d.data[x.name.to_u64()..x.name_end.to_u64()]) catch { std.Malformed => return "" }
 }
 
 fn Doc.children(d: Doc, n: u32) -> Vec<u32> {

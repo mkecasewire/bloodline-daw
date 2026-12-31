@@ -58,7 +58,13 @@ project first, so that one folder is enough.
 | Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
 | Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
 | Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, and up to six connections from the envelopes and LFOs. It uses our tables, so it sounds different |
-| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Drift | The Synth, with both oscillators, noise, the envelopes, the low-pass filter with what moves it, glide and the voice modes |
+| Meld | The Synth, if its engines play basic shapes or swarms. It takes the envelope and the filter of the louder engine |
+| Collision | Struck, for Beam, Marimba, Plate, Pipe and Tube with a mallet. One of the two resonators comes along, with its decay, material, hit position and tuning |
+| Tension | Strings, for strings that are plucked or hit once: position, stiffness, damping, decay and the mix of the body |
+| Electric | The electric piano, with the stiffness of its hammer, the distance of its pickup, tuning and volume |
+| Impulse | The drum machine with its recordings: tuning, start, decay, low-pass filter, pan and volume. Stretch and Drive are left out |
+| Other instruments of Live, and these six where a set stores them in a form that we do not know | A sound that fits the name of the track, mostly from the Synth |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | A chain selector that moves, directly or by a macro | Volume automation on the tracks of the rack, with slopes where chains blend. A launcher clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
@@ -103,6 +109,16 @@ Drop several presets together to choose which to keep in **My sounds**. The name
 If sounds, MIDI files or sheet music lie beside a preset, Bloodline imports those and names the preset as skipped. Then drop the preset alone.
 For presets with recordings or a mix of instruments and effects, drop one at a time on the arrangement. Third-party plugins
 in presets are left out.
+
+## Drop a Live clip
+
+Drop an `.alc` file on a track, or on a cell of the launcher, and its clip lands there. Drop it below the tracks and it comes on a
+new track, with its instrument, effects and mixer settings. Choose a folder for missing recordings as you would for a set, then
+click **Import**. A clip without its recording is silent, and **Project audio** lists
+the recording as **Missing**. **Undo** takes back the whole edit. Drop one clip at a time.
+
+Tracks that you dragged out of Live as a set of their own can go into the open song: drop the `.als` file and click
+**Add to this song**. Several tracks come in as a group. Clips of the Session View then lie one scene after the other on the tracks.
 
 ## Look through all your sets
 

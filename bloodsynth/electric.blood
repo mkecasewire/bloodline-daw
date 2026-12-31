@@ -3,30 +3,272 @@
 namespace bloodsynth
 
 /// Set this to true together with the sounds. Until then the instrument stays silent and offers none of them.
-const ELECTRIC_BUILT: bool = false
+const ELECTRIC_BUILT: bool = true
+
+/// Slow movements are worked out this often, in frames, and joined by straight lines.
+const ELECTRIC_BEAT: u64 = 8
+
+// What moves slowly in a voice.
+const E_D: u64 = 0
+const E_LEFT: u64 = 1
+const E_RIGHT: u64 = 2
+const E_SLOW: u64 = 3
+const E_FAST: u64 = 4
+const E_WAVE: u64 = 5
+const E_EDGE: u64 = 6
+const E_STRIKE: u64 = 7
+const E_PRESSURE: u64 = 8
+const E_BODY: u64 = 9
+
+// A moving low-pass filter and saturation at the higher rate, then every second value through the
+// symmetric half-band filter, split into one middle tap and four odd pairs.
+priv struct ElectricChannel {
+    a: f32 = 0.0
+    b: f32 = 0.0
+    dc: audio.CytomicSvf = audio.CytomicSvf {}
+    odd: [f32; 8] = [0.0; 8]
+    even: [f32; 4] = [0.0; 4]
+}
+
+// `g` is the tangent of the cutoff and `k` the damping.
+@inline
+priv fn ElectricChannel.shape(mut c: ElectricChannel, x: f32, g: f32, k: f32, drive: f32) -> f32 {
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let v3 = x - c.b
+    let v1 = a1 * (c.a + g * v3)
+    let v2 = c.b + g * v1
+    c.a = 2.0 * v1 - c.a
+    c.b = 2.0 * v2 - c.b
+    audio.tanh7(v2 * drive)
+}
+
+@inline
+priv fn ElectricChannel.halve(mut c: ElectricChannel, a: f32, b: f32, i: u64) -> f32 {
+    let center = c.even[(i + 1) % 4]
+    c.even[i % 4] = a
+    c.odd[i % 8] = b
+    0.5 * center
+        + 0.29858 * (c.odd[(i + 4) % 8] + c.odd[(i + 5) % 8])
+        - 0.05887 * (c.odd[(i + 3) % 8] + c.odd[(i + 6) % 8])
+        + 0.010956 * (c.odd[(i + 2) % 8] + c.odd[(i + 7) % 8])
+        - 0.000666 * (c.odd[(i + 1) % 8] + c.odd[i % 8])
+}
+
+@inline
+fn electric_curve(t: f32) -> f32 {
+    let x = std.num.min(t, 1.0f32)
+    x * x * (3.0 - 2.0 * x)
+}
+
+priv struct ElectricVoice {
+    patch: u64 = 0
+    // Frames since the start, and when the key went up.
+    age: u64 = 0
+    let_go: Option<u64> = .None
+    // What the share in the chorus still weighs, while a stolen voice fades.
+    fading: bool = false
+    fade: f32 = 1.0
+    place: f32 = 0.0
+    touch: ElectricTouch = ElectricTouch { gate: 0.0, attack: 1.0, decay: 1.0, release: 1.0, sustain: 0.0 }
+    osc: ElectricOsc = ElectricOsc {}
+    left: ElectricChannel = ElectricChannel {}
+    right: ElectricChannel = ElectricChannel {}
+    tone: f32 = 0.0
+    color: f32 = 0.0
+    punch: f32 = 0.0
+    drive: f32 = 0.0
+    kick: f32 = 0.0
+    level: f32 = 0.0
+    onset: f32 = 1.0
+    now: [f32; 10] = [0.0; 10]
+    next: [f32; 10] = [0.0; 10]
+}
+
+// One chorus with what the voices send into it. It gives only the wet sound.
+priv struct ElectricChorus {
+    chorus: audio.EnsembleChorus
+    left: [f32; 32] = [0.0; 32]
+    right: [f32; 32] = [0.0; 32]
+    // Frames until what was sent has passed through.
+    left_over: u64 = 0
+}
+
+// `over` is how many values are worked out for each frame, and `inner` how many in a second.
+@derive(Copy)
+priv struct ElectricClock { rate: f64, over: u64, inner: f64 }
 
 /// Basses, leads and pads, sounds 60 to 89.
 struct Electric {
-    rate: f64
+    clock: ElectricClock
+    voices: Vec<ElectricVoice>
+    // The three kinds: Juno I, Juno II and Solina.
+    choruses: Vec<ElectricChorus>
 }
 
 /// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
-fn Electric.new(rate: f64) -> Electric { Electric { rate } }
+fn Electric.new(rate: f64) -> Electric {
+    // Above 64 kHz the output rate is high enough for the saturation.
+    let over = if rate > 64000.0 { 1u64 } else { 2u64 }
+    let choruses: Vec<ElectricChorus> = Vec.with_capacity(3)
+    for mode in [audio.EnsembleMode.JunoI, audio.EnsembleMode.JunoII, audio.EnsembleMode.Solina] {
+        choruses.push(ElectricChorus { chorus: audio.EnsembleChorus.new_at_sr(mode, 1.0, rate.to_f32()) })
+    }
+    let clock = ElectricClock { rate, over, inner: rate * over.to_f64() }
+    Electric { clock, voices: Vec.from_fn(SLOTS) { _ => ElectricVoice {} }, choruses: move choruses }
+}
 
 /// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
-fn Electric.start(mut g: Electric, slot: u64, s: Stroke) { let _ = (slot, s.sound) }
+fn Electric.start(mut g: Electric, slot: u64, s: Stroke) {
+    let patch = s.sound - 60
+    let p = ELECTRIC_PATCHES[patch]
+    let touch = electric_touch(p, s)
+    let velocity = s.velocity.to_f32()
+    let pick = s.pick().to_f32()
+    let bright = s.bright.to_f32()
+    let osc = ElectricOsc { random: s.seed }
+    osc.ratio = match p.source {
+        .Fifth => 1.5
+        .Snap => 7.036
+        .Quartz => 3.528
+        .Garden => 5.013
+        _ => 4.028
+    }
+    // The middle and the sub start alike every time, so that repeated bass notes do not cancel.
+    osc.left += 0.035 * s.pick()
+    osc.right += 0.021 * s.pick()
+    if pick != 0.0 { osc.partial = audio.wrap01(0.067 * pick).to_f64() }
+    let grit = 0.78f32 + s.grit.to_f32() * 1.1
+    let dc = audio.CytomicSvf.new_at_sr(12.0, 0.707, g.clock.rate.to_f32())
+    let v = ElectricVoice {
+        patch, touch, osc: move osc, left: ElectricChannel { dc }, right: ElectricChannel { dc }, place: s.place.to_f32()
+        tone: (bright - 0.6) * 1.97 + (velocity - 0.8) * 1.23 - (s.warm.to_f32() - 0.5) * 0.54
+        color: (0.43 + 0.72 * velocity) * (0.49 + 0.85 * bright) * touch.color
+        punch: (0.53 + s.punch.to_f32() * 0.94) * (0.52 + 0.6 * velocity)
+        drive: p.drive * grit * (0.88 + 0.15 * velocity) * touch.drive
+        kick: s.punch.to_f32() - 0.5
+        level: p.gain * velocity * (1.18 - 0.225 * velocity) / std.f32.sqrt(grit) * touch.level
+        onset: 0.62 * touch.attack + std.num.min(5100.0f32, 0.41 * touch.decay)
+    }
+    g.voices[slot] = move v
+}
 
 /// The key goes up. A sound that rings by itself may go on.
-fn Electric.release(mut g: Electric, slot: u64) { let _ = slot }
+fn Electric.release(mut g: Electric, slot: u64) {
+    if g.voices[slot].let_go is .None { g.voices[slot].let_go = .Some(g.voices[slot].age) }
+}
+
+/// The voice fades out in five milliseconds, and so does its share in the chorus.
+fn Electric.fade(mut g: Electric, slot: u64) { g.voices[slot].fading = true }
+
+// The slow movements at `age` frames.
+priv fn electric_aim(g: ElectricClock, v: ElectricVoice, p: ElectricPatch, age: u64, ratio: f64) -> [f32; 10] {
+    // Everything that decays counts in frames of 48 kHz.
+    let time = age.to_f64() / g.rate
+    let sample = (time * 48000.0).to_f32()
+    let edge = audio.fast_exp(-sample / v.touch.decay)
+    let strike = audio.fast_exp(-sample / (if p.source == .Drop { 493.0 } else { 959.0 }))
+    let pressure = audio.fast_exp(-sample / v.onset)
+    let slow = electric_wave(0.119 * time + 0.073)
+    let wave = electric_wave(p.rate.to_f64() * time + 0.071 * slow.to_f64() + v.touch.motion.to_f64())
+    let fast = electric_wave(5.19 * time + 0.062 * wave.to_f64())
+    let vibrato = p.vibrato * fast * electric_curve(time.to_f32() * 3.18) * 0.01
+    let wow = if p.source == .Tape || p.source == .Haze { 0.128 * wave + 0.044 * electric_wave(8.09 * time) } else { 0.0 }
+    let away = vibrato + wow + p.bend * v.punch * strike
+    let hz = std.f64.clamp(440.0 * std.f64.exp2((v.place + away - 69.0).to_f64() / 12.0) * ratio, 8.0, 0.42 * g.rate)
+    let cut = p.cutoff * audio.fast_exp2((v.place - 57.0) * 0.047 + v.tone + p.sweep * edge * v.punch
+        + p.motion * wave + v.touch.cutoff + v.touch.opening * pressure)
+    let fc = std.num.max(std.num.min(cut, 12700.0f32).to_f64(), 1.22 * hz)
+    let pan = (p.motion * slow * 0.098).to_f64()
+    let left = std.num.min(fc * (1.0 + pan), 0.42 * g.inner)
+    let right = std.num.min(fc * (1.0 - pan), 0.42 * g.inner)
+    let body = audio.fast_exp(-std.num.max(0.0f32, sample - v.touch.attack) / v.touch.decay)
+    [(hz / g.inner).to_f32(), std.f64.tan(std.f64.PI * left / g.inner).to_f32(), std.f64.tan(std.f64.PI * right / g.inner).to_f32(),
+     slow, fast, wave, edge, strike, pressure, body]
+}
+
+priv fn electric_wave(turns: f64) -> f32 { electric_sine((turns - std.f64.floor(turns)).to_f32()) }
 
 /// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds. The number of frames depends on
 /// the computer: count your own frames for anything that changes slowly. `ratio` is the pitch wheel, 1 at rest.
 fn Electric.render(mut g: Electric, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
-    let _ = (slot, ratio)
-    false
+    let kind = match ELECTRIC_PATCHES[g.voices[slot].patch].chorus { .JunoII => 1u64, .Solina => 2u64, _ => 0u64 }
+    electric_render(g.clock, mut g.voices[slot], mut g.choruses[kind], ratio, mut left, mut right)
+}
+
+priv fn electric_render(g: ElectricClock, mut v: ElectricVoice, mut chorus: ElectricChorus, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
+    let p = ELECTRIC_PATCHES[v.patch]
+    let unit = (48000.0 / g.rate).to_f32()
+    let inner = g.inner.to_f32()
+    // As the pitch would be at 48 kHz: a lower rate has room for fewer harmonics.
+    let room = inner * std.num.max(1.0f32, unit)
+    let hiss = std.f32.sqrt(inner / 96000.0)
+    let k = 1.0 / p.resonance
+    let damping = std.num.min(1.0f32, 330.0 / p.release)
+    let drift = p.drift * 0.00057762
+    let dry = audio.fast_sin01(0.25 + 0.25 * p.mix)
+    let wet = audio.fast_sin01(0.25 * p.mix)
+    let fade_step = 200.0 / g.rate.to_f32()
+    if v.age == 0 { v.next = electric_aim(g, v, p, 0, ratio) }
+    if p.mix > 0.0 { chorus.left_over = (0.02 * g.rate).to_u64() }
+    for i in 0..left.len() {
+        let beat = v.age % ELECTRIC_BEAT
+        if beat == 0 {
+            v.now = v.next
+            v.next = electric_aim(g, v, p, v.age + ELECTRIC_BEAT, ratio)
+        }
+        let x = beat.to_f32() / ELECTRIC_BEAT.to_f32()
+        let c = [0.0f32; 10]
+        for j in 0..10u64 { c[j] = v.now[j] + (v.next[j] - v.now[j]) * x }
+        let sample = v.age.to_f32() * unit
+        let m = ElectricMotion {
+            d: c[E_D], hz: c[E_D] * room, hiss, drift, edge: c[E_EDGE], strike: c[E_STRIKE], color: v.color
+            slow: c[E_SLOW], fast: c[E_FAST], wave: c[E_WAVE], emphasis: c[E_PRESSURE] * v.touch.edge
+        }
+        if beat == 0 { v.osc.shape(p.source, m, inner) }
+        let drive = v.drive * (1.0 + v.kick * c[E_STRIKE])
+        let (mid, side) = electric_excite(mut v.osc, p.source, m)
+        let l = v.left.shape(mid + side, c[E_LEFT], k, drive)
+        let r = v.right.shape(mid - side, c[E_RIGHT], k, drive)
+        if g.over == 2 {
+            let (mid, side) = electric_excite(mut v.osc, p.source, m)
+            l = v.left.halve(l, v.left.shape(mid + side, c[E_LEFT], k, drive), v.age)
+            r = v.right.halve(r, v.right.shape(mid - side, c[E_RIGHT], k, drive), v.age)
+        }
+        if v.let_go is .None && sample >= v.touch.gate { v.let_go = .Some(v.age) }
+        // The release starts from wherever the envelope is.
+        let tail = 1.0f32
+        if v.let_go is .Some(at) { tail -= (v.age - at).to_f32() * unit / v.touch.release }
+        if tail <= 0.0 { return false }
+        let env = electric_curve(sample / v.touch.attack) * (v.touch.sustain + (1.0 - v.touch.sustain) * c[E_BODY])
+        let scale = v.level * env * tail * tail * (1.0 - damping * (1.0 - tail)) * (1.0 + (v.touch.transient - 1.0) * c[E_PRESSURE])
+        l = v.left.dc.step(.HighPass, l) * scale
+        r = v.right.dc.step(.HighPass, r) * scale
+        left[i] += l * dry
+        right[i] += r * dry
+        if p.mix > 0.0 {
+            if v.fading { v.fade = std.num.max(0.0f32, v.fade - fade_step) }
+            chorus.left[i] += l * wet * v.fade
+            chorus.right[i] += r * wet * v.fade
+        }
+        v.age += 1
+    }
+    true
 }
 
 /// The chorus over all voices of this group together. Changes the frames in place, and says whether it still sounds.
 fn Electric.finish(mut g: Electric, mut left: [f32], mut right: [f32]) -> bool {
-    false
+    let sounds = false
+    for c in mut g.choruses {
+        if c.left_over == 0 { continue }
+        for i in 0..left.len() {
+            let (l, r) = c.chorus.step(c.left[i], c.right[i])
+            left[i] += l
+            right[i] += r
+            c.left[i] = 0.0
+            c.right[i] = 0.0
+        }
+        c.left_over -= std.num.min(c.left_over, left.len())
+        if c.left_over > 0 { sounds = true }
+    }
+    sounds
 }

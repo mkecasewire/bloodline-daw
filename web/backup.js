@@ -22,7 +22,7 @@ const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decoder = new TextDecoder()
 
 // What of the settings belongs to the person and not to this computer, and what each may be.
-const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
+const PERSONAL = { theme: 'string', size: 'number', motion: 'string', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
@@ -87,7 +87,8 @@ function createTar(put, time) {
  * those of a song and `audio(keys)` their recordings, as the store does. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
  * `signal` is aborted. `templates` are rows with a name, and `template(id)` gives the file of one. Returns `{ files, saved,
  * missing, failed, versions, lost }`: `missing` counts recordings, `failed` names
- * songs and templates, `versions` counts those that went in and `lost` those that could not be read.
+ * songs and templates, `without` those (if any) that had room only without `plugins`, the sound of plugins that `read` gave;
+ * `versions` counts those that went in and `lost` those that could not be read.
  */
 export async function writeBackup({ songs, read, history, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
   const result = { files: 0, saved: 0, missing: 0, failed: [], versions: 0, lost: 0 }
@@ -125,6 +126,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       const fresh = new Map([...links].filter(([, key]) => !places.has(key)).map(([id, key]) => [key, id]))
       let packed, audio
       try {
+        if (!json) throw Error('its saved song is damaged')
         audio = await history.audio(fresh.keys())
         packed = archive(PROJECT_ENTRY, json, new Map([...audio].map(([key, sample]) => [fresh.get(key), sample])))
       } catch (error) {
@@ -154,7 +156,13 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       let packed
       try {
         if (!song) throw Error('it is gone')
-        packed = archive(PROJECT_ENTRY, song.json, song.samples)
+        try {
+          packed = archive(PROJECT_ENTRY, song.json, song.samples, song.plugins)
+        } catch (error) {
+          if (!song.plugins) throw error
+          packed = archive(PROJECT_ENTRY, song.json, song.samples)
+          ;(result.without ??= []).push(row.name)
+        }
       } catch (error) {
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue

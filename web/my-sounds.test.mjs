@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { packSounds } from './sound-file.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
 
 const bytes = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -79,6 +80,7 @@ function page(recordings = new Map()) {
     chosen: () => bytes(list),
     // The panel of the app shows what it can read.
     open(json) {
+      at.matches = parse(json).matches
       at.offer = parse(json).sounds.map((text) => JSON.parse(text)).filter(({ sounds }) => sounds[0]?.name)
       return at.offer.length > 0
     },
@@ -286,6 +288,35 @@ test('a sound of an open file is played at the rate of the output, and one that 
   assert.deepEqual([at.sounds.onPreview(5, false), at.sounds.onPreview(id, false), at.messages, at.sounds.playing()], [false, true, ['ended'], 0])
 })
 
+test('a plan without recordings is heard while no file is open', async () => {
+  fakeDisk()
+  const at = page()
+  at.plan = new Float64Array(200)
+  await at.sounds.hear()
+  assert.deepEqual([at.made.length, at.made[0]?.samples, at.played.at(-1)], [1, [], 'play'])
+  at.sounds.hush()
+  assert.equal(at.sounds.playing(), 0)
+})
+
+test('library details survive a stale window and a file round trip with the original recording', async () => {
+  fakeDisk()
+  const first = await withBell()
+  const second = page()
+  await second.sounds.start()
+  const saved = { ...bell.sounds[0], favourite: true, folder: 'Keys', tags: 'soft glass' }
+  first.change({ ...bell, sounds: [saved] })
+  await first.sounds.keep()
+  second.change({ ...bell, sounds: [{ ...bell.sounds[0], folder: 'Other' }] })
+  await second.sounds.keep()
+  assert.match(second.messages.pop(), /another tab/)
+  assert.deepEqual(second.list().sounds, [saved])
+  await second.sounds.save()
+  second.sounds.open(second.files[0])
+  await settled()
+  assert.deepEqual(second.offer[0].sounds, [saved])
+  assert.equal(second.offer[0].samples[0].name, 'bell')
+})
+
 test('a large plugin preset comes back from the backup file with its class and settings', async () => {
   fakeDisk()
   const at = page()
@@ -301,4 +332,17 @@ test('a large plugin preset comes back from the backup file with its class and s
   await other.jobs()
   await other.add(1)
   assert.deepEqual(other.sounds.preset(0), plugin)
+})
+
+test('the offer distinguishes different takes even if file and library ids and descriptions agree', async () => {
+  fakeDisk()
+  const at = await withBell()
+  for (const value of [0.25, 0.5]) {
+    const incoming = { ...bell, sounds: [{ ...bell.sounds[0], tags: 'soft' }] }
+    const file = await packSounds(bytes(incoming), new Map([[1, tone(value)]]))
+    at.sounds.open(Object.assign(file, { name: 'Bell.bloodsounds' }))
+    await at.jobs()
+    assert.deepEqual(at.matches, value === 0.5 ? [{ incoming: 1, stored: 1 }] : [])
+    assert.deepEqual(at.list(), bell)
+  }
 })
