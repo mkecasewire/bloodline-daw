@@ -265,10 +265,10 @@ priv fn own_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32,
     v.col("own", ui.Box { w: px(w), h: px(h), gap: 4.0 }) { mut v =>
         v.rect("space", ui.Box { h: px(14.0) })
         button(mut v, "make", "Own table…", .Plain, w, 23.0, false, Msg.OwnTable { msg: .Choose { side } })
-        v.describe(0, "Make a table of a recording. You can also drop the file here.")
+        teach(mut v, m, .OwnTable, 0, "Make a table of a recording. You can also drop the file here.")
         let there = own_table_of(m, x.id, side).is_some()
         button(mut v, "save", "Save as WAV", if there { .Plain } else { .Off }, w, 23.0, false, Msg.OwnTable { msg: .Save { side } })
-        v.describe(if there { 0 } else { ui.DISABLED }, if there { "Save the own table of this oscillator" } else { "This oscillator has no own table" })
+        teach(mut v, m, .SaveTable, if there { 0 } else { ui.DISABLED }, if there { "Save the own table of this oscillator" } else { "This oscillator has no own table" })
     }
 }
 
@@ -339,7 +339,7 @@ priv fn table_slider(mut v: ui.View<Msg>, t: OwnTables, end: TableEnd, name: str
             block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", name, .Fill, .Fill, clear, Msg.OwnTable { msg: .LetGo })
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.OwnTable { msg: .Nudge { end, up } }) }
             v.on_input(|move e| {
                 let slide = Msg.OwnTable { msg: .Slide { end, at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }

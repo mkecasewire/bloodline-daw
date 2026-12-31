@@ -38,21 +38,30 @@ fn Line.still(mut l: Line) {
 
 /// The weights of a filter: for each four outputs, those of every input at every place, the oldest first. Its outputs can be of several
 /// `parts`, of which each begins a new group of four.
-priv struct Weights { shape: Filter, groups: u64, w: Vec<simd<f32, 4>>, add: Vec<simd<f32, 4>> }
+/// `reach` says for each four outputs which input is the first that they read, how many they read and where their weights begin.
+priv struct Weights { shape: Filter, groups: u64, w: Vec<simd<f32, 4>>, add: Vec<simd<f32, 4>>, reach: Vec<(u64, u64, u64)> }
 
 priv fn new_weights(shape: Filter, parts: u64, words: [f32], mut at: u64) -> Weights {
     let size = shape.outputs / parts
     let wide = (size + 3) / 4
     let groups = parts * wide
-    let each = shape.kernel * shape.inputs
-    let w: Vec<simd<f32, 4>> = Vec.with_capacity(groups * each)
-    for g in 0..groups { for k in 0..shape.kernel { for i in 0..shape.inputs {
-        let four: [f32; 4] = [0.0f32; 4]
-        for l in 0..4u64 { let o = 4 * (g % wide) + l
-            if o < size { four[l] = words[at + ((g / wide * size + o) * shape.inputs + i) * shape.kernel + k] } }
-        w.push(std.simd.f32x4.from_array(four))
-    } } }
-    at += shape.outputs * each
+    let (outputs, inputs) = (shape.outputs / shape.groups, shape.inputs / shape.groups)
+    let w: Vec<simd<f32, 4>> = Vec.with_capacity(groups * shape.kernel * inputs)
+    let reach: Vec<(u64, u64, u64)> = []
+    for g in 0..groups {
+        let (first, count) = reach_of(shape, parts, g)
+        reach.push((first, count, w.len()))
+        for k in 0..shape.kernel { for i in first..first + count {
+            let four: [f32; 4] = [0.0f32; 4]
+            for l in 0..4u64 {
+                let o = g / wide * size + 4 * (g % wide) + l
+                // Inputs of other groups have no weight.
+                if 4 * (g % wide) + l < size && o / outputs == i / inputs { four[l] = words[at + (o * inputs + i % inputs) * shape.kernel + k] }
+            }
+            w.push(std.simd.f32x4.from_array(four))
+        } }
+    }
+    at += shape.outputs * inputs * shape.kernel
     let add: Vec<simd<f32, 4>> = []
     for g in 0..groups {
         let four: [f32; 4] = [0.0f32; 4]
@@ -63,24 +72,24 @@ priv fn new_weights(shape: Filter, parts: u64, words: [f32], mut at: u64) -> Wei
         add.push(std.simd.f32x4.from_array(four))
     }
     if shape.constant { at += shape.outputs }
-    Weights { shape, groups, w: move w, add: move add }
+    Weights { shape, groups, w: move w, add: move add, reach: move reach }
 }
 
 /// Filters `n` frames of `from`, the first of them at frame `at`, into `to`, which has whole groups of four for each frame.
 priv fn Weights.run(f: Weights, from: [f32], stride: u64, at: u64, n: u64, mut to: [f32]) {
-    let (inputs, kernel, apart, groups) = (f.shape.inputs, f.shape.kernel, f.shape.apart, f.groups)
-    let each = inputs * kernel
+    let (kernel, apart, groups) = (f.shape.kernel, f.shape.apart, f.groups)
     let oldest = at - (kernel - 1) * apart
     let row = 4 * groups
     for g in 0..groups {
-        let w = f.w[g * each..(g + 1) * each]
+        let (first, inputs, begin) = f.reach[g]
+        let w = f.w[begin..begin + inputs * kernel]
         let add = f.add[g]
         let t = 0u64
         // Four frames at a time, because each sum has to wait for itself.
         while t + 4 <= n {
             let (a, b, c, d) = (add, add, add, add)
             for k in 0..kernel {
-                let x0 = (oldest + t + k * apart) * stride
+                let x0 = (oldest + t + k * apart) * stride + first
                 let x = from[x0..x0 + 3 * stride + inputs]
                 let part = w[k * inputs..(k + 1) * inputs]
                 for i in 0..inputs {
@@ -100,7 +109,7 @@ priv fn Weights.run(f: Weights, from: [f32], stride: u64, at: u64, n: u64, mut t
         while t < n {
             let a = add
             for k in 0..kernel {
-                let x0 = (oldest + t + k * apart) * stride
+                let x0 = (oldest + t + k * apart) * stride + first
                 let x = from[x0..x0 + inputs]
                 let part = w[k * inputs..(k + 1) * inputs]
                 for i in 0..inputs { a = a + part[i] * std.simd.f32x4.splat(x[i]) }
@@ -136,7 +145,37 @@ priv fn curve4(v: simd<f32, 4>, shape: f32, slope: simd<f32, 4>) -> simd<f32, 4>
     std.simd.f32x4.select(v > zero, v, v * slope)
 }
 
-priv struct Layer { line: Line, filter: Weights, mixer: Vec<simd<f32, 4>>, one: Weights, shape: f32, slope: simd<f32, 4>, gated: bool }
+/// The input scales the sound at one place of a layer and, for `SHIFT`, also moves it. `kind` 0 does nothing.
+priv struct Film { kind: u64, width: u64 = 0, w: Vec<simd<f32, 4>> = [], add: Vec<simd<f32, 4>> = [] }
+
+priv fn new_film(kind: u64, size: u64, parts: u64, words: [f32], mut at: u64) -> Film {
+    if kind == 0 { return Film { kind } }
+    let f = new_weights(Filter { inputs: 1, outputs: kind * size }, kind * parts, words, mut at)
+    Film { kind, width: f.groups / kind, w: move f.w, add: move f.add }
+}
+
+/// `v`, the four numbers `g` of a frame, after the input `x`.
+@inline
+priv fn Film.bend(f: Film, g: u64, x: simd<f32, 4>, v: simd<f32, 4>) -> simd<f32, 4> {
+    if f.kind == 0 { return v }
+    let y = v * (f.w[g] * x + f.add[g])
+    if f.kind == SHIFT { y + f.w[f.width + g] * x + f.add[f.width + g] } else { y }
+}
+
+/// Goes over all frames of `z`.
+priv fn Film.run(f: Film, x: [f32], mut z: [f32]) {
+    if f.kind == 0 { return }
+    for t in 0..x.len() {
+        let input = std.simd.f32x4.splat(x[t])
+        for g in 0..f.width {
+            let i = 4 * (t * f.width + g)
+            std.simd.f32x4.store_slice(f.bend(g, input, std.simd.f32x4.load_slice(z, i)), mut z, i)
+        }
+    }
+}
+
+/// `next` and `head` are the ways to the next layer and to the head, each none or one. `films` are at the places in `FILMS`.
+priv struct Layer { line: Line, filter: Weights, mixer: Vec<simd<f32, 4>>, next: Vec<Weights> = [], head: Vec<Weights> = [], films: Vec<Film> = [], width: u64, shape: f32, slope: simd<f32, 4>, gated: bool }
 
 priv struct Array { enter: Weights, layers: Vec<Layer>, head: Line, leave: Weights }
 
@@ -172,9 +211,14 @@ pub fn Net.new(words: [f32]) -> Option<Net> {
         let layers: Vec<Layer> = []
         for l in a.layers {
             let filter = new_weights(l.filter, if l.gated { 2 } else { 1 }, words, mut at)
-            let mixer = new_weights(Filter { inputs: 1, outputs: l.filter.outputs, constant: false }, if l.gated { 2 } else { 1 }, words, mut at)
-            let one = new_weights(Filter { inputs: l.filter.inputs, outputs: l.filter.inputs }, 1, words, mut at)
-            layers.push(Layer { line: new_line(l.filter.inputs, (l.filter.kernel - 1) * l.filter.apart), filter: move filter, mixer: mixer.w.clone(), one: move one, shape: l.shape, slope: std.simd.f32x4.splat(if l.shape == LEAKY { l.slope } else { 0.0 }), gated: l.gated })
+            let parts = if l.gated { 2u64 } else { 1 }
+            let mixer = new_weights(Filter { inputs: 1, outputs: l.filter.outputs, constant: false }, parts, words, mut at)
+            let layer = Layer { line: new_line(l.filter.inputs, (l.filter.kernel - 1) * l.filter.apart), filter: move filter, mixer: mixer.w.clone(), width: (a.middle + 3) / 4, shape: l.shape, slope: std.simd.f32x4.splat(if l.shape == LEAKY { l.slope } else { 0.0 }), gated: l.gated }
+            if a.next is .Some(f) { layer.next.push(new_weights(f, 1, words, mut at)) }
+            if a.head is .Some(f) { layer.head.push(new_weights(f, 1, words, mut at)) }
+            let sizes: [(u64, u64); 8] = [(l.filter.inputs, 1), (l.filter.outputs, parts), (1, 1), (l.filter.outputs, parts), (l.filter.outputs, parts), (a.middle, 1), (l.filter.inputs, 1), (a.leave.inputs, 1)]
+            for k in 0..8u64 { layer.films.push(new_film(a.films[k], sizes[k].0, sizes[k].1, words, mut at)) }
+            layers.push(move layer)
         }
         net.arrays.push(Array { enter: move enter, layers: move layers, head: new_line(a.leave.inputs, a.leave.kernel - 1), leave: new_weights(a.leave, 1, words, mut at) })
     }
@@ -242,42 +286,65 @@ priv fn Net.waves(mut net: Net, mut x: [f32], still: bool) {
         array.head.open(n)
         array.enter.run(net.a, stride, 0, n, mut net.c)
         std.mem.swap(mut net.a, mut net.c)
-        stride = array.head.stride
-        let size = n * stride
+        stride = 4 * array.enter.groups
+        let size = n * array.head.stride
         for i in 0..size { net.sum[i] = if first { 0.0 } else { net.b[i] } }
         first = false
         for layer in mut array.layers {
             layer.line.open(n)
             let at = layer.line.at
-            for i in 0..n * stride { layer.line.data[at * stride + i] = net.a[i] }
+            if layer.films[0].kind == 0 { for i in 0..n * stride { layer.line.data[at * stride + i] = net.a[i] } } else {
+                // The way past the filter goes on without it.
+                for i in 0..n * stride { net.c[i] = net.a[i] }
+                layer.films[0].run(x, mut net.c)
+                for i in 0..n * stride { layer.line.data[at * stride + i] = net.c[i] }
+            }
             if still { layer.line.still(); at = layer.line.at }
             layer.filter.run(layer.line.data, stride, at, n, mut net.b)
-            layer.bend(x, stride / 4, mut net.b)
-            layer.one.run(net.b, stride, 0, n, mut net.a)
-            for i in 0..size / 4 {
-                let before = std.simd.f32x4.load_slice(layer.line.data, at * stride + 4 * i)
-                std.simd.f32x4.store_slice(before + std.simd.f32x4.load_slice(net.a, 4 * i), mut net.a, 4 * i)
-                let sum = std.simd.f32x4.load_slice(net.sum, 4 * i) + std.simd.f32x4.load_slice(net.b, 4 * i)
-                std.simd.f32x4.store_slice(sum, mut net.sum, 4 * i)
+            layer.films[1].run(x, mut net.b)
+            layer.bend(x, mut net.b)
+            layer.films[5].run(x, mut net.b)
+            if !layer.next.is_empty() {
+                layer.next[0].run(net.b, 4 * layer.width, 0, n, mut net.c)
+                layer.films[6].run(x, mut net.c)
+                add_to(mut net.a, net.c, n * stride)
+            }
+            if layer.head.is_empty() { add_to(mut net.sum, net.b, size) } else {
+                layer.head[0].run(net.b, 4 * layer.width, 0, n, mut net.c)
+                layer.films[7].run(x, mut net.c)
+                add_to(mut net.sum, net.c, size)
             }
             layer.line.at = at + n
         }
-        for i in 0..size { array.head.data[array.head.at * stride + i] = net.sum[i] }
+        for i in 0..size { array.head.data[array.head.at * array.head.stride + i] = net.sum[i] }
         if still { array.head.still() }
-        array.leave.run(array.head.data, stride, array.head.at, n, mut net.b)
+        array.leave.run(array.head.data, array.head.stride, array.head.at, n, mut net.b)
         array.head.at += n
     }
     for i in 0..n { x[i] = net.scale * net.b[4 * i] }
 }
 
+/// Adds `n` numbers, a multiple of four.
+@inline
+priv fn add_to(mut to: [f32], from: [f32], n: u64) {
+    for i in 0..n / 4 { std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(to, 4 * i) + std.simd.f32x4.load_slice(from, 4 * i), mut to, 4 * i) }
+}
+
+/// Four numbers of the filter with the input added, before the curve.
+@inline
+priv fn Layer.mixed(l: Layer, g: u64, x: simd<f32, 4>, added: simd<f32, 4>, z: simd<f32, 4>) -> simd<f32, 4> {
+    l.films[4].bend(g, x, z + l.films[3].bend(g, x, l.mixer[g] * added))
+}
+
 /// Adds the input to what the filter gave and sends it through the curve, `width` groups of four for each frame.
-priv fn Layer.bend(l: Layer, x: [f32], width: u64, mut z: [f32]) {
-    let row = l.filter.groups
+priv fn Layer.bend(l: Layer, x: [f32], mut z: [f32]) {
+    let (row, width) = (l.filter.groups, l.width)
     for t in 0..x.len() {
         let input = std.simd.f32x4.splat(x[t])
+        let added = if l.films[2].kind == 0 { input } else { std.simd.f32x4.splat(std.simd.f32x4.to_array(l.films[2].bend(0, input, input))[0]) }
         for g in 0..width {
-            let y = curve4(std.simd.f32x4.load_slice(z, 4 * (t * row + g)) + l.mixer[g] * input, l.shape, l.slope)
-            if l.gated { y = y * sigmoid4(std.simd.f32x4.load_slice(z, 4 * (t * row + width + g)) + l.mixer[width + g] * input) }
+            let y = curve4(l.mixed(g, input, added, std.simd.f32x4.load_slice(z, 4 * (t * row + g))), l.shape, l.slope)
+            if l.gated { y = y * sigmoid4(l.mixed(width + g, input, added, std.simd.f32x4.load_slice(z, 4 * (t * row + width + g)))) }
             // With gates this moves the frames together; the place written has been read.
             std.simd.f32x4.store_slice(y, mut z, 4 * (t * width + g))
         }

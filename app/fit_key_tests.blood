@@ -3,7 +3,7 @@ namespace app;
 
 priv const A_MINOR: session.SongKey = session.SongKey { tonic: 9, scale: 1 }
 
-priv fn short_of(name: str) -> str { if is_drum_name(name) { "drums" } else if key_in_name(name) is .Some(k) { k.short() } else { "" } }
+priv fn short_of(name: str) -> str { if is_drum_name(name) { "drums" } else if key_in_name(name) is .Some(k) { k.short(NoteNames {}) } else { "" } }
 
 test "forty names of files give the right key, or none" {
     let names: [(str, str); 44] = [

@@ -132,12 +132,16 @@ pub fn draw_hardware(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
     let room = m.w - FILES_W - 558.0
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", device_name(x), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
-        button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
-        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, std.f64.clamp(room * 0.55, 106.0, 200.0), 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
-        value_button(mut v, "program", "Program and its name", m.program_text(x), .Field, std.f64.clamp(room * 0.45, 86.0, 150.0), 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
+        teach_title(mut v, m, .Kind, 0, "")
+        device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
+        title_button(mut v, m, .MidiOutput, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, std.f64.clamp(room * 0.55, 106.0, 200.0), 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        title_button(mut v, m, .Program, "program", "Program and its name", m.program_text(x), .Field, std.f64.clamp(room * 0.45, 86.0, 150.0), 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
         button(mut v, "names", "Name controllers…", .Plain, 126.0, 23.0, false, Msg.Hardware { msg: .Names })
+        teach_title(mut v, m, .Controllers, 0, "")
         button(mut v, "end", "End all notes", .Plain, 92.0, 23.0, false, Msg.Hardware { msg: .EndNotes })
+        teach_title(mut v, m, .EndNotes, 0, "")
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        teach_title(mut v, m, .RemoveInstrument, 0, "")
     }
     draw_fields(mut v, m, d, x)
 }
@@ -185,7 +189,7 @@ pub fn draw_controller_names(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - NAMES_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), NAMES_W, h) { mut v =>
         v.col("names", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.stack("title", ui.Box { h: px(18.0) }) { mut v => write(mut v, "Names of the controllers", 0.0, 0.0, NAMES_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
             for i in 0..m.midi_out.names.len() { v.row_at("row", i, ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                 v.text_box("number", "${i + 1}", px(12.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))

@@ -174,7 +174,7 @@ A recording stays as it came in, so you can change all of this later.
 Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
 It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
 9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
-To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
+To correct single notes of a finished recording, use **Stretch › Correct pitch…** in the menu of a clip.
 
 ## Pitch and harmony: add an octave, a harmony or doubles
 
@@ -248,6 +248,10 @@ end in `.nam`. Many people make them and share them. Bloodline brings none, so c
 
 Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
 and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+Older and newer files both work. If a file holds its amp in several sizes, the largest and most exact one plays. If a file says how loud
+it is, or how strong the signal was on the way in and out, Bloodline evens that out, so that you can compare two amps at about the same
+volume. A few files use parts that Bloodline does not know. It then says which part and leaves the song as it was.
 
 The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
 mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
@@ -359,6 +363,25 @@ sound itself lies at the left edge.
 brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
 song, plays twice as fast, or four times as fast, so that it fits.
 
+## Stop and start: let the music run down like a tape
+
+Add **Stop and start**, under **Split, buses and more**, to a track, a group or **Main**. Turn on **Stop** and the sound slows down to
+nothing; turn it off and it runs up again. There are three ways to do this in time with the song:
+
+- Draw **Stop** in an automation lane, for a stop in one place.
+- Choose a track under **Notes from**. The sound stops while a note of that track sounds, so the length of the note is the length of
+  the stop.
+- Set **By itself**, for a stop at the end of every so many beats. It begins early enough to end on the next beat.
+
+**Stop length** and **Start length** follow the tempo. Choose **In seconds** to set the times freely. **Stop like** and **Start like**
+choose how the speed changes: evenly like a **Tape**, late and suddenly like a **Record** held by hand, or at once and then slowly like
+a **Motor**.
+
+**Afterwards** says what follows the stop. **Silence** lasts until you let go. **Go on** returns to the song at once, and **Catch up**
+plays what you missed, faster, until the sound is back in time. It keeps the last ten seconds.
+**Backwards** runs the sound back at the end of the stop, by up to 8 beats. A short stop goes back less, as it runs at most four times
+as fast.
+
 ## Room: put a track in a real room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
@@ -452,6 +475,22 @@ If the song is mostly heard through speakers, leave it on or use pan.
 
 The effect turns a stereo track into one point, so put it on single sounds, not on a whole mix. In mono the sound gets thinner but
 no part of it vanishes.
+
+## Looper: layers, pedals and keeping a loop
+
+Each time you press to add, a new layer begins. **Undo** takes the last one away, and pressing it again the one before, up to eight.
+**Redo** beside the name of the loop brings them back, with exactly the same sound. Once you add something new, what you had undone is gone.
+In a very long loop, a step can take a moment.
+
+**Keep as a clip** puts the loop on a new track. **Keep the layers** puts the recording and every layer on tracks of their own, below each
+other, so that you can mix, mute or change them one by one. Both take the **Loop level** along. A loop with more than eight layers has
+the oldest ones in **Layer 1**, with the recording.
+
+To use a foot switch, right-click **Record, play, add**, choose **Move with a macro…**, then right-click the macro, choose **Assign to a controller** and move your pedal. If only
+every other press counts, your switch stays down until the next press: turn on **Foot switch stays down** in the panel of the Looper.
+Bloodline remembers that on this computer.
+
+A loop is gone when the song is closed. If you close the page while there is one that you did not keep, the browser asks first.
 
 ## Freeze and blur: hold and blur a sound
 

@@ -10,7 +10,7 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 ![In the project menu, Import audio is the first item under Import.](files.png)
 
 - To line up several recordings, stop playback. Click the numbered ruler where they should
-  start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
+  start. Choose **Import › Import audio** and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
@@ -31,6 +31,8 @@ to keep the clip. See [Time and tempo](time.md).
 WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
+To turn many files into another format without a song, use [Convert files…](app). [Export](export.md) says how, and what a new file can keep.
+
 ## Listen before placing a clip
 
 Click a name in **Project audio**. The triangle below the list plays the file from the
@@ -43,9 +45,15 @@ The count and size at the bottom still include hidden files.
 Drag a name onto the arrangement to reuse the whole recording, even if you trimmed the
 original clip. Double-click to add it at the start marker on an empty or new track.
 
+Hold **Ctrl** (**Cmd** on a Mac) and click more names to select several, or **Shift** to select all up to there. With the keyboard, hold
+**Shift** and use the up and down arrows. The triangle then plays them one after the other, and below it **To tracks** puts each on a new
+track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove** asks and then removes those that the song does not need.
+
 A blue bar marks files used by audio clips. **Remove unused** asks before clearing unused
 audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
 stay. This does not delete the originals on your computer.
+
+A file that a tool made from a clip has the name of the track in front, such as **Voice - Correct pitch**.
 
 ## Open a folder of single tracks as a song
 
@@ -57,7 +65,8 @@ bottom offers **Open as the tracks of one song**. Nothing in the song changes be
 - Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
   voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
 - Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Names
-  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Take the
+  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Click 3, 4 or 6 beside **Beats in a bar** if the
+  bars are wrong; a short recording in three is easily taken for four. Take the
   tick away if none is right. A key without a tick is only a guess. A song that has other clips already keeps its own.
 - Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
   tick stays in Project audio.
@@ -73,7 +82,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
 
 - Files that are not in the song yet get a track each. A clip that would cover another also gets a track of its own.
 - For one clip, right-click it and choose **Time › Put it where it was recorded**. For all files, choose
-  **Project › Put files where recorded** in the project menu.
+  **Import › Put files where recorded** in the project menu.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
 - Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.

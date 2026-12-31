@@ -163,8 +163,30 @@ test "bends in Live bring how far the instrument goes, and no further than they 
     assert s.bend_range(s.project().tracks[0].id) == 24 && says(report.left_out, "Bends of more than 24 semitones, inside 1 clip")
 }
 
+priv fn moves_of_nine(cc: str, events: str) -> str { "<PerNoteEventList NoteId=\"9\" CC=\"$cc\"><Events>$events</Events></PerNoteEventList>" }
+
+test "a note that bends, slides and is pressed on its own in Live keeps all three" {
+    let slide = "<PerNoteEvent TimeOffset=\"0\" Value=\"64\" /><PerNoteEvent TimeOffset=\"0.25\" Value=\"127\" /><PerNoteEvent TimeOffset=\"0.5\" Value=\"0\" />"
+    let press = "<PerNoteEvent TimeOffset=\"0\" Value=\"0\" CurveControl1X=\"0.5\" CurveControl1Y=\"0\" CurveControl2X=\"1\" CurveControl2Y=\"0.5\" /><PerNoteEvent TimeOffset=\"0.5\" Value=\"127\" />"
+    let bend = "<PerNoteEvent TimeOffset=\"0\" Value=\"2048\" />"
+    let keys = "<Notes><KeyTracks><KeyTrack><Notes>${event("1", "NoteId=\"9\"")}</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks><PerNoteEventStore><EventLists>${moves_of_nine("74", slide)}${moves_of_nine("-1", press)}${moves_of_nine("-2", bend)}</EventLists></PerNoteEventStore></Notes>"
+    let clip = drawn_clip("MidiClip", "0", "4", "0", "0", "").replace("</MidiClip>", "$keys</MidiClip>")
+    // An effect that makes notes of its own cannot pass them on, so that track is named.
+    for (device, stiff) in [("<UltraAnalog />", false), ("<StringStudio />", false), ("<MidiChord /><UltraAnalog />", true)] {
+        let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, device)))?
+        let list = s.clip_notes(s.project().clips[0].id) ?? []
+        let .Some(x) = s.curves_of(list[0]) else { assert false; return }
+        assert list.len() == 1 && steps(x.bend) == "0.0:12.0" && steps(x.brightness) == "0.0:0.0 0.25:1.0 0.5:-1.0"
+        // The pressure rises late: it stays under the straight line, and ends at the top.
+        let p = x.pressure.clone()
+        assert p.len() > 3 && p[0].value == 0.0 && p[p.len() - 1].value == 1.0 && p[1..p.len() - 1].all({ q => q.value < q.beat * 2.0 - 0.01 })
+        assert says(report.came, "1 note with a bend, slide or pressure") && report.left_out.is_empty()
+        assert says(report.changed, "Keys: notes keep the bend, slide and pressure of their own") == stiff
+    }
+}
+
 test "a note that bends on its own in Live keeps its bend" {
-    let store = "<PerNoteEventStore><EventLists><PerNoteEventList NoteId=\"9\" CC=\"-2\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"0\" /><PerNoteEvent TimeOffset=\"0.25\" Value=\"2048\" /></Events></PerNoteEventList><PerNoteEventList NoteId=\"9\" CC=\"74\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"64\" /></Events></PerNoteEventList></EventLists></PerNoteEventStore>"
+    let store = "<PerNoteEventStore><EventLists><PerNoteEventList NoteId=\"9\" CC=\"-2\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"0\" /><PerNoteEvent TimeOffset=\"0.25\" Value=\"2048\" /></Events></PerNoteEventList><PerNoteEventList NoteId=\"9\" CC=\"20\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"64\" /></Events></PerNoteEventList></EventLists></PerNoteEventStore>"
     let keys = "<Notes><KeyTracks><KeyTrack><Notes>${event("0", "NoteId=\"8\"")}${event("1", "NoteId=\"9\"")}</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks>$store</Notes>"
     let clip = drawn_clip("MidiClip", "0", "4", "0", "0", "").replace("</MidiClip>", "$keys</MidiClip>")
     // 8192 is 48 semitones, unless the instrument says otherwise.
@@ -172,7 +194,7 @@ test "a note that bends on its own in Live keeps its bend" {
         let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, device)))?
         let list = s.clip_notes(s.project().clips[0].id) ?? []
         assert list.len() == 2 && s.curves_of(list[0]).is_none() && s.curves_of(list[1]) is .Some(x) && steps(x.bend) == way
-        assert says(report.came, "1 note with a bend") && says(report.left_out, "Slide and pressure of single notes, in 1 clip")
+        assert says(report.came, "1 note with a bend") && says(report.left_out, "What single notes do beside bend, slide and pressure, in 1 clip")
     }
 }
 

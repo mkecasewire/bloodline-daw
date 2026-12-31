@@ -1,6 +1,7 @@
 // Compares clips of a voice with one that sounds right, for "Sound like this one…".
 import { shapeLevel } from './clip-job.js'
 import { instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const PIECE = 1 << 16
 
@@ -28,7 +29,7 @@ export function compareVoices(x, recordings) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   self.onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./reference.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./reference.wasm', import.meta.url))
       if (!response.ok) throw Error(`reference.wasm could not be loaded (${response.status})`)
       const x = instantiate(await WebAssembly.compile(await response.arrayBuffer()))
       self.postMessage({ report: compareVoices(x, data) })

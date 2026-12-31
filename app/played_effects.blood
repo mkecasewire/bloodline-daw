@@ -31,10 +31,10 @@ pub fn draw_notes_from(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     if from != .Nowhere {
         let keeps = x.played is .Some(y) && y.keeps
         button(mut v, "keep_notes", "Hold last notes", if keeps { .On } else { .Plain }, 104.0, 23.0, false, Msg.Device { msg: .KeepNotes })
-        v.describe(if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Without notes the last ones go on, instead of the settings")
+        teach_title(mut v, m, .HoldNotes, if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Without notes the last ones go on, instead of the settings")
     }
     line(mut v, "notes_from", "Notes from", 11.0, 0, TEXT)
-    value_button(mut v, "notes", "Notes from", name, .Field, NOTES_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    title_button(mut v, m, .NotesFrom, "notes", "Notes from", name, .Field, NOTES_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
 }
 
 /// The menu of what can play the effect, in as many columns as it needs.

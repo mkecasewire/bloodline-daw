@@ -99,11 +99,12 @@ priv fn draw_phase_fit(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             write(mut v, if agrees is .Some(a) { agreement_text(a) } else { "\u{2013}" }, 100.0, 0.0, w - 100.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
             block(mut v, 0.0, 20.0, w, 12.0, rgb(RULE))
             block(mut v, 1.0, 21.0, w - 2.0, 10.0, rgb(TROUGH))
-            if agrees is .Some(a) { block(mut v, 1.0, 21.0, std.f64.round((w - 2.0) * a / 100.0), 10.0, rgb(ON)) }
+            if agrees is .Some(a) { block(mut v, 1.0, 21.0, std.f64.round((w - 2.0) * a / 100.0), 10.0, rgb(LINK)) }
         }
         button(mut v, "to", if m.fitting.on { "Stop listening" } else { "Fit to…" }, if !x.on { .Off } else if m.fitting.on { .On } else { .Plain }, 110.0, 23.0, false, Msg.FitPhase { track: 0 })
-        v.describe(0, "Listens to another track and finds the settings with the most low end")
-        let lines = in_lines(hint, w)
-        for i in 0..lines.len() { v.row_at("hint", i, ui.Box { h: px(13.0) }) { mut v => line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
+        teach(mut v, m, .FitPhase, 0, "")
+        // `in_lines` guesses the widths, a letter too narrow for some of these.
+        let lines = in_lines(hint, w - 12.0)
+        for i in 0..lines.len() { v.row_at("hint", i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
     }
 }

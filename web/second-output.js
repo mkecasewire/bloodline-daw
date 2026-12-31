@@ -182,12 +182,17 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
   let choices = []
   let open = null
   let marks = []
+  // What the engine was told last.
+  let told = ''
   // The device whose sound ended by itself. It is not tried again before the devices change.
   let ended = null
   let waiting = Promise.resolve()
 
   function tell() {
     const what = !settings.get('second') ? SECOND.off : settings.get('secondWhole') ? SECOND.whole : SECOND.marked
+    const text = `${what} ${marks}`
+    if (text === told) return
+    told = text
     audio.second({ what, marks })
   }
 
@@ -270,7 +275,8 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
       const choice = choices[place - 1]
       // The place after them is a chosen one that is not there.
       if (choice || !place) {
-        settings.set('second', choice)
+        // Null says that a person wants none. Without the setting it was never chosen, or was lost.
+        settings.set('second', choice ?? null)
         ended = null
       }
       return update()
@@ -281,6 +287,19 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
       marks = list
       settings.set('secondWhole', whole)
       tell()
+    },
+
+    /**
+     * The same marks for a plan that is sent right after this. What is no longer marked stays out of Main until the engine has that plan,
+     * because the one before may still play it.
+     */
+    holdForPlan(list) {
+      marks = [...new Set([...marks, ...list])]
+      tell()
+      queueMicrotask(() => {
+        marks = list
+        tell()
+      })
     },
 
     /** The ids of what only it has now, which an export leaves out. */

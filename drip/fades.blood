@@ -41,6 +41,23 @@ fn Engine.leave_hit(mut e: Engine, i: u64) {
     e.drums[i].active = 0
 }
 
+/// The last 5 ms of the notes of a sound that is no longer chosen. They are calculated before it goes.
+pub struct Tail {
+    l: [f32; 448] = [0.0; 448],
+    r: [f32; 448] = [0.0; 448],
+    at: u64 = 448,
+}
+
+/// Adds the next frames of it.
+fn Tail.add(mut t: Tail, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    for i in 0..n {
+        if t.at >= t.l.len() { return }
+        left[i] += t.l[t.at]
+        right[i] += t.r[t.at]
+        t.at += 1
+    }
+}
+
 /// Continues a sound that is cut off: its last value sinks to 0, so that nothing jumps.
 @derive(Copy)
 pub struct Bridge {
@@ -64,7 +81,7 @@ fn Bridge.cut(mut b: Bridge) {
 fn Bridge.pass(mut b: Bridge, mut l: f32, mut r: f32, step: f32) {
     if b.left > 0.0 {
         b.left = std.f32.max(b.left - step, 0.0)
-        let g = b.left * b.left * (3.0 - 2.0 * b.left)
+        let g = round_off(b.left)
         l += b.from_l * g
         r += b.from_r * g
     }
@@ -72,9 +89,41 @@ fn Bridge.pass(mut b: Bridge, mut l: f32, mut r: f32, step: f32) {
     b.r = r
 }
 
-/// Ends all notes and drums at once, for a sound that is played in another way. The effects ring on.
+/// Ends all notes and drums in 5 ms, for a sound that is played in another way. The effects ring on.
+fn Engine.leave_sound(mut e: Engine) {
+    if !e.voices.any({ v => v.active == 1 }) && !e.drums.any({ h => h.active == 1 }) && e.leaving.empty() { return }
+    let pieces = std.f32.ceil(FADE_S * e.sr / BLOCK.to_f32()).to_u64()
+    let size = e.tail.l.len()
+    let first = size - pieces * BLOCK
+    // what is left of a tail before this one moves to the front
+    let old = e.tail
+    e.tail = Tail { at: first }
+    for k in old.at..size {
+        e.tail.l[first + k - old.at] = old.l[k]
+        e.tail.r[first + k - old.at] = old.r[k]
+    }
+    let beat = e.beat
+    for at in 0..pieces {
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        let b = e.block(BLOCK)
+        e.play_notes(b, Rack { sr: e.sr, scope: -1 }, mut l, mut r)
+        e.beat += BLOCK.to_f64() * e.pace()
+        for k in 0..BLOCK {
+            let g = round_off(1.0 - (at * BLOCK + k).to_f32() / (pieces * BLOCK).to_f32())
+            e.tail.l[first + at * BLOCK + k] += l[k] * g
+            e.tail.r[first + at * BLOCK + k] += r[k] * g
+        }
+    }
+    e.beat = beat
+    e.cut()
+}
+
+/// A fade with soft corners, from a straight one.
+@inline(always)
+fn round_off(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
 fn Engine.cut(mut e: Engine) {
-    e.dry.cut()
     for v in mut e.voices { v.active = 0 }
     for h in mut e.drums { h.active = 0 }
     e.leaving.left = [0.0; 20]
@@ -85,7 +134,7 @@ fn Engine.cut(mut e: Engine) {
 /// Forgets everything that sounded. What the knobs and the song say stays.
 fn Engine.wipe(mut e: Engine) {
     e.cut()
-    e.dry = Bridge {}
+    e.tail = Tail {}
     e.loud = [0.0; 28]
     e.seed_voices()
     e.open_hands()
@@ -109,7 +158,7 @@ fn Engine.wipe(mut e: Engine) {
 
 /// Whether something plays or is about to, apart from what the effects still hold.
 fn Engine.playing(e: Engine) -> bool {
-    if e.voices.any({ v => v.active == 1 }) || e.drums.any({ h => h.active == 1 }) || !e.leaving.empty() || e.fingers.waits > 0 || e.dry.left > 0.0 { return true }
+    if e.voices.any({ v => v.active == 1 }) || e.drums.any({ h => h.active == 1 }) || !e.leaving.empty() || e.fingers.waits > 0 || e.tail.at < e.tail.l.len() { return true }
     choice(e.target[P_ARP], 4) > 0 && e.clock_wanted()
 }
 

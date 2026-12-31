@@ -13,6 +13,8 @@ priv const COVER_FADE_S: f64 = 0.005
 priv const TONE_HZ: f64 = 1000.0
 priv const TONE_LEAST: f64 = 0.02
 priv const TONE_MOST: f64 = 0.5
+// As in `process`: +100 dB.
+priv const LOUDEST: f64 = 1.0e5
 // Below this, speech keeps its melody and rhythm but no words.
 priv const DULL_HZ: f64 = 220.0
 // The two filters of a fourth-order Butterworth low-pass.
@@ -70,7 +72,8 @@ priv fn cover_channel(source: [f32], span: Span, cover: Cover, rate: f64, level:
 
 // From the first frame on, so that the filter has settled when the place begins.
 priv fn dulled(source: [f32], span: Span, rate: f64) -> Vec<f32> {
-    let data: Vec<f64> = [x.to_f64() for x in source[0..span.end]]
+    // The filter can swing beyond what it gets, so far too loud samples are held back.
+    let data: Vec<f64> = [std.f64.clamp(x.to_f64(), -LOUDEST, LOUDEST) for x in source[0..span.end]]
     let w = 2.0 * std.f64.PI * DULL_HZ / rate
     let c = std.f64.cos(w)
     for q in DULL_Q {

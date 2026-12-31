@@ -32,23 +32,23 @@ pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
             v.row("head", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 line(mut v, "title", "Chord at ${ruler_label(d.beat, m.bars())}", 13.0, ui.FACE_SEMIBOLD, TEXT)
                 v.space()
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 let spec = ui.FieldSpec { w: px(110.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
                 v.text_field("text", "Name of the chord", m.chords.field, spec, |move change| Msg.Chords { msg: .Type { change } })
                 v.on_key(.Enter, ui.Mods {}, Msg.Chords { msg: .Enter })
                 v.on_key(.Escape, ui.Mods {}, Msg.Escape)
             }
-            small_title(mut v, "suits", "Suits ${key_words(m.song.chord_key())}, what often comes next first")
+            small_title(mut v, "suits", "Suits ${m.key_words(m.song.chord_key())}, what often comes next first")
             v.row("suggested", row) { mut v =>
                 let all = m.song.suggest_chords(d.beat)
                 for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
                     let x = all[i]
-                    chord_choice(mut v, "Suggested: ${x.text()}", x.text(), now is .Some(y) && y.text() == x.text(), 42.0, .Name { root: x.root, kind: x.kind, bass: x.bass })
+                    chord_choice(mut v, "Suggested: ${m.chord_text(x)}", m.chord_text(x), now is .Some(y) && y.text() == x.text(), 42.0, .Name { root: x.root, kind: x.kind, bass: x.bass })
                 } }
             }
             small_title(mut v, "root", "Root")
             v.row("roots", row) { mut v => for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
-                let name = PITCH_NAMES[i.to_u64()]
+                let name = m.tone(i.to_i32())
                 chord_choice(mut v, "Root $name", name, now is .Some(y) && y.root == i, 27.0, .Name { root: i, kind: c.kind, bass: if c.bass == c.root { i } else { c.bass } })
             } } }
             small_title(mut v, "kind", "Kind")
@@ -60,7 +60,7 @@ pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
             } } }
             small_title(mut v, "bass", "Bass note")
             v.row("basses", row) { mut v => for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
-                let name = PITCH_NAMES[i.to_u64()]
+                let name = m.tone(i.to_i32())
                 chord_choice(mut v, "Bass $name", name, now is .Some(y) && y.bass == i, 27.0, .Name { root: c.root, kind: c.kind, bass: i })
             } } }
             v.space()
