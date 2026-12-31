@@ -509,6 +509,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
     await holds(zip[`01 Again.${format}`], 'Again', 'Somebody')
     await holds(zip[`02 Untitled.${format}`], 'Untitled', 'Somebody')
   }
+})
 
 test('an MP3 and the versions of a song hold its sound', async ({ page }) => {
   const tone = (hz) => wav(2, 1, (i) => 0.25 * Math.sin((2 * Math.PI * hz * i) / RATE))
