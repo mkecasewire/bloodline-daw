@@ -236,7 +236,8 @@ test "a finer export says how long it takes and which tracks stay as they are" {
     let made = sample(mut r.m, "made", 3.0)
     let track = r.m.song.add_track("Voice") ?? 0
     let voice = sample(mut r.m, "Voice", 2.0)
-    assert r.m.song.add_clip(track, voice, 0.0).is_some() && r.m.song.freeze([(track, made)])
+    assert r.m.song.add_clip(track, voice, 0.0).is_some() && r.m.song.add_effect(track, catalog.EQUALISER, 0).is_some()
+    assert r.m.song.freeze([(track, made)])
     r.redraw()
     assert r.m.as_they_are() == "Taken as they are: Voice"
     // It is remembered.
