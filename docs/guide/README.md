@@ -32,7 +32,7 @@ Open a panel with a button below, then use the controls in the song.
 - **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
   [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
 - **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
-  choose [Save a copy](app) and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+  choose **Save and send**, then [Save a copy](app), and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
 
 ## 1. Start with an empty project
 
@@ -87,7 +87,7 @@ Press **Space** again to pause. Your notes may look different from the pictures.
 ## 9. Keep an editable copy
 
 Click the project name, choose **Project › Rename**, type a name and press **Enter**.
-Open the same menu and choose **Save a copy**. Keep the `.bloodline` download
+Open the same menu and choose **Save and send › Save a copy**. Keep the `.bloodline` download
 so you can change the individual parts later.
 
 ## 10. Make a file to share
@@ -142,6 +142,7 @@ setting takes precedence while it is on.
 | Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
+| Order songs and export them together | [Put together an album](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |

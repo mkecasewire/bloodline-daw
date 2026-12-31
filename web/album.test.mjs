@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { albumFiles, assemble, readTrack } from './album.js'
+
+const module = await WebAssembly.compile(await readFile(process.env.ALBUM_ENGINE || new URL('../dist/engine.wasm', import.meta.url)))
+const rate = 48000
+const track = (title, seconds = 0) => ({ title, seconds, trim: 0 })
+
+function signal(frames, sample) {
+  const blocks = []
+  for (let at = 0; at < frames; at += 4096) {
+    const left = Float32Array.from({ length: Math.min(4096, frames - at) }, (_, i) => sample(at + i))
+    blocks.push([left, left.slice()])
+  }
+  return { blocks, frames }
+}
+
+test('order, exact pause, blend across blocks, tagged WAVs and the continuous copy', async () => {
+  const tracks = [track('C', 3 / rate), track('A', -5 / rate), track('B')]
+  const album = { name: 'Test', artist: 'Ada', tracks, format: 'wav', long: true }
+  const stop = new AbortController().signal
+  const files = albumFiles(album, stop)
+  const starts = []
+  const audio = []
+  await assemble(album, module, stop, ({ title }) => signal(4098, () => title === 'B' ? 0.25 : 0.125), async row => {
+    starts.push(row.start)
+    for (const [left] of row.mix.blocks) audio.push(...left)
+    await files.add(row)
+  })
+  assert.deepEqual(starts, [0, 4101, 8194])
+  assert.deepEqual(audio.slice(4097, 4102), [0.125, 0, 0, 0, 0.125])
+  assert.deepEqual(audio.slice(8194, 8199), [0.125, 0.15625, 0.1875, 0.21875, 0.25])
+  const made = files.finish()
+  assert.deepEqual(made.map(f => f.name), ['01 C.wav', '02 A.wav', '03 B.wav', 'Test.wav', 'Test.cue'])
+  const whole = new DataView(await made[3].blob.arrayBuffer())
+  assert.equal(whole.getUint32(40, true), audio.length * 6)
+  assert.equal(whole.getUint32(4, true), whole.byteLength - 8)
+  assert.match(await made[0].blob.text(), /IART.*Ada/s)
+  assert.match(await made[4].blob.text(), /TRACK 03 AUDIO\s+TITLE "B"\s+INDEX 01 00:00:13/)
+})
+
+test('Even out lowers a loud song, leaves a quiet one quieter, limits peaks and writes FLAC', async () => {
+  const tracks = [track('loud'), track('quiet'), { ...track('peak'), trim: 12 }]
+  const album = { name: 'Pair', artist: 'Ada', format: 'flac', tracks, even: true }
+  const stop = new AbortController().signal
+  const files = albumFiles(album, stop)
+  const measured = []
+  const read = t => signal(rate, i => i === 1000 && t.title === 'peak' ? 1.1 : (t.title === 'loud' ? 0.7 : 0.01) * Math.sin(i * Math.PI / 24))
+  await assemble(album, module, stop, read, async row => {
+    measured.push(row.stats)
+    if (row.index === 0) await files.add(row)
+  })
+  const [loud, quiet, peak] = measured
+  assert.ok(loud.before > -10 && Math.abs(loud.after + 16) < 0.1)
+  assert.ok(Math.abs(quiet.after - quiet.before - 6) < 0.1 && quiet.after < loud.after)
+  assert.ok(peak.peak < -1 && peak.peak > -1.2)
+  const [flac] = files.finish()
+  assert.match(await flac.blob.slice(0, 300).text(), /^fLaC.*TRACKNUMBER=1/s)
+})
+
+test('a lost recording stops the export with the affected title', async () => {
+  const host = { store: { wholeSong: async () => ({ missing: 1 }) } }
+  const stop = new AbortController().signal
+  await assert.rejects(assemble({ tracks: [track('Lost')] }, module, stop,
+    (t, engine) => readTrack(t, host, engine, stop), assert.fail), /Lost.*recording is missing/)
+})
+
+test('stopping inside a read neither publishes the song nor starts the next one', async () => {
+  const job = new AbortController()
+  let reads = 0
+  await assert.rejects(assemble({ tracks: [track('One'), track('Two')] }, module, job.signal, () => {
+    reads++
+    job.abort()
+    return signal(8, () => 0)
+  }, assert.fail), { name: 'AbortError' })
+  assert.equal(reads, 1)
+})
+
+test('twelve songs wait for each encoder and retain only an independent overlap', async () => {
+  const tracks = Array.from({ length: 12 }, (_, i) => track(String(i), -10 / rate))
+  let released = 0
+  await assemble({ tracks }, module, new AbortController().signal, t => {
+    assert.equal(Number(t.title), released)
+    return signal(4096, () => 0.25)
+  }, async ({ mix, index }) => {
+    assert.equal(mix.blocks[0][0][0], 0.25)
+    await Promise.resolve()
+    // Reuse of the previous song's buffer must not corrupt the pending blend.
+    for (const side of mix.blocks[0]) new Float32Array(side.buffer).fill(0)
+    released++
+    assert.equal(index + 1, released)
+  })
+  assert.equal(released, 12)
+})

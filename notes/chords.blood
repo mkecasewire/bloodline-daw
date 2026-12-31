@@ -8,7 +8,13 @@ pub enum Quality {
     Major7, Minor7, Dominant7, Diminished7, HalfDiminished7, MinorMajor7
 }
 
-priv fn offsets(q: Quality) -> Vec<i64> {
+/// All of them.
+pub const QUALITIES: [Quality; 12] = [
+    .Major, .Minor, .Diminished, .Augmented, .Sus2, .Sus4, .Major7, .Minor7, .Dominant7, .Diminished7, .HalfDiminished7, .MinorMajor7
+]
+
+/// Semitones above the root.
+pub fn Quality.tones(q: Quality) -> Vec<i64> {
     match q {
         .Major => [0, 4, 7]
         .Minor => [0, 3, 7]
@@ -49,7 +55,7 @@ priv fn voice(root: Note, intervals: [i64], v: Voicing) -> Vec<Note> fails { Inv
 
 /// Builds on a root note, copying its time, velocity and mute flag to all voices.
 pub fn chord(root: Note, quality: Quality, voicing: Voicing) -> Vec<Note> fails { Invalid } {
-    voice(root, offsets(quality), voicing)?
+    voice(root, quality.tones(), voicing)?
 }
 
 /// Stacks alternate scale tones from a signed, zero-based degree, beginning at the given tonic note.
@@ -68,10 +74,9 @@ pub struct ChordName {
     pub bass: i32
 }
 
-/// Short chord symbol using sharps and a slash for inversions.
-pub fn ChordName.text(name: ChordName) -> str {
-    let names: Vec<str> = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-    let suffix = match name.quality {
+/// What a chord symbol has after the root.
+pub fn Quality.suffix(q: Quality) -> str {
+    match q {
         .Major => ""
         .Minor => "m"
         .Diminished => "dim"
@@ -85,6 +90,12 @@ pub fn ChordName.text(name: ChordName) -> str {
         .HalfDiminished7 => "m7b5"
         .MinorMajor7 => "mMaj7"
     }
+}
+
+/// Short chord symbol using sharps and a slash for inversions.
+pub fn ChordName.text(name: ChordName) -> str {
+    let names: Vec<str> = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    let suffix = name.quality.suffix()
     if name.root < 0 || name.root > 11 || name.bass < 0 || name.bass > 11 { return "?" }
     let root = names[name.root.to_u64()]
     let bass = names[name.bass.to_u64()]
@@ -108,9 +119,8 @@ pub fn name_chord(xs: [Note]) -> Option<ChordName> fails { Invalid } {
     for shift in 0..12i32 {
         let root = (bass + shift) % 12
         if !heard[root.to_u64()] { continue }
-        for quality in [Quality.Major, .Minor, .Diminished, .Augmented, .Sus2, .Sus4,
-                        .Major7, .Minor7, .Dominant7, .Diminished7, .HalfDiminished7, .MinorMajor7] {
-            let tones = offsets(quality)
+        for quality in QUALITIES {
+            let tones = quality.tones()
             if tones.len() == count && (tones.all { tone => heard[(root.to_u64() + tone.to_u64()) % 12] }) {
                 return .Some(ChordName { root, quality, bass })
             }

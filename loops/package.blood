@@ -1,0 +1,7 @@
+/// Finds where a recording can repeat without being heard, where its sound begins, and its pitch.
+Package {
+    name: "loops"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }, Dep { name: "transcribe", caps: [.Fs] }]
+}

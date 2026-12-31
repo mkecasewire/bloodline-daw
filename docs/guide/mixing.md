@@ -215,14 +215,16 @@ what you made of it, choose **Save chain…** in the same list.
 
 ## Use an effect on another track
 
-Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Drag the name of an effect onto another track, in the arrangement, the mixer or the clip launcher, or onto **Main**. It moves there.
 Hold **Ctrl** when you let go to copy it instead.
 
 Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
 **Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
 To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+With several tracks selected, **Ctrl+V** pastes onto all of them. You can copy an
+instrument or the whole sound of a track the same way: see [Choose an instrument](instruments.md).
 
-Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+Settings, movement, macros, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
 
@@ -767,8 +769,15 @@ To find out where two sounds fight, pick a track with the arrows beside **Compar
 red bar marks where both are loud, and the text names the frequencies. Turn one of them down there with an **Equaliser**.
 
 **Listen to** changes what you hear: **Mono**, only **Left**, only **Right**, or the **Difference**, which is what
-gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
-and another song starts in stereo.
+gets lost in mono.
+
+**As on** plays the mix as other people may hear it: on a **Phone**, a **Laptop** or a **Kitchen radio**, in a **Car** or a
+**Large room**, or with **One ear**. A bass that is gone on the phone needs some sound above 350 Hz, for example from a **Saturator**.
+Each is as loud as the mix, so you compare only the sound. They are typical examples, not copies of real devices. Listen on
+headphones or good speakers. Click the button again to hear the mix itself.
+
+While you listen to anything but the mix, a red sign stays at the bottom until you click it. Exports and recordings always
+have the whole mix, and another song starts in stereo.
 
 ## Find clashes
 

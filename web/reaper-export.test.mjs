@@ -104,7 +104,7 @@ function song() {
 /** Opens the panel, presses Save and does the page's part. */
 async function save({ app, samples }, { signal, onProgress, ...more } = {}) {
   app.press('Project menu')
-  app.press('Finish and share')
+  app.press('Save and send')
   app.press('REAPER project…')
   app.press('Save')
   assert.deepEqual(app.asked(287), [0])

@@ -24,7 +24,7 @@ pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
     m.ask(SAVE_SHEET, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })
 }
 
-/// Writes the MusicXML file made last if `out` is long enough; returns the bytes it needs, 0 before the first.
+/// Writes the last sheet request (MusicXML for saving, page data for viewing) if `out` is long enough; returns the bytes it needs, 0 before the first.
 @export("app_sheet_file")
 pub fn app_sheet_file(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

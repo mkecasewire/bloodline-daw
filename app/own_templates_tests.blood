@@ -1,0 +1,133 @@
+/// Keeps, starts and changes own templates with pointer and keys.
+namespace app;
+
+priv fn own_rows(names: [str]) -> str {
+    let rows = [OwnTemplate {
+        id: i + 7, name: names[i].clone(), every: i == 1, tracks: 3, bpm: 98.5, clips: i == 0
+        lines: [OwnLine { colour: 0, inside: false, spans: [] }, OwnLine { colour: 3, inside: true, spans: [0.0, 0.5, 0.75, 1.0] }]
+    } for i in 0..names.len()]
+    std.json.encode(rows)
+}
+
+priv fn with_own(names: [str]) -> Rig {
+    let r = laptop()
+    assert r.m.show_own_templates(std.bytes.of_str(own_rows(names)))
+    r.redraw()
+    r
+}
+
+// What the app asks the host for, which there is nothing or one of.
+priv fn own_asked(mut r: Rig) -> OwnRequest {
+    assert r.m.effects == [(OWN_TEMPLATE, 0.0)]
+    r.m.effects.clear()
+    std.json.decode<OwnRequest>(r.m.templates.request) catch { std.json.Bad { .. } => OwnRequest { act: "bad" } }
+}
+
+priv fn open_templates(mut r: Rig) {
+    r.click_on(0, "Project menu")
+    r.click_on(0, "New from template…")
+}
+
+test "a song is kept under a name, and a taken name replaces only after a second press" {
+    let r = with_own(["Band", "Podcast"])
+    r.m.on_own_template(.Name { over: 0 }, mut ui.Cmds.new())
+    assert r.m.menu is .None && r.m.notice.starts_with("Add a track first")
+    r.m.song.add_track("Mine")
+    r.m.song.set_name("Night")
+    r.redraw()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Keep as a template…")
+    assert r.m.templates.field.value == "Night"
+    r.click_on(0, "Choose clips and recordings")
+    r.click_on(0, "Keep")
+    let first = own_asked(mut r)
+    assert first.act == "keep" && first.id == 0 && first.name == "Night" && first.clips && r.m.menu is .None
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Keep as a template…")
+    r.m.templates.field.set("BAND ")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.is_empty() && r.m.templates.taken == 7
+    r.click_on(0, "Replace")
+    let second = own_asked(mut r)
+    assert second.act == "keep" && second.id == 7 && second.name == "BAND" && !second.clips
+    // During a take the song is not whole.
+    r.m.rec.stage = .Running
+    r.m.on_own_template(.Name { over: 0 }, mut ui.Cmds.new())
+    assert r.m.menu is .None && r.m.effects.is_empty() && r.m.notice == "Stop recording before you keep a template."
+}
+
+test "own templates start a song, after a question if the open one is not saved" {
+    let r = with_own(["Band", "Podcast"])
+    r.click_on(0, "Your templates…")
+    r.click_on(0, "Your template Band")
+    let start = own_asked(mut r)
+    assert start.act == "start" && start.id == 7 && r.m.menu is .None
+    r.m.song.add_track("Mine")
+    r.m.host.save = 2
+    r.redraw()
+    open_templates(mut r)
+    r.click_on(0, "Your template Podcast")
+    assert r.m.effects.is_empty()
+    r.click_on(0, "Use template")
+    assert own_asked(mut r).id == 8
+    // One opens for every new song, so there is a way to an empty one.
+    r.m.host.save = 0
+    open_templates(mut r)
+    r.click_on(0, "Empty song")
+    let empty = own_asked(mut r)
+    assert empty.act == "start" && empty.id == 0
+}
+
+test "templates are renamed, replaced, deleted, and chosen for every new song" {
+    let r = with_own(["Band", "Podcast"])
+    r.m.song.add_track("Mine")
+    r.redraw()
+    open_templates(mut r)
+    r.click_on(0, "Change Band")
+    r.click_on(0, "Rename")
+    // A name that another one has is refused.
+    r.m.templates.field.set("podcast")
+    r.redraw()
+    r.key(0, 13.0)
+    r.key(0, 13.0)
+    assert r.m.effects.is_empty()
+    r.m.templates.field.set("Trio")
+    r.m.templates.taken = 0
+    r.redraw()
+    r.key(0, 13.0)
+    let renamed = own_asked(mut r)
+    assert renamed.act == "rename" && renamed.id == 7 && renamed.name == "Trio"
+    open_templates(mut r)
+    r.click_on(0, "Change Band")
+    r.click_on(0, "Every new song")
+    let every = own_asked(mut r)
+    assert every.act == "every" && every.id == 7 && every.every
+    r.click_on(0, "To a file")
+    assert own_asked(mut r).act == "save"
+    r.click_on(0, "Delete…")
+    r.click_on(0, "Keep it")
+    assert r.m.effects.is_empty()
+    r.click_on(0, "Change Band")
+    r.click_on(0, "Delete…")
+    r.click_on(0, "Delete")
+    let gone = own_asked(mut r)
+    assert gone.act == "delete" && gone.id == 7
+    r.click_on(0, "Change Podcast")
+    r.click_on(0, "Replace…")
+    r.click_on(0, "Replace")
+    let replaced = own_asked(mut r)
+    assert replaced.act == "keep" && replaced.id == 8 && replaced.name == "Podcast"
+}
+
+test "many templates turn pages inside a small window, and a damaged list changes nothing" {
+    let r = with_own(["A", "B", "C", "D", "E", "F", "G"])
+    open_templates(mut r)
+    let (_, y, _, h) = r.control("Cancel")
+    assert y + h <= 720.0 && r.controls("Your template G").is_empty()
+    r.click_on(0, "More")
+    assert !r.controls("Your template G").is_empty() && r.controls("More").is_empty()
+    for bad in ["", "{}", own_rows(["X"]).replace("0.75", "7.5"), own_rows(["X"]).replace("\"id\":7", "\"id\":0")] {
+        assert !r.m.show_own_templates(std.bytes.of_str(bad)) && r.m.templates.rows.len() == 7
+    }
+}

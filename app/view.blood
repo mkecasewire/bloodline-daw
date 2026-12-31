@@ -83,6 +83,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         if m.launch.open {
             block(mut v, FILES_W - 1.0, BAR_H, 1.0, m.launcher_h(), rgb(RULE))
             draw_drop(mut v, m)
+            draw_effect_goal(mut v, m)
             return
         }
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
@@ -154,6 +155,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
         }
         draw_template_buttons(mut v)
         draw_tour_offer(mut v, m)
+        draw_own_line(mut v, m)
         v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
             button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })
