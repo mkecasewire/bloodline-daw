@@ -58,7 +58,7 @@ pub fn Model.on_stage(mut m: Model, msg: StageMsg) {
 priv fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
 
 /// What the view says at the present place of the song.
-pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.project().loop_on) }
+pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.loops()) }
 
 /// What it says at a beat. A set list plays past the end of a loop, so `looped` is false there.
 fn Model.stage_at(m: Model, at: f64, looped: bool) -> StageNow {

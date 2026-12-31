@@ -66,6 +66,13 @@ pub struct Launcher {
     pub of_row: bool = false
     /// The tempo that a row has brought, or 0.
     pub tempo: f64 = 0.0
+    /// The row that was launched last as a whole, or 0, and what the engine accepted last for each track.
+    pub lead: u32 = 0
+    pub turns: Vec<Turn> = []
+    /// The beat of the last report.
+    pub at: f64 = 0.0
+    /// What ran when the song stopped, to start with it again; see `launch_again.blood`.
+    pub waiting: Vec<Waiting> = []
     /// The row and track where the pads of a box begin, counted as in the grid.
     pub pad_row: u64 = 0
     pub pad_col: u64 = 0
@@ -170,8 +177,9 @@ priv fn Model.show_playing(mut m: Model) {
         let id = m.launch.grid.tracks[col].id
         let p = m.playing(id)
         let next = p.seq > 0.0
+        let beat = if m.cells_wait() { m.key_or("Space", "Play") } else { session.position_text(p.beat, m.bars()) }
         let coming = if p.seq < 0.0 { session.position_text(p.beat, m.bars()) } else { "" }
-        let target = if next { session.position_text(p.beat, m.bars()) } else { "" }
+        let target = if next { beat } else { "" }
         m.launch.grid.tracks[col].state = if next { .Next } else if p.now == 0.0 { .Song } else if p.now < 0.0 { .Stopped } else { .Live }
         m.launch.grid.tracks[col].target = target.clone()
         m.launch.grid.tracks[col].coming = if p.next < 0.0 { coming.clone() } else { "" }
@@ -225,6 +233,7 @@ priv fn Model.go_to_row(mut m: Model, row: u64) {
 
 /// What a track plays. One that the report does not name follows the song.
 pub fn Model.playing(m: Model, track: u32) -> Playing {
+    if m.cells_wait() { return m.waiting_on(track) }
     for p in m.launch.playing { if p.track == track.to_f64() { return p } }
     Playing { track: track.to_f64(), now: 0.0, progress: 0.0, seq: 0.0, next: 0.0, beat: 0.0 }
 }
@@ -235,12 +244,19 @@ pub fn Model.launched(m: Model) -> bool { m.launch.playing.view_of().any({ p => 
 /// The engine's report on the launcher; empty while all tracks follow the song. False changes nothing.
 pub fn Model.set_playing(mut m: Model, values: [f64]) -> bool {
     if values.len() % PLAYING_SIZE != 0 || values.len() / PLAYING_SIZE > session.MAX_TRACKS || values.any({ x => !x.is_finite() }) { return false }
+    for i in 0..values.len() / PLAYING_SIZE {
+        // A track, then what it plays and what comes, are ids.
+        if values[i * PLAYING_SIZE] < 0.0 { return false }
+        for k in [0u64, 1, 4] { if values[i * PLAYING_SIZE + k] > 4294967295.0 { return false } }
+    }
     let had = m.launched()
     m.launch.playing = [Playing {
         track: values[i * PLAYING_SIZE], now: values[i * PLAYING_SIZE + 1], progress: std.f64.clamp(values[i * PLAYING_SIZE + 2], 0.0, 1.0)
         seq: values[i * PLAYING_SIZE + 3], next: values[i * PLAYING_SIZE + 4], beat: values[i * PLAYING_SIZE + 5]
     } for i in 0..values.len() / PLAYING_SIZE]
     if had || !m.launch.playing.is_empty() { m.stale = true }
+    m.launch.at = if m.clock.report is .Some(at) { session.seconds_to_beats(at, m.bpm()) } else { m.playhead() }
+    m.capture_heard()
     m.wake_frozen()
     true
 }
@@ -457,8 +473,14 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
         m.notice = stop_first("use the launcher")
         return false
     }
+    if m.cells_wait() && m.end_wait(action, id) { return true }
     let start = match m.launch.start { .Now => 0.0, .Beat => 1.0, .Bar => 2.0 }
-    m.launch.requests.push([action, id, start, expected, session.beats_to_seconds(m.marker, m.bpm())])
+    m.push_launch(action, id, start, expected, session.beats_to_seconds(m.marker, m.bpm()))
+    true
+}
+
+fn Model.push_launch(mut m: Model, action: f64, id: f64, start: f64, expected: f64, at: f64) {
+    m.launch.requests.push([action, id, start, expected, at])
     m.launch.asked += 1
     for c in m.song.project().cells {
         if action == GO_ROW && c.row.to_f64() == id || action == GO && c.clip is .Some(x) && x.id.to_f64() == id {
@@ -468,7 +490,6 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
     }
     m.wake_frozen()
     m.ask(LAUNCH, 0.0)
-    true
 }
 
 /// Launches a cell, and with it the tracks that play the notes of its track. For a menu or a command, which nobody lets go of:
@@ -901,6 +922,7 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
 pub fn Model.launcher_hint(m: Model) -> str {
     if m.rows_out_of_sight() is .Some(text) { return text }
     if m.capture_hint() is .Some(text) { return text }
+    if m.wait_hint() is .Some(text) { return text }
     if m.pace_hint() is .Some(text) { return text }
     if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_waits(id) {
         let sound = if m.song.clip_notes(id).is_some() { "its notes may be silent" } else { "it plays without them" }
