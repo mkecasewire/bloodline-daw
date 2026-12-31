@@ -63,8 +63,10 @@ pub fn step_surface(
     }
     // The page moves the clock.
     if !s.model.face.front { s.model.tick(now_ns) }
-    if s.model.stale {
+    if s.model.stale || s.model.ticked {
+        if s.model.stale { s.model.still = s.model.still.wrapping_add(1) }
         s.model.stale = false
+        s.model.ticked = false
         s.surface.win.invalidate()
         s.tell_other()
     }

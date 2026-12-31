@@ -41,6 +41,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
+    m.still = m.still.wrapping_add(1)
     m.note_step(msg)
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
