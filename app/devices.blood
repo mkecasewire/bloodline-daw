@@ -189,6 +189,8 @@ pub enum DeviceMsg {
     SongKey
     /// Gives Boom the key of the song.
     TuneBoom
+    /// Gives the deep tone of a kick the key of the song.
+    TuneDeep
     /// Moves the focus to a step of the step effect.
     GoToStep { index: u32 }
 }
@@ -196,6 +198,7 @@ pub enum DeviceMsg {
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
 pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
     if msg is .TuneBoom { m.tune_boom(); return }
+    if msg is .TuneDeep { m.tune_deep(); return }
     let .Some(d) = m.dock else { return }
     match msg {
         .Add { kind } => {
@@ -227,7 +230,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
                 m.notice = "A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}. Remove one first."
             }
         }
-        .TuneBoom => ()
+        .TuneBoom | .TuneDeep => ()
         .AddInto { branch } => m.add_into(branch)
         .KeepLevel { keep } => { let _ = m.song.keep_split_level(d.device, keep) }
         .Pick { id } => m.pick_device(id)
@@ -559,6 +562,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.BODY && index == catalog.BODY_NOTCH { ["Off", "Manual", "Auto"] }
         else if kind == catalog.AROUND { catalog.around_choices(index) }
         else if kind == catalog.SINGBACK { catalog.sing_back_choices(index) }
+        else if kind == catalog.DEEP { catalog.deep_end_choices(index) }
         else if kind == catalog.STRIP && index.to_u64() == catalog.STRIP_SPEED { [x.clone() for x in catalog.STRIP_SPEEDS] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
         else if kind == catalog.STOPPER { catalog.stopper_choices(index) }
@@ -933,6 +937,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             teach_title(mut v, m, .SongKey, 0, "")
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
+        if x.kind == catalog.DEEP { deep_button(mut v, m, x) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
         if m.played_open() { draw_notes_from(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, m, x) }

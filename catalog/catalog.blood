@@ -112,12 +112,14 @@ pub const LOOPER: u32 = 54
 pub const AMPCAP: u32 = 56
 /// Lets the sound run down and up again like a tape or a record.
 pub const STOPPER: u32 = 57
+/// Puts a pure low tone under a kick or a bass.
+pub const DEEP: u32 = 59
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
 /// Lets a note hold and grow into feedback.
 pub const SINGBACK: u32 = 58
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 58] = [
+pub const EFFECTS: [u32; 59] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -127,6 +129,7 @@ pub const EFFECTS: [u32; 58] = [
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
     STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK,
+    DEEP,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -281,6 +284,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         AMPCAP => .Some("Amp capture")
         STOPPER => .Some("Stop and start")
         SINGBACK => .Some("Sing back")
+        DEEP => .Some("Deep end")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -296,6 +300,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_FOLLOW_CHORDS => .Some("Follow the chords")
         NOTE_CANON => .Some("Canon")
         NOTE_HOLD => .Some("Hold")
+        NOTE_SMOOTH => .Some("Smooth chords")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         PIANOFORTE => .Some("Piano")
@@ -390,7 +395,8 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         AMPCAP => amp_capture_param(index)
         STOPPER => stopper_param(index)
         SINGBACK => sing_back_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
+        DEEP => deep_end_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_SMOOTH => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }

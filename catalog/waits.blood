@@ -112,6 +112,7 @@ priv const LINES: [Line; 159] = [
     Line { kind: WARMTH, settings: "Air above, Edge, Spare S sounds", other: "Air", need: .Not(0.0) }
     Line { kind: DRUM_BUS, settings: "Character", other: "Drive", need: .Not(0.0) }
     Line { kind: DRUM_BUS, settings: "Boom note, Boom decay", other: "Boom", need: .Not(0.0) }
+    Line { kind: DEEP, settings: "Kick ends on", other: "Made for", need: .Is(2.0) }
     Line { kind: GRAINS, settings: "Density, Timing spread", other: "In time", need: .Is(0.0) }
     Line { kind: DISTORTION, settings: "# Kind, # Drive, # Level", other: "# On", need: .Is(1.0) }
     Line { kind: DISTORTION, settings: "Feedback pitch", other: "Feedback", need: .Not(0.0) }

@@ -125,7 +125,7 @@ A second page that opens a driver is refused after four seconds, which leaves ti
 const output = await openDriverOutput({ key, id, rate, buffer, inputs, outputs, onLate, onReset, onGone })
 output.node(name, options)   // like an AudioWorkletNode of `worklet.js` or `recorder-worklet.js`: port, connect, disconnect, onprocessorerror
 output.clock                 // what others ask an AudioContext for: currentTime, sampleRate, state, baseLatency (0), outputLatency, getOutputTimestamp()
-output.beside                // a port that takes what the page plays: { left, right }, at the page's own pace
+output.beside                // a MessagePort taking { left, right, rate } at the pace of the preview context
 output.info                  // names of inputs and outputs, in and out delay, margin, late
 output.close()
 ```
@@ -136,6 +136,17 @@ output.close()
 - The recorder and the engine run in the same worker, on the same frames. So the place of a recording is exact: input delay, output delay and margin are known, and
   nobody has to measure.
 - The `AudioContext` stays, at the driver's rate, for what the page plays beside the engine. It makes no sound itself.
+
+### Previews on the driver
+
+On a fresh preview context call `openBeside(context, output)` from `web/beside.js` before giving it to players. It replaces
+the destination immediately, then loads the worklet and transfers `output.beside` to it. The promise gives a handle with
+`close()`. If the context closes, previews end by themselves. Failure here affects only previews. Make a new context
+for a new output, including a return to the browser.
+
+In the worker give the other end of the channel to `new BesideMixer(port, rate)` from the same module, at the driver's rate.
+Call `mix(left, right)` on each block of Main after the engine and before sending it back, and `close()` at the end. Both
+channels are Float32Arrays. The mixer follows the preview clock even when its rate differs from the driver's.
 
 ## Who builds what
 

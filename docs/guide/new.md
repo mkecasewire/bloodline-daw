@@ -83,6 +83,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   bossa pattern or one of 27 more. Make your own from up to 32 steps. See [Effects on notes](note-effects.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord and
   makes small differences in time, strength and length. See [Effects on notes](note-effects.md).
+- **Let your chords move smoothly.** Play every chord with the same grip, and the new effect **Smooth chords** lays each
+  as near as it can to the one before, like a pianist. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Play rhythms and melodies in steps.** Hold a chord, and the new effect on notes **Step pattern** plays it in up to
   32 steps. Start from one of twelve patterns or draw your own. [Effects of the track](app) See [Effects on
   notes](note-effects.md).
@@ -603,6 +605,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Give a kick or a bass more weight in a club.** Add **Deep end** under **Split, buses and more**: it puts a low tone under each hit or note and can end
+  a kick on the key of the song. Small speakers do not play it. See [Each effect in detail](each-effect.md).
 - **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
   **Channel strip**, **Glue** and **Drum bus** are now under **Split, buses and more**. See [Effects](effects.md).
 - **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **Split, buses and more** to one of them, press **Fit to…** and choose the
