@@ -51,7 +51,9 @@ priv const KIT_PIECE_W: f64 = 180.0
 priv const KIT_FADER_W: f64 = 44.0
 priv const KIT_ROOM_W: f64 = 120.0
 priv const KIT_MICS_W: f64 = 3.0 * KIT_FADER_W + 8.0 + KIT_ROOM_W
-priv const KIT_ALL_W: f64 = 208.0
+priv const KIT_ALL_W: f64 = 230.0
+// The number of a tuning is long.
+priv const KIT_TUNING_W: f64 = 86.0
 priv const KIT_LOW_W: f64 = 200.0
 
 // Places
@@ -145,7 +147,7 @@ priv fn draw_acoustic_kit(mut v: ui.View<Msg>, m: Model, d: Dock, stored: sessio
             }
             _ => {
                 drum_choice(mut v, m, x, catalog.AK_TOOL, "Played with", KIT_ALL_W, 120.0, m.kit_all_left(parts), 23.0)
-                knob_row(mut v, m, x, [(catalog.AK_SIZE, "Size"), (catalog.AK_TUNING, "Tuning"), (catalog.AK_DAMPING, "Damping"), (catalog.AK_LEVEL, "Level")], KIT_ALL_W / 4.0)
+                kit_knobs(mut v, m, x, catalog.AK_TUNING, [(catalog.AK_SIZE, "Size"), (catalog.AK_TUNING, "Tuning"), (catalog.AK_DAMPING, "Damping"), (catalog.AK_LEVEL, "Level")], KIT_ALL_W)
                 kit_readouts(mut v, m, x, [(catalog.AK_WIDTH, "Width"), (catalog.AK_VARIATION, "Variation"), (catalog.AK_VELOCITY, "Velocity")], KIT_ALL_W)
             }
         }
@@ -160,6 +162,14 @@ priv fn Model.kit_all_left(m: Model, parts: [(str, f64)]) -> f64 {
     left
 }
 
+// Knobs in a row of this width, among them a tuning, which takes more of it.
+priv fn kit_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, tuning: u32, all: [(u32, str)], w: f64) {
+    let each = std.f64.floor((w - KIT_TUNING_W) / (all.len() - 1).to_f64())
+    v.row_at("knobs", all[0].0.to_u64(), ui.Box { h: px(KNOB_H) }) { mut v =>
+        for (index, name) in all { knob(mut v, m, x, index, name, if index == tuning { KIT_TUNING_W } else { each }) }
+    }
+}
+
 priv fn kit_readouts(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u32, str)], w: f64) {
     v.row_at("numbers", all[0].0.to_u64(), ui.Box { h: px(NUMBERED_H) }) { mut v =>
         for (index, name) in all { readout(mut v, m, x, index, name, std.f64.floor(w / all.len().to_f64())) }
@@ -169,7 +179,7 @@ priv fn kit_readouts(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u3
 // The settings of the chosen piece and the ways to strike it.
 priv fn kit_piece_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let p = KIT_PIECES[kit_chosen(d)]
-    knob_row(mut v, m, x, [(p.first, "Tuning"), (p.first + 1, "Length"), (p.first + 2, "Level")], KIT_PIECE_W / 3.0)
+    kit_knobs(mut v, m, x, p.first, [(p.first, "Tuning"), (p.first + 1, "Length"), (p.first + 2, "Level")], KIT_PIECE_W)
     group(mut v, "strikes") { mut v =>
         for (key, word, _) in p.strikes {
             if key == 0 { continue }
@@ -224,6 +234,8 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
                 write(mut v, p.name, left + p.x * size - 30.0, top + p.y * size - 7.0, 60.0, 14.0, looks[i].1, ui.Font.aligned(11.0, if i == chosen { ui.FACE_SEMIBOLD } else { 0 }, .Center))
             }
         }
+        v.stack("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative() }
+        v.on_input(|move e| { kit_pointer(m, e, -left, -top, size) })
         // A button for each piece holds the keyboard and says its name. Where the pointer strikes is worked out from the drawing.
         for i in 0..KIT_PIECES.len() {
             let p = KIT_PIECES[i]
@@ -239,7 +251,6 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
             }
         }
     }
-    v.on_input(|move e| { kit_pointer(m, e, -left, -top, size) })
 }
 
 // Strikes what is under the pointer. `x` and `y` are where the box of the event begins in the kit, in pixels.
