@@ -40,7 +40,7 @@ pub struct DrumFills {
     until: u64 = 0
 }
 
-priv const FILL_W: f64 = 520.0
+priv const FILL_W: f64 = 540.0
 priv const FILL_H: f64 = 362.0
 priv const FILL_SIZES: [(str, patterns.FillSize); 3] = [("One beat", .Beat), ("Half a bar", .Half), ("A bar", .Bar)]
 priv const FILL_BUSY: [str; 5] = ["Light", "Calm", "Medium", "Lively", "Busy"]
@@ -276,7 +276,7 @@ pub fn draw_fill(mut v: ui.View<Msg>, m: Model) {
             }
             fill_row(mut v, "long", "Length") { mut v => for i in 0..3u64 { fill_choice(mut v, i, FILL_SIZES[i].0, x.size == FILL_SIZES[i].1, 80.0, .Size { size: FILL_SIZES[i].1 }) } }
             fill_row(mut v, "where", "Every") { mut v =>
-                for i in 0..4u64 { fill_choice(mut v, i, FILL_EVERY[i].0, x.every == FILL_EVERY[i].1, 64.0, .Every { bars: FILL_EVERY[i].1 }) }
+                for i in 0..4u64 { fill_choice(mut v, i, FILL_EVERY[i].0, x.every == FILL_EVERY[i].1, 56.0, .Every { bars: FILL_EVERY[i].1 }) }
                 if x.every == 0 {
                     let now = std.num.min(x.bar, bars.len() - 1)
                     button(mut v, "less", "Bar before", if now == 0 { .Off } else { .Plain }, 70.0, 24.0, false, Msg.Fill { msg: .Bar { by: -1 } })
