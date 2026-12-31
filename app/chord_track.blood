@@ -58,7 +58,7 @@ pub fn Model.lanes_y(m: Model) -> f64 { LANES_Y + m.strip_h() + m.views_h() + if
 pub fn Model.grab_chords(m: Model, x: f64) -> Grab {
     let beat = m.beat_at(x)
     let .Some(c) = m.song.chord_at(beat) else { return .ChordLane }
-    let edge = std.f64.min(m.reach(EDGE_PX, 12.0), c.length * m.zoom / 4.0)
+    let edge = std.f64.min(m.reach(EDGE_PX, FINGER_PX), c.length * m.zoom / 4.0)
     if (beat - c.beat) * m.zoom < edge { return .ChordEdge { beat: c.beat, right: false } }
     if (c.end() - beat) * m.zoom <= edge { return .ChordEdge { beat: c.beat, right: true } }
     .Chord { beat: c.beat }

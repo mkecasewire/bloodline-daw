@@ -15,7 +15,8 @@ pub struct Access {
 // Clips in view are elements for screen readers. Each costs time in every frame, so there is a limit. The selected clips are
 // always among them, and the arrow keys select every clip in turn.
 priv const CLIPS_NAMED: u64 = 64
-// web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent, text and what it does, or `clip`.
+// web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent, text and what it does, `clip`,
+// or `drawn`, two empty places and what it is.
 priv const ROLE_MARK: str = "\u{1}"
 
 /// Tells screen readers that the last control is a slider. `at` is its place from 0 to 1, and `text` its value in words.
@@ -26,6 +27,9 @@ pub fn describe_slider_about(mut v: ui.View<Msg>, at: f64, text: str, about: str
     let percent = if at.is_finite() { std.f64.round(std.f64.clamp(at, 0.0, 1.0) * 100.0).to_u32() } else { 0 }
     v.describe(0, "${ROLE_MARK}slider${ROLE_MARK}${percent}${ROLE_MARK}${text}${if about.is_empty() { "" } else { "${ROLE_MARK}${about}" }}")
 }
+
+/// Tells that the last control is a picture to draw or drag on, so that a finger does that and does not scroll the dialog.
+pub fn describe_drawn(mut v: ui.View<Msg>, flags: u8, text: str) { v.describe(flags, "${ROLE_MARK}drawn${ROLE_MARK}${ROLE_MARK}${ROLE_MARK}${text}") }
 
 /// A place in the song, in words.
 pub fn spoken_beat(beat: f64, meter: session.Meter) -> str {

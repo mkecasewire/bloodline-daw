@@ -208,3 +208,12 @@ test "every acoustic kit is as loud as the sounds of the synth, stays below full
         }
     }
 }
+
+test "the pair above the acoustic kit keeps no numbers that make the processor slow" {
+    let i = make(ACOUSTIC_KIT, 48_000.0)
+    assert i.note_on(42, 0.8)
+    while i.active() {
+        let _ = play_stereo(mut i, [], 128)
+        for x in i.acoustic[0].deep { assert x == 0.0 || x.abs() > 1.0e-30 }
+    }
+}

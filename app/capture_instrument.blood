@@ -593,7 +593,7 @@ priv fn copy_slider(mut v: ui.View<Msg>, c: CopySound, index: u64, label: str, t
             write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", label, .Fill, .Fill, clear, ask_copy(.Nudge { index, up: true }))
-            v.describe(0, text)
+            describe_slider(mut v, at, text)
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_copy(.Nudge { index, up })) }
             v.on_input(|move e| {
                 let to = e.x.to_f64() / w
