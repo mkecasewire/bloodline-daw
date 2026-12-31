@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [What is heavy?](app) Read more in [Sound problems](sound.md).
 - **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
   [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
+- **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
+  Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
@@ -60,6 +62,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Play a set on stage.** Order saved songs and cue the next one with Space or a pad. [Set list…](app) Read more in [Launching loops](launcher.md).
 - **See the video along the timeline.** Step through pictures, snap clips to cuts and fit the tempo to two moments.
   [Video](app) Read more in [Files](files.md).
+- **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
+  stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
+  [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).
+- **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group.
+  [Split into parts…](app) Read more in [The arrangement](arrangement.md).
 - **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
   puts a second sound under each, as loud as the hit. It comes as a drum track that you can edit. **Replace it** also silences the

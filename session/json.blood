@@ -340,8 +340,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         let length = most + SLACK_S
         if sample_index(samples, c.sample).is_some() {
             check(c.tempo == 0.0 || (within(c.tempo, MIN_BPM, MAX_BPM) && follows(c, p.bpm)), "invalid clip tempo")?
+            check(c.stretch_mode <= STRETCH_TAPE, "invalid stretch mode")?
             check(within(c.pitch, -MAX_PITCH, MAX_PITCH), "invalid clip pitch")?
-        } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0, "invalid clip tempo")? }
+        } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0 && c.stretch_mode == STRETCH_FULL, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(valid_colour(c.colour), "invalid clip colour")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?

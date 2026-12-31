@@ -456,7 +456,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
         }
         let made = session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
-            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: b.own_colour(t.strip, c.colour)
+            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, stretch_mode: live_stretch(c.warp_mode), colour: b.own_colour(t.strip, c.colour)
         }
         let (first, end) = envelopes_around(drawn.lines.len(), drawn.longest, c.start) { i => drawn.lines[i].0.start }
         if drawn.lines[first..end].find_index({ x => inside(x.0, c) }) is .Some(k) {
@@ -658,7 +658,7 @@ fn Builder.cell(mut b: Builder, set: ableton.Set, strip: ableton.Strip, held: ab
             let lanes = b.cell_envelopes(set, strip, moves, clip.offset * rate / 60.0)
             .Some(session.CellClip {
                 id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain, lanes
-                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: b.own_colour(strip, clip.colour)
+                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, stretch_mode: live_stretch(clip.warp_mode), colour: b.own_colour(strip, clip.colour)
             })
         }
         .Notes { clip, once } => {

@@ -62,6 +62,36 @@ export function blend(old, next) {
   })
 }
 
+// The order of the modes in session/stretches.blood. Tape plays directly at the new speed.
+export const DRUMS = 1
+export const VOICE = 2
+export const TAPE = 3
+
+// Retune before changing the length. Neighbouring windows share an eighth of a second,
+// so the pitch detector has enough context on either side of the join.
+function voiceShift(x, rate, semitones, frames, step) {
+  const overlap = Math.ceil(rate / 8)
+  let held, tail
+  return (channels) => {
+    frames -= channels[0].length
+    const input = held ? join([held, channels], channels.length) : channels
+    const n = input[0].length
+    if (frames && n <= 2 * overlap) {
+      held = input
+      return channels.map(() => new Float32Array(0))
+    }
+    const shifted = lend(x, [input[0], input[1] ?? new Float32Array(0)], (left, count, right, other) => {
+      if (!x.stretch_voice(rate, semitones, left, count, right, other)) throw Error('the voice could not be shifted')
+      return input.map((_, i) => new Float32Array(x.memory.buffer, i ? right : left, n).slice())
+    })
+    if (tail) blend(tail, shifted).forEach((part, i) => shifted[i].set(part))
+    const end = frames ? n - overlap : n
+    held = input.map((side) => side.slice(end))
+    tail = shifted.map((side) => side.slice(end))
+    return step(shifted.map((side) => side.subarray(0, end)))
+  }
+}
+
 // Frames that are read from stretch.wasm at once.
 const READ = 1 << 16
 
@@ -77,11 +107,16 @@ export function openStretch({ module, change, rate, sides, frames, skip = 0, cou
     return (channels) => stretchLoop({ ...change, from: 0 }, { rate, channels }, run)
   }
   const x = instantiate(module)
-  const { speed, semitones, map } = change
-  const handle = map?.length ? lend(x, [Float64Array.from(map)], (ptr, length) => x.stretch_open_map(rate, ptr, length, semitones, frames)) : x.stretch_open(rate, speed, semitones, frames)
+  const { speed, map = [] } = change
+  const voice = change.mode === VOICE && change.semitones !== 0
+  const semitones = voice ? 0 : change.semitones
+  const drums = change.mode === DRUMS
+  const handle = map.length || drums
+    ? lend(x, [Float64Array.from(map)], (ptr, length) => drums ? x.stretch_drums(rate, speed, ptr, length, semitones, frames) : x.stretch_open_map(rate, ptr, length, semitones, frames))
+    : x.stretch_open(rate, speed, semitones, frames)
   if (!handle) throw Error('its tempo or pitch is beyond what Bloodline can do')
   const outs = Array.from({ length: sides }, () => alloc(x, READ * 4))
-  return (channels) => {
+  const step = (channels) => {
     const made = []
     lend(x, [channels[0], channels[1] ?? new Float32Array(0)], (left, length, right) => {
       for (let fed = 0; ; ) {
@@ -100,6 +135,7 @@ export function openStretch({ module, change, rate, sides, frames, skip = 0, cou
     })
     return join(made, sides)
   }
+  return voice ? voiceShift(x, rate, change.semitones, frames, step) : step
 }
 
 /** Pieces of a sound as one. */

@@ -196,7 +196,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
     let p = m.cursor_place() ?? return
     let x = m.cursor_clip() ?? return
     let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 374.0 } else { 426.0 }
+    let h: f64 = if notes { 374.0 } else { 456.0 }
     panel(mut v, m, (m.w - DETAILS_W) / 2.0, (m.h - h) / 2.0, DETAILS_W, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -219,6 +219,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                     if !notes { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
                 }
                 if !notes {
+                    stretch_buttons(mut v, x.stretch_mode)
                     v.row("tempo", ui.Box { h: px(40.0), gap: 8.0 }) { mut v =>
                         draw_field(mut v, m, x.id, clip_sound_text(.Tempo, x.tempo, x.pitch), 0, "Clip tempo", .Tempo)
                         draw_field(mut v, m, x.id, clip_sound_text(.Pitch, x.tempo, x.pitch), 1, "Pitch", .Pitch)
