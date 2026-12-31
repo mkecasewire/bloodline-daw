@@ -10,6 +10,28 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Play an effect with notes.** A chord on another track, or the chords of your song, now tunes **Resonators**, moves **Filter** and
   chooses the voices of **Pitch and harmony**. [Notes from: play this effect with a track or the chords…](app) Read more in [Mixing](mixing.md).
+- **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
+  chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
+- **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
+  [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
+- **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
+  you like and play it. Read more in [Instruments](instruments.md).
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+  and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
+- **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
+  Read more in [Notes](notes.md).
+- **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
+  first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
+- **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
+  Read more in [Shortcuts](shortcuts.md).
+- **Keep a live voice at one level.** The new effect **Steady level** rides the volume of a microphone, a stream or a group of
+  voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
+- **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
+  [Play on a surface](app) Read more in [Play an instrument](playing.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
@@ -17,6 +39,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
+- **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
+  answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
@@ -432,6 +456,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Pull drawbars on the Organ.** Pull them with the pointer or type a registration such as 88 8000 000. The Electric piano shows its
+  hammer and pickup, and SF2 and SFZ instruments show which keys play what. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
+- **Play any instrument with the pointer.** Two octaves of keys are now below every instrument, and they show the notes that sound.
+  [Keys below the instrument on or off](app) Read more in [Instruments](instruments.md).
 - **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
   Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
 - **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
