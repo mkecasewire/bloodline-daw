@@ -132,7 +132,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
     let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
-        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain), mute: t.mute, solo: t.solo, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
+        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain).replace(" dB", ""), mute: t.mute, solo: t.solo, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
     } for t in p.tracks if t.kind == session.TRACK]
     g.cells = [GridCell {} for _ in 0..g.rows.len() * g.tracks.len()]
     let links = p.links()
@@ -151,6 +151,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
 priv fn Model.show_playing(mut m: Model) {
     let all = m.song.project().tracks.view_of()
     let cols = m.launch.grid.tracks.len()
+    for r in mut m.launch.grid.rows { r.live = false }
     for col in 0..cols {
         let id = m.launch.grid.tracks[col].id
         let p = m.playing(id)
@@ -181,11 +182,28 @@ priv fn Model.show_playing(mut m: Model) {
             let waits = next && p.next == source
             let on = p.now == source
             m.launch.grid.cells[ix].state = if waits { .Next } else if !on { .Song } else if source < 0.0 { .Stopped } else { .Live }
+            if on && source > 0.0 { m.launch.grid.rows[row].live = true }
             m.launch.grid.cells[ix].target = if waits { target.clone() } else { "" }
             m.launch.grid.cells[ix].progress = progress
             m.launch.grid.cells[ix].coming = if p.next == source && source > 0.0 { coming.clone() } else { "" }
         }
     }
+}
+
+// Whether a cell is heard now, or waits to be.
+priv fn Model.cell_plays(m: Model, c: session.Cell) -> bool {
+    let .Some(x) = c.clip else { return false }
+    let p = m.playing(c.track)
+    p.now == x.id.to_f64() || p.seq != 0.0 && p.next == x.id.to_f64()
+}
+
+// Brings the cursor to a row and the row into view.
+priv fn Model.go_to_row(mut m: Model, row: u64) {
+    m.launch.shown = .None
+    m.list_grid()
+    if row >= m.launch.grid.rows.len() || m.launch.grid.tracks.is_empty() { return }
+    m.launch.grid.cursor.row = row
+    m.launch.grid.reveal()
 }
 
 /// What a track plays. One that the report does not name follows the song.
@@ -290,7 +308,11 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             m.launch.focus = true
         }
         .DeleteRow => {
-            if g.row < m.launch.grid.rows.len() { let _ = m.song.delete_row(m.launch.grid.rows[g.row].id) }
+            if g.row < m.launch.grid.rows.len() {
+                let id = m.launch.grid.rows[g.row].id
+                if m.song.project().cells.view_of().any({ c => c.row == id && m.cell_plays(c) }) { m.notice = "This row plays. Stop it before you delete it." }
+                else { let _ = m.song.delete_row(id) }
+            }
             m.launch.focus = true
         }
         .CopyClips => m.clips_to_launcher(false)
@@ -368,13 +390,23 @@ pub fn Model.grid_action(mut m: Model) {
                 }
             }
         }
-        .Clear => if from is .Some(p) { let _ = m.song.clear_cell(p.row, p.track) }
+        .Clear => if from is .Some(p) {
+            // The music would stop, and with it a performance being captured.
+            if m.song.cell(p.row, p.track) is .Some(c) && m.cell_plays(c) { m.notice = "This cell plays. Stop it before you clear it." }
+            else { let _ = m.song.clear_cell(p.row, p.track) }
+        }
         .InsertStop => if from is .Some(p) { m.ask_fill(.Stop, p) }
         .Menu => {
             if from.is_some() { m.launch.grid.cursor = at }
             m.menu = .Cell
         }
-        .AddRow => { let _ = m.new_row() }
+        .AddRow => if m.new_row().is_some() { m.go_to_row(m.song.project().rows.len() - 1) }
+        .CopyRow => if row != 0 {
+            let name = m.launch.grid.rows[at.row].name.clone()
+            // A name that only counts goes on counting.
+            let next = if name == "Row ${at.row + 1}" { "Row ${m.launch.grid.rows.len() + 1}" } else { name }
+            if m.song.copy_row(row, next).is_some() { m.go_to_row(at.row + 1) } else { m.notice = "The project is full. It holds up to ${session.MAX_ROWS} rows." }
+        }
         .Mute => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_mute(track, !t.mute) }
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
         .Side => if track != 0 { m.on_crossfader(.NextSide { track }) }
@@ -841,6 +873,7 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
 
 /// What the status bar says while the launcher is open.
 pub fn Model.launcher_hint(m: Model) -> str {
+    if m.rows_out_of_sight() is .Some(text) { return text }
     if m.capture_hint() is .Some(text) { return text }
     if m.pace_hint() is .Some(text) { return text }
     if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_waits(id) {
@@ -854,6 +887,15 @@ pub fn Model.launcher_hint(m: Model) -> str {
     let shown = g.visible_cols()
     if shown < g.tracks.len() { return "Tracks ${g.first_col + 1} to ${g.first_col + shown} of ${g.tracks.len()}: Shift+wheel or the arrow keys show the others. Go starts a cell or a row $when." }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
+}
+
+// Names the rows that play above or below those that show.
+priv fn Model.rows_out_of_sight(m: Model) -> Option<str> {
+    let g = m.launch.grid
+    let names = [g.rows[i].name.clone() for i in 0..g.rows.len() if g.rows[i].live && (i < g.first_row || i >= g.first_row + g.visible_rows())]
+    if names.is_empty() { return .None }
+    let more = if names.len() > 3 { " and ${names.len() - 3} more" } else { "" }
+    .Some("Playing out of sight: ${std.text.join(names[0..std.num.min(3, names.len())].to_vec(), ", ")}$more. Page Up and Page Down go through the rows.")
 }
 
 priv fn on_cursor(action: GridAction) -> Msg { Msg.Launcher { act: .Do { action } } }

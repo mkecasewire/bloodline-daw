@@ -378,7 +378,9 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
-            if m.clock.playing {
+            // While cells play in the launcher, a jump would send every track back to the song.
+            if m.launch.open && m.launched() { m.notice = "The start marker is at the beginning. The cells play on." }
+            else if m.clock.playing {
                 m.end_capture()
                 m.place(0.0, true)
                 m.ask(SEEK, 0.0)

@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next one, and what
+  plays has the full colour of its track. A wrong key no longer clears a cell that plays. Read more in [Launching loops](launcher.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
