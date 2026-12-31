@@ -117,6 +117,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
 pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     if m.reduced() { return if y < BAR_H + MAP_H { ZONE_HOLD } else { ZONE_SCROLL } }
     if !(m.menu is .None) { return ZONE_SCROLL }
+    if m.key_here(x, y).is_some() { return ZONE_PRESS }
     if m.fingers.edit && !(m.notes_h() > 0.0 && m.notes_zone(x, y) == ZONE_PRESS) { return ZONE_HOLD }
     if y < BAR_H || y >= m.h - m.status_h() { return ZONE_HOLD }
     if m.notes_h() > 0.0 && y >= m.h - m.status_h() - m.notes_h() { return m.notes_zone(x, y) }
