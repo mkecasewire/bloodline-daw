@@ -1,0 +1,7 @@
+namespace app;
+
+test "the variant button asks the host to show the variants of this song" {
+    let r = Rig.new()
+    r.press_button("Variants")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (266, 0.0) && r.m.menu is .None
+}

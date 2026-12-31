@@ -158,7 +158,7 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
     if !lists.any({ x => !x.wheels.is_empty() }) { return rows }
     for t in 0..p.tracks.len() {
         let id = p.tracks[t].id
-        if take.covers(id) { continue }
+        if take.silences(id) { continue }
         let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
         for param in 0..TURNS {

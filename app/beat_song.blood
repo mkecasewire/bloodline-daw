@@ -101,7 +101,10 @@ priv fn add_signature(mut out: Vec<session.Signature>, s: session.Signature) {
 /// The tempos of a song that has a recording's from a beat on, where its first beat lies. Afterwards the old ones go on.
 pub fn player_tempos(old: session.Tempo, first: f64, curve: [beats.TempoPoint], count: u64) -> Vec<session.TempoPoint> {
     let end = first + count.to_f64()
-    let out: Vec<session.TempoPoint> = [p for p in old.points() if p.beat < first - 0.001]
+    // Just before the first beat, where a ramp that leads there has to end.
+    let before = first - 0.001
+    let out: Vec<session.TempoPoint> = [p for p in old.points() if p.beat < before - 0.0005]
+    if out.len() < old.points().len() && old.points()[out.len()].ramp && before > 0.0 { out.push(session.TempoPoint { beat: before, bpm: old.at(before), ramp: true }) }
     for p in curve { out.push(session.TempoPoint { beat: first + p.beat.to_f64(), bpm: p.bpm }) }
     let there = old.change(end)
     out.push(session.TempoPoint { beat: end, bpm: if (there.beat - end).abs() < 0.001 { there.bpm } else { old.at(end) } })

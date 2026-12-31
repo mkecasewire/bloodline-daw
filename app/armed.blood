@@ -124,6 +124,7 @@ pub fn Model.input_levels(mut m: Model, levels: [f32]) {
     // Each round of the loop draws its own sound.
     let again = running && here < m.rec.heard
     if running { m.rec.heard = here }
+    let (first_beat, last_beat) = m.take_span()
     let sources: u32 = 0
     for i in 0..m.rec.armed.len() {
         let there = m.offers(m.rec.armed[i].pick)
@@ -136,7 +137,7 @@ pub fn Model.input_levels(mut m: Model, levels: [f32]) {
         m.rec.armed[i].level = top.to_f64()
         m.rec.armed[i].peak = std.f64.max(m.rec.armed[i].peak, top.to_f64())
         if again { m.rec.armed[i].wave.clear() }
-        if running { m.rec.armed[i].wave.push(top) }
+        if running && here >= first_beat && here < last_beat { m.rec.armed[i].wave.push(top) }
     }
     m.stale = true
 }

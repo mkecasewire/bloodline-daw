@@ -93,6 +93,22 @@ test "the song follows only a stretch between two beats" {
     assert r.m.bpm().is_steady()
 }
 
+test "a ramp that leads into the stretch, or ends there, plays as before" {
+    let ramps: [(f64, f64); 3] = [(16.0, 180.0), (8.0, 150.0), (7.999, 150.0)]
+    for (end, bpm) in ramps {
+        let s = session.Session.new()
+        assert s.set_time([session.TempoPoint { beat: 0.0, bpm: 120.0 }, session.TempoPoint { beat: end, bpm, ramp: true }], s.project().beats_per_bar.signatures().to_vec())
+        let old = s.project().bpm.clone()
+        assert s.set_time(player_tempos(old, 8.0, [beats.TempoPoint { beat: 0, time: 0.0, bpm: 100.0 }], 4), s.project().beats_per_bar.signatures().to_vec())
+        let new = s.project().bpm.clone()
+        assert (old.at(4.0) - 135.0).abs() < 0.01 && (new.at(4.0) - old.at(4.0)).abs() < 0.001
+        assert (new.between(0.0, 8.0) - old.between(0.0, 8.0)).abs() < 0.001
+        assert new.at(8.0) == 100.0 && new.at(11.9) == 100.0
+        // What comes after goes on as it did.
+        assert (new.at(14.0) - old.at(14.0)).abs() < 0.001 && (new.at(12.0) - old.at(12.0)).abs() < 0.001
+    }
+}
+
 test "corrected beats stay with the recording: for all of its clips, for a piece, and in the saved song" {
     let (r, id) = live_rig(0.0)
     let c = clip_with(r, id)

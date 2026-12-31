@@ -144,7 +144,7 @@ pub fn Model.pick_clip_element(mut m: Model, id: u32) {
 
 /// The arrow keys: left and right go along a track, up and down to the track beside it. With `add`, the selection grows.
 pub fn Model.walk(mut m: Model, to: ui.KeyIn, add: bool) {
-    let rows = [r.ix for r in track_rows(m) if r.folded_by.is_none()]
+    let rows = [r.ix for r in track_rows(m) if r.h > 0.0]
     if rows.is_empty() { m.notice = "There are no tracks yet."; return }
     let sideways = to is .Left | .Right
     if add && !sideways && m.range.is_some() { m.widen_range(rows, to is .Down); return }
@@ -326,8 +326,8 @@ pub fn Model.carry_track(mut m: Model, down: bool) {
     let .Some(id) = m.track else { return }
     let .Some(at) = m.song.project().tracks.find_index({ t => t.id == id }) else { return }
     let count = m.song.project().tracks.len()
-    if if down { at + 1 >= count } else { at == 0 } { m.notice = "There is no room to move the track that way."; return }
-    if !m.song.reorder_track(id, if down { at + 1 } else { at - 1 }) { m.notice = "The track cannot move there."; return }
+    let .Some(to) = m.row_beside(at, down) else { m.notice = "There is no room to move the track that way."; return }
+    if !m.song.reorder_track(id, to) { m.notice = "The track cannot move there."; return }
     m.say("Track ${(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0) + 1} of $count")
     m.meet_track(id)
 }
