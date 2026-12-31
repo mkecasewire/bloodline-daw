@@ -2,7 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
-import { fromHere } from './from-here.js' // Bloodline
+import { fromHere, pressPlace } from './from-here.js' // Bloodline
 import { isClip, settling } from './settle.js' // Bloodline
 import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
@@ -1517,12 +1517,14 @@ export async function start(opts = {}) {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
     // Bloodline: Tab after a press on a place without a control; see from-here.js.
-    let pressed = null
+    const pressed = pressPlace()
+    for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
     const tabFromHere = e => {
-      if (!pressed || document.activeElement !== surface) return
+      const at = pressed.take()
+      if (!at || document.activeElement !== surface) return
       const all = [...(access.inert ? [] : access.children), ...accessOverlay.children]
         .filter(el => !el.disabled && !el.dataset.offscreen && el.tabIndex >= 0)
-      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), pressed.clientX, pressed.clientY, e.shiftKey)
+      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), ...at, e.shiftKey)
       if (!next) return
       sync?.focusEl(all[next.at], false)
       if (next.lands) e.preventDefault()
@@ -1537,7 +1539,7 @@ export async function start(opts = {}) {
     }, { capture: true })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
-      pressed = e // Bloodline
+      pressed.press(e) // Bloodline
       lastInputWasPointer = true
       blurredSinceInput = false
       sync?.noteTab(false)
