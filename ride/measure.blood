@@ -1,0 +1,96 @@
+/// Measuring how loud a recording is, one level for every `BLOCK_S`.
+namespace ride
+
+/// Seconds between two levels.
+pub const BLOCK_S: f64 = 0.02
+/// The level of silence, in dB.
+pub const SILENCE: f64 = -120.0
+
+// A filter of second order, with what it remembers of both channels.
+priv struct Weight { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, l1: f64 = 0.0, l2: f64 = 0.0, r1: f64 = 0.0, r2: f64 = 0.0 }
+
+priv fn Weight.left(mut w: Weight, x: f64) -> f64 {
+    let y = w.b0 * x + w.l1
+    w.l1 = w.b1 * x - w.a1 * y + w.l2
+    w.l2 = w.b2 * x - w.a2 * y
+    y
+}
+
+priv fn Weight.right(mut w: Weight, x: f64) -> f64 {
+    let y = w.b0 * x + w.r1
+    w.r1 = w.b1 * x - w.a1 * y + w.r2
+    w.r2 = w.b2 * x - w.a2 * y
+    y
+}
+
+// The two filters of ITU-R BS.1770: more weight on the highs, less on the deepest bass.
+priv fn shelf(rate: f64) -> Weight {
+    let k = std.f64.tan(std.f64.PI * 1681.974450955533 / rate)
+    let q = 0.7071752369554196
+    let high = std.f64.pow(10.0, 3.999843853973347 / 20.0)
+    let mid = std.f64.pow(high, 0.4996667741545416)
+    let a0 = 1.0 + k / q + k * k
+    Weight { b0: (high + mid * k / q + k * k) / a0, b1: 2.0 * (k * k - high) / a0, b2: (high - mid * k / q + k * k) / a0, a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0 }
+}
+
+priv fn low_cut(rate: f64) -> Weight {
+    let k = std.f64.tan(std.f64.PI * 38.13547087602444 / rate)
+    let q = 0.5003270373238773
+    let a0 = 1.0 + k / q + k * k
+    Weight { b0: 1.0 / a0, b1: -2.0 / a0, b2: 1.0 / a0, a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0 }
+}
+
+/// A recording being measured, piece by piece.
+pub struct Measure {
+    rate: f64
+    first: Weight
+    second: Weight
+    sum: f64 = 0.0
+    count: u64 = 0
+    frames: u64 = 0
+    levels: Vec<f32> = []
+}
+
+/// None for a rate outside 8 to 192 kHz.
+pub fn Measure.new(rate: f64) -> Option<Measure> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    .Some(Measure { rate, first: shelf(rate), second: low_cut(rate) })
+}
+
+/// Takes the next sound. Without `right` it is mono, which both speakers play. False for channels of different length.
+pub fn Measure.feed(mut m: Measure, left: [f32], right: [f32]) -> bool {
+    if !right.is_empty() && right.len() != left.len() { return false }
+    for i in 0..left.len() {
+        let l = m.second.left(m.first.left(clean(left[i])))
+        let power = l * l
+        if right.is_empty() { power *= 2.0 } else {
+            let r = m.second.right(m.first.right(clean(right[i])))
+            power += r * r
+        }
+        m.sum += power
+        m.count += 1
+        m.frames += 1
+        // Counted from the start, so that rounding never adds up.
+        if m.frames.to_f64() >= (m.levels.len() + 1).to_f64() * BLOCK_S * m.rate { m.end_block() }
+    }
+    true
+}
+
+/// The levels in dB. The last may be shorter than the others.
+pub fn Measure.finish(move m: Measure) -> Vec<f32> {
+    if m.count > 0 { m.end_block() }
+    m.levels.clone()
+}
+
+priv fn Measure.end_block(mut m: Measure) {
+    m.levels.push(level_of(m.sum / m.count.to_f64()).to_f32())
+    m.sum = 0.0
+    m.count = 0
+}
+
+// Far beyond full scale is a fault of the file, and must not spoil what comes after it.
+priv fn clean(x: f32) -> f64 { if x.is_finite() { std.f64.clamp(x.to_f64(), -64.0, 64.0) } else { 0.0 } }
+
+priv fn level_of(power: f64) -> f64 { if power > 1.0e-12 { std.f64.max(SILENCE, 10.0 * std.f64.log10(power) - 0.691) } else { SILENCE } }
+
+priv fn power_of(level: f64) -> f64 { if level > SILENCE { std.f64.pow(10.0, (std.f64.min(level, 60.0) + 0.691) / 10.0) } else { 0.0 } }

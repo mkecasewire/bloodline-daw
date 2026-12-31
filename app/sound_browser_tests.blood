@@ -22,7 +22,11 @@ test "the search finds names and groups, in one instrument or in all" {
     assert shown_names(r.m).len() == sound_count(catalog.SYNTH).to_u64() && r.m.browse.at == .Some(0) && !r.m.trying_sound()
     search_for(mut r, "bass")
     // Those with the word in their name come before the rest of the group.
-    assert shown_names(r.m) == ["Bass", "Sub bass", "Sliding bass", "Wobble bass", "Dropping sine bass"]
+    let basses = [i for i in 0..catalog.preset_count(catalog.SYNTH) if catalog.synth_group(i) == "Bass"]
+    let names = [p.name.clone() for i in 0..catalog.preset_count(catalog.SYNTH) if catalog.preset(catalog.SYNTH, i) is .Some(p)]
+    let named = [x.clone() for x in names if x.lower().contains("bass")]
+    assert shown_names(r.m)[0..named.len()] == named
+    assert shown_names(r.m)[named.len()..] == [names[i.to_u64()].clone() for i in basses if !named.contains(names[i.to_u64()])]
     search_for(mut r, "KEYS stage")
     assert shown_names(r.m) == ["Stage keys"]
     search_for(mut r, "marimba")
@@ -32,7 +36,9 @@ test "the search finds names and groups, in one instrument or in all" {
     search_for(mut r, "")
     r.press_button("Group Voice")
     // From more than one instrument.
-    assert shown_names(r.m).len() == 12 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
+    let voices: u64 = 0
+    for kind in catalog.INSTRUMENTS { for i in 0..sound_count(kind) { if catalog.sound_group(kind, i) == "Voice" { voices += 1 } } }
+    assert shown_names(r.m).len() == voices && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
     r.press_button("Group Drums")
     let drums = shown_names(r.m)
     assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH)).to_u64()

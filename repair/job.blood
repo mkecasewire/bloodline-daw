@@ -10,6 +10,8 @@ pub enum Kind {
     Clicks
     /// Makes everything outside the sound silent, without moving it. `amount` moves the threshold from -80 to -30 dBFS.
     Pauses
+    /// Rebuilds clipped peaks and lowers the level if needed.
+    Clipped
 }
 
 priv enum Work {
@@ -17,6 +19,7 @@ priv enum Work {
     Hum(Dehummer)
     Clicks(u64)
     Pauses(Vec<Span>)
+    Clipped(Declipper)
     /// There is nothing to repair.
     Nothing
 }
@@ -27,12 +30,14 @@ pub struct Job {
     priv out: Sample
     priv mix: f32
     priv at: u64 = 0
+    priv report: ClipReport = ClipReport {}
 }
 
 /// Looks through the take for what the repair needs and starts it.
 pub fn Sample.repair(s: Sample, kind: Kind, amount: f32) -> Job {
     let mix = std.f32.min(amount, 1.0)
     if bypass(s, Edit { amount }) { return Job { work: .Nothing, out: s.clone(), mix } }
+    let report = ClipReport {}
     let work: Work = match kind {
         .Noise(place) => match move denoiser(s, place, mix) {
             .Some(d) => .Noise(move d)
@@ -47,12 +52,20 @@ pub fn Sample.repair(s: Sample, kind: Kind, amount: f32) -> Job {
             let threshold = std.f64.pow(10.0, (-80.0 + 50.0 * mix.to_f64()) / 20.0).to_f32()
             .Pauses(s.sound(threshold: threshold, gap: s.rate / 5, padding: s.rate / 20))
         }
+        .Clipped => {
+            let (d, r) = declipper(s, mix)
+            report = r
+            match move d {
+                .Some(d) => .Clipped(move d)
+                .None => .Nothing
+            }
+        }
     }
     // The noise filter adds its windows up from nothing. The others change a copy.
     let out = if work is .Noise(_) {
         Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
     } else { copy_audio(s) }
-    Job { work: move work, out: move out, mix }
+    Job { work: move work, out: move out, mix, report }
 }
 
 /// Goes on for about `frames` more frames, at least one. False once all of the take is done.
@@ -74,6 +87,10 @@ pub fn Job.step(mut j: Job, s: Sample, frames: u64) -> bool {
             silence(mut j.out.left, j.at, stop, sound, s.rate / 100)
             if !s.right.is_empty() { silence(mut j.out.right, j.at, stop, sound, s.rate / 100) }
             j.work = .Pauses(move sound)
+        }
+        .Clipped(d) => {
+            run_clipped(mut j.out, d, j.at, stop)
+            j.work = .Clipped(move d)
         }
         .Nothing => {
             stop = n

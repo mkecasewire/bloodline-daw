@@ -10,7 +10,7 @@ test "every factory sound has a group, and unknown ones stand under More" {
 
 test "each list of groups belongs to its sounds" {
     for (kind, index, name, group) in [
-        (SYNTH, 12u32, "Wobble bass", "Bass"), (SYNTH, 18, "Round house bass", "Bass"), (FM, 10, "Crystal pluck", "Pluck"), (WAVETABLE, 19, "Choir", "Voice"), (WAVETABLE, 34, "Swaying keys", "Keys"),
+        (SYNTH, 12u32, "Wobble bass", "Bass"), (SYNTH, 18, "Round house bass", "Bass"), (FM, 10, "Crystal pluck", "Pluck"), (WAVETABLE, 19, "Choir", "Voice"), (WAVETABLE, 34, "Swaying keys", "Keys"), (WAVETABLE, 35, "Vowel bass", "Bass"),
         (PIANO, 1, "Bell attack", "Bells"), (STRINGS, 9, "Bright electric piano", "Keys"), (GRANULAR, 5, "Folded bass", "Bass"),
         (CHOIR, 19, "Glass android", "Pad"), (CHOIR, 15, "Sung bass", "Bass"), (WINDS, 17, "Brass section", "Brass"), (WINDS, 16, "Woodwind section", "Winds"),
     ] {

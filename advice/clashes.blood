@@ -1,0 +1,216 @@
+/// Spectral clash detection across time-aligned track windows using `meter`'s 31 third-octave bands.
+namespace advice
+
+priv const CLASH_FLOOR_DB: f32 = -60.0
+priv const CLASH_AUDIBLE_DB: f32 = -48.0
+priv const CLASH_MAX_PAN_GAP: f64 = 0.7
+priv const CLASH_MERGE_RATIO: f64 = 0.35
+/// Half of a third-octave step (`10^(1/20)`) for converting a band centre to its lower and upper edges.
+priv const CLASH_BAND_EDGE: f64 = 1.122018454303963
+
+/// One detected clash between two tracks in a shared frequency band.
+@derive(Copy)
+pub struct Clash {
+    pub first: u32
+    pub second: u32
+    pub low_hz: u32
+    pub high_hz: u32
+    pub at_s: f64
+    pub len_s: f64
+    pub score: f32
+    pub pan_gap: f32
+}
+
+/// One audible time window of third-octave band levels (dB) and stereo pan (-1..1).
+@derive(Copy)
+pub struct ClashWindow {
+    pub at_s: f64
+    pub len_s: f64
+    pub pan: f64
+    pub spectrum: [f32; 31]
+}
+
+/// Audible analysis windows collected for one track.
+pub struct ClashTrack {
+    pub id: u32
+    pub windows: Vec<ClashWindow>
+}
+
+/// Starts an empty clash history for a track.
+pub fn new_clash_track(id: u32) -> ClashTrack {
+    ClashTrack { id, windows: [] }
+}
+
+/// Records one analysis window if it is valid and rises above -60 dB in at least one band.
+pub fn ClashTrack.add_window(mut t: ClashTrack, at_s: f64, len_s: f64, spectrum: [f32], pan: f64) {
+    if !at_s.is_finite() || !len_s.is_finite() || len_s <= 0.0 || spectrum.is_empty() { return }
+    let bands = [meter.FLOOR_DB; 31]
+    let loudest = meter.FLOOR_DB
+    let count = std.num.min(spectrum.len(), meter.SPECTRUM_BANDS)
+    for i in 0..count {
+        let raw = spectrum[i]
+        let v = if raw.is_finite() { std.num.clamp(raw, meter.FLOOR_DB, 12.0) } else { meter.FLOOR_DB }
+        bands[i] = v
+        loudest = std.f32.max(loudest, v)
+    }
+    if loudest < CLASH_FLOOR_DB { return }
+    let safe_pan = if pan.is_finite() { std.num.clamp(pan, -1.0, 1.0) } else { 0.0 }
+    t.windows.push(ClashWindow { at_s, len_s, pan: safe_pan, spectrum: bands })
+}
+
+priv fn band_low_hz(band: u64) -> u32 {
+    let fc = meter.spectrum_band_hz(band).to_f64()
+    std.num.max(1.0, std.f64.round(fc / CLASH_BAND_EDGE)).to_u32()
+}
+
+priv fn band_high_hz(band: u64) -> u32 {
+    let fc = meter.spectrum_band_hz(band).to_f64()
+    std.num.max(1.0, std.f64.round(fc * CLASH_BAND_EDGE)).to_u32()
+}
+
+priv fn pair_clash(a: ClashTrack, b: ClashTrack) -> Option<Clash> {
+    if a.id == b.id || a.windows.is_empty() || b.windows.is_empty() { return .None }
+    let scores = [0.0f64; 31]
+    let durs = [0.0f64; 31]
+    let pan_sums = [0.0f64; 31]
+    let first_at = [0.0f64; 31]
+    let last_end = [0.0f64; 31]
+    let seen = [false; 31]
+
+    // Two-pointer sweep over time-ordered audible windows.
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.windows.len() && j < b.windows.len() {
+        let wa = a.windows[i]
+        let wb = b.windows[j]
+        let end_a = wa.at_s + wa.len_s
+        let end_b = wb.at_s + wb.len_s
+        let ov_start = std.num.max(wa.at_s, wb.at_s)
+        let ov_end = std.num.min(end_a, end_b)
+        if ov_end > ov_start {
+            let overlap_s = ov_end - ov_start
+            let pan_gap = std.f64.abs(wa.pan - wb.pan)
+            if pan_gap < CLASH_MAX_PAN_GAP {
+                let pan_weight = 1.0 - pan_gap / CLASH_MAX_PAN_GAP
+                for k in 0..meter.SPECTRUM_BANDS {
+                    let la = wa.spectrum[k]
+                    let lb = wb.spectrum[k]
+                    if la <= CLASH_AUDIBLE_DB || lb <= CLASH_AUDIBLE_DB { continue }
+                    let min_db = std.f32.min(la, lb).to_f64()
+                    let gap_db = (la - lb).abs().to_f64()
+                    let level_above = std.num.max(0.0, min_db - CLASH_AUDIBLE_DB.to_f64())
+                    let balance = std.num.clamp(1.0 - gap_db / 24.0, 0.2, 1.0)
+                    let add = level_above * balance * pan_weight * overlap_s
+                    if add > 0.0 {
+                        scores[k] += add
+                        durs[k] += overlap_s
+                        pan_sums[k] += pan_gap * add
+                        if !seen[k] {
+                            first_at[k] = ov_start
+                            seen[k] = true
+                        }
+                        if ov_end > last_end[k] { last_end[k] = ov_end }
+                    }
+                }
+            }
+        }
+        if end_a <= end_b { i += 1 } else { j += 1 }
+    }
+
+    let best: u64 = 0
+    for k in 1..meter.SPECTRUM_BANDS {
+        if scores[k] > scores[best] { best = k }
+    }
+    let best_score = scores[best]
+    if !(best_score > 0.0) { return .None }
+
+    // Merge contiguous adjacent bands that share substantial overlap energy.
+    let cut = best_score * CLASH_MERGE_RATIO
+    let lo = best
+    while lo > 0 && scores[lo - 1] >= cut { lo -= 1 }
+    let hi = best
+    while hi + 1 < meter.SPECTRUM_BANDS && scores[hi + 1] >= cut { hi += 1 }
+
+    let total_score: f64 = 0.0
+    let total_pan_w: f64 = 0.0
+    let at_s = first_at[best]
+    let len_s = durs[best]
+    for k in lo..hi + 1 {
+        total_score += scores[k]
+        total_pan_w += pan_sums[k]
+        if seen[k] && first_at[k] < at_s { at_s = first_at[k] }
+        if durs[k] > len_s { len_s = durs[k] }
+    }
+    if !(total_score > 0.0) || !total_score.is_finite() { return .None }
+
+    let (first, second) = if a.id < b.id { (a.id, b.id) } else { (b.id, a.id) }
+    let avg_pan = std.num.clamp(total_pan_w / total_score, 0.0, 2.0)
+    .Some(Clash {
+        first
+        second
+        low_hz: band_low_hz(lo)
+        high_hz: band_high_hz(hi)
+        at_s
+        len_s
+        score: (total_score / 10.0).to_f32()
+        pan_gap: avg_pan.to_f32()
+    })
+}
+
+priv fn clash_before(a: Clash, b: Clash) -> bool {
+    if a.score != b.score { return a.score > b.score }
+    if a.first != b.first { return a.first < b.first }
+    if a.second != b.second { return a.second < b.second }
+    a.low_hz < b.low_hz
+}
+
+/// Finds overlapping track clashes sorted worst-first, capped at `limit`. Returns empty for a clean mix.
+pub fn find_clashes(tracks: [ClashTrack], limit: u64) -> Vec<Clash> {
+    let out: Vec<Clash> = []
+    if limit == 0 || tracks.len() < 2 { return out }
+    for i in 0..tracks.len() {
+        for j in i + 1..tracks.len() {
+            if pair_clash(tracks[i], tracks[j]) is .Some(c) {
+                out.push(c)
+            }
+        }
+    }
+    // Insertion sort keeps ordering deterministic and avoids extra allocations.
+    for i in 1..out.len() {
+        let item = out[i]
+        let pos = i
+        while pos > 0 && clash_before(item, out[pos - 1]) {
+            out[pos] = out[pos - 1]
+            pos -= 1
+        }
+        out[pos] = item
+    }
+    while out.len() > limit {
+        let _ = out.pop() ?? break
+    }
+    out
+}
+
+priv fn clash_decimal(value: f64, places: u32) -> str {
+    let safe = if value.is_finite() { std.num.max(0.0, value) } else { 0.0 }
+    if places == 2 {
+        let scaled = std.f64.round(safe * 100.0).to_u64()
+        let whole = scaled / 100
+        let frac = scaled % 100
+        if frac < 10 { "$whole.0$frac" } else { "$whole.$frac" }
+    } else {
+        let scaled = std.f64.round(safe * 10.0).to_u64()
+        let whole = scaled / 10
+        let frac = scaled % 10
+        "$whole.$frac"
+    }
+}
+
+/// Encodes detected clashes as a compact JSON array.
+pub fn clashes_json(list: [Clash]) -> str {
+    let parts: Vec<str> = []
+    for c in list {
+        parts.push("{\"a\":${c.first},\"b\":${c.second},\"low\":${c.low_hz},\"high\":${c.high_hz},\"at\":${clash_decimal(c.at_s, 1)},\"len\":${clash_decimal(c.len_s, 1)},\"score\":${clash_decimal(c.score.to_f64(), 1)},\"pan\":${clash_decimal(c.pan_gap.to_f64(), 2)}}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}

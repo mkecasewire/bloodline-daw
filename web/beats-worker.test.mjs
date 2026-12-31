@@ -163,3 +163,17 @@ test('one worker serves all searches of a clip, only the last answer counts, and
   await beats.find(5)
   assert.equal(workers.length, 2)
 })
+
+test('a groove moves the hits of a recording and keeps its length', () => {
+  const times = Array.from({ length: 16 }, (_, k) => 0.25 * k)
+  const map = [0, 0]
+  // Every second eighth 20 ms late.
+  for (let k = 1; k < 16; k++) map.push(times[k], times[k] + (k % 2 ? 0.02 : 0))
+  map.push(4, 4)
+  const audio = clicks(times, 4)
+  const result = straightenClip(x, engine, { settings: { map }, rate, channels: [audio], offset: 0, dur: 4 })
+  assert.equal(result.channels[0].length, audio.length)
+  const [before, after] = [starts(audio), starts(result.channels[0])]
+  assert.equal(after.length, before.length)
+  after.forEach((time, k) => assert.ok(Math.abs(time - before[k] - (k % 2 ? 0.02 : 0)) < 0.003, `hit ${k}: ${time - before[k]}`))
+})

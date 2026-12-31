@@ -1,0 +1,199 @@
+namespace ride
+
+// A recording as levels: words and pauses, each with its seconds and its dB. Every second moves a little, as speech does.
+priv fn sung(xs: [(f64, f64)]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for (long, db) in xs {
+        for i in 0..std.f64.round(long / BLOCK_S).to_u64() { out.push((db + if db > -50.0 { 2.0 * std.f64.sin(i.to_f64() / 3.0) } else { 0.0 }).to_f32()) }
+    }
+    out
+}
+
+priv fn piece(levels: [f32], start: f64) -> Piece { Piece { start, dur: levels.len().to_f64() * BLOCK_S, levels: levels.to_vec() } }
+
+// Six phrases from -30 to -18 dB with a second of room noise at -62 dB between them.
+priv const SONG: [(f64, f64); 13] = [
+    (1.0, -62.0), (3.0, -24.0), (1.0, -62.0), (2.0, -30.0), (1.0, -62.0), (3.0, -18.0), (1.0, -62.0)
+    (2.5, -26.0), (1.0, -62.0), (3.0, -21.0), (1.0, -62.0), (2.0, -28.0), (1.0, -62.0)
+]
+
+priv fn db(level: f64) -> f64 { 20.0 * std.f64.log10(level) }
+
+test "phrases 12 dB apart end within 1 dB of each other, and the pauses stay as they are" {
+    let p = piece(sung(SONG), 0.0)
+    let .Some(r) = even_out([p.clone()], [], [], Wish { close: 1.0, most: 6.0 }) else { fail NotFound {} }
+    assert r.parts.len() == 6 && (r.before - 12.0).abs() < 0.3 && r.after < 1.0
+    // At most four points for a phrase.
+    assert r.lines[0].len() <= 24 && r.cuts[0].is_empty()
+    let at = 0.0f64
+    for (long, level) in SONG {
+        if level < -50.0 {
+            // Around the middle of a pause, with room for the ends of words.
+            for i in 3..8 { assert level_at(r.lines[0], at + long * i.to_f64() / 10.0) <= 1.001 }
+        }
+        at += long
+    }
+    assert (db(level_at(r.lines[0], 6.0)) - 6.0).abs() < 0.3 && (db(level_at(r.lines[0], 9.5)) + 6.0).abs() < 0.3
+}
+
+test "half as close takes away half, and no phrase moves more than it may" {
+    let p = piece(sung(SONG), 0.0)
+    let .Some(half) = even_out([p.clone()], [], [], Wish { close: 0.5 }) else { fail NotFound {} }
+    assert (half.after - 6.0).abs() < 0.8
+    let .Some(shy) = even_out([p.clone()], [], [], Wish { close: 1.0, most: 2.0 }) else { fail NotFound {} }
+    assert shy.parts.view_of().all({ x => x.gain.abs() <= 2.0 }) && (shy.after - 8.0).abs() < 0.5
+    let .Some(none) = even_out([p.clone()], [], [], Wish { close: 0.0 }) else { fail NotFound {} }
+    assert none.lines[0].is_empty() && none.after == none.before
+}
+
+test "breaths are no phrases, and are not lifted" {
+    let xs = sung([(0.5, -65.0), (3.0, -20.0), (0.4, -65.0), (0.3, -43.0), (0.4, -65.0), (3.0, -29.0), (0.5, -65.0), (0.3, -42.0), (0.4, -65.0), (3.0, -20.0), (0.5, -65.0)])
+    let .Some(r) = even_out([piece(xs, 0.0)], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert r.parts.len() == 3 && r.parts[1].gain > 5.0
+    for t in [4.0f64, 4.1, 8.3, 8.4] { assert level_at(r.lines[0], t) <= 1.001 }
+}
+
+test "short gaps between words do not part a phrase, and one syllable moves nothing" {
+    let xs = sung([(0.5, -65.0), (1.0, -20.0), (0.15, -60.0), (0.2, -12.0), (0.2, -60.0), (1.5, -20.0), (1.0, -65.0), (2.0, -20.0), (0.5, -65.0)])
+    let .Some(r) = even_out([piece(xs, 0.0)], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert r.parts.len() == 2 && level_at(r.lines[0], 1.7) == level_at(r.lines[0], 1.0)
+}
+
+test "a long phrase gets several levels, more of them if it should follow faster" {
+    let xs = sung([(0.5, -65.0), (4.0, -18.0), (0.1, -40.0), (4.0, -23.0), (0.1, -40.0), (4.0, -18.0), (0.5, -65.0)])
+    let .Some(slow) = even_out([piece(xs, 0.0)], [], [], Wish { close: 1.0, hold: 12.0 }) else { fail NotFound {} }
+    let .Some(fast) = even_out([piece(xs, 0.0)], [], [], Wish { close: 1.0, hold: 4.0 }) else { fail NotFound {} }
+    assert slow.parts.len() == 1 && fast.parts.len() == 3
+    assert slow.before == 0.0 && slow.lines[0].is_empty()
+    assert fast.after < 1.0 && (fast.before - 5.0).abs() < 0.5
+}
+
+test "noise alone and silence are left alone" {
+    assert even_out([piece(sung([(5.0, -120.0)]), 0.0)], [], [], Wish {}).is_none()
+    assert even_out([], [], [], Wish {}).is_none()
+    // A second clip that has only noise beside the voice.
+    let voice = piece(sung(SONG), 0.0)
+    let noise = piece(sung([(5.0, -58.0)]), 30.0)
+    let .Some(r) = even_out([voice.clone(), noise.clone()], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert r.parts.len() == 6 && r.lines[1].is_empty()
+}
+
+test "a cut through a phrase leaves no step, and a stretched clip gets its points at the same words" {
+    let all = sung(SONG)
+    let .Some(whole) = even_out([piece(all, 2.0)], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    // Cut at second 9, inside the third phrase.
+    let (a, b) = (piece(all[0..450], 2.0), piece(all[450..], 11.0))
+    let .Some(cut) = even_out([a, b], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert cut.parts.len() == 6 && (db(level_at(cut.lines[0], 9.0)) - db(level_at(cut.lines[1], 0.0))).abs() < 0.05
+    for i in 0..110 {
+        let t = i.to_f64() / 5.0
+        let there = if t < 9.0 { level_at(cut.lines[0], t) } else { level_at(cut.lines[1], t - 9.0) }
+        assert (there - level_at(whole.lines[0], t)).abs() < 0.03
+    }
+    // Played a quarter faster.
+    let quick = Piece { pace: 1.25, ..piece(all, 2.0) }
+    let .Some(fast) = even_out([quick], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert fast.parts.len() == 6 && fast.after < 1.0
+    for t in [2.5f64, 6.0, 9.5, 13.3, 17.0, 20.5] { assert (level_at(fast.lines[0], t) - level_at(whole.lines[0], t)).abs() < 0.05 }
+}
+
+test "a line of one's own is replaced, or stays under the new one" {
+    let p = piece(sung(SONG), 0.0)
+    // The second phrase was turned down by hand, and there are points before and behind the clip's window.
+    let mine = Piece { line: [(-1.0, 0.8), (4.8, 1.0), (5.0, 0.25), (7.0, 0.25), (7.2, 1.0), (30.0, 0.5)], ..p.clone() }
+    let .Some(new) = even_out([p.clone()], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    let .Some(replaced) = even_out([mine.clone()], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    assert replaced.lines == new.lines && replaced.before > new.before
+    let .Some(kept) = even_out([mine.clone()], [], [], Wish { close: 1.0, keep: true }) else { fail NotFound {} }
+    let line = kept.lines[0]
+    assert line[0].0 == -1.0 && line[line.len() - 1].0 == 30.0
+    for i in 0..45 {
+        let t = i.to_f64() / 2.0
+        assert (level_at(line, t) - level_at(mine.line, t) * level_at(new.lines[0], t)).abs() < 0.03
+    }
+}
+
+test "the voice stays above the other tracks when they grow" {
+    let voice = sung([(1.0, -65.0), (4.0, -24.0), (1.0, -65.0), (4.0, -24.0), (1.0, -65.0), (4.0, -24.0), (1.0, -65.0)])
+    // The fader and effects of the voice add 3 dB; the others get 6 dB louder at second 5.5 and are silent at the end.
+    let heard = [x + 3.0 for x in voice]
+    let others = [(if i < 275 { -30.0f32 } else { -24.0f32 }) for i in 0..540u64]
+    others.append_move([-120.0f32 for _ in 0..260u64])
+    let .Some(now) = even_out([piece(voice, 0.0)], heard, others, Wish { close: 1.0 }) else { fail NotFound {} }
+    let .Some(far) = now.above else { fail NotFound {} }
+    assert far > 3.0 && far < 9.5
+    let .Some(r) = even_out([piece(voice, 0.0)], heard, others, Wish { close: 1.0, above: .Some(9.0) }) else { fail NotFound {} }
+    assert r.before > 4.5 && r.after < 1.0
+    assert (r.parts[1].gain - r.parts[0].gain - 6.0).abs() < 1.0
+}
+
+test "a whole take is cut in pauses where a line would need too many points" {
+    let xs: Vec<(f64, f64)> = [(0.5, -62.0)]
+    for i in 0..40u64 { xs.push((3.0, -24.0 + 5.0 * std.f64.sin(i.to_f64() * 2.4))); xs.push((0.5, -62.0)) }
+    let .Some(r) = even_out([piece(sung(xs), 0.0)], [], [], Wish { close: 1.0 }) else { fail NotFound {} }
+    let line = r.lines[0].clone()
+    let cuts = r.cuts[0].clone()
+    assert r.parts.len() == 40 && r.before > 9.0 && r.after < 1.0 && line.len() > 64 && line.len() <= 160
+    assert cuts.len() >= 2 && cuts.len() <= 6
+    let from = 0.0f64
+    for k in 0..=cuts.len() {
+        let to = if k < cuts.len() { cuts[k] } else { 140.5 }
+        // Every cut is in a pause: half a second in every three and a half.
+        assert k == cuts.len() || to % 3.5 < 0.5
+        let part = line_within(line, from, to)
+        assert part.len() <= 32
+        for i in 0..20 { let t = from + (to - from) * i.to_f64() / 20.0; assert (level_at(part, t) - level_at(line, t)).abs() < 0.01 }
+        from = to
+    }
+}
+
+test "every number is checked and every line can go into a song" {
+    let p = piece(sung(SONG), 0.0)
+    let bad = std.f64.NAN
+    assert even_out([Piece { pace: 0.0, ..p.clone() }], [], [], Wish {}).is_none() && even_out([Piece { start: bad, ..p.clone() }], [], [], Wish {}).is_none()
+    assert even_out([p.clone()], [], [], Wish { close: bad }).is_none() && even_out([p.clone()], [], [], Wish { hold: 0.0 }).is_none()
+    assert even_out([Piece { start: 1.0e6, ..p.clone() }, p.clone()], [], [], Wish {}).is_none()
+    let odd = Piece { levels: [bad.to_f32(), std.f32.INFINITY, -20.0, -20.0], dur: 0.08, ..p.clone() }
+    let _ = even_out([odd], [bad.to_f32()], [std.f32.INFINITY], Wish { above: .Some(3.0) })
+    verify_lines(7)
+}
+
+// Phrases of any length and level, cut anywhere.
+priv fn verify_lines(seed: u64) {
+    let x = seed
+    for _ in 0..60 {
+        let xs: Vec<(f64, f64)> = []
+        for _ in 0..12 { x = (x * 1103515245 + 12345) % 2147483648; xs.push(((x % 97).to_f64() / 25.0, -60.0 + (x / 97 % 55).to_f64())) }
+        let all = sung(xs)
+        let cut = all.len() * (x % 10) / 10
+        if cut == 0 { continue }
+        let old: Vec<(f64, f64)> = [(0.1, 0.0), (0.5, 2.0)]
+        let .Some(r) = even_out([Piece { line: old, ..piece(all[0..cut], 1.0) }, piece(all[cut..], 1.0 + cut.to_f64() * BLOCK_S)], [], [], Wish { close: 1.0, most: 12.0, hold: 1.0, keep: x % 2 == 0 }) else { continue }
+        for k in 0..2u64 { for j in 0..=r.cuts[k].len() {
+            let from = if j == 0 { -1.0 } else { r.cuts[k][j - 1] }
+            let to = if j == r.cuts[k].len() { 100.0 } else { r.cuts[k][j] }
+            assert to > from
+            // A line that is short enough is taken as it is.
+            if r.cuts[k].is_empty() { assert r.lines[k].len() <= 32 }
+            let line = line_within(r.lines[k], from, to)
+            assert line.len() <= 32
+            for i in 0..line.len() {
+                assert line[i].1 >= 0.0 && line[i].1 <= 2.0
+                if i > 0 { assert line[i].0 >= line[i - 1].0 + 0.001 }
+            }
+        } }
+    }
+}
+
+test "a tone of one second is measured by the standard, in pieces of any size, and mono counts as both speakers" {
+    let tone = [(std.f64.sin(std.f64.TAU * 997.0 * i.to_f64() / 48000.0)).to_f32() for i in 0..48000u64]
+    let a = Measure.new(48000.0) ?? { fail NotFound {} }
+    assert a.feed(tone, []) && !a.feed(tone, tone[1..])
+    let b = Measure.new(48000.0) ?? { fail NotFound {} }
+    for at in [0u64, 7, 1000, 31000] { let end = match at { 0 => 7u64, 7 => 1000, 1000 => 31000, _ => 48000 }; assert b.feed(tone[at..end], tone[at..end]) }
+    let (x, y) = ((move a).finish(), (move b).finish())
+    assert x == y && x.len() == 50 && x[40].abs() < 0.1
+    assert Measure.new(100.0).is_none() && Measure.new(std.f64.NAN).is_none()
+    let c = Measure.new(8000.0) ?? { fail NotFound {} }
+    assert c.feed([std.f32.NAN, std.f32.INFINITY, 1.0e30], []) && (move c).finish().view_of().all({ v => v.is_finite() })
+}
