@@ -5,13 +5,13 @@ namespace app
 // (at most 1000). Zero asks for the latest settings while the person names the sound.
 priv const PLUGIN_PRESET: u32 = 256
 
-priv fn Model.plugin_instrument_sound(m: Model, d: session.Device) -> bool {
+fn Model.plugin_instrument_sound(m: Model, d: session.Device) -> bool {
     let .Some(p) = d.plugin else { return false }
     m.vst.known.view_of().any { x => x.instrument && x.id == p.id }
 }
 
 // The class id, never the display name, decides which versions accept these settings.
-priv fn Model.preset_places(m: Model, x: session.Device) -> Vec<u64> {
+fn Model.preset_places(m: Model, x: session.Device) -> Vec<u64> {
     let all = m.own_for(x)
     if x.id != m.vst.search_device { return all }
     let query = std.text.lower(m.vst.search_sound.value.trim())
@@ -19,7 +19,7 @@ priv fn Model.preset_places(m: Model, x: session.Device) -> Vec<u64> {
     [i for i in all if std.text.lower(m.own.book.sounds[i].name).contains(query)]
 }
 
-priv fn Model.try_preset(mut m: Model, device: u32, i: u64) {
+fn Model.try_preset(mut m: Model, device: u32, i: u64) {
     if !m.plugin_runs(device) { m.notice = "Open the plugin before choosing a sound."; return }
     m.ask(PLUGIN_PRESET, (i + 1).to_f64() * 4294967296.0 + device.to_f64())
 }
@@ -39,7 +39,15 @@ priv fn draw_plugin_presets(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let device = x.id
         let empty = ui.TextField {}
         let field: view ui.TextField = if m.vst.search_device == device { m.vst.search_sound } else { empty }
-        v.text_field("search", "Find a sound", field, spec, |move change| Msg.Plugin { msg: .FindSound { device, change } })
+        v.stack("find", ui.Box { w: px(106.0), h: px(24.0) }) { mut v =>
+            v.text_field("search", "Find a sound", field, spec, |move change| Msg.Plugin { msg: .FindSound { device, change } })
+            if field.value.is_empty() {
+                v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, "Find a sound", 7.0, 5.0, 96.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+        }
         if count > 0 {
             let previous = ((here ?? 0) + count - 1) % count
             button(mut v, "prev", "Previous", .Plain, 62.0, 24.0, false, preset_use(m, places[previous]))

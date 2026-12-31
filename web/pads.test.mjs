@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lampsOf, outputOf, padGrid } from './pads.js'
+import { lampsOf, lampValue, outputOf, padGrid, taughtGrid } from './pads.js'
 
 const at = (pads, number, channel = 0) => {
   const { row, col } = pads.find((p) => p.number === number && p.channel === channel)
@@ -30,4 +30,11 @@ test('names of boxes', () => {
   const input = { name: 'LPX MIDI In' }
   assert.equal(outputOf(input, [input], [{ name: 'LPX DAW Out' }, { name: 'LPX MIDI Out' }])?.name, 'LPX MIDI Out')
   assert.equal(outputOf(input, [input], [{ name: 'LPX MIDI Out', state: 'disconnected' }]), null)
+})
+
+test('reject a folded grid and reserve the bright colours for performance', () => {
+  assert.equal(taughtGrid([0, 7, 14, 7].map(number => ({ channel: 0, number }))), null)
+  const box = lampsOf('Launchpad X')
+  assert.deepEqual([0, 1, 2, 3, 4].map(state => lampValue(box, state, 6)), [0, 49, 13, 21, 5])
+  assert.equal(lampValue(lampsOf('Plain'), 1, 6), 1)
 })
