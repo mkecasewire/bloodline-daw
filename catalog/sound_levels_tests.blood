@@ -1,0 +1,24 @@
+/// The common level of the factory sounds. How loud they are is measured by `node tools/sound_levels.mjs`.
+namespace catalog
+
+test "a sound in the list differs from its written settings only in its level, by its trim, and stays in range" {
+    let moved = 0u32
+    for kind in INSTRUMENTS {
+        for index in 0..preset_count(kind) {
+            let (.Some(p), .Some(first)) = (preset(kind, index), first_preset(kind, index)) else { assert false; return }
+            for i in 0..p.values.len() {
+                if p.values[i] == first.values[i] { continue }
+                moved += 1
+                let at = i.to_u32()
+                assert if kind == DRUM_SYNTH { at % SYNTH_PAD_PARAMS == PAD_LEVEL } else { level_setting(kind) == .Some(at) }
+                let .Some(x) = param(kind, at) else { assert false; return }
+                assert x.accepts(p.values[i])
+                let by = 20.0 * std.f64.log2(p.values[i] / first.values[i]) / std.f64.log2(10.0)
+                assert p.values[i] == x.max || (by - sound_trim(kind, index)).abs() < 0.2
+            }
+        }
+    }
+    assert moved > 300
+    // Effects have no trim.
+    assert (preset(REVERB, 0) ?? Preset { name: "", values: [] }).values == (first_preset(REVERB, 0) ?? Preset { name: "", values: [] }).values
+}

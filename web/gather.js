@@ -15,8 +15,9 @@ const NAMES = [
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
   ['lyrics', /\.(lrc|srt)$/i],
-  ['score', /\.(musicxml|mxl|mscz|mscx)$/i],
+  ['score', /\.(musicxml|mxl|mscz|mscx|abc)$/i],
   ['preset', /\.ad[gv]$/i],
+  ['vital', /\.vital$/i],
   ['guitarpro', /\.gp[345x]?$/i],
   // Files of the older `.mod` are known by a mark inside, since cameras use the same name.
   ['tracker', /\.(xm|it|s3m)$/i],
@@ -27,6 +28,7 @@ const NAMES = [
   ['program', /\.xpm$/i],
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
+  ['aaf', /\.aaf$/i],
   ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
@@ -163,7 +165,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'dawproject', 'audacity', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
