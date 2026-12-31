@@ -179,8 +179,9 @@ priv fn take_again(mut m: Model, i: u64, until: Option<u64>) {
 priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f64, whole: bool) {
     begin_pass(mut m)
     if m.song.lane(of).is_none() && !m.moves.fresh.contains(of) { m.moves.fresh.push(of) }
-    let trim: Option<Trim> = if m.moves.way is .Trim && m.song.control_range(of) is .Some(r) { .Some(Trim.of(lane_knob(m, of), r)) } else { .None }
     let cell = m.written_cell(of)
+    // Trim follows the lane of the song, not that of a cell.
+    let trim: Option<Trim> = if cell.is_none() && m.moves.way is .Trim && m.song.control_range(of) is .Some(r) { .Some(Trim.of(lane_knob(m, of), r)) } else { .None }
     m.moves.held.push(Held {
         trim, cell
         of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
