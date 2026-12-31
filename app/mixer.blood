@@ -66,6 +66,36 @@ priv fn send_text(gain: Option<f64>) -> str {
     if x < 0.001 { "\u{2212}\u{221E} dB" } else { gain_text(x) }
 }
 
+/// The whole name of a send, which its strip often has no room for.
+pub fn Model.send_hint(m: Model, track: u32, to: u32) -> str {
+    "${track_name(m, track)} to ${track_name(m, to)}: ${send_text(m.send(track, to))}. Drag to change. Double-click to reset."
+}
+
+// As much of a name as fits into `w`, for a text of 10 pixels.
+priv fn cut_name(name: str, w: f64) -> str {
+    let out: str = ""
+    for c in name.chars() {
+        let longer = out.clone()
+        longer.push_char(c)
+        if text_width(longer) * 10.0 / 11.0 > w { break }
+        out = longer
+    }
+    std.text.trim(out)
+}
+
+/// What a narrow strip writes over a send. The slider shows the level, but "Return 2" says no more than its place.
+pub fn narrow_send(name: str, level: str, w: f64) -> str { if without_number(name) == "Return" { bare_level(level) } else { cut_name(name, w) } }
+
+// The level of a send that the pointer rests on is named like its slider while nothing is explained.
+priv fn send_pointer(m: Model, e: ui.InputEvent, knob: Knob) -> ui.Reply<Msg> {
+    let here = Grab.Knob { knob }
+    match e.kind {
+        .Move => if m.drag.is_some() || m.hover == here { .Pass } else { .Send(.Hover { grab: here }) }
+        .Leave => if m.hover == here && m.drag.is_none() { .Send(.Hover { grab: .None }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
 priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
     [(t.id, t.name.clone()) for t in m.song.project().tracks if t.kind == session.RETURN]
 }
@@ -274,7 +304,7 @@ pub fn Model.add_group(mut m: Model) {
         for x in members { m.song.set_track_group(x, id) }
     }
     m.song.commit()
-    m.heights.remove(id)
+    m.row_added(id)
     choose_track(mut m, id)
 }
 
@@ -392,12 +422,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 let arms = t.kind == session.TRACK && !narrow
                 let count = if narrow { 2.0 } else if arms { 4.0 } else if sends { 3.0 } else { 2.0 }
                 let half = std.f64.floor((w - (if narrow { 3.0 } else { 13.0 }) - 2.0 * count) / count)
-                if arms {
-                    let armed = m.is_armed(id)
-                    letter_button_with(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id }) { mut v =>
-                        teach(mut v, m, .Arm, if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                    }
-                }
+                if arms { arm_button(mut v, m, id, t.name, half, 23.0) }
                 letter_button_with(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends || !narrow { half } else { w - 7.0 }, 23.0, Msg.ToggleMute { id }) { mut v =>
                     teach(mut v, m, .Mute, if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 }
@@ -497,15 +522,28 @@ priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name
                 return
             }
             let slim = w < 60.0
-            if !slim { v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
+            let level = send_text(gain)
+            // The name goes on beside a short level.
+            let room = if small && gain.is_some() { 90.0 } else { std.f64.min(58.0, text_width(level) * 1.1 + 6.0) }
+            if !slim { v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - room, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
             if small && gain.is_some() {
                 button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
                 teach(mut v, m, .BeforeFader, if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
             }
             let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
             let style = button_style(mut v, .Bare, true, ui.Font.aligned(if slim { 10.0 } else { 11.0 }, ui.FACE_SEMIBOLD, if slim { .Center } else { .Right }))
-            v.button_box("level", if slim { bare_level(send_text(gain)) } else { send_text(gain) }, px(if slim { w } else { 56.0 }), .Fill, style, move press)
-            teach(mut v, m, .SendLevel, 0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
+            v.stack("send-level", ui.Box { w: px(if slim { w } else { 56.0 }), h: .Fill }) { mut v =>
+                let seen = if slim { narrow_send(name, level, w) } else { level.clone() }
+                let named = slim && seen != bare_level(level)
+                v.button_box("level", if slim { bare_level(level) } else { level }, .Fill, .Fill, if named { invisible(mut v) } else { style }, move press)
+                teach(mut v, m, .SendTo { to }, 0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
+                if !m.explain.on { v.on_input(|move e| { send_pointer(m, e, knob) }) }
+                if named {
+                    let ink = v.style(ui.Style { color: .Some(rgb(if gain.is_none() { DIM_TEXT } else { TEXT })), font: ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero() })
+                    v.text_box("text", seen, .Fill, .Fill, ink)
+                    v.decorative()
+                }
+            }
         }
         bar_slider(mut v, m, label, send_text(gain), knob, w)
     }

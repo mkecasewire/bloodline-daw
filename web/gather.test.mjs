@@ -101,6 +101,7 @@ test('the first bytes decide the kind, and the name only where they do not tell'
     ['guitarpro', 'a.bin', '\x18FICHIER GUITAR PRO v5.10'],
     ['guitarpro', 'a.gp', `PK\x03\x04${'0'.repeat(26)}Content/`],
     ['lyrics', 'a.lrc', '[00:01.00]La la'],
+    ['lyrics', 'a.ChordPro', '[C]La la'],
     ['lyrics', 'A.SRT', '1\n00:00:01,000 --> 00:00:02,000\nLa la\n'],
     ['tracker', 'a.mod', `${'\0'.repeat(1080)}M.K.`],
     ['tracker', 'a.bin', `${'\0'.repeat(1080)}12CH`],

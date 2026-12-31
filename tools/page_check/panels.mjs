@@ -22,6 +22,8 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 // The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
+// Waits for a control that comes with an answer of a worker.
+const shows = (name) => ({ run: `(async () => { for (let i = 0; i < 100 && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); i++) await new Promise((done) => setTimeout(done, 50)) })()` })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
 // A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
@@ -63,6 +65,7 @@ const voices = `(() => {
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
+  { name: 'beat marks', open: [audio, 'Edit beat marks'], after: ['Edit beat marks'] },
   panel('note clip', notes, 'Show the selected clip below the tracks'),
   panel('ready chains', audio, 'Ready chains of effects…'),
   { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
@@ -93,6 +96,7 @@ export const PANELS = [
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('lyrics', 'Lyrics'),
+  { name: 'sheet with words and chords', open: [...chord, { press: 'Escape' }, 'Lyrics: Sheet with words and chords…'], after: [undo, 'Show or hide the chord track'] },
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   { name: 'chords to play', open: [...chord, { press: 'Escape' }, 'Chords to play: guitar, ukulele and piano'], after: ['Chords to play: guitar, ukulele and piano', undo, 'Show or hide the chord track'] },
@@ -113,6 +117,7 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
+  panel('room check', 'Check your room…'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),
@@ -155,6 +160,7 @@ export const PANELS = [
   { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
+  { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
@@ -341,6 +347,7 @@ export const ACCEPTED = [
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],

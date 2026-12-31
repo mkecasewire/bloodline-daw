@@ -514,8 +514,8 @@ priv fn AcousticKit.render_air(mut a: AcousticKit, v: Values, level: f64, mut le
         a.air[place] = 0
         a.air[place + 1] = 0
         let (p, q) = if room > 0.0 { a.walls.next(x, y) } else { (0.0f32, 0.0f32) }
-        a.deep[0] += deep * (x - a.deep[0])
-        a.deep[1] += deep * (y - a.deep[1])
+        a.deep[0] = pad_rest(a.deep[0] + deep * (x - a.deep[0]))
+        a.deep[1] = pad_rest(a.deep[1] + deep * (y - a.deep[1]))
         x -= a.deep[0]
         y -= a.deep[1]
         a.loud = std.f32.max(a.loud, x.abs() + y.abs() + p.abs() + q.abs())

@@ -41,6 +41,7 @@ import { createDrumRing } from './drum-ring.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
+import { createNoteTones } from './note-tones.js'
 import { createFindParts } from './find-parts.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
@@ -61,7 +62,7 @@ import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createGripSound } from './grip-sound.js'
-import { createLayerKeys } from './layers.js'
+import { createLayerKeys, layerChains } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
@@ -80,6 +81,7 @@ import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
+import { openSongSheet } from './song-sheet.js'
 import { createFilm } from './film.js'
 import { TRIAL_S, trialAt } from './finer.js'
 import { videoStrip } from './video.js'
@@ -103,6 +105,7 @@ import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
+import { roomBands, roomState } from './room.js'
 import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
 import { askToKeep, nearlyFull, total } from './song-space.js'
@@ -237,6 +240,7 @@ const EFFECT = {
   stopHearing: 164,
   clipPitch: 192,
   findLoop: 265,
+  takeApart: 337,
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
@@ -292,6 +296,7 @@ const EFFECT = {
   album: 261,
   songMix: 360,
   micCheck: 271,
+  room: 378,
   catchIdea: 309,
   video: 80,
   drumSteps: 121,
@@ -317,6 +322,7 @@ const EFFECT = {
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
+  showSongSheet: 340,
   showSheet: 252,
   finish: 148,
   listenFinished: 149,
@@ -418,7 +424,7 @@ const projectPicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
-const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
+const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx,.abc' })
 
@@ -681,6 +687,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
+const takeApart = createNoteTones({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const ownTables = createOwnTables({
@@ -823,8 +830,9 @@ const audioStore = { sample: (id) => listening.sample(id) ?? beatbox.sample(id) 
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)
-    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note)
+    for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note)
   },
+  onLayerKey: (...note) => midiOut.play(...note),
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onHits: heardHits,
   onPlayed: (track) => pluginTracks.played(track),
@@ -1325,6 +1333,14 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 const layerKeys = createLayerKeys()
+// All tracks that sound with the keys, and those of them whose own effects change the notes first. The audio thread does that.
+let layerTracks = []
+let effected = new Set()
+
+/** A note of a layer: on a hardware synth, or else in the engine if the track that is played is `outside`. */
+function playLayer(note, outside = false, time) {
+  if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
+}
 
 /** A note that was played by hand was heard. */
 function heard(note) {
@@ -1337,7 +1353,7 @@ function heardHits(track, hits) {
   if (!ui || appFailed) return
   for (const { pitch, velocity, time } of hits) {
     midiOut.play(track, pitch, velocity, velocity > 0, time)
-    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) midiOut.play(...note, time)
+    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) playLayer(note, false, time)
     heard({ type: velocity > 0 ? 'on' : 'off', pitch, velocity, time, track, repeats: true })
   }
   ui.wake()
@@ -1345,10 +1361,11 @@ function heardHits(track, hits) {
 
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
+  if (on) pluginTracks.join(layerTracks)
   if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
   const outside = midiOut.play(track, pitch, velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
-  for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
+  for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note, outside)
   outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
 }
 
@@ -1393,16 +1410,19 @@ const livePlay = createLivePlay({
   play: playNote,
   repeat: {
     step: audio.repeat,
-    key: (...key) => pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key),
+    key(...key) {
+      if (key.at(-1)) pluginTracks.join(layerTracks)
+      pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key)
+    },
     press: audio.repeatPress,
   },
   hardwarePedal(track, down) {
     midiOut.pedal(track, down)
-    for (const layer of layerKeys.tracks()) midiOut.pedal(layer, down)
+    for (const layer of layerTracks) midiOut.pedal(layer, down)
   },
   wheels(track, ...turn) {
     const outside = midiOut.wheels(track, ...turn)
-    for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
+    for (const layer of layerTracks) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
     outside || audio.wheels(track, ...turn)
   },
   pedal: audio.pedal,
@@ -1652,6 +1672,7 @@ try {
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
+  useRoom(settings.get('room'), opened)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -1802,11 +1823,14 @@ function announce() {
 /** Tells the audio engine which effects change the notes that are played by hand, and which tracks play them too, if that is new. */
 function changeNotes(track) {
   const others = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layers(ui.handle, ptr, length))
-  const list = others.length ? `${track}:${others}` : ''
+  const chains = layerChains(others, (id) => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layer_chain(ui.handle, id, ptr, length)))
+  const list = others.length ? `${track}:${others}|${chains.map((chain) => Object.values(chain).join(';')).join('|')}` : ''
   if (list !== layers) {
     layers = list
     layerKeys.set(others)
-    audio.layers(track, others)
+    effected = new Set(chains.map((chain) => chain.track))
+    layerTracks = [others, ...chains.map((chain) => chain.layers)].flatMap((words) => [...words].filter((_, i) => i % 6 === 0))
+    audio.layers(track, others, chains)
   }
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
@@ -2117,6 +2141,8 @@ function perform(effect, argument) {
       return lyricsPicker.click()
     case EFFECT.saveLyrics:
       return saveLyrics(argument)
+    case EFFECT.showSongSheet:
+      return openSongSheet(ui, { save: (bytes) => download(new Blob([bytes], { type: 'text/plain' }), `${songTitle(ui.handle) || 'Song'}.cho`) })
     case EFFECT.newProject:
       media.stop(true)
       cancelDemo()
@@ -2125,6 +2151,8 @@ function perform(effect, argument) {
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
+    case EFFECT.room: return argument ? useRoom({ ...settings.get('room'), on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
+      openRoomCheck({ context: audio.context(), room: settings.get('room'), inputId: inputSettings().id, onChange: useRoom })))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.songMix: return openSongMix({
@@ -2187,12 +2215,15 @@ function perform(effect, argument) {
         settings, store, context: audio.context, loadEngine,
         closed() { refreshReload(); ui.wake() },
         save: () => store.writable() && saveCurrent(),
-        plan: json => withHiddenApp(handle => {
+        open: json => withHiddenApp(handle => {
           if (!loadInto(handle, json)) throw Error('This song cannot be opened.')
           const plugins = pull(ui.exports, Uint8Array, (...out) => ui.exports.app_plugin_list(handle, ...out))
           if (JSON.parse(new TextDecoder().decode(plugins) || '[]').some(x => !x.frozen)) throw Error('Freeze tracks with plugins or export a stereo mix first.')
           if (ui.exports.app_hardware(handle, 0, 0)) throw Error('Record the hardware synths as audio first.')
-          return pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out))
+          return {
+            plan: pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out)),
+            sheet: JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (...out) => ui.exports.app_stage_sheet(handle, ...out)))),
+          }
         }),
       }))
     case EFFECT.launch:
@@ -2210,6 +2241,7 @@ function perform(effect, argument) {
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findLoop: return findLoop(argument)
+    case EFFECT.takeApart: return takeApart(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
@@ -3111,6 +3143,14 @@ async function openInput(wanted) {
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
   inputState(state, channels)
+}
+
+/** Keeps what was measured of the room on this computer, and evens it out for the ears if that is on. */
+function useRoom(room, app = ui) {
+  if (room !== settings.get('room')) settings.set('room', room)
+  audio.evenOut(roomBands(room))
+  app.exports.app_room(app.handle, roomState(room))
+  app.wake()
 }
 
 /** Hands the choices for the metronome to the engine and keeps them. */
