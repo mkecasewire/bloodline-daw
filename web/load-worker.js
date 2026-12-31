@@ -1,5 +1,6 @@
 // Measure copies of the effects. No extra clocks, copying or allocations on the audio thread.
 import { alloc, instantiate, planBpm, planEffects } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const BLOCK = 128
 const BATCH = 32
@@ -98,7 +99,7 @@ export function timeEffects(x, { effects, rate, bpm }, now = () => performance.n
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./process.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./process.wasm', import.meta.url))
       if (!response.ok) return postMessage(null)
       const x = instantiate(await WebAssembly.compile(await response.arrayBuffer()))
       postMessage(timeEffects(x, data))

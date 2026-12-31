@@ -57,6 +57,13 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// A REAPER project with single notes that bend, without a word how far.
+const bendsProject = `(() => {
+  const dt = new DataTransfer()
+  dt.items.add(new File(['<REAPER_PROJECT 0.1 "7.0" 0\\nTEMPO 60 4 4\\n<TRACK\\n<ITEM\\nLENGTH 1\\n<SOURCE MIDI\\nHASDATA 1 960 QN\\nE 0 91 3c 64\\nE 0 92 40 64\\nE 0 e1 00 40\\nE 480 e2 00 50\\nE 480 81 3c 00\\nE 0 82 40 00\\nE 0 b0 7b 00\\n>\\n>\\n>\\n>'], 'Bends.rpp'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // The tracks of a friend with parts, lyrics and a chord, dropped on the page.
 const friendsTracks = `(async () => {
   const { pack, TRACKS_ENTRY } = await import('./bundle.js')
@@ -149,6 +156,8 @@ export const PANELS = [
   { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, 'Mixer or arrangement'] },
   { name: 'find an effect', open: ['Mixer or arrangement', { click: 'Add an effect to Drums' }, { type: 'comp' }], after: [{ press: 'Escape' }, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
+  // Before the others, which leave cells of notes in the first row.
+  { name: 'launcher several recordings', open: [audio, 'Copy to launcher', 'Clip launcher or arrangement', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement', undo, undo] },
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher several cells', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell fill', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Use instrument: Drum machine', { click: 'Replace instrument' }, 'Launcher: Add a fill to the cell…'], after: ['Clip launcher or arrangement', undo] },
@@ -358,6 +367,7 @@ export const PANELS = [
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
+  { name: 'REAPER project with bends', open: [{ run: bendsProject }, shows('Bend by 2 semitones')], after: [] },
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
   { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
@@ -453,7 +463,7 @@ export const LEFT_OUT = {
   'Launcher: Row: next and tempo…': 'a menu',
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
-  'Add effect: VST3 plugin…': 'needs the companion app',
+  'Add effect: Plugin…': 'needs the companion app',
   'Plugin outputs…': 'needs the companion app and a plugin that runs',
   'Put velocities on a line…': 'the panel of "Stretch notes…" with other settings',
   'Put velocities on a curve…': 'the panel of "Stretch notes…" with other settings',

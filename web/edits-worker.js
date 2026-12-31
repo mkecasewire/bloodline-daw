@@ -1,5 +1,6 @@
 // The edits of the "Edit audio" menu: `editClip` on the part of a recording that a clip plays, and its worker.
 import { alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** The number each edit has in `edits_render`. */
 const KINDS = { Reverse: 0, 'Make mono': 3, 'Swap left and right': 4, 'Remove offset': 5 }
@@ -64,7 +65,7 @@ function render(x, kind, target, rate, left, right) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./edits.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./edits.wasm', import.meta.url))
       if (!response.ok) throw Error(`edits.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const result = editClip(x, data)
