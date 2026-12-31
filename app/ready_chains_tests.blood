@@ -19,12 +19,12 @@ test "a ready chain goes on an empty track in one undo step and is marked in the
     let before = r.m.song.save()
     choose_ready(mut r, "Drums", "Tight drums")
     let track = first_track(r)
-    assert r.m.menu is .None && kinds_on(r, track) == chain_kinds(6) && edited(r) == r.m.chain(track)[0].id
+    assert r.m.menu is .None && kinds_on(r, track) == chain_kinds(8) && edited(r) == r.m.chain(track)[0].id
     let after = r.m.song.save()
     assert opens_same(after)
     // The group of this track stays open.
     press_on(mut r, "Chains", 0)
-    assert is_chain(r.m.chain(track), catalog.chain(6) ?? no_chain()) && !r.controls("Dusty drums").is_empty()
+    assert is_chain(r.m.chain(track), catalog.chain(8) ?? no_chain()) && !r.controls("Dusty drums").is_empty()
     r.key(0, 27.0)
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
@@ -112,5 +112,18 @@ test "the search opens the ready chains of a track, and those for Main on Main" 
     r.m.on_ready(.Open { track: 0 })
     r.redraw()
     press_on(mut r, "Careful Main", 0)
-    assert kinds_on(r, 0) == chain_kinds(20)
+    assert kinds_on(r, 0) == chain_kinds(28)
+}
+
+test "a chain with a Split goes behind another one with its effects in their branches, in one undo step" {
+    let r = effects_rig()
+    let track = first_track(r)
+    choose_ready(mut r, "Bass", "Wide bass, narrow sub")
+    assert [d.branch for d in r.m.chain(track)] == [0u32, 1, 2, 2, 0]
+    let before = r.m.song.save()
+    choose_ready(mut r, "Drums", "Short lows, crisp highs")
+    press_on(mut r, "Put behind", 0)
+    assert [d.branch for d in r.m.chain(track)] == [0u32, 1, 2, 2, 0, 0, 1, 2, 3, 3] && opens_same(r.m.song.save())
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
 }
