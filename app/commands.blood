@@ -487,6 +487,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Paste effects", msg: .Chain { msg: .Paste } },
         Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
+        Command { name: "Find a loop for the Sampler", msg: .FindLoop, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },

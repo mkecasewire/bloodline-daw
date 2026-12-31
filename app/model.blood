@@ -293,6 +293,8 @@ pub enum Msg {
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
     ClipSound { msg: ClipSoundMsg }
+    /// Finds a loop for the open sampler, or the next one.
+    FindLoop
     Cleanup { msg: CleanupMsg }
     PaintOut { msg: PaintMsg }
     ToggleAuto
@@ -645,6 +647,7 @@ pub struct Model {
     pub clip_effect: ClipEffect = ClipEffect {}
     pub clip_sound: ClipSound = ClipSound {}
     pub copying: CopySound = CopySound {}
+    pub loop_hunt: LoopHunt = LoopHunt {}
     pub slicing: Slicing = Slicing {}
     pub cut_pauses: CutPauses = CutPauses {}
     pub cleanup: Cleanup = Cleanup {}
@@ -784,6 +787,7 @@ pub fn Model.reset_view(mut m: Model) {
     reset_mix_view(mut m)
     m.clip_sound = ClipSound {}
     m.reset_copy()
+    m.loop_hunt = LoopHunt {}
     m.drop_finish()
     m.drop_match()
     m.match_song.added = [0; 3]

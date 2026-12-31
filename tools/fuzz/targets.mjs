@@ -481,6 +481,8 @@ const CALLS = {
     app_samples_key: ['h', 'id', 'channel', 'channel', 'time', 'time'],
     app_samples_shift: ['h', 'id'],
     app_clip_pitch: ['h', 'id', 'map'],
+    app_loop_source: ['h', 'id', 'out64'],
+    app_loop_found: ['h', 'id', 'map'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

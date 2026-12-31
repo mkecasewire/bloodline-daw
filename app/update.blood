@@ -440,6 +440,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
+        .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
         .Beat { msg: asked } => m.on_beat(asked)
