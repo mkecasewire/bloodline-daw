@@ -84,16 +84,22 @@ function reaches(words, i) {
   return kind === QUAD_KIND.rect ? (words[i * WORDS + QUAD.shadow / 4] & 0x7fff) !== 0 : kind !== QUAD_KIND.gradient
 }
 
-/** The box around a line, curve or arc, as `[x, y, w, h]`, with room for its smooth edge. */
+/** The box around a line, curve or arc, as `[x, y, w, h]`, with room for its smooth edge. It is asked for each stroke of the
+ * page in each frame, so it makes no other lists. */
 function strokeBox(floats, words, i) {
-  const at = i * STROKE_WORDS
-  const [x0, y0, cx, cy, x1, y1, half] = floats.subarray(at + STROKE.ctrl / 4, at + STROKE.ctrl / 4 + 7)
+  const at = i * STROKE_WORDS, c = at + STROKE.ctrl / 4
+  const x0 = floats[c], y0 = floats[c + 1], x1 = floats[c + 4], y1 = floats[c + 5]
   const kind = words[at + STROKE.meta / 4 + 3]
-  const pad = half + 1
+  const pad = floats[c + 6] + 1
   if (kind === STROKE_KIND.arc) return [x0 - x1 - pad, y0 - x1 - pad, 2 * (x1 + pad), 2 * (x1 + pad)]
-  const xs = kind === STROKE_KIND.line ? [x0, x1] : [x0, cx, x1], ys = kind === STROKE_KIND.line ? [y0, y1] : [y0, cy, y1]
-  const left = Math.min(...xs) - pad, top = Math.min(...ys) - pad
-  return [left, top, Math.max(...xs) + pad - left, Math.max(...ys) + pad - top]
+  let left = Math.min(x0, x1), top = Math.min(y0, y1), right = Math.max(x0, x1), bottom = Math.max(y0, y1)
+  if (kind !== STROKE_KIND.line) {
+    const cx = floats[c + 2], cy = floats[c + 3]
+    left = Math.min(left, cx); top = Math.min(top, cy); right = Math.max(right, cx); bottom = Math.max(bottom, cy)
+  }
+  left -= pad
+  top -= pad
+  return [left, top, right + pad - left, bottom + pad - top]
 }
 
 const sameWords = (a, b, size) => (i, j) => {
@@ -192,7 +198,10 @@ export function createChanges() {
       }
       const lines = new Float32Array(strokes.buffer)
       const drawn = []
-      for (let i = 0; i < strokeCount; i++) if (touches(...strokeBox(lines, strokes, i))) drawn.push(i)
+      for (let i = 0; i < strokeCount; i++) {
+        const box = strokeBox(lines, strokes, i)
+        if (touches(box[0], box[1], box[2], box[3])) drawn.push(i)
+      }
       const runs = frame.runs.filter((r) => touches(r.x, r.y, r.w, r.h))
       return {
         ...frame, runs, quads: pick(quads, some, WORDS), count: some.length,

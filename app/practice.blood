@@ -72,7 +72,7 @@ priv fn apply_practice_speed(mut m: Model) {
 // Goes on playing at a beat, or where the loop begins if that is outside it.
 priv fn practise_on(mut m: Model, beat: f64) {
     let p = m.song.project()
-    let at = if p.loop_on && (beat < p.loop_start || beat >= p.loop_end) { p.loop_start } else { beat }
+    let at = if m.song.loops() && (beat < p.loop_start || beat >= p.loop_end) { p.loop_start } else { beat }
     m.practice.last_beat = -1.0
     play(mut m, session.beats_to_seconds(at, m.bpm()))
 }
@@ -151,7 +151,7 @@ pub fn open_practice(mut m: Model) {
     }
     apply_practice_speed(mut m)
     // Outside the loop, practice would only begin once the song gets there.
-    if m.clock.playing && m.song.project().loop_on {
+    if m.clock.playing && m.song.loops() {
         let beat = m.playhead()
         if beat < m.song.project().loop_start || beat >= m.song.project().loop_end { practise_on(mut m, beat) }
     }
@@ -171,7 +171,10 @@ pub fn close_practice(mut m: Model) {
         if m.menu == .Practice { m.menu = .None }
         return
     }
+    let (was, beat) = (m.bpm().start(), m.playhead())
     if m.song.practising() { m.song.cancel() }
+    // The engine counts in seconds, so at another tempo the song would go on from another beat.
+    if m.clock.playing && m.bpm().start() != was { play(mut m, session.beats_to_seconds(beat, m.bpm())) }
     m.practice.open = false
     m.practice.completed_rounds = 0
     m.practice.last_beat = -1.0
@@ -199,7 +202,7 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             if m.clock.playing {
                 stop(mut m, m.position())
             } else {
-                let start = if m.song.project().loop_on { m.song.project().loop_start } else { m.marker }
+                let start = if m.song.loops() { m.song.project().loop_start } else { m.marker }
                 m.practice.last_beat = start
                 play(mut m, session.beats_to_seconds(start, m.bpm()))
             }
@@ -249,7 +252,7 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             m.stale = true
         }
         .ToggleLoop => {
-            let on = m.song.project().loop_on
+            let on = m.song.loops()
             let _ = m.song.set_loop_on(!on)
             m.stale = true
         }
@@ -292,7 +295,7 @@ pub fn tick_practice(mut m: Model) {
     if !m.practice.open { return }
     if !m.song.practising() || m.menu != .Practice { close_practice(mut m); return }
     // Playing again from an earlier place is not a round.
-    if !m.clock.playing || !m.song.project().loop_on { m.practice.last_beat = -1.0; return }
+    if !m.clock.playing || !m.song.loops() { m.practice.last_beat = -1.0; return }
     let now_beat = m.playhead()
     let prev = m.practice.last_beat
     let half = (m.song.project().loop_end - m.song.project().loop_start) / 2.0
@@ -342,7 +345,7 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
             v.row("loop", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                 practice_label(mut v, "loop_range", loop_text, 190.0, 0, TEXT)
                 v.space()
-                button(mut v, "loop_on", if p.loop_on { "Loop on" } else { "Loop off" }, if p.loop_on { .On } else { .Plain }, 76.0, 24.0, false, Msg.Practice { action: .ToggleLoop })
+                button(mut v, "loop_on", if m.song.loops() { "Loop on" } else { "Loop off" }, if m.song.loops() { .On } else { .Plain }, 76.0, 24.0, false, Msg.Practice { action: .ToggleLoop })
             }
             v.row("speeds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 practice_label(mut v, "lbl_from", "From", 42.0, 0, DIM_TEXT)

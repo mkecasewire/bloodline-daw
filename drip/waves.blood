@@ -154,7 +154,8 @@ pub struct Waves {
     layers: [Layer; 4] = [Layer {}; 4],
 }
 
-/// The tables. One is calculated when a note first needs it, because all at once would take longer than a block lasts.
+/// The tables. One takes about 0.1 ms. So those of a sound are made while it is loaded or, after a change of the sound while it
+/// plays, one in a block. A note that needs one before that still makes it.
 pub struct Tables {
     /// Which wave each table holds, or -1: the zones of the first layer, then those of the next.
     holds: [i32; 52] = [-1; 52],
@@ -162,7 +163,12 @@ pub struct Tables {
     both: Vec<f32> = [],
     /// The cosines and sines that `unfold` needs, step after step.
     turns: Vec<f32> = [],
+    /// How many have been calculated.
+    made: u64 = 0,
 }
+
+/// The zones in the order in which they are likely to be played.
+const LIKELY: [i32; 12] = [5, 4, 6, 3, 7, 2, 8, 1, 9, 0, 10, 11]
 
 /// One layer of a sounding voice.
 @derive(Copy)
@@ -450,6 +456,7 @@ fn Tables.fill(mut t: Tables, layer: u64, wave: i32, zone: i32) {
     let place = layer * ZONES.to_u64() + zone.to_u64()
     if t.holds[place] == wave { return }
     t.holds[place] = wave
+    t.made += 1
     let from = ZONE_LOW + zone.to_f32() * 8.0
     let middle = 440.0 * std.f32.exp2((from + 4.0 - 69.0) / 12.0)
     let top = 440.0 * std.f32.exp2((from + 9.0 - 69.0) / 12.0)
@@ -489,6 +496,20 @@ fn Tables.fill(mut t: Tables, layer: u64, wave: i32, zone: i32) {
         t.both[at + i * 2] = re[i] * 2.0
         t.both[at + i * 2 + 1] = im[i] * 2.0
     }
+}
+
+/// Calculates one table of these waves that is not there yet. False if none is missing.
+fn Tables.fill_ahead(mut t: Tables, w: Waves) -> bool {
+    if w.on == 0 { return false }
+    for zone in LIKELY {
+        for i in 0..LAYERS {
+            let wave = w.layers[i].wave
+            if wave < 0 || kind_of(wave.to_u64()).table <= 0.0 || t.holds[i * ZONES.to_u64() + zone.to_u64()] == wave { continue }
+            t.fill(i, wave, zone)
+            return true
+        }
+    }
+    false
 }
 
 fn wake_waves(mut v: WaveVoice, seed: u32, fresh: bool) {

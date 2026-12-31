@@ -16,12 +16,13 @@ space, and deleting one never takes a recording that the other still needs. **De
 ![Open Project and choose Songs, just below Rename.](storage.png)
 
 **New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
-start a new song. The one you had open stays in the list.
+start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
+can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
 ## Try a variant
 
-Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
-or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+or click **Variants** at the top of a very wide window. Give the new variant a short name
 and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
@@ -136,20 +137,29 @@ Click **Save a copy** in that line.
 - **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
+- **Recordings that could be the same**: they are equally long. **Join** looks for those with exactly the same sound and stores them
+  once. All clips and names stay. A file that you drop again is stored once from the start.
 - **Undo steps**: what you can still take back in that song. They have no button.
 - **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
   those plugins. This one is in the list of all songs.
 - **Videos beside your songs**: also in the list of all songs. After a reload, a song asks for its video file again.
+- **Temporary files of large exports**: also in the list of all songs. The browser builds a large export in them. They go with a
+  later export, an hour or more after they were made. Let a download finish before you remove them.
 
-**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+**Kept for all songs** counts your own sounds and templates, reference songs, the last exports of your songs, and the lists of your folders and albums.
 Delete those where you use them.
 
-Unused files, versions, plugin sound and videos ask first, and you cannot undo it. A recording stays as long as one song needs
+Unused files, versions, plugin sound, videos and temporary files ask first, and you cannot undo it. A recording stays as long as one song needs
 it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.
 
 If the browser has no space left for a change or a recording, Bloodline first removes the sound from plugins, the undo steps of
 all songs and the videos by itself. Then the oldest versions without a name go. If that is not enough, it says what was not saved.
+Your own sounds, templates and reference songs make room in the same way, but take no versions.
+
+The sound from plugins stays for every song that is open. If it was removed from another song, a message names the tracks, and
+again when you open that song without the companion app. Click **Make it again** there. Bloodline makes the sound once there is room
+and the companion runs with those plugins.
 
 When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.
@@ -198,7 +208,8 @@ while you make changes. Each song has its own.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
 4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
    can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
-   track you have now stays. Sends to a return and the effects of the main track do not come along.
+   track you have now stays. It sends to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
+   return that you deleted and the effects of the main track do not come along.
 5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.
 

@@ -208,6 +208,28 @@ test('a missing output is named, the rest plays, and it goes on once it is back'
   assert.equal(s.notes().filter(([what]) => what === 'on').length, 2)
 })
 
+for (const late of [false, true]) test(`a device that was unplugged hears the end of what it still plays once it is back${late ? ', also if sending failed first' : ''}`, async () => {
+  const s = await studio([row({ notes: [0, 2, 40, 0.8] })]).open()
+  const plugged = (state) => {
+    s.ports[0].state = state
+    if (late && state === 'disconnected') s.out.wheels(1, 0.5, 0, 0)
+    s.midi.dispatchEvent(new Event('statechange'))
+  }
+  s.play(0)
+  s.out.play(1, 50, 0.8, true)
+  s.out.pedal(1, true)
+  s.run(500)
+  plugged('disconnected')
+  s.out.play(1, 50, 0, false)
+  s.stop()
+  s.run(500)
+  assert.deepEqual(s.hanging(), [40, 50])
+  plugged('connected')
+  s.run(200)
+  assert.deepEqual(s.hanging(), [])
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] === 0xb0 && data[1] === 64).at(-1).data, [0xb0, 64, 0])
+})
+
 test('bank, program and controllers are sent when they change, and curves in steps', async () => {
   const settings = SETTINGS.with(1, 2).with(3, 5).with(5, 90).with(13, 74).with(14, 71)
   const s = await studio([row({ settings, notes: [0, 1, 60, 1], moves: [{ what: 3, points: [0, 0, 0.1, 127] }, { what: 0, points: [0, -1, 0.05, 1] }] })]).open()
@@ -353,6 +375,27 @@ test('the end of all notes reaches every key', async () => {
   assert.equal(new Set(s.ports[0].got.filter(({ data }) => data[0] === 0x80).map(({ data }) => data[1])).size, 128)
 })
 
+test('the end of all notes lifts a pedal that was let go while its cable was out', async () => {
+  const s = await studio([row()]).open()
+  s.out.pedal(1, true)
+  s.ports[0].state = 'disconnected'
+  s.out.pedal(1, false)
+  s.ports[0].state = 'connected'
+  s.midi.dispatchEvent(new Event('statechange'))
+  s.out.endNotes()
+  assert.equal(s.ports[0].got.findLast(({ data }) => data[0] === 0xb0 && data[1] === 64).data[2], 0)
+})
+
+test('another output ends the notes that two players hold on the one before', async () => {
+  const s = await studio([row(), row({ track: 2, device: 20 })], { ports: ['Box', 'Other'] }).open()
+  s.out.play(1, 48, 1, true)
+  s.out.play(2, 50, 1, true)
+  s.song.tracks[1].port = 'Other'
+  s.out.changed()
+  s.run(30)
+  assert.deepEqual(s.hanging(), [48])
+})
+
 test('nothing is asked before the user wants it, and a refusal is told', async () => {
   const s = await studio([row({ notes: [0, 1, 60, 1] })], { granted: false }).open()
   s.play(0)
@@ -453,6 +496,27 @@ test('a scheduled clip end and an earlier hand release cannot defer to each othe
   s.out.play(2, 60, 0, false)
   s.run(100)
   assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1100]])
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('each round of a loop plays the notes that a take has added since, and one that is erased while it sounds ends', async () => {
+  const track = row({ notes: [0, 0.1, 60, 1] })
+  const s = await studio([track], { loop: [0, 1] }).open()
+  s.play(0)
+  s.run(500)
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1]
+  await s.out.changed()
+  s.run(1000)
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1, 0.8, 3, 64, 1]
+  s.out.changed()
+  s.run(1350)
+  // It has gone on for a while in this round.
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1]
+  s.out.changed()
+  s.run(1000)
+  assertOns(s.notes(), [[60, 1000], [60, 2000], [62, 2300], [64, 2800], [60, 3000], [62, 3300], [64, 3800], [60, 4000], [62, 4300]])
+  s.stop()
+  s.run(400)
   assert.deepEqual(s.hanging(), [])
 })
 

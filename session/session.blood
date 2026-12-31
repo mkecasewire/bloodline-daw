@@ -155,6 +155,9 @@ pub struct Clip {
     /// The same at its end.
     @std.Json(omit_empty)
     pub curve_out: Option<Curve> = .None
+    /// `true` if it is silent, else nothing: a `false` would change the marks of renders in frozen songs.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -230,6 +233,9 @@ pub struct Project {
     // See `take_marks.blood`.
     @std.Json(omit_empty)
     priv take_books: Vec<TakeBook> = []
+    // See `imported.blood`.
+    @std.Json(omit_empty)
+    priv imports: Vec<ImportList> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -261,8 +267,13 @@ pub struct Session {
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
+    // Whether another machine leads, and whether somebody chose the loop since; see `set_led`. Neither saved nor undone.
+    priv led: bool = false
+    priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
+    // What stays of each recording in a copy that is given away; see `give_away.blood`.
+    priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
     priv refused: bool = false
     // Saved, but not undone.
@@ -294,8 +305,6 @@ pub struct Session {
     priv left_behind: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
-    // See `keep_import`. Saved, but not undone.
-    priv imported: Option<ImportList> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -347,9 +356,9 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.at_hand = []
     s.held.clear()
     s.quieter = 1.0
+    s.loop_woken = false
     s.wrote = 0
     s.notepad = ""
-    s.imported = .None
     sweep(mut s)
 }
 
@@ -569,7 +578,7 @@ priv fn same_clip_sound(a: Clip, b: Clip) -> bool {
     a.id == b.id && a.track == b.track && a.sample == b.sample && a.start == b.start && a.offset == b.offset
         && a.dur == b.dur && a.gain == b.gain && a.fade_in == b.fade_in && a.fade_out == b.fade_out
         && a.tempo == b.tempo && a.pitch == b.pitch && a.stretch_mode == b.stretch_mode && a.cross_in == b.cross_in && a.cross_out == b.cross_out
-        && a.line == b.line && a.takes == b.takes && a.link == b.link && a.curve_in == b.curve_in && a.curve_out == b.curve_out
+        && a.line == b.line && a.takes == b.takes && a.link == b.link && a.mute == b.mute && a.curve_in == b.curve_in && a.curve_out == b.curve_out
 }
 
 priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
@@ -577,7 +586,7 @@ priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
     if a.clip is .Some(x) && b.clip is .Some(y) {
         return x.id == y.id && x.sample == y.sample && x.offset == y.offset && x.dur == y.dur
             && x.gain == y.gain && x.fade_in == y.fade_in && x.fade_out == y.fade_out && x.line == y.line
-            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.launch == y.launch && x.lanes == y.lanes
+            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.mute == y.mute && x.launch == y.launch && x.lanes == y.lanes
     }
     a.clip.is_none() && b.clip.is_none()
 }
@@ -1013,6 +1022,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     take_books: Option<Vec<TakeBook>> = .None
     @std.Json(omit_empty)
+    imports: Option<Vec<ImportList>> = .None
+    @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
     credits: std.FieldPatch<Credits> = .Unchanged
@@ -1059,6 +1070,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         key: diff_patch(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
+        imports: diff_opt(a.imports, b.imports)
         lyrics: diff_opt(a.lyrics, b.lyrics)
         credits: diff_patch(a.credits, b.credits)
         to_dos: diff_opt(a.to_dos, b.to_dos)
@@ -1097,6 +1109,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_patch(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
+    swap_opt(mut p.imports, mut d.imports)
     swap_opt(mut p.lyrics, mut d.lyrics)
     swap_patch(mut p.credits, mut d.credits)
     swap_opt(mut p.to_dos, mut d.to_dos)
@@ -1119,7 +1132,7 @@ priv fn lane_patch_points(lp: VecPatch<Lane>) -> u64 {
     n
 }
 
-priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() }
+priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() + d.pad_borders.len() }
 
 priv fn track_weight(t: Track) -> (u64, u64) {
     let settings: u64 = 0
@@ -1167,9 +1180,11 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.others is .Some(xs) { for x in xs { settings += x.kept.params.len() + x.kept.samples.len() } }
     if d.mix_devices is .Some(ds) { for dev in ds { settings += dev.params.len() } }
     if d.take_books is .Some(xs) { for b in xs { settings += b.marks.len() } }
+    if d.imports is .Some(xs) { for x in xs { settings += x.lines.len() + x.lost.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
-    let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
+    let lyrics: u64 = 0
+    if d.lyrics is .Some(xs) { for x in xs { lyrics += 1 + x.words.len() }; lyrics /= 4 }
     let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
     let to_dos: u64 = if d.to_dos is .Some(xs) { xs.len() } else { 0 }
     clips + cells + markers + chords + lyrics + credits + to_dos + (settings + points) / 8
@@ -1340,16 +1355,21 @@ pub fn Session.can_undo(s: Session) -> bool {
 /// Whether `redo` would do something.
 pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
+/// Takes back the last step, committing an open gesture first, or only what is tried. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
+    if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
     s.commit()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
+    let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
+    s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1363,7 +1383,11 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
+    let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
+    s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
@@ -1416,6 +1440,7 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     let before = s.p.clone()
     s.p.loop_start = start
     s.p.loop_end = end
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1424,6 +1449,7 @@ pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
     if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1445,6 +1471,12 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    let need = s.plan_as_saved(posted, mut out)
+    if s.loop_rests() && out.len() >= need { out[4] = 0.0 }
+    need
+}
+
+priv fn Session.plan_as_saved(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
     if s.held.is_empty() && s.tried.is_empty() && s.adding.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.at_hand.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, s.at_hand, mut out) }
     let (added, known) = with_added(s, turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))))
@@ -1479,7 +1511,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             if renders[track].is_some() { continue }
             let rows = sounding_rows(samples, stretches, c, p.bpm, if blended.is_empty() { Heard {} } else { blended[i] }, ends[i], room)
             room -= std.num.min(room, rows.len() - 1)
-            for x in move rows { heard_as.push((track, c.gain, move x)) }
+            for x in move rows { heard_as.push((track, c.loudness(), move x)) }
         }
         clips = heard_as.len()
         if has_renders {
@@ -1622,7 +1654,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, rows_of, d)) }
     }
-    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole)]) } }
+    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole) - d.pad_borders.len()]); put(mut out, mut at, d.pad_borders) } }
     for chain in chains { for d in chain { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -1673,8 +1705,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         if c.clip is .Some(x) && made is .Some(r) {
             let in_beats = x.tempo != 0.0
             put(mut out, mut at, [
-                track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, 1.0, 0.0, 0.0
-                flag(x.once), 1.0, flag(in_beats), x.offset
+                track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, flag(x.mute.is_none()), 0.0, 0.0
+                flag(x.once), 1.0, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else if c.clip is .Some(x) && has_lists && list_index(lists, x.sample).is_some() {
             put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
@@ -1684,8 +1716,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let seamless = is_seamless(stretches, x, sample)
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
-                track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain
-                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
+                track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, if x.mute.is_some() { 0.0 } else { x.gain }
+                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else {
             put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
@@ -1709,7 +1741,7 @@ priv fn changes_of(p: Project) -> Vec<f64> {
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
 // Other zones of a sampled instrument make new material, so only a whole plan has them.
-priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+priv fn sent_params(d: Device, whole: bool) -> u64 { d.pad_borders.len() + if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
     put(mut out, mut at, [

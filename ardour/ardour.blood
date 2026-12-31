@@ -13,17 +13,26 @@ priv const MAX_NOTES: u64 = 500000
 // Notes that all MIDI regions together look at, counted again for each region of one file.
 priv const MAX_LOOKS: u64 = 5000000
 priv const MAX_SECONDS: f64 = 1000000.0
+// Points of one automation, and tracks beside one for regions that sound together.
+priv const MAX_MOVES: u64 = 20000
+// Points of all lines together. Those of a region count again for each piece of it.
+priv const MAX_MOVED: u64 = 1000000
+priv const MAX_LANES: u64 = 8
+priv const MAX_COMBINED: u64 = 16
 priv const MAX_LEFT_OUT: u64 = 200
 // Shorter fades between layers are only there against clicks.
 priv const MIN_LAYER_FADE_S: f64 = 0.01
 priv const MIN_PIECE_S: f64 = 0.005
+// How long a jump in a level line of a region takes.
+priv const STEP_S: f64 = 0.001
 
 /// Why the session could not be read, without a full stop.
 @derive(Eq, Show)
 pub struct Refused { pub reason: str }
 
-/// A session. `rights` has for each file of the set the one with its right channel, or nothing if the file holds all of it.
-pub struct Session { pub set: reaper.Set, pub rights: Vec<str> }
+/// A session. `rights` has for each file of the set the one with its right channel, or nothing if the file holds all of it, and `unread`
+/// the MIDI files that are missing or damaged.
+pub struct Session { pub set: reaper.Set, pub rights: Vec<str>, pub unread: Vec<str> }
 
 /// The MIDI files of the session, one after another in `bytes`, with the path and the length of each.
 @derive(Copy)
@@ -31,8 +40,8 @@ pub struct MidiFiles { pub paths: [str], pub sizes: [u64], pub bytes: [u8] }
 
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
 
-// A recording or a MIDI file that regions play from.
-struct Source { id: str, name: str, channel: f64, gain: f64, midi: bool, nested: bool }
+// A recording or a MIDI file that regions play from, or the playlist `inner` of a combined region.
+struct Source { id: str, name: str, channel: f64, gain: f64, midi: bool, nested: bool, inner: u32 }
 
 // A track, bus or master, with its place in the session.
 struct Route {
@@ -48,7 +57,7 @@ struct Route {
 }
 
 // An audio region in seconds.
-struct Region { name: str, layer: f64, start: f64, end: f64, offset: f64, node: u32, fade_in: f64 = 0.0, fade_out: f64 = 0.0 }
+struct Region { name: str, layer: f64, start: f64, end: f64, offset: f64, node: u32, fade_in: f64 = 0.0, fade_out: f64 = 0.0, mute: bool, clear: bool }
 
 struct Reader {
     out: Session
@@ -61,13 +70,16 @@ struct Reader {
     clips: u64 = 0
     notes: u64 = 0
     looks: u64 = 0
-    muted: u64 = 0
     clear: u64 = 0
-    lines: u64 = 0
     wide: u64 = 0
     nested: u64 = 0
+    // Combined regions around the one that is read, and whether something about one could not be kept.
+    depth: u64 = 0
+    rough: bool = false
     flipped: bool = false
-    unread: Vec<str> = []
+    moved: u64 = 0
+    // The tracks and regions whose lines are more than a decibel off in places.
+    far: Vec<str> = []
 }
 
 priv fn omit(mut set: reaper.Set, text: str) { if set.left_out.len() < MAX_LEFT_OUT && !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
@@ -112,7 +124,7 @@ pub fn read(data: [u8], midi_files: MidiFiles) -> Session fails { Refused } {
     let set = reaper.Set {}
     let time = read_tempo(doc, doc.child(root, "TempoMap"), rate, mut set)?
     let r = Reader {
-        out: Session { set, rights: [] }, time, known: Map.new<str, u64>(), scores: Map.new<u64, Option<u64>>(), playlists: Map.new<str, u32>()
+        out: Session { set, rights: [], unread: [] }, time, known: Map.new<str, u64>(), scores: Map.new<u64, Option<u64>>(), playlists: Map.new<str, u32>()
     }
     r.read_sources(doc, root)?
     let lists = doc.first(doc.child(root, "Playlists"))
@@ -128,7 +140,11 @@ pub fn read(data: [u8], midi_files: MidiFiles) -> Session fails { Refused } {
 fn Reader.read_sources(mut r: Reader, d: dawproject.Doc, root: u32) fails { Refused } {
     r.add_sources(d, d.child(root, "Sources"))?
     // What a combined region plays is written inside the region it was made of.
-    for n in d.all(d.child(root, "Regions"), "Region") { r.add_sources(d, d.child(n, "NestedSource"))? }
+    r.add_inner(d, d.child(root, "Regions"))?
+}
+
+fn Reader.add_inner(mut r: Reader, d: dawproject.Doc, regions: u32) fails { Refused } {
+    for n in d.all(regions, "Region") { r.add_sources(d, d.child(n, "NestedSource"))? }
 }
 
 fn Reader.add_sources(mut r: Reader, d: dawproject.Doc, list: u32) fails { Refused } {
@@ -138,11 +154,14 @@ fn Reader.add_sources(mut r: Reader, d: dawproject.Doc, list: u32) fails { Refus
             if r.sources.len() >= MAX_SOURCES { fail refuse("It has more recordings than Bloodline can take") }
             let id = text_at(d, n, "id")
             let k = r.sources.len()
+            let inner = d.child(n, "Playlist")
             r.known.insert(id.clone(), k)
             r.sources.push(Source {
                 id, name: text_at(d, n, "name"), channel: number(d, n, "channel", 0.0), gain: number(d, n, "gain", 1.0)
-                midi: text_at(d, n, "type") == "midi", nested: !text_at(d, n, "playlist").is_empty()
+                midi: text_at(d, n, "type") == "midi", nested: !text_at(d, n, "playlist").is_empty(), inner
             })
+            // Combined regions can hold others.
+            r.add_inner(d, inner)?
         }
         n = d.next(n)
     }
@@ -175,13 +194,13 @@ fn Reader.read_places(mut r: Reader, d: dawproject.Doc, list: u32) fails { Refus
 
 fn Reader.tell(mut r: Reader) {
     let told: Vec<str> = []
-    if r.muted > 0 { told.push("${counted(r.muted, "muted region")}.") }
-    if r.clear > 0 { told.push("What lies under ${counted(r.clear, "region")} that let lower layers through. Only the top one is heard.") }
-    if r.lines > 0 { told.push("The level lines of ${counted(r.lines, "region")}.") }
+    if r.clear > 0 { told.push("What lies under ${counted(r.clear, "region")} that let lower layers through. More than $MAX_LANES sound at once.") }
     if r.wide > 0 { told.push("The channels after the first two of ${counted(r.wide, "region")}.") }
     if r.nested > 0 { told.push("${counted(r.nested, "combined region")}. Uncombine them in Ardour first.") }
+    if !r.far.is_empty() { told.push("The exact bends of the lines of ${std.text.join(r.far, ", ")}. They are more than 1 dB off in places.") }
+    if r.rough { told.push("Fades and level lines of combined regions, where they go over several of their parts.") }
     if r.flipped { told.push("Inverted polarity.") }
-    for name in r.unread { told.push("The notes in $name: missing or damaged. Drop the whole folder.") }
+    for name in r.out.unread { told.push("The notes in $name: missing or damaged.") }
     for text in told { omit(mut r.out.set, text) }
 }
 

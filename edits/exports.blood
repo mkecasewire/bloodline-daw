@@ -85,3 +85,34 @@ pub fn edits_level(rate: f32, left: [f32], right: [f32]) -> f64 {
         Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => -1.0
     }
 }
+
+/// Writes the first frame of a place and the one after its last, both moved to quiet places within 30 ms. False if refused.
+@export("edits_quiet")
+pub fn edits_quiet(rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out: [f64]) -> bool {
+    let .Some(span) = frames_between(left.len(), from, to) else { return false }
+    if out.len() != 2 { return false }
+    let .Some(found) = quiet_borders(rate, left, right, span) else { return false }
+    out[0] = found.start.to_f64()
+    out[1] = found.end.to_f64()
+    true
+}
+
+/// Lays something over a place in `out_left` and `out_right`, which hold what sounds now: 0 silence, 1 a tone, 2 the original
+/// backwards, 3 the original dull, 4 what `left` and `right` hold there. Otherwise those are the original. False if refused.
+@export("edits_cover")
+pub fn edits_cover(how: u32, rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let way = match how {
+        0 => Cover.Silence
+        1 => Cover.Tone
+        2 => Cover.Backwards
+        3 => Cover.Dull
+        4 => Cover.Given
+        _ => return false
+    }
+    let .Some(span) = frames_between(left.len(), from, to) else { return false }
+    cover(rate, left, right, span, way, mut out_left, mut out_right)
+}
+
+priv fn frames_between(frames: u64, from: f64, to: f64) -> Option<Span> {
+    if from >= 0.0 && from < to && to <= frames.to_f64() { .Some(Span { start: from.to_u64(), end: to.to_u64() }) } else { .None }
+}

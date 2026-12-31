@@ -1,0 +1,75 @@
+/// Lines that bend, compared with what the descriptions of their ways give.
+namespace ardour
+
+// The level of the lines that came out, at a place.
+priv fn lines_at(xs: [reaper.Point], at: f64) -> f64 {
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        if at < b.time { return a.value + (b.value - a.value) * bent_course(a.bend, (at - a.time) / (b.time - a.time)) }
+    }
+    xs[xs.len() - 1].value
+}
+
+priv fn lines_session(style: str, events: str) -> Session fails { Refused } {
+    let list = "<AutomationList automation-id=\"gain\" state=\"Play\" interpolation-style=\"$style\"><events>$events</events></AutomationList>"
+    let regions = "<Playlist id=\"5\">${ardour_region("Take", 0, 0, "", "<Envelope>${list}</Envelope>")}</Playlist>"
+    ardour_read(ardour_text("6000", ARDOUR_ONE, """
+        <Route id="20" name="Voice" audio-playlist="5"><Pannable><Automation>${list.replace("\"gain\"", "\"pan-azimuth\"")}</Automation></Pannable>
+        <Processor type="amp"><Automation>$list</Automation></Processor></Route>
+""", regions, ""))?
+}
+
+test "a line of each kind is within a decibel at ten places" {
+    // A second is two beats. The values follow from the published formulas, worked out by hand for the middle of each second.
+    for (style, half, last) in [("Discrete", 1.0f64, 0.25f64), ("Linear", 0.625, 0.3125), ("Curved", 0.484375, 0.2890625), ("Logarithmic", 0.5, 0.3061862), ("Exponential", 0.5402789, 0.3082892)] {
+        let s = lines_session(style, "0 1 48000 0.25 96000 0.375")?
+        let t: view reaper.Track = s.set.tracks[0]
+        assert s.set.left_out.is_empty()
+        for (at, level) in [(0.5f64, half), (1.5, last)] {
+            assert (lines_at(t.moves.volume, at * 2.0) - level).abs() < 0.03 * level && (lines_at(t.clips[0].line, at) - level).abs() < 0.03 * level
+            assert (lines_at(t.moves.pan, at * 2.0) - (2.0 * level - 1.0)).abs() < 0.02
+        }
+        // The rest of the way against the formula itself.
+        let d = drawn_of(shape_of(style), [(0.0, 1.0), (1.0, 0.25), (2.0, 0.375)], true)
+        for k in 0..10u64 {
+            let at = 0.1 + 0.19 * k.to_f64()
+            let i = if at < 1.0 { 0u64 } else { 1u64 }
+            let level = d.value(i, at - i.to_f64())
+            assert d.apart(lines_at(t.moves.volume, at * 2.0), level) < 1.0 && d.apart(lines_at(t.clips[0].line, at), level) < 1.0
+        }
+    }
+}
+
+test "a fader that falls to silence bends with few points" {
+    let line = lines_session("Exponential", "0 1 96000 0")?.set.tracks[0].moves.volume.clone()
+    assert line.len() > 2 && line.len() < 12 && line[line.len() - 1].value == 0.0
+    assert ardour_near(level_at_fader(fader_of(0.5)), 0.5) && ardour_near(fader_of(2.0), 1.0)
+}
+
+test "a line with too many points to bend is named" {
+    let events = ""
+    for i in 0..MAX_MOVES { events.push("$i ${if i % 2 == 0 { "1" } else { "0" }} ") }
+    let s = lines_session("Exponential", events)?
+    assert s.set.tracks[0].moves.volume.len() == MAX_MOVES
+    assert s.set.left_out == ["The exact bends of the lines of Voice, Take. They are more than 1 dB off in places."]
+}
+
+priv fn sides_session(left: str, right: str, more: str) -> Session fails { Refused } {
+    let one = "<Region name=\"Take\" start=\"0\" position=\"0\" length=\"48000\" channels=\"1\" source-0=\"1\"/>"
+    let two = one.replace("source-0=\"1\"", "source-0=\"2\"")
+    ardour_read(ardour_text("6000", "<Source name=\"C-1.wav\" id=\"1\"/><Source name=\"C-2.wav\" id=\"2\"/>",
+        "<Route id=\"1\" name=\"$left\" audio-playlist=\"5\"/><Route id=\"2\" name=\"Bass\" audio-playlist=\"5\"/><Route id=\"3\" name=\"$right\" audio-playlist=\"6\">$more</Route>",
+        "<Playlist id=\"5\">$one</Playlist><Playlist id=\"6\">$two</Playlist>", ""))?
+}
+
+test "a left and a right track become one stereo track" {
+    for (left, right) in [("Choir L", "Choir R"), ("Choir.R", "Choir.L")] {
+        let s = sides_session(left, right, "")?
+        assert [t.name.clone() for t in s.set.tracks] == ["Choir", "Bass"]
+        let file = s.set.tracks[0].clips[0].file
+        let turned = left == "Choir.R"
+        assert s.set.files[file].path == "audiofiles/C-${if turned { "2" } else { "1" }}.wav" && s.rights[file] == "audiofiles/C-${if turned { "1" } else { "2" }}.wav"
+        assert s.rights[s.set.tracks[1].clips[0].file].is_empty() && s.set.files.len() == 2
+    }
+    assert sides_session("Choir L", "Choir R", "<Controllable name=\"mute\" value=\"1\"/>")?.set.tracks.len() == 3 && sides_session("Choir L", "Coir R", "")?.set.tracks.len() == 3
+}

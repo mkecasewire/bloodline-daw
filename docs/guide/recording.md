@@ -80,6 +80,27 @@ busy tabs or apps and record another take if sound is missing.
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
 
+## Record hands-free
+
+Alone with an instrument? Let Bloodline listen and begin by itself. This is for sound that need not go with the song, which
+stays silent meanwhile.
+
+1. Press **R** on an audio track. Right-click the **Record** button and choose **Wait for sound…**, or click it in the Recording panel.
+2. Look at the meter while you are quiet and while you play, and drag the **mark** between the two.
+3. Choose **End after quiet**: 2 to 10 seconds, or **Never** to end with **Stop**.
+4. Click **Start waiting** and go to the microphone. The window says **WAITING** or **RECORDING** in letters you can read from
+   across the room.
+
+Each piece begins half a second before its sound, so nothing is cut off. A click or a knock alone starts nothing. Play as many pieces
+as you like, then press **Space** or **Stop**.
+
+- **Clips one after the other** puts each piece on the armed tracks at the next bar line, from the start marker on. As with every
+  recording, they take the place of what is there.
+- **Takes of one place** makes takes of all pieces when you stop. The last one plays.
+- You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
+- Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
+- Closing the window does not end the waiting. The line at the bottom says what happens.
+
 ## Record the song itself
 
 A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new sample from it.
@@ -106,8 +127,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
    is behind the loop, it starts there and does not go round. The Recording panel says where it will begin.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
-To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
-Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+To hear another take, close the Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
 ## Repair one line
 
@@ -179,8 +199,16 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
 
-**Correct pitch…**, **Clean up…** and other tools work on one recording at a time. To use them on a take that is made of several parts,
-select the parts and choose **Edit › Bounce in place** in the right-click menu first.
+**Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take at once, also when only one of them is selected. The
+panel shows and plays the part under the start marker, or the first one. After **Apply** you can still choose other takes: the first two
+tools change all takes of the recording, so each one sounds corrected or clean. They need longer than for one short clip.
+
+You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If one of the
+recordings fails, for example because it has no hum, nothing changes and the message names the clip. Notes that you move by hand and a
+place that you mark for the noise count only for the recording that the panel shows. Linked copies that you did not select stay as they are.
+
+Other tools work on one recording at a time. To use them on a take of several parts, select the parts and choose **Edit › Bounce in
+place** in the right-click menu first.
 
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
@@ -233,8 +261,9 @@ Build a beat kick first, then snare, then hats, all in one clip.
 - To take out a wrong note, hold its key and press **Delete** while you record. All notes of that key go as the song passes them. The button
   **Erase the keys I hold** does the same without the second hand.
 - If you edit the clip while you record, your edit stays and the new notes join it.
-- If the browser crashes, the notes come back into the clip, with those you had taken back or erased.
-- Notes for plugins and hardware synths are kept in the same way, but you only hear them again after you stop.
+- If the browser crashes, the notes come back into the clip, without those you had taken back or erased.
+- VST3 instruments and hardware synths play each round again too. While you record, a VST3 instrument leaves out the wheel movements
+  that are already in the clip, as you hold the wheels. You hear them after you stop.
 
 Choose **New clip** to record as before.
 

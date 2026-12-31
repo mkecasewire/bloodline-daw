@@ -2,7 +2,8 @@
 namespace app;
 
 /// Below these widths the bar leaves out, in turn: the program's name, the button for import, the one for export (both are
-/// in the project menu too), and "Saved" with the Follow button.
+/// in the project menu too), and "Saved" with the Follow button. Between `BAR_LAUNCH` and `BAR_ROOMY` "Saved" makes room for the
+/// launcher, and so does Follow while the bar has to say "Not saved".
 pub const BAR_FULL: f64 = 1405.0
 priv const BAR_IMPORT: f64 = 1335.0
 priv const BAR_EXPORT: f64 = 1180.0
@@ -10,7 +11,8 @@ priv const BAR_EXTRAS: f64 = 1035.0
 /// Below this width the mixer is only in the project menu and on the M key.
 priv const BAR_MIXER: f64 = 1090.0
 /// Below this width the launcher is only in the project menu and on the G key.
-priv const BAR_LAUNCH: f64 = 1240.0
+priv const BAR_LAUNCH: f64 = 1180.0
+priv const BAR_ROOMY: f64 = 1240.0
 /// Below this width the preferences and playing by hand are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 905.0
 /// Below this width Tap and the list of shortcuts are left out, and the position shows only bars.
@@ -29,7 +31,9 @@ priv const BAR_COMPANION_NAME: f64 = 1400.0
 pub fn Model.bar_w(m: Model) -> f64 { m.w - companion_w(m) }
 
 // Export stays, so on a middling window the button for the companion takes this place instead.
-priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_EXPORT || m.w < BAR_EXPORT) }
+priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_ROOMY || m.w < BAR_EXPORT) }
+
+priv fn Model.shows_follow(m: Model) -> bool { m.shows_extras() || (m.bar_w() >= BAR_LAUNCH && m.host.save <= 1) }
 
 // The button for the companion and the gap beside it.
 priv fn companion_w(m: Model) -> f64 {
@@ -68,7 +72,7 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
                 draw_loaded(mut v, m, 48.0, 34.0)
             }
             icon_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 40.0, 34.0, false, Msg.Stop)
-            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.project().loop_on { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
+            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
             let can = m.song.can_undo()
             icon_button(mut v, "undo", tr(lang, "bar.undo"), .Undo, if can { .Plain } else { .Off }, 40.0, 34.0, false, Msg.Undo)
         }
@@ -155,8 +159,8 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 draw_loaded(mut v, m, 34.0, 24.0)
             }
             transport_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
-            transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
-            transport_button(mut v, "record", if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, .Record, if (m.taking() || m.cell_taking()) { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
+            transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            record_button(mut v, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
         }
         if m.edit is .Some(e) && e.what is .Position {
             edit_field(mut v, e, "Go to time or bar", position_w(m), 26.0)
@@ -178,7 +182,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
-        if m.shows_extras() {
+        if m.shows_follow() {
             icon_button(mut v, "follow", tr(lang, "bar.follow"), .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.Open { menu: .Follow })
             v.describe(if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { tr(lang, "bar.follow_off") } else if m.centres_playhead() { tr(lang, "bar.follow_centred") } else { tr(lang, "bar.follow_pages") })
         }
@@ -240,7 +244,7 @@ pub fn tools_w(m: Model) -> f64 {
 /// Where the button for the time signature begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
     let project = name_w(mut v, m) + 63.0 + if m.bar_w() >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
-    let transport = if m.shows_extras() { 512.0 } else if m.tight() { 366.0 } else { 472.0 }
+    let transport = if m.shows_follow() { 512.0 } else if m.tight() { 366.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
     12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m)) / 2.0 + if m.tight() { 63.0 } else { 98.0 }
 }

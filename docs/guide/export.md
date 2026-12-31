@@ -24,6 +24,10 @@ If the mix is too loud, Bloodline turns down the whole export to prevent distort
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
 
+You can go on changing the song while a file is made. The file is the song as it was at one moment: when you clicked
+**Export** or **Save**, or, if clips were still being stretched or plugins still at work, when they were done. This also
+holds for files for other programs and for songs and tracks that you send.
+
 For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Credits
@@ -70,7 +74,7 @@ For speech loudness, see [Finish a mix](finish.md).
 
 ## Each part of the song
 
-[Name the parts of the song](arrangement.md) first, then choose **Each part** as the range. You get one ZIP with a file for each
+[Name the parts of the song](song-parts.md) first, then choose **Each part** as the range. You get one ZIP with a file for each
 part, such as **01 Intro** and **02 Verse**. What plays before the first named part becomes **Start**.
 
 - **Cut without a gap** ends each file exactly where the next begins. Played one after the other, they are the whole song.
@@ -88,7 +92,7 @@ Choose **Versions…** in Export to get several versions of the finished song in
 | **Instrumental** | All voices |
 | **Voices only** | Everything else |
 | **Without the lead voice** | The lead voice. The backing voices stay |
-| **One part of the song** | All before and after one [named part](arrangement.md) |
+| **One part of the song** | All before and after one [named part](song-parts.md) |
 | **Sing-along video** | The voices. The words are on the screen |
 
 1. Tick what you want.
@@ -126,12 +130,15 @@ The set contains the arrangement, notes, recordings, groups, returns, mix levels
 tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
-expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells, modulation and
+pressure. Bends are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
+that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
 level line may play louder. Volume and pan automation lanes carry over, but motions you set with
 **Move by itself** do not.
+
+Several instruments [on the same notes](instruments.md) become one track each, in a group, with the notes that each of them plays.
 
 If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
 during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
@@ -176,7 +183,7 @@ WAV and AIFF files say where they belong, so nobody has to line them up by hand 
 
 | Format | What it says |
 | --- | --- |
-| WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](arrangement.md) as markers |
+| WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](song-parts.md) as markers |
 | AIFF | The named parts as markers |
 
 With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
@@ -227,7 +234,7 @@ project, [save a copy](storage.md).
 
 Give the drummer or a singer the click of the song. It follows every change of tempo and time signature.
 
-1. [Name the parts of the song](arrangement.md), such as **Verse** and **Chorus**.
+1. [Name the parts of the song](song-parts.md), such as **Verse** and **Chorus**.
 2. Click **Export…** and then **Click for the band…**, or open the project menu and choose **Save and send › Click for the band…**.
 3. Choose what to make, then click **Make the click**.
 
@@ -268,7 +275,7 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **Tails into the beginning** lets an echo or a reverb go on where the loop starts again. **Cut tails** ends it with the bar.
 - **Dry** leaves out the effects. The instrument stays. Clips and launcher clips come at full level, and named parts as in the mix.
 - `{name}`, `{tempo}`, `{key}` and `{number}` in the file names are filled in for each loop. The key is the one you gave
-  [the song](chords.md); drums have none. Equal names get a number.
+  [the song](notes.md); drums have none. Equal names get a number.
 - **By kind** makes the folders Drums, Instruments, Recordings and Parts.
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
@@ -284,16 +291,19 @@ Turn a pile of sound files into another format without opening them in a song.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
-   keep rates from 8 to 192 kHz.
+   keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
 - **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
   only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
+  turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
 - `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
-- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
-- Sound with more than two channels becomes stereo.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
+  Further loops stay only from one WAV file to another.
+- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
@@ -307,7 +317,7 @@ Choose **Export MIDI** in the group for what you want to keep.
 | Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
 | Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
-For printed notes, [save them as sheet music](notes.md) instead.
+For printed notes, [save them as sheet music](sheet-music.md) instead.
 
 MIDI carries notes, their timing and how hard they play. It includes the tempo and meter, and
 the file of the whole song has the [lyrics](lyrics.md) that have a time.
@@ -321,7 +331,10 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
+- [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
+  track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
 - Anything that cannot be taken along (such as controls set with **Move by itself**, missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
 
@@ -339,8 +352,12 @@ can pull the ends of a clip out again.
 
 An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrument and frozen tracks always become one long clip of
 finished sound, and so do clips that follow the tempo or play at another pitch, one by one. The window says what becomes sound and
-what stays behind, such as sends, groups, mute and solo. Turn **Tracks with effects** off to keep the clips of such a track, without
-its effects.
+what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
+and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
+its effects. Muted tracks come along and are heard in the other program; turn **Muted tracks** off to leave them out.
+
+[Muted clips](arrangement.md) are written as Media Composer does it: a gap, with the clip kept beside it. A program that does not know this shows
+only the gap.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
 to 2 GB of audio.
@@ -363,7 +380,8 @@ Instruments and effects cannot move to another program, so their tracks can be s
 - **Tracks with effects** does the same for audio tracks with effects.
 
 The rendered audio is on the track. What it is made from is on a muted track below with **(original)** after its name, so you can
-still change the notes there.
+still change the notes there. Several instruments [on the same notes](instruments.md) become one track each, in a folder, with the
+notes that each of them plays.
 
 The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
 rendered: choose **Every track on its own** in the export dialog if you want them. The notes of the REAPER project have the same

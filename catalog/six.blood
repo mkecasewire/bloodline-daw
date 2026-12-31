@@ -80,7 +80,7 @@ priv fn six_param(index: u32) -> Option<Param> {
 }
 
 // A sound of our own. Each operator, 1 to 6: four rates, four levels, output, coarse, fine, detune, velocity, key speed, depth above, tremolo.
-priv struct SixSound {
+struct SixSound {
     name: str
     algorithm: u32
     feedback: u32
@@ -138,7 +138,8 @@ priv const SIX_SOUNDS: [SixSound; 8] = [
 ]
 
 priv fn six_preset(index: u32) -> Preset {
-    let s = SIX_SOUNDS[index.to_u64()]
+    let i = index.to_u64()
+    let s = if i < SIX_SOUNDS.len() { SIX_SOUNDS[i] } else { SIX_MORE[i - SIX_SOUNDS.len()] }
     let values = [p.default for p in params(SIX)]
     for op in 0..6u64 {
         let at = six_op(op.to_u32()).to_u64()

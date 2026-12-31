@@ -36,6 +36,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await tap(page, page.getByRole('button', { name: 'Load the demo song' }))
   await expect(page.getByRole('button', { name: 'Mute Drums' })).toBeAttached({ timeout: 40_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   // Wait for the song to be fitted into the window.
   await expect(chords(page)).toHaveCount(6)
 })
@@ -125,7 +127,7 @@ test.describe('after the mouse', () => {
     const click = async (control) => { const box = await control.boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }
     await expect(named(page, 'Effects of Bass')).toBeAttached({ timeout: 30_000 })
     await click(named(page, 'Effects of Bass'))
-    const close = named(page, 'Close')
+    const close = named(page, 'Close the effects')
     const box = await close.boundingBox()
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 3)
     await expect(close).toHaveCount(0)

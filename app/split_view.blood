@@ -58,7 +58,7 @@ priv fn draw_split_heads(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let add_w = if w < 130.0 { 21.0 } else { 46.0 }
             write(mut v, name, 0.0, 6.0, w - add_w - 4.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             button(mut v, "add", if w < 130.0 { "+" } else { "+ Add" }, .Plain, add_w, 21.0, false, Msg.Device { msg: .AddInto { branch: b } })
-            v.describe(0, "Add an effect to $name")
+            teach(mut v, m, .AddToBranch, 0, "Add an effect to $name")
         } }
     }
 }
@@ -76,8 +76,16 @@ priv fn split_note(m: Model, d: Dock, x: session.Device) -> str {
     let used = catalog.split_branches(x.params)
     if inside.view_of().any({ y => y.branch.to_u64() > used }) { return "Effects in branches that are not in use are not heard." }
     if !x.on { return if inside.is_empty() { "" } else { "So are the effects in it." } }
-    if x.params[catalog.SPLIT_BY] == catalog.BY_COPY { return "The branches add up: $used without effects are ${short_number(20.0 * std.f64.log10(used.to_f64()), 0)} dB louder than one." }
+    if !session.split_keeps_level(x.params) { return "Without effects the branches add up to ${short_number(20.0 * std.f64.log10(session.split_level(x.params)), 0)} dB more than the sound itself." }
     if inside.is_empty() { "Add an effect to a branch. Until then the sound stays as it is." } else { "" }
+}
+
+// Only whole copies add up to more than the sound itself.
+priv fn keep_level_button(mut v: ui.View<Msg>, x: session.Device) {
+    if x.params[catalog.SPLIT_BY] != catalog.BY_COPY { return }
+    let on = session.split_keeps_level(x.params)
+    button(mut v, "keep", "Keep the level", if on { .On } else { .Plain }, 102.0, 23.0, false, Msg.Device { msg: .KeepLevel { keep: !on } })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turns the branches down together, so that they are no louder than the sound itself, also when you add one")
 }
 
 // In the row of the chain: the branch, so that what belongs together is seen together.
@@ -137,6 +145,15 @@ priv fn stays_out(m: Model, ids: [u32]) -> str {
 fn Model.is_in_split(m: Model, track: u32, at: u64) -> bool {
     let chain = m.chain(track)
     at < chain.len() && chain[at].branch != 0
+}
+
+/// The Split and the branch that end at the end of a chain, if `at` is there and the Split is not one of
+/// the effects that go there. One place further is behind the Split.
+fn Model.last_branch(m: Model, track: u32, at: u64, going: [u32]) -> Option<(u32, u32)> {
+    let chain = m.chain(track)
+    if at == 0 || at != chain.len() { return .None }
+    let .Some(k) = session.split_of(chain, at - 1) else { return .None }
+    if going.any({ id => id == chain[k].id }) { .None } else { .Some((chain[k].id, chain[at - 1].branch)) }
 }
 
 /// Puts effects that were placed behind the last one of a branch into that branch.

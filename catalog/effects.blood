@@ -188,7 +188,8 @@ priv fn saturator_param(index: u32) -> Option<Param> {
         SAT_CURVE => .Some(choice("Curve", 3.0, 0.0))
         SAT_DRIVE => .Some(knob("Drive", "dB", 0.0, 36.0, 12.0))
         SAT_TONE => .Some(knob("Tone", "Hz", 500.0, SAT_TONE_OFF, SAT_TONE_OFF))
-        SAT_OUTPUT => .Some(knob("Output", "dB", -24.0, 12.0, 0.0))
+        // As much quieter as the first Drive makes a sound of the common level louder.
+        SAT_OUTPUT => .Some(knob("Output", "dB", -24.0, 12.0, -11.0))
         SAT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
         _ => .None
     }

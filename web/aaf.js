@@ -1,6 +1,8 @@
 // AAF sessions. The app reads the lists of the file (`aaf/`) and names the parts that it needs, so a session of many gigabytes
 // never lies in memory as a whole. Here those parts and the recordings are read, inside the file or beside it.
 
+import { monoFiles } from './wav.js'
+
 // Lists lie in many small parts close together, so a stretch of the file is read at once.
 const STRETCH = 2 ** 20
 
@@ -91,8 +93,19 @@ export function openAaf(files) {
     }
     if (!blob) return
     try {
-      const { rate, channels } = await decode(blob)
+      if (part.pick >= 0) {
+        // The decoder mixes more than two channels, so one of them is taken out of a WAV or AIFF file before.
+        const bytes = await blob.arrayBuffer()
+        let at = 0
+        for await (const one of monoFiles(bytes)) {
+          if (one === bytes) break
+          if (at++ === part.pick) return await decode(new Blob([one]))
+        }
+        if (at) return
+      }
+      const { rate, channels, sides = channels.length } = await decode(blob)
       if (part.pick < 0) return { rate, channels }
+      if (sides > 2) return
       // Another file of that name may have fewer channels.
       return channels[part.pick] && { rate, channels: [channels[part.pick]] }
     } catch (error) {

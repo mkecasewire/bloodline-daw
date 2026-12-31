@@ -10,6 +10,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | File | Change | Why |
 |---|---|---|
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
+| `window.js`, `host.js` | `openWindow` also takes a compiled module, and `start` a promise of one as `wasmModule` | `web/app-module.js` compiles it while the scripts load |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |
 | `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
@@ -26,6 +27,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | the canvases have a pixel for each of the screen's when CSS scales the surface | the size of the interface can be chosen |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
+| `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |

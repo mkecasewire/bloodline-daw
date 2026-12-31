@@ -36,6 +36,7 @@ pub struct OutClip {
     pub line: Vec<Point> = []
     pub fade_in: u64 = 0
     pub fade_out: u64 = 0
+    pub mute: bool = false
 }
 
 /// A marker.
@@ -229,6 +230,16 @@ priv fn Pen.transition(mut p: Pen, parts: u64, len: u64) {
 
 priv fn Pen.gap(mut p: Pen, parts: u64, len: u64) { let g = p.w.member(parts, 0x0109); p.sound(g, len) }
 
+// A muted clip: a gap is heard, and what belongs there lies beside it. Returns the storage for that.
+priv fn Pen.muted(mut p: Pen, parts: u64, len: u64, class: u16) -> u64 {
+    let s = p.w.member(parts, 0x010E)
+    p.sound(s, len)
+    let gap = p.w.one(s, 0x0F01, "Selected", 0x0109)
+    p.sound(gap, len)
+    let others = p.w.list(s, 0x0F02, "Alternates")
+    p.w.member(others, class)
+}
+
 // The clips of a track in a row. A transition lies over the end of what is before it and the beginning of what comes next, so a
 // fade needs a gap of its length.
 priv fn Pen.row(mut p: Pen, at: u64, clips: [OutClip], files: [OutFile]) {
@@ -244,8 +255,10 @@ priv fn Pen.row(mut p: Pen, at: u64, clips: [OutClip], files: [OutFile]) {
         }
         let n = p.master(c.file, if c.name.is_empty() { files[c.file].name.clone() } else { c.name.clone() })
         let mob = p.mob_key(n)
-        let clip = if c.gain == 1.0 && c.line.is_empty() { p.w.member(parts, 0x0111) } else {
-            let e = p.w.member(parts, 0x010A)
+        let plain = c.gain == 1.0 && c.line.is_empty()
+        let class: u16 = if plain { 0x0111 } else { 0x010A }
+        let e = if c.mute { p.muted(parts, c.len, class) } else { p.w.member(parts, class) }
+        let clip = if plain { e } else {
             p.effect(e, c.len, MONO_GAIN, AMPLITUDE, c.gain, whole_line_of(c.line, c.len), 0x0111)
         }
         p.source(clip, mob, c.offset, c.len)

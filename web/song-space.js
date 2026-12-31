@@ -43,6 +43,8 @@ export function readAudio(json) {
     const listed = new Set(samples.map(({ id }) => id))
     const used = new Set()
     named(project, used)
+    // The original of a recording with covered places stays as long as that one is used.
+    for (const { id, covers } of samples) if (covers && used.has(id)) used.add(covers.sample)
     return {
       bytes: json.length,
       unused: new Set([...listed].filter((id) => !used.has(id))),
@@ -65,6 +67,16 @@ export function addSteps(audio, json, fit) {
   const used = new Set()
   try { named(JSON.parse(new TextDecoder().decode(json)), used) } catch {}
   for (const id of used) audio.unused.delete(id)
+}
+
+/** Groups of two or more of `keys` for which `look` gives the same words. Those it gives nothing for are left out. */
+export function alike(keys, look) {
+  const groups = new Map()
+  for (const key of keys) {
+    const words = look(key)
+    if (words) groups.set(words, [...(groups.get(words) ?? []), key])
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
 }
 
 // A sound that is several of these counts as the first of them.
@@ -112,9 +124,9 @@ export function tally(songs, sizes) {
 export const total = ({ songs, shared, other }) =>
   songs.reduce((sum, x) => sum + x.project + x.steps + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
 
-// What is kept for all songs, apart from them: own sounds, own templates, references, the lists of albums and mixes, and the
+// What is kept for all songs, apart from them: own sounds, own templates, references, the last exports, the lists of albums and mixes, and the
 // names in own sample folders and in a folder with copies.
-const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
+const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-exports', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
 
 /** How many bytes a database takes, reading one value at a time. 0 if it is not there or cannot be read. */
 async function weighDatabase(name) {

@@ -357,7 +357,7 @@ priv fn clean_name(name: str) -> str {
 pub fn Model.control_snapshot(m: Model) -> str {
     let p = m.song.project()
     let playing: u32 = if m.clock.playing { 1 } else { 0 }
-    let looping: u32 = if p.loop_on { 1 } else { 0 }
+    let looping: u32 = if m.song.loops() { 1 } else { 0 }
     let recording: u32 = if m.taking() { 1 } else { 0 }
     let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
     for i in 0..p.tracks.len() {
@@ -390,6 +390,28 @@ priv fn macro_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control
     if m.song.macro_at(of).is_some() { .Some(of) } else { .None }
 }
 
+// Takes a preview out of the song and lets its panel know.
+priv fn Model.end_tries(mut m: Model) {
+    if !m.song.in_trial() { return }
+    if m.trying_sound() { m.close_sounds() }
+    m.song.cancel()
+    m.quiet_clash()
+    m.check_fill()
+    check_beat(mut m)
+    m.check_harmony()
+    m.check_swells()
+    m.check_order()
+    m.check_groove()
+    m.check_levels()
+    m.check_alike()
+    m.check_drums()
+    m.check_chords()
+    m.check_mix()
+    m.check_versions()
+    m.check_blend()
+    m.stale = true
+}
+
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
@@ -397,8 +419,8 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
     if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
-    // A change from a controller ends a tuning or a sound that is only being tried, or it would be kept with it. Pads and the transport may play it.
-    if op != 4 && !(op == 3 && (kind == 4 || kind == 5 || kind >= 8)) { m.close_drums(); m.end_similar_by_hand() }
+    // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
+    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
@@ -451,7 +473,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
                 stop(mut m, at)
                 m.ask(SEEK, at)
             }
-            6 => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+            6 => { let _ = m.song.set_loop_on(!m.song.loops()) }
             7 => m.record()
             8 => {
                 let step = if value > 0.0 { value } else { 1.0 }

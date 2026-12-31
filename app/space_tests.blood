@@ -54,6 +54,18 @@ test "the preferences lead to the space of each song, and only what can be lost 
     assert asked(mut r) == "254:5"
 }
 
+test "recordings of one length can be joined without a question, and without any there is no such button" {
+    let r = Rig.new()
+    r.space()
+    r.m.on_space(.Song { id: 1 })
+    r.redraw()
+    assert r.controls("Join").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"unnamed\":2", "\"unnamed\":2,\"alike\":3")))
+    r.redraw()
+    r.press_button("Join")
+    assert asked(mut r) == "254:14"
+}
+
 test "a song that is not open keeps its unused files, and a tab that cannot save deletes nothing of its own" {
     let r = Rig.new()
     r.space()
@@ -89,4 +101,16 @@ test "no file is removed while something is recorded" {
     assert !r.m.clear_unused()
     let _ = r.m.take([], 0.0, 0.0, 1, 0)
     assert !r.m.taking() && r.m.clear_unused() && r.m.song.sample(loose).is_none()
+}
+
+test "the temporary files of large exports can be removed after a question, and without any there is no button" {
+    let r = Rig.new()
+    r.space()
+    assert r.controls("Remove…").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"shared\":7000000,\"other\"", "\"temporary\":600000000,\"shared\":7000000,\"other\"")))
+    r.redraw()
+    r.press_button("Remove…")
+    assert asked(mut r) == ""
+    r.press_button("Remove files")
+    assert asked(mut r) == "254:7"
 }

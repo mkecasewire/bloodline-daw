@@ -139,7 +139,7 @@ pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
     if !m.clock.playing || m.playing(t.id).now != 0.0 || !p.audible(t) { return out }
     let beat = m.playhead()
     for c in p.clips {
-        if c.track != t.id || beat < c.start || beat >= c.start + c.dur { continue }
+        if c.track != t.id || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
         let at = beat - c.start + c.offset
         for n in m.song.clip_notes(c.id) ?? [] {
             if !n.mute && n.start <= at && at < n.start + n.length && n.pitch >= 0 && n.pitch < 128 { out[n.pitch.to_u64()] = true }
@@ -197,8 +197,8 @@ priv fn draw_two_octaves(mut v: ui.View<Msg>, first: i32, w: f64, has: [bool; 12
         let pitch = first + (i / 7).to_i32() * 12 + WHITE_STEPS[i % 7]
         let at = 12.0 + w * i.to_f64()
         let held = on[pitch.to_u64()]
-        block(mut v, at + 1.0, KEYS_TOP + 1.0, w - 1.0, WHITE_H - 2.0, rgb(if held { ON } else if has[pitch.to_u64()] { IVORY } else { BASE }))
-        if i % 7 == 0 { write(mut v, pitch_text(pitch), at, KEYS_TOP + WHITE_H - 17.0, w, 14.0, if held { WHITE } else { DIM_TEXT }, ui.Font.aligned(11.0, 0, .Center)) }
+        block(mut v, at + 1.0, KEYS_TOP + 1.0, w - 1.0, WHITE_H - 2.0, rgb(if held { LINK } else if has[pitch.to_u64()] { IVORY } else { BASE }))
+        if i % 7 == 0 { write(mut v, pitch_text(pitch), at, KEYS_TOP + WHITE_H - 17.0, w, 14.0, if held { ON_LINK } else { DIM_TEXT }, ui.Font.aligned(11.0, 0, .Center)) }
     }
     let wide = black_w(w)
     for octave in 0..2i32 {
@@ -206,7 +206,7 @@ priv fn draw_two_octaves(mut v: ui.View<Msg>, first: i32, w: f64, has: [bool; 12
             let pitch = (first + 12 * octave + step).to_u64()
             let at = 12.0 + std.f64.round(w * (after + 7.0 * octave.to_f64()) - wide / 2.0)
             block(mut v, at, KEYS_TOP, wide, BLACK_H, rgb(BUTTON_EDGE))
-            block(mut v, at + 1.0, KEYS_TOP, wide - 2.0, BLACK_H - 1.0, rgb(if on[pitch] { ON } else if has[pitch] { EBONY } else { SOFT_RULE }))
+            block(mut v, at + 1.0, KEYS_TOP, wide - 2.0, BLACK_H - 1.0, rgb(if on[pitch] { KEY_DOWN } else if has[pitch] { EBONY } else { SOFT_RULE }))
         }
     }
 }

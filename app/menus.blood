@@ -55,12 +55,14 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Link { id } => link_menu(mut v, m, id)
         .TrackViews => draw_views_menu(mut v, m)
         .HiddenToo => draw_hidden_too(mut v, m)
+        .UseTempo { bpm } => draw_use_tempo(mut v, m, bpm)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => {
             let (w, h) = m.choice_size(index)
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
-        .Key => key_menu(mut v, m)
+        .Key | .FitKey => key_menu(mut v, m)
+        .DripSounds { bank, x, y } => drip_menu(mut v, m, bank, x, y)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)
@@ -133,6 +135,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .PaintOut => paint_panel(mut v, m)
         .Pencil => pencil_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
+        .Cover => cover_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
@@ -162,7 +165,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
         .LiveSets => draw_live_sets(mut v, m)
-        .LeftOut => if m.song.imported() is .Some(x) { draw_imported(mut v, m, x) }
+        .LeftOut => if m.song.is_imported() { draw_imported(mut v, m) }
         .Inputs => {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H
@@ -182,6 +185,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Drum { menu } => drum_menu(mut v, m, menu)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
+        .KickTo => kick_menu(mut v, m)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)
         .FindParts => find_parts_panel(mut v, m)
@@ -190,6 +194,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Harmonies => harmony_panel(mut v, m)
         .Words => words_panel(mut v, m)
         .SwellBefore => swell_panel(mut v, m)
+        .Record => record_menu(mut v, m)
+        .WaitSound => wait_panel(mut v, m)
         .TwoSongs => two_songs_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
         .FitLength => fit_panel(mut v, m)
@@ -288,6 +294,7 @@ pub fn box_at(mut v: ui.View<Msg>, m: Model, key: str, x: f64, y: f64, w: f64, h
 pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
     })
@@ -310,8 +317,11 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
     let frozen = frozen_count(m)
     let long = m.bpm().between(r.from, r.to)
+    let music = if edit is .Remove { m.find_run_on(r.from, r.to) } else { Option<RunOn>.None }
+    m.run_on = .None
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if music is .Some(x) { m.run_on = .Some(RunOn { steps: m.song.step_counts(), ..x }) }
         if edit is .Remove { m.notice = "Removed ${short_number(long, 1)} seconds from every track." }
         if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {
@@ -341,7 +351,7 @@ priv fn repeat_menu(mut v: ui.View<Msg>, m: Model) {
             v.row("times", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 line(mut v, "label", "Extra copies", 12.0, 0, TEXT)
                 v.space()
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 let spec = ui.FieldSpec { w: px(72.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
                 v.text_field("count", "Extra copies", m.repeat_count, spec, |move change| Msg.RepeatCount { change })
                 v.on_key(.Enter, ui.Mods {}, Msg.Repeat { how: .Copies { count } })

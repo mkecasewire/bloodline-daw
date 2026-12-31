@@ -373,7 +373,7 @@ priv fn match_progress(mut v: ui.View<Msg>, ms: MatchSong) {
     let step = if mixing { "Step 1 of 2: mixing your song, ${(ms.progress * 100.0).to_u32()}%" } else { "Step 2 of 2: measuring and fitting settings" }
     write(mut v, step, 16.0, 96.0, MATCH_INNER, 15.0, TEXT, small)
     block(mut v, 16.0, 118.0, MATCH_INNER, 4.0, rgb(BASE))
-    block(mut v, 16.0, 118.0, MATCH_INNER * if mixing { ms.progress * 0.5 } else { 0.5 + ms.progress * 0.5 }, 4.0, rgb(ON))
+    block(mut v, 16.0, 118.0, MATCH_INNER * if mixing { ms.progress * 0.5 } else { 0.5 + ms.progress * 0.5 }, 4.0, rgb(LINK))
     write(mut v, "Everything happens on this computer. You can close this or click Stop at any time.", 16.0, 134.0, MATCH_INNER, 15.0, DIM_TEXT, small)
 }
 

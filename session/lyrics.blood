@@ -16,6 +16,13 @@ pub const MAX_CHORD_NAME: u64 = 24
 @derive(Eq, std.Json)
 pub struct LineChord { pub at: u32, pub name: str }
 
+/// The most words of one line that can have a time of their own.
+pub const MAX_LINE_WORDS: u64 = 256
+
+/// A word or syllable that begins before letter `at` of its line, `after` so many beats of the line.
+@derive(Copy, Eq, std.Json)
+pub struct WordTime { pub at: u32, pub after: f64 }
+
 /// One line of the words. Lines that have a time are in order of it. An empty line with a time ends the line before it, and
 /// one without is a gap between verses.
 @derive(Eq, std.Json)
@@ -27,6 +34,17 @@ pub struct LyricLine {
     /// The chords that somebody placed above it, in order, or that came with a file. Empty where those of the song count.
     @std.Json(omit_empty)
     pub chords: Vec<LineChord> = []
+    /// When its words are sung, in order. Only a line with a time has any.
+    @std.Json(omit_empty)
+    pub words: Vec<WordTime> = []
+}
+
+/// How many letters of a line have begun to be sung at a beat. `.None` if its words have no times.
+pub fn LyricLine.sung(x: LyricLine, beat: f64) -> Option<u32> {
+    let from = x.beat ?? return .None
+    if x.words.is_empty() { return .None }
+    for w in x.words { if from + w.after > beat + TOUCH { return .Some(w.at) } }
+    .Some(letters(x.text))
 }
 
 /// Every line in order.
@@ -78,7 +96,8 @@ priv fn lyric_kept(x: LyricLine) -> LyricLine {
     let text = lyric_words(x.text)
     let end = letters(text)
     let chords = [LineChord { at: std.num.min(c.at, end), name: c.name.clone() } for c in x.chords]
-    LyricLine { text, beat: x.beat, chords }
+    let words = [w for w in x.words if x.beat.is_some() && w.at < end]
+    LyricLine { text, beat: x.beat, chords, words }
 }
 
 /// Puts chords above a line instead of those of the song, or with none lets it follow the song again. False for names that
@@ -112,9 +131,30 @@ pub fn Session.insert_lyrics(mut s: Session, at: u64, texts: [str]) -> bool {
 pub fn Session.set_lyric_text(mut s: Session, i: u64, text: str) -> bool {
     if i >= s.p.lyrics.len() { return false }
     let before = s.p.clone()
+    let words = words_after_edit(s.p.lyrics[i], lyric_words(text))
+    s.p.lyrics[i].words = words
     s.p.lyrics[i].text = lyric_words(text)
     s.p.lyrics[i] = lyric_kept(s.p.lyrics[i])
     finish(mut s, move before)
+}
+
+// The times of words that a change of the text leaves alone: those before it, and those behind it at their new places.
+priv fn words_after_edit(x: LyricLine, text: str) -> Vec<WordTime> {
+    if x.words.is_empty() { return [] }
+    let (old, new) = ([c for c in x.text.chars()], [c for c in text.chars()])
+    let least = std.num.min(old.len(), new.len())
+    let head: u64 = 0
+    while head < least && old[head] == new[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    let out: Vec<WordTime> = []
+    for w in x.words {
+        let at = w.at.to_u64()
+        if at > head && at < old.len() - tail { continue }
+        let to = (if at <= head { at } else { at + new.len() - old.len() }).to_u32()
+        if out.is_empty() || out[out.len() - 1].at < to { out.push(WordTime { at: to, after: w.after }) }
+    }
+    out
 }
 
 /// Lets a line begin on a beat, or takes its time away. Lines around it whose times are then out of order lose theirs.
@@ -124,10 +164,11 @@ pub fn Session.time_lyric(mut s: Session, i: u64, beat: Option<f64>) -> bool {
     let before = s.p.clone()
     if beat is .Some(b) {
         for k in 0..s.p.lyrics.len() {
-            if s.p.lyrics[k].beat is .Some(x) && (k < i && x > b || k > i && x < b) { s.p.lyrics[k].beat = .None }
+            if s.p.lyrics[k].beat is .Some(x) && (k < i && x > b || k > i && x < b) { s.p.lyrics[k].beat = .None; s.p.lyrics[k].words = [] }
         }
     }
     s.p.lyrics[i].beat = beat
+    if beat.is_none() { s.p.lyrics[i].words = [] }
     finish(mut s, move before)
 }
 
@@ -198,7 +239,7 @@ priv fn lyrics_fit(lines: [LyricLine]) -> bool {
     if lines.len > MAX_LYRICS { return false }
     let last = 0.0f64
     for x in lines {
-        if !line_chords_fit(x.chords) { return false }
+        if !line_chords_fit(x.chords) || !line_words_fit(x.words) { return false }
         let .Some(b) = x.beat else { continue }
         if !within(b, last, MAX_BEATS) { return false }
         last = b
@@ -216,6 +257,14 @@ priv fn line_chords_fit(xs: [LineChord]) -> bool {
     true
 }
 
+priv fn line_words_fit(xs: [WordTime]) -> bool {
+    if xs.len > MAX_LINE_WORDS { return false }
+    for i in 0..xs.len {
+        if !within(xs[i].after, if i == 0 { 0.0 } else { xs[i - 1].after }, MAX_BEATS) || i > 0 && xs[i].at <= xs[i - 1].at { return false }
+    }
+    true
+}
+
 priv fn begins_within(x: LyricLine, from: f64, to: f64) -> bool { x.beat is .Some(b) && b >= from && b < to }
 
 // Moves the lines along with `ripple`. Removed time takes its lines with it, and repeated time brings copies. False if one
@@ -228,12 +277,45 @@ priv fn ripple_lyrics(mut p: Project, old: Project, edit: Ripple, from: f64, to:
     for i in 0..old.lyrics.len() {
         let x: view LyricLine = old.lyrics[i]
         let inside = begins_within(x, from, to)
-        if edit != .Remove || !inside { p.lyrics.push(LyricLine { beat: if x.beat is .Some(b) { .Some(edit.map_beat(b, from, to)) } else { .None }, ..old.lyrics[i].clone() }) }
+        // What is repeated has only the words that lie in it.
+        let words: Vec<WordTime> = []
+        if x.beat is .Some(b) { words = [w for w in x.words if !(edit == .Repeat && inside && b + w.after >= to)] }
+        if edit != .Remove || !inside {
+            let copy = old.lyrics[i].clone()
+            if x.beat is .Some(b) {
+                let start = edit.map_beat(b, from, to)
+                copy.beat = .Some(start)
+                copy.words = [WordTime { at: w.at, after: std.f64.max(0.0, edit.map_beat(b + w.after, from, to) - start) } for w in words]
+            }
+            p.lyrics.push(move copy)
+        }
         if edit == .Repeat && inside {
-            copies.push(LyricLine { beat: .Some(to + ((x.beat ?? from) - from)), ..old.lyrics[i].clone() })
+            copies.push(LyricLine { beat: .Some(to + ((x.beat ?? from) - from)), words, ..old.lyrics[i].clone() })
             if i == last { p.lyrics.append_move(std.mem.replace(mut copies, [])) }
         }
     }
+    lyrics_fit(p.lyrics)
+}
+
+// Puts the lines where the pieces of the song that they begin in go. A line without a time goes with the next one that has one, and
+// those after the last time stay at the end. False if there are too many, or one would leave the timeline.
+priv fn order_lyrics(mut p: Project, old: Project, moves: [Move]) -> bool {
+    let timed = old.lyrics.len()
+    while timed > 0 && old.lyrics[timed - 1].beat.is_none() { timed -= 1 }
+    p.lyrics.clear()
+    for m in moves {
+        let first: u64 = 0
+        for i in 0..timed {
+            let .Some(b) = old.lyrics[i].beat else { continue }
+            if b >= m.from && b < m.to {
+                for k in first..i { p.lyrics.push(old.lyrics[k].clone()) }
+                let words = [w for w in old.lyrics[i].words if b + w.after < m.to]
+                p.lyrics.push(LyricLine { beat: .Some(m.at + (b - m.from)), words, ..old.lyrics[i].clone() })
+            }
+            first = i + 1
+        }
+    }
+    for x in old.lyrics[timed..] { p.lyrics.push(x.clone()) }
     lyrics_fit(p.lyrics)
 }
 
@@ -248,6 +330,7 @@ priv fn compare_lyrics(a: [LyricLine], b: [LyricLine]) -> Step {
     if b.len < a.len { return step("Delete ${some(a.len - b.len, "a line of lyrics", "lines of lyrics")}") }
     for i in 0..a.len { if a[i].text != b[i].text { return step("Change the lyrics") } }
     for i in 0..a.len { if a[i].chords != b[i].chords { return step("Move chords above the lyrics") } }
+    for i in 0..a.len { if a[i].beat == b[i].beat && a[i].words != b[i].words { return step("Change the times of words") } }
     for i in 0..a.len {
         if b[i].beat is .Some(x) && a[i].beat != b[i].beat { return Step { name: if a[i].beat.is_none() { "Set the time of a line" } else { "Move a line of the lyrics" }, place: .Some((x, x)) } }
     }

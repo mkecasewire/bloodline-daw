@@ -1,0 +1,319 @@
+/// The Kick maker beside its settings: the curves of pitch and level over a picture of the kick, the tail in the key of the song,
+/// and the finished kick as a recording for a Sampler, a drum pad or My sounds. The recording is made as a freeze is.
+namespace app;
+
+priv const KICK_PICTURE_W: f64 = 348.0
+priv const KICK_BUTTON_W: f64 = 98.0
+priv const KICK_TAIL_W: f64 = 94.0
+priv const KICK_MENU_W: f64 = 230.0
+// As many drum machines as the menu has room for.
+priv const KICK_PADS: u64 = 10
+
+/// Where a finished kick goes.
+@derive(Copy, Eq)
+pub enum KickGoal {
+    /// A Sampler on a new track.
+    Sampler
+    /// The next free pad of the drum machine on a track, or with 0 a new one.
+    Pad { track: u32 }
+    MySounds
+}
+
+/// What the panel of the Kick maker asks for.
+@derive(Copy)
+pub enum KickMsg {
+    /// Gives the tail the key of the song.
+    Tune
+    /// Asks where the kick should go.
+    Where
+    Make { goal: KickGoal }
+}
+
+/// A kick on its way to become a recording.
+pub struct KickJob {
+    goal: KickGoal
+    track: u32
+    name: str
+    device: session.Device
+}
+
+/// The track of the open Kick maker and its settings.
+priv fn Model.open_kick(m: Model) -> Option<(u32, session.Device)> {
+    if m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.KICK { .Some((d.track, x.to_owned())) } else { .None }
+}
+
+/// Handles a message of the panel or the command search.
+pub fn Model.on_kick(mut m: Model, msg: KickMsg) {
+    let .Some((track, x)) = m.open_kick() else { m.notice = "Open a Kick maker first."; return }
+    match msg {
+        .Tune => {
+            let .Some(k) = m.song.song_key() else { on_song_key(mut m, .Open); return }
+            m.song.begin()
+            for (index, value) in [(catalog.KICK_TAIL, kick_note(x, k.tonic)), (catalog.KICK_FINE, 0.0), (catalog.KICK_FOLLOW, 0.0)] { let _ = write_setting(mut m, x.id, index, value) }
+            m.song.commit()
+        }
+        .Where => m.menu = .KickTo
+        .Make { goal } => {
+            m.menu = .None
+            if m.taking() { m.notice = stop_first("make a recording of the kick"); return }
+            if m.render.is_some() { m.notice = "Bloodline is still making the audio you asked for before."; return }
+            if goal is .Pad { track: to } && to != 0 && next_pad(m, to).is_none() { m.notice = "All pads of this drum machine are in use. Choose another one."; return }
+            let sound = m.sound_label(x)
+            let name = if current_sound(x).is_some() { sound } else { "Kick" }
+            m.render = .Some(Rendering { bounce: false, parts: [], from: m.song.project().to_owned(), skipped: "", kick: .Some(KickJob { goal, track, name, device: x }) })
+            m.notice = "Making the kick…"
+            m.ask(RENDER, 0.0)
+        }
+    }
+}
+
+// The nearest note to the tail that is the tonic of a key.
+priv fn kick_note(x: session.Device, tonic: u32) -> f64 { boom_note(x.params[catalog.KICK_TAIL.to_u64()], tonic) }
+
+// The recording
+
+/// What the host has to render: from the first frame to the end of the curves.
+priv fn kick_row(job: KickJob) -> RenderRow { RenderRow { name: job.name.clone(), start: 0.0, end: job.device.params[catalog.KICK_LENGTH.to_u64()], hardware: 0 } }
+
+/// The plan of one full hit on the note of the tail, through nothing else.
+priv fn kick_plan(job: KickJob, mut out: [f64]) -> u64 {
+    let s = session.Session.new()
+    let track = s.add_track("Kick") ?? return 0
+    let id = s.set_instrument(track, catalog.KICK) ?? return 0
+    for i in 0..job.device.params.len() { let _ = s.set_device_param(id, i.to_u32(), job.device.params[i]) }
+    // It rings to its end whatever the key does.
+    let _ = s.set_device_param(id, catalog.KICK_STOP, 0.0)
+    let hit = notes.Note { start: 0.0, length: 1.0, pitch: job.device.params[catalog.KICK_TAIL.to_u64()].to_i32(), velocity: 1.0 }
+    if s.add_note_clip(track, "Kick", 0.0, 4.0, [hit]).is_none() { return 0 }
+    s.plan(-1.0, mut out)
+}
+
+/// Puts the recording where it should go, as one undo step. 1 if it is used.
+fn Model.finish_kick(mut m: Model, job: KickJob, sample: u32) -> u32 {
+    m.stale = true
+    m.notice = ""
+    m.song.begin()
+    let used = match job.goal {
+        .Pad { track } => kick_on_pad(mut m, job, sample, track)
+        .Sampler => if kick_sampler(mut m, job, sample) is .Some((track, _)) {
+            m.heights.remove(track)
+            show_instrument(mut m, track)
+            m.notice = "“${job.name}” is in a Sampler on a new track."
+            true
+        } else { false }
+        .MySounds => {
+            // The Sampler is there only as long as it takes to copy it.
+            let made: Option<session.Device> = if kick_sampler(mut m, job, sample) is .Some((_, id)) && m.song.device(id) is .Some(x) { .Some(x.to_owned()) } else { .None }
+            m.song.cancel()
+            m.song.begin()
+            made is .Some(x) && m.keep_kick(job.name, x)
+        }
+    }
+    if used { m.song.commit() } else {
+        m.song.cancel()
+        if m.notice.is_empty() { m.notice = "No room for another instrument. Remove a device first." }
+        return 0
+    }
+    m.prune()
+    m.list_files()
+    m.clamp_view()
+    1
+}
+
+// A Sampler on a new track that plays the kick on the note it ends on.
+priv fn kick_sampler(mut m: Model, job: KickJob, sample: u32) -> Option<(u32, u32)> {
+    let track = track_under(mut m, job.track, job.name) ?? return .None
+    let id = m.song.set_instrument(track, catalog.SAMPLER) ?? return .None
+    if !m.song.set_device_sample(id, 0, sample) { return .None }
+    let values = [
+        (catalog.SAMPLER_ROOT, job.device.params[catalog.KICK_TAIL.to_u64()]), (catalog.SAMPLER_TUNE, -job.device.params[catalog.KICK_FINE.to_u64()])
+        (catalog.SAMPLER_START, 0.0), (catalog.SAMPLER_END, 1.0), (catalog.SAMPLER_ATTACK, 0.0), (catalog.SAMPLER_SUSTAIN, 1.0), (catalog.SAMPLER_LEVEL, 1.0)
+        (catalog.SAMPLER_ONE_SHOT, 1.0 - job.device.params[catalog.KICK_STOP.to_u64()])
+    ]
+    for (index, value) in values {
+        let .Some(p) = catalog.param(catalog.SAMPLER, index) else { return .None }
+        if !m.song.set_device_param(id, index, std.f64.clamp(value, p.min, p.max)) { return .None }
+    }
+    .Some((track, id))
+}
+
+priv fn kick_on_pad(mut m: Model, job: KickJob, sample: u32, to: u32) -> bool {
+    let pad = if to == 0 { 0 } else { next_pad(m, to) ?? catalog.DRUM_PADS }
+    if pad == catalog.DRUM_PADS { m.notice = "All pads of this drum machine are in use. Choose another one."; return false }
+    let track = if to == 0 { track_under(mut m, job.track, "Drums") ?? 0 } else { to }
+    let id = if to == 0 { m.song.set_instrument(track, catalog.DRUMS) ?? 0 } else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    if id == 0 || !sound_on_pad(mut m, sample, id, pad, 0.0, 0.0, 1.0, 1.0) { return false }
+    let _ = m.song.rename_pad(id, pad, job.name)
+    if to == 0 { m.heights.remove(track) }
+    show_instrument(mut m, track)
+    if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
+    m.notice = "“${job.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
+    true
+}
+
+// Adds the Sampler with the kick to My sounds, under a name that is still free there.
+priv fn Model.keep_kick(mut m: Model, name: str, x: session.Device) -> bool {
+    if m.own.book.sounds.len() >= MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete one first."; return false }
+    let one: Vec<session.Device> = [x.clone()]
+    if !m.sounds_fit(std.json.encode(one).len()) { return false }
+    let own = name.clone()
+    let n = 2u32
+    while m.namesake(own, false, x).is_some() { own = "$name $n"; n += 1 }
+    let devices = m.take_devices(one, false)
+    let id = m.new_sound_id()
+    m.own.book.sounds.push(OwnSound { id, name: own.clone(), chain: false, devices, favourite: false, folder: "", tags: "", macros: [], follows: [] })
+    m.store_sounds()
+    m.ask(STORE_SOUNDS, 0.0)
+    m.notice = "Saved “$own” in your sounds, as a sound of the Sampler."
+    true
+}
+
+/// Asks where the finished kick should go.
+priv fn kick_menu(mut v: ui.View<Msg>, m: Model) {
+    let all = [(t.id, t.name.clone()) for t in m.song.project().tracks if is_drums(t)]
+    let shown = std.num.min(all.len(), KICK_PADS)
+    let h = (shown + 3).to_f64() * ITEM_H
+    // Right above its button.
+    let below = m.dock_top() + TABS_H + TITLE_H + SECTION_TITLE_H + 3.0 * (CHOICE_H + 6.0)
+    panel(mut v, m, FILES_W + 12.0 + SECTION_PAD, std.f64.max(0.0, below - h), KICK_MENU_W, h) { mut v =>
+        item(mut v, "sampler", "Sampler on a new track", KICK_MENU_W, false, Msg.Kick { msg: .Make { goal: .Sampler } })
+        item(mut v, "own", "My sounds", KICK_MENU_W, false, Msg.Kick { msg: .Make { goal: .MySounds } })
+        for i in 0..shown { v.col_ix(i, ui.Box {}) { mut v =>
+            item(mut v, "drums", "Next free pad of ${all[i].1}", KICK_MENU_W, false, Msg.Kick { msg: .Make { goal: .Pad { track: all[i].0 } } })
+        } }
+        item(mut v, "new", "New drum machine", KICK_MENU_W, false, Msg.Kick { msg: .Make { goal: .Pad { track: 0 } } })
+    }
+}
+
+// The picture
+
+priv fn kick_four(m: Model, x: session.Device, first: u32) -> [f64; 4] { [m.value_now(x, first), m.value_now(x, first + 1), m.value_now(x, first + 2), m.value_now(x, first + 3)] }
+
+/// The lowest and highest value of the kick in each of `columns` pieces of its first `seconds`, on the note of the tail.
+fn kick_wave(m: Model, x: session.Device, seconds: f64, columns: u64) -> Vec<(f64, f64)> {
+    let length = m.value_now(x, catalog.KICK_LENGTH)
+    let fall = m.value_now(x, catalog.KICK_FALL)
+    let pitch = catalog.kick_pitch_curve(kick_four(m, x, catalog.KICK_PITCH), m.value_now(x, catalog.KICK_PITCH_CURVE), fall)
+    let shape = catalog.kick_level_curve(kick_four(m, x, catalog.KICK_SHAPE), m.value_now(x, catalog.KICK_SHAPE_CURVE), length)
+    let (push, gain) = catalog.kick_push(m.value_now(x, catalog.KICK_DRIVE))
+    let from = m.value_now(x, catalog.KICK_FROM)
+    let tail = 440.0 * std.f64.exp2((m.value_now(x, catalog.KICK_TAIL) + m.value_now(x, catalog.KICK_FINE) / 100.0 - 69.0) / 12.0)
+    let click = m.value_now(x, catalog.KICK_CLICK)
+    let click_time = m.value_now(x, catalog.KICK_CLICK_TIME)
+    let top = std.f64.tanh(push)
+    let step = seconds / (columns * 8).to_f64()
+    let phase = 0.0f64
+    let out: Vec<(f64, f64)> = Vec.with_capacity(columns)
+    for k in 0..columns {
+        let low = std.f64.INFINITY
+        let high = -std.f64.INFINITY
+        let t = 0.0f64
+        let turns = 0.0f64
+        let level = 0.0f64
+        for i in 0..8u64 {
+            t = (k * 8 + i).to_f64() * step
+            level = shape.at(t / length)
+            let y = gain * std.f64.tanh(push * level * std.f64.sin(std.f64.TAU * phase)) / top
+            low = std.f64.min(low, y)
+            high = std.f64.max(high, y)
+            let way = tail * std.f64.exp2(from * pitch.at((t + 0.5 * step) / fall) / 12.0) * step
+            phase += way
+            turns += way
+        }
+        // Waves closer than the pixels are one block.
+        if turns > 0.8 {
+            high = gain * std.f64.tanh(push * level) / top
+            low = -high
+        }
+        let knock = 0.6 * click * std.f64.exp(-6.9 * t / click_time)
+        out.push((low - knock, high + knock))
+    }
+    out
+}
+
+// Which curve is open: `Dock.layer` holds it, as it holds the layer of a drum pad.
+priv fn Model.kick_shows_level(m: Model) -> bool { m.dock is .Some(d) && d.layer == 1 }
+
+priv fn kick_sections() -> Vec<(str, f64)> {
+    let pair = section_w(2.0 * NEWER_KNOB_W)
+    [("Pitch and level", section_w(KICK_BUTTON_W + 8.0 + KICK_PICTURE_W)), ("Tail", section_w(2.0 * KICK_TAIL_W)), ("Click", pair), ("Output", pair)]
+}
+
+priv fn kick_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    match i {
+        0 => v.row("curves", ui.Box { h: .Fill, gap: 8.0 }) { mut v => kick_buttons(mut v, m, x); kick_picture(mut v, m, x) }
+        1 => {
+            knob_row(mut v, m, x, [(catalog.KICK_TAIL, "Tail note"), (catalog.KICK_FINE, "Fine tuning")], KICK_TAIL_W)
+            v.row("keys", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_switch(mut v, m, x, catalog.KICK_FOLLOW, "Follow the keys", KICK_TAIL_W)
+                newer_named_switch(mut v, m, x, catalog.KICK_STOP, "Stop with the key", KICK_TAIL_W)
+            }
+        }
+        2 => {
+            knob_row(mut v, m, x, [(catalog.KICK_CLICK, "Click"), (catalog.KICK_CLICK_HZ, "Pitch")], NEWER_KNOB_W)
+            v.row("more", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.KICK_CLICK_TIME, "Length", NEWER_KNOB_W)
+                newer_named_list(mut v, m, x, catalog.KICK_CLICK_KIND, "Made of", i, NEWER_KNOB_W, NEWER_KNOB_W)
+            }
+        }
+        _ => {
+            knob_row(mut v, m, x, [(catalog.KICK_DRIVE, "Drive"), (catalog.KICK_TONE, "Brightness")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.KICK_LEVEL, "Level"), (catalog.KICK_VELOCITY, "Velocity")], NEWER_KNOB_W)
+        }
+    }
+}
+
+// Which curve is open, the tail in the key of the song, and where the finished kick goes.
+priv fn kick_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    v.col("buttons", ui.Box { w: px(KICK_BUTTON_W), gap: 6.0 }) { mut v =>
+        for i in 0..2u32 {
+            let on = (i == 1) == m.kick_shows_level()
+            button(mut v, "curve $i", ["Pitch curve", "Level curve"][i.to_u64()], if on { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i } })
+            teach(mut v, m, .KickCurve, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+        let key = m.song.song_key()
+        let there = key is .Some(k) && kick_note(x, k.tonic) == x.params[catalog.KICK_TAIL.to_u64()] && x.params[catalog.KICK_FINE.to_u64()] == 0.0 && x.params[catalog.KICK_FOLLOW.to_u64()] == 0.0
+        button(mut v, "key", if key is .Some(k) { "Tail in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }, if there { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Tune })
+        teach(mut v, m, .TailKey, 0, if key.is_some() { "In the key of the song: end on its first note" } else { "The kick can end on the first note of the key of the song. Choose one first." })
+        button(mut v, "sampler", "To Sampler…", .Plain, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Where })
+        teach(mut v, m, .KeepKick, 0, "")
+    }
+}
+
+// The open curve over the wave, with its numbers below.
+priv fn kick_picture(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let level = m.kick_shows_level()
+    let first = if level { catalog.KICK_SHAPE } else { catalog.KICK_PITCH }
+    let time = if level { catalog.KICK_LENGTH } else { catalog.KICK_FALL }
+    let bend = if level { catalog.KICK_SHAPE_CURVE } else { catalog.KICK_PITCH_CURVE }
+    let h = m.phase_picture_h()
+    let (wide, high) = (KICK_PICTURE_W - 20.0, h - 20.0)
+    v.col("kick", ui.Box { w: px(KICK_PICTURE_W), h: .Fill, gap: 4.0 }) { mut v =>
+        v.stack_at("picture", first.to_u64(), ui.Box { w: px(KICK_PICTURE_W), h: px(h) }) { mut v =>
+            paper(mut v, KICK_PICTURE_W, h)
+            let seconds = m.value_now(x, time)
+            let four = kick_four(m, x, first)
+            let curve = if level { catalog.kick_level_curve(four, m.value_now(x, bend), seconds) } else { catalog.kick_pitch_curve(four, m.value_now(x, bend), seconds) }
+            // A picture has room for 256 lines, so each is two pixels wide.
+            let wave = kick_wave(m, x, seconds, (wide / 2.0).to_u64())
+            v.canvas_static("wave", ui.Size { w: KICK_PICTURE_W.to_f32(), h: h.to_f32() }, |mut c| {
+                for k in 0..wave.len() {
+                    let at = (11.0 + 2.0 * k.to_f64()).to_f32()
+                    let (low, up) = (h / 2.0 - 0.45 * high * std.f64.max(-1.1, wave[k].0), h / 2.0 - 0.45 * high * std.f64.min(1.1, wave[k].1))
+                    c.line(ui.canvas.Pt.new(at, (up - 0.5).to_f32()), ui.canvas.Pt.new(at, (low + 0.5).to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(MAP_VIEW) })
+                }
+            })
+            let line = [(10.0 + wide * i.to_f64() / 120.0, envelope_y(curve.at(i.to_f64() / 120.0), h)) for i in 0..121u64]
+            v.canvas_static("line", ui.Size { w: KICK_PICTURE_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) })
+            for k in 0..2u32 {
+                let point = first + 2 * (1 - k)
+                picture_handle(mut v, m, x.id, k.to_u64(), 10.0 + wide * m.value_now(x, point), envelope_y(m.value_now(x, point + 1), h), .Some(point), .Some(point + 1), wide, high)
+            }
+        }
+        let above: Vec<(u32, str)> = if level { [(time, "Length"), (bend, "Roundness")] } else { [(catalog.KICK_FROM, "Falls from"), (time, "Fall time"), (bend, "Roundness")] }
+        v.row("whole", ui.Box { h: px(NUMBERED_H) }) { mut v => for (index, name) in above { readout(mut v, m, x, index, name, KICK_PICTURE_W / above.len().to_f64()) } }
+        v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+            for k in 0..4u32 { readout(mut v, m, x, first + k, "${if k % 2 == 0 { "Place" } else { "Height" }} ${k / 2 + 1}", KICK_PICTURE_W / 4.0) }
+        }
+    }
+}

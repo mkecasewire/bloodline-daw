@@ -115,6 +115,8 @@ const beat = [[36, 0, 0.25, 110], [38, 1, 0.25, 90], [42, 0.5, 0.25, 60], [42, 1
 const bend = ' CurveControl1X="0.5" CurveControl1Y="0" CurveControl2X="0.5" CurveControl2Y="1"'
 const ramp = (low, high) => [[0, low], [8, high, bend], [16, low], [16, high], [24, low]]
 
+const strengths = (soft, fullLow, fullHigh, loud) => `<VelocityRange>${v('Min', soft)}${v('Max', loud)}${v('CrossfadeMin', fullLow)}${v('CrossfadeMax', fullHigh)}</VelocityRange>`
+
 /** Each kind of set by its name. `x` writes it in the form of a version. */
 const KINDS = {
   'warped loops': (x) => x.set(x.strip('AudioTrack', { clips: x.audio([0, 16], [0, 4], { markers: steady, mode: 0 }) + x.audio([16, 21.5], [0, 4, 3], { markers: steady, pitch: -5, cents: 30, mode: 6, fades: [0.1, 0.2] }) + x.audio([32, 40], [-2, 6], { markers: steady, looped: false, gain: 0.4 }) })
@@ -132,6 +134,10 @@ const KINDS = {
   'drum rack and samplers': (x) => x.set(x.strip('MidiTrack', { clips: x.notes([0, 16], [0, 4], [...beat, [98, 2, 1]]), devices: x.rack('DrumGroupDevice', all(range(20), (i) => x.chain('DrumBranch', x.simpler('OriginalSimpler', x.part(`pad${i}.wav`, 0, 127), i % 3) + (i === 1 ? x.device('Saturator') : ''), `<BranchInfo>${v('ReceivingNote', 92 - i)}${v('SendingNote', 60)}${v('ChokeGroup', i % 2)}</BranchInfo>`))) + x.device('Compressor2') })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.device('MidiArpeggiator') + x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)) })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.simpler('MultiSampler', x.part('low.wav', 0, 59) + x.part('high.wav', 60, 127)) })
+    // A snare whose three chains play at different strengths, and a kick with ten recordings that fade into each other.
+    + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[38, 0, 1, 20], [38, 1, 1, 60], [38, 2, 1, 120], [36, 3, 1, 90]]), devices: x.rack('DrumGroupDevice',
+      x.chain('DrumBranch', x.rack('InstrumentGroupDevice', all([[1, 30], [31, 90], [91, 127]], ([soft, loud], i) => x.chain('InstrumentBranch', x.simpler('OriginalSimpler', x.part(`snare${i}.wav`, 0, 127)), `<ZoneSettings><KeyRange>${v('Min', 0)}${v('Max', 127)}${v('CrossfadeMin', 0)}${v('CrossfadeMax', 127)}</KeyRange>${strengths(soft, soft, loud, loud)}</ZoneSettings>`))), `<BranchInfo>${v('ReceivingNote', 90)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)
+      + x.chain('DrumBranch', x.simpler('MultiSampler', all(range(10), (i) => x.part(`kick${i}.wav`, 0, 127).replace(/<VelocityRange>.*?<\/VelocityRange>/, strengths(1 + 12 * i, (i ? 5 : 1) + 12 * i, i < 9 ? 12 + 12 * i : 127, i < 9 ? 16 + 12 * i : 127)))), `<BranchInfo>${v('ReceivingNote', 92)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)) })
     // Eight ranges of keys with three strengths, which fade into each other.
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[30, 0, 2, 20], [60, 2, 2, 60], [84, 4, 2, 127]]), devices: x.simpler('MultiSampler', all(range(24), (i) => x.part(`piano${i}.wav`, 24 + 8 * (i % 8), 33 + 8 * (i % 8))
       .replace(/<VelocityRange>.*?<\/VelocityRange>/, `<VelocityRange>${v('Min', 1 + 40 * (i >> 3))}${v('Max', 47 + 40 * (i >> 3))}${v('CrossfadeMin', (i >> 3 ? 8 : 1) + 40 * (i >> 3))}${v('CrossfadeMax', 40 + 40 * (i >> 3))}</VelocityRange>`))) })),
@@ -152,6 +158,13 @@ const KINDS = {
     const curve = (id, points) => `<ClipEnvelope Id="${x.id()}"><EnvelopeTarget>${v('PointeeId', id)}</EnvelopeTarget><Automation><Events>${all(points, ([time, value]) => `<FloatEvent Id="0" Time="${time}" Value="${value}" />`)}</Events></Automation><LoopSlot><Value /></LoopSlot></ClipEnvelope>`
     return x.set(x.strip('AudioTrack', { targets: '<VolumeModulationTarget Id="7001" /><TranspositionModulationTarget Id="7002" />', clips: x.audio([0, 16], [0, 4], { markers: four, envelopes: curve(7001, [[-63072000, 1], [1, 1], [1, 0], [4, 1]]) + curve(7002, [[-63072000, 3]]) }) + x.audio([16, 20], [0, 4], { markers: four, looped: false, envelopes: curve(7002, [[0, 0], [2, 12]]) }) })
       + x.strip('MidiTrack', { targets: '<MidiControllers><ControllerTargets.0 Id="7003" /><ControllerTargets.3 Id="7004" /><ControllerTargets.66 Id="7005" /></MidiControllers>', clips: x.notes([0, 16], [0, 4], beat, { envelopes: curve(7003, [[0, 0], [2, 8191], [4, 0]]) + curve(7004, [[0, 0], [4, 127]]) }) + x.notes([16, 20], [0, 4], beat, { looped: false, envelopes: curve(7005, [[0, 127], [5, 127], [6, 0]]) }) }))
+  },
+  // An octave up on an instrument that goes that far, and a single note that bends by half of its 48 semitones.
+  'bends': (x) => {
+    const curve = `<ClipEnvelope Id="${x.id()}"><EnvelopeTarget>${v('PointeeId', 7006)}</EnvelopeTarget><Automation><Events><FloatEvent Id="0" Time="0" Value="0" /><FloatEvent Id="1" Time="2" Value="8191" /></Events></Automation><LoopSlot><Value /></LoopSlot></ClipEnvelope>`
+    const store = `<PerNoteEventStore><EventLists><PerNoteEventList Id="0" NoteId="9" CC="-2"><Events><PerNoteEvent TimeOffset="0" Value="0" /><PerNoteEvent TimeOffset="1" Value="4096" /></Events></PerNoteEventList></EventLists></PerNoteEventStore>`
+    return x.set(x.strip('MidiTrack', { targets: '<MidiControllers><ControllerTargets.0 Id="7006" /></MidiControllers>', clips: x.notes([0, 16], [0, 4], beat, { envelopes: curve }), devices: x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)).replace('<Globals>', `<Globals>${v('PitchBendRange', 12)}`) })
+      + x.strip('MidiTrack', { clips: x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`) }))
   },
   'a large and odd song': (x) => x.set(all(range(70), (i) => x.strip(i % 2 ? 'MidiTrack' : 'AudioTrack', { clips: i % 2 ? all(range(12), (k) => x.notes([k * 16, k * 16 + 16], [0, 1], [[60, 0, 0.5]])) : all(range(6), (k) => x.audio([k * 16 + 0.001, k * 16 + 8], [0, 8], { markers: steady, name: `take${i}.wav`, looped: false, pitch: k - 3 })), devices: x.device('Eq8') + x.device('Compressor2') })) + x.strip('MidiTrack', { clips: x.notes([4000, 4000.03125], [0, 0.03125], [[60, 0, 0.03125]]) + x.notes([4001, 4009], [0, 0.0625], [[60, 0, 0.03125]]) }),
     { tempo: 480, more: `<Locators><Locators>${all(range(3), (i) => `<Locator Id="${i}">${v('Time', i * 16)}${v('Name', SECRET)}</Locator>`)}</Locators></Locators>` }),

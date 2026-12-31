@@ -9,6 +9,40 @@ priv const NEW_ANSWER: [f32; 10] = [-0.1158376, -0.1178975, -0.1726269, -0.14789
 priv const LSTM_WEIGHTS: str = "-0.2, 0.09, -0.54, 0.29, 0.18, 0.44, -0.24, 0.32, -0.24, 0.04, 0.39, 0.54, 0.02, 0.24, -0.41, 0.3, 0.1, 0.08, -0.23, 0.4, -0.43, 0.12, -0.51, 0.47, 0.14, 0.1, 0.26, -0.29, 0.47, -0.41, 0.51, -0.26, -0.41, 0.3, 0.58, -0.51, -0.24, 0.5, 0.36, -0.12, -0.2, 0.2, 0.39, -0.07, 0.39, -0.46, 0.27, -0.22, 0.14, 0.19, -0.02, 0.25, -0.22, 0.55, -0.57, 0.04, -0.22, 0.59, 0.4, -0.07, 0.28, -0.06, -0.42, -0.19, -0.01, 0.6, -0.5, 0.19, 0.07, 0.08, 0, 0.4, -0.18, 0.53, -0.28, 0.52, -0.52, 0.12, -0.58, -0.48, 0, -0.5, -0.37, 0.42, 0.58, -0.45, 0.31, -0.51, -0.41, 0.35, 0.21, -0.16, -0.43, 0.4, -0.36, -0.46, -0.22, -0.38, -0.12, 0.31, -0.13, -0.18, -0.2, 0.6, 0.41, 0.28, 0.06, -0.03, 0.22, 0.27, 0.31, -0.05, 0.4, -0.23, 0.35, 0.51, 0.27, 0.53, -0.24, 0.42, 0.55, 0.22, -0.2, 0.08, -0.44, -0.25, -0.2, -0.19, -0.13, -0.6, -0.16, 0.16, 0.05, 0.55, -0.16, -0.08, -0.24, -0.06, -0.23, -0.01, -0.15, 0.33, 0.36, 0.46, 0.41, 0.12, -0.07, -0.33, 0.4, -0.18, -0.35, 0.13, -0.1, -0.33, 0.32, 0.13, -0.05, 0.36, -0.31, 0.43"
 priv const LSTM_ANSWER: [f32; 10] = [0.5018234, 0.4933346, 0.4865699, 0.4807348, 0.4776190, 0.4745734, 0.4716023, 0.4698631, 0.4673331, 0.4650674]
 
+priv const GROUPS_WEIGHTS: str = "0.6, 0.54, -0.47, 0.39, 0.2, 0.32, 0.46, 0.42, -0.07, -0.04, 0.03, -0.4, -0.57, -0.6, -0.03, 0.06, 0, 0.55, 0.38, 0.39, -0.29, -0.51, 0.31, -0.12, -0.01, 0.25, 0.26, 0.47, 0, 0.6, -0.23, 0.1, 0.02, -0.28, -0.41, -0.31, -0.32, 0.54, -0.05, 0.26, -0.41, -0.53, 0.49, 0.09, 0.43, -0.39, -0.36, 0.16, -0.39, -0.12, 0.46, 0.51, 0.15, 0.19, -0.32, 0.15, -0.27, 0.03, 0.27, 0.34, 0.53, -0.52, 0.01, 0.4, -0.2, -0.56, -0.47, 0.03, 0.1, 0.07, 0.02, -0.05, -0.15, 0.14, -0.21, 0.42, -0.34, 0.07, -0.07, -0.32, 0.6, 0.57, 0.59, 0.11, 0.13, -0.48, 0.07, -0.36, 0.43, 0.16, 0.58, -0.25, 0.07, -0.15, 0.02, 0.16, 0.52, 0.52, -0.05, 0.55, 0.52, 0.21, 0.43, -0.24, -0.37, 0.42, -0.29, 0.08, 0.57, -0.43, 0.56, 0.28, -0.14, -0.33, 0.04, -0.18, -0.14, -0.14, -0.59, 0.32, -0.21, -0.23, -0.54, 0.21, -0.06, -0.21, -0.38, 0.26, -0.11, -0.09, -0.24, -0.42, 0.27, 0.16, 0.36, -0.51, -0.51, -0.01, -0.01, 0.06, 0.39, -0.41, -0.21, 0.25, 0.12, 0.33, 0.42, 0.03, -0.4, 0.31, -0.41, -0.52, 0.05, -0.4, 0.22, -0.45, -0.05, 0.57, 0.12, -0.09, 0.36, -0.19, -0.58, 0.3, 0.17, -0.32, 0.15, -0.08, -0.55, 0.5, -0.15, 0.44, 0.4, 0.47, -0.56, 0.13, 0.57, -0.59, 0.22, 0.05, -0.55, 0.34, -0.36, -0.42, 0.24, -0.31, 0.57, 0.2, -0.54, -0.28, 0.16, -0.38, 0.58, -0.45, 0.28, 0.29, -0.35, 0.22, -0.17, -0.26, -0.14, 0.53, -0.26, 0.1, 0.15, -0.5, 0.13, -0.3, 0.29, -0.12, 0.02, 0, -0.28, 0.29, -0.01, -0.53, -0.45, -0.19, 0.07, 0.15, 0.46, -0.37, 0.52, 0.28, -0.19, 0.08, -0.48, -0.48, -0.26, 0.1, -0.54, 0.26, -0.59, -0.45, -0.05, 0.13, 0.32, 0.34, -0.49, -0.19, -0.26, 0.43, -0.38, -0.46, 0.35, 0.21, -0.16, 0.39, 0.25, -0.45, 0.44, -0.49, 0.55, -0.09, -0.51, 0.02, 0.25, -0.46, 0.22, 0.51, 0.24, -0.5, 0.46, -0.11, 0.22, -0.12, -0.06, -0.05, -0.54, -0.28, -0.45, 0.23, 0.33, 0.4, -0.46, 0.43, 0.53, 0.43, -0.24, 0.3, -0.06, 0.45, 0.29, -0.31, 0.18, -0.29, 0.28, 0.22, -0.46, -0.3, 0.25, 0.08, -0.06, 0.27, 0.27, 0.12, 0.01, 0.21, 0.2, -0.13, -0.04, -0.31, 0.57, 0.45, -0.11, 0.28, 0.33, -0.48, 0.05, -0.4, -0.44, -0.34, -0.09, -0.16, -0.52, -0.37, -0.06, -0.08, -0.13, -0.58, -0.01, -0.04, -0.52, 0.54, -0.44, -0.18, -0.33, -0.16, 0.37, 0.56, -0.14, 0.46"
+priv const GROUPS_ANSWER: [f32; 10] = [-0.0003797, -0.0461444, 0.0263689, -0.0853994, 0.0122637, 0.1770265, -0.0081971, 0.0237890, 0.0440897, -0.0927285]
+priv const FILM_WEIGHTS: str = "-0.02, -0.38, 0.6, 0.31, 0.22, 0.18, -0.39, -0.56, 0.15, -0.14, 0.47, 0.05, 0.27, -0.47, -0.36, 0.09, 0.31, 0.47, 0.59, -0.49, 0.24, 0.16, 0.13, -0.39, -0.27, -0.01, 0.01, 0.5, -0.35, -0.28, 0.02, 0.19, 0.44, -0.03, -0.31, -0.39, -0.57, 0.51, -0.16, 0.48, 0.39, 0.29, 0.56, 0.51, -0.34, 0.31, -0.11, -0.28, 0.34, -0.07, -0.05, -0.28, 0.52, 0.25, 0.18, 0.16, -0.31, -0.19, -0.31, -0.12, 0.35, -0.02, 0.41, 0.48, -0.21, -0.08, 0.17, -0.01, -0.23, -0.2, -0.43, 0.18, -0.23, 0.17, -0.16, 0.06, -0.55, -0.59, 0.45, 0.39, -0.04, -0.54, 0.6, 0.48, 0.22, -0.3, -0.44, 0.19, 0.36, 0.55, 0.39, -0.57, -0.57, -0.54, 0.03, -0.49, 0.48, -0.19, 0.59, 0.15, 0.22, -0.28, 0.12, -0.16, 0.49, 0.34, -0.49, -0.06, 0.36, 0.14, -0.49, -0.31, 0.18, 0.36, 0.03, 0.35, 0.37, 0.19, -0.25, 0.25, 0.25, -0.44, -0.11, 0.3, 0.57, -0.03, -0.17, 0.58, 0.16, 0.39, 0.13, 0.04, -0.41, -0.18, 0.49, -0.2, -0.23, 0.26, 0, -0.05, 0.14, -0.19, -0.51, -0.01, -0.18, 0.06, 0.45, -0.29, 0.26, 0.47, -0.05, 0.33, -0.39, 0.41, 0.46, 0.1, 0.5, -0.26, 0.58, -0.07, -0.52, 0.34, -0.18, -0.02, -0.1, -0.02, -0.58, 0.28, 0.02, 0.28, -0.2, -0.21, -0.51, -0.26, -0.1, 0.24, 0.2, 0.58, -0.23, 0.19, -0.44, 0.22, 0.47, 0.37, 0.52, -0.09, -0.32, 0.54, 0.13, -0.33, 0.58, -0.53, 0.16, 0.03, -0.14, 0, -0.09, -0.56, 0.43, 0.19, -0.29, 0.08, 0.56, -0.44, 0.39, 0.1, -0.46, 0.2, 0.06, -0.48, 0.21, 0.23, 0.06, -0.49, 0.56, -0.18, 0.24, 0.43, -0.33, 0.15, 0.57, -0.38, 0.07, 0.21, -0.28, 0.59, -0.4, 0.56, -0.6, -0.37, -0.35, 0.39, 0.2, 0.49, 0.17, -0.31, -0.01, -0.17, -0.01, 0.15, -0.45, 0.28, -0.29, 0.26, -0.39, 0.07, 0.04, 0.31, -0.58, 0.15, 0.19, 0.22, 0.14, -0.03, -0.19, 0, 0.28, -0.54, 0.2, 0.55, 0.52, 0.39, 0.1, -0.14, 0.59, -0.17, -0.32, -0.09, -0.15, -0.35, -0.31, 0.07, -0.35, 0.25, -0.36, 0.09, -0.28, -0.58, -0.34, 0.3, -0.27, -0.36, 0.57, 0.6, -0.53, -0.5, -0.33, -0.07, -0.08, 0.11, -0.19, 0.47, -0.09, 0.3, -0.2, 0.23, -0.18, -0.34, -0.38, -0.42, 0.52, 0.35, -0.31, 0.09, 0.55, 0.26, 0.4, 0.52, -0.4, 0.48, -0.23, 0.5, -0.25, 0.02, 0.41, 0.13, 0.52, 0.6, 0.07, 0.39, -0.58, 0.06, -0.44, -0.33, -0.27, -0.41, -0.16, -0.16, 0, -0.21, -0.13, -0.35, -0.39, -0.4, -0.47, -0.52, -0.09, 0.47, -0.54, -0.3, -0.03, 0.51, 0.16, -0.44, -0.21, 0.33, -0.12, -0.44, -0.39, 0.4, -0.58, 0.44, -0.03"
+priv const FILM_ANSWER: [f32; 10] = [-0.0104175, -0.0058663, -0.0122234, -0.0074240, -0.0016532, -0.0092251, -0.0080301, -0.0049099, -0.0116132, -0.0086353]
+priv const SLIM_WEIGHTS: str = "0.39, -0.49, -0.21, -0.21, 0.1, -0.37, 0.42, -0.59, 0.06, 0.49, 0.34, 0.46, 0.46, 0.16, -0.31, -0.6, -0.35, -0.2, 0.4, 0.32, 0.12, 0.11, 0.45, -0.22, -0.57, -0.52, -0.36, -0.49, -0.5, -0.32, 0.24, -0.39, 0.45, 0.05, 0.56, -0.32, 0.36, 0.21, 0.21, -0.33, 0.03, -0.14, -0.41, 0.02, 0.4, -0.14, 0.25, 0.36, -0.46, 0.21, -0.09, 0.39, -0.19, 0.25, 0.27, 0.15, -0.15, -0.38, 0.51, 0.58, 0.21, -0.2, -0.14, 0.49, 0.31, -0.53, -0.56, 0.44, -0.49, 0.29, -0.37, 0.31, 0.21, -0.11, -0.08, -0.33, 0.53, 0.56, 0.18, -0.54, -0.17, 0.22, -0.39, 0.27, -0.05, -0.22, -0.14, -0.1, 0.09, -0.56, -0.49, 0.26, 0.13, 0.03, -0.17, -0.26, -0.44, 0.1, 0.49, -0.23, 0.18, -0.59, 0.02, 0.1, 0.29, -0.38, -0.24, 0.1, -0.01, -0.01, 0.38, -0.5, 0.39, -0.12, 0.12, 0.22, 0.39, -0.4, -0.6, 0.35, -0.52, 0.29, 0.05, -0.31, -0.54, 0.14, 0.49, 0.48, -0.43, -0.38, 0.03, 0.54, 0.58, -0.27, -0.24, 0.12, -0.45, -0.58, -0.18, 0.03, 0.25, -0.31, 0.49, -0.11, -0.43, 0.26, 0.09, -0.31, -0.51, -0.35, 0.27, -0.08, 0.53, 0.09, -0.32, 0.35, 0.31, -0.34, 0.23, 0.21, 0.54, -0.23, 0.16, 0.37, 0.08, 0.46"
+priv const SLIM_ANSWER: [f32; 10] = [-0.0497515, -0.0812739, -0.0352304, -0.0784454, -0.0973226, -0.0497332, -0.0690504, -0.0803637, -0.0332677, -0.0688955]
+
+/// A part with what the newer files write for it; `more` holds what is special.
+fn part(sizes: str, out: str, kernels: str, apart: str, curves: str, gates: str, more: str) -> str {
+    """
+        {$sizes,"condition_size":1,"kernel_sizes":$kernels,"dilations":$apart,"head":{$out},"activation":$curves,"gating_mode":$gates,"secondary_activation":"Sigmoid",$more}
+        """
+}
+
+fn groups_shape() -> str {
+    let one = part("\"input_size\":1,\"channels\":6", "\"out_channels\":6,\"kernel_size\":1,\"bias\":false", "[2,3]", "[1,2]", "[\"Tanh\",\"LeakyReLU\"]", "[\"none\",\"gated\"]", "\"groups_input\":3,\"layer1x1\":{\"active\":true,\"groups\":2}")
+    let two = part("\"input_size\":6,\"channels\":6", "\"out_channels\":1,\"kernel_size\":2,\"bias\":true", "[2]", "[3]", "\"Tanh\"", "\"gated\"", "\"groups_input\":6,\"layer1x1\":{\"active\":true,\"groups\":6}")
+    "{\"layers\":[$one,$two],\"head\":null}"
+}
+
+/// All eight places, some of them without `shift`. Without `active` and `shift` a place has both.
+fn film_shape() -> str {
+    let films = "\"conv_pre_film\":{\"active\":true,\"shift\":true,\"groups\":1},\"conv_post_film\":{\"active\":true,\"shift\":false},\"input_mixin_pre_film\":{},\"input_mixin_post_film\":{\"active\":true},\"activation_pre_film\":{\"shift\":false},\"activation_post_film\":{\"active\":true,\"shift\":true},\"layer1x1_post_film\":{\"active\":true,\"shift\":false},\"head1x1_post_film\":{\"active\":true,\"shift\":true}"
+    let one = part("\"input_size\":1,\"channels\":5,\"bottleneck\":3", "\"out_channels\":1,\"kernel_size\":1,\"bias\":true", "[2,2]", "[1,2]", "\"Tanh\"", "[\"none\",\"gated\"]", "\"head1x1\":{\"active\":true,\"out_channels\":2,\"groups\":1},$films")
+    "{\"layers\":[$one],\"head\":null}"
+}
+
+fn slim_shape() -> str {
+    let sizes = "\"slimmable\":{\"method\":\"slice_channels_uniform\",\"kwargs\":{\"allowed_channels\":[2,4]}}"
+    let one = part("\"input_size\":1,\"channels\":4,\"bottleneck\":2", "\"out_channels\":3,\"kernel_size\":1,\"bias\":false", "[2,2]", "[1,2]", "\"Tanh\"", "[\"none\",\"gated\"]", "\"head1x1\":{\"active\":true,\"out_channels\":4,\"groups\":2},$sizes")
+    let two = part("\"input_size\":4,\"channels\":3", "\"out_channels\":1,\"kernel_size\":1,\"bias\":true", "[3]", "[1]", "\"Tanh\"", "\"none\"", "\"layer1x1\":{\"active\":false,\"groups\":1}")
+    "{\"layers\":[$one,$two],\"head\":null}"
+}
+
 priv const OLD_SHAPE: str = """
 {"layers":[{"input_size":1,"condition_size":1,"head_size":2,"channels":3,"kernel_size":3,"dilations":[1,2],"activation":"Tanh","gated":false,"head_bias":false},
 {"input_size":3,"condition_size":1,"head_size":1,"channels":2,"kernel_size":3,"dilations":[4],"activation":"Tanh","gated":false,"head_bias":true}],"head":null,"head_scale":0.02}
@@ -58,6 +92,9 @@ fn check_tiny(kind: str, shape: str, weights: str, answer: [f32]) needs { std.te
 
 test "a tiny WaveNet with the older names gives the calculated samples" { check_tiny("WaveNet", OLD_SHAPE, OLD_WEIGHTS, OLD_ANSWER) }
 test "a tiny WaveNet with the newer names, gates and a filter at the end gives the calculated samples" { check_tiny("WaveNet", NEW_SHAPE, NEW_WEIGHTS, NEW_ANSWER) }
+test "a tiny WaveNet with groups gives the calculated samples" { check_tiny("WaveNet", groups_shape(), GROUPS_WEIGHTS, GROUPS_ANSWER) }
+test "a tiny WaveNet with FiLM at every place gives the calculated samples" { check_tiny("WaveNet", film_shape(), FILM_WEIGHTS, FILM_ANSWER) }
+test "a tiny WaveNet of several sizes, narrower inside than between its layers, gives the calculated samples" { check_tiny("WaveNet", slim_shape(), SLIM_WEIGHTS, SLIM_ANSWER) }
 test "a tiny LSTM gives the calculated samples" { check_tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS, LSTM_ANSWER) }
 
 test "from a file with several sizes the largest is taken" {
@@ -78,7 +115,7 @@ test "a capture that is damaged or unknown is refused and says why" {
         ("WaveNet", "ConvNet", "“ConvNet”"),
         ("LeakyReLU", "PReLU", "“PReLU”"),
         ("\"gated\"", "\"blended\"", "“blended”"),
-        ("\"conv_pre_film\":{\"active\":false", "\"conv_pre_film\":{\"active\":true", "“conv_pre_film”"),
+        ("\"conv_pre_film\":{\"active\":false", "\"conv_pre_film\":{\"active\":true", "wrong number of weights"),
         ("\"channels\":2", "\"channels\":4000000000", "“channels”"),
         ("\"dilations\":[1,3]", "\"dilations\":[1,3000000]", "out of range"),
         ("\"weights\":[-0.48,", "\"weights\":[", "wrong number of weights"),
@@ -86,6 +123,21 @@ test "a capture that is damaged or unknown is refused and says why" {
         ("48000", "12", "sample rate"),
         ("}", "", "damaged"),
     ] {
+        let said = refusal(good.replace(from, to))
+        if !said.contains(why) { std.test.fail_msg("$to: $said") }
+    }
+    for (good, from, to, why) in [
+        (tiny("WaveNet", groups_shape(), GROUPS_WEIGHTS), "\"groups_input\":3", "\"groups_input\":4", "“groups_input”"),
+        (tiny("WaveNet", groups_shape(), GROUPS_WEIGHTS), "\"groups\":2", "\"groups\":5", "“groups”"),
+        (tiny("WaveNet", groups_shape(), GROUPS_WEIGHTS), "\"groups_input\":3", "\"groups_input\":2", "wrong number of weights"),
+        (tiny("WaveNet", film_shape(), FILM_WEIGHTS), "\"shift\":true,\"groups\":1", "\"shift\":true,\"groups\":2", "“groups”"),
+        (tiny("WaveNet", film_shape(), FILM_WEIGHTS), "\"head1x1\":{\"active\":true", "\"head1x1\":{\"active\":false", "do not fit together"),
+        (tiny("WaveNet", film_shape(), FILM_WEIGHTS), "\"weights\":[", "\"weights\":[0.1,", "wrong number of weights"),
+        (tiny("WaveNet", slim_shape(), SLIM_WEIGHTS), "slice_channels_uniform", "other", "“other”"),
+        (tiny("WaveNet", slim_shape(), SLIM_WEIGHTS), "\"bottleneck\":2", "\"bottleneck\":99", "“bottleneck”"),
+        (tiny("WaveNet", slim_shape(), SLIM_WEIGHTS), "\"head\":null", "\"head\":null,\"condition_dsp\":{}", "“condition_dsp”"),
+    ] {
+        assert refusal(good) == "taken"
         let said = refusal(good.replace(from, to))
         if !said.contains(why) { std.test.fail_msg("$to: $said") }
     }
@@ -99,5 +151,23 @@ test "a capture that has run away starts again" {
         let x: [f32; 64] = [9.0f32; 64]
         net.process(mut x)
         for v in x { assert v.abs() <= RUNAWAY }
+    }
+}
+
+test "without a loudness the levels of the input and output take its place, if both are named" {
+    let file = tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS)
+    for (named, want) in [
+        ("\"loudness\":-21.5,\"input_level_dbu\":18.0,\"output_level_dbu\":12.0", -21.5f32),
+        ("\"input_level_dbu\":18.0,\"output_level_dbu\":12.0", -12.0),
+        ("\"input_level_dbu\":18.0", NO_LOUDNESS),
+        ("\"loudness\":null", NO_LOUDNESS),
+    ] {
+        let inner = file.replace("\"loudness\":-21.5", named)
+        assert tiny_read(inner).words[AT_LOUDNESS] == want
+        // Outside of several sizes it stands for all of them.
+        let outer = """
+            {"architecture":"SlimmableContainer","metadata":{"loudness":-25.0},"config":{"submodels":[{"max_value":1.0,"model":$inner}]},"weights":[]}
+            """
+        assert tiny_read(outer).words[AT_LOUDNESS] == if want == NO_LOUDNESS { -25.0 } else { want }
     }
 }

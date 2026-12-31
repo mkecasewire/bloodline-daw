@@ -64,6 +64,8 @@ async function command(page, name) {
   await search.fill(name)
   await expect(control(page, name)).toBeAttached()
   await page.keyboard.press('Enter')
+  // Until it has closed, it hides the rest of the page and takes the keys.
+  await expect(search).toHaveCount(0)
 }
 
 /** Does something that asks for a file, and answers with `files`. */
@@ -403,7 +405,7 @@ test('notes and sound recorded into launcher cells loop, and are there again in 
   const before = await stored(page, outline)
   await loops()
   await press(page, 'Pause (Space)')
-  await press(page, 'Close')
+  await press(page, 'Close the keyboard')
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
   const file = { name: 'Cells.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
   await command(page, 'New project')

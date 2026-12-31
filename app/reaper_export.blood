@@ -135,10 +135,65 @@ priv fn and_list(names: [str]) -> str {
     out
 }
 
+/// The tracks whose notes other tracks play with instruments of their own, each with how many tracks it is with them.
+pub fn Model.parts_apart(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in m.song.project().tracks {
+        if t.layer.is_some() || t.kind != session.TRACK { continue }
+        let n = m.song.layers_under(t.id).len()
+        if n > 0 { out.push("${t.name}: ${n + 1} tracks, one for each instrument") }
+    }
+    out
+}
+
+// All notes of a layer as one item, with the wheels that it has or takes. `.None` if it plays nothing.
+priv fn Model.layer_item(m: Model, p: session.Project, t: session.Track) -> Option<reaper.OutItem> {
+    let xs = m.song.layer_notes(t.id)
+    if xs.is_empty() { return .None }
+    let from: Vec<u32> = [t.id]
+    for id in m.song.taken_from(t.id) { from.push(id) }
+    let turning: Vec<session.Clip> = []
+    for id in from {
+        if turning.is_empty() && p.clips.view_of().any({ c => c.track == id && c.mute.is_none() && !m.song.placed_wheels(c).is_empty() }) {
+            turning = [c.clone() for c in p.clips if c.track == id && c.mute.is_none() && m.song.holds_notes(c)]
+        }
+    }
+    turning.sort_by { a, b => a.start.cmp(b.start) }
+    let (first, dur) = session.notes_span(xs)
+    // What the wheels do before the first note counts too.
+    let start = if turning.is_empty() { first } else { std.f64.min(first, turning[0].start) }
+    let length = first + dur - start
+    let part = part_for_reaper(m.song, t.id, xs, start, length)
+    for c in turning {
+        let w = m.song.placed_wheels(c)
+        add_turns(mut part.bend, w.bend, c.start - start, start, length)
+        add_turns(mut part.modulation, w.modulation, c.start - start, start, length)
+        add_turns(mut part.pressure, w.pressure, c.start - start, start, length)
+    }
+    let bpm: view session.Tempo = p.bpm
+    .Some(reaper.OutItem { name: t.name.clone(), start: bpm.between(0.0, start), dur: std.f64.max(session.MIN_CLIP_S, bpm.between(start, start + length)), holds: .Midi { part } })
+}
+
+// Adds what a clip, `at` beats into an item from beat `from` on, does with a wheel. One without any brings it back to rest.
+priv fn add_turns(mut out: Vec<reaper.OutPoint>, xs: [session.Point], at: f64, from: f64, length: f64) {
+    if xs.is_empty() && out.is_empty() { return }
+    if !out.is_empty() {
+        let last = out[out.len() - 1]
+        // It holds until the clip begins.
+        if at > last.at { out.push(reaper.OutPoint { at, value: last.value }) }
+    }
+    if xs.is_empty() { out.push(reaper.OutPoint { at: std.f64.max(at, out[out.len() - 1].at), value: 0.0 }) }
+    for x in xs {
+        let place = x.beat - from
+        if place > length || !out.is_empty() && place < out[out.len() - 1].at { continue }
+        out.push(reaper.OutPoint { at: place, value: x.value })
+    }
+}
+
 /// Takes down the song as it is now and returns the files that belong to it as JSON. Empty if nobody is saving.
 pub fn Model.reaper_save_plan(mut m: Model) -> str {
     if !(m.reaper_save.run is .Running) { return "" }
-    let p = m.song.project().unlinked()
+    let p = m.song.layers_in_groups(m.song.project().unlinked())
     let files: Vec<SaveFile> = []
     let jobs: Vec<SaveJob> = []
     let renders: Vec<SaveRender> = []
@@ -165,7 +220,8 @@ pub fn Model.reaper_save_plan(mut m: Model) -> str {
     for (i, depth) in rows {
         let t: view session.Track = p.tracks[i]
         let items: Vec<reaper.OutItem> = []
-        for k in order { if p.clips[k].track == t.id { items.push(m.reaper_item(p.clips[k], ends[k], ins[k], outs[k], jobs.len(), mut files)) } }
+        if t.layer.is_some() && m.layer_item(p, t) is .Some(x) { items.push(x) }
+        for k in order { if p.clips[k].track == t.id && !(t.layer.is_some() && m.song.holds_notes(p.clips[k])) { items.push(m.reaper_item(p.clips[k], ends[k], ins[k], outs[k], jobs.len(), mut files)) } }
         let colour = TRACK_COLOURS[(t.colour % session.PALETTE_SIZE).to_u64()]
         let strip = reaper.OutTrack {
             name: t.name.clone(), colour, depth, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, delay: t.delay
@@ -205,6 +261,7 @@ pub fn Model.reaper_save_plan(mut m: Model) -> str {
         song.notes.push("Saved by Bloodline without:")
         for x in left { song.notes.push("- $x") }
     }
+    for x in m.parts_apart() { song.notes.push(x.clone()) }
     let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
     m.reaper_save.song = .Some(move song)
     m.reaper_save.renders = renders
@@ -313,16 +370,18 @@ priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, 
     let dur = std.f64.max(session.MIN_CLIP_S, bpm.between(c.start, end))
     if m.song.holds_notes(c) {
         let wheels = m.song.placed_wheels(c)
-        let notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in m.song.placed_notes(c) if n.start < end]
-        let part = reaper.OutPart { length: end - c.start, notes, bend: placed_from(wheels.bend, c.start), modulation: placed_from(wheels.modulation, c.start), pressure: placed_from(wheels.pressure, c.start) }
-        return reaper.OutItem { name: c.name.clone(), start, dur, colour, holds: .Midi { part } }
+        let part = part_for_reaper(m.song, c.track, [n for n in m.song.placed_notes(c) if n.start < end], c.start, end - c.start)
+        part.bend = placed_from(wheels.bend, c.start)
+        part.modulation = placed_from(wheels.modulation, c.start)
+        part.pressure = placed_from(wheels.pressure, c.start)
+        return reaper.OutItem { name: c.name.clone(), start, dur, colour, mute: c.mute.is_some(), holds: .Midi { part } }
     }
     let rate = c.speed(bpm)
     let early = std.f64.min(into.0, start)
     let offset = std.f64.max(0.0, c.offset - early * rate)
     let whole = early + dur + away.0
     reaper.OutItem {
-        name: c.name.clone(), start: start - early, dur: whole, gain: c.gain, colour
+        name: c.name.clone(), start: start - early, dur: whole, gain: c.gain, colour, mute: c.mute.is_some()
         // Fades count in seconds of the recording.
         fade_in: if into.1 > 0.0 { into.1 } else { c.fade_in / rate }, fade_out: if away.1 > 0.0 { away.1 } else { c.fade_out / rate }
         round_in: into.2, round_out: away.2
@@ -395,7 +454,8 @@ pub fn draw_reaper_save(mut v: ui.View<Msg>, m: Model) {
     let leaves = m.reaper_leaves()
     let shown = if leaves.len() > LEFT_ROWS { LEFT_ROWS - 1 } else { leaves.len() }
     let rows = if leaves.is_empty() { 1 } else { std.num.min(leaves.len(), LEFT_ROWS) }
-    let h = 208.0 + 17.0 * rows.to_f64()
+    let parts = m.parts_apart()
+    let h = 208.0 + 17.0 * rows.to_f64() + if parts.is_empty() { 0.0 } else { 20.0 }
     panel(mut v, m, (m.w - SAVE_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), SAVE_W, h) { mut v =>
         v.col("save", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
             line(mut v, "title", "Save as REAPER project", 13.0, ui.FACE_SEMIBOLD, TEXT)
@@ -411,6 +471,7 @@ pub fn draw_reaper_save(mut v: ui.View<Msg>, m: Model) {
                 for i in 0..shown { v.col_ix(i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "one", leaves[i], 11.0, 0, DIM_TEXT) } }
                 if shown < leaves.len() { line(mut v, "more", "and ${leaves.len() - shown} more", 11.0, 0, DIM_TEXT) }
             }
+            if !parts.is_empty() { whole_line(mut v, "parts", "In a folder: ${parts[0]}${if parts.len() == 1 { "" } else { ", and ${parts.len() - 1} more" }}", 11.0, 0, TEXT) }
             v.space()
             if running {
                 line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT)

@@ -12,6 +12,23 @@ test('the loudness of each beat counts from the first bar', () => {
   assert.deepEqual(levels.map((v) => Math.round(v * 100) / 100), [0.5, 0, 0.5, 0])
 })
 
+test('the beats before the first bar are told, of which the earliest may be cut off', () => {
+  const side = Float32Array.from({ length: RATE * 3 }, (_, i) => (i < RATE / 4 ? 0.5 : i < 0.75 * RATE ? 0.25 : 0))
+  const levels = beatLevels({ rate: RATE, channels: [side] }, { bpm: 120, first: 0.75 }, true)
+  assert.deepEqual(levels.map((v) => Math.round(v * 100) / 100), [0.5, 0.25])
+})
+
+test('a song whose clip or file says its tempo has just that tempo', async () => {
+  const sound = { rate: RATE, channels: [Float32Array.from({ length: RATE * 8.5 }, (_, i) => (i % 4286 < 80 ? 0.8 : 0))] }
+  const asked = []
+  const { heard } = await takeApart(sound, [2], {
+    tempo: 112, key: async () => ({ key: null }), split: async () => [sound, sound, sound, sound],
+    // None is found at that tempo, and else eight that are half as fast and not quite even.
+    beats: async (_, __, tempo) => { asked.push(tempo); return tempo ? [4, 0] : [4, 8, ...Array.from({ length: 8 }, (_, i) => i * 1.08), ...Array.from({ length: 8 }, (_, i) => i % 4)] },
+  })
+  assert.deepEqual([heard.bpm, asked], [112, [112, undefined]])
+})
+
 test('a song is told with its beats, its key and the parts that are wanted', async () => {
   const click = Float32Array.from({ length: RATE * 8 }, (_, i) => (i % (RATE / 2) < 80 ? 0.8 : 0))
   const part = (level) => ({ rate: RATE, channels: [new Float32Array(RATE * 8).fill(level)] })
@@ -31,7 +48,7 @@ function page({ apart, taken = true }) {
   let top = 1024
   const told = []
   const text = (ptr, n) => new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, n))
-  const request = new TextEncoder().encode('{"clips":[7,0],"files":[0,1]}')
+  const request = new TextEncoder().encode('{"clips":[7,0],"files":[0,1],"tempos":[112,0]}')
   const x = {
     memory,
     blood_alloc: (n) => { const at = top; top += Math.ceil(n / 16) * 16; return at },
@@ -47,21 +64,21 @@ function page({ apart, taken = true }) {
     ui: () => ({ exports: x, handle: 1n, wake() {} }), report: (message) => reports.push(message), apart,
     store: { sample: async () => ({ rate: RATE, channels: [new Float32Array(RATE * 4)] }) },
     strays: { async add(samples, name, sample) { const id = held.size + 1; held.add(id); samples.set(id, sample); return id }, drop(samples) { for (const id of samples.keys()) held.delete(id) } },
-    pick: async () => ({ name: 'Chords.wav' }), decode: async (file) => ({ rate: RATE, channels: [new Float32Array(RATE)], file }),
+    pick: async () => ({ name: 'Chords 90 BPM.wav' }), decode: async (file) => ({ rate: RATE, channels: [new Float32Array(RATE)], file }),
   })
   return { run, told, held, reports }
 }
 
 test('a clip gives the voice and a file the music, and closing gives all recordings back', async () => {
   const asked = []
-  const { run, told, held, reports } = page({ apart: async (sound, wanted) => {
-    asked.push([sound.channels[0].length, wanted])
+  const { run, told, held, reports } = page({ apart: async (sound, wanted, { tempo }) => {
+    asked.push([sound.channels[0].length, wanted, tempo])
     return { parts: wanted.map(() => sound), heard: { bpm: 100 } }
   } })
   await run(2)
-  assert.deepEqual(told.pop(), ['file', 1, 1, 'Chords'])
+  assert.deepEqual(told.pop(), ['file', 1, 1, 'Chords 90 BPM'])
   await run(3)
-  assert.deepEqual(asked, [[RATE * 2, [2]], [RATE, [0, 1, 3]]])
+  assert.deepEqual(asked, [[RATE * 2, [2], 112], [RATE, [0, 1, 3], 90]])
   assert.deepEqual(told.at(-1), [1, [1, 2, 3, 4], '{"voice":{"bpm":100},"music":{"bpm":100}}'])
   assert.equal(held.size, 4)
   await run(0)
