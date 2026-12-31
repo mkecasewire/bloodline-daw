@@ -135,6 +135,29 @@ While you play, the old room continues until the next one is ready. Longer recor
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
 
+## Pick a response
+
+- **Wood Cabin** gives a close guitar a little warmth.
+- **Tile Bath** lets a handclap bounce off hard walls.
+- **Curtain Booth** gives a spoken voice a space without a long ring.
+- **Stairway** sends footsteps up a tall shaft.
+- **Church** lets a choir hang in the air between phrases.
+- **Small Hall** brings a string quartet together.
+- **Middle Hall** places a band a few rows away.
+- **Grand Hall** gives an orchestra space for a big ending.
+- **Pine Forest** scatters a shout among faraway trees.
+- **Rail Tunnel** sends a drum hit far down the tracks.
+- **Bright Plate** adds shine to a lead vocal.
+- **Dark Plate** gives a sharp snare more body.
+- **Short Spring** adds a quick splash to picked notes.
+- **Long Spring** makes slow guitar chords ripple into each other.
+- **Gated Kit** gives drums a big tail that stops short.
+- **Reverse** swells up after a hit, so place the hit ahead of the beat.
+- **Table Radio** puts a voice through a small boxy speaker.
+- **Telephone** narrows a reply to the sound of a call.
+- **Brick Cellar** makes a bass drum rumble under a band.
+- **Glass Atrium** makes bells sparkle high overhead.
+
 ## Let the kick duck the bass (sidechain)
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
@@ -302,11 +325,13 @@ In a narrow window some of the numbers are left out.
 | **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Live tuning** | Correct the pitch of one voice, also while you sing. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
@@ -334,6 +359,37 @@ noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a
 
 **Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
 clearer and more electric. If it is too much, turn down **Mix**.
+
+## Take the whistle out of a sound
+
+**Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
+
+1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
+   Then switch it off.
+3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
+4. **Works from** and **Works up to** leave the rest of the sound alone. **Lows**, **Mids** and **Highs** give more or less of the strength
+   below 1.5 kHz, between, and above 6 kHz.
+5. If something wider should count too, raise **Widest peak**. **Attack** and **Release** set how fast it comes and goes.
+
+Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
+The song stays in time, but switch it off while you play or sing through the track.
+
+## Correct a voice while singing
+
+1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+   **Use …** goes back to the key of the song.
+2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
+3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
+4. Turn up **Keep vibrato** to keep the singer's own movement around each note. Turn up **Leave alone**
+   to touch only what is further off than that. **Amount** sets how much of the way it goes.
+5. **Formants** makes the voice smaller or larger without changing the notes.
+
+Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
+It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
+9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
+To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
 
 ## Distort a part of the sound
 
@@ -674,6 +730,16 @@ red bar marks where both are loud, and the text names the frequencies. Turn one 
 gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
 and another song starts in stereo.
 
+## Find clashes
+
+Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
+lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
+
+Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your solos.
+**Ducker** uses the first track to turn down the second. **Dynamic EQ** reduces the band they share.
+You can also try **EQ cut**,
+**Pan apart** or **Up an octave**. Undo takes back one change at a time. After each change, Bloodline measures again and reports whether it helped.
+
 ## Check the mix
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
@@ -683,12 +749,29 @@ that gets lost in mono. Each line says what you can try.
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
 
+## Compare with a finished song
+
+Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
+Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
+The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.
+
+- Choose **Bass**, **Middle** or **Highs** to hear the same part of the sound on both sides.
+  **Full sound** brings back the other frequencies.
+- While listening to the reference, press **Mark start**, then **Mark end**. Turn on **Loop marks**
+  to repeat that passage. The marks stay with the reference in this browser.
+- **Match a song…** uses the whole reference as the goal for the settings below.
+- **End comparison** returns to the unfiltered mix. **Remove** forgets the selected reference.
+
+Only one reference is decoded at a time. The files and marks stay out of the project. Switching and
+filtering change only what you hear. Recordings and exports never contain the reference.
+
 ## Match a song
 
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
-computer. The song file is only measured on your computer and is never stored or added to
-the project. Choose an **Amount** and press **Start** to see what differs in plain words
+computer. A file opened directly in **Match a song…** is only measured on your computer.
+It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
 and the suggested settings for an equaliser, a compressor and a limiter.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.

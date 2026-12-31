@@ -12,10 +12,8 @@ import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
-import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
 import { copyChapters } from './chapters.js'
-import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -35,12 +33,9 @@ import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createCutPauses } from './cut-pauses.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
-import { isRenoise, openRenoisePreview } from './renoise.js'
 import { isLmms, lmmsProject } from './lmms.js'
-import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
-import { parseProjectXml } from './dawproject.js'
-import { exportDawprojectArchive } from './dawproject-export.js'
 import { createIdeas } from './ideas.js'
+import { createGrooves } from './grooves.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
@@ -83,18 +78,14 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
-import { openMicCheck } from './mic-check.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
-import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
-import { runMixJob } from './mixes.js'
 import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
-import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
 const EFFECT = {
@@ -208,6 +199,7 @@ const EFFECT = {
   clicks: 194,
   soundNote: 193,
   hearChord: 245,
+  groove: 279,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -233,6 +225,7 @@ const EFFECT = {
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
+  references: 259,
   match: 165,
   listenMatch: 166,
   matchControl: 167,
@@ -252,7 +245,7 @@ const EFFECT = {
   storeSounds: 175,
   soundFile: 176,
 }
-const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
+const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
@@ -289,7 +282,29 @@ const appearance = createAppearance({ settings, root: document.documentElement, 
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
-const openGuide = createGuide(guide, surface, runCommand)
+// Keep the news line available at startup. Only build the search index when it is used.
+let guideReady
+function openGuide(page) {
+  guideReady ??= loadGuide().catch(error => {
+    guideReady = null
+    throw error
+  })
+  return settle(guideReady.then(open => open(page)))
+}
+
+async function loadGuide() {
+  const link = document.getElementById('guide-link')
+  let html
+  try {
+    const response = await fetch('./guide.html', { integrity: link.dataset.integrity })
+    if (!response.ok) throw Error(`HTTP ${response.status}`)
+    html = await response.text()
+  } catch (cause) {
+    throw Error('Could not load the guide. Please try again.', { cause })
+  }
+  link.insertAdjacentHTML('beforebegin', html)
+  return createGuide(guide, surface, runCommand)
+}
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
@@ -604,7 +619,10 @@ const audio = createAudio({
     if (!audio.running()) problems.playing(false)
     sendHostState()
   },
-  onEngineError: error => problems.notice('engine', error),
+  onEngineError(error) {
+    matcher.resetReferences()
+    problems.notice('engine', error)
+  },
   onRenew: renewed,
   onLoading: () => songLoading.check(),
 })
@@ -838,6 +856,7 @@ async function startRide(whole) {
   }
 }
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
+clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
@@ -860,14 +879,20 @@ const matcher = createMatch({
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
   send: sendMatch,
+  monitor: audio.reference,
+  references(state) {
+    const data = new TextEncoder().encode(JSON.stringify(state))
+    lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
+    ui.wake()
+  },
   position: () => songPosition,
-  pickFile: () => new Promise((resolve) => {
-    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
-    input.onchange = () => resolve(input.files?.[0] ?? null)
+  pickFile: (multiple = false) => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
+    input.onchange = () => resolve(multiple ? input.files : input.files?.[0] ?? null)
     input.oncancel = () => resolve(null)
     input.click()
   }),
-  decodeAudio: (bytes, name) => audio.decode(new Blob([bytes], { name })),
+  decodeAudio: audio.decode,
   report: show,
 })
 const mySounds = createMySounds({
@@ -1000,6 +1025,7 @@ function playNote(track, pitch, velocity, on) {
 }
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
   pedal: (...step) => audio.pedal(...step),
@@ -1203,6 +1229,7 @@ try {
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
   if (appFailed) throw Error('The editor stopped during startup.')
+  document.getElementById('opening')?.remove()
   ui = opened
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
@@ -1265,6 +1292,7 @@ try {
   enqueue(() => recover(true), 0)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
+  document.getElementById('opening')?.remove()
   show(`Bloodline could not start: ${error.message}`)
 }
 
@@ -1569,7 +1597,7 @@ function perform(effect, argument) {
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.mixJob:
-      return enqueue(() => runMixJob(mixHost))
+      return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
@@ -1603,12 +1631,13 @@ function perform(effect, argument) {
       return enqueue(() => newSong(argument))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
-    case EFFECT.micCheck:
-      return openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)
-    case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
+      openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
+    case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
@@ -1668,6 +1697,8 @@ function perform(effect, argument) {
     case EFFECT.listenFinished:
     case EFFECT.finishedFile:
       return finish.perform(effect, argument)
+    case EFFECT.references:
+      return matcher.references(argument)
     case EFFECT.match:
       saveNow()
       return matcher.perform(effect, argument)
@@ -1809,6 +1840,7 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
+  matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
@@ -1890,8 +1922,8 @@ function pluginCalls() {
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
-    cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
-    cellSound: (cell, device, sample, seconds, ready) => woken(ui.exports.app_plugin_cell_sound(ui.handle, cell, device, sample, seconds, ready ? 1 : 0)),
+    cellInput: (cell, device, bpm) => read('app_plugin_cell_input', Float64Array, cell, device, bpm),
+    cellSound: (cell, device, sample, seconds, ready, bpm) => woken(ui.exports.app_plugin_cell_sound(ui.handle, cell, device, sample, seconds, ready ? 1 : 0, bpm)),
   }
 }
 
@@ -2056,7 +2088,14 @@ async function startCheck() {
           // The sample may also be in use by the file player or a plugin. Never detach it.
           if (runningCheck === check) worker.postMessage({ sample })
         } else if (data.error) fail(Error(data.error))
-        else if (data.result) update(1, data.result)
+        else if (data.result) {
+          const { exports, handle } = ui
+          if (data.clashes && exports.app_clashes) {
+            const cb = typeof data.clashes === 'string' ? new TextEncoder().encode(data.clashes) : data.clashes
+            lend(exports, [cb], (p, n) => exports.app_clashes(handle, p, n))
+          }
+          update(1, data.result)
+        }
         else update(data.progress)
       } catch (error) {
         fail(error)
@@ -2197,7 +2236,7 @@ function onState(state) {
   if (playing) pluginTracks.watch()
   midiOut.update({ position, time, playing, launches })
   pluginTracks.mix(mixing)
-  pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
+  pluginTracks.playCells([...launches].filter((id, i) => i % 6 === 1 && id > 0), [...launches].filter((id, i) => i % 6 === 4 && id > 0))
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
@@ -2721,7 +2760,7 @@ async function loadDemo(turn = demoTurn) {
   let importError = null
   try {
     const rate = audio.sampleRate()
-    const wasm = await loadEngine()
+    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), import('./demo-worker.js')])
     if (!isCurrent()) return
     const url = new URL('./demo-worker.js', import.meta.url)
     const pool = startDemoPool({
@@ -2994,14 +3033,17 @@ function chooseDawprojectFile(renoise) {
   input.click()
 }
 
+const isRenoise = (file) => /\.xrns$/i.test(file.name)
+
 async function openDawproject(blob) {
+  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await import('./dawproject-import.js')
   if (!isDawprojectFile(blob) && !isRenoise(blob)) return
   dawprojectSet?.abort?.abort()
   const abort = new AbortController()
   status(isRenoise(blob) ? 'Reading Renoise song…' : 'Reading DAWproject…')
   const { exports, handle } = ui
   try {
-    const { name, projectBytes, entries } = await (isRenoise(blob) ? openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
+    const { name, projectBytes, entries } = await (isRenoise(blob) ? (await import('./renoise.js')).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
       ui.wake()
@@ -3021,6 +3063,7 @@ async function openDawproject(blob) {
 }
 
 async function buildDawproject(pending) {
+  const { streamDawprojectAudio, matchDawprojectPaths } = await import('./dawproject-import.js')
   if (!pending || pending !== dawprojectSet) return
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
@@ -3117,6 +3160,10 @@ async function exportDawproject(soundMode) {
     sendExportState(1, 0.02, -200, -200, 0, 'Preparing DAWproject…')
     const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
     const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
+    const [{ parseProjectXml }, { exportDawprojectArchive }] = await Promise.all([
+      import('./dawproject.js'), import('./dawproject-export.js'),
+    ])
+    controller.signal.throwIfAborted()
     const exportPlan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
@@ -3446,7 +3493,7 @@ function setExportPicture(picture, name = '') {
 // What the export knows of a video, by its file.
 const filmsRead = new WeakMap()
 function readFilmOnce(file) {
-  if (!filmsRead.has(file)) filmsRead.set(file, readFilm(file))
+  if (!filmsRead.has(file)) filmsRead.set(file, import('./film-export.js').then(({ readFilm }) => readFilm(file)))
   return filmsRead.get(file)
 }
 
@@ -3826,6 +3873,7 @@ async function startExport(settings, progress = null) {
     if (shot) {
       sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
       if (!shot.file) throw Error('The file of the video is not in this browser.')
+      const { filmFile } = await import('./film-export.js')
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, exportPicture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
@@ -3936,6 +3984,7 @@ picturePicker.addEventListener('change', async () => {
   picturePicker.value = ''
   if (!file) return
   try {
+    const { readCover } = await import('./cover.js')
     setExportPicture(await readCover(file), file.name)
   } catch (error) {
     show(error.message)
@@ -3990,11 +4039,13 @@ async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
+  const project = selection.some(file => /\.dawproject$/i.test(file.name))
+    && (await import('./dawproject-import.js')).findDawproject(selection)
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
-  else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
+  else if (project) await openDawproject(project)
   else if (selection.some(isLmms)) await openLmms(selection)
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
@@ -4094,6 +4145,7 @@ async function switchSong(enter) {
     if (store.writable()) session.close()
     audio.stop()
     audio.seek(0)
+    matcher.resetReferences()
     beats.adapt(-1)
     cancelAlign()
     stopRide()
@@ -4228,6 +4280,11 @@ async function songs(effect, id) {
   const { exports, handle } = ui
   try {
     if (effect === SONGS.open) return await openSong(id)
+    if (effect === SONGS.take) {
+      const tracks = await store.wholeSong(id)
+      if (!tracks) throw Error('That song is no longer here.')
+      return offerTracks('', tracks)
+    }
     if (effect === SONGS.copy) {
       if (id === store.song() && store.writable()) await saveCurrent()
       const before = new Set((await store.songs()).map((x) => x.id))
@@ -4246,9 +4303,13 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs()).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
-  const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
-  lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
+  const rows = (await store.songs(true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  function list(rows) {
+    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
+    return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
+  }
+  // A very large or damaged index must never block the song list.
+  if (!list(rows) && list(rows.map(({ search, ...song }) => song))) show('Search is limited to song names.')
   ui.wake()
 }
 

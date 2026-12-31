@@ -1307,7 +1307,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     if !ready.is_empty() {
         for c in p.cells {
             if take.covers(c.track) { continue }
-            let r = cell_render(p, ready, c)
+            let r = playing_cycle(p, ready, c)
             // A frozen track that plays its render needs none of its devices.
             if r is .Some(x) && track_row(rows_of, p, c.track) is .Some(i) && !p.tracks[i].plays_frozen(p.bpm) {
                 trims[i] = render_of(track_devices(p.tracks[i]), [Render { cell: 0, ..x }])
@@ -1369,7 +1369,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
-    let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, take, live) } else { [] }
+    let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, ready, take, live) } else { [] }
     if whole { changes.append_move(changes_of(p)) }
     // The clips with a line over them, by their place in the table.
     let lined = [i for i in 0..heard_as.len() if !heard_as[i].2.line.is_empty()]

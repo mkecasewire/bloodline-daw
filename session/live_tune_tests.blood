@@ -1,0 +1,14 @@
+namespace session
+
+test "live tuning keeps its settings, its notes and its automation in a saved file" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.LIVE_TUNE, 0) ?? 0
+    assert s.set_device_param(id, catalog.TUNE_SCALE, catalog.TUNE_OWN.to_f64()) && s.set_device_param(id, catalog.TUNE_NOTES + 11, 0.0)
+    assert !s.set_device_param(id, catalog.TUNE_PARAMS, 0.0)
+    let of = Control { track: 1, target: id, param: catalog.TUNE_SPEED }
+    assert s.add_point(of, 0.0, 0.0) && s.add_point(of, 4.0, 200.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 35 && d.params.len() == 20 && d.params[1] == 13.0 && d.params[19] == 0.0
+}

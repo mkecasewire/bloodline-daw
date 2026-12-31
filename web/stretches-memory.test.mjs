@@ -141,6 +141,7 @@ test('bounded memory: 20 stereo 5-minute stems keep working memory fixed and sma
     let maxRange = 0, wholeReads = 0, puts = 0, steps = 0, peakAfterGc = 0
     const stretches = createStretches({
       app: {
+        map: () => [],
         ready: () => ready, next: () => rows, started() {},
         done: (id) => { const k = rows.findIndex(r => r.id === id); if (k >= 0) rows.splice(k, 1); ready.push(id); return true },
         drop() {},
@@ -196,6 +197,7 @@ test('stretch only what is used: 4 bars of a 5-minute stem reads only those 4 ba
   const kept = new Map()
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -237,6 +239,7 @@ test('same sound sample-for-sample when chunks are persisted and evicted', async
 
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -280,6 +283,7 @@ test('closing and reopening in the middle resumes instead of restarting', async 
   const stopped = new Promise((r) => (resolveStop = r))
   const first = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows1,
       started() {},
@@ -323,6 +327,7 @@ test('closing and reopening in the middle resumes instead of restarting', async 
   const rows2 = [{ id: 22, sample: 1, speed: 1.25, semitones: 0, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0 }]
   const second = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows2,
       started() {},
@@ -379,6 +384,7 @@ test('full disk (QuotaExceededError) in render-store and stretches is handled cl
   const rows = [{ id: 31, sample: 1, speed: 1.25, semitones: 0, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0 }]
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -433,6 +439,7 @@ test('concurrent jobs both recover sample-exact when one hits QuotaExceededError
   ]
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -484,6 +491,7 @@ test('short fade where playhead catches up avoids a hard jump while keeping fina
   const waiting = []
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},

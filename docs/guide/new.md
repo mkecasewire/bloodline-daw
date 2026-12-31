@@ -5,8 +5,6 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
-![To find this page again, click the project name and choose Guide at the bottom of the menu.](new.png)
-
 Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
 
 ## 31 December 2026
@@ -79,6 +77,27 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
+- **Take your mix along in a DAWproject.** Automation of volume, pan, sends and mute, tempo slides, equalisers, compressors, gates and
+  limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the
+  rebuilt peaks need headroom. [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
+- **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
+  [Export the video with the music…](app) Read more in [Export](export.md).
+- **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
+- **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
+  [Groove…](app) Read more in [Notes](notes.md).
+- **Hear the keys sooner.** The piano panel names effects that add delay and lets you leave them out while you play.
+  [Play an instrument](app) Read more in [Playing](playing.md).
+- **Try another order of the parts.** Drag verse, chorus and bridge to a new place, have one twice or leave it out, and listen before you
+  decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
+- **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch
+  at the same loudness. [Reference songs…](app) Read more in [Mixing](mixing.md).
+- **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take
+  a track or a clip into the open song. [Songs…](app) Read more in [Saving and backups](storage.md).
+
+- **Find clashes.** Choose **Finish and share › Find clashes…** to hear pairs of tracks competing in the same frequency band, solo just the two, and try one-undo-step fixes with before/after feedback. Read more in [Mixing](mixing.md).
+- **Try twenty new spaces.** In **Room**, open **Response** to put a track in a cabin, a hall or even a telephone.
+  Read more in [Mixing](mixing.md).
 - **Bend a wave with Phase synth.** Try sixteen sounds from glassy keys to a whistling lead. Shape the pitch,
   brightness and volume of each note in six steps. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Play accordion, harmonica and melodica.** Choose **Accordion** on an instrument track. Try the sixteen sounds and
@@ -92,6 +111,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Keep a voice at one level.** **Even out…** listens to a voice and draws a level line that brings its phrases together, without
+  raising pauses and breaths. It can also hold the voice above the other tracks. Select the clips of the voice first.
+  [Even out…](app) Read more in [Mixing](mixing.md).
+- **Try thirteen more styles.** Add a second voice, a broken chord or a held layer. Change a few accents with **More like this** or try **Surprise me** for a new part.
+  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
@@ -166,10 +190,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones in voices, cymbals and guitars by itself and turns
+  them down only while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+- **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
+  and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
@@ -212,6 +240,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   let a held note swell, and play lines with slurs. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make sliding, squelching bass lines.** The new instrument **Bass line** has accents, slides and a filter that nearly whistles.
   Press **Steps** in its panel to write 16 steps, or **Another pattern** for a new one in the key of the song.
+- **Put a drummer in a room.** The new instrument **Acoustic drums** has skins, wires and cymbals that ring like real ones, played with
+  sticks, brushes or mallets. Move the microphones, change the room, and no two hits are the same.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
   recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
   Read more in [Choose an instrument](instruments.md).
@@ -246,6 +277,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [The arrangement](arrangement.md).
 - **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
   from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **Tidy a voice.** Find the pops, breaths and mouth clicks of a vocal take, set how far each kind goes down, and click the ones to leave
+  alone. [Tidy a voice…](app) Read more in [The arrangement](arrangement.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
   minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
   Read more in [Mixing](mixing.md).

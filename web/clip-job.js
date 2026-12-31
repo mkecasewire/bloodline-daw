@@ -170,10 +170,10 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       store.putSample(id, sample)
       return true
     },
-    // What "Correct pitch" or "Remove a sound" heard, for their panels.
+    // What "Correct pitch", "Remove a sound" or "Tidy a voice" heard, for their panels.
     notes(clip, rows) {
       const { exports: x, handle } = ui()
-      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n) || x.app_paint_found(handle, clip, ptr, n))
+      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n) || x.app_paint_found(handle, clip, ptr, n) || x.app_voice_found(handle, clip, ptr, n))
     },
     progress(value) {
       const { exports: x, handle, wake } = ui()
