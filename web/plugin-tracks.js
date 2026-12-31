@@ -1,4 +1,5 @@
-// Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
+// Runs tracks through plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
+import { rememberFailures } from './plugin-list.js'
 import { portablePlan } from './plugin-sounds.js'
 import { BEND, MODULATION, PEDAL, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
@@ -234,7 +235,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
 
   function bypass(stage, repeated = false) {
     if (stage.closed || stage.crashed) return
-    if (!repeated) countFailure(stage.plugin, Math.min(2, (failures.get(stage.plugin) ?? 0) + 1))
+    if (!repeated) {
+      countFailure(stage.plugin, Math.min(2, (failures.get(stage.plugin) ?? 0) + 1))
+      rememberFailures(settings, [stage.plugin])
+    }
     stage.number = stage.settings = stage.worded = undefined
     stage.crashed = true
     stage.shown = stage.edited = false
