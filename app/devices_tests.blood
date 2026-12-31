@@ -111,6 +111,7 @@ test "every setting of every effect reaches both ends" {
             if p.whole { continue }
             // The steps have lanes instead of sliders; see `step_effect_tests`.
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
+            if kind == catalog.TAPS && i >= catalog.TAPS_TIMES { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
             // A cut has no gain, and a steep one no width.
             if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }

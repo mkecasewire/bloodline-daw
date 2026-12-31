@@ -396,6 +396,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Step effect** | Draw a pattern of steps that chops the sound, or moves its filter, side, pitch or echo. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Echo** | Tape-style stereo echo with ping-pong, age, ducking, blur, reverse and freeze. |
+| **Drawn echoes** | Draw up to sixteen echoes, each with its own time, level, place and brightness. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
@@ -481,6 +482,20 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 - **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
 - Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
   are; each has a place in the curve and a level.
+
+## Draw a rhythm of echoes
+
+**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **More**, plays a pattern: every bar in the panel is one echo, and the
+sound itself lies at the left edge.
+
+1. Choose **Dotted**, **Growing**, **Falling** or **Scattered** to start from.
+2. In the lane **Level**, press beside the bars to add an echo. Drag a bar up or down for its level and sideways for its time.
+   Double-click it to remove it.
+3. In the lanes below, drag up or down for the place, with right at the top, and for the brightness of the nearest echo.
+
+**Pattern** sets how many beats the lanes show. The echoes snap to the **Grid**; choose **Free** to put them anywhere. **Round again**
+brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
+song, plays twice as fast, or four times as fast, so that it fits.
 
 ## Take the whistle out of a sound
 

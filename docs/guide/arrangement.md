@@ -189,6 +189,21 @@ A clip that goes on into the next part stays whole while the two parts stay toge
 short fade. A video stays where it is, and frozen tracks that this changes play live again. With the keyboard, **Up** and **Down** move
 the chosen block and **Delete** leaves it out.
 
+## Fit the song to 15, 30 or 60 seconds
+
+For a video, a spot or a contest that needs an exact length, right-click the numbered ruler and choose
+[Fit to a length…](app).
+
+1. Press **15 s**, **30 s** or **60 s**, or type a length such as `45` or `1:30` and press **Enter**. A length beyond that of the song
+   repeats bars.
+2. Compare up to three ways. Each lists the bars that stay. They keep the beginning, the end and, if there is room, a chorus. A part called
+   Chorus, Hook, Refrain or Drop counts as one; without such a name Bloodline looks for the bars that come again most.
+3. Press **Listen** for all of it, or **Hear join 1** for the place where two pieces meet. Press it again for the next join and the end.
+4. Press **Open as a variant**. The new song opens as **30 seconds**. The long one stays as it was under [Variants](storage.md).
+
+The tempo changes by 3% at most, and recordings follow it. The last sounds fade out in time, so **Export** with **Whole song** gives a file of
+exactly that length. Lyrics and a video keep their place, and frozen tracks may play live again.
+
 ## Shape the level inside a clip
 
 For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
@@ -330,6 +345,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
+| **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -384,6 +400,27 @@ delete the group and add the voices again.
 
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
+
+## Match the timing of doubled voices
+
+Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
+clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
+
+1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
+   it stays as it is.
+3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
+4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
+5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
+6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
+   project.
+
+The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+or end a little earlier or later if there is room on its track.
+
+It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
+**Time › Line up** first or drag it.
 
 ## Let a swell lead into a word
 
