@@ -362,6 +362,17 @@ pub fn read_tracker(data: [u8]) -> u32 {
     0
 }
 
+/// Reads a sound made for Vital. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_vital")
+pub fn read_vital(data: [u8]) -> u32 {
+    let s = vital.read(data) catch { vital.Refused { .. } => return 2 }
+    if s.settings.any({ x => !x.value.is_finite() }) || s.connections.len() > vital.MAX_CONNECTIONS || s.tables.len() > 3 { return BAD_OUTPUT }
+    for t in s.tables {
+        if t.waves.len() % vital.WAVE != 0 || t.waves.len() > vital.MOST_WAVES * vital.WAVE || t.waves.any({ x => !(x >= -1.0 && x <= 1.0) }) { return BAD_OUTPUT }
+    }
+    0
+}
+
 /// Checks what the Renoise reader returns: numbers that can be used, and parts that name what exists. 0 read, 2 refused, or `BAD_OUTPUT`.
 @export("read_renoise")
 pub fn read_renoise(data: [u8]) -> u32 {

@@ -108,6 +108,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
+        .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
