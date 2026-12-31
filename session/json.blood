@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 67
+priv const VERSION: u64 = 74
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -25,6 +25,8 @@ priv struct SavedSample {
     rate: f64
     // Absent in projects saved before tempos were recognised.
     bpm: f64 = 0.0
+    @std.Json(omit_empty)
+    beats: Vec<BeatPart> = []
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -64,7 +66,7 @@ pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s,
 
 priv fn encoded(s: Session, p: Project) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
@@ -217,6 +219,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
     for x in saved {
         check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
         check(x.bpm == 0.0 || within(x.bpm, MIN_BPM, MAX_BPM), "invalid sample")?
+        check(valid_beats(x.beats, x.frames.to_f64() / x.rate), "invalid beats in a recording")?
         let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
         check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
         let peaks = std.enc.base64_decode_vec(x.peaks, .Standard) catch {
@@ -229,7 +232,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }

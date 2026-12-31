@@ -1,0 +1,168 @@
+/// What stays of corrected beats: they are kept with the recording, and its bars and tempo can become those of the song.
+namespace app
+
+// The most that a beat of the song may be away from one of the recording, in seconds. The first that gives few enough tempos is used.
+priv const TEMPO_ERRORS_S: [f64; 3] = [0.01, 0.02, 0.04]
+
+priv fn kept_draft(x: session.BeatPart) -> beats.Draft {
+    let d = beats.Draft { marks: [], usual: x.usual }
+    for i in 0..x.beats.len() / 2 {
+        let word = x.beats[2 * i + 1].to_u32()
+        d.marks.push(beats.Mark { time: x.beats[2 * i] - x.from, set: word & 1 != 0, begins: word & 2 != 0, chosen: word & 4 != 0, bar: word >> 3 })
+    }
+    d
+}
+
+priv fn kept_part(d: beats.Draft, from: f64, to: f64) -> session.BeatPart {
+    let out = session.BeatPart { from, to, usual: d.usual, beats: [] }
+    for x in d.marks {
+        // Whole microseconds, which take less room.
+        out.beats.push(std.f64.round((from + x.time) * 1e6) / 1e6)
+        out.beats.push(((if x.set { 1u32 } else { 0 }) + (if x.begins { 2u32 } else { 0 }) + (if x.chosen { 4u32 } else { 0 }) + (x.bar << 3)).to_f64())
+    }
+    out
+}
+
+/// The beats kept with the recording of the panel's clip, if they reach over all of the clip.
+pub fn Model.kept_beats(m: Model) -> Option<beats.Draft> {
+    let (from, to) = (m.tool.offset, m.tool.offset + m.tool.dur)
+    if m.song.sample(m.tool.sample) is .Some(x) {
+        for part in x.beats {
+            if part.from <= from + 0.001 && part.to >= to - 0.001 { return .Some(kept_draft(part).part(from - part.from, to - part.from)) }
+        }
+    }
+    .None
+}
+
+/// Beats that were just found, with those that a person corrected in a part of the clip in their places.
+pub fn Model.with_kept_beats(m: Model, move d: beats.Draft) -> beats.Draft {
+    let start = m.tool.offset
+    if m.song.sample(m.tool.sample) is .Some(x) {
+        for part in x.beats {
+            let (from, to) = (std.f64.max(part.from, start), std.f64.min(part.to, start + m.tool.dur))
+            if to > from { d.put(from - start, to - start, kept_draft(part).part(from - part.from, to - part.from)) }
+        }
+    }
+    d
+}
+
+/// Keeps beats from one second of a recording to another, and what is known of the rest of it.
+pub fn Model.keep_beats(mut m: Model, sample: u32, from: f64, to: f64, d: beats.Draft) {
+    let .Some(x) = m.song.sample(sample) else { return }
+    let end = std.f64.min(to, x.seconds())
+    let (first, last) = (from, end)
+    let all = beats.Draft { marks: [], usual: d.usual }
+    let before: Vec<session.BeatPart> = []
+    let after: Vec<session.BeatPart> = []
+    for part in x.beats {
+        if part.to < from - 0.001 { before.push(part.clone()) }
+        else if part.from > end + 0.001 { after.push(part.clone()) }
+        else {
+            all.put(part.from, part.to, kept_draft(part))
+            first = std.f64.min(first, part.from)
+            last = std.f64.max(last, part.to)
+        }
+    }
+    all.put(from, end, d)
+    for y in mut all.marks { y.time = std.f64.max(0.0, y.time - first) }
+    before.push(kept_part(all, first, last))
+    before.append_move(after)
+    if !m.song.set_sample_beats(sample, before) { m.beating.note = "The song has too many corrected beats to keep these." }
+}
+
+/// The time signatures of a song in which the bars of a recording begin on a beat with their first bar line. Those before stay,
+/// and after the recording the old ones go on.
+pub fn player_signatures(old: session.Meter, line: f64, c: beats.Counted) -> Vec<session.Signature> {
+    let bar = std.f64.round(old.bars(line)).to_u32()
+    let out: Vec<session.Signature> = [s for s in old.signatures() if s.bar < bar]
+    let zero = c.bars[0].0
+    for i in 0..c.bars.len() {
+        let (from, count) = c.bars[i]
+        if i > 0 { bar += ((from - c.bars[i - 1].0) / c.bars[i - 1].1.to_u64()).to_u32() }
+        // A bar as long as the song's is counted as the song does.
+        let there = old.change(line + (from - zero).to_f64())
+        add_signature(mut out, if there.long() == count.to_f64() { session.Signature { bar, ..there } } else { session.Signature { bar, beats: count } })
+    }
+    let (from, count) = c.bars[c.bars.len() - 1]
+    bar += ((c.end - from) / count.to_u64()).to_u32()
+    let end = line + (c.end - zero).to_f64()
+    add_signature(mut out, session.Signature { bar, ..old.change(end) })
+    for s in old.signatures() {
+        let beat = old.beat_of(s.bar.to_f64())
+        if beat > end + 0.001 { add_signature(mut out, session.Signature { bar: bar + std.f64.max(1.0, std.f64.round(old.bars(beat) - old.bars(end))).to_u32(), ..s }) }
+    }
+    out
+}
+
+priv fn add_signature(mut out: Vec<session.Signature>, s: session.Signature) {
+    if out.is_empty() || !out[out.len() - 1].same(s) { out.push(s) }
+}
+
+/// The tempos of a song that has a recording's from a beat on, where its first beat lies. Afterwards the old ones go on.
+pub fn player_tempos(old: session.Tempo, first: f64, curve: [beats.TempoPoint], count: u64) -> Vec<session.TempoPoint> {
+    let end = first + count.to_f64()
+    let out: Vec<session.TempoPoint> = [p for p in old.points() if p.beat < first - 0.001]
+    for p in curve { out.push(session.TempoPoint { beat: first + p.beat.to_f64(), bpm: p.bpm }) }
+    let there = old.change(end)
+    out.push(session.TempoPoint { beat: end, bpm: if (there.beat - end).abs() < 0.001 { there.bpm } else { old.at(end) } })
+    for p in old.points() { if p.beat > end + 0.001 { out.push(p) } }
+    out
+}
+
+/// The first and the last beat of the stretch that is chosen, or of all.
+pub fn Model.beat_stretch(m: Model) -> (u64, u64) {
+    let n = if m.beating.found is .Some(d) { d.marks.len() } else { 0 }
+    if m.beating.picked is .Some(a) && m.beating.till is .Some(b) && a < n && b < n && a != b { return (std.num.min(a, b), std.num.max(a, b)) }
+    (0, n.saturating_sub(1))
+}
+
+/// Gives the song the tempo of the recording from beat to beat, and its bars if a person chose them. The recording stays as it is.
+pub fn Model.follow_player(mut m: Model) {
+    let .Some(found) = m.beating.found else { return }
+    let (from, to) = m.beat_stretch()
+    if to <= from { return }
+    let chosen = found.marks.view_of().any({ x => x.chosen })
+    let start = found.marks[from].time
+    let d = found.part(start, found.marks[to].time)
+    let .Some(c) = d.counted() else { return }
+    let clip = m.tool.clip
+    let .Some(x) = m.song.clip(clip) else { return }
+    let (place, tempo) = (x.start, x.tempo)
+    let was = m.song.step_counts().0
+    let (old, meter) = (m.bpm().to_owned(), m.bars().to_owned())
+    // The first bar line goes to a bar of the song, near to where it is, and what is before it has to fit too.
+    let pickup = c.bars[0].0.to_f64()
+    let bar = std.f64.max(std.f64.round(meter.bars(old.after(place, start) + pickup)), std.f64.ceil(meter.bars(old.after(0.0, start) + pickup) - 0.000001))
+    let line = meter.beat_of(bar)
+    let first = std.f64.max(0.0, line - pickup)
+    let signatures = if chosen { player_signatures(meter, line, c) } else { meter.signatures().to_vec() }
+    let times = d.every_count(c)
+    let count: u64 = 0
+    for error in TEMPO_ERRORS_S {
+        let curve = beats.tempo_curve(times, error)
+        m.song.begin()
+        let done = (tempo == 0.0 || m.song.set_clip_tempo(clip, 0.0)) && m.song.set_time(player_tempos(old, first, curve, c.at[c.at.len() - 1]), signatures.clone())
+        if done {
+            let to = std.f64.max(0.0, m.bpm().after(first, -start))
+            done = m.song.clip(clip) is .Some(now) && (to == now.start || m.song.move_clips([clip], to - now.start, 0))
+        }
+        if done { m.song.commit(); count = curve.len(); break }
+        m.song.cancel()
+    }
+    if count == 0 {
+        m.beating.note = "The song cannot follow this. Its tempo can be ${short_number(session.MIN_BPM, 0)} to ${short_number(session.MAX_BPM, 0)} bpm, and a clip may be in the way."
+        return
+    }
+    rest_tool(mut m)
+    if m.song.step_counts().0 != was { remember_beats(mut m, found.clone(), true) }
+    m.beating.note = if count == 1 { "The song has the tempo of the recording now." } else { "The song follows the recording now, with $count tempos." }
+    m.clamp_view()
+    m.stale = true
+}
+
+/// Gives the song the bars of a recording that was made even, whose first bar line lies on a beat.
+pub fn Model.write_player_bars(mut m: Model, line: f64, d: beats.Draft) -> bool {
+    let .Some(c) = d.counted() else { return false }
+    let meter = m.bars().to_owned()
+    m.song.set_time(m.bpm().points().to_vec(), player_signatures(meter, meter.beat_of(std.f64.round(meter.bars(line))), c))
+}

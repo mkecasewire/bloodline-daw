@@ -110,6 +110,12 @@ test('clicks lie on the beats, louder than nothing and never above the recording
   assert.equal(quiet[0], Math.fround(0.2))
 })
 
+test('clicks go on to the end of a long recording', () => {
+  const long = withClicks({ rate: 8000, channels: [new Float32Array(8000 * 400)] }, [390, 1], 1)
+  assert.equal(long.channels[0].length, 8000 * 399)
+  assert.ok(long.channels[0].subarray(8000 * 388).some((v) => Math.abs(v) > 0.01))
+})
+
 test('one worker serves all searches of a clip, only the last answer counts, and closing ends it', async () => {
   const memory = new WebAssembly.Memory({ initial: 4 })
   let top = 1024
@@ -162,4 +168,10 @@ test('one worker serves all searches of a clip, only the last answer counts, and
   assert.deepEqual(played, [id, 'play', 'stop', 'select'])
   await beats.find(5)
   assert.equal(workers.length, 2)
+  // Known beats need no search, but the clip can be heard with them.
+  beats.adapt(-1)
+  await beats.find(-5)
+  assert.equal(workers.length, 2)
+  await beats.hear(0)
+  assert.ok(beats.playing() !== 0)
 })

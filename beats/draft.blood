@@ -245,11 +245,12 @@ pub fn Draft.step_near(d: Draft, beat: u64) -> f64 {
 /// What a person has said, for `Follower.finish`: the beats they set, and how far apart beats are near `beat`.
 pub fn Draft.hints(d: Draft, beat: u64) -> Hints {
     let h = Hints { step: d.step_near(beat) }
+    let close = if beats_together(h.step).0 > 1 { CLOSEST_S - SAME_PLACE_S } else { SHORTEST_STEP_S }
     let last = -1.0
     for i in 0..d.marks.len() {
         // The one in hand comes first; others too close to the one before are left out.
-        if !d.marks[i].set || d.marks[i].time - last < 0.29 { continue }
-        if i < beat && beat < d.marks.len() && d.marks[beat].time - d.marks[i].time < 0.29 { continue }
+        if !d.marks[i].set || d.marks[i].time - last < close { continue }
+        if i < beat && beat < d.marks.len() && d.marks[beat].time - d.marks[i].time < close { continue }
         last = d.marks[i].time
         h.set.push(SetBeat { time: last })
     }

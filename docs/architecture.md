@@ -251,9 +251,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 67, and those below still open. The number must rise with every new stored field, because
+- Saved files have version 74, and those below still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
+- Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,
+  the usual beats in a bar, and for each beat its second and what is known of it; see `BeatPart`. They belong to the audio, so undo leaves them alone.
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
   pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
@@ -1830,7 +1832,14 @@ beat that moved, up to the next one that a person set or that both agree on, as 
 not know the beat, only that beat moves. The host drops all answers but the last.
 
 For **Hear clicks**, `web/beats.js` mixes the clip from the left edge of the view on with a click on each beat of
-`app_beats_clicks`, two minutes at most, for the preview player.
+`app_beats_clicks`, to its end, for the preview player.
+
+Every correction goes to `Session.set_sample_beats` at once, for the part of the recording that the clip plays; `app/beat_song.blood` joins it
+with what is known of the rest. If the recording's kept beats reach over the whole clip, opening the panel shows them, and `112` with a negative
+id only tells the host which clip it is. Otherwise they replace what the search finds in their part. **Tempo from this recording** takes the
+fewest steps of tempo that keep every beat within 10 ms (`beats.tempo_curve`), or up to 40 ms if the song has no room for so many.
+`Draft.counted` in `beats/song.blood` says where the bars change. Beats closer than 0.29 seconds or slower than 55 a minute are beyond the
+search, so `beats/reach.blood` has it look for some of them together, or for parts of one.
 
 **Use this tempo** gives the song the average tempo, to two decimals, and moves the clip to the nearest place where its first
 bar line falls on a bar. If a person chose the bars and all have one length, the song gets that too. The clip then plays as recorded, also if it followed the tempo before.
