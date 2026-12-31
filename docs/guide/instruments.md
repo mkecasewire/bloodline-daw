@@ -36,21 +36,81 @@ silent until you choose an instrument again.
   or **Sine** for each oscillator. Pulse width only affects a pulse wave.
   Lower **Cutoff** for a darker sound. The filter envelope changes the tone
   over time. The amplitude envelope changes the loudness.
+  Its 78 sounds begin with a mixed set of 18. After those come basses, leads, pads, plucks, keys, strings and brass,
+  then four that move in time with the song and four effects, such as **Noise riser** and **Long fall**.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
+  It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
+  two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
+  **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
 - **Wavetable** moves through a set of wave shapes. Try a preset, then change
   the position in a table or the mix between the two oscillators.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
-  takes. Try **Soft reed** and **Spinning brass**.
+  takes. Try **Soft reed** and **Spinning brass**, then **Gospel shout**, **Reggae bubble** and **Great church organ**.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
-  a pulse. Compare **Felt hammers** and **Bell attack**.
-- **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
+  a pulse. Compare **Felt hammers** and **Bell attack**, or **Round mellow keys** and **Chopped keys**.
+- **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
+  Its presets range from guitars, basses and a harp to a kalimba, a marimba, a music box and a singing bowl.
+  Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
+  reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
+  **Voices** and **Winds and brass** have the same knobs.
+- **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
+- **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
-  an audio file on the left of the panel.
+  an audio file on the left of the panel. Then step through its presets: each makes something else of the same file, such as
+  **Deep frozen hum**, **Stuttering gate** or **Broken radio**.
+- **Voices** sings, from a quiet choir to a talking robot. See below.
+
+## Shape how a note begins and ends
+
+Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a note as a curve. In Strings the box is called **Ring**.
+
+- **Attack** is the time from silence to the loudest level. Drag the first square sideways.
+- **Decay** is the time to fall to the level of a held note, and **Sustain** is that level. Drag the second square sideways and up or down.
+- **Release** is the time to fade after you let the key go, at the thin upright line. Drag the last square sideways.
+
+Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
+numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
+
+## Play winds and brass
+
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+The sounds are calculated, not recorded.
+
+- **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
+  **Velocity** says.
+- **Let a held note swell.** Press the key harder, or use a breath controller. With **Wheel** on **Breath** the modulation wheel
+  does it too. Otherwise the wheel adds vibrato. You can also draw a curve for **Breath** in [automation](automation.md).
+- **Play a line with slurs.** Set **Voices** to 1 and hold each key until the next one sounds. The player then goes to the new pitch
+  without a new start, in the time of **Slur**. With more voices you can play chords.
+- **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
+  for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
+- Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
+- **Width** spreads the players of a section from side to side.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
+
+## Play chip sounds
+
+Choose **Chip** in the list of kinds, then click the name of the sound for leads, basses, quick chords and drums.
+
+- **Wave** is a **Pulse**, a **Triangle** in 16 steps, **Noise** or **Drawn**. A thin **Pulse width** sounds nasal, 50% hollow.
+  With **Short noise** on, the noise repeats so quickly that it has the pitch of the key.
+- **List** changes the note in quick steps. **Major chord** plays three notes in turn so fast that one key sounds like a chord. **Kick**,
+  **Snare** and **Hat** make drums, best with the triangle or noise. **Trill**, **Echo** and **Width sweep** do what they say.
+- **Hold each step** makes a list slower. It moves on 60 times a second, or 50 times with **60 Hz clock** off.
+- **Smooth edges** takes away the roughness of high notes. Leave it off for the raw sound.
+
+Press **More** for the other settings:
+
+- **Write your own list.** Set **List** to **Own** and choose the number of **Own list steps**. Each step has a pitch in semitones from the key, a
+  level from 0 to 15 and a pulse width. **Repeat from** is the step that follows the last one. On **Stay** the last one is held,
+  and if its level is 0 the note ends.
+- **Draw a wave.** Set **Wave** to **Drawn** and move the 32 settings from **Wave 1** to **Wave 32**, the heights of one cycle.
+- With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
 
 ## Make a synth wide or let it move
 
@@ -68,6 +128,57 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Let voices sing
+
+Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
+
+1. Start with a sound such as **Choir ah**, **Low men**, **One singer** or **Robot choir**.
+2. Set **Vowel** from **A** over **E**, **I** and **O** to **U**. Between two letters the mouth is in between.
+   Double-click the value to type a letter.
+3. **Deep to high** makes the throat shorter: 0 is a deep bass, 1 a man, 2 a woman and 3 a child. The notes stay the same.
+4. **Singers** puts up to eight on every note. Beside it, **Detune**, **Timing** and **Timbre** set how much they
+   differ, and **Width** how far apart they stand. A new number of singers is heard from the next note on.
+5. **Robotic** takes away vibrato, drift and late starts and makes the voice buzz.
+
+**Breath** goes from a clear voice to a whisper. Each singer’s vibrato begins after **Delay**. **Start** below
+zero begins with breath a little under the note, and above zero with a hard front.
+With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
+
+There are four ways to move the vowel:
+
+- Draw it: right-click **Vowel** and choose **Show automation lane**.
+- With your touch: **To vowel** beside **Velocity** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
+- With the modulation wheel: **Wheel vowel** does the same. The wheel then adds less vibrato.
+- In time with the song: under **Vowel steps**, turn **Length** to the length of a step, then set the number of **Steps** and the vowel of each. The
+  steps begin again with every note. Try **Marching vowels** and **Talking machine**.
+
+**Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
+
+## Write a sliding bass line
+
+The **Bass line** listens to how its notes are written:
+
+- A note that begins before the one before it has ended **slides** there. **Slide** sets how long that takes. A note on its own
+  starts the filter envelope again.
+- A note with a velocity over **Accent over** is an **accent**: louder, sharper and wilder. **Accent** sets how much.
+- **Cutoff**, **Resonance**, **Filter envelope** and **Decay** shape the sound. Turn them while the song plays. With **Resonance** at 1 the filter
+  nearly whistles. **Drive** makes it rougher.
+
+So you can play it on a keyboard or write in the note editor. For the classic way, use the steps:
+
+1. Select a note clip of up to 16 steps, which is one bar in 4/4, on the track of the Bass line. Without one, move the start
+   marker to an empty place.
+2. Open **Instrument** and press **Steps**, then **Another pattern**. It throws notes in the
+   [key of the song](notes.md), or in C minor if the song has none. Without a clip it makes one.
+3. Click a **Note** or an **Octave** to choose another one. **A** makes an accent, **S** slides into the next step and **R** is a rest.
+   A slide into a rest, or into the same note, holds the note.
+
+Each click is one step of **Undo**. The steps are the notes of the clip, so you can go on in the note editor and come back. A clip that is
+longer, or has notes beside the steps or at the same time, does not fit: the panel says so and leaves it as it is. The last step cannot slide,
+because the clip ends there.
+
+Try the sounds **Wet rubber**, **Nearly whistling** and **Angry wasp**.
 
 ## Play a recording
 
@@ -101,6 +212,16 @@ use **Replace** to choose an available one.
 Pick **Kick**, **Snare**, **Hat**, **Clap**, **Tom** or **Cymbal** as the source
 for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
+Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
+Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+
+- The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
+  one after another; no connection is needed. Below the pads you see how many are still being made.
+- The sounds become files in **Project audio** and are saved with the song. Replace or change any pad as you like.
+- If some could not be made, or the song was closed too early, press **Make them** below the pads.
+- **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
+
 Choose a pad and layer, then assign a recording as for the sampler.
 This sets the source to **Sample**. A drop on another pad fills its first
 layer. A drop on the current pad fills the selected layer. You can also
@@ -112,16 +233,69 @@ through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
 
+## Make electronic drums
+
+**Drum synth** has 16 pads on the same keys as the drum machine, so notes, MIDI files and drum steps fit both. It needs no
+recordings: each pad calculates its drum. Pick one of the sixteen kits, then choose a pad and change it. **Model** says what makes
+the sound. All models have the same settings:
+
+- **Pitch** moves the drum up or down by semitones. **Fall** starts the hit higher and lets it drop, which turns a low tone into a kick.
+- **Decay** is the time until the hit has died away. **Tone** goes from dark to bright.
+- **Noise** adds noise, such as the wires of a snare. **Snap** makes the front harder, and **Drive** makes the drum fuller and rougher.
+- **Character** is something else in each model:
+
+| Model | Character |
+| --- | --- |
+| Deep kick, Hard kick | more of a tone above the kick |
+| Snare | distance between the two tones of the drum |
+| Tight snare | how much the wires rattle |
+| Clap | time between the hands |
+| Metal, for hats and cymbals | how far the tones lie apart |
+| Tom | more of the second tone of the skin |
+| Block, Cowbell | distance between the two tones |
+| Shaker | from a hard front to a soft swell |
+| Two operators | pitch of the tone that bends the other one; **Tone** sets how much |
+
+Harder hits are louder and brighter, and no two hits are exactly the same. A new hit on a pad ends the one before. **Choke group**
+works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
+The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
+
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Layers and drums**, **Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
+## Layer instruments on the same notes
+
+Press **Add a layer** in the instrument panel, choose a second instrument, and both play the same notes. The new track
+stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
+
+A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
+choose **Layers and drums**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+
+- **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
+  split the keyboard between two sounds.
+- **Softest** and **Loudest** go from 1 to 127. A layer from 100 up joins in only when you play hard.
+- **Transpose** plays the layer higher or lower, for example 12 semitones for the octave above. The limits count for the keys before that.
+
+A layer gets the notes as they come out of the effects on notes of its source, and its own effects on notes come after that. It also
+gets bends, modulation and pressure, unless it has its own. Notes with a chance play on all layers or on none. A muted source still
+gives its notes. Two tracks cannot play each other's notes.
+
+Layers play in the song, with what you play live, with launcher cells of the source, and in frozen and exported tracks. A few things differ:
+
+- While you play live, effects on notes that stand on the layer itself do nothing, and a VST3 plugin or a frozen track as a layer is silent.
+- In the launcher, a layer with a cell of its own in a row plays that one. VST3 plugins and frozen tracks do not play the cells of their
+  source, and a cell that goes on by chance does not take its layers along.
+- MIDI, sheet music and DAWproject files contain only the notes on the track itself.
+
+If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
+
 ## Load an SF2 or SFZ instrument
 
-Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
+Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument
@@ -156,6 +330,28 @@ play once, then mute the hardware track. The export window names the tracks that
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
 and keys you play live skip the effects on notes.
+
+## Make a sampled copy
+
+A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a VST3 plugin or a
+synth on your desk.
+
+1. Click the instrument of the track and choose **Sampled copy…**, or press Ctrl+K and type "sampled copy".
+2. Set the lowest and the highest key. They start at the keys that your notes use. Choose how many keys share a recording: 1
+   sounds closest to the original, 6 is the smallest.
+3. Choose how many velocities to record, how long each note is held and how long its tail may ring. **Effects of the track**
+   go with the new track; click **On the new track** to have them in the recordings instead.
+4. Read below how many notes that makes, about how long it takes and how large it gets, then click **Make the copy**.
+
+You can go on working meanwhile; the status bar shows how far it is, and **Stop** leaves nothing behind. In the end the copy is
+on a new track below, with the same notes, and the original is muted. One undo takes all of it back.
+
+**A synth on your desk** is recorded through an input. Connect it, choose **Hardware synth** as the instrument, and open the
+input in the panel. Bloodline plays a few notes first to measure how late the synth is. This takes as long as the notes do, and
+nothing else can play or record until it is done.
+
+**What a copy cannot do:** a note longer than the recordings ends early, so make them at least as long as your longest note.
+Knobs that you automate, slides from note to note and drums that cut each other off stay with the original.
 
 ## Keep a sound you made
 

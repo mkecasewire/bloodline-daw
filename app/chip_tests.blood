@@ -1,0 +1,17 @@
+/// What the panel says about the chip.
+namespace app
+
+test "the choices of the chip have words, and what does nothing is grey" {
+    for (index, value, text) in [
+        (catalog.CHIP_WAVE, 3.0f64, "Drawn"), (catalog.CHIP_PULSE, 0.0, "12.5%"), (catalog.CHIP_LIST, 2.0, "Minor chord"), (catalog.CHIP_LIST, 13.0, "Own")
+        (catalog.CHIP_OWN_BACK, 0.0, "Stay"), (catalog.CHIP_OWN_BACK, 16.0, "16"), (catalog.CHIP_OWN_PULSE + 15, 4.0, "75%"), (catalog.CHIP_OWN_LEVEL, 15.0, "15")
+    ] { assert choice_text(catalog.CHIP, index, value) == text }
+    let p = [p.default for p in catalog.params(catalog.CHIP)]
+    for index in [catalog.CHIP_HOLD, catalog.CHIP_OWN_STEPS, catalog.CHIP_OWN_PITCH, catalog.CHIP_DRAWN] { assert synth_idle(catalog.CHIP, index, p) }
+    assert !synth_idle(catalog.CHIP, catalog.CHIP_PULSE, p) && !synth_idle(catalog.CHIP, catalog.CHIP_LEVEL, p)
+    p[catalog.CHIP_WAVE.to_u64()] = 3.0
+    p[catalog.CHIP_LIST.to_u64()] = 13.0
+    assert !synth_idle(catalog.CHIP, catalog.CHIP_DRAWN + 31, p) && synth_idle(catalog.CHIP, catalog.CHIP_PULSE, p)
+    // Four own steps.
+    assert !synth_idle(catalog.CHIP, catalog.CHIP_OWN_LEVEL + 3, p) && synth_idle(catalog.CHIP, catalog.CHIP_OWN_LEVEL + 4, p)
+}

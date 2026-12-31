@@ -1,5 +1,5 @@
 set(system_sources main.cpp platform.cpp window.cpp plugin_window.cpp hash.cpp files.cpp)
-set(system_kit public.sdk/source/vst/hosting/module_linux.cpp public.sdk/source/common/threadchecker_linux.cpp base/source/timer.cpp)
+set(system_kit public.sdk/source/vst/hosting/module_linux.cpp base/source/timer.cpp)
 set(system_definitions)
 find_package(Threads REQUIRED)
 find_package(X11 REQUIRED)

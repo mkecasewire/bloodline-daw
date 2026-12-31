@@ -2,6 +2,7 @@
 #include "common.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -15,6 +16,7 @@
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/common/threadchecker.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -30,7 +32,8 @@ using namespace Steinberg::Vst;
 namespace {
 
 constexpr int BLOCK = 512;
-constexpr int METERS_MS = 33;
+// Some plugins draw their analyser only when told such a value. Windows rounds this up to its next tick, each 15.6 ms.
+constexpr int METERS_MS = 15;
 
 struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
@@ -103,6 +106,7 @@ private:
 	uint32_t edit_count {0};
 	// Whether the window will soon be told what is in `meters`.
 	bool telling {false};
+	int meters_ms {METERS_MS};
 	// The knobs that the user holds in the window.
 	std::set<ParamID> held;
 	// The knobs that have moved in the window since the last audio. In some plugins that is heard, so their lanes speak again.
@@ -312,7 +316,7 @@ void Plugin::tell_window (const std::map<ParamID, ParamValue>& values) {
 	for (auto& v : values) meters[v.first] = v.second;
 	if (telling || meters.empty ()) return;
 	telling = true;
-	post_to_main_after_drawing (METERS_MS, [this] { show_meters (); });
+	post_to_main_after_drawing (meters_ms, [this] { show_meters (); });
 }
 
 void Plugin::restart (int32 flags) {
@@ -477,8 +481,10 @@ void Plugin::process (Bytes& message) {
 			context.projectTimeMusic = beat;
 			context.barPositionMusic = bar + std::floor ((beat - bar) / beats) * beats;
 			context.tempo = tempo;
-			context.timeSigNumerator = static_cast<int32> (beats);
+			// A bar can end in half or a quarter of a beat, as in 7/8 and 5/16.
 			context.timeSigDenominator = 4;
+			for (; beats != std::floor (beats) && context.timeSigDenominator < 16; beats *= 2) context.timeSigDenominator *= 2;
+			context.timeSigNumerator = static_cast<int32> (beats);
 			if (data.numInputs) {
 				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
 				data.inputs[0].silenceFlags = 0;
@@ -694,7 +700,8 @@ bool Plugin::show () {
 				height = size.getHeight ();
 				return true;
 			},
-			rescale
+			rescale,
+			[this] (bool shift) { send_event ("space", shift ? ",\"shift\":true" : ""); }
 		});
 		if (!window) return false;
 		view->setFrame (this);
@@ -718,14 +725,25 @@ void Plugin::show_meters () {
 		telling = false;
 		for (auto id : held) now.erase (id);
 	}
+	auto begun = std::chrono::steady_clock::now ();
 	showing = true;
 	for (auto& m : now) controller->setParamNormalized (m.first, m.second);
 	showing = false;
+	auto took = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now () - begun).count ();
 	std::lock_guard<std::mutex> guard (edits_lock);
+	// At least half of the time stays for the rest of its window.
+	meters_ms = std::max (METERS_MS, static_cast<int> (std::min<long long> (took, 1000)));
 	for (auto& m : now) shown.insert (m.first);
 }
 
 } // namespace
+
+/** The kit's own one has `PlugProvider` throw away what the sound of a plugin tells its window from another thread, such as
+ *  what its analyser draws. Other hosts pass it on at once, so plugins are ready for it. */
+struct AnyThread : ThreadChecker {
+	bool test (const char*, bool) override { return true; }
+};
+std::unique_ptr<ThreadChecker> ThreadChecker::create () { return std::make_unique<AnyThread> (); }
 
 static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::string& id, double rate, const std::string& path) {
 	static Plugin plugin (pipe, number);
