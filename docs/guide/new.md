@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
+  touching the song. [Convert files…](app) Read more in [Export](export.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

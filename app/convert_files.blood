@@ -251,7 +251,7 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
             line(mut v, "title", "Convert files", 13.0, ui.FACE_SEMIBOLD, TEXT)
             v.row("choose", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
                 button(mut v, "files", "Choose files…", if running { .Off } else { .Plain }, 110.0, 24.0, false, convert_msg(.Choose))
-                line(mut v, "drop", "or drop them on the window. The song and the files you choose stay as they are.", 11.0, 0, DIM_TEXT)
+                line(mut v, "drop", "or drop them here. The song and your files stay as they are.", 11.0, 0, DIM_TEXT)
                 v.space()
                 button(mut v, "clear", "Empty the list", if running || count == 0 { .Off } else { .Plain }, 100.0, 24.0, false, convert_msg(.Clear))
             }
@@ -295,7 +295,7 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
             pack_row(mut v, "ends", "Cut silence") { mut v =>
                 group(mut v, "cut") { mut v =>
                     export_choice(mut v, "0", "No", s.cut == 0, running, 36.0, convert_msg(.Cut { db: 0 }))
-                    for db in CONVERT_CUTS { export_choice(mut v, "$db", "Below \u{2212}${-db} dB", s.cut == db, running, 88.0, convert_msg(.Cut { db })) }
+                    for db in CONVERT_CUTS { export_choice(mut v, "$db", "Below \u{2212}${-db} dB", s.cut == db, running, 82.0, convert_msg(.Cut { db })) }
                 }
                 line(mut v, "fades", "Fades", 11.0, 0, DIM_TEXT)
                 group(mut v, "fade") { mut v => for ms in CONVERT_FADES {
@@ -333,8 +333,8 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
 // One file: its name, and what it is like or what became of it.
 priv fn convert_row(mut v: ui.View<Msg>, f: ConvertFile, running: bool) {
     v.row("row", ui.Box { h: px(CONVERT_ROW_H), align: .Center, gap: 8.0 }) { mut v =>
-        v.col("name", ui.Box { w: px(214.0) }) { mut v => whole_line(mut v, "text", f.name, 11.0, 0, TEXT) }
-        v.col("about", ui.Box { w: px(330.0) }) { mut v =>
+        v.col("name", ui.Box { w: px(180.0) }) { mut v => whole_line(mut v, "text", f.name, 11.0, 0, TEXT) }
+        v.col("about", ui.Box { w: px(366.0) }) { mut v =>
             whole_line(mut v, "text", match f.stage { .Waiting => "Waiting\u{2026}", .Working => "Converting\u{2026}", _ => f.about }, 11.0, if f.stage is .Done { ui.FACE_SEMIBOLD } else { 0 }, if f.stage is .Failed { RED } else if f.stage is .Waiting { DIM_TEXT } else { TEXT })
         }
         v.space()

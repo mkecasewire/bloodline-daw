@@ -186,7 +186,7 @@ async function browserSound(file, rate = USUAL_RATE) {
   try {
     buffer = await context.decodeAudioData(bytes)
   } catch {
-    throw Error('it is damaged, or the browser cannot read this kind of file')
+    throw Error('damaged, or of an unknown kind')
   }
   const sound = { rate: buffer.sampleRate, channels: Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i).slice()) }
   return sound.channels.length > 2 ? (await import('./audio.js')).convert(sound, sound.rate) : sound

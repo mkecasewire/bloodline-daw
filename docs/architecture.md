@@ -1490,6 +1490,9 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
+app_convert_files_takes(h) -> bool               whether dropped files go into the list of "Convert files…", because it is open
+app_convert_files_plan(h, mut out: [u8]) -> u32  what to make as JSON for effect 310; 0 unless files are being converted
+app_convert_files_news(h, json: [u8]) -> bool    files for the list, what became of them and how far the work is
 app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 283; 0 unless a pack is being made
 app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
 app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
@@ -2680,6 +2683,14 @@ keeps its cycle. `loop_trouble` refuses what has no sound of its own yet: VST3 p
 written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
 tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
 ends of the loop come from `web/wav-place.js`.
+
+## Converting files
+
+"Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
+`app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
+files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
+or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
 
 ## Finishing a mix
 

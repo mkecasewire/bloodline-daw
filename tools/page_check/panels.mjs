@@ -102,7 +102,7 @@ export const PANELS = [
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
   panel('pack of loops', 'Pack of loops to give away…'),
-  panel('convert files', 'Convert files…'),
+  panel('convert files', 'Convert files…', { recordings: ['Kick.wav', 'Snare.wav'] }),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
