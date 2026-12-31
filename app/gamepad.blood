@@ -45,7 +45,7 @@ pub struct GamepadPlayer {
     pub moved: [f64; 6] = [0.0; 6]
 }
 
-/// What the panel is set to, and the controllers. The panel shows the first.
+/// What the panel is set to, and the controllers.
 pub struct Gamepad {
     pub on: bool = false
     /// Goes on reading with the panel closed while a track can play.
@@ -53,8 +53,8 @@ pub struct Gamepad {
     pub players: [GamepadPlayer; 2] = [GamepadPlayer {}; 2]
     /// The button that the line below the picture is about.
     pub at: u64 = 13
-    // The track that was chosen for the second controller.
-    priv second: Option<u32> = .None
+    /// The controller that the panel shows: the one that was touched last.
+    pub shown: u64 = 0
     // The key of a song without one, as it was when the panel opened, so that playing does not move the notes.
     priv guess: session.SongKey = session.SongKey { tonic: 0, scale: 0 }
 }
@@ -87,27 +87,31 @@ pub fn Model.on_gamepad(mut m: Model, msg: GamepadMsg) {
         .Toggle => m.use_gamepad(!m.gamepad.on)
         .Keep => m.gamepad.kept = !m.gamepad.kept
         .Drums => {
-            let drums = !m.gamepad_drums(0)
-            if m.gamepad_kit(0).is_some() { m.gamepad.players[0].kit_drums = drums } else { m.gamepad.players[0].other_drums = drums }
+            let k = m.gamepad.shown
+            let drums = !m.gamepad_drums(k)
+            if m.gamepad_kit(k).is_some() { m.gamepad.players[k].kit_drums = drums } else { m.gamepad.players[k].other_drums = drums }
         }
-        .Chords => m.gamepad.players[0].chords = !m.gamepad.players[0].chords
+        .Chords => {
+            let k = m.gamepad.shown
+            m.gamepad.players[k].chords = !m.gamepad.players[k].chords
+        }
         .Pick { button } => if button < GAMEPAD_BUTTONS { m.gamepad.at = button }
         .Forget => {
             let all = m.gamepad_taught(m.gamepad.at)
             if !all.is_empty() { m.ask(CONTROLLERS, CTRL_REMOVE_BASE + all[0].0.to_f64()) }
         }
-        .NextTrack => m.gamepad.second = m.gamepad_track_after(m.second_gamepad_track())
+        .NextTrack => if m.pad_player(.SecondPad) is .Some(i) && m.gamepad_track_after(m.second_gamepad_track()) is .Some(track) { m.tie_player(i, track) }
     }
 }
 
 /// Whether the host should read a controller now.
-pub fn Model.wants_gamepad(m: Model) -> bool { m.gamepad.on || (m.gamepad.kept && m.live_track() != 0) }
+pub fn Model.wants_gamepad(m: Model) -> bool { m.gamepad.on || (m.gamepad.kept && m.gamepad_track(0) != 0) }
 
 /// How many settings can be turned by hand: with the knobs of a MIDI controller or a stick.
 pub fn Model.knobs_reached(m: Model) -> u64 { if m.wants_gamepad() { std.num.max(m.knobs.count, STICK_KNOBS) } else { m.knobs.count } }
 
-// The next track after `from`, around the end, that the second controller can play: not the one of the first.
-priv fn Model.gamepad_track_after(m: Model, from: u32) -> Option<u32> {
+/// The next track after `from`, around the end, that can be played and is not the selected one.
+fn Model.gamepad_track_after(m: Model, from: u32) -> Option<u32> {
     let tracks = m.song.project().tracks
     let (n, first) = (tracks.len(), m.live_track())
     let start = if tracks.find_index({ t => t.id == from }) is .Some(i) { i + 1 } else { 0 }
@@ -118,10 +122,15 @@ priv fn Model.gamepad_track_after(m: Model, from: u32) -> Option<u32> {
     .None
 }
 
-/// The track that a second controller plays: the chosen one, or the next one below that of the first. 0 for none.
+/// The track that a second controller plays: its own, or the next one below that of the first. 0 for none.
 pub fn Model.second_gamepad_track(m: Model) -> u32 {
-    if m.gamepad.second is .Some(id) && id != m.live_track() && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { return id }
-    m.gamepad_track_after(m.live_track()) ?? 0
+    (if m.pad_player(.SecondPad) is .Some(i) { m.player_track(i) } else { m.gamepad_track_after(m.live_track()) }) ?? 0
+}
+
+// The track that a controller plays, 0 for none.
+fn Model.gamepad_track(m: Model, player: u64) -> u32 {
+    if player == 1 { return m.second_gamepad_track() }
+    if m.pad_player(.FirstPad) is .Some(i) && m.player_track(i) is .Some(id) { id } else { m.live_track() }
 }
 
 // Whether the buttons of a controller are pads now.
@@ -132,7 +141,7 @@ fn Model.gamepad_drums(m: Model, player: u64) -> bool {
 
 // The instrument with pads on the track that a controller plays, if it is one.
 priv fn Model.gamepad_kit(m: Model, player: u64) -> Option<session.Device> {
-    let t = m.song.track(if player == 0 { m.live_track() } else { m.second_gamepad_track() }) ?? return .None
+    let t = m.song.track(m.gamepad_track(player)) ?? return .None
     let x = t.instrument ?? return .None
     if x.kind == catalog.DRUMS || x.kind == catalog.DRUM_SYNTH || x.kind == catalog.ACOUSTIC_KIT { .Some(x.clone()) } else { .None }
 }
@@ -192,7 +201,8 @@ fn Model.press_gamepad(mut m: Model, player: u64, index: u64, down: u32) -> f64 
     m.gamepad.players[player].elsewhere[index] = down == 2
     m.stale = true
     if down == 0 { return 0.0 }
-    if player == 0 { m.gamepad.at = index }
+    m.gamepad.shown = player
+    m.gamepad.at = index
     if down == 2 { return 0.0 }
     if index == LEFT_SHOULDER || index == RIGHT_SHOULDER { m.press_shoulder(player, index == RIGHT_SHOULDER) }
     let (sum, place) = (0.0f64, 1.0f64)
@@ -200,9 +210,9 @@ fn Model.press_gamepad(mut m: Model, player: u64, index: u64, down: u32) -> f64 
     sum
 }
 
-// The switches of the first controller as one number, for the host to keep.
-fn Model.gamepad_choices(m: Model) -> u32 {
-    let p = m.gamepad.players[0]
+// The switches of a controller as one number, for the host to keep.
+fn Model.gamepad_choices(m: Model, player: u64 = 0) -> u32 {
+    let p = m.gamepad.players[player]
     (if p.other_drums { 1 } else { 0 }) + (if p.kit_drums { 2 } else { 0 }) + (if p.chords { 4 } else { 0 }) + (if m.gamepad.kept { 8 } else { 0 })
 }
 
@@ -224,14 +234,15 @@ priv fn Model.stick_names(m: Model) -> Vec<str> {
 }
 
 // What a button does, in the few letters that fit on it.
-priv fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
+fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
     if m.gamepad_learned(button).is_some() { return "Learned" }
-    let (g, drums) = (m.gamepad.players[0], m.gamepad_drums(0))
+    let k = m.gamepad.shown
+    let (g, drums) = (m.gamepad.players[k], m.gamepad_drums(k))
     if button == LEFT_SHOULDER { return if drums { "Pads 1–8" } else if g.chords { "Chord" } else { "Octave down" } }
     if button == RIGHT_SHOULDER { return if drums { "Pads 9–16" } else if g.chords { "Seventh chord" } else { "Octave up" } }
     if button == LEFT_TRIGGER { return "Louder" }
     if button == RIGHT_TRIGGER { return "Pressure" }
-    let keys = m.gamepad_keys(0, button)
+    let keys = m.gamepad_keys(k, button)
     if keys.is_empty() { return "" }
     let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
     // The full name of a long one is in the line below.
@@ -241,7 +252,8 @@ priv fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
 
 // What the chosen button does, in a sentence.
 fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
-    let (g, drums, at) = (m.gamepad.players[0], m.gamepad_drums(0), m.gamepad.at)
+    let k = m.gamepad.shown
+    let (g, drums, at) = (m.gamepad.players[k], m.gamepad_drums(k), m.gamepad.at)
     let name = GAMEPAD_NAMES[at]
     let taught = m.gamepad_taught(at)
     if !taught.is_empty() { return "$name: ${std.text.join([x.1.clone() for x in taught], ", ")}" }
@@ -252,7 +264,7 @@ fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
     }
     if at == LEFT_TRIGGER { return "$name: notes start louder the further you pull it" }
     if at == RIGHT_TRIGGER { return "$name: pressure on the notes that you hold" }
-    let keys = m.gamepad_keys(0, at)
+    let keys = m.gamepad_keys(k, at)
     if keys.is_empty() { return "$name: nothing yet" }
     let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
     if drums { return "$name: pad ${pad + 1}${if pad < kit.len() { ", ${kit[pad]}" } else { "" }}" }
@@ -273,18 +285,22 @@ pub fn draw_gamepad(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
-    let (g, drums, at) = (m.gamepad.players[0], m.gamepad_drums(0), m.gamepad.at)
+    let k = m.gamepad.shown
+    let (g, drums, at) = (m.gamepad.players[k], m.gamepad_drums(k), m.gamepad.at)
     let small = ui.Font.sized(11.0, 0)
     let centred = ui.Font.aligned(11.0, 0, .Center)
-    let kit: Vec<str> = if m.gamepad_kit(0) is .Some(x) { m.pad_names(x) } else { [] }
-    let silent = m.live_track() == 0
+    let kit: Vec<str> = if m.gamepad_kit(k) is .Some(x) { m.pad_names(x) } else { [] }
+    let track = m.gamepad_track(k)
+    let own = track != 0 && track != m.live_track()
+    let silent = !own && m.live_track() == 0
     write(mut v, if drums { "Drums" } else { "Melody in ${m.key_words(m.song.song_key() ?? m.gamepad.guess)}" }, 12.0, 13.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, m.live_words(), 216.0, 14.0, GAMEPAD_W - 228.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
+    write(mut v, if own { "Playing “${track_name(m, track)}”" } else { m.live_words() }, 216.0, 14.0, GAMEPAD_W - 228.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     let (two, second) = (m.gamepad.players[1].connected != 0, m.second_gamepad_track())
     let found = match g.connected {
         0 => "Connect a game controller, then press one of its buttons. Bloodline shows it only after that."
         _ if two && second == 0 => "The second controller needs another track with an instrument."
-        _ if two => "The second controller plays ${if m.song.track(second) is .Some(t) { t.name.clone() } else { "" }}."
+        _ if two && k == 1 => "This is the second controller. The panel shows the one you touched last."
+        _ if two => "The second controller plays ${track_name(m, second)}."
         1 => "Your controller is connected."
         _ => "Bloodline does not know this controller, so its buttons may lie elsewhere than in the picture."
     }
@@ -295,13 +311,15 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     block(mut v, 13.0, 83.0, GAMEPAD_W - 26.0, 120.0, rgb(BUTTON_HOVER))
     draw_stick(mut v, 208.0, 122.0, g.held[10], g.moved[0], g.moved[1])
     draw_stick(mut v, 300.0, 122.0, g.held[11], g.moved[2], g.moved[3])
-    let sets = m.stick_names()
+    // The settings belong to the stick of the first.
+    let sets: Vec<str> = if k == 0 { m.stick_names() } else { [] }
     write(mut v, "Bend", 184.0, 178.0, 100.0, 14.0, TEXT, centred)
     write(mut v, if sets.is_empty() { "Nothing to move" } else { "2 settings" }, 276.0, 178.0, 100.0, 14.0, TEXT, centred)
 
     write(mut v, m.gamepad_words(kit), 12.0, 214.0, GAMEPAD_W - 130.0, 15.0, TEXT, small)
     let right = std.text.join([x.1.clone() for x in m.gamepad_taught(11)], ", ")
     let knobs = if !right.is_empty() { "Right stick: $right." }
+        else if k == 1 { "Only the right stick of the first controller moves settings." }
         else if sets.is_empty() { "The right stick moves the first settings of an instrument." }
         else if sets.len() == 1 { "Right stick: ${sets[0]} sideways." } else { "Right stick: ${sets[0]} sideways, ${sets[1]} up and down." }
     write(mut v, knobs, 12.0, 231.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
@@ -312,7 +330,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     write(mut v, "Play with this panel closed", 334.0, 274.0, 146.0, 14.0, TEXT, small)
 
     for (button, x, y, w, h) in GAMEPAD_PLACES { draw_gamepad_button(mut v, m, button, x, y, w, h, m.gamepad_short(button, kit)) }
-    draw_sound_button(mut v, m, GAMEPAD_W)
+    if !own { draw_sound_button(mut v, m, GAMEPAD_W) }
     if two && second != 0 {
         placed(mut v, "second", GAMEPAD_W - 116.0, 30.0) { mut v => button(mut v, "press", "Another track", .Plain, 104.0, 21.0, false, Msg.Gamepad { msg: .NextTrack }) }
     }
@@ -325,6 +343,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     let pad = ui.Insets { left: 12.0, top: (GAMEPAD_H - 34.0).to_f32(), right: 12.0, bottom: 0.0 }
     v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
         button(mut v, "learn", "Teach a button…", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .Pads })
+        players_button(mut v)
         v.space()
         if m.last.some && !m.taking() { button(mut v, "last", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
         close_button(mut v, "the game controller", "Close", 60.0, 24.0, Msg.Gamepad { msg: .Toggle })
@@ -347,7 +366,7 @@ priv fn draw_stick(mut v: ui.View<Msg>, x: f64, y: f64, down: bool, across: f64,
 }
 
 priv fn draw_gamepad_button(mut v: ui.View<Msg>, m: Model, button: u64, left: f64, top: f64, w: f64, h: f64, text: str) {
-    let (g, at) = (m.gamepad.players[0], m.gamepad.at)
+    let (g, at) = (m.gamepad.players[m.gamepad.shown], m.gamepad.at)
     let stick = button == 10 || button == 11
     let trigger = button == LEFT_TRIGGER || button == RIGHT_TRIGGER
     let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
@@ -407,8 +426,12 @@ pub fn app_gamepad_moved(handle: u64, player: u32, connected: u32, x: f64, y: f6
     let k = player.to_u64()
     // With the panel closed, nothing has guessed the key yet.
     if k == 0 && connected != 0 && s.model.gamepad.players[k].connected == 0 && !s.model.gamepad.on { s.model.gamepad.guess = s.model.song.chord_key() }
+    let touched = moved.any({ at => at != 0.0 }) && !s.model.gamepad.players[k].moved.any({ at => at != 0.0 })
     s.model.gamepad.players[k].connected = connected
     s.model.gamepad.players[k].moved = moved
+    // Without one of them the panel shows the other.
+    if touched || (connected != 0 && s.model.gamepad.players[1 - k].connected == 0) { s.model.gamepad.shown = k }
+    else if connected == 0 && s.model.gamepad.shown == k { s.model.gamepad.shown = if s.model.gamepad.players[1 - k].connected != 0 { 1 - k } else { 0 } }
     if connected == 0 { s.model.gamepad.players[k].held = [false; 17] }
     if s.model.gamepad.on { s.model.stale = true }
     true
@@ -422,13 +445,14 @@ pub fn app_gamepad_track(handle: u64) -> u32 {
     s.model.second_gamepad_track()
 }
 
-/// The switches of the panel, to keep: 1 for drums on a track without a kit, 2 for drums on one with a kit, 4 for chords, and 8 for
+/// The switches of the first (0) or second (1) controller, to keep: 1 for drums on a track without a kit, 2 for drums on one with a kit, 4 for chords, and 8 for
 /// playing with the panel closed.
 @export("app_gamepad_choices")
-pub fn app_gamepad_choices(handle: u64) -> u32 {
+pub fn app_gamepad_choices(handle: u64, player: u32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.gamepad_choices()
+    if player.to_u64() >= GAMEPADS { return 0 }
+    s.model.gamepad_choices(player.to_u64())
 }
 
 /// Sets those switches for the first (0) or second (1) controller. The last one is the first's. False changes nothing.
