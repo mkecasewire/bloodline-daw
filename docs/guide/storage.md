@@ -75,6 +75,19 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Check a backup
+
+A backup is only worth something if it can be opened. After **Back up**, click **Check this backup…** and choose the file you
+just saved: the browser cannot find it by itself. For an older one, click **Check a backup…**. Bloodline reads all of the file and
+opens every song in it, without changing anything here. **Stop** ends it at any time.
+
+The list then shows each song with its length, tracks and date, and says **Complete** or what is damaged or missing. **Bring in**
+adds that one song beside the ones you have. A song with a damaged recording cannot be brought in, so make a new backup while
+the song is still in your browser. If the backup came as several files, choose all of them together.
+
+You can check `.bloodline` files as well. If you keep copies in a folder, as described below, **Check copies in the
+folder…** starts there.
+
 ## Keep copies in a folder
 
 Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
@@ -141,7 +154,12 @@ Rest the pointer on **Undo** or **Redo**, and the line at the bottom says what t
 3. Click the step you want to go back to. The later ones stay in the list, marked as undone, and a click
    on one goes forward again. They are gone when you next change something.
 
-You cannot go back while you record. The steps are forgotten when you close the page or open another song.
+You cannot go back while you record.
+
+You can also undo the next day. The newest fifty steps stay in this browser with each song, and are there again when you reload the
+page or come back to the song from another one. Very large steps can make it fewer. Recordings that a step needs stay too, also
+when you remove unused files. The steps are not in a saved copy, a backup or a copy of the song. Restoring an earlier version and
+switching to another variant start without steps.
 
 ## Go back to an earlier version
 

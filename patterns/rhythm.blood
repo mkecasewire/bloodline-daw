@@ -10,6 +10,8 @@ pub struct Style {
     pub numerator: u32
     pub denominator: u32
     priv swing: u64
+    // How late the second eighth of each quarter is, in ticks.
+    priv eighths: u64 = 0
     priv kick: str
     priv snare: str
     priv hat: str
@@ -69,7 +71,7 @@ priv fn strength(symbol: u8, s: Settings, seed: u64, i: u64) -> i32 {
 }
 
 priv fn swung(g: Style, step: u64) -> u64 {
-    step * 64 + if step % 2 == 1 { g.swing } else { 0 }
+    step * 64 + if step % 2 == 1 { g.swing } else if step % 4 == 2 { g.eighths } else { 0 }
 }
 
 priv fn rhythm(mut drums: Vec<Note>, mut bass: Vec<Note>, s: Settings, g: Style, seed: u64,

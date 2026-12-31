@@ -21,6 +21,8 @@ pub enum InstrumentMsg {
     /// Opens the page of Bloodsynth, or its licence.
     Source { licence: bool }
     Bloodsynth { msg: BloodsynthMsg }
+    /// Asks for a `.syx` file, for the instrument of a track or, with 0, the open one.
+    SixFile { track: u32 }
 }
 
 /// Choices for the current track.
@@ -59,6 +61,11 @@ priv fn open_instrument(mut m: Model, track: u32) {
 
 priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     if msg is .Open { track } { open_instrument(mut m, track); return }
+    if msg is .SixFile { track } {
+        if track != 0 && !(m.dock is .Some(o) && o.instrument && o.track == track) { open_instrument(mut m, track) }
+        if m.dock is .Some(o) && o.instrument { m.ask(SIX_FILE, 0.0) }
+        return
+    }
     let .Some(d) = m.dock else { return }
     if !d.instrument {
         if msg is .Assign { sample } { assign_room(mut m, d.device, sample) }
@@ -69,7 +76,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         return
     }
     match msg {
-        .Open { .. } => {}
+        .Open { .. } | .SixFile { .. } => {}
         .Choose { kind } => {
             if kind == catalog.SAMPLED { m.menu = .Sampled; return }
             if d.device == 0 { apply_sound(mut m, d, kind, first_offered(kind)) }
@@ -140,19 +147,13 @@ priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
         let kit = index - PLAIN_KITS
         return .Some(catalog.Preset { name: catalog.kit_name(kit), values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(kind)] })
     }
+    if kind == catalog.DRUMS { return catalog.plain_kit(index) }
     let values = [p.default for p in catalog.params(kind)]
-    let name = if kind == catalog.SAMPLER { "Natural" } else { "Studio kit" }
+    let name = "Natural"
     if index == 1 {
-        if kind == catalog.SAMPLER {
-            name = "Slow swell"
-            values[catalog.SAMPLER_ATTACK.to_u64()] = 0.25
-            values[catalog.SAMPLER_RELEASE.to_u64()] = 1.5
-        } else {
-            name = "Tight kit"
-            for pad in 0..catalog.DRUM_PADS {
-                values[(pad * catalog.PAD_PARAMS + 4).to_u64()] *= 0.4
-            }
-        }
+        name = "Slow swell"
+        values[catalog.SAMPLER_ATTACK.to_u64()] = 0.25
+        values[catalog.SAMPLER_RELEASE.to_u64()] = 1.5
     }
     .Some(catalog.Preset { name, values })
 }
@@ -169,6 +170,8 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
     if x.kind == catalog.DRUMS && catalog.kit_of(x.params) is .Some(kit) { return .Some(PLAIN_KITS + kit) }
     for index in 0..if x.kind == catalog.DRUMS { PLAIN_KITS } else { sound_count(x.kind) } {
         if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
+        // Songs from before the sounds had one level.
+        if catalog.first_preset(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
     }
     .None
 }
@@ -316,6 +319,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 hardware_strip(mut v, m, x.to_owned())
             } else if x.kind == catalog.FM {
                 fm_strip(mut v, m, m.heard(x.to_owned()))
+            } else if x.kind == catalog.SIX {
+                six_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.ACID {
                 bass_strip(mut v, m, d)
             } else if x.kind == catalog.BLOODSYNTH {
@@ -355,7 +360,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if is_keys(x.kind) { m.section_count(keys_sections(x.kind)) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else if x.kind == catalog.DRUMS || x.kind == catalog.BLOODSYNTH { 1 } else if !newer_sections(x).is_empty() { m.section_count(newer_sections(x)) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if is_keys(x.kind) { m.section_count(keys_sections(x.kind)) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else if x.kind == catalog.SIX { m.section_count(m.six_sections(d, x)) } else if x.kind == catalog.DRUMS || x.kind == catalog.BLOODSYNTH { 1 } else if !newer_sections(x).is_empty() { m.section_count(newer_sections(x)) } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
     if x.kind == catalog.ACOUSTIC_KIT { pages = m.kit_pages(d) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
@@ -375,7 +380,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if x.kind == catalog.WAVETABLE { draw_wavetable(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
     if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }
-    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) } else if x.kind == catalog.DRUMS { draw_drums(mut v, m, d, x) } else if x.kind == catalog.BLOODSYNTH { draw_bloodsynth(mut v, m, x) } else if !newer_sections(x).is_empty() { draw_newer(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
+    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) } else if x.kind == catalog.SIX { draw_six(mut v, m, d, m.heard(x)) } else if x.kind == catalog.DRUMS { draw_drums(mut v, m, d, x) } else if x.kind == catalog.BLOODSYNTH { draw_bloodsynth(mut v, m, x) } else if !newer_sections(x).is_empty() { draw_newer(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
 /// Turns the pages of an instrument with more settings than fit.

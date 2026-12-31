@@ -63,6 +63,8 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
   const cellUpdates = []
   const loading = []
   const requested = []
+  const reports = []
+  let lost = []
   const wasmBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
 
   globalThis.document = { hidden: false }
@@ -108,13 +110,14 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
       store: {
         sample: async (id) => {
           requested.push(id)
+          if (lost.includes(id)) return
           return { rate: 48000, channels: [new Float32Array(128)] }
         },
       },
       readPlan: () => nextPlan(),
       onState() {},
       onSound() {},
-      report: (text) => { throw Error(text) },
+      report: (text) => { if (lost.length) reports.push(text); else throw Error(text) },
       onEngineError: (err) => { throw err },
       onCells: (any) => cellUpdates.push(any),
       onLoading: () => loading.push(audio.loading(0).map(({ key }) => key).join()),
@@ -145,6 +148,14 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
     const viewCall = calls.filter((c) => c.type === 'plan')[1]
     assert.equal(viewCall.transferLength, 0, 'subarray view must not transfer its backing buffer')
     assert.equal(backing.buffer.byteLength, 40 * 8, 'backing buffer must remain attached')
+
+    lost = [43, 2 ** 30 + 3]
+    nextPlan = () => wholePlanWords(3, lost)
+    audio.planChanged()
+    await new Promise((r) => setTimeout(r, 10))
+    assert(lost.every((id) => requested.includes(id)))
+    assert.equal(reports.length, 1, 'only a recording can be missing, not the replaced sound of a plugin track')
+    assert.match(reports[0], /missing from storage/)
   } finally {
     Object.assign(globalThis, saved)
   }

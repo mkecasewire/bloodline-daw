@@ -10,10 +10,61 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
   touching the song. [Convert files…](app) Read more in [Export](export.md).
+- **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
+  Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
+  Read more in [Recording](recording.md).
+- **Bring doubled voices in time with the lead.** Select the lead, then the doubles, and choose how close the words come. Listen before
+  you apply it. [Match the timing…](app) Read more in [The arrangement](arrangement.md).
+- **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open as the tracks of one song**
+  at the bottom. They get names, colours, groups and a grid in one step. [Open files as the tracks of one song…](app)
+  Read more in [Files and formats](files.md).
+- **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
+  the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
+- **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
+  and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
+- **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
+  touch or turns the pedal round. [What comes in from MIDI…](app) Read more in [Play an instrument](playing.md).
+- **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a full version and its own
+  fill. Those in the time signature of your song come first. [Ideas](app) Read more in [Ideas](ideas.md).
+- **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
+- **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
+  left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
+- **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and sides, left
+  and right, or whole copies, in up to four branches with their own effects. Read more in [Mixing](mixing.md).
+- **Check that a backup can really be opened.** Bloodline reads all of the file, opens every song in it and says what is missing,
+  without changing your songs. One song alone can be brought in from the list. [Back up all songs…](app)
+  Read more in [Saving and backups](storage.md).
+- **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the pads of a new
+  track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) Read more in [Files](files.md).
+- **Put the voice of one song over the music of another.** Choose two files or clips. Bloodline takes them apart and brings the voice to
+  the tempo and the key of the music. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
+- **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
+  take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
+- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
+  bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
+  pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
+  Read more in [Automation](automation.md).
+- **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or drop an `.abc` file.
+  Its chords can play along. [Paste a tune in ABC notation…](app) Read more in [Files and formats](files.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
+- **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
+  place and brightness. Find it under **More** in **Effects**. Read more in [Mixing](mixing.md).
+- **Keep playing while a large Ableton set is read.** The page no longer stands still, shows how far it is, and has a
+  **Cancel** button. Read more in [Ableton](ableton.md).
+- **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
+  the whole clip, and the editor stays on it when you repeat it. [Show the whole clip](app) Read more in [Notes](notes.md).
+- **Make a drum kit from a folder.** Drop a folder of drum sounds on the drum machine or choose [Kit from a folder…](app). Lock the pads you
+  like and press **Another kit** for the rest. See [Instruments](instruments.md).
+- **Undo still works the next day.** Close the page or open another song, come back, and take back what you did before. The newest
+  fifty steps stay with each song in this browser. [Undo steps…](app) Read more in [Saving and backups](storage.md).
+- **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
+  at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
+- **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
+  **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
@@ -43,6 +94,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
 - **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or a
   murmuring crowd, forty in all. See [Files](files.md).
+- **Find the verse and chorus in a finished song.** Select the clip of a whole song and get names over the ruler, then cut it there.
+  [Find its parts…](app) Read more in [The arrangement](arrangement.md).
+- **Tune your drums to the song.** See which note each drum rings on and move it to the key, with the bass playing along. Open the menu
+  of a drum track and choose **Sound and layers › Tune to the song…**. Read more in [Choose an instrument](instruments.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
@@ -69,6 +124,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   more, all equally long and loud, and a sing-along video if the words have times. Read more in [Export](export.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open a session from Pro Tools, Logic, Cubase or Premiere.** Drop an AAF file on the window. Tracks, clips, fades, clip gain and the
+  recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) Read more in [Files](files.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
   and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
@@ -92,6 +149,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Play six operators.** Choose **Six operators** on an instrument track for electric pianos, bells and basses made from sine waves,
+  or open a `.syx` file of voices and pick one by ear. Read more in [Choose an instrument](instruments.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
@@ -122,6 +181,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own
   fader and effects. Read more in [Plugins](plugins.md).
+- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the folder of a
+  session. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 
 ## 30 December 2026: record and play
 

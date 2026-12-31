@@ -7,7 +7,7 @@ import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -187,6 +187,12 @@ export function collectSite(folder) {
   if (existsSync(join(folder, 'bloodsynth'))) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')
+  }
+  if (existsSync(join(folder, 'drip'))) {
+    for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'drip', from), join(dist, 'drip', to))
+      paths.push('drip/' + to)
+    }
   }
 
   // A clean, single-package build cannot be installed as a complete app.
