@@ -4,6 +4,7 @@ import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
+import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
 
@@ -346,10 +347,10 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
   return { blocks, frames: outFrames, peak }
 }
 
-/** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. */
+/** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
 export function resampleChannels(channels, sourceRate, targetRate) {
   const limited = channels.length > 2 ? channels.slice(0, 2) : channels
-  if (sourceRate === targetRate) return limited
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE) return limited
   const srcFrames = limited[0].length
   const outFrames = Math.max(1, Math.round((srcFrames * targetRate) / sourceRate))
   const cutoff = targetRate < sourceRate ? 0.96 * (targetRate / sourceRate) : 0.96
