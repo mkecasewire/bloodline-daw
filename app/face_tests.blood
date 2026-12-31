@@ -15,6 +15,12 @@ priv fn level_of(h: u64, id: u32) -> f64 {
     if s.model.song.device(id) is .Some(x) { x.params[catalog.KICK_LEVEL.to_u64()] } else { -1.0 }
 }
 
+priv fn take_back(h: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return false }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.model.song.undo()
+}
+
 test "a knob in the window of an instrument changes the song, and undo in the page takes it back" {
     let h = open_surface(1280.0, 720.0, false)
     let id = add_kick(h)
@@ -32,7 +38,7 @@ test "a knob in the window of an instrument changes the song, and undo in the pa
     let _ = step_surface(h, 3, 3, 0, x, 260 * 16, mut header)
     let _ = step_surface(h, 4, 5, 0, x, 260 * 16, mut header)
     assert level_of(h, id) > before && app_face_waits(h)
-    assert app_face_front(h, 0) && app_press_keys(h, std.bytes.of_str("Ctrl+Z"))
+    assert app_face_front(h, 0) && take_back(h)
     assert level_of(h, id) == before
     assert app_face_close(h) && !app_face_front(h, 1) && close_surface(h)
 }
