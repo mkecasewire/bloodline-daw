@@ -456,6 +456,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
         whole: e.gesture * gesture_time(p),
         fourth: p[P_NOISE],
+        fine_from: small_fine(choice(e.target[P_PRESET], SOUND_SLOTS), e.sr, choice(e.target[P_MONO], 3) > 0),
     }
 }
 

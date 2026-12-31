@@ -1,0 +1,42 @@
+/// The sounds whose filter makes tones beside the note in high keys. Those keys play at twice the sample rate.
+namespace drip
+
+// Laser gum, zipper and glass elevator, and the first key that needs it.
+const SMALL_FINE: [(i32, f32); 3] = [(9, 84.0), (293, 84.0), (423, 72.0)]
+
+// The first key of a sound that plays at twice the rate. From 60000 Hz on, and for all other sounds, none does.
+// A single voice that slides from key to key does so on all of them.
+fn small_fine(number: i32, rate: f32, single: bool) -> f32 {
+    if rate < 60000.0 { for s in SMALL_FINE { if s.0 == number { return if single { 0.0 } else { s.1 } } } }
+    1000.0
+}
+
+// Plays a voice at twice the rate for one block, and takes the extra samples out again.
+fn render_small_fine(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+    let b = shared
+    b.sr *= 2.0
+    b.dt *= 0.5
+    b.glide = 1.0 - std.f32.sqrt(std.f32.max(1.0 - b.glide, 0.0))
+    b.fine_from = 1000.0
+    v.fine = false
+    let fine: [f32; 64] = [0.0; 64]
+    for part in 0..2 {
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        render_voice(mut v, c, slow, b, poly, q, m, w, t, single, hiss, mut two, mut four, mut l, mut r)
+        for i in 0..b.n {
+            fine[part * b.n + i] = l[i]
+            fine[32 + part * b.n + i] = r[i]
+        }
+    }
+    v.fine = true
+    for side in 0..2 {
+        v.halves[side].wake(fine[side * 32])
+        for i in 0..b.n {
+            let x = fine[side * 32 + i * 2 + 1]
+            let y = fine[side * 32 + i * 2]
+            v.halves[side].step(FINE, 4, mut x, mut y)
+            if side == 0 { left[i] += (x + y) * 0.5 } else { right[i] += (x + y) * 0.5 }
+        }
+    }
+}

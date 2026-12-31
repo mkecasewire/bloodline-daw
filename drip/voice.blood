@@ -73,6 +73,9 @@ pub struct Voice {
     code: f32 = 0.0,
     mono: MonoVoice = MonoVoice {},
     waves: WaveVoice = WaveVoice {},
+    /// Whether it plays at twice the sample rate, and what takes the extra samples out again.
+    fine: bool = false,
+    halves: [Half; 2] = [Half {}; 2],
 }
 
 /// What every voice needs to know for one block.
@@ -139,6 +142,8 @@ pub struct Block {
     whole: f32 = 0.0,
     /// How loud the fourth layer of a wave voice is.
     fourth: f32 = 0.0,
+    /// The first key that plays at twice the sample rate.
+    fine_from: f32 = 1000.0,
 }
 
 /// The chords a trill runs through, up to four notes each, and how many.
@@ -363,6 +368,13 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
     let b = shared
     let q = poly_knobs
     let m = mono_knobs
+    if v.time == 0.0 && v.fine != (v.target >= b.fine_from) {
+        v.fine = !v.fine
+        v.halves = [Half { s: [NEW; 10] }; 2]
+        // a voice that still sounds has a filter whose number depends on the rate
+        v.g *= if v.fine { 0.5 } else { 2.0 }
+    }
+    if v.fine { return render_small_fine(mut v, c, slow, b, poly, q, m, w, t, single, hiss, mut two, mut four, mut left, mut right) }
     v.follow_key(b)
     if v.now.brightness != 0.0 || v.now.pressure != 0.0 {
         let bright = 2.0 * v.now.brightness + v.now.pressure
