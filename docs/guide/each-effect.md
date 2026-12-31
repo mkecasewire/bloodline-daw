@@ -257,6 +257,22 @@ The song keeps the capture like a recording, so it comes along when you send the
 mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
 to play live, freeze the track once it sounds right.
 
+## Sing back: let a note hold and turn into feedback
+
+In front of a loud amp a guitar note holds by itself and turns into its overtone. **Sing back**, under **Split, buses and more**,
+does the same with headphones. Put it before **Amp** or **Distortion**, play one note and let it ring.
+
+- **Hold** sets how strongly the note goes on. At 100 % it does not fade.
+- **How soon** is the time until it climbs, and **Which overtone** where it climbs to: the octave, the fifth above the octave, one of
+  them by chance, or nowhere with **Itself**.
+- **Wild** makes the pitch and the tone waver. Above 25 % the note also jumps between overtones.
+- By itself, a note ends when you stop the string, and takes the time of **Fade out** for it.
+- With **Only with pedal** on, notes are held only while **Pedal down** is on, even after the string is silent. Right-click
+  **Pedal down**, choose **Move with a macro…** and assign the macro to your MIDI pedal, or draw the pedal as automation.
+
+It holds one note. From a chord it takes the strongest. Very short notes and noise start nothing. What you play always stays, and the
+sum is never more than 3 dB louder than what you played.
+
 ## Distortion: distort all or a part of the sound
 
 1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from
@@ -401,6 +417,23 @@ a **Motor**.
 plays what you missed, faster, until the sound is back in time. It keeps the last ten seconds.
 **Backwards** runs the sound back at the end of the stop, by up to 8 beats. A short stop goes back less, as it runs at most four times
 as fast.
+
+## Endless: rise or fall without an end
+
+Add **Endless**, under **Split, buses and more**, to a pad, a chord, a drum loop or **Main**. Several copies of the sound climb together. Each one
+fades in below and out above, so the sound seems to rise for as long as you like, where a riser sample ends after eight bars.
+
+**What moves** chooses between three kinds:
+
+- **Pitch** plays the sound itself higher and higher. **Apart** at 12 semitones keeps it in its key.
+- **Filter** lets bands of the sound through that keep opening. It works well on noise and full chords.
+- **Phaser** takes notches out of the sound that move one way and never turn back.
+
+**Direction** is **Up**, **Down** or **Still**. **One turn** is the time in which each copy reaches the place of the next one, in beats of
+the song or in seconds. To move it yourself, choose **Still** and draw **Move by hand** in a lane, also through zero. **Mix** says how
+strongly it is heard: raise it slowly before a drop.
+
+Each start from the same place in the song sounds the same, and so does an export.
 
 ## Room: put a track in a real room
 

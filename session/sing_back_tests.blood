@@ -1,0 +1,16 @@
+namespace session
+
+test "Sing back keeps its settings and the lane of its pedal in a saved file, and undo brings them back" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.SINGBACK, 0) ?? 0
+    assert s.set_device_param(id, catalog.SING_BACK_OVERTONE, 2.0) && s.set_device_param(id, catalog.SING_BACK_ONLY_PEDAL, 1.0)
+    assert !s.set_device_param(id, catalog.SING_BACK_PARAMS, 0.0)
+    let pedal = Control { track: 1, target: id, param: catalog.SING_BACK_PEDAL }
+    assert s.add_point(pedal, 0.0, 0.0) && s.add_point(pedal, 4.0, 1.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(pedal).is_some()
+    assert copy.device(id) is .Some(d) && d.kind == 58 && d.params.len() == 8 && d.params[2] == 2.0 && d.params[5] == 1.0
+    let before = s.save()
+    assert s.remove_device(id) && s.device(id) is .None && s.undo() && s.save() == before
+}
