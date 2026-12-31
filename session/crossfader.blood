@@ -1,0 +1,203 @@
+/// The crossfader: tracks, groups and returns on side A or B, and one fader from one side to the other.
+///
+/// It is a control of the main track, `CROSSFADER`, from 0 for A to 1 for B, so lanes, writing, macros and undo treat it like
+/// a volume. A side multiplies the volume of what is on it. A group has the say over all that is in it, so nothing fades twice.
+/// A plan puts the product into the gain of a track. Only where that has a lane or a motion, or the crossfader a lane, it
+/// has a lane of its own for the engine to multiply with.
+namespace session
+
+/// `Control.param` of the crossfader, on the main track with target 0.
+pub const CROSSFADER: u32 = 2
+// `Lane.param` of a track in the plan alone: what its volume is multiplied with. 2 is its delay there.
+priv const FADE: f64 = 3.0
+// Straight pieces for the whole way of a curve that is not straight. They stay within a 3000th of it.
+priv const CURVE_PIECES: f64 = 32.0
+// At the quick cut, how much of the way the other side is alone.
+priv const CUT_PART: f64 = 0.1
+
+/// Which end of the crossfader a track belongs to.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Side { A, B }
+
+/// How the two sides change over.
+@derive(Copy, Eq, Show, std.Json)
+pub enum FadeCurve {
+    /// Equal power: as loud in the middle as at the ends, with each side 3 dB down.
+    Even
+    /// Both sides are full, except on the last tenth of the way to the other one.
+    Cut
+    /// Straight lines, each side 6 dB down in the middle.
+    Slow
+}
+
+/// Where the crossfader is, from 0 for A to 1 for B, and its curve.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Crossfader {
+    pub place: f64 = 0.5
+    pub curve: FadeCurve = .Even
+}
+
+/// The gain of a side with the crossfader at a place from 0 to 1.
+pub fn FadeCurve.gain(c: FadeCurve, side: Side, place: f64) -> f64 {
+    let way = std.f64.clamp(if side == .A { place } else { 1.0 - place }, 0.0, 1.0)
+    // Exact at the ends, so that a side is whole or silent there.
+    if way == 0.0 { return 1.0 }
+    if way == 1.0 { return 0.0 }
+    match c {
+        .Even => std.f64.cos(way * std.f64.PI / 2.0)
+        .Cut => std.f64.min(1.0, (1.0 - way) / CUT_PART)
+        .Slow => 1.0 - way
+    }
+}
+
+/// The control of the crossfader.
+pub fn crossfader() -> Control { Control { track: 0, target: 0, param: CROSSFADER } }
+
+/// Whether a control is the crossfader.
+pub fn Control.is_crossfader(c: Control) -> bool { c == crossfader() }
+
+/// Where the crossfader is stored, and its curve.
+pub fn Project.fader(p: Project) -> Crossfader { p.crossfader ?? Crossfader {} }
+
+/// Whether anything is on A or B. Without that the crossfader does nothing.
+pub fn Project.has_sides(p: Project) -> bool { p.tracks.view_of().any({ t => t.side.is_some() }) }
+
+/// The outermost group around a track that has a side, which then has the say over the track. `.None` without one.
+pub fn Project.side_of_group(p: Project, track: u32) -> Option<u32> {
+    let found: Option<u32> = .None
+    let at = track_index(p, track)
+    while at is .Some(i) {
+        at = track_index(p, p.tracks[i].group)
+        if at is .Some(g) && p.tracks[g].side.is_some() { found = .Some(p.tracks[g].id) }
+    }
+    found
+}
+
+// Edits
+
+/// Puts a track, group or return on a side, or on neither. False for an unknown one.
+pub fn Session.set_side(mut s: Session, track: u32, side: Option<Side>) -> bool {
+    let .Some(i) = track_index(s.p, track) else { return false }
+    let before = s.p.clone()
+    s.p.tracks[i].side = side
+    finish(mut s, move before)
+}
+
+/// Moves the crossfader, from 0 for A to 1 for B. False for a number that is not finite.
+pub fn Session.set_crossfader(mut s: Session, place: f64) -> bool {
+    if !place.is_finite() { return false }
+    let before = s.p.clone()
+    put_place(mut s.p, std.f64.clamp(place, 0.0, 1.0))
+    finish(mut s, move before)
+}
+
+/// Chooses how the two sides change over.
+pub fn Session.set_fade_curve(mut s: Session, curve: FadeCurve) -> bool {
+    let before = s.p.clone()
+    put_fader(mut s.p, Crossfader { curve, ..s.p.fader() })
+    finish(mut s, move before)
+}
+
+// One that nobody has touched is not in the file.
+priv fn put_fader(mut p: Project, x: Crossfader) { p.crossfader = if x == (Crossfader {}) { .None } else { .Some(x) } }
+
+priv fn put_place(mut p: Project, place: f64) { put_fader(mut p, Crossfader { place, ..p.fader() }) }
+
+// What is heard
+
+// The side that fades each track, group and return. Groups stand above their members, so one pass is enough.
+priv fn fading_sides(p: Project) -> Vec<Option<Side>> {
+    let taken: Vec<u32> = []
+    let out: Vec<Option<Side>> = []
+    for t in p.tracks {
+        let inside = t.group != 0 && has(taken, t.group)
+        if inside || t.side.is_some() { taken.push(t.id) }
+        out.push(if inside { .None } else { t.side })
+    }
+    out
+}
+
+// Gives a project that was made of some tracks of `p` the crossfader, if any of them has a side there.
+priv fn take_fader(p: Project, mut made: Project) {
+    if !made.has_sides() { return }
+    made.crossfader = p.crossfader
+    if fader_lane(p) is .Some(l) && lane_index(made.main_lanes, crossfader()).is_none() { made.main_lanes.push(l) }
+}
+
+// The course of the crossfader, also where a macro moves it.
+priv fn fader_lane(p: Project) -> Option<Lane> {
+    for l in heard_lanes(p.main_lanes, p.main_macros, p.main_effects) { if l.target == 0 && l.param == CROSSFADER { return .Some(l.clone()) } }
+    .None
+}
+
+// Whether the volume of a track moves by itself.
+priv fn volume_moves(t: Track) -> bool {
+    t.motions.view_of().any({ x => x.param == VOLUME }) || lane_index(t.lanes, Control { track: t.id, target: 0, param: VOLUME }).is_some()
+        || t.macros.view_of().any({ m => m.moves.view_of().any({ x => x.target == 0 && x.param == VOLUME }) && lane_index(t.lanes, macro_lane(t.id, m.slot)).is_some() })
+}
+
+priv fn macro_lane(track: u32, slot: u32) -> Control { Control { track, target: 0, param: MACRO + slot } }
+
+// What a plan has of the crossfader: the gain that goes into that of each track, and the lanes of the others by their rows.
+priv struct Fades { gains: Vec<f64>, lanes: Vec<(u64, Vec<Point>)> }
+
+priv fn fades_of(p: Project) -> Fades {
+    let gains = Vec.filled(p.tracks.len(), 1.0f64)
+    let lanes: Vec<(u64, Vec<Point>)> = []
+    if !p.has_sides() { return Fades { gains, lanes } }
+    let sides = fading_sides(p)
+    let x = p.fader()
+    let course = fader_lane(p)
+    for i in 0..p.tracks.len() {
+        let .Some(side) = sides[i] else { continue }
+        if course is .Some(l) { lanes.push((i, faded(x.curve, side, l.points))) }
+        else if volume_moves(p.tracks[i]) { lanes.push((i, [Point { beat: 0.0, value: x.curve.gain(side, x.place) }])) }
+        else { gains[i] = x.curve.gain(side, x.place) }
+    }
+    Fades { gains, lanes }
+}
+
+// The gain of a side along a course of the crossfader, in straight pieces.
+priv fn faded(curve: FadeCurve, side: Side, xs: [Point]) -> Vec<Point> {
+    let out = [Point { beat: xs[0].beat, value: curve.gain(side, xs[0].value) }]
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        let way = b.value - a.value
+        // Where the pieces of the line end, as parts of it.
+        let parts: Vec<f64> = []
+        if a.beat < b.beat && way != 0.0 {
+            match curve {
+                .Slow => ()
+                .Cut => {
+                    let corner = (if side == .A { 1.0 - CUT_PART } else { CUT_PART } - a.value) / way
+                    if corner > 0.0 && corner < 1.0 { parts.push(corner) }
+                }
+                .Even => {
+                    let n = std.f64.max(1.0, std.f64.ceil(std.f64.abs(way) * CURVE_PIECES))
+                    for k in 1..n.to_u64() { parts.push(k.to_f64() / n) }
+                }
+            }
+        }
+        for t in parts {
+            let beat = a.beat + (b.beat - a.beat) * t
+            if beat > out[out.len() - 1].beat && beat < b.beat { out.push(Point { beat, value: curve.gain(side, a.value + way * t) }) }
+        }
+        out.push(Point { beat: b.beat, value: curve.gain(side, b.value) })
+    }
+    out
+}
+
+// How many points the crossfader adds to a plan.
+priv fn fade_points(p: Project) -> u64 {
+    let n: u64 = 0
+    for (_, xs) in fades_of(p).lanes { n += xs.len() }
+    n
+}
+
+// Whether two songs have the same lanes of the crossfader, which only a whole plan has.
+priv fn same_fades(a: Project, b: Project) -> bool { (!a.has_sides() && !b.has_sides()) || fades_of(a).lanes == fades_of(b).lanes }
+
+priv fn check_crossfader(p: Project) fails { LoadError } {
+    check(within(p.fader().place, 0.0, 1.0), "invalid crossfader")?
+    check(fade_points(p) + point_count(p) <= MAX_POINTS, "too much automation")?
+}

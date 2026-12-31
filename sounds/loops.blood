@@ -1,11 +1,15 @@
-/// The loops: six sets of drums, bass, chords and a texture that share a key, a swing and a chord sequence.
+/// The loops: sets of drums, bass, chords and a texture that share a key, a swing and a chord sequence.
+/// The first six sets are here, the others in `more_loops.blood`.
 namespace sounds
 
 @derive(Copy)
-priv enum Part { Drums, Bass, Chords, Texture }
+priv enum Part { Drums, Bass, Chords, Texture, CalmDrums, CalmBass }
 
 @derive(Copy)
-priv enum Set { Attic, Harbour, Undertow, Slipstream, Boulevard, Courtyard }
+priv enum Set {
+    Attic, Harbour, Undertow, Slipstream, Boulevard, Courtyard
+    Foundry, Stairwell, Lagoon, Skyline, Glacier, Mirrorball
+}
 
 /// Sixteenth notes in frames. Swing is where the second of each pair falls: 0.5 is straight.
 @derive(Copy)
@@ -98,6 +102,7 @@ priv fn swing_of(set: Set) -> f64 {
         .Slipstream => 0.52
         .Boulevard => 0.50
         .Courtyard => 0.53
+        _ => more_swing(set)
     }
 }
 
@@ -111,6 +116,8 @@ priv fn build_loop(set: Set, part: Part, beats: u32, frames: u64, shift: f32) ->
         .Bass => bass(set, mut b, g)
         .Chords => chords(set, mut b, g)
         .Texture => texture(set, mut b, g)
+        .CalmDrums => more_drums(set, true, mut b, g)
+        .CalmBass => more_bass(set, true, mut b, g)
     }
     b
 }
@@ -171,6 +178,7 @@ priv fn drums(set: Set, mut b: Bus, g: Grid) {
             b.lane(g, .Shaker, "7354735473547354", gain: 0.42, pan: -0.45)
             b.drive(0.35, 0.4)
         }
+        _ => more_drums(set, false, mut b, g)
     }
 }
 
@@ -234,6 +242,7 @@ priv fn bass(set: Set, mut b: Bus, g: Grid) {
                 ])
             }
         }
+        _ => more_bass(set, false, mut b, g)
     }
 }
 
@@ -289,6 +298,7 @@ priv fn chords(set: Set, mut b: Bus, g: Grid) {
             b.arp(g, .Mallet(420.0), COURTYARD_CHORDS, [(2.0, 3, 0.5), (5.0, 2, 0.4), (8.0, 3, 0.55), (11.0, 1, 0.4), (14.0, 2, 0.5)], 2.0, 12.0)
             b.reverb(0.9, 0.35, 0.2)
         }
+        _ => more_chords(set, mut b, g)
     }
 }
 
@@ -338,5 +348,6 @@ priv fn texture(set: Set, mut b: Bus, g: Grid) {
             ])
             b.reverb(2.0, 0.3, 0.45)
         }
+        _ => more_texture(set, mut b, g)
     }
 }

@@ -50,18 +50,49 @@ function between(low, high) {
   return pads
 }
 
-// The value of a lamp for a place that is empty, filled, waiting and playing.
-const PALETTE = [0, 45, 13, 21] // off, blue, yellow, green
+/** Four corners of an 8 by 8 grid, starting at bottom left and going right, up and left.
+ * Both note number and channel can change by a fixed step along each axis.
+ */
+export function taughtGrid([base, right, far, top]) {
+  const pads = []
+  const used = new Set()
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const at = (key) => base[key] + ((right[key] - base[key]) * col + (top[key] - base[key]) * (7 - row)) / 7
+      const channel = at('channel')
+      const number = at('number')
+      if (!Number.isInteger(channel) || !Number.isInteger(number)) return null
+      if (row === 0 && col === 7 && (channel !== far.channel || number !== far.number)) return null
+      const key = channel * 128 + number
+      if (used.has(key)) return null
+      used.add(key)
+      pads.push({ row, col, channel, number })
+    }
+  }
+  return pads
+}
+
+// Approximate the twelve track colours of app/theme.blood on a Launchpad or RGB APC.
+const COLOURS = [8, 9, 12, 17, 29, 37, 49, 53, 10, 2, 41, 57]
+
+// The value of a lamp for an empty, filled, waiting, playing or recording cell.
+const PALETTE = [0, 45, 13, 21, 5] // off, blue, yellow, green, red
 const LAMPS = [
   [/apc ?mini mk2|apc key 25 mk2/, { channel: 6, values: PALETTE }],
   [/launchpad (x|pro|mk2|mini mk3)|\blpx|\blpmini|\blppro|apc40 mk ?(ii|2)/, { values: PALETTE }],
-  [/launchpad/, { values: [12, 29, 62, 60] }], // off, dim amber, yellow, green
-  [/apc/, { values: [0, 5, 2, 1] }], // off, yellow, blinking green, green
+  [/launchpad/, { values: [12, 29, 62, 60, 15] }], // off, dim amber, yellow, green
+  [/apc/, { values: [0, 5, 2, 1, 3] }], // off, yellow, blinking green, green
 ]
-const PLAIN = { values: [0, 1, 127, 127] }
+const PLAIN = { values: [0, 1, 127, 127, 127] }
 
 /** How the box with this name lights its pads: `values` by state, and a `channel` if it is not that of the pad. */
 export const lampsOf = (name) => LAMPS.find(([pattern]) => pattern.test(name.toLowerCase()))?.[1] ?? PLAIN
+
+/** Playing, waiting and recording take precedence over a clip's own colour. */
+export function lampValue(look, state, colour) {
+  if (state === 1 && look.values === PALETTE && COLOURS[colour] != null) return COLOURS[colour]
+  return look.values[state] ?? look.values[0]
+}
 
 const bare = (name) => name.toLowerCase().replace(/\b(in|out|input|output)\b/g, '').replace(/\s+/g, ' ').trim()
 
