@@ -221,3 +221,10 @@ test "every block size from 1 through 4096 agrees with a full block" {
         assert left == l && right == r
     }
 }
+
+test "a copy has room for all its grains before the first one starts" {
+    let .Some(i) = Instrument.new(48000.0) else { assert false; return }
+    let copy = i.clone()
+    copy.reserve()
+    assert copy.voices.all({ v => v.grains.cap() >= MAX_GRAINS })
+}

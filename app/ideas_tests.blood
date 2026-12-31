@@ -145,6 +145,20 @@ test "an idea is added as notes that can be edited, on instruments, without the 
     assert r.m.song.project().tracks.len() == 2
 }
 
+test "another melody takes the second voice along, unless that has a line of its own" {
+    let r = idea_rig()
+    r.press_button("Style of the idea")
+    r.press_button("Long seven (7/4)")
+    r.press_button("Another melody")
+    let seeds = r.m.ideas.seeds
+    assert seeds[4] == seeds[3] && seeds[2] != seeds[3]
+    r.press_button("Second voice")
+    r.press_button("Another second voice")
+    let own = r.m.idea_notes(4)
+    r.press_button("Another melody")
+    assert r.m.idea_notes(4) == own && r.m.ideas.seeds[3] != seeds[3]
+}
+
 test "the notes added are those that were heard, and another part changes only itself" {
     let r = idea_rig()
     r.press_button("Add to song")

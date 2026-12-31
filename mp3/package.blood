@@ -1,0 +1,6 @@
+/// Writes MP3 files (MPEG-1 Layer III). Builds `mp3.wasm`.
+Package {
+    name: "mp3"
+    caps: []
+    ffi: Ffi { symbols: ["mp3_*"] }
+}
