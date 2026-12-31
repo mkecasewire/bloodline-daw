@@ -18,18 +18,18 @@ pub fn draw_granular_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     at_place(mut v, 5, 404.0, 390.0) { mut v => envelope_box(mut v, m, now, sample_stages(GRANULAR_ATTACK), 580.0, 116.0) }
     at_place(mut v, 6, 16.0, 526.0) { mut v => v.row("rest", ui.Box { h: px(120.0), gap: 36.0 }) { mut v =>
         v.col("grain", ui.Box { w: px(190.0), gap: 8.0 }) { mut v =>
-            studio_title(mut v, "Shape of a grain", 190.0)
+            sampler_heading(mut v, "Shape of a grain", 190.0)
             v.row("edge", ui.Box { h: px(KNOB_H), gap: 8.0 }) { mut v =>
                 knob(mut v, m, now, GRANULAR_EDGE, "Edge", SAMPLE_KNOB_W)
                 wave_box(mut v, "grain", [2.0 * granular_window(now, k.to_f64() / 40.0) - 1.0 for k in 0..41], .Line, 104.0, 62.0)
             }
         }
         v.col("spread", ui.Box { w: px(400.0), gap: 8.0 }) { mut v =>
-            studio_title(mut v, "Spread from grain to grain", 400.0)
+            sampler_heading(mut v, "Spread from grain to grain", 400.0)
             knob_row(mut v, m, now, [(GRANULAR_PITCH_SPREAD, "Pitch"), (GRANULAR_TIME_SPREAD, "Time"), (GRANULAR_LEVEL_SPREAD, "Level"), (GRANULAR_PAN_SPREAD, "Pan"), (GRANULAR_SEED, "Seed")], 80.0)
         }
         v.col("pitch", ui.Box { w: px(170.0), gap: 8.0 }) { mut v =>
-            studio_title(mut v, "Pitch", 170.0)
+            sampler_heading(mut v, "Pitch", 170.0)
             knob_row(mut v, m, now, [(GRANULAR_ROOT, "Root"), (GRANULAR_TUNE, "Tune")], 80.0)
         }
     } }

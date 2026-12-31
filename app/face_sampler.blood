@@ -81,6 +81,6 @@ priv fn studio_pages(mut v: ui.View<Msg>, names: [str], now: u32) {
     }
 }
 
-priv fn studio_title(mut v: ui.View<Msg>, text: str, w: f64) {
+priv fn sampler_heading(mut v: ui.View<Msg>, text: str, w: f64) {
     v.stack_at("title", text.len(), ui.Box { w: px(w), h: px(16.0) }) { mut v => write(mut v, text, 0.0, 0.0, w, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
 }

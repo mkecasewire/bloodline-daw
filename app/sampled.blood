@@ -85,6 +85,8 @@ priv struct SampledNeeds { name: str, recordings: Vec<SampledNeed> }
 /// values, 1 the texts of an SFZ instrument as JSON. False, after a notice, if it cannot be read.
 pub fn Model.open_sampled(mut m: Model, kind: u32, name: str, data: [u8], frames: u64) -> bool {
     m.stale = true
+    // A file dropped directly on the page can arrive without an Open message.
+    if !(m.menu is .Sampled) { m.sampled.target = .None }
     if m.taking() { m.notice = stop_first("add an instrument"); return false }
     let set = match read_set(kind, name, data, frames) {
         .Ok(set) => set

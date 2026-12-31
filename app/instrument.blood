@@ -79,7 +79,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     match msg {
         .Open { .. } | .SixFile { .. } => {}
         .Choose { kind } => {
-            if kind == catalog.SAMPLED { m.menu = .Sampled; return }
+            if kind == catalog.SAMPLED { sampled_command(mut m, .Open); return }
             if d.device == 0 { apply_sound(mut m, d, kind, first_offered(kind)) }
             else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, first_offered(kind)) }
         }

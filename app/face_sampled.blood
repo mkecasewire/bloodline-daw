@@ -26,12 +26,12 @@ pub fn draw_sampled_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let sliders = multisample.choices_of(x.zones()).sliders.len()
     let styles = style_keys(x)
     if sliders == 0 && styles.is_empty() {
-        at_place(mut v, 7, 236.0, 486.0) { mut v => studio_title(mut v, "The file has no sliders or playing styles of its own.", 500.0) }
+        at_place(mut v, 7, 236.0, 486.0) { mut v => sampler_heading(mut v, "The file has no sliders or playing styles of its own.", 500.0) }
         return
     }
     let page = if m.dock is .Some(d) && d.page == 1 && !styles.is_empty() || sliders == 0 { 1u32 } else { 0 }
     if sliders > 0 && !styles.is_empty() { at_place(mut v, 5, 236.0, 478.0) { mut v => studio_pages(mut v, ["Sliders of the file", "Playing styles"], page) } }
-    else { at_place(mut v, 7, 236.0, 484.0) { mut v => studio_title(mut v, if sliders > 0 { "Sliders of the file" } else { "Playing styles" }, 300.0) } }
+    else { at_place(mut v, 7, 236.0, 484.0) { mut v => sampler_heading(mut v, if sliders > 0 { "Sliders of the file" } else { "Playing styles" }, 300.0) } }
     at_place(mut v, 8 + page.to_u64(), 236.0, 510.0) { mut v => if page == 0 { sampled_face_sliders(mut v, m, now, sliders) } else { sampled_face_styles(mut v, m, now, styles) } }
 }
 

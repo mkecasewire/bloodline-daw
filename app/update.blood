@@ -348,6 +348,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    // The pinned instrument belongs to the picker only until Escape or another command closes it.
+    if !(m.menu is .Sampled) { m.sampled.target = .None }
     if m.listening.source.is_some() && !listen_valid(m) {
         if m.listening.action == .AI && !same_listen_clip(m) { m.notice = "The clip changed or was deleted. Split its parts again." }
         close_listen(mut m)
