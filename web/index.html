@@ -18,13 +18,13 @@
 </style>
 <link rel="stylesheet" href="help.css">
 <!-- The largest file. Without this the browser asks for it only after all scripts. -->
-<link rel="preload" href="app.wasm" as="fetch" crossorigin fetchpriority="high">
-<link rel="modulepreload" href="main.js">
-<script type="module">
-  import('./main.js').catch(error => {
+<link rel="preload" href="app.wasm" as="fetch" crossorigin>
+<script id="startup" type="module" src="main.js"></script>
+<script>
+  document.getElementById('startup').addEventListener('error', () => {
     document.getElementById('opening')?.remove()
     const notice = document.getElementById('error')
-    notice.textContent = 'Bloodline could not start. Reload the page to try again. ' + error.message
+    notice.textContent = 'Bloodline could not start. Reload the page to try again.'
     notice.hidden = false
   })
 </script>
