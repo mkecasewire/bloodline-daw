@@ -1,0 +1,38 @@
+# Pictures for the windows of the instruments
+
+The knobs in `web/art/` are pictures of small three-dimensional models. [Bloodshot](https://github.com/anomalyco/bloodshot)
+(MIT) renders them here, once, and the app only copies them, so they cost next to nothing while the song plays. A strip has 64
+pictures below each other, from the lowest value to the highest. The light stays where it is while the knob turns.
+
+The scenes are ours, so the pictures are too. Do not model a product that exists, and take no logo or name.
+
+## Set up, on Ubuntu 24.04 (about five minutes)
+
+Bloodshot brings its own Blood (0.0.23) in its folder `.toolchain`. It does not touch the 0.0.28 that Bloodline needs.
+
+```sh
+sudo apt-get update && sudo apt-get install -y clang-19 lld-19 glslc ffmpeg unzip pkg-config mesa-vulkan-drivers libvulkan-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev \
+  libwayland-dev libxcb1-dev libxkbcommon-dev libfontconfig-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev \
+  libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev
+git clone https://github.com/anomalyco/bloodshot ~/bloodshot
+git -C ~/bloodshot checkout 6429ad0bf40e5f36ea7e511bc113db1738f3a103
+curl -fL -o /tmp/wgpu.zip https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+mkdir -p ~/.local/opt/wgpu-29 && unzip -q /tmp/wgpu.zip -d ~/.local/opt/wgpu-29
+export PATH=/usr/lib/llvm-19/bin:$PATH
+(cd ~/bloodshot && ./scripts/bloodshot setup)
+```
+
+Clang 18 is too old for it (`#embed`). Without a graphics card it renders on the processor: about half a second for a knob of 160 pixels.
+
+## Make a strip
+
+```sh
+node art/strip.mjs ~/bloodshot knobs knob-metal 64 160 --set look=1
+```
+
+Add `--whole` and a size such as `900x500` for a case or another picture that is not round.
+
+It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
+pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB.
+A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.

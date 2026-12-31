@@ -146,7 +146,8 @@ test('the page has the same colours as the app in every theme', () => {
 test('every colour of the interface comes from the theme', () => {
   const app = new URL('../app/', import.meta.url)
   for (const name of readdirSync(app)) {
-    if (!name.endsWith('.blood') || /^themes?\.blood$|_tests\.blood$/.test(name)) continue
+    // The faces of the instruments look the same in every theme.
+    if (!name.endsWith('.blood') || /^themes?\.blood$|_tests\.blood$|^face_/.test(name)) continue
     const stray = readFileSync(new URL(name, app), 'utf8').match(/0x[\da-f]{6}\b|Color\.(srgb|from_rgb)\(/i)
     assert.equal(stray, null, `app/${name} has a colour of its own: ${stray}. Put it in app/theme.blood and app/themes.blood.`)
     // These two are dark enough for white text, so a thin bar or a border in them is lost on black.

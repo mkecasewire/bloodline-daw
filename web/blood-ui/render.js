@@ -3,6 +3,7 @@ import {
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
 import { createChanges } from './changes.js' // Bloodline
+import { paintPicture } from './pictures.js' // Bloodline
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
@@ -1376,6 +1377,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     }
     return whole.baseInterleave || whole.ovInterleave
   }
+  draw.forget = changes.forget
   return ['Canvas 2D', draw, () => {}]
 }
 
@@ -1441,6 +1443,7 @@ function paintPart(ink, r, scale) {
 // The canvas is in the state of `reset2dPaintState`.
 function paintRun(ink, r, scale) {
   if (!hasRunBox(r)) return
+  if (r.text.charCodeAt(0) === 3) return paintPicture(ink, r) // Bloodline
   if (r.text.includes(PART)) return paintPart(ink, r, scale)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
   const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
