@@ -5,7 +5,7 @@ priv fn make_room_follow(mut d: Device, mut left: [f32], mut right: [f32], key: 
     let at: u64 = 0
     while at < left.len() {
         let to = std.num.min(at + block, left.len())
-        d.process_keyed(mut left[at..to], mut right[at..to], key[at..to], key[at..to])
+        d.process_keyed(mut left[at..to], mut right[at..to], key[at..to], key[at..to], true)
         at = to
     }
 }
@@ -140,10 +140,10 @@ priv fn make_room_seconds_to(more: [(u64, f64)], share: f64, back: bool) -> f64 
     let quiet = silence(96_000)
     let l = silence(48)
     let r = silence(48)
-    if back { for i in 0..1000u64 { d.process_keyed(mut l, mut r, key[48 * i..48 * i + 48], key[48 * i..48 * i + 48]) } }
+    if back { for i in 0..1000u64 { d.process_keyed(mut l, mut r, key[48 * i..48 * i + 48], key[48 * i..48 * i + 48], true) } }
     for i in 0..2000u64 {
         let from = if back { quiet[..48] } else { key[48 * i..48 * i + 48] }
-        d.process_keyed(mut l, mut r, from, from)
+        d.process_keyed(mut l, mut r, from, from, true)
         let deep = d.reduction().to_f64() / 12.0
         if (if back { deep <= share } else { deep >= share }) { return 0.001 * (i + 1).to_f64() }
     }
