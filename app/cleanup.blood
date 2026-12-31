@@ -199,8 +199,9 @@ priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
     v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
         block(mut v, 0.0, 0.0, w, STRIP_H, rgb(TROUGH))
         if c.place is .Some((from, to)) { block(mut v, from * w, 0.0, std.f64.max(1.0, (to - from) * w), STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
-        let peaks: Vec<session.Peak> = []
-        paint_wave(mut v, m, clip, 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+        let peaks = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+        // In seconds of the clip: where it starts in the song does not matter here.
+        paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
         let clear = invisible(mut v)
         v.button_box("place", "Place that holds only noise", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
         v.describe(0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })

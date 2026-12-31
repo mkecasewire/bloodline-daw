@@ -234,7 +234,6 @@ export const ACCEPTED = [
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
   [/^phrases: (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
-  [/^phrases: Control too small: "[^"]+" \((208|312)x/, 'the last row of the list ends where the list does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
@@ -539,6 +538,16 @@ const STRETCHED = `[...document.querySelectorAll('#surface canvas')].filter((c) 
   return width && height && Math.abs(c.width / c.height / (width / height) - 1) > 0.05
 }).map((c) => 'Stretched picture: ' + c.id)`
 
+// The app catches a crash itself and tells it in a dialog, which the next Escape closes. So each one is noted as it opens.
+export function watchProblems() {
+  globalThis.problemsSeen = []
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () {
+    if (this.id === 'bloodline-problem') problemsSeen.push(this.querySelector('h2').textContent)
+    show.call(this)
+  }
+}
+
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
   const [width, height, percent] = SIZES[size]
@@ -548,6 +557,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
   const known = new Set()
   try {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchText})()
+      ;(${watchProblems})()
       localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent} }))
       addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>[data-no-text] * { color: transparent !important }</style>'))` })
     await page.resize(width, height)
@@ -600,6 +610,13 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
       } catch (error) { out.push([name, 'Could not be opened: ' + error.message]) }
       // Port 47813 is the companion app, which is not there.
       for (const error of page.errors.splice(from)) if (!error.includes(':47813')) out.push([name, 'The page reported: ' + error])
+      const problems = await page.run('problemsSeen.splice(0)')
+      for (const problem of problems) out.push([name, 'The page said: ' + problem])
+      // Nothing opens any more.
+      if (problems.includes('The editor stopped responding')) {
+        out.push([name, 'The panels after it were not looked at'])
+        break
+      }
     }
   } finally { await page.close() }
   return out
@@ -645,4 +662,15 @@ export async function plantedFaults(page, readPng) {
   const faults = textFaults(runs, readPng(await page.picture()), 4.5).join(' | ')
   const expected = 'Cut off above or below: "halved" | Cut off: "shortened" | Hard to read: "pale", 1.7 to 1 | Outside the window: "beyond" | Over each other: "one" and "two"'
   if (faults !== expected) throw Error(`Expected ${expected}. Found: ${faults}`)
+  const problems = await page.run(`(() => {
+    (${watchProblems})()
+    const dialog = document.createElement('dialog')
+    dialog.id = 'bloodline-problem'
+    dialog.innerHTML = '<h2>planted</h2>'
+    document.body.append(dialog)
+    dialog.showModal()
+    dialog.remove()
+    return problemsSeen.join()
+  })()`)
+  if (problems !== 'planted') throw Error(`Expected the dialog of a problem to be noted. Found: ${problems}`)
 }
