@@ -9,7 +9,7 @@ priv const FINISH_FILE: u32 = 150
 /// What the buttons of the panel ask for.
 @derive(Copy)
 pub enum FinishAction {
-    Ignore, Open, Target { index: u32 }, Amount { percent: u32 }, Start, Stop, Before, After, Quiet
+    Ignore, Open, IncludeMarked, Target { index: u32 }, Amount { percent: u32 }, Start, Stop, Before, After, Quiet
     Format { format: ExportFormat }, Bitrate { bitrate: u32 }, Bits { bits: u32 }
     /// Shows what the file says about the song, in the panel of the export.
     Details
@@ -32,6 +32,7 @@ priv const REPORT: u64 = 10
 
 /// The settings, and the result while there is one. It stays when the panel is closed.
 pub struct Finish {
+    pub include_marked: bool = false
     pub target: u32 = 0
     pub percent: u32 = 100
     pub format: ExportFormat = .Wav
@@ -82,12 +83,13 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
         .Open => if m.song.project().clips.is_empty() && stage is .Settings {
             m.menu = .None
             m.notice = "There is nothing to finish yet."
-        } else { m.begin_details() }
+        } else { m.begin_details(); if stage is .Settings { m.finish.include_marked = false } }
+        .IncludeMarked if stage is .Settings => m.finish.include_marked = !m.finish.include_marked
         .Target { index } => if stage is .Settings && index.to_u64() < TARGETS.len() { m.finish.target = index }
         .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 { m.finish.percent = percent }
         .Start if stage is .Settings => {
             if m.taking() { m.finish.problem = stop_first("finish the mix"); return }
-            m.finish = Finish { stage: .Mixing, revision: m.song.revision(), ..m.finish.fresh() }
+            m.finish = Finish { stage: .Mixing, include_marked: m.finish.include_marked, revision: m.song.revision(), ..m.finish.fresh() }
             m.ask(START_FINISH, (m.finish.target * 1000 + m.finish.percent).to_f64())
         }
         .Stop if stage is .Mixing | .Working => m.drop_finish()
@@ -237,7 +239,8 @@ priv const INNER_W: f64 = FINISH_W - 32.0
 
 /// Draws the panel.
 pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
-    let h = if m.finish.stage is .Ready { RESULT_H } else { FINISH_H }
+    let omissions = if m.finish.stage is .Settings { m.export_omissions() } else { ExportOmissions {} }
+    let h = if m.finish.stage is .Ready { RESULT_H } else { FINISH_H + omissions.height() }
     panel(mut v, m, (m.w - FINISH_W) / 2.0, (m.h - h) / 2.0, FINISH_W, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Clicks inside the panel must not close it.
@@ -255,6 +258,7 @@ pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
             }
             v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
                 v.space()
+                draw_omissions(mut v, omissions, m.finish.include_marked, false, true)
                 v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => finish_buttons(mut v, m) }
             }
         }
