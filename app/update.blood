@@ -328,6 +328,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
+                || m.menu is .Players && other is .Live { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
                 || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
             if !stays { m.menu = .None }
@@ -705,6 +706,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Gamepad { msg: asked } => m.on_gamepad(asked)
+        .Players { msg: asked } => on_players(mut m, asked)
         .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)

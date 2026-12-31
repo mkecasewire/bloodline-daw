@@ -93,6 +93,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CellDetails => draw_cell_details(mut v, m)
         .Assign => draw_assign(mut v, m)
         .MidiIn => midi_in_panel(mut v, m)
+        .Players => players_panel(mut v, m)
+        .PlayerTrack { player } => player_track_menu(mut v, m, player)
         .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .FlattenCells { id } => ask_flatten(mut v, m, id)
