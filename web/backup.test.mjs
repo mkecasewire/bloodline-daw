@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
 import downloads from '../desktop/downloads.cjs'
-import { alreadyHere, downloaded, groups, readBackups } from './move-songs.js'
+import { alreadyHere, broughtSummary, downloaded, groups, readBackups } from './move-songs.js'
 import { writeSettings } from './settings-file.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -376,3 +376,38 @@ test('move a multipart browser backup from Downloads twice and name missing file
     assert.ok((await readBackups(chosen.filter(file => file.name !== missing))).note.includes(missing))
   }
 })
+
+test('an empty Untitled does not hide a real Untitled, same backup twice doubles nothing, and unbrought songs are named', () => {
+  const emptyHere = [{ id: 1, name: 'Untitled', seconds: 0, changed: 5000 }]
+  const realUntitled = { name: 'Untitled', seconds: 42, changed: 1000 }
+  const secondUntitled = { name: 'Untitled', seconds: 80, changed: 2000 }
+  const emptyBackup = { name: 'Untitled', seconds: 0, changed: 3000 }
+
+  // A new app with one empty "Untitled" still ticks both real "Untitled" songs.
+  assert.equal(alreadyHere(emptyHere, realUntitled), undefined)
+  assert.equal(alreadyHere(emptyHere, secondUntitled), undefined)
+  // An empty song in the backup matches the empty song here.
+  assert.equal(alreadyHere(emptyHere, emptyBackup)?.id, 1)
+
+  // After bringing them once, bringing the same backup again matches each one and doubles nothing.
+  const afterFirst = [...emptyHere, { id: 2, ...realUntitled }, { id: 3, ...secondUntitled }]
+  assert.equal(alreadyHere(afterFirst, realUntitled)?.id, 2)
+  assert.equal(alreadyHere(afterFirst, secondUntitled)?.id, 3)
+
+  // A song with the same name but a different length or date is not treated as already here.
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 }), undefined)
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 42, changed: 9999 }), undefined)
+
+  // Closing sentence counts all backup songs and names up to five unbrought ones.
+  assert.equal(
+    broughtSummary(5, 6, ['Untitled']),
+    'Brought back 5 of 6 songs. Not brought: “Untitled”. Find them under Songs… in the project menu.',
+  )
+  assert.equal(
+    broughtSummary(1, 8, ['A', 'B', 'C', 'D', 'E', 'F', 'G']),
+    'Brought back 1 of 8 songs. Not brought: “A”, “B”, “C”, “D”, “E” and 2 more. Find them under Songs… in the project menu.',
+  )
+  assert.equal(broughtSummary(0, 1, ['Untitled']), 'Brought back 0 of 1 songs. Not brought: “Untitled”.')
+  assert.equal(broughtSummary(0, 0, []), 'Done.')
+})
+

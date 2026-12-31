@@ -64,9 +64,33 @@ export async function downloaded(desktop, files, signal) {
   return out
 }
 
-// As in the ordinary backup panel, matching names can still be selected explicitly. Include songs of length zero.
+const isEmpty = (song) => !(song.seconds > 0)
+const sameLength = (a, b) => Math.abs((a ?? 0) - (b ?? 0)) < 0.01
+const sameTime = (a, b) => !a || !b || Math.abs(a - b) < 1000
+
+/**
+ * Matches a backup song to one already here. An empty song here only counts if the backup song is empty too,
+ * and non-empty songs must share name, length, and date so a real "Untitled" or a changed version is still ticked.
+ */
 export function alreadyHere(rows, song) {
-  return rows.find(row => row.name === song.name)
+  return rows.find((row) => row.name === song.name && (
+    isEmpty(song)
+      ? isEmpty(row)
+      : !isEmpty(row) && sameLength(row.seconds, song.seconds) && sameTime(row.changed, song.changed)
+  ))
+}
+
+/** Formats the closing sentence after bringing back a backup, naming up to five songs that were not brought. */
+export function broughtSummary(added, total, skipped = []) {
+  if (!total) return 'Done.'
+  const parts = [`Brought back ${added} of ${total} songs.`]
+  if (skipped.length) {
+    const shown = skipped.slice(0, 5).map((name) => `“${name}”`).join(', ')
+    const more = skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''
+    parts.push(`Not brought: ${shown}${more}.`)
+  }
+  if (added) parts.push('Find them under Songs… in the project menu.')
+  return parts.join(' ')
 }
 
 export async function readBackups(chosen) {

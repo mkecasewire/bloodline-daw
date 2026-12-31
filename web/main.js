@@ -136,7 +136,7 @@ const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
 const { runSongFilesJob } = late(() => import('./song-files.js'))
 const { runTidyJob } = late(() => import('./tidy.js'))
-const { personalBackup, readBackups } = late(() => import('./move-songs.js'))
+const { broughtSummary, personalBackup, readBackups } = late(() => import('./move-songs.js'))
 const { chooseFile, downloads, isDue, readSong, writeBackup } = late(() => import('./backup.js'))
 const { checkBackup, createOpener } = late(() => import('./backup-check.js'))
 const { lastBackup, openBackup } = late(() => import('./backup-panel.js'))
@@ -7361,7 +7361,7 @@ async function bringVersions({ name, versions }, signal, say) {
 }
 
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
-async function bringBack({ songs, templates, sounds, settings: values }, progress, signal) {
+async function bringBack({ songs, skipped = [], templates, sounds, settings: values }, progress, signal) {
   let added = 0
   const problems = []
   if (songs.length) await switchSong(async () => {
@@ -7382,6 +7382,8 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
         }
         added++
         await store.arrange((list) => {
+          const entry = list.songs.find((x) => x.id === store.song())
+          if (entry && Number.isFinite(song.changed) && song.changed > 0) entry.changed = song.changed
           // A backup from before folders leaves the song where it was.
           const { folder = '', state = 0 } = 'folder' in song || 'state' in song ? song : list.songs.find((x) => x.id === replace) ?? {}
           return setState(list, store.song(), state) && putInFolder(list, store.song(), folder)
@@ -7422,6 +7424,6 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
-  const text = [songs.length ? `Brought back ${added} of ${songs.length} songs. Find them under Songs… in the project menu.` : 'Done.', ...problems].join(' ')
+  const text = [await broughtSummary(added, songs.length + skipped.length, skipped), ...problems].join(' ')
   return { text, now: await store.songs() }
 }
