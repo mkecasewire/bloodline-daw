@@ -96,8 +96,8 @@ pub fn Model.reduce(mut m: Model) {
 pub fn Model.refuses(m: Model, msg: Msg) -> bool {
     if !m.reduced() { return false }
     match msg {
-        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } => true
-        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .StretchMode { .. } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
+        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } | .Fade { .. } => true
+        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .StretchMode { .. } | .Layout { .. } | .Open { menu: .ClipLayout { .. } } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
@@ -181,7 +181,8 @@ pub fn Model.held_text(m: Model) -> Option<str> {
     match d.grab {
         .Header { .. } => if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { .Some(at_text(m, c.start)) } else { .None }
         .Edge { clip, right } => if m.song.clip(clip) is .Some(c) { .Some(at_text(m, if right { c.end(m.bpm()) } else { c.start })) } else { .None }
-        .Fade { clip, right } | .DetailFade { clip, right } => if m.song.clip(clip) is .Some(c) { .Some("${short_number(if right { c.fade_out } else { c.fade_in }, 2)} s") } else { .None }
+        .Fade { clip, right } | .DetailFade { clip, right } => if m.song.clip(clip) is .Some(c) { .Some("${short_number(fade_seconds(m, c, right), 2)} s") } else { .None }
+        .FadeCurve { clip, right } => if m.song.clip(clip) is .Some(c) { .Some(fade_curve_text(m, c, right)) } else { .None }
         .Level { clip, point } => if m.song.clip(clip) is .Some(c) && point < c.line.len() { .Some(gain_text(c.line[point].level)) } else { .None }
         .Seam { left } => if m.song.clip(left) is .Some(c) { .Some(at_text(m, c.end(m.bpm()))) } else { .None }
         .LoopBar => .Some("${at_text(m, p.loop_start)} \u{2013} ${at_text(m, p.loop_end)}")

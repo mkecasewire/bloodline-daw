@@ -43,15 +43,15 @@ priv fn scale_bits(k: SongKey) -> u32 {
     bits
 }
 
-priv fn is_minor(k: SongKey) -> bool { SONG_SCALES[k.scale.to_u64()].intervals().contains(3) }
+/// Whether the third note of a key is the minor one.
+pub fn is_minor(k: SongKey) -> bool { SONG_SCALES[k.scale.to_u64()].intervals().contains(3) }
 
-/// Eight chords for a beat that suit the key, those that often come after the chord before it first.
-pub fn Session.suggest_chords(s: Session, beat: f64) -> Vec<SongChord> {
-    let key = s.chord_key()
-    let minor = is_minor(key)
+/// The chord on each of the seven steps of a key, from the tonic up. They have three notes.
+pub fn key_chords(key: SongKey, beat: f64) -> Vec<SongChord> {
+    if !valid_key(key) { return [] }
     let tones = SONG_SCALES[key.scale.to_u64()].intervals()
     // Scales of five or six notes borrow the chords of plain major or minor.
-    let steps: Vec<u32> = if tones.len() == 7 { [t.to_u32() for t in tones] } else { [t for t in if minor { MINOR_STEPS } else { MAJOR_STEPS }] }
+    let steps: Vec<u32> = if tones.len() == 7 { [t.to_u32() for t in tones] } else { [t for t in if is_minor(key) { MINOR_STEPS } else { MAJOR_STEPS }] }
     let triads: Vec<SongChord> = []
     for i in 0..7u64 {
         let (third, fifth) = ((steps[(i + 2) % 7] + 12 - steps[i]) % 12, (steps[(i + 4) % 7] + 12 - steps[i]) % 12)
@@ -59,6 +59,14 @@ pub fn Session.suggest_chords(s: Session, beat: f64) -> Vec<SongChord> {
         let root = (key.tonic + steps[i]) % 12
         triads.push(SongChord { beat, length: 1.0, root, kind, bass: root })
     }
+    triads
+}
+
+/// Eight chords for a beat that suit the key, those that often come after the chord before it first.
+pub fn Session.suggest_chords(s: Session, beat: f64) -> Vec<SongChord> {
+    let key = s.chord_key()
+    let minor = is_minor(key)
+    let triads = key_chords(key, beat)
     let last: Option<SongChord> = .None
     for c in s.p.chords { if c.beat < beat - TOUCH { last = .Some(c) } }
     let fifth = (key.tonic + 7) % 12

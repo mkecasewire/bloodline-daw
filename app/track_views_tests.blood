@@ -1,0 +1,182 @@
+namespace app;
+
+// A group with two tracks and two tracks beside it, with a clip of sound on each: Band (Kick, Snare), Voice and Bass.
+priv fn views_band() -> (Rig, u32, u32, u32, u32, u32) {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "loop", 2.0)
+    let group = r.m.song.add_group("Band") ?? 0
+    let ids = [r.m.song.add_track(name) ?? 0 for name in ["Kick", "Snare", "Voice", "Bass"]]
+    for x in ids { assert r.m.song.add_clip(x, id, 0.0).is_some() }
+    for x in ids[0..2] { assert r.m.song.set_track_group(x, group) }
+    r.m.zoom = 24.0
+    r.redraw()
+    (r, group, ids[0], ids[1], ids[2], ids[3])
+}
+
+priv fn Rig.views(mut r: Rig, move msg: ViewsMsg) {
+    let _ = on(mut r.m, Msg.Views { msg }, ui.Cmds.new<Msg>())
+    r.redraw()
+}
+
+// Types into the field of the line, or into that of the panel.
+priv fn Rig.views_type(mut r: Rig, text: str) {
+    let naming = r.m.menu is .TrackViews
+    let field = if naming { r.m.views.name.clone() } else { r.m.views.field.clone() }
+    // The text replaces what is there.
+    let change = ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: field.value.len() }, text: text.clone(), time_ns: r.t, basis: .Some(field.rev) }
+    r.views(if naming { .Name { change } } else { .Type { change } })
+}
+
+// Shows the tracks of a name.
+priv fn Rig.named(mut r: Rig, text: str) {
+    r.m.views.field.set(text)
+    let ids = r.m.with_members(r.m.named_tracks(text))
+    r.m.show_only(ids, text, "none")
+    r.redraw()
+}
+
+priv fn views_rows(m: Model) -> str {
+    std.text.join([m.song.project().tracks[x.ix].name.clone() for x in m.rows()], " ")
+}
+
+priv fn views_strips(m: Model) -> str { std.text.join([m.song.project().tracks[ix].name.clone() for ix in m.desk_tracks()], " ") }
+
+test "a part of a name shows those tracks alone, in the mixer too, and one press brings all back" {
+    let (r, group, _, _, _, _) = views_band()
+    r.press_button("Tracks…")
+    r.views_type("ass")
+    assert views_rows(r.m) == "Bass" && views_strips(r.m) == "Bass"
+    assert r.m.views_text() == "“ass”: 4 of 5 tracks are hidden and still play."
+    // The group of a track need not show, and its name stands for all that is in it, even when it is folded.
+    r.m.fold(group, false)
+    r.named("snare")
+    assert views_rows(r.m) == "Snare"
+    r.named("band")
+    assert views_rows(r.m) == "Band"
+    r.m.fold(group, false)
+    assert views_rows(r.m) == "Band Kick Snare"
+    r.views(.Desk)
+    assert views_strips(r.m) == "Band Kick Snare Voice Bass" && views_rows(r.m) == "Band Kick Snare"
+    r.click_on(0, "Show all tracks")
+    assert views_rows(r.m) == "Band Kick Snare Voice Bass"
+}
+
+test "a name that no track has hides nothing and says so" {
+    let (r, _, _, _, _, _) = views_band()
+    r.press_button("Tracks…")
+    r.views_type("xyz")
+    assert r.m.hidden_count() == 0 && r.m.views.miss == "No track has “xyz” in its name."
+}
+
+test "tracks show by what they do" {
+    let (r, group, kick, snare, voice, bass) = views_band()
+    let _ = r.m.song.move_clips([c.id for c in r.m.song.project().clips if c.track == bass], 16.0, 0)
+    r.m.song.set_track_mute(snare, true)
+    r.views(.Choose { rule: .Playing })
+    assert views_rows(r.m) == "Kick Voice"
+    r.views(.Choose { rule: .Muted })
+    assert views_rows(r.m) == "Snare"
+    r.views(.Choose { rule: .Recordings })
+    assert views_rows(r.m) == "Kick Snare Voice Bass"
+    r.views(.Choose { rule: .Armed })
+    assert r.m.hidden_count() == 0 && r.m.notice == "No track is armed."
+    choose_track(mut r.m, group)
+    r.views(.Choose { rule: .Selected })
+    assert views_rows(r.m) == "Band Kick Snare"
+    let _ = r.m.song.add_note_clip(voice, "Line", 8.0, 4.0, [])
+    r.views(.Choose { rule: .Notes })
+    assert views_rows(r.m) == "Voice" && r.m.song.project().tracks.len() == 5 && kick != 0
+}
+
+test "Delete after Select all, a range and Shift leave hidden tracks alone" {
+    let (r, _, kick, _, voice, bass) = views_band()
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    r.named("k")
+    // What went out of sight is no longer selected.
+    assert r.m.picked.len() == 1
+    r.m.views.hidden.insert(voice, true)
+    r.views(.Go { at: 9 })
+    let _ = on(mut r.m, Msg.SelectAll, ui.Cmds.new<Msg>())
+    let _ = on(mut r.m, Msg.Delete, ui.Cmds.new<Msg>())
+    assert [c.track for c in r.m.song.project().clips].contains(voice) && ![c.track for c in r.m.song.project().clips].contains(kick)
+    r.m.song.undo()
+    // Kick and Bass lie side by side now. A range and Shift reach from one to the other, over the hidden ones.
+    r.m.show_only([kick, bass], "two", "")
+    r.redraw()
+    let y = r.m.lanes_y()
+    r.drag(0, (r.m.timeline_x() + 300.0, y + 40.0), (r.m.timeline_x() + 400.0, y + ROW_H + 40.0))
+    assert r.m.range is .Some(x) && x.tracks == [kick, bass]
+    choose_track(mut r.m, kick)
+    r.m.choose_more(bass, true)
+    assert r.m.chosen_tracks() == [kick, bass]
+}
+
+test "time edits and the deletion of a group ask before they reach hidden tracks" {
+    let (r, group, kick, _, voice, bass) = views_band()
+    r.m.show_only([group, voice], "two", "")
+    r.m.range = .Some(Range { from: 0.0, to: 2.0, tracks: [voice] })
+    let before = r.m.song.save()
+    let _ = on(mut r.m, Msg.Ripple { edit: .Remove }, ui.Cmds.new<Msg>())
+    r.redraw()
+    assert r.m.song.save() == before
+    assert r.m.menu is .HiddenToo
+    assert r.controls("Change all").len() == 1
+    r.press_button("Change all")
+    assert r.m.song.save() != before
+    r.m.song.undo()
+    choose_track(mut r.m, group)
+    r.m.choose_more(voice, false)
+    let _ = on(mut r.m, Msg.DeleteTrack { id: voice }, ui.Cmds.new<Msg>())
+    r.redraw()
+    assert r.m.menu is .HiddenToo && r.m.song.track(kick).is_some()
+    r.press_button("Delete all")
+    assert [t.id for t in r.m.song.project().tracks] == [bass]
+}
+
+test "a new track shows in a view, a deleted one leaves it, and tracks and clips move past hidden ones" {
+    let (r, _, kick, _, voice, bass) = views_band()
+    r.m.show_only([voice, bass], "two", "")
+    r.m.new_track(false)
+    assert views_rows(r.m) == "Voice Bass Track 6"
+    let made = r.m.song.project().tracks[5].id
+    r.m.show_only([kick, bass, made], "three", "")
+    choose_track(mut r.m, made)
+    r.m.carry_track(false)
+    assert views_rows(r.m) == "Kick Track 6 Bass"
+    // Down from Kick goes to the next one in sight.
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.track == kick]
+    let clip = r.m.picked[0]
+    let _ = on(mut r.m, Msg.MoveSelection { direction: .Down, fine: false }, ui.Cmds.new<Msg>())
+    assert r.m.song.clip(clip) is .Some(c) && c.track == made
+    r.m.song.delete_track(bass)
+    r.m.prune()
+    assert views_rows(r.m) == "Kick Track 6" && r.m.hidden_count() == 3
+    // The search goes to a hidden track by showing it.
+    r.m.show_track(voice)
+    assert views_rows(r.m).contains("Voice")
+}
+
+test "eight views stay under a name and come back with the song" {
+    let (r, _, _, _, voice, bass) = views_band()
+    r.named("voice")
+    r.views(.Naming)
+    r.views_type("Lead")
+    r.views(.Keep)
+    assert r.m.views.kept == [KeptView { name: "Lead", tracks: [voice] }] && r.m.effects.any({ x => x.0 == KEEP_VIEWS })
+    r.views(.All)
+    r.key(ALT, 49.0)
+    assert views_rows(r.m) == "Voice"
+    for i in 0..8 {
+        r.m.show_only([bass], "x", "")
+        r.m.views.name.set("View $i")
+        r.m.keep_view()
+    }
+    assert r.m.views.kept.len() == 8 && r.m.notice.starts_with("A song keeps up to 8 views.")
+    r.views(.Drop { at: 0 })
+    assert r.m.views.kept.len() == 7
+    let saved = std.json.encode(r.m.views.kept)
+    let handle = open_surface(1440.0, 900.0, false)
+    assert app_use_track_views(handle, std.bytes.of_str(saved)) && !app_use_track_views(handle, std.bytes.of_str("[{}]"))
+    let out = Vec.filled(saved.len(), 0u8)
+    assert app_track_views(handle, mut out[0..]) == saved.len().to_u32() && out == std.bytes.of_str(saved)
+}

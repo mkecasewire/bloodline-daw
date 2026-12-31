@@ -22,7 +22,7 @@ priv fn clip_rows_of(s: Session) -> Vec<str> {
 // The first that the host should be making.
 priv fn next_of(mut s: Session, beat: f64) -> Option<Stretch> {
     let list = s.next_stretches(beat, 1).list
-    if list.is_empty() { .None } else { .Some(list[0].what) }
+    if list.is_empty() { .None } else { .Some(list[0].what.clone()) }
 }
 
 // Makes all that is missing, and returns how much it was.
@@ -116,9 +116,9 @@ test "what is being made is replaced only when nobody needs it" {
     s.set_clip_tempo(8, 60.0)
     s.begin()
     s.move_clips([4], 20.0, 0)
-    assert next_of(mut s, 0.0) == .Some(first)
+    assert next_of(mut s, 0.0) == .Some(first.clone())
     s.commit()
-    assert next_of(mut s, 0.0) == .Some(first)
+    assert next_of(mut s, 0.0) == .Some(first.clone())
     s.set_bpm(100.0)
     let second = next_of(mut s, 0.0) ?? return assert false
     assert second.id != first.id && !s.end_stretch(first.id, 1000) && s.stretches().is_empty()

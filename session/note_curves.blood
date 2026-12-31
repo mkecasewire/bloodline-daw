@@ -118,7 +118,7 @@ pub fn Session.own_curves(mut s: Session, xs: [notes.Note], curves: [NoteCurves]
 
 /// Whether the instrument of a track bends each of its notes on its own. Effects on notes, plugins and hardware synths do not.
 pub fn bends_each(t: Track) -> bool {
-    t.instrument is .Some(d) && !throws_once(t) && (d.kind == catalog.SYNTH || d.kind == catalog.FM || d.kind == catalog.WAVETABLE || d.kind == catalog.SAMPLER)
+    t.instrument is .Some(d) && !throws_once(t) && (d.kind == catalog.SYNTH || d.kind == catalog.FM || d.kind == catalog.WAVETABLE || d.kind == catalog.PHASEBEND || d.kind == catalog.SAMPLER)
 }
 
 priv fn count_points(table: Vec<KeptCurves>, xs: [notes.Note]) -> u64 {

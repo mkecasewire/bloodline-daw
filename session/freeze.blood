@@ -136,6 +136,8 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
     made.tuning = p.tuning.clone()
+    made.key = p.key
+    made.chords = p.chords.clone()
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
@@ -165,6 +167,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         add_unheard(mut made, FIRST_RENDER, keys.tracks)
+        take_fader(s.p, mut made)
     }
     add_note_sources(s.p, mut made)
     write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
@@ -421,6 +424,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
     let audible = heard(song, targets(song))
+    let sides = fading_sides(song)
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
@@ -434,6 +438,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.group) { t.group = 0 }
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
+        t.side = if level { sides[i] } else { .None }
         if !level {
             t.gain = 1.0
             t.pan = 0.0
@@ -443,15 +448,17 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         made.tracks.push(move t)
     }
     made.clips = [c.clone() for c in song.clips if has(ids, c.track)]
+    take_fader(p, mut made)
     prune_lanes(mut made)
     made
 }
 
-// Stands for the tuning and all that can be heard of the tracks that a track follows or takes notes from, 0 if there are none. Names, colours, ids and the order
+// Stands for the tuning, the chords if notes follow them, and all that can be heard of the tracks that a track follows or takes notes from, 0 if there are none. Names, colours, ids and the order
 // of tracks do not count, and neither does it whether they are frozen.
 priv fn key_mark(p: Project, track: u32) -> u64 {
     let song = mark_song(p, track)
-    if song.tracks.is_empty() && song.tuning.is_none() { return 0 }
+    let chords = song.tracks.view_of().any({ t => follows_chords(t) }) || (track_index(p, track) is .Some(i) && follows_chords(p.tracks[i]))
+    if song.tracks.is_empty() && song.tuning.is_none() && !chords { return 0 }
     song.bpm = Tempo.steady(DEFAULT_BPM)
     song.tracks.sort_by { a, b => a.id.cmp(b.id) }
     let rows = [(song.tracks[i].id, i.to_u32() + 1) for i in 0..song.tracks.len()]
@@ -480,14 +487,14 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None; c.link = .None }
     song.video = .None
-    // Chords change no sound.
-    song.chords.clear()
+    // Without that, they change no sound.
+    if chords { song.key = p.key; song.chords = p.chords.clone() }
     song.mixes = []
     song.mix_devices = []
     song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

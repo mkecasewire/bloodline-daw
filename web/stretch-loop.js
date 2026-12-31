@@ -15,6 +15,38 @@ export function partFrames({ from, dur }, { rate, channels: [{ length }] }) {
   return { start, count: Math.max(1, Math.min(length - start, Math.round(dur * rate))) }
 }
 
+/**
+ * How a recording goes through its stretched copy, both in frames of `rate`: `result` and `source` turn a frame of one into that of
+ * the other. With a `map`, pairs of seconds in the recording and in the result from 0 on, the speed changes on the way.
+ */
+export function wayThrough({ speed, map = [] }, rate) {
+  if (!map.length) return { result: (frame) => frame / speed, source: (frame) => frame * speed, part: () => [] }
+  const last = map.length / 2 - 2
+  const along = (from, to) => {
+    // Mostly asked for one frame after the other.
+    let i = 0
+    return (frame) => {
+      const at = frame / rate
+      while (i < last && map[2 * i + 2 + from] <= at) i++
+      while (i > 0 && map[2 * i + from] > at) i--
+      const [a, b] = [2 * i, 2 * i + 2]
+      return (map[a + to] + ((at - map[a + from]) * (map[b + to] - map[a + to])) / (map[b + from] - map[a + from])) * rate
+    }
+  }
+  const [result, source] = [along(0, 1), along(1, 0)]
+  return {
+    result, source,
+    /** The map of a piece of the recording between two of its frames. */
+    part(first, end) {
+      const start = [first / rate, result(first) / rate]
+      const pairs = [start]
+      for (let i = 0; i < map.length; i += 2) if (map[i] * rate > first + 1 && map[i] * rate < end - 1) pairs.push([map[i], map[i + 1]])
+      pairs.push([end / rate, result(end) / rate])
+      return pairs.flatMap(([from, to]) => [from - start[0], to - start[1]])
+    },
+  }
+}
+
 /** A crossfade from `old` to `next`, channels of one length, that keeps the level however alike the two are. */
 export function blend(old, next) {
   const [{ length }] = old
@@ -65,7 +97,7 @@ const READ = 1 << 16
 
 /**
  * Begins to stretch a recording of `frames` frames with `sides` channels, exactly as `stretch` does at once. `module` is
- * stretch.wasm. Returns `step(channels)`, which takes the next frames of the recording and returns those of the result that
+ * stretch.wasm. A `change.map` as in `wayThrough` takes the place of `change.speed`. Returns `step(channels)`, which takes the next frames of the recording and returns those of the result that
  * they complete, perhaps none, without the first `skip` and up to `count`. For a `change.loop` there is one step, with the
  * window of the loop, that returns one cycle.
  */
@@ -75,9 +107,13 @@ export function openStretch({ module, change, rate, sides, frames, skip = 0, cou
     return (channels) => stretchLoop({ ...change, from: 0 }, { rate, channels }, run)
   }
   const x = instantiate(module)
+  const { speed, map = [] } = change
   const voice = change.mode === VOICE && change.semitones !== 0
-  const open = change.mode === DRUMS ? x.stretch_drums : x.stretch_open
-  const handle = open(rate, change.speed, voice ? 0 : change.semitones, frames)
+  const semitones = voice ? 0 : change.semitones
+  const drums = change.mode === DRUMS
+  const handle = map.length || drums
+    ? lend(x, [Float64Array.from(map)], (ptr, length) => drums ? x.stretch_drums(rate, speed, ptr, length, semitones, frames) : x.stretch_open_map(rate, ptr, length, semitones, frames))
+    : x.stretch_open(rate, speed, semitones, frames)
   if (!handle) throw Error('its tempo or pitch is beyond what Bloodline can do')
   const outs = Array.from({ length: sides }, () => alloc(x, READ * 4))
   const step = (channels) => {

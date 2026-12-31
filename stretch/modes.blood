@@ -1,15 +1,11 @@
 /// Extra ways to play a clip, using the same splicer and voice correction as the other tools.
 namespace stretch
 
-/// Start the drum splicer with the same feed and read contract as stretch_open.
+/// Start the drum splicer with the same feed and read contract as stretch_open. `map` is that of stretch_open_map, or empty for one speed.
 @export("stretch_drums")
-pub fn stretch_drums(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64 {
+pub fn stretch_drums(rate: f32, speed: f64, map: [f64], semitones: f64, frames: u32) -> u64 {
     if !(speed >= 0.25 && speed <= 4.0) { return 0 }
-    let .Some(s) = Stretcher.new(Settings {
-        rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones, mode: .Rhythm
-    }) else { return 0 }
-    if s.out_frames() == 0 || s.out_frames() > std.u32.MAX.to_u64() { return 0 }
-    std.hot.box_new<Stretcher>(move s)
+    keep(Stretcher.along(Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones, mode: .Rhythm }, map))
 }
 
 /// Shift a sung line without resampling the throat resonances. Consonants and breaths keep their pitch.
