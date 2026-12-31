@@ -74,10 +74,16 @@ pub fn button(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: f64, h: 
 
 /// A button showing `text`, named `label` for screen readers.
 pub fn value_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, font: ui.Font, move msg: Msg) {
+    value_button_with(mut v, key, label, text, look, w, h, font, move msg) { _ => () }
+}
+
+/// The same, where `more` says more about the button just drawn.
+pub fn value_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, font: ui.Font, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(0, text)
+        more(mut v)
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font, pad: ui.Insets.xy(if font.align is .Left { 6.0 } else { 0.0 }, 0.0) })
         v.text_box("text", text, .Fill, .Fill, ink)
         v.decorative()
@@ -86,10 +92,16 @@ pub fn value_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: 
 
 /// A button with one letter on it, named `label` for screen readers.
 pub fn letter_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    letter_button_with(mut v, key, label, text, look, w, h, move msg) { _ => () }
+}
+
+/// The same, where `more` says more about the button just drawn.
+pub fn letter_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(if look is .Plain { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        more(mut v)
         let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
@@ -252,7 +264,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
 pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: str, area: Area) {
     let clear = invisible(mut v)
     v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
-    describe_slider(mut v, if area is .Fader { .. } { fader_at(m.knob(knob)) } else { slider_at(knob, m.knob(knob)) }, text)
+    describe_slider_about(mut v, if area is .Fader { .. } { fader_at(m.knob(knob)) } else { slider_at(knob, m.knob(knob)) }, text, m.about(topic_of_knob(knob)))
     for shift in [false, true] {
         v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
         v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
@@ -346,6 +358,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }
         .Up { .. } => .Send(.Touch { area, t: Touch { phase: .Up, ..t } })
+        .Focus => heed_focus(m, area, true)
+        .Blur => heed_focus(m, area, false)
         .Cancel => .Send(.Touch { area, t: Touch { phase: .Cancel, ..t } })
         .Leave => if m.hover is .None || m.drag.is_some() { .Pass } else { .Send(.Hover { grab: .None }) }
         _ => .Pass

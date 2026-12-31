@@ -1242,6 +1242,7 @@ app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool 
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
+app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
@@ -2728,6 +2729,14 @@ Whatever a person can newly do gets an entry in `docs/guide/new.md`, under its d
 try it, and a button `[Name of the command](app)` where the search has one. `web/help.js` compares the bold sentences with those
 in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
 stored and nothing is told. `app/news.blood` shows the line in the status bar.
+
+### What a control does
+
+Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
+mixer and the clip are in `app/explain.blood`. While **Explain** is on, the status bar shows the text of the control under the
+pointer or the keyboard, and the control has it as its description. The bar is two lines high while the effects, an instrument,
+the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`. The host keeps the
+choice in the setting `explain`; it is on until somebody turns it off.
 
 ### Themes and size
 

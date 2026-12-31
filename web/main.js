@@ -1177,6 +1177,8 @@ try {
   }
   sendTrackViews()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  // Controls are explained until somebody turns that off.
+  opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -2060,6 +2062,7 @@ function saveBeforeLeaving() {
   if (json.length) store.leave(json)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
+  settings.set('explain', !!exports.app_explain(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
@@ -4197,7 +4200,7 @@ async function saveBackup(progress, signal) {
       songs, open, signal,
       read: (id) => readBackupSong(store, id),
       sounds: await mySounds.file(),
-      settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
+      settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -4269,6 +4272,7 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
+    if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
   const text = [songs.length ? `Brought back ${added} of ${songs.length} songs. Find them under Songs… in the project menu.` : 'Done.', ...problems].join(' ')

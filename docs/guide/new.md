@@ -18,6 +18,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
   dotted, in time with the song. Press harder for louder hits, and record them exactly on the grid. [Repeat held keys](app) Read more
   in [Play an instrument](playing.md).
+- **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
+  you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
+  [Explain controls on or off](app) Read more in [Your first song](README.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
