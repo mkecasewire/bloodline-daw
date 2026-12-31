@@ -118,18 +118,18 @@ async function fill(user, count, seconds) {
   }, count)
 }
 
-test('all songs come back in an empty browser, equal by checksum', async ({ browser }) => {
+test('20 songs come back in an empty browser, equal by checksum', async ({ browser }) => {
   const from = await visitor(browser)
-  await fill(from, 4, 2)
+  await fill(from, 20, 1)
   const before = await from.songs()
-  expect(before.length).toBe(4)
+  expect(before.length).toBe(20)
   await from.app()
   await from.panel()
   const waiting = from.page.waitForEvent('download')
   await from.page.getByRole('button', { name: 'Back up', exact: true }).click()
   const path = test.info().outputPath('all.bloodbackup')
   await (await waiting).saveAs(path)
-  await expect(from.page.locator('#backup [data-status]')).toContainText('Backed up 4 of 4 songs')
+  await expect(from.page.locator('#backup [data-status]')).toContainText('Backed up 20 of 20 songs')
   await from.page.screenshot({ path: test.info().outputPath('done.png') })
 
   const to = await visitor(browser)
@@ -139,10 +139,10 @@ test('all songs come back in an empty browser, equal by checksum', async ({ brow
   const chooser = to.page.waitForEvent('filechooser')
   await to.page.getByRole('button', { name: 'Bring songs back…' }).click()
   await (await chooser).setFiles(path)
-  await expect(to.page.locator('#backup li')).toHaveCount(4)
+  await expect(to.page.locator('#backup li')).toHaveCount(20)
   await to.page.screenshot({ path: test.info().outputPath('choose.png') })
   await to.page.getByRole('button', { name: 'Bring back', exact: true }).click()
-  await expect(to.page.locator('#backup [data-status]')).toContainText('Brought back 4 of 4 songs')
+  await expect(to.page.locator('#backup [data-status]')).toContainText('Brought back 20 of 20 songs')
   expect((await to.songs()).filter(({ audio }) => audio.length)).toEqual(before)
   expect([...from.errors, ...to.errors]).toEqual([])
 
