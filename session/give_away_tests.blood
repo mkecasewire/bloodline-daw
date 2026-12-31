@@ -113,3 +113,28 @@ test "a copy to give away keeps the windows of cells, pads and zones at the same
     let _ = s.leave_unheard()
     assert s.given_parts(1) == .Some([(8000, 12000), (18000, 22000), (32000, 48000), (64000, 64000)])
 }
+
+test "the shared copy silences unused layers and pads switched away from their samples" {
+    let s = fixture()
+    let kit = s.set_instrument(1, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(kit, 1, 1) && s.set_device_param(kit, 0, 6.0)
+    assert s.set_device_sample(kit, 8, 1) && s.set_device_param(kit, catalog.PAD_PARAMS, 0.0)
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(64000, 64000)])
+}
+
+test "the shared copy keeps places played through a macro and rounds the clip as the engine does" {
+    let s = fixture()
+    let clip = s.add_clip(1, 1, 0.0) ?? 0
+    assert clip != 0
+    s.p.clips[0].offset = 0.25 / 8000.0
+    s.p.clips[0].dur = 8000.30 / 8000.0
+    let sampler = s.set_instrument(2, catalog.SAMPLER) ?? 0
+    assert s.set_device_sample(sampler, 0, 1) && s.set_device_param(sampler, catalog.SAMPLER_START, 0.75)
+    let start = Control { track: 2, target: sampler, param: catalog.SAMPLER_START }
+    let lane = s.move_by(start, .None, .None) ?? start
+    assert lane.target == 0 && s.set_way(start, 0.0, 1.0)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.5 }, Point { beat: 1.0, value: 0.75 }])
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(0, 8000), (32000, 64000)])
+}

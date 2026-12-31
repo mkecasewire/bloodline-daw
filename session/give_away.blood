@@ -41,7 +41,10 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
     let fades = heard_clips(s.samples, s.p)
     let devices = all_devices(s.p)
     for d in s.p.mix_devices { devices.push(d.clone()) }
-    let parts = [heard_parts(s, k, fades, devices) for k in 0..s.samples.len()]
+    let parts = if has_macros(s.p) {
+        let expanded = without_macros(s.p)
+        [heard_parts(s, k, fades, devices, expanded) for k in 0..s.samples.len()]
+    } else { [heard_parts(s, k, fades, devices, s.p) for k in 0..s.samples.len()] }
     s.given = []
     for k in 0..parts.len() {
         s.samples[k].covers = .None
@@ -117,10 +120,11 @@ priv fn limit_of(d: Device, param: u32, low: bool, p: Project) -> f64 {
             for pt in l.points { value = if low { std.f64.min(value, pt.value) } else { std.f64.max(value, pt.value) } }
         }
     }
+    let .Some(knob) = catalog.param(d.kind, param) else { return value }
     for m in d.motions {
-        if m.param == param { value += if low { -m.depth.abs() } else { m.depth.abs() } }
+        if m.param == param { value += (knob.max - knob.min) * if low { -m.depth.abs() } else { m.depth.abs() } }
     }
-    std.f64.clamp(value, 0.0, 1.0)
+    std.f64.clamp(if knob.whole { std.f64.round(value) } else { value }, knob.min, knob.max)
 }
 
 priv fn instrument_parts(mut parts: Vec<(u64, u64)>, d: Device, x: Sample, p: Project) {
@@ -147,6 +151,10 @@ priv fn instrument_parts(mut parts: Vec<(u64, u64)>, d: Device, x: Sample, p: Pr
         if d.samples[slot] != x.id { continue }
         let pad = d.kind == catalog.DRUMS
         let start = if pad { slot.to_u32() / catalog.PAD_LAYERS * catalog.PAD_PARAMS + 2 } else { catalog.SAMPLER_START }
+        if pad {
+            let layer = slot.to_u32() % catalog.PAD_LAYERS
+            if limit_of(d, start - 2, false, p) < catalog.PAD_SAMPLE.to_f64() || layer >= limit_of(d, start + 9, false, p).to_u32() { continue }
+        }
         let from = limit_of(d, start, true, p)
         let to = limit_of(d, start + 1, false, p) + if pad { limit_of(d, start, false, p) } else { 0.0 }
         let a = (from * x.frames.to_f64() + if pad { 0.0 } else { 0.5 }).to_u64()
@@ -163,7 +171,7 @@ priv fn instrument_parts(mut parts: Vec<(u64, u64)>, d: Device, x: Sample, p: Pr
     }
 }
 
-priv fn heard_parts(s: Session, k: u64, fades: [Heard], devices: [Device]) -> (Vec<(u64, u64)>, bool) {
+priv fn heard_parts(s: Session, k: u64, fades: [Heard], devices: [Device], automated: Project) -> (Vec<(u64, u64)>, bool) {
     let x = s.samples[k]
     let id = x.id
     let parts: Vec<(u64, u64)> = []
@@ -173,14 +181,20 @@ priv fn heard_parts(s: Session, k: u64, fades: [Heard], devices: [Device]) -> (V
         if !has(d.samples, id) { continue }
         if d.kind != catalog.SAMPLED && d.kind != catalog.DRUMS && d.kind != catalog.SAMPLER { stays = true; continue }
         length = true
-        instrument_parts(mut parts, d, x, s.p)
+        instrument_parts(mut parts, d, x, automated)
     }
     for i in 0..s.p.clips.len() {
         let c: view Clip = s.p.clips[i]
         if c.sample != id { continue }
         let fade = if fades.is_empty() { Heard {} } else { fades[i] }
         let a = given_frame(x, c.offset - c.played_in(0.0, fade.before, true, s.p.bpm))
-        let b = given_frame(x, c.offset + c.dur + c.played_in(c.dur, fade.after, false, s.p.bpm))
+        let b = if c.tempo == 0.0 && c.pitch == 0.0 {
+            // The plan rounds both timeline edges separately from the offset in the recording.
+            let start = std.f64.max(0.0, beats_to_seconds(c.start, s.p.bpm) - fade.before)
+            let first = (start * x.rate + 0.5001).to_u64()
+            let until = ((start + c.dur + fade.before + fade.after) * x.rate + 0.5001).to_u64()
+            std.num.min(x.frames, a + (until - first))
+        } else { given_frame(x, c.offset + c.dur + c.played_in(c.dur, fade.after, false, s.p.bpm)) }
         if a < b { parts.push((a, b)) }
         if c.tempo != 0.0 || c.pitch != 0.0 { length = true }
     }
