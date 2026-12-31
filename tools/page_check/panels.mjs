@@ -152,6 +152,7 @@ export const PANELS = [
   panel('web effect', audio, 'Web effect…'),
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
+  panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),

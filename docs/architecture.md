@@ -36,6 +36,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
+| `beatbox/` | Blood package, used by `listen/` | the hits of beatboxing or taps, sorted into sounds, and their tempo |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `score/` | pure Blood package | turning notes into sheet music and writing MusicXML |
@@ -1568,6 +1569,9 @@ have is split in pauses in the same undo step.
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
 
+Turn into drums: `300` listens to the clip in its argument (0 stops and forgets it); `301` plays the group in its argument, counted from 1.
+See “Drums from the mouth”.
+
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After, 3 what a repair removed: Before minus After).
@@ -2006,6 +2010,21 @@ the sound over if less than −0.1 of the most is left. Both return the numbers 
 A chosen sound comes into the project at once through a built-in wish with the goal `Support`, and goes again if it is not used.
 Apply makes everything in one undo step: a track with a drum machine whose first pad starts where the sound begins, the gain, pan and delay
 of the original, a Stereo tool that inverts both channels if needed, and one note clip. The lines over the clips come from `Model.support_marks`.
+
+## Drums from the mouth
+
+`app/beatbox.blood` holds "Turn into drums…". `web/beatbox.js` hears the part that the clip plays in a worker with `listen.wasm`:
+
+```
+beatbox_hear(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+```
+
+It writes the spoken tempo (0 if none), a time in seconds on its grid of sixteenths, the number of groups and the likely drum of each
+(0 kick, 1 snare, 2 clap, 3 closed and 4 open hat), then seconds, length, peak and group for each hit. It returns the numbers needed,
+0 if refused, and writes only if `out` holds them. `beatbox/` finds the hits in 14 bands together, so "ka" is one hit, and joins
+those that sound alike until the next join would be much wider than the last. Groups are named by comparing them from dark to bright.
+`app_beatbox_hits` takes the answer; an empty one says that the recording could not be heard. The page keeps the sound to play a group.
+With the spoken tempo, the beats of the hits are counted in it and the clip then follows the song.
 
 ## A new beat from a loop
 

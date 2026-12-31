@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to each
+  sound and choose its drum. Read more in [Ideas](ideas.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

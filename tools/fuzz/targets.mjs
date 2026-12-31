@@ -487,6 +487,7 @@ const CALLS = {
     app_support_hits: ['h', 'id', 'map'],
     app_support_fit: ['h', 'id', 'map'],
     app_support_failed: ['h'],
+    app_beatbox_hits: ['h', 'id', 'map'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_listen: ['h', 'id', 'time', 'plan'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
