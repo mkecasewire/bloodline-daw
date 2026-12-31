@@ -1,5 +1,6 @@
 // Stems from the real engine.wasm, compared with a mix from the same engine.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Engine } from './engine.js'
@@ -165,6 +166,37 @@ test('stems added together are the mix, in every format and range', async () => 
   assert.ok(difference(loop.stems, mix(SONG, 0.5, 0.75 * RATE)) < 1e-6)
   const selection = await run({ bits: 32, range: [0.3, 0.7] })
   assert.ok(difference(selection.stems, mix(SONG, 0.3, 0.4 * RATE)) < 1e-6)
+})
+
+test('FLAC, AIFF and MP3 hold the same sound as WAV, are as long and named after their format', async (t) => {
+  const fetched = globalThis.fetch
+  globalThis.fetch = async () => new Response(await readFile(new URL('../dist/mp3.wasm', import.meta.url)))
+  t.after(() => (globalThis.fetch = fetched))
+  const made = async (format, options) => {
+    const files = await unzip((await exportStems({ module, rate: RATE, plan: SONG, saved: NAMES, sample, format, ...options })).file)
+    return { note: new TextDecoder().decode(files.get('About these stems.txt')), files: [...files].filter(([name]) => !name.endsWith('.txt')) }
+  }
+  const pcm = (await made('wav')).files.map(([, bytes]) => Buffer.from(bytes.subarray(44)))
+  assert.ok(pcm.every((data) => data.length === 2 * RATE * 6))
+  // 32 bits are remembered from a WAV, and a FLAC has 24.
+  const flac = await made('flac', { bits: 32 })
+  assert.deepEqual(flac.files.map(([name]) => name), ['01 Drums.flac', '02 Bass.flac', '04 Lead.flac'])
+  // A FLAC file has the MD5 of its sound.
+  for (const [i, [, bytes]] of flac.files.entries()) assert.equal(Buffer.from(bytes.subarray(26, 42)).toString('hex'), createHash('md5').update(pcm[i]).digest('hex'))
+  for (const [i, [name, bytes]] of (await made('aiff')).files.entries()) {
+    assert.match(name, /\.aiff$/)
+    const data = Buffer.from(bytes)
+    const from = data.indexOf('SSND') + 16
+    const sound = data.subarray(from, from + pcm[i].length)
+    for (let at = 0; at < sound.length; at += 3) sound.subarray(at, at + 3).reverse()
+    assert.ok(sound.equals(pcm[i]))
+  }
+  const mp3 = await made('mp3', { bitrate: 128000 })
+  assert.match(mp3.note, /Stereo MP3, 48000 Hz, 128 kbit\/s/)
+  for (const [name, bytes] of mp3.files) {
+    assert.match(name, /\.mp3$/)
+    assert.ok(Math.abs(bytes.length - 2 * 16000) < 2000, `${bytes.length} bytes`)
+  }
 })
 
 test('all tracks can be exported, muted ones as they would sound', async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createLastPlayed } from './last-played.js'
+import { createLastPlayed, createPlayedTrack } from './last-played.js'
 
 // A song at 120 beats a minute; `loop` in seconds.
 function memory(loop = null) {
@@ -133,4 +133,16 @@ test('hits of a held key that repeats are marked and end as they began', () => {
   const x = memory()
   for (const [type, time] of [['on', 1], ['off', 2]]) x.last.note({ type, pitch: 42, velocity: 0.5, time, track: 1, repeats: true })
   assert.deepEqual(x.last.offer().events, [[1, 0, 170, 0.5], [0, 1, 170, 0]])
+})
+
+test('the track that was played last is found again for its own song', () => {
+  const kept = new Map()
+  const settings = { get: (key) => kept.get(key), set: (key, value) => kept.set(key, value) }
+  const played = createPlayedTrack(settings)
+  played.note(7, { type: 'on', track: 3 })
+  played.note(7, { type: 'on', track: 5 })
+  played.note(7, { type: 'off', track: 3 })
+  played.note(undefined, { type: 'on', track: 9 })
+  const reloaded = createPlayedTrack(settings)
+  assert.deepEqual([reloaded.of(7), reloaded.of(8), reloaded.of(undefined)], [5, 0, 0])
 })
