@@ -29,7 +29,14 @@ const TOOLS = {
   'split repeat': { run: listen(3, 2) },
   tune: { wasm: 'tune', sing: true, async run(it) {
     const settings = { root: 0, steps: 0b101010110101, own: [], strength: 1, glide: 0.1, vibrato: 0 }
-    return (await it.load('tune-worker.js')).tuneClip(it.x, { settings, ...it.clip }, it.progress)
+    const { rate, channels, dur } = it.clip
+    const out = channels.map((c) => new Float32Array(c.length))
+    const result = await (await it.load('tune-worker.js')).tuneClip(it.x, { settings, rate, frames: channels[0].length, dur }, {
+      read: (from, to) => channels.map((c) => c.subarray(from, to)),
+      write: (at, piece) => piece.forEach((part, i) => out[i].set(part, at)),
+      progress: it.progress,
+    })
+    return { channels: out, ...result }
   } },
   ...Object.fromEntries(['noise', 'hum', 'clicks', 'pauses'].map((kind) => [`clean ${kind}`, { wasm: 'repair', async run(it) {
     const settings = { kind, amount: 0.8, from: 0, to: 0 }

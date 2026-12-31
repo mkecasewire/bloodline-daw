@@ -1,0 +1,432 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// Drum kits. Each drum is a sine that drops, some filtered noise and some ringing metal, all
+/// worked out as it plays. A row of short words describes one drum:
+///
+/// `f` Hz of the tone, `s` semitones it falls from, `q` seconds of that fall, `t` how loud the
+/// tone is, `d` its seconds to fade, `y` its shape (0 sine, 1 triangle, 2 square, 3 stepped),
+/// `n` how loud the noise is, `e` its seconds to fade, `c` Hz of its filter, `b` which side the
+/// filter keeps (0 low, 1 the middle, 2 high), `z` Hz of a game console's noise instead of white,
+/// `m` how loud the metal is, `u` its Hz, `k` a click, `g` grit, `x` how many hands clap, and
+/// `v` how loud it all is.
+namespace drip
+
+pub const KIT_COUNT: i32 = 12
+
+pub const CLOSED_HAT: i32 = 4
+
+pub const OPEN_HAT: i32 = 5
+
+/// In order: kick, snare, rim, clap, closed hat, open hat, tom, crash, ride, cowbell, shaker.
+const KITS: [[str; 11]; 12] = [
+    // soft clay
+    [
+        "f50 s26 q.07 t95 d.42 k20 n8 e.02 c2500 v95",
+        "f185 s7 q.05 t55 d.16 n60 e.22 c2600 b1 v85",
+        "f820 s4 q.01 t60 d.05 n25 e.02 c3500 b1 v70",
+        "n90 e.2 c1500 b1 x3 v80",
+        "n40 e.06 c8000 b2 m25 u540 v55",
+        "n40 e.42 c7500 b2 m25 u540 v52",
+        "f110 s9 q.12 t85 d.38 n10 e.05 c1800 v80",
+        "n55 e1.7 c5200 b2 m30 u470 v55",
+        "n12 e1.1 c7000 b2 m50 u620 v48",
+        "f560 y1 t60 d.16 m0 k10 v55",
+        "n55 e.09 c6200 b1 v50",
+    ],
+    // round eight
+    [
+        "f44 s22 q.05 t100 d1.3 k8 v100",
+        "f178 s4 q.03 t60 d.16 n62 e.24 c4200 b2 v82",
+        "f1650 t50 d.035 n12 e.01 c1700 b1 v75",
+        "n100 e.3 c1050 b1 x3 v85",
+        "m62 u520 e.055 c8800 b2 v58",
+        "m62 u520 e.55 c8300 b2 v55",
+        "f98 s5 q.16 t95 d.55 n5 e.12 c700 v88",
+        "m60 u430 n30 e2.2 c5600 b2 v50",
+        "m62 u480 e1.0 c7800 b2 v46",
+        "f540 y2 t34 d.26 g10 v50",
+        "n50 e.05 c7400 b2 v52",
+    ],
+    // big nine
+    [
+        "f49 s34 q.08 t100 d.55 k50 g25 n10 e.015 c3500 v98",
+        "f195 s8 q.04 t58 d.13 n78 e.25 c3000 b2 g10 v88",
+        "f500 y1 t60 d.03 n20 e.02 c2500 b1 g30 v78",
+        "n100 e.22 c1250 b1 x4 g15 v86",
+        "m50 u610 n40 e.07 c8200 b2 v60",
+        "m50 u610 n40 e.5 c7600 b2 v58",
+        "f104 s11 q.12 t95 d.42 n16 e.08 c1500 k20 v86",
+        "m45 u500 n60 e2.4 c4600 b2 v56",
+        "m62 u560 n12 e1.3 c6800 b2 v48",
+        "f587 y2 t30 d.2 g10 v48",
+        "n60 e.06 c8000 b2 v50",
+    ],
+    // stadium
+    [
+        "f56 s22 q.05 t95 d.3 k55 n20 e.03 c3200 g20 v96",
+        "f172 s5 q.05 t60 d.24 n88 e.42 c1900 b1 g35 v94",
+        "f640 y1 t65 d.06 n30 e.05 c2200 b1 v80",
+        "n100 e.34 c1350 b1 x4 g30 v88",
+        "n60 e.08 c7200 b2 m20 u700 v58",
+        "n60 e.6 c6800 b2 m20 u700 v56",
+        "f92 s8 q.2 t95 d.62 n26 e.2 c1100 g20 v92",
+        "n85 e2.6 c3800 b2 m22 u520 v58",
+        "n25 e1.5 c6200 b2 m50 u640 v48",
+        "f600 y1 t70 d.22 g25 v56",
+        "n60 e.1 c5600 b1 v52",
+    ],
+    // console: triangle kicks and a shift register
+    [
+        "f62 s38 q.09 y3 t95 d.2 n35 e.03 z8000 v95",
+        "f210 s12 q.05 y3 t45 d.08 n85 e.2 z14000 v78",
+        "f1100 s12 q.02 y2 t40 d.04 v62",
+        "n85 e.16 z22000 x3 v70",
+        "n70 e.04 z44000 v52",
+        "n70 e.26 z40000 v50",
+        "f130 s14 q.2 y3 t95 d.32 v88",
+        "n85 e1.0 z20000 v60",
+        "n55 e.4 z60000 v44",
+        "f700 y2 t40 d.12 v52",
+        "n60 e.06 z52000 v46",
+    ],
+    // bedroom 64
+    [
+        "f52 s36 q.07 y2 t62 d.22 n55 e.018 c5000 v90",
+        "f220 s17 q.06 y1 t70 d.1 n85 e.26 c4200 v84",
+        "f900 s19 q.015 y2 t45 d.04 v64",
+        "n95 e.2 c2300 b1 x2 v80",
+        "n75 e.045 c9000 b2 v50",
+        "n75 e.3 c8000 b2 v48",
+        "f120 s19 q.22 y2 t58 d.34 c3000 v76",
+        "n90 e1.1 c4800 b1 v62",
+        "n50 e.5 c9000 b1 v50",
+        "f800 y2 t40 d.14 v50",
+        "n70 e.07 c7000 b1 v50",
+    ],
+    // grey brick
+    [
+        "f58 s30 q.06 y2 t58 d.14 n50 e.03 z5000 g25 v88",
+        "n95 e.17 z9000 f200 s10 q.04 y2 t30 d.05 v76",
+        "f1500 s7 q.01 y2 t42 d.03 v60",
+        "n85 e.13 z12000 x2 v68",
+        "n70 e.03 z30000 v50",
+        "n70 e.2 z26000 v48",
+        "f140 s16 q.16 y2 t54 d.2 v72",
+        "n88 e.8 z11000 v60",
+        "n60 e.3 z36000 v44",
+        "f880 y2 t42 d.09 v50",
+        "n65 e.05 z40000 v44",
+    ],
+    // neon night
+    [
+        "f50 s36 q.055 t100 d.3 k75 g45 n16 e.02 c4200 v100",
+        "f188 s9 q.06 t72 d.2 n95 e.36 c2300 b1 g55 v98",
+        "f720 s12 q.02 y1 t62 d.05 n30 e.04 c4200 b1 g30 v78",
+        "n100 e.3 c1700 b1 x4 g45 v90",
+        "n60 e.05 c9000 b2 m35 u760 v58",
+        "n60 e.38 c8400 b2 m35 u760 v56",
+        "f86 s14 q.18 t100 d.5 n24 e.14 c1600 g40 v94",
+        "n85 e2.2 c4600 b2 m26 u600 g15 v58",
+        "n22 e1.2 c7000 b2 m55 u720 v46",
+        "f640 y2 t34 d.18 g30 v52",
+        "n70 e.05 c9000 b2 v50",
+    ],
+    // pocket: a drum machine the size of a biscuit
+    [
+        "f66 s24 q.04 y1 t95 d.16 k45 v92",
+        "f260 s5 q.03 y1 t45 d.07 n70 e.1 c5200 b1 v76",
+        "f1900 t55 d.025 v66",
+        "n85 e.1 c2400 b1 x2 v72",
+        "n55 e.025 c10000 b2 v50",
+        "n55 e.16 c9500 b2 v48",
+        "f190 s12 q.09 y1 t85 d.15 v80",
+        "n60 e.7 c7200 b2 m30 u900 v52",
+        "f2400 t24 d.35 m20 u1100 e.3 c9000 b2 v44",
+        "f880 y2 t30 d.09 v50",
+        "n55 e.035 c8800 b1 v48",
+    ],
+    // dusty crate
+    [
+        "f58 s16 q.06 t95 d.26 n26 e.06 c900 g35 v94",
+        "f200 s4 q.05 t52 d.12 n82 e.2 c2100 b1 g40 v86",
+        "f950 y1 t52 d.035 n36 e.03 c2000 b1 g25 v74",
+        "n95 e.17 c1100 b1 x3 g35 v82",
+        "n60 e.05 c5600 b1 v64",
+        "n60 e.32 c5200 b1 v60",
+        "f118 s6 q.12 t85 d.3 n24 e.1 c900 g30 v84",
+        "n80 e1.5 c3600 b1 g20 v66",
+        "n34 e.9 c5000 b1 m34 u520 v56",
+        "f520 y1 t64 d.15 g30 v56",
+        "n60 e.08 c4300 b1 v58",
+    ],
+    // robot shop
+    [
+        "f46 s44 q.05 t100 d.38 k60 g75 m10 u180 e.05 c2600 v100",
+        "f170 s16 q.05 y2 t44 d.12 n85 e.24 c2800 b1 m30 u330 g60 v92",
+        "f1300 s24 q.02 y2 t44 d.05 m30 u900 e.04 c5000 b1 v72",
+        "n95 e.2 c2000 b1 x5 g55 v84",
+        "m70 u910 e.04 c7000 b2 v60",
+        "m70 u910 e.36 c6400 b2 v56",
+        "f80 s24 q.14 y1 t95 d.4 m14 u240 e.2 c2000 g50 v90",
+        "m72 u370 n40 e1.8 c3200 b2 g25 v56",
+        "m70 u820 e.9 c5200 b2 v50",
+        "f440 y2 t34 d.3 m24 u660 e.2 c3000 b1 v54",
+        "m46 u1300 n30 e.06 c8000 b2 v52",
+    ],
+    // kitchen: a pot, a jar, spoons and a box of rice
+    [
+        "f78 s8 q.05 t90 d.2 n26 e.03 c700 v92",
+        "f330 t42 d.14 n66 e.13 c3200 b1 m18 u800 v80",
+        "f1450 y1 t62 d.045 k30 v72",
+        "n85 e.12 c1700 b1 x2 v78",
+        "m42 u1500 n20 e.05 c7800 b2 v58",
+        "m42 u1500 n20 e.4 c7200 b2 v54",
+        "f240 s3 q.05 t85 d.28 k25 v80",
+        "m66 u640 n14 e2.0 c3600 b1 v60",
+        "f1870 t44 d.8 m20 u1240 e.5 c6000 b2 v50",
+        "f740 t62 d.3 f740 y1 k20 v60",
+        "n72 e.11 c4800 b1 v58",
+    ],
+]
+
+/// One drum that is ringing.
+@derive(Copy)
+pub struct Hit {
+    active: i32 = 0,
+    which: i32 = 0,
+    choke: i32 = 0,
+    age: u32 = 0,
+    seed: u32 = 0,
+    time: f32 = 0.0,
+    vel: f32 = 0.0,
+    pan: f32 = 0.0,
+    fade: f32 = 0.0,
+    freq: f32 = 0.0,
+    sweep: f32 = 0.0,
+    fall: f32 = 0.0,
+    tone: f32 = 0.0,
+    tone_time: f32 = 0.0,
+    shape: i32 = 0,
+    hiss: f32 = 0.0,
+    hiss_time: f32 = 0.0,
+    colour: f32 = 0.0,
+    side: i32 = 0,
+    chip_hz: f32 = 0.0,
+    metal: f32 = 0.0,
+    metal_hz: f32 = 0.0,
+    click: f32 = 0.0,
+    grit: f32 = 0.0,
+    hands: f32 = 0.0,
+    gain: f32 = 0.0,
+    phase: f32 = 0.0,
+    rings: [f32; 6] = [0.0; 6],
+    bits: u32 = 0,
+    bits_at: f32 = 0.0,
+    lp: f32 = 0.0,
+    bp: f32 = 0.0,
+}
+
+/// Which drum a note plays. The common ones are where every other drum machine has them.
+pub fn drum_of(note: i32) -> i32 {
+    if note <= 36 { return 0 }
+    match note {
+        37 | 75 | 76 | 77 => 2
+        38 | 40 => 1
+        39 => 3
+        42 | 44 => 4
+        46 => 5
+        49 | 52 | 55 | 57 => 7
+        51 | 53 | 59 => 8
+        56 | 67 | 68 | 80 | 81 => 9
+        54 | 69 | 70 | 82 => 10
+        _ => 6
+    }
+}
+
+/// Semitones to tune that drum by. Low notes play the kick as a bass.
+fn drum_tune(note: i32) -> f32 {
+    if note < 35 { return (note - 36).to_f32() + 12.0 }
+    let which = drum_of(note)
+    if which == 6 {
+        // six toms, then ever smaller ones
+        return if note <= 50 { (note - 45).to_f32() * 1.7 } else { 8.0 + (note - 50).to_f32() * 0.8 }
+    }
+    match note {
+        35 => -2.0
+        40 => 3.0
+        55 => 7.0
+        52 => -4.0
+        57 => 3.0
+        53 => 5.0
+        59 => -3.0
+        67 => 4.0
+        68 => -2.0
+        80 | 81 => 12.0
+        76 => 3.0
+        77 => -3.0
+        82 | 54 => 3.0
+        _ => 0.0
+    }
+}
+
+fn start_drum(mut h: Hit, kit: i32, note: i32, vel: f32, age: u32) {
+    let which = drum_of(note)
+    h.active = 1
+    h.which = which
+    h.choke = 0
+    h.age = age
+    h.seed = age.wrapping_mul(2654435761u32) | 1u32
+    h.time = 0.0
+    h.vel = 0.25 + 0.75 * vel
+    h.fade = 1.0
+    h.freq = 100.0
+    h.sweep = 0.0
+    h.fall = 0.05
+    h.tone = 0.0
+    h.tone_time = 0.2
+    h.shape = 0
+    h.hiss = 0.0
+    h.hiss_time = 0.1
+    h.colour = 12000.0
+    h.side = 0
+    h.chip_hz = 0.0
+    h.metal = 0.0
+    h.metal_hz = 500.0
+    h.click = 0.0
+    h.grit = 0.0
+    h.hands = 0.0
+    h.gain = 0.8
+    h.phase = 0.0
+    h.bits = 0x5a5au32
+    h.bits_at = 0.0
+    h.lp = 0.0
+    h.bp = 0.0
+    for i in 0..6 { h.rings[i] = noise(mut h.seed) * 0.5 + 0.5 }
+    let words: view str = KITS[std.num.clamp(kit - 1, 0, KIT_COUNT - 1).to_u64()][which.to_u64()]
+    let at = 0u64
+    while at < words.len() {
+        let c = words.byte(at)
+        at += 1
+        if c == ' ' { continue }
+        let v = read_number(words, mut at)
+        match c {
+            'f' => h.freq = v
+            's' => h.sweep = v
+            'q' => h.fall = v
+            't' => h.tone = v * 0.01
+            'd' => h.tone_time = v
+            'y' => h.shape = v.to_i32()
+            'n' => h.hiss = v * 0.01
+            'e' => h.hiss_time = v
+            'c' => h.colour = v
+            'b' => h.side = v.to_i32()
+            'z' => h.chip_hz = v
+            'm' => h.metal = v * 0.01
+            'u' => h.metal_hz = v
+            'k' => h.click = v * 0.01
+            'g' => h.grit = v * 0.01
+            'x' => h.hands = v
+            'v' => h.gain = v * 0.01
+            _ => {}
+        }
+    }
+    let up = std.f32.exp2(drum_tune(note) / 12.0)
+    h.freq *= up
+    h.metal_hz *= up
+    // a melody on the kick needs time to ring
+    if note < 35 { h.tone_time = std.f32.max(h.tone_time, 0.9) }
+    h.pan = match which {
+        4 | 5 => 0.18
+        7 => -0.25
+        8 => 0.28
+        9 => -0.2
+        10 => -0.3
+        6 => std.f32.clamp((note - 45).to_f32() * 0.06, -0.35, 0.35)
+        _ => 0.0
+    }
+}
+
+const RINGS: [f32; 6] = [2.0, 3.0, 4.16, 5.43, 6.79, 8.21]
+
+/// Adds one block of a drum to `left` and `right`. `white` is how loud white noise is at this `sr`.
+fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, white: f32, n: u64, mut left: [f32; 16], mut right: [f32; 16]) {
+    let dt = 1.0 / sr
+    let g = std.f32.tan(3.1415927 * std.f32.clamp(h.colour * std.f32.sqrt(bright), 40.0, sr * 0.42) / sr)
+    let damp = if h.side == 1 { 0.9 } else { 1.3 }
+    let a1 = 1.0 / (1.0 + g * (g + damp))
+    let block = n.to_f32() * dt
+    let tone_step = std.f32.exp2(FALL * dt / (h.tone_time * longer))
+    let hiss_step = std.f32.exp2(FALL * dt / (h.hiss_time * longer))
+    let tone = std.f32.exp2(FALL * h.time / (h.tone_time * longer))
+    // clapping hands: a few short bursts before the tail
+    let bursts = h.hands * 0.011
+    let hiss = std.f32.exp2(FALL * std.f32.max(h.time - bursts, 0.0) / (h.hiss_time * longer))
+    let push = 1.0 + h.grit * h.grit * 9.0
+    let pull = 1.0 / (1.0 + h.grit * h.grit * 3.0)
+    let l = (1.0 - std.f32.max(h.pan, 0.0)) * h.gain * h.vel * 0.62
+    let r = (1.0 + std.f32.min(h.pan, 0.0)) * h.gain * h.vel * 0.62
+    let choke = if h.choke == 1 { std.f32.exp2(FALL * dt / 0.03) } else { 1.0 }
+    for i in 0..n {
+        let hz = h.freq * tune * std.f32.exp2(h.sweep / 12.0 * std.f32.exp2(FALL * h.time / h.fall))
+        let inc = std.f32.min(hz * dt, 0.45)
+        let p = h.phase + inc
+        p -= std.f32.floor(p)
+        h.phase = p
+        let body = match h.shape {
+            0 => sin_turn(p)
+            2 => if p < 0.5 { 0.8 } else { -0.8 }
+            _ => wave(h.shape, p, inc)
+        }
+        // a short rise, so that the start does not snap
+        let soften = std.f32.min(h.time * 1500.0, 1.0)
+        let x = body * tone * h.tone * soften
+        if h.hiss > 0.0 || h.metal > 0.0 {
+            let grain = 0.0f32
+            if h.chip_hz > 0.0 {
+                h.bits_at += std.f32.min(h.chip_hz * dt, 1.0)
+                if h.bits_at >= 1.0 {
+                    h.bits_at -= 1.0
+                    let bit = (h.bits ^ (h.bits >> 1u32)) & 1u32
+                    h.bits = (h.bits >> 1u32) | (bit << 14u32)
+                }
+                grain = if (h.bits & 1u32) == 1u32 { 0.7 } else { -0.7 }
+            } else if h.hiss > 0.0 {
+                grain = noise(mut h.seed) * white
+            }
+            let ring = 0.0f32
+            if h.metal > 0.0 {
+                for j in 0..6 {
+                    let q = h.rings[j] + std.f32.min(h.metal_hz * tune * RINGS[j] * dt, 0.5)
+                    q -= std.f32.floor(q)
+                    h.rings[j] = q
+                    ring += if q < 0.5 { 0.3 } else { -0.3 }
+                }
+            }
+            let y = grain * h.hiss + ring * h.metal
+            let hp = (y - h.lp - (g + damp) * h.bp) * a1
+            let bp = h.bp + g * hp
+            let lp = h.lp + g * bp
+            h.bp = bp + g * hp
+            h.lp = lp + g * bp
+            let kept = if h.side == 0 { lp } else if h.side == 1 { bp * 1.25 } else { hp }
+            let strength = hiss
+            if h.time < bursts {
+                let f = h.time / 0.011
+                strength = std.f32.exp2((std.f32.floor(f) - f) * 5.0) * 0.8
+            }
+            x += kept * strength * std.f32.min(h.time * 4000.0, 1.0)
+            if h.time >= bursts { hiss *= hiss_step }
+        }
+        if h.click > 0.0 && h.time < 0.006 { x += h.click * (1.0 - h.time / 0.006) * (if h.time < 0.0012 { 0.9 } else { noise(mut h.seed) * 0.35 * white }) }
+        if h.grit > 0.0 { x = soft(x * push) * pull * 1.4 }
+        h.fade *= choke
+        x *= h.fade
+        tone *= tone_step
+        h.time += dt
+        left[i] += x * l
+        right[i] += x * r
+    }
+    let rest = std.f32.max(tone * h.tone, hiss * std.f32.max(h.hiss, h.metal))
+    if (rest < 0.0001 || h.fade < 0.0001) && h.time > bursts + block { h.active = 0 }
+}

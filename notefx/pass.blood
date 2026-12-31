@@ -19,8 +19,10 @@ enum Place {
     Aside
 }
 
-/// Ends the notes that only `Pass` still holds, for example when the song stops. Keys that are down go on.
+/// Ends the notes that only `Pass` or `Hold` still holds, and the voices of a canon, for example when the song stops. Keys that are down go on.
 pub fn Effect.let_go(mut e: Effect) {
+    if e.kind == .Canon { e.silence_canon() }
+    if e.kind == .Hold { e.end_hold() }
     if e.kind != .Pass { return }
     for v in mut e.voices { if v.used && v.place == .Held { v.place = .Older; v.end = e.clock } }
 }
