@@ -2762,6 +2762,8 @@ first, then built-in ones, else "Modified".
 - The ready chains are in `catalog/chains.blood`, as settings of our effects, and `app/ready_chains.blood` lists them below the own
   ones. They have no id and are never stored; a song keeps only their effects. They replace or follow the effects on a sound, and
   leave those on notes alone. `engine/chains_tests.blood` holds each to 3 dB more loudness and Main to −1 dBFS.
+- The chains named after a job are in `catalog/job_chains.blood`. They bring macros, which start in the middle, where the chain sounds
+  as it was made; the test holds them to 1 dB with the sound that they suit. The search finds all of them by `words`.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
 

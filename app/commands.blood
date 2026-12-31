@@ -701,6 +701,12 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })
     }
+    for i in 0..catalog.CHAIN_JOBS.len() {
+        let job: view catalog.ChainJob = catalog.CHAIN_JOBS[i]
+        let index = catalog.FIRST_JOB + i.to_u32()
+        let main = job.group == "Main"
+        all.push(Command { name: "Ready chain: ${job.name}", msg: .MySound { msg: .Ready { msg: .Job { index } } }, needs: if main { .Nothing } else { .Track }, track: !main, words: job.words.clone() })
+    }
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true, words: catalog.search_words(kind) })
     }
