@@ -89,6 +89,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
+        SIX => explain_six(index)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
