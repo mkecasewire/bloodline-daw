@@ -236,7 +236,10 @@ priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
                         for i in x.top..std.num.min(count, x.top + BLOCKS) { order_block(mut v, m, i) }
                     }
                     if x.held is .Some((key, gap, _)) && x.place(key) != .Some(gap) {
-                        block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        v.stack("gap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.decorative()
+                            block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        }
                     }
                 }
                 v.row("pages", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>

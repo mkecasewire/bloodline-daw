@@ -8,11 +8,11 @@ as a new song.
 
 ## Send a mix for comments
 
-1. Click the song name and choose **Save and send › A page to listen…**. The size is an estimate for the whole song.
-2. For separate volume sliders, tick the group option. Each top-level group gets a slider. Tracks outside groups share one. The file grows with each group, and effects on Main or shared returns can sound different when the groups play separately.
+1. Click the song name and choose **Save and send › A page to listen…**. The estimates show the file size and the memory needed to play it.
+2. For separate volume sliders, tick the group option. Each top-level group gets a slider. Tracks outside groups share one. With several groups, the page also carries one mix for normal playback. Moving a slider opens the audible groups separately. Turn groups down to zero before playing to save memory. Effects on Main or shared returns can sound different when the groups play separately.
 3. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
 4. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
-5. Open **A page to listen…** in the original song. Paste the reply and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. Reopen the panel to tick off the note.
+5. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. Reopen the panel to tick off the note.
 
 Keep the replies. The checklist lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so moving a section afterwards can put a note in the wrong place.
 

@@ -7,6 +7,13 @@ namespace drip
 /// Envelopes and pitch move once per block of this many samples.
 pub const BLOCK: u64 = 16
 
+@derive(Copy, Eq)
+struct Touch { bend: f32 = 0.0, brightness: f32 = 0.0, pressure: f32 = 0.0 }
+
+// One physical key can produce several notes. They keep its tuning and move together.
+@derive(Copy)
+struct Key { id: u64 = 0, fine: f32 = 0.0, live: bool = false, touch: Touch = Touch {} }
+
 @derive(Copy)
 pub struct Voice {
     /// 0 when silent.
@@ -14,8 +21,10 @@ pub struct Voice {
     note: i32 = 0,
     /// 1 while the key is down.
     held: i32 = 0,
-    /// 0 for the player, 1 for the sequencer.
-    source: i32 = 0,
+    key: Key = Key {},
+    now: Touch = Touch {},
+    aim: Touch = Touch {},
+    remaining: f32 = 0.0,
     age: u32 = 0,
     seed: u32 = 0,
     vel: f32 = 0.0,
@@ -106,6 +115,8 @@ pub struct Block {
     wah: f32 = 0.0,
     glide: f32 = 0.0,
     bend: f32 = 0.0,
+    hand_bend: f32 = 0.0,
+    song_bend: f32 = 0.0,
     shape: i32 = 0,
     stack: f32 = 0.0,
     /// Semitones above the note where it starts, and the seconds it takes to arrive.
@@ -202,15 +213,15 @@ const BENT: [f32; 6] = [0.0, 0.618, 0.0, 0.414, 0.27, 0.732]
 /// 40 dB, as a power of two.
 const FALL: f32 = -6.6438562
 
-fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f32, glide: bool, keep: bool) {
+fn start_voice(mut v: Voice, note: i32, vel: f32, key: Key, age: u32, from: f32, glide: bool, keep: bool) {
     let fresh = v.active == 0
     v.active = 1
     v.note = note
     v.held = 1
-    v.source = source
+    v.key = key
     v.age = age
     v.vel = vel
-    v.target = note.to_f32()
+    v.target = note.to_f32() + key.fine
     v.pitch = if glide { from } else { v.target }
     v.seed = v.seed.wrapping_mul(31u32).wrapping_add(age.wrapping_mul(2654435761u32)) | 1u32
     v.drift = noise(mut v.seed) * 0.03
@@ -254,9 +265,10 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
 }
 
 /// Slides a held voice to another note without a new attack.
-fn slur_voice(mut v: Voice, note: i32, glide: bool) {
+fn slur_voice(mut v: Voice, note: i32, key: Key, glide: bool) {
+    v.key = key
     v.note = note
-    v.target = note.to_f32()
+    v.target = note.to_f32() + key.fine
     if !glide { v.pitch = v.target }
 }
 
@@ -299,8 +311,42 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
     }
 }
 
+// Start at the intended pitch. Subsequent moves, including a handover, take ten milliseconds.
+fn Voice.follow_key(mut v: Voice, b: Block) {
+    let goal = v.key.touch
+    goal.bend += if v.key.live { b.hand_bend } else { b.song_bend }
+    if goal != v.aim || v.time == 0.0 {
+        v.aim = goal
+        v.remaining = if v.time == 0.0 { b.dt } else { 0.01 }
+    }
+    if v.remaining <= 0.0 { return }
+    if v.remaining <= b.dt {
+        v.now = goal
+        v.remaining = 0.0
+    } else {
+        let part = b.dt / v.remaining
+        v.now.bend += (goal.bend - v.now.bend) * part
+        v.now.pressure += (goal.pressure - v.now.pressure) * part
+        v.now.brightness += (goal.brightness - v.now.brightness) * part
+        v.remaining -= b.dt
+    }
+}
+
 /// Adds one block of this voice to `left` and `right`.
-fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, poly_knobs: PolyBlock, mono_knobs: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+    let b = shared
+    let q = poly_knobs
+    let m = mono_knobs
+    v.follow_key(b)
+    if v.now.brightness != 0.0 || v.now.pressure != 0.0 {
+        let bright = 2.0 * v.now.brightness + v.now.pressure
+        b.bright *= std.f32.exp2(bright)
+        b.cutoff += bright / 10.2
+        q.code += bright * 1600.0
+        m.cut += bright
+        b.bend += v.now.pressure * 0.25 * sin_turn(5.0 * v.time)
+    }
+    b.bend += v.now.bend
     v.pitch += (v.target - v.pitch) * b.glide
     let base = v.pitch + b.range
     let vib = if b.late > 0.01 { b.vib * std.f32.clamp((v.time - b.late * 1.4) * 2.5, 0.0, 1.0) } else { b.vib }
