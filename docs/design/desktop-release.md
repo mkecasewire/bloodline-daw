@@ -1,8 +1,8 @@
-# Release the Windows app
+# Release the Windows and Linux apps
 
 Only the maintainer publishes a release. The build and the tests below publish nothing.
 
-## Prepare
+## Prepare Windows
 
 1. Pick a higher stable version, for example 0.1.1 after 0.1.0. Run `npm version 0.1.1 --no-git-tag-version` in
    `desktop/`. Commit both package files. Include the changes for musicians in `docs/guide/new.md`. The program
@@ -33,6 +33,22 @@ Only the maintainer publishes a release. The build and the tests below publish n
    with `node -e "console.log(require('node:crypto').createHash('sha512').update(require('node:fs').readFileSync(process.argv[1])).digest('base64'))" Bloodline-Setup-0.1.1.exe`.
    Do not rename or modify any file after this.
 
+## Prepare Linux
+
+1. Use the same version in both Linux packages. Build on Ubuntu 22.04 with `npm run setup:linux`
+   in `desktop/` or use the Linux workflow's **Bloodline-Linux** artifact. Keep publishing disabled.
+2. Retrieve the following files from `out/desktop/`, substituting the version from package.json.
+
+   - `Bloodline-0.1.1-amd64.deb`
+   - `Bloodline-0.1.1-x86_64.AppImage`
+   - `latest-linux.yml`
+
+3. Keep the AppImage build's manifest when making the Debian package. Check the version and the SHA-512
+   as above, using the AppImage filename. The manifest must list exactly one file, the versioned AppImage.
+   The program installed from the Debian package reads the version from that manifest and sends the person
+   to the release page to get the matching `.deb`. Check that the Debian package contains
+   `resources/package-type` with the word `deb`. The Windows installer belongs only in `latest.yml`.
+
 ## Try it first
 
 Run `npm ci` and `node --test updates.test.cjs` in `desktop/` for a local fake release. Then use a disposable
@@ -48,10 +64,16 @@ folder's HTTP URL. Keep this test build separate. Never ship it.
    and its audio, and the companion. Confirm that another check offers nothing. Test older manifests only
    in the disposable environment. A newer song may no longer open in an older version.
 
+For Linux, run the same local test on Linux and rehearse with the previous AppImage in a temporary
+writable directory. Check that the program fetches `latest-linux.yml`, waits for a click to download,
+and replaces the AppImage only on a quiet close. Check the version after reopening. From a read-only
+folder and from the previous Debian package, check that **Open release page** opens the fixed release
+in the browser without a package download by the program or a password prompt. A checkout offers nothing.
+
 ## Publish only with the maintainer's approval
 
 Use the fixed release tagged `app` in `mkecasewire/bloodline-daw`. Leave the companion release alone.
-Upload the versioned installer and blockmap first. Keep earlier assets available for differential updates.
-Download and check the files, then replace **latest.yml last**. This makes the version visible to installed
-copies. Repeat the previous-version test against the real release using the unmodified previous installer.
+Upload the versioned installer and blockmap, the AppImage and the Debian package first. Keep earlier assets available for differential updates.
+Download and check the files, then replace the manifests last, **latest.yml** for Windows and **latest-linux.yml** for Linux. This makes the version visible to installed
+copies. Repeat the previous-version test against the real release using the unmodified previous packages.
 For a repair, publish a higher version. Do not roll back song data or offer a downgrade.
