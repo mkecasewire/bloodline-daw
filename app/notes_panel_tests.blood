@@ -273,7 +273,7 @@ test "selected note clips show over each other and one is edited" {
     let (r, first, second) = two_clips()
     let c = r.m.song.add_note_clip(r.m.song.project().tracks[1].id, "Third", 16.0, 4.0, [roll_note(0.0, 1.0, 72)]) ?? 0
     r.redraw()
-    for beat in [13.0f64, 17.0] { r.click(SHIFT, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
+    for beat in [13.0f64, 17.0] { r.click(CTRL, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
     assert r.m.picked.len() == 3 && r.m.notes is .Some(n) && n.clip == first && n.roll.clips.len() == 3
     // A click on a note of another clip goes over to that one, and changes nothing.
     r.look(13.0, view(r).1)
