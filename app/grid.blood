@@ -526,6 +526,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         else { g.emit(.Escape, p) }
         return
     }
+    if key is .Char { ch: 'v' } && mods.cmd { g.emit(.Paste, p); return }
     if !g.valid(p) {
         if key is .F { n: 10 } | .Char { ch: 63285 } { g.emit(.Menu, p) }
         if key is .Char { ch: 'l' } && !mods.shift && g.tracks.find_index({ t => t.record }) is .Some(col) { g.play(GridPos { row: 0, col }) }
@@ -565,7 +566,6 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         .Char { ch: 'x' } => g.emit(.Stop, p)
         .Char { ch: 'b' } | .Char { ch: 'B' } => g.emit(if mods.shift { .BackAll } else { .Back }, p)
         .Char { ch: 'c' } if mods.cmd => g.emit(.Copy, p)
-        .Char { ch: 'v' } if mods.cmd => g.emit(.Paste, p)
         .Char { ch: 'd' } if mods.cmd => g.emit(.CopyRow, p)
         _ => ()
     }

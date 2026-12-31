@@ -72,6 +72,7 @@ pub enum FindMsg {
     UseInstrument { kind: u32 }
     UseKit { index: u32 }
     Percussion
+    OtherTakes
     HandBeat { index: u64 }
 }
 
@@ -95,7 +96,9 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(clip_commands())
     all.append_move(view_commands())
     all.append_move(layout_commands())
-    for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
+    let takes = other_takes(m)
+    if !takes.is_empty() { all.push(Command { name: "Other takes…", msg: .Find { msg: .OtherTakes }, lanes: true }) }
+    for (clip, take, name) in takes { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     if m.dock is .Some(d) && d.instrument && m.plugin_runs(d.device) {
         all.push(Command { name: "Plugin outputs…", msg: .Plugin { msg: .Outputs { device: d.device } } })
     }
@@ -818,6 +821,7 @@ priv fn Model.picks_pieces(m: Model) -> bool {
 
 /// Handles a message of the search.
 pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let takes = msg is .OtherTakes
     match move msg {
         .Toggle => {
             m.finish_edit()
@@ -858,13 +862,22 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.menu = .None
             instrument_command(mut m, .Choose { kind })
         }
-        .Percussion => {
+        .Percussion | .OtherTakes => {
             m.finish_edit()
             m.menu = .Find
             m.find.field = ui.TextField {}
-            m.find.field.set("Add percussion: ")
-            m.sounds_for_search()
-            m.look_up()
+            if takes {
+                m.find.field.set("Play take ")
+                m.gather_findable()
+                // Preserve lane order even if a take was chosen recently.
+                m.find.found = [f.found.clone() for f in m.find.all if f.found.target is .Command { .. } && f.name.starts_with("play take ")]
+                m.find.at = 0
+                m.find.top = 0
+            } else {
+                m.find.field.set("Add percussion: ")
+                m.sounds_for_search()
+                m.look_up()
+            }
             cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
         }
         .HandBeat { index } => add_hand_beat(mut m, index)
