@@ -1,0 +1,421 @@
+/// Lets a sound rise or fall without an end.
+///
+/// Several copies stand at even distances on a scale, and all of them move at the same speed (Shepard 1964, Risset). A copy fades in
+/// at one end of the scale and out at the other, where it begins again. When each copy has come to where the next one was, a turn is
+/// over and everything is as it was.
+///
+/// - As a pitch, each copy plays the last moments of the sound faster or slower, in pieces of 60 ms that overlap by half. Each piece
+///   begins where the wave goes on as in the one before, found by correlation (Verhelst and Roelands 1993), so tones stay whole.
+/// - As a filter, each copy is a band pass. As a phaser, each is a notch, one after another.
+///
+/// A faster copy reads the sound without the highs that would fold back: up to twice as fast from a copy of it that ends at half of
+/// the range, and faster ones from one that ends at a quarter.
+///
+/// The height of a copy goes in as the square of a sine. Of three or more such copies the powers always have the same sum, so the
+/// loudness stays. Where the copies are comes from the place in the song at which it starts.
+namespace fx
+
+priv const ENDLESS_STEP: u64 = 32
+/// Half a piece, in seconds, and how much further back it may begin to fit.
+priv const ENDLESS_HALF_S: f64 = 0.03
+priv const ENDLESS_LOOK_S: f64 = 0.012
+/// The most semitones between the lowest and the highest pitch.
+priv const ENDLESS_WIDEST: f64 = 48.0
+/// Frames that a piece stays behind the present one, for the frames around the place that it reads.
+priv const ENDLESS_NEAR: f64 = 20.0
+/// About the rate at which waves are compared, and the values compared at most.
+priv const ENDLESS_SLOW_HZ: f64 = 8000.0
+priv const ENDLESS_ALIKE: u64 = 96
+/// How quickly a new speed and a move by hand arrive, and the fade while the kind or the number of copies changes.
+priv const ENDLESS_SPEED_S: f64 = 0.12
+priv const ENDLESS_HAND_S: f64 = 0.06
+priv const ENDLESS_SWAP_S: f64 = 0.015
+/// Where the two duller memories end, as a share of the rate, the Q of the four filters in a row (Butterworth), and how many frames
+/// later low tones come out of them, none for the memory of the sound as it is.
+priv const ENDLESS_ENDS: [f64; 2] = [0.23, 0.115]
+priv const ENDLESS_LATE: [f64; 3] = [0.0, 2.897, 6.779]
+priv const ENDLESS_QS: [f64; 4] = [0.5098, 0.6013, 0.9000, 2.5629]
+/// Up to this much faster than a memory is made for, it fades over to the duller one.
+priv const ENDLESS_FADE: f64 = 0.15
+/// A beat that is off by less than this belongs to a tempo that moves, not to a jump in the song.
+priv const ENDLESS_JUMP_S: f64 = 0.01
+
+/// A piece of the sound: the frame that it reads next, and how many frames of it have been heard.
+@derive(Copy)
+priv struct EndlessPiece { place: f64 = 0.0, age: u64 = 0, on: bool = false }
+
+@derive(Copy)
+priv struct EndlessCopy {
+    /// How strong it is, and how much stronger with every frame of this step.
+    gain: f64 = 0.0
+    more: f64 = 0.0
+    ratio: f64 = 1.0
+    pieces: [EndlessPiece; 2] = [EndlessPiece {}; 2]
+    bands: [Svf64; 2] = [Svf64 {}; 2]
+}
+
+priv struct Endless {
+    rate: f64
+    kind: u64 = 0
+    copies: u64 = 4
+    way: f64 = 1.0
+    every: f64 = 0.0
+    seconds: f64 = 8.0
+    /// What is heard. A new kind or number takes over when `swap` is at 0.
+    now_kind: u64 = 0
+    now_copies: u64 = 4
+    swap: Glide = Glide { now: 1.0, target: 1.0 }
+    hand: f64 = 0.0
+    hand_goal: f64 = 0.0
+    // These glide in steps, the mix in frames.
+    apart: Glide = Glide {}
+    middle: Glide = Glide {}
+    sharp: Glide = Glide {}
+    mix: Glide = Glide {}
+    /// Turns that have gone by, and turns for each frame.
+    turned: f64 = 0.0
+    speed: f64 = 0.0
+    all: [EndlessCopy; 8] = [EndlessCopy {}; 8]
+    /// The memories, each left and right in turn: as it is, and the two duller ones.
+    rings: [Vec<f32>; 3]
+    dull: [Svf64; 16] = [Svf64 {}; 16]
+    /// How a piece comes and goes.
+    window: Vec<f32>
+    size: u64
+    /// Both sides together at about `ENDLESS_SLOW_HZ`.
+    low: Vec<f32>
+    each: u64
+    sum: f64 = 0.0
+    soft: f64 = 0.0
+    soften: f64
+    /// The frames taken in, from the size of the memory on, so that no place lies before 0.
+    time: u64
+    half: u64
+    /// Frames of this step, and of half a piece, that have gone by.
+    done: u64 = 0
+    beat_of_piece: u64 = 0
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_endless(rate: f64) -> Endless {
+    let half = frames_in(ENDLESS_HALF_S, rate)
+    let each = std.num.max(1, std.f64.round(rate / ENDLESS_SLOW_HZ).to_u64())
+    // A piece at the highest pitch begins the furthest back.
+    let size = pow2_ring_cap(8 * half + frames_in(ENDLESS_LOOK_S, rate) + 64)
+    let u = Endless {
+        rate, size, rings: [Vec.filled(2 * size, 0.0f32), Vec.filled(2 * size, 0.0f32), Vec.filled(2 * size, 0.0f32)]
+        window: Vec.from_fn(2 * half) { i => std.f64.pow(std.f64.sin(PI_F64 * (i.to_f64() + 0.5) / (2 * half).to_f64()), 2.0).to_f32() }
+        low: Vec.filled(pow2_ring_cap(size / each + 1), 0.0)
+        each, soften: 1.0 - std.f64.exp(-TAU_F64 * 2500.0 / rate), time: size * each, half
+    }
+    for i in 0..16u64 { svf64_tune(mut u.dull[i], rate, ENDLESS_ENDS[i / 8] * rate, ENDLESS_QS[i % 4]) }
+    u
+}
+
+priv fn endless_steps(seconds: f64, rate: f64) -> u64 { std.num.max(1, frames_in(seconds / ENDLESS_STEP.to_f64(), rate)) }
+
+@budget(max_heap_allocs: 0)
+priv fn endless_set(mut u: Endless, index: u32, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { endless_steps(GLIDE_S, u.rate) }
+    match index {
+        catalog.ENDLESS_KIND => { u.kind = value.to_u64() }
+        catalog.ENDLESS_WAY => { u.way = if value == 0.0 { 1.0 } else if value == 1.0 { -1.0 } else { 0.0 } }
+        catalog.ENDLESS_EVERY => { u.every = catalog.ENDLESS_BEATS[value.to_u64()] }
+        catalog.ENDLESS_TIME => { u.seconds = value }
+        catalog.ENDLESS_COPIES => { u.copies = value.to_u64() }
+        catalog.ENDLESS_HAND => { u.hand_goal = value; if snap { u.hand = value } }
+        catalog.ENDLESS_APART => glide_to(mut u.apart, value, n)
+        catalog.ENDLESS_MIDDLE => exp_glide_to(mut u.middle, value, n)
+        catalog.ENDLESS_SHARP => glide_to(mut u.sharp, value / 100.0, n)
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+    if snap { u.now_kind = u.kind; u.now_copies = endless_wanted(u) }
+}
+
+priv fn endless_set_tempo(mut u: Endless, bpm: f64) { u.bpm = bpm }
+
+/// The beat of the next frame, and the tempo.
+priv fn endless_place(u: Endless) -> (f64, f64) { (u.next, u.bpm) }
+
+/// How many copies there should be. Pitches further away than two octaves are no use.
+priv fn endless_wanted(u: Endless) -> u64 {
+    if u.kind > 0 { u.copies } else { std.num.min(u.copies, (ENDLESS_WIDEST / u.apart.target).to_u64()) }
+}
+
+/// Silences the copies.
+priv fn endless_clear(mut u: Endless) {
+    for c in mut u.all { c = EndlessCopy {} }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn endless_reset(mut u: Endless) {
+    for ring in mut u.rings { std.slice.fill(mut ring, 0.0) }
+    for f in mut u.dull { svf64_reset(mut f) }
+    std.slice.fill(mut u.low, 0.0)
+    endless_clear(mut u)
+    u.now_kind = u.kind
+    u.now_copies = endless_wanted(u)
+    u.swap = Glide { now: 1.0, target: 1.0 }
+    u.hand = u.hand_goal
+    glide_to(mut u.apart, u.apart.target, 0)
+    exp_glide_to(mut u.middle, u.middle.target, 0)
+    glide_to(mut u.sharp, u.sharp.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.sum = 0.0
+    u.soft = 0.0
+    u.time = u.size * u.each
+    u.done = 0
+    u.beat_of_piece = 0
+    u.next = 0.0
+    u.turned = 0.0
+}
+
+/// Turns for each frame.
+priv fn endless_speed(u: Endless, bpm: f64) -> f64 {
+    u.way * if u.every > 0.0 { bpm / (60.0 * u.rate * u.every) } else { 1.0 / (u.seconds * u.rate) }
+}
+
+/// Plans the next `ENDLESS_STEP` frames of every copy.
+priv fn endless_step(mut u: Endless, bpm: f64, fresh: bool) {
+    let dt = ENDLESS_STEP.to_f64() / u.rate
+    if fresh { u.speed = endless_speed(u, bpm) } else {
+        u.speed += (endless_speed(u, bpm) - u.speed) * (1.0 - std.f64.exp(-dt / ENDLESS_SPEED_S))
+        u.turned += u.speed * ENDLESS_STEP.to_f64()
+        u.hand += (u.hand_goal - u.hand) * (1.0 - std.f64.exp(-dt / ENDLESS_HAND_S))
+        if std.f64.abs(u.hand_goal - u.hand) < 1.0e-9 { u.hand = u.hand_goal }
+    }
+    for f in mut u.dull { svf64_flush(mut f) }
+    let apart = glide_next(mut u.apart)
+    let middle = exp_glide_next(mut u.middle)
+    let sharp = glide_next(mut u.sharp)
+    let differs = u.kind != u.now_kind || endless_wanted(u) != u.now_copies
+    if differs && u.swap.now == 0.0 {
+        u.now_kind = u.kind
+        u.now_copies = endless_wanted(u)
+        endless_clear(mut u)
+        differs = false
+    }
+    glide_to(mut u.swap, if differs { 0.0 } else { 1.0 }, frames_in(ENDLESS_SWAP_S, u.rate))
+    let n = u.now_copies.to_f64()
+    let q = 0.7 + 14.0 * sharp * sharp
+    // The powers of the copies add up to three eighths of their number.
+    let level = match u.now_kind {
+        0 => 1.0 / std.f64.sqrt(0.375 * n)
+        // Narrow bands let less of the sound through.
+        1 => std.f64.min(3.0, std.f64.sqrt(4.0 * q / n))
+        _ => 1.0
+    }
+    for k in 0..u.now_copies {
+        let x = (k.to_f64() + u.turned + u.hand) / n
+        x -= std.f64.floor(x)
+        let wave = std.f64.sin(PI_F64 * x)
+        let octaves_up = (x - 0.5) * n * apart / 12.0
+        let want = level * wave * wave
+        if fresh { u.all[k].gain = want }
+        u.all[k].more = (want - u.all[k].gain) / ENDLESS_STEP.to_f64()
+        if u.now_kind == 0 { u.all[k].ratio = std.f64.exp2(octaves_up) } else {
+            for f in mut u.all[k].bands { svf64_flush(mut f); svf64_tune(mut f, u.rate, middle * std.f64.exp2(octaves_up), q) }
+        }
+    }
+}
+
+/// Begins the next piece of a copy where the wave goes on best.
+priv fn endless_begin(mut u: Endless, k: u64) {
+    let c = u.all[k]
+    // The two pieces take turns.
+    let new = if c.pieces[0].on && c.pieces[0].age <= u.half { 1u64 } else { 0u64 }
+    let old = c.pieces[1 - new]
+    // What the old one still plays is compared, so as much of the sound has to be there after the new place.
+    let count = std.num.clamp((u.half.to_f64() * c.ratio).to_u64() / u.each, 24, ENDLESS_ALIKE)
+    // A faster one starts so far back that it does not run into the present, also if it gets a little faster on its way.
+    let ahead = 2.0 * u.half.to_f64() * (1.12 * c.ratio - 1.0)
+    let late = ENDLESS_NEAR + std.f64.max(((count + 1) * u.each).to_f64(), ahead)
+    let place = u.time.to_f64() - late
+    if old.on { place -= endless_fit(u, old.place, place, count) }
+    u.all[k].pieces[new] = EndlessPiece { place, age: 0, on: true }
+}
+
+/// How many frames before `place` the wave is most like the one at `old`, over the next `count` slow values.
+priv fn endless_fit(u: Endless, old: f64, place: f64, count: u64) -> f64 {
+    let each = u.each.to_f64()
+    let mask = u.low.len() - 1
+    let a = (old / each).to_u64()
+    let b = (place / each).to_u64()
+    let most = (ENDLESS_LOOK_S * u.rate / each).to_u64()
+    let (best, best_score) = (0u64, 0.0f32)
+    for d in 0..most + 1 {
+        let xy: f32 = 0.0
+        let yy: f32 = 0.0
+        for i in 0..count {
+            let x = u.low[(a + i) & mask]
+            let y = u.low[(b + i - d) & mask]
+            xy += x * y
+            yy += y * y
+        }
+        // The square keeps its sign: a wave that is upside down does not fit.
+        let score = if yy > 1.0e-12 { xy * xy.abs() / yy } else { 0.0 }
+        if score > best_score { best = d; best_score = score }
+    }
+    if best_score == 0.0 { return 0.0 }
+    // Then to a frame, with both sides as they are.
+    let ring = u.size - 1
+    let stride = std.num.max(1, (count * u.each) / 64)
+    let from = best * u.each - std.num.min(best * u.each, u.each)
+    let (exact, exact_score) = (best * u.each, 0.0f32)
+    // Both lie between frames, by a part that the new place takes over.
+    let whole = old.to_u64()
+    let to = place.to_u64()
+    for d in from..best * u.each + u.each + 1 {
+        let xy: f32 = 0.0
+        let yy: f32 = 0.0
+        for i in 0..64u64 {
+            let p = (whole + i * stride) & ring
+            let q = (to + i * stride - d) & ring
+            let x = u.rings[0][2 * p] + u.rings[0][2 * p + 1]
+            let y = u.rings[0][2 * q] + u.rings[0][2 * q + 1]
+            xy += x * y
+            yy += y * y
+        }
+        let score = if yy > 1.0e-12 { xy * xy.abs() / yy } else { 0.0 }
+        if score > exact_score { exact = d; exact_score = score }
+    }
+    exact.to_f64() - (old - whole.to_f64()) + (place - to.to_f64())
+}
+
+/// The next frame of all pitches together.
+priv fn endless_pitches(mut u: Endless) -> (f64, f64) {
+    let last = u.time.to_f64() - 17.0
+    let (l, r) = (0.0f32, 0.0f32)
+    for k in 0..u.now_copies {
+        // Their beginnings are spread, so that no frame has to compare twice.
+        if u.beat_of_piece == k * u.half / catalog.ENDLESS_MOST { endless_begin(mut u, k) }
+        let (x, y) = endless_sound(mut u.all[k], u.rings, u.window, last)
+        l += x
+        r += y
+    }
+    (l.to_f64(), r.to_f64())
+}
+
+/// The next frame of the pieces of a copy.
+priv fn endless_sound(mut c: EndlessCopy, rings: [Vec<f32>; 3], window: [f32], last: f64) -> (f32, f32) {
+    // Above normal speed the highs would fold back.
+    let ring: u64 = if c.ratio <= 1.0 { 0 } else if c.ratio <= 2.0 { 1 } else { 2 }
+    let fast = if ring == 2 { 0.5 * c.ratio } else { c.ratio }
+    let bright = if ring == 0 { 0.0f32 } else { std.f64.max(0.0, 1.0 - (fast - 1.0) / ENDLESS_FADE).to_f32() }
+    let (l, r) = (0.0f32, 0.0f32)
+    c.gain += c.more
+    for p in mut c.pieces {
+        if !p.on { continue }
+        let gain = c.gain.to_f32() * window[p.age]
+        let (x, y) = endless_read(rings[ring], p.place + ENDLESS_LATE[ring])
+        if bright > 0.0 {
+            let (a, b) = endless_read(rings[ring - 1], p.place + ENDLESS_LATE[ring - 1])
+            x = mixed(x, a, bright)
+            y = mixed(y, b, bright)
+        }
+        l += gain * x
+        r += gain * y
+        p.place = std.f64.min(p.place + c.ratio, last)
+        p.age += 1
+        if p.age == window.len() { p.on = false }
+    }
+    (l, r)
+}
+
+@inline
+priv fn endless_read(ring: [f32], place: f64) -> (f32, f32) {
+    let mask = ring.len() - 1
+    let at = place.to_u64()
+    let t = (place - at.to_f64()).to_f32()
+    let (a, b, c, d) = ((2 * at - 2) & mask, (2 * at) & mask, (2 * at + 2) & mask, (2 * at + 4) & mask)
+    (audio.hermite4(ring[a], ring[b], ring[c], ring[d], t), audio.hermite4(ring[a + 1], ring[b + 1], ring[c + 1], ring[d + 1], t))
+}
+
+/// Puts a frame into the memories.
+@inline
+priv fn endless_keep(mut u: Endless, l: f32, r: f32) {
+    let at = 2 * (u.time & (u.size - 1))
+    u.rings[0][at] = if l.abs() < 1.0e-30 { 0.0 } else { l }
+    u.rings[0][at + 1] = if r.abs() < 1.0e-30 { 0.0 } else { r }
+    if u.now_kind != 0 { return }
+    for k in 0..2u64 {
+        let (x, y) = (l.to_f64(), r.to_f64())
+        for i in 8 * k..8 * k + 4 {
+            x = svf64_step(mut u.dull[i], x).0
+            y = svf64_step(mut u.dull[i + 4], y).0
+        }
+        u.rings[k + 1][at] = settle_f64(x).to_f32()
+        u.rings[k + 1][at + 1] = settle_f64(y).to_f32()
+    }
+}
+
+/// The next frame of the filter, or of the phaser.
+@inline
+priv fn endless_bands(mut u: Endless, l: f64, r: f64) -> (f64, f64) {
+    let filter = u.now_kind == 1
+    let (x, y) = if filter { (0.0f64, 0.0f64) } else { (l, r) }
+    let left = u.now_copies
+    for c in mut u.all {
+        if left == 0 { break }
+        left -= 1
+        c.gain += c.more
+        if filter {
+            x += c.gain * svf64_step(mut c.bands[0], l).1
+            y += c.gain * svf64_step(mut c.bands[1], r).1
+        } else {
+            x -= c.gain * svf64_step(mut c.bands[0], x).1
+            y -= c.gain * svf64_step(mut c.bands[1], y).1
+        }
+    }
+    (x, y)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn endless_process(mut u: Endless, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let beats = bpm / (60.0 * u.rate)
+    // After a jump in the song the copies go to where they are at that place.
+    let jumped = fresh || std.f64.abs(beat - u.next) > ENDLESS_JUMP_S * u.rate * beats
+    if jumped {
+        let clock = std.f64.round(beat / beats)
+        let turns = clock * endless_speed(u, bpm)
+        if fresh {
+            u.turned = turns
+            let half = u.half.to_f64()
+            u.beat_of_piece = (clock - half * std.f64.floor(clock / half)).to_u64() % u.half
+        } else {
+            // The nearest way there, by hand, so that nothing jumps.
+            let way = turns - u.turned
+            let n = u.now_copies.to_f64()
+            u.turned += way
+            way -= n * std.f64.round(way / n)
+            u.hand -= way
+        }
+    }
+    let slow = u.low.len() - 1
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        if u.done == 0 { endless_step(mut u, bpm, fresh && i == 0) }
+        u.done = (u.done + 1) % ENDLESS_STEP
+        let l = within(finite(left[i]), LOUDEST)
+        let r = within(finite(right[i]), LOUDEST)
+        endless_keep(mut u, l, r)
+        u.soft = settle_f64(u.soft + u.soften * (0.5 * (l.to_f64() + r.to_f64()) - u.soft))
+        u.sum += u.soft
+        u.time += 1
+        if u.time % u.each == 0 {
+            u.low[(u.time / u.each - 1) & slow] = (u.sum / u.each.to_f64()).to_f32()
+            u.sum = 0.0
+        }
+        let (x, y) = if u.now_kind == 0 { endless_pitches(mut u) } else { endless_bands(mut u, l.to_f64(), r.to_f64()) }
+        u.beat_of_piece += 1
+        if u.beat_of_piece == u.half { u.beat_of_piece = 0 }
+        let mix = glide_next(mut u.mix) * glide_next(mut u.swap)
+        if mix == 0.0 { continue }
+        left[i] = std.f64.clamp(l.to_f64() + (x - l.to_f64()) * mix, -limit, limit).to_f32()
+        right[i] = std.f64.clamp(r.to_f64() + (y - r.to_f64()) * mix, -limit, limit).to_f32()
+    }
+    u.next = beat + left.len().to_f64() * beats
+    u.bpm = bpm
+}

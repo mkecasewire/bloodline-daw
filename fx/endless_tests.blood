@@ -1,0 +1,132 @@
+namespace fx
+
+/// Endless with some settings, at full mix.
+priv fn endless(settings: [(u32, f64)]) -> Device {
+    let d = device(ENDLESS, RATE, [(catalog.ENDLESS_MIX.to_u64(), 100.0)])
+    for s in settings { assert d.set(s.0, s.1) }
+    d
+}
+
+priv fn endless_level(xs: [f32]) -> f64 { db(std.f64.sqrt(power(xs) / xs.len().to_f64())) }
+
+test "after one full turn the sound is the same again" {
+    // Tones that fit a turn of one second.
+    let input = silence(192_000)
+    for hz in [100.0f64, 300.0, 700.0, 1600.0, 5000.0] {
+        let tone = sine(192_000, hz, 0.1, 48_000.0)
+        for i in 0..input.len() { input[i] += tone[i] }
+    }
+    for kind in [1.0f64, 2.0] {
+        let d = endless([(catalog.ENDLESS_KIND, kind), (catalog.ENDLESS_EVERY, 0.0), (catalog.ENDLESS_TIME, 1.0)])
+        let (l, r) = both(mut d, input)
+        assert l == r
+        let off = Vec.from_fn(48_000) { i => l[96_000 + i] - l[144_000 + i] }
+        assert peak(off) < 0.0005 && peak(l[96_000..]) > 0.05
+        // And half a turn is not.
+        assert peak(Vec.from_fn(48_000) { i => l[96_000 + i] - l[120_000 + i] }) > 0.02
+    }
+    // The pitches lie an octave apart, wherever a turn begins.
+    let tone = sine(96_000, 220.0, 0.3, 48_000.0)
+    let levels: Vec<f64> = []
+    for hand in [0.25f64, 1.25, -2.75] {
+        let d = endless([(catalog.ENDLESS_WAY, 2.0), (catalog.ENDLESS_HAND, hand)])
+        let (l, _) = both(mut d, tone)
+        for k in 0..4u64 {
+            // The middle of four copies is halfway between the second and the third.
+            let hz = 220.0 * std.f64.exp2(k.to_f64() + 0.25 - 2.0)
+            let height = std.f64.sin(std.f64.PI * (k.to_f64() + 0.25) / 4.0)
+            let got = db(spectrum_at(l[48_000..], hz, 48_000.0) / 24_000.0 / 0.3 * std.f64.sqrt(1.5))
+            assert std.f64.abs(got - db(height * height)) < 1.0
+            levels.push(db_to_gain(got))
+        }
+    }
+    for i in 4..levels.len() { assert std.f64.abs(levels[i] - levels[i % 4]) < 0.01 }
+}
+
+test "nothing jumps when the direction changes, a hand moves it through zero, or a turn ends" {
+    let tone = sine(144_000, 110.0, 0.5, 48_000.0)
+    for i in 0..4800 { tone[i] *= i.to_f32() / 4800.0 }
+    for kind in 0..3u64 {
+        let d = endless([(catalog.ENDLESS_KIND, kind.to_f64()), (catalog.ENDLESS_EVERY, 0.0), (catalog.ENDLESS_TIME, 2.0), (catalog.ENDLESS_MIDDLE, 200.0)])
+        let (l, r) = (tone.clone(), tone.clone())
+        for k in 0..1125u64 {
+            if k == 400 { assert d.set(catalog.ENDLESS_WAY, 1.0) }
+            if k == 600 { assert d.set(catalog.ENDLESS_WAY, 0.0) }
+            if k == 700 { assert d.set(catalog.ENDLESS_WAY, 2.0) }
+            if k > 700 { assert d.set(catalog.ENDLESS_HAND, 0.4 - (k - 700).to_f64() * 0.002) }
+            play(mut d, mut l[128 * k..128 * (k + 1)], mut r[128 * k..128 * (k + 1)], 128)
+        }
+        // A tone two octaves higher, at full level, has corners of 0.0017.
+        assert sharpest(l) < 0.003 && l != tone
+    }
+}
+
+test "the loudness stays within 2 dB through a turn" {
+    let hiss = noise(240_000, 0.5, 4)
+    // Pink, as music is on average.
+    let state: f64 = 0.0
+    let slow: f64 = 0.0
+    let input: Vec<f32> = Vec.with_capacity(hiss.len())
+    for x in hiss { state = 0.75 * state + 0.25 * x.to_f64(); slow = 0.985 * slow + 0.015 * x.to_f64(); input.push((state + 4.0 * slow).to_f32()) }
+    for kind in 0..3u64 {
+        for copies in [3.0f64, 4.0, 8.0] {
+            let d = endless([(catalog.ENDLESS_KIND, kind.to_f64()), (catalog.ENDLESS_COPIES, copies), (catalog.ENDLESS_EVERY, 0.0), (catalog.ENDLESS_TIME, 4.0), (catalog.ENDLESS_APART, 7.0)])
+            let (l, _) = both(mut d, input)
+            let (low, high) = (1.0e9f64, -1.0e9f64)
+            for k in 0..4u64 {
+                let at = 24_000 + k * 48_000
+                let change = endless_level(l[at..at + 48_000]) - endless_level(input[at..at + 48_000])
+                low = std.f64.min(low, change)
+                high = std.f64.max(high, change)
+            }
+            assert high - low < 2.0
+            assert low > -8.0 && high < 8.0
+        }
+    }
+}
+
+test "it is in the same state at the same place of the song" {
+    let input = noise(24_000, 0.5, 9)
+    for kind in 0..3u64 {
+        let first: Vec<f32> = []
+        for round in 0..2u64 {
+            let d = endless([(catalog.ENDLESS_KIND, kind.to_f64()), (catalog.ENDLESS_EVERY, 3.0)])
+            // What went before does not count.
+            if round == 1 { let _ = both(mut d, input); d.reset() }
+            let (l, r) = (input.clone(), input.clone())
+            let block: u64 = if round == 0 { 1000 } else { 125 }
+            for at in 0..24_000 / block {
+                d.process_at(mut l[at * block..(at + 1) * block], mut r[at * block..(at + 1) * block], 7.3 + (at * block).to_f64() / 24_000.0, 120.0)
+            }
+            if round == 0 { first = l.clone() }
+            assert l == first
+        }
+    }
+}
+
+test "ten seconds of noise at full level stay finite with every setting of Endless at its ends" {
+    let all = params(ENDLESS)
+    for bits in 0..32u64 {
+        let d = endless([])
+        for i in 0..all.len() { assert d.set(i.to_u32(), if (bits >> (i % 5)) & 1 == 1 { all[i].max } else { all[i].min }) }
+        assert d.set(catalog.ENDLESS_KIND, (bits % 3).to_f64()) && d.set(catalog.ENDLESS_MIX, 100.0)
+        let (l, r) = (noise(480_000, 1.0, bits), noise(480_000, 1.0, bits + 50))
+        play(mut d, mut l, mut r, 512)
+        assert std.num.max(peak(l), peak(r)) < 12.0
+    }
+}
+
+test "faster copies fold nothing down" {
+    // 15 kHz at two to four times the speed lies above every rate; what folds must not be heard.
+    let tone = sine(96_000, 15_000.0, 0.5, 48_000.0)
+    let d = endless([(catalog.ENDLESS_WAY, 2.0), (catalog.ENDLESS_COPIES, 8.0), (catalog.ENDLESS_APART, 6.0), (catalog.ENDLESS_HAND, 0.9)])
+    let (l, _) = both(mut d, tone)
+    let ratios: Vec<f64> = Vec.from_fn(8) { k => std.f64.exp2(((k.to_f64() + 0.9) - 4.0) * 0.5) }
+    for ratio in ratios {
+        if ratio <= 1.7 { continue }
+        let hz = 15_000.0 * ratio
+        while hz > 24_000.0 { hz = std.f64.abs(48_000.0 - hz) }
+        if hz > 10_000.0 { continue }
+        assert db(spectrum_at(l[48_000..], hz, 48_000.0) / 24_000.0 / 0.5) < -60.0
+    }
+}
