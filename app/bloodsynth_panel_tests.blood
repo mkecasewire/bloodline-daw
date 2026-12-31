@@ -1,0 +1,33 @@
+/// The choice of a Bloodsynth sound, and the credit.
+namespace app;
+
+priv fn sound_now(m: Model, id: u32) -> u64 { if m.song.device(id) is .Some(x) { x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u64() } else { 99 } }
+
+test "Bloodsynth offers the built sounds only, by family, and names its makers" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let id = edited(r)
+    let built = [i for i in 0..catalog.BLOODSYNTH_SOUNDS.len() if bloodsynth.built(i)]
+    assert sound_now(r.m, id) == built[0]
+    // The list of sounds has the same.
+    r.press_button("Next")
+    assert sound_now(r.m, id) == built[1]
+    assert [i for i in 0..90u32 if sound(catalog.BLOODSYNTH, i).is_some()] == [i.to_u32() for i in built]
+    for h in [420.0f64, 720.0] {
+        r.m.h = h
+        let listed: Vec<u32> = []
+        for c in bloodsynth_columns(r.m) { for x in c { if x.1 is .Some(i) { listed.push(i) } } }
+        assert listed == [i.to_u32() for i in built] && bloodsynth_size(r.m).1 <= h - 20.0
+    }
+    r.m.menu = .Choice { index: catalog.BLOODSYNTH_SOUND, x: 300.0, y: 100.0 }
+    r.redraw()
+    let last = built[built.len() - 1]
+    r.press_button(catalog.BLOODSYNTH_SOUNDS[last].name)
+    assert sound_now(r.m, id) == last
+    // A song may hold a sound that is not built here. It keeps its number and its name.
+    assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_SOUND, 89.0)
+    assert choice_text(catalog.BLOODSYNTH, catalog.BLOODSYNTH_SOUND, 89.0) == "Tape Haze" && sound_now(r.m, id) == 89
+    r.redraw()
+    r.press_button("Open Bloodsynth")
+    r.press_button("Licence")
+    assert r.m.effects.contains((BLOODSYNTH_PAGE, 0.0)) && r.m.effects.contains((BLOODSYNTH_PAGE, 1.0))
+}
