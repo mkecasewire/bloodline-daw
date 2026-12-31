@@ -1,0 +1,317 @@
+/// What is remembered about the takes of a recording: which places are good or bad, the names, and which takes show in what order.
+///
+/// Marks lie in the source, so nothing has to follow when clips are split or moved, and all clips of a recording share them.
+namespace session
+
+/// Most marks of one recording.
+pub const MAX_TAKE_MARKS: u64 = 2000
+
+/// A part of a recording that somebody liked or did not, in the unit of the source.
+@derive(Copy, Eq, Show, std.Json)
+pub struct TakeMark {
+    pub from: f64
+    pub to: f64
+    pub good: bool
+}
+
+@derive(Eq, std.Json)
+priv struct TakeName { take: u32, name: str }
+
+/// What is remembered about the takes of one recording or list of notes.
+@derive(Eq, std.Json)
+priv struct TakeBook {
+    sample: u32
+    // In order of time, and never over each other.
+    @std.Json(omit_empty)
+    marks: Vec<TakeMark> = []
+    @std.Json(omit_empty)
+    names: Vec<TakeName> = []
+    // The takes that show, in their order. None for all of them as they were played.
+    @std.Json(omit_empty)
+    shown: Vec<u32> = []
+}
+
+priv fn book_index(p: Project, sample: u32) -> Option<u64> { p.take_books.find_index({ b => b.sample == sample }) }
+
+priv fn open_book(mut p: Project, sample: u32) -> u64 {
+    if book_index(p, sample) is .Some(i) { return i }
+    p.take_books.push(TakeBook { sample })
+    p.take_books.len() - 1
+}
+
+// Books of clips that have no takes any more stay for undo and for the clipboard, but not in the file.
+priv fn used_books(mut p: Project) {
+    let used = [c.sample for c in p.clips if c.takes.is_some()]
+    p.take_books.retain { b => has(used, b.sample) && !(b.marks.is_empty() && b.names.is_empty() && b.shown.is_empty()) }
+}
+
+// An edit of notes makes a new list, which goes on with the book of the old one.
+priv fn carry_books(mut p: Project, before: Project) {
+    if p.take_books.is_empty() { return }
+    for i in 0..p.clips.len() {
+        let c: view Clip = p.clips[i]
+        if c.takes.is_none() || book_index(p, c.sample).is_some() { continue }
+        let .Some(k) = clip_index(before, c.id) else { continue }
+        let old = before.clips[k].sample
+        let sample = c.sample
+        let .Some(b) = book_index(p, old) else { continue }
+        if p.clips.view_of().any({ x => x.sample == old && x.takes.is_some() }) {
+            let more = p.take_books[b].clone()
+            more.sample = sample
+            p.take_books.push(move more)
+        } else { p.take_books[b].sample = sample }
+    }
+}
+
+priv fn check_books(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails { LoadError } {
+    check(unique([b.sample for b in p.take_books]), "two sets of marks for one recording")?
+    for b in p.take_books {
+        let .Some(length) = source_length(samples, lists, b.sample) else { fail LoadError { reason: "marks of a missing recording" } }
+        check(b.marks.len() <= MAX_TAKE_MARKS, "too many marks")?
+        let last = 0.0
+        for x in b.marks {
+            check(x.from >= last && x.to > x.from && x.to <= length + SLACK_S, "invalid marks")?
+            last = x.to
+        }
+        check(b.names.view_of().all({ x => x.take < MAX_TAKES && valid_name(x.name) }) && unique([x.take for x in b.names]), "invalid names of takes")?
+        check(b.shown.view_of().all({ t => t < MAX_TAKES }) && unique(b.shown.clone()), "invalid order of takes")?
+    }
+}
+
+/// The takes of a clip that show, in their order. Empty for a clip without takes.
+pub fn Session.shown_takes(s: Session, c: Clip) -> Vec<u32> {
+    let .Some(x) = c.takes else { return [] }
+    if book_index(s.p, c.sample) is .Some(i) {
+        let out = [t for t in s.p.take_books[i].shown if t < x.count]
+        if !out.is_empty() { return out }
+    }
+    [t for t in 0..x.count]
+}
+
+/// The take of a clip in a lane, counted from 0.
+pub fn Session.lane_take(s: Session, c: Clip, lane: u32) -> Option<u32> {
+    let .Some(x) = c.takes else { return .None }
+    // Mostly nobody sorted them.
+    if book_index(s.p, c.sample) is .Some(i) && !s.p.take_books[i].shown.is_empty() {
+        let out = s.shown_takes(c)
+        return if lane.to_u64() < out.len() { .Some(out[lane.to_u64()]) } else { .None }
+    }
+    if lane < x.count { .Some(lane) } else { .None }
+}
+
+/// Which takes of a clip show, and in what order. False for none, one twice, and one that is not there.
+pub fn Session.show_takes(mut s: Session, id: u32, takes: [u32]) -> bool {
+    let c = (s.clip(id) ?? return false).clone()
+    let .Some(x) = c.takes else { return false }
+    if takes.is_empty() || takes.any({ t => t >= x.count }) || !unique(takes.to_vec()) { return false }
+    let before = s.p.clone()
+    let i = open_book(mut s.p, c.sample)
+    let plain = takes.len() == x.count.to_u64() && for k in 0..takes.len() { if takes[k].to_u64() != k { break false } } else { true }
+    s.p.take_books[i].shown = if plain { [] } else { takes.to_vec() }
+    // Another order is another plan while somebody listens to a take.
+    s.hear_take(.None)
+    finish(mut s, move before)
+}
+
+/// The name of a take, "Take 1" for the first one unless it has its own.
+pub fn Session.take_name(s: Session, sample: u32, take: u32) -> str {
+    if book_index(s.p, sample) is .Some(i) {
+        for x in s.p.take_books[i].names { if x.take == take { return x.name.clone() } }
+    }
+    "Take ${take + 1}"
+}
+
+/// Names a take of a clip, or with a blank name lets it be called by its number again. False without this take.
+pub fn Session.name_take(mut s: Session, id: u32, take: u32, name: str) -> bool {
+    let c = (s.clip(id) ?? return false).clone()
+    if c.takes is .Some(x) && take < x.count { () } else { return false }
+    if name.trim() == s.take_name(c.sample, take) { return true }
+    let before = s.p.clone()
+    let i = open_book(mut s.p, c.sample)
+    s.p.take_books[i].names.retain { x => x.take != take }
+    if clean_name(name) is .Some(clean) {
+        if clean != "Take ${take + 1}" { s.p.take_books[i].names.push(TakeName { take, name: clean }) }
+    }
+    s.p.take_books[i].names.sort_by { a, b => a.take.cmp(b.take) }
+    finish(mut s, move before)
+}
+
+/// The marks of a recording or a list of notes, in order.
+pub fn Session.take_marks(s: Session, sample: u32) -> Vec<TakeMark> {
+    if book_index(s.p, sample) is .Some(i) { s.p.take_books[i].marks.clone() } else { [] }
+}
+
+// The marks with a part of the source marked anew, or not at all.
+priv fn marked(old: [TakeMark], from: f64, to: f64, good: Option<bool>) -> Vec<TakeMark> {
+    let all: Vec<TakeMark> = []
+    for x in old {
+        if x.from < from { all.push(TakeMark { to: std.f64.min(x.to, from), ..x }) }
+        if x.to > to { all.push(TakeMark { from: std.f64.max(x.from, to), ..x }) }
+    }
+    if good is .Some(g) { all.push(TakeMark { from, to, good: g }) }
+    all.sort_by { a, b => a.from.cmp(b.from) }
+    let out: Vec<TakeMark> = []
+    for x in all {
+        if x.to - x.from < MIN_CLIP_S { continue }
+        let n = out.len()
+        if n > 0 && out[n - 1].good == x.good && x.from - out[n - 1].to <= TOUCH { out[n - 1].to = x.to } else { out.push(x) }
+    }
+    out
+}
+
+/// Marks what a lane has between two beats of a track as good or bad, or with `.None` what plays there. Where all of it is marked
+/// so already, the marks go. False if there are no takes.
+pub fn Session.mark_take(mut s: Session, track: u32, lane: Option<u32>, from: f64, to: f64, good: bool) -> bool {
+    if !is_range(from, to) { return false }
+    let parts: Vec<(u32, f64, f64)> = []
+    for c in s.p.clips {
+        let .Some(x) = c.takes else { continue }
+        if c.track != track { continue }
+        let a = std.f64.max(from, c.start)
+        let b = std.f64.min(to, c.end(s.p.bpm))
+        let y = s.as_take(c, if lane is .Some(k) { s.lane_take(c, k) ?? continue } else { x.take })
+        let low = std.f64.max(0.0, y.offset + y.inside(a, s.p.bpm))
+        let high = y.offset + y.inside(b, s.p.bpm)
+        if b > a && high - low >= MIN_CLIP_S { parts.push((c.sample, low, high)) }
+    }
+    if parts.is_empty() { return false }
+    let all = for (sample, a, b) in parts {
+        if !s.take_marks(sample).view_of().any({ x => x.good == good && x.from <= a + TOUCH && x.to >= b - TOUCH }) { break false }
+    } else { true }
+    let before = s.p.clone()
+    for (sample, a, b) in parts {
+        let i = open_book(mut s.p, sample)
+        let next = marked(s.p.take_books[i].marks, a, b, if all { .None } else { .Some(good) })
+        if next.len() > MAX_TAKE_MARKS { s.p = before; return false }
+        s.p.take_books[i].marks = move next
+    }
+    finish(mut s, move before)
+}
+
+/// How long the good and the bad places of every take of a clip are, by its number.
+pub fn Session.take_scores(s: Session, c: Clip) -> Vec<(f64, f64)> {
+    let .Some(x) = c.takes else { return [] }
+    let out = Vec.filled(x.count.to_u64(), (0.0f64, 0.0f64))
+    let first = x.first ?? c.offset - before_take(c)
+    for y in s.take_marks(c.sample) {
+        let t = std.f64.clamp(std.f64.floor(((y.from + y.to) / 2.0 - first) / x.pass), 0.0, (x.count - 1).to_f64()).to_u64()
+        if y.good { out[t].0 += y.to - y.from } else { out[t].1 += y.to - y.from }
+    }
+    out
+}
+
+// The use of the best
+
+// How far a cut may move to a pause, in beats, and in how many steps it looks for one.
+priv const PAUSE_BEATS: f64 = 1.0
+priv const PAUSE_STEPS: i64 = 32
+
+priv fn mark_at(marks: [TakeMark], at: f64) -> Option<bool> {
+    let (lo, hi) = (0u64, marks.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if marks[mid].to <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < marks.len() && marks[lo].from <= at { .Some(marks[lo].good) } else { .None }
+}
+
+// How much there is to hear of a take at a beat of a clip: its level, or the number of notes that a cut there would break.
+priv fn loud_at(s: Session, c: Clip, take: u32, beat: f64) -> f64 {
+    let y = s.as_take(c, take)
+    let at = y.offset + y.inside(beat, s.p.bpm)
+    if list_index(s.lists, c.sample) is .Some(k) {
+        return [n.start for n in s.lists[k].notes if n.start < at - TOUCH && n.start + n.length > at + TOUCH].len().to_f64()
+    }
+    let out = [Peak { min: 0.0, max: 0.0 }]
+    let _ = s.peaks(c.sample, at - 0.015, at + 0.015, mut out)
+    (out[0].max - out[0].min).to_f64()
+}
+
+priv fn state_of(s: Session, c: Clip, marks: [TakeMark], take: u32, beat: f64) -> Option<bool> {
+    let y = s.as_take(c, take)
+    mark_at(marks, y.offset + y.inside(beat, s.p.bpm))
+}
+
+@derive(Copy)
+priv struct BestPart { from: f64, to: f64, clip: u64, now: u32, take: u32 }
+
+/// Builds one take out of the marked places of a clip and the pieces beside it: a good place plays, a bad one gives way to another
+/// take, and the rest stays. New cuts go to the quietest place within a beat. One undo step. False if nothing there is marked.
+pub fn Session.use_best_takes(mut s: Session, id: u32) -> bool {
+    let bpm = s.p.bpm.clone()
+    let row = [c.clone() for x in s.take_pieces(id) if s.clip(x) is .Some(c)]
+    if row.is_empty() { return false }
+    let track = row[0].track
+    let marks = s.take_marks(row[0].sample)
+    // Where something can change: the edges of the pieces and of the marks in every take that shows.
+    let edges: Vec<f64> = []
+    let found = false
+    for c in row {
+        edges.push(c.start)
+        edges.push(c.end(bpm))
+        for t in s.shown_takes(c) {
+            let y = s.as_take(c, t)
+            for x in marks {
+                let a = std.f64.max(x.from, y.offset)
+                let b = std.f64.min(x.to, y.offset + y.dur)
+                if b - a < MIN_CLIP_S { continue }
+                found = true
+                edges.push(y.beat_at(a - y.offset, bpm))
+                edges.push(y.beat_at(b - y.offset, bpm))
+            }
+        }
+    }
+    if !found { return false }
+    edges.sort_by { a, b => a.cmp(b) }
+    let parts: Vec<BestPart> = []
+    let k = 0u64
+    let from = edges[0]
+    for to in edges {
+        // Two edges closer than this are one.
+        if to - from < 0.01 { continue }
+        let mid = (from + to) / 2.0
+        while k + 1 < row.len() && row[k].end(bpm) <= mid { k += 1 }
+        let c: view Clip = row[k]
+        let now = if c.takes is .Some(x) { x.take } else { 0 }
+        let last = if parts.is_empty() { now } else { parts[parts.len() - 1].take }
+        // The take that plays here comes first, then that of the part before, then the others.
+        let order: Vec<u32> = [now, last]
+        order.append_copy(s.shown_takes(c))
+        let states = [state_of(s, c, marks, t, mid) for t in order]
+        let best_of = states.find_index({ x => x == .Some(true) }) ?? states.find_index({ x => x == .None }) ?? 0
+        let take = order[best_of]
+        parts.push(BestPart { from, to, clip: k, now, take })
+        from = to
+    }
+    for i in 1..parts.len() {
+        let (a, b) = (parts[i - 1], parts[i])
+        // The cuts somebody made by hand stay where they are.
+        if a.take == b.take || (a.clip != b.clip && a.take == a.now && b.take == b.now) { continue }
+        let low = std.f64.min(PAUSE_BEATS, (a.to - a.from) / 2.0)
+        let high = std.f64.min(PAUSE_BEATS, (b.to - b.from) / 2.0)
+        let best = std.f64.INFINITY
+        let cut = b.from
+        for n in -PAUSE_STEPS..=PAUSE_STEPS {
+            let far = n.to_f64() / PAUSE_STEPS.to_f64()
+            let at = b.from + far * if n < 0 { low } else { high }
+            let c: view Clip = row[if at < row[b.clip].start { a.clip } else { b.clip }]
+            // Of two places that are as quiet, the nearer one.
+            let cost = std.f64.max(loud_at(s, c, a.take, at), loud_at(s, c, b.take, at)) + far.abs() * 0.01
+            if cost < best { best = cost; cut = at }
+        }
+        parts[i - 1].to = cut
+        parts[i].from = cut
+    }
+    s.begin()
+    let i = 0u64
+    let done = true
+    while i < parts.len() {
+        let n = i
+        while n + 1 < parts.len() && parts[n + 1].take == parts[i].take { n += 1 }
+        let take = parts[i].take
+        done = play_by(mut s, track, parts[i].from, parts[n].to, { _ => .Some(take) }) && done
+        i = n + 1
+    }
+    if done { s.commit() } else { s.cancel() }
+    done
+}

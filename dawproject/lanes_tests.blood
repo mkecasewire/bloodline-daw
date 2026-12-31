@@ -1,0 +1,109 @@
+namespace dawproject
+
+priv fn mixed_project() -> Project {
+    let level = [Point { beat: 0.0, value: 0.5 }, Point { beat: 4.0, value: 1.0, hold: true }, Point { beat: 8.0, value: 0.0 }]
+    Project {
+        bpm: 120.0
+        tempos: [TempoChange { beat: 0.0, bpm: 120.0 }, TempoChange { beat: 8.0, bpm: 90.0, ramp: true }]
+        tracks: [
+            Track {
+                id: "tr_0", name: "Bass", sends: [Send { to: 1, gain: 0.5 }]
+                devices: [
+                    Device {
+                        kind: EQUALISER, name: "Equaliser", shapes: [0, 5]
+                        values: [(SET_BAND, 1.0), (SET_BAND + 1, 80.0), (SET_BAND + 4, 0.0), (SET_BAND + 5, 1000.0), (SET_BAND + 6, -3.0), (SET_BAND + 7, 2.0)]
+                    }
+                    Device { kind: COMPRESSOR, on: false, values: [(SET_ATTACK, 0.01), (SET_OUTPUT, 3.0), (SET_RATIO, 4.0), (SET_RELEASE, 0.2), (SET_THRESHOLD, -20.0)] }
+                    Device { kind: NOISE_GATE, values: [(SET_RANGE, -40.0), (SET_RATIO, 10.0), (SET_THRESHOLD, -50.0)] }
+                    Device { kind: LIMITER, values: [(SET_RELEASE, 0.1), (SET_THRESHOLD, -1.0)] }
+                ]
+                lanes: [
+                    Lane { target: LANE_VOLUME, points: level.to_vec() }
+                    Lane { target: LANE_PAN, points: [Point { beat: 0.0, value: -1.0 }, Point { beat: 4.0, value: 0.5 }] }
+                    Lane { target: LANE_MUTE, points: [Point { beat: 2.0, value: 1.0, hold: true }, Point { beat: 3.0, value: 0.0, hold: true }] }
+                    Lane { target: LANE_SEND, points: level.to_vec() }
+                    Lane { target: LANE_DEVICE, index: 1, setting: SET_THRESHOLD, points: [Point { beat: 0.0, value: -20.0 }, Point { beat: 4.0, value: -30.0 }] }
+                ]
+            }
+            Track { id: "ch_1", name: "Echo", kind: RETURN, lanes: [Lane { target: LANE_VOLUME, points: level.to_vec() }] }
+            Track { id: "ch_2", name: "Master", kind: MASTER, lanes: [Lane { target: LANE_VOLUME, points: level.to_vec() }] }
+        ]
+    }
+}
+
+priv fn same_lane(a: Lane, b: Lane) -> bool {
+    if a.target != b.target || a.index != b.index || a.setting != b.setting || a.points.len() != b.points.len() { return false }
+    for i in 0..a.points.len() {
+        if a.points[i].hold != b.points[i].hold || !near(a.points[i].beat, b.points[i].beat, 0.0001) || !near(a.points[i].value, b.points[i].value, 0.0001) { return false }
+    }
+    true
+}
+
+test "lanes, effects and tempo slides come back as they were written" {
+    let p = mixed_project()
+    let q = read_project(std.bytes.of_str(write_project(p)))?
+    assert q.left_out.is_empty()
+    assert q.tempos == p.tempos
+    for i in 0..3u64 {
+        assert q.tracks[i].lanes.len() == p.tracks[i].lanes.len()
+        for k in 0..p.tracks[i].lanes.len() { assert same_lane(q.tracks[i].lanes[k], p.tracks[i].lanes[k]) }
+    }
+    assert q.tracks[0].devices.len() == 4
+    for k in 0..4u64 {
+        let (a, b) = (p.tracks[0].devices[k].clone(), q.tracks[0].devices[k].clone())
+        assert a.kind == b.kind && a.on == b.on && a.shapes == b.shapes && a.values.len() == b.values.len()
+        for (setting, value) in a.values { assert near(b.value(setting) ?? 9999.0, value, 0.0001) }
+    }
+}
+
+priv fn mixer_file(channel: str, lanes: str) -> str {
+    "<Project version=\"1.0\"><Transport><Tempo unit=\"bpm\" value=\"120\"/></Transport><Structure>
+<Track id=\"a\" name=\"A\"><Channel id=\"ca\" destination=\"cg\">$channel</Channel></Track>
+<Track id=\"g\" name=\"G\" contentType=\"tracks\"><Channel id=\"cg\" role=\"submix\" destination=\"ca\"/></Track>
+</Structure><Arrangement><Lanes timeUnit=\"beats\">$lanes</Lanes></Arrangement></Project>"
+}
+
+test "units, seconds and points out of order are converted" {
+    let p = read_project(std.bytes.of_str(mixer_file(
+        "<Devices><Compressor deviceName=\"C\" deviceRole=\"audioFX\"><Ratio unit=\"percent\" value=\"75\"/><Threshold unit=\"linear\" value=\"0.1\"/></Compressor></Devices><Volume id=\"v\" unit=\"decibel\" value=\"0\"/>"
+        "<Points timeUnit=\"seconds\"><Target parameter=\"v\"/><RealPoint time=\"2\" value=\"0\"/><RealPoint time=\"1\" value=\"-20\" interpolation=\"linear\"/><RealPoint time=\"x\" value=\"1\"/></Points>"
+    )))?
+    let d = p.tracks[0].devices[0].clone()
+    assert near(d.value(SET_RATIO) ?? 0.0, 4.0, 0.0001)
+    assert near(d.value(SET_THRESHOLD) ?? 0.0, -20.0, 0.0001)
+    let l = p.tracks[0].lanes[0].clone()
+    assert l.decibel && l.points.len() == 2
+    assert near(l.points[0].beat, 2.0, 0.0001) && near(l.points[0].value, 0.1, 0.0001) && !l.points[0].hold
+    assert near(l.points[1].beat, 4.0, 0.0001) && near(l.points[1].value, 1.0, 0.0001) && l.points[1].hold
+}
+
+test "a channel that leads to a group is in it, and never in a circle" {
+    let p = read_project(std.bytes.of_str(mixer_file("", "")))?
+    assert p.tracks[0].parent == .Some(1)
+    assert p.tracks[1].parent.is_none()
+}
+
+test "lanes and effects without a match are named and the others stay" {
+    let p = read_project(std.bytes.of_str(mixer_file(
+        "<Devices><Vst3Plugin deviceName=\"X\" deviceRole=\"audioFX\"/><Limiter deviceName=\"L\" deviceRole=\"audioFX\"><Threshold unit=\"decibel\" value=\"nan\"/></Limiter></Devices><Volume id=\"v\" unit=\"linear\" value=\"1\"/>"
+        "<Points><Target parameter=\"nobody\"/><RealPoint time=\"0\" value=\"1\"/></Points><Points/><Points unit=\"linear\"><Target parameter=\"v\"/><RealPoint time=\"0\" value=\"1e300\"/></Points>"
+    )))?
+    assert p.tracks[0].devices.len() == 1
+    assert p.tracks[0].devices[0].values.is_empty()
+    assert p.tracks[0].lanes.len() == 1
+    assert p.tracks[0].lanes[0].points[0].value == 4.0
+    let notes = std.text.join(p.left_out, " ")
+    assert notes.contains("1 plugin")
+    assert notes.contains("2 automation")
+}
+
+test "a million points are refused in plain words, and many lanes end in time" {
+    let point = "<RealPoint time=\"1\" value=\"1\"/>"
+    let many = mixer_file("<Volume id=\"v\" unit=\"linear\" value=\"1\"/>", "<Points><Target parameter=\"v\"/>${std.text.repeat(point, 1000000)}</Points>")
+    assert (try read_project(std.bytes.of_str(many))) is .Err(_)
+    let deep = mixer_file("", "${std.text.repeat("<Lanes>", 200)}${std.text.repeat("</Lanes>", 200)}")
+    assert (try read_project(std.bytes.of_str(deep))) is .Err(_)
+    let empty = "<Points><Target parameter=\"v\"/></Points>"
+    let p = read_project(std.bytes.of_str(mixer_file("<Volume id=\"v\" unit=\"linear\" value=\"1\"/>", std.text.repeat(empty, 100000))))?
+    assert p.tracks[0].lanes.is_empty()
+}

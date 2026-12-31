@@ -27,27 +27,52 @@ export function portablePlan(plan) {
 
 // Keep headroom above full scale. FLAC takes integer PCM, so retain 24 bits
 // relative to the peak and multiply by the same gain when reading it back.
-export async function compressSounds(rows, flac) {
-  const records = []
-  let bytes = 0
-  for (const { key, sound } of rows) {
-    const { rate, seconds, channels } = sound
-    const frames = Math.ceil(seconds * rate)
-    if (!frames || channels.some((c) => c.length < frames)) continue
-    bytes += frames * 8
-    if (bytes > MAX_BYTES || records.length >= MAX_TRACKS) throw Error('There is too much plugin audio for one file.')
-    let peak = 1
-    for (const channel of channels) for (let i = 0; i < frames; i++) peak = Math.max(peak, Math.abs(channel[i]))
-    const gain = 2 ** Math.ceil(Math.log2(peak))
-    if (!Number.isFinite(gain) || gain > 65536) throw Error('Invalid plugin audio level.')
-    const pcm = channels.map((channel) => channel.subarray(0, frames).map((x) =>
-      (Math.min(8388607, Math.round(x / gain * 8388608)) || 0) / 8388608))
-    const packed = await flac.compress({ rate, channels: pcm })
-    if (!packed) throw Error('Could not compress the plugin audio.')
-    const { bits, scale, data } = packed
-    records.push({ key, seconds, gain, rate, frames, bits, scale, data })
+async function compressSound(key, sound, flac) {
+  const { rate, seconds, channels } = sound
+  const frames = Math.ceil(seconds * rate)
+  if (channels.some((c) => c.length < frames)) throw Error('The plugin audio is not complete.')
+  let peak = 1
+  for (const channel of channels) for (let i = 0; i < frames; i++) peak = Math.max(peak, Math.abs(channel[i]))
+  const gain = 2 ** Math.ceil(Math.log2(peak))
+  if (!Number.isFinite(gain) || gain > 65536) throw Error('Invalid plugin audio level.')
+  const pcm = channels.map((channel) => channel.subarray(0, frames).map((x) =>
+    (Math.min(8388607, Math.round(x / gain * 8388608)) || 0) / 8388608))
+  const packed = await flac.compress({ rate, channels: pcm })
+  if (!packed) throw Error('Could not compress the plugin audio.')
+  const { bits, scale, data } = packed
+  return { key, seconds, gain, rate, frames, bits, scale, data }
+}
+
+/**
+ * Packs the rows that fit, one at a time. A row has its packed `data`, its `sound`, or a `cache` key for `get`. The sizes are
+ * added up before packing: `most` is for the sound as it plays, which the reader limits, and `room` for the packed bytes.
+ * Never fails: `left` counts the tracks that do not fit and `failed` those that could not be packed, with `why`.
+ */
+export async function compressSounds(rows, flac, { most = MAX_BYTES, room = most, get } = {}) {
+  const result = { records: [], total: 0, left: 0, failed: 0, why: '' }
+  let [bytes, packed] = [0, 0]
+  for (const row of rows) {
+    try {
+      const sound = row.data ? row : row.sound ?? await get(row.cache)
+      const size = sound ? Math.ceil(sound.seconds * sound.rate) * 8 : 0
+      // The browser may have cleared it.
+      if (!size) continue
+      result.total++
+      if (bytes + size > most || packed + (row.data?.length ?? size) > room || result.records.length >= MAX_TRACKS) {
+        result.left++
+        continue
+      }
+      const record = row.data ? row : await compressSound(row.key, sound, flac)
+      result.records.push(record)
+      bytes += size
+      packed += record.data.length
+    } catch (error) {
+      console.warn('Plugin audio could not be packed', error)
+      result.failed++
+      result.why = error.message.replace(/\.$/, '')
+    }
   }
-  return records
+  return result
 }
 
 export function pluginEntries(records = []) {
@@ -97,7 +122,7 @@ export async function restoreSound(row, flac) {
 
 // Offer the exact added ZIP size after compression. No dialogue for songs
 // without a finished plugin track, and Escape abandons the download.
-export function chooseSounds(title, bytes) {
+export function chooseSounds(title, bytes, note = '') {
   if (!bytes) return Promise.resolve(false)
   return new Promise((resolve) => {
     const panel = document.createElement('dialog')
@@ -110,6 +135,10 @@ export function chooseSounds(title, bytes) {
     const label = document.createElement('label')
     const box = Object.assign(document.createElement('input'), { type: 'checkbox' })
     label.append(box, ` With the sound of plugins (+${bytes.toLocaleString()} bytes, FLAC)`)
+    const left = document.createElement('p')
+    left.textContent = note
+    left.style.cssText = 'max-width:460px;margin:10px 0 0'
+    left.hidden = !note
     const buttons = document.createElement('div')
     buttons.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:16px'
     for (const text of ['Cancel', 'Continue']) {
@@ -119,7 +148,7 @@ export function chooseSounds(title, bytes) {
       button.style.cssText = 'padding:6px 12px;color:inherit;background:var(--button);border:1px solid var(--button-edge)'
       buttons.append(button)
     }
-    panel.append(heading, label, buttons)
+    panel.append(heading, label, left, buttons)
     panel.onclose = () => {
       panel.remove()
       resolve(panel.returnValue === 'Continue' ? box.checked : null)
@@ -131,12 +160,22 @@ export function chooseSounds(title, bytes) {
 
 // Imported audio belongs only to the song that received it. For other songs
 // the backup can also use a matching reference into the local render cache.
-export function pluginCopies({ store, renders, flac, convert, show }) {
+// `most` is the limit for one file, and `ask` the dialogue.
+export function pluginCopies({ store, renders, flac, convert, show, most = MAX_BYTES, ask = chooseSounds }) {
   let loaded, song
   const hash = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join('.')
-  async function prepare(tracks, ids) {
-    const rows = await tracks.portableSounds(ids)
-    return compressSounds(rows, flac)
+  /** The sound of the plugins of a closed song, or of an inactive variant, that is still at hand. */
+  async function closedRows(id) {
+    const variant = typeof id !== 'number'
+    const saved = await store.pluginSounds(variant ? id.song : id)
+    if (!saved?.length) return []
+    const rows = saved.filter((r) => r.data)
+    // What this browser made is known to fit only the song as it is.
+    const json = !variant && await store.readSong(id)
+    if (!json) return rows
+    const version = await hash(json)
+    const known = new Set(rows.map((r) => r.key))
+    return [...rows, ...saved.filter((r) => r.cache && r.version === version && !known.has(r.key))]
   }
   return {
     sample: (id) => store.sample(id),
@@ -162,41 +201,53 @@ export function pluginCopies({ store, renders, flac, convert, show }) {
       loaded = undefined
     },
     async choose(tracks, title, ids) {
-      let records
-      try { records = await prepare(tracks, ids) } catch (error) {
+      let records = []
+      let note
+      try {
+        const { left, failed, total, why, ...packed } = await compressSounds(await tracks.portableSounds(ids), flac, { most })
+        records = packed.records
+        note = [
+          left ? `${left} of ${total} plugin tracks do not fit in one file, so their sound stays out.` : '',
+          failed ? `The sound of ${failed} of ${total} plugin tracks could not be saved (${why}).` : '',
+        ].filter(Boolean).join(' ')
+      } catch (error) {
         show(`Saving without plugin audio. ${error.message}`)
         return []
       }
-      const include = await chooseSounds(title, extraBytes(records))
+      const include = await ask(title, extraBytes(records), note)
+      if (note && (include || !records.length)) show(note)
       return include === null ? null : include ? records : []
     },
+    /** `{ files, note }`: the sound for each song, and what to say about the songs that go without. Null to stop. */
     async backup(tracks, songs, signal) {
       const files = new Map()
+      const full = []
+      const broken = []
       let bytes = 0
-      for (const { id } of songs) {
+      for (const { id, name } of songs) {
         signal.throwIfAborted()
-        let records
-        if (id === store.song()) records = await prepare(tracks)
-        else {
-          const saved = await store.pluginSounds(id)
-          if (!saved?.length) continue
-          const json = await store.readSong(id)
-          if (!json) continue
-          const version = await hash(json)
-          records = saved.filter((r) => r.data)
-          for (const row of saved) {
-            if (!row.cache || row.version !== version || records.some((r) => r.key === row.key)) continue
-            const sound = await renders.get(row.cache)
-            if (sound) records.push(...await compressSounds([{ key: row.key, sound }], flac))
-          }
+        // The songs and recordings must get out whatever happens here.
+        try {
+          const rows = id === store.song() ? await tracks.portableSounds() : await closedRows(id)
+          const { records, total, left, failed, why } = await compressSounds(rows, flac, { most, room: most - bytes, get: renders.get })
+          if (left) full.push(`“${name}” (${left} of ${total} tracks)`)
+          if (failed) broken.push(`“${name}” (${failed} of ${total} tracks: ${why})`)
+          if (!records.length) continue
+          bytes += extraBytes(records)
+          files.set(id, records)
+        } catch (error) {
+          console.warn('The plugin audio of a song could not be backed up', error)
+          broken.push(`“${name}” (${error.message.replace(/\.$/, '')})`)
         }
-        if (!records.length) continue
-        bytes += extraBytes(records)
-        if (bytes > MAX_BYTES) throw Error('There is too much plugin audio for a single backup.')
-        files.set(id, records)
       }
-      const include = await chooseSounds('Back up all songs', bytes)
-      return include === null ? null : include ? files : new Map()
+      signal.throwIfAborted()
+      const note = [
+        full.length ? `There is too much plugin audio for one backup. Without it: ${full.join(', ')}.` : '',
+        broken.length ? `Plugin audio could not be saved for ${broken.join(', ')}.` : '',
+      ].filter(Boolean).join(' ')
+      const include = await ask('Back up all songs', bytes, note)
+      if (include === null) return null
+      return include ? { files, note } : { files: new Map(), note: files.size ? '' : note }
     },
   }
 }

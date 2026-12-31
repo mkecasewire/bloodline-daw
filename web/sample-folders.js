@@ -62,7 +62,7 @@ export async function* readFolders(top) {
       for await (const entry of handle.values()) {
         if (SYSTEM.test(entry.name)) continue
         if (entry.kind === 'directory') folders.push(entry)
-        else if (AUDIO_NAME.test(entry.name)) files.push(entry.name)
+        else if (AUDIO_NAME.test(entry.name) || /\.(dspreset|dslibrary)$/i.test(entry.name)) files.push(entry.name)
       }
     } catch (error) {
       // One that is locked or was just deleted does not end the rest.
@@ -404,6 +404,16 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       if (!started) return
       await started
       for (const root of roots) if (root.kind === 'companion' && root.state === STATE.connect) await open(root, false)
+    },
+    /** One preset and lazy references to recordings under the same selected root. */
+    async instrument(number) {
+      const place = files[number]
+      const preset = await fileOf(place)
+      if (/\.dslibrary$/i.test(preset.name)) return [preset]
+      const [root, folder, name] = place
+      const chosen = Object.defineProperty(new File([preset], name), 'webkitRelativePath', { value: folder + name })
+      const recordings = files.filter(([owner, , file]) => owner === root && AUDIO_NAME.test(file))
+      return [chosen, ...recordings.map((item) => ({ name: item[2], webkitRelativePath: item[1] + item[2], getFile: () => fileOf(item) }))]
     },
     /** What a request of `app_builtin_request` with a `file` asks for: audio with its `bpm`, or made ready for listening. */
     async make({ file, place }) {

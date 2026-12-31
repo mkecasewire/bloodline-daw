@@ -1,0 +1,41 @@
+/// "Groove…" for a whole recording that follows the tempo, with the test in the place of the host.
+namespace app;
+
+// The recording at beat 8 of the song, which follows the tempo from its own.
+priv fn recording_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    assert r.m.song.set_clip_tempo(id, 120.0)
+    (r, id)
+}
+
+test "a recording that follows the tempo swings from step to step and keeps its ends" {
+    let (r, id) = recording_rig()
+    let before = r.m.song.save()
+    let dur = if r.m.song.clip(id) is .Some(c) { c.dur } else { 0.0 }
+    r.m.groove.amounts = [50.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    let map = r.m.recording_map(id) ?? []
+    // At 120 bpm a sixteenth lasts 0.125 seconds. Every second one comes a sixth of it late, the others stay.
+    assert map.len() == 2 * (dur / 0.125).round().to_u64() + 2 && map[map.len() - 2] == dur && map[map.len() - 1] == dur
+    for i in 1..map.len() / 2 - 1 {
+        assert (map[2 * i] - i.to_f64() * 0.125).abs() < 0.000001
+        assert (map[2 * i + 1] - map[2 * i] - if i % 2 == 1 { 0.125 / 6.0 } else { 0.0 }).abs() < 0.000001
+    }
+    r.press_button("Use groove")
+    assert !r.m.trying_groove() && r.m.tool.at_once && r.m.effects.contains((67, 0.0))
+    assert r.m.song.save() == before && job_request(r.m).starts_with("{\"tool\":\"Groove\",\"clip\":$id,\"settings\":{\"map\":[0")
+}
+
+test "a groove without swing leaves the recording alone, and so does Cancel" {
+    let (r, id) = recording_rig()
+    let before = r.m.song.save()
+    r.m.groove.amounts = [0.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    r.press_button("Use groove")
+    assert r.m.tool.clip == 0 && r.m.notice.contains("does not move") && r.m.song.save() == before
+    r.m.groove.amounts = [100.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    r.press_button("Cancel")
+    assert r.m.tool.clip == 0 && r.m.song.save() == before && !r.m.trying_groove()
+}

@@ -206,8 +206,8 @@ priv struct Voice {
     gain: f32
     fade_in: u64
     fade_out: u64
-    curved_in: bool = false
-    curved_out: bool = false
+    curve_in: Curve = .Straight
+    curve_out: Curve = .Straight
     speed: f64
     /// The points of its line in the plan.
     first: u64 = 0
@@ -343,6 +343,10 @@ pub struct Engine {
     priv played: Input
     /// Effects between keys played by hand and the instrument.
     priv hand: Hand
+    /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
+    priv repeat: Repeat = Repeat {}
+    priv due: Vec<Due>
+    priv due_next: u64 = 0
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
     priv by_hand: bool = false
     /// Plans leave out effects that look ahead.
@@ -368,6 +372,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         inputs: []
         played: new_input()
         hand: new_hand()
+        due: Vec.with_capacity<Due>(MAX_DUE)
     })
 }
 
@@ -706,8 +711,8 @@ priv fn voice_of(c: Clip, samples: [Sample], declick: u64) -> Option<Voice> {
             gain: c.gain
             fade_in: if c.fade_in == 0 && cut_in { declick } else { c.fade_in }
             fade_out: if c.fade_out == 0 && cut_out { declick } else { c.fade_out }
-            curved_in: c.curved_in
-            curved_out: c.curved_out
+            curve_in: c.curve_in
+            curve_out: c.curve_out
             speed: c.speed.to_f64()
             first: c.first
             count: c.count
@@ -924,7 +929,9 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     e.begin_outlets(n)
     let sounding = e.live()
     let done = 0u64
-    while done < n && (e.live() || e.count_left > 0) {
+    while done < n {
+        let until = e.play_due(done, n)
+        if !e.live() && e.count_left == 0 { done = until; continue }
         let take = if e.live() { STEP } else { n - done }
         let counting = e.count_left > 0
         if counting { take = std.num.min(take, e.count_left) }
@@ -953,9 +960,9 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
                 automate(mut e, take.to_u32())
                 e.automation_left = take
             }
-            e.automation_left -= std.num.min(take, n - done)
+            e.automation_left -= std.num.min(take, until - done)
         }
-        take = std.num.min(take, n - done)
+        take = std.num.min(take, until - done)
         if e.live() {
             for x in mut e.inputs { x.at = done }
             e.played.at = done
@@ -1140,6 +1147,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             let _ = e.skip(i)
             continue
         }
+        if e.outlets.len() > FIRST_SIDE { e.fill_side_inputs(i, n) }
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
@@ -1417,7 +1425,7 @@ priv fn mix_voices(voices: [Voice], points: [Point], samples: [Sample], edge: Ed
 }
 
 /// The gain at `x` of a fade from 0 to 1.
-priv fn fade_level(x: f32, curved: bool) -> f32 { if curved { audio.fast_sin01(0.25 * x) } else { x } }
+priv fn fade_level(x: f32, curve: Curve) -> f32 { match curve { .Straight => x, .Sine => audio.fast_sin01(0.25 * x), .Square => x * x } }
 
 /// Adds `src * gain` into `out` using SIMD.
 priv fn mix_steady(src: [f32], gain: f32, mut out: [f32]) {
@@ -1463,8 +1471,8 @@ priv fn mix_channel_src(v: Voice, src: [f32], edge: Edge, from: u64, to: u64, st
     for i in 0..n {
         let t = from + i
         let g = v.gain
-        if t - v.start < v.fade_in { g *= fade_level((t - v.start).to_f32() / v.fade_in.to_f32(), v.curved_in) }
-        if v.end - t < v.fade_out { g *= fade_level((v.end - t).to_f32() / v.fade_out.to_f32(), v.curved_out) }
+        if t - v.start < v.fade_in { g *= fade_level((t - v.start).to_f32() / v.fade_in.to_f32(), v.curve_in) }
+        if v.end - t < v.fade_out { g *= fade_level((v.end - t).to_f32() / v.fade_out.to_f32(), v.curve_out) }
         if wrap_in && t - edge.loop_start < edge.fade { g *= (t - edge.loop_start).to_f32() / edge.fade.to_f32() }
         if wrap_out && edge.loop_end - t < edge.fade { g *= (edge.loop_end - t).to_f32() / edge.fade.to_f32() }
         if late { g *= std.num.min(1.0, (edge.since + at + i).to_f32() / edge.jump.to_f32()) }

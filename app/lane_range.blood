@@ -21,12 +21,22 @@ pub enum LaneShape { RampUp, RampDown, Sine, Triangle, Steps }
 pub const LANE_SHAPES: [(str, LaneShape); 5] = [("Ramp up", .RampUp), ("Ramp down", .RampDown), ("Sine", .Sine), ("Triangle", .Triangle), ("Steps", .Steps)]
 
 @derive(Copy, Eq)
-pub enum RangeAct { Copy, Cut, Paste, Duplicate, Larger, Smaller, Flip, Reverse, Shape { shape: LaneShape } }
+pub enum RangeAct { CopyLane, PasteInPlace, Copy, Cut, Paste, Duplicate, Larger, Smaller, Flip, Reverse, Shape { shape: LaneShape } }
 
 /// A copied range: what it was copied from, and its points from beat 0 on, with one at both ends.
 pub struct LaneCopy {
     knob: LaneKnob
     points: Vec<session.Point>
+    // The beat that it was copied from, and whether it is all of its lane.
+    at: f64
+    whole: bool = false
+}
+
+// Its points for a lane of this kind. In another unit they keep their height.
+priv fn LaneCopy.fitted(c: LaneCopy, k: LaneKnob) -> Vec<session.Point> {
+    let (from, to) = (c.knob.param(), k.param())
+    if c.knob == k { return c.points.clone() }
+    [session.Point { value: k.value(to, c.knob.up(from, p.value)), ..p } for p in if k.bends() { c.points.clone() } else { session.straightened(c.points) }]
 }
 
 /// Whether time is selected, or several points.
@@ -44,9 +54,10 @@ fn AutoLane.part(l: AutoLane) -> Option<(f64, f64)> {
 pub fn AutoLane.stretch(l: AutoLane, xs: [session.Point], from: f64, to: f64) -> Vec<session.Point> {
     let (a, b) = if xs.len == 0 { (l.base, l.base) } else { (l.knob.settle(curve_at(xs, from, true)), l.knob.settle(curve_at(xs, to, false))) }
     let out: Vec<session.Point> = [session.Point { beat: from, value: a, bend: session.cut_bends(xs, from).1 }]
-    for p in xs { if p.beat > from + SAME && p.beat < to - SAME { out.push(p) } }
+    let start = std.slice.partition_point(xs) { p => p.beat <= from + SAME }
     // The last line may go on after the end.
     let next = std.slice.partition_point(xs) { p => p.beat < to - SAME }
+    for i in start..next { out.push(xs[i]) }
     let last = out[out.len() - 1]
     if next < xs.len { out[out.len() - 1].bend = std.f64.clamp(last.bend * (to - last.beat) / (xs[next].beat - last.beat), -1.0, 1.0) }
     out.push(session.Point { beat: to, value: b })
@@ -74,9 +85,11 @@ priv fn AutoLane.put_at(mut l: AutoLane, xs: [session.Point], at: f64) {
 pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
     let xs = l.list.clone()
     l.pick_none()
-    if !xs.view_of().any({ p => p.beat >= from - SAME && p.beat <= to + SAME }) { return }
-    let out = [p for p in xs if p.beat < from - SAME]
-    let after = [p for p in xs if p.beat > to + SAME]
+    let before_end = std.slice.partition_point(xs.view_of()) { p => p.beat < from - SAME }
+    let after_start = std.slice.partition_point(xs.view_of()) { p => p.beat <= to + SAME }
+    if before_end == after_start { return }
+    let out = xs[0..before_end].to_vec()
+    let after = xs[after_start..xs.len()]
     let (left, right) = (session.cut_bends(xs, from).0, session.cut_bends(xs, to).1)
     if !out.is_empty() || !after.is_empty() {
         let ends: Vec<session.Point> = []
@@ -85,7 +98,7 @@ pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
         if to < session.MAX_BEATS { ends.push(session.Point { beat: to, value: l.knob.settle(curve_at(xs, to, true)), bend: right }) }
         for i in 0..ends.len() {
             let next: Option<session.Point> = if i + 1 < ends.len() { .Some(ends[i + 1]) } else if after.is_empty() { .None } else { .Some(after[0]) }
-            let idle = if xs.view_of().any({ p => p.beat == ends[i].beat && p.value == ends[i].value }) { Option<f64>.None } else { is_idle(out, ends[i], next) }
+            let idle = if xs[before_end..after_start].any({ p => p.beat == ends[i].beat && p.value == ends[i].value }) { Option<f64>.None } else { is_idle(out, ends[i], next) }
             if idle is .Some(bend) { if !out.is_empty() { out[out.len() - 1].bend = bend } } else { out.push(ends[i]) }
         }
         for p in after { out.push(p) }
@@ -105,19 +118,31 @@ priv fn is_idle(before: [session.Point], x: session.Point, next: Option<session.
 /// Does something with the selected range. The caller stores the new points.
 pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
     let part = l.part()
-    if act is .Paste {
+    if act is .CopyLane {
+        if l.list.is_empty() { l.notice = "This lane has no points to copy."; return }
+        let at = l.list[0].beat
+        l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - at, ..p } for p in l.list], at, whole: true })
+        l.notice = "Copied the lane. Paste it into any other lane, or right-click another control and choose Paste automation."
+        return
+    }
+    if act is .Paste | .PasteInPlace {
         let .Some(kept) = l.kept.clone() else { l.notice = "Copy a range of an automation lane first."; return }
-        let (from, to) = (kept.knob.param(), l.knob.param())
-        let xs = if kept.knob == l.knob { kept.points.clone() }
-            else { [session.Point { value: l.knob.value(to, kept.knob.up(from, p.value)), ..p } for p in if l.knob.bends() { kept.points.clone() } else { session.straightened(kept.points) }] }
-        l.put_at(xs, if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
+        let xs = kept.fitted(l.knob)
+        if kept.whole {
+            // A whole lane takes the place of another one.
+            l.list = [session.Point { beat: std.f64.min(session.MAX_BEATS, p.beat + kept.at), ..p } for p in xs]
+            l.picked = Vec.filled(l.list.len(), false)
+            l.pick_none()
+            return
+        }
+        l.put_at(xs, if act is .PasteInPlace { kept.at } else if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
         return
     }
     let .Some(s) = part else { l.notice = "Hold Shift and drag in the lane to select time first."; return }
     let xs = l.stretch(l.list, s.0, s.1)
     match act {
         .Copy | .Cut => {
-            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, ..p } for p in xs] })
+            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, ..p } for p in xs], at: s.0 })
             if act is .Cut { l.clear_part(s.0, s.1) } else { l.notice = "Copied. Ctrl+V pastes it at the selection or the playhead, in any lane." }
         }
         .Duplicate => l.put_at(xs, s.1)
@@ -133,7 +158,7 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
             value: xs[xs.len() - 1 - i].value, bend: if i + 1 == xs.len() { 0.0 } else { -xs[xs.len() - 2 - i].bend }
         } for i in 0..xs.len()])
         .Shape { shape } => l.shaped(shape, xs)
-        .Paste => ()
+        .Paste | .PasteInPlace | .CopyLane => ()
     }
 }
 
@@ -258,7 +283,9 @@ pub fn AutoLane.extend(mut l: AutoLane, later: bool) {
     l.backwards = to < fixed
     let (from, end) = (std.f64.min(fixed, to), std.f64.max(fixed, to))
     l.span = .Some((from, end))
-    l.picked = [p.beat >= from - SAME && p.beat <= end + SAME for p in l.list]
+    let first = std.slice.partition_point(l.list.view_of()) { p => p.beat < from - SAME }
+    let last = std.slice.partition_point(l.list.view_of()) { p => p.beat <= end + SAME }
+    l.pick_run(first, last - first)
 }
 
 /// Draws the menu of the selected range: what to do with it, and the shapes with their length.
@@ -332,6 +359,8 @@ pub fn range_commands() -> Vec<Command> {
         on_range("Copy", "Ctrl+C", .Range { act: .Copy }),
         on_range("Cut", "Ctrl+X", .Range { act: .Cut }),
         Command { needs: .AutoLane, ..on_range("Paste", "Ctrl+V", .Range { act: .Paste }) },
+        Command { needs: .AutoLane, ..on_range("Paste at the same place in the song", "", .Range { act: .PasteInPlace }) },
+        Command { needs: .AutoLane, ..on_range("Copy the whole lane", "", .Range { act: .CopyLane }) },
         on_range("Duplicate", "Ctrl+D", .Range { act: .Duplicate }),
         on_range("Larger", "Alt+Up", .Range { act: .Larger }),
         on_range("Smaller", "Alt+Down", .Range { act: .Smaller }),

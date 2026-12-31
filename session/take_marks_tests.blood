@@ -1,0 +1,224 @@
+/// Marks, names, order and deleting of takes, and what is left of them in clips.
+namespace session
+
+// Four takes of two seconds at 120 bpm on beats 0 to 4 of track 1; the recording has nothing else. Take t of the sound is silent
+// but for what `loud` gives, in seconds of the recording.
+priv fn marked_take(loud: [(f64, f64)]) -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let sample = s.begin_sample("Voice", 8000.0, 1, 64000) ?? 0
+    let frames = [if loud.any({ x => i.to_f64() / 8000.0 >= x.0 && i.to_f64() / 8000.0 < x.1 }) { if i % 2 == 0 { 0.5f32 } else { -0.5f32 } } else { 0.0f32 } for i in 0..64000u64]
+    assert s.feed_sample(sample, frames, [])
+    assert s.begin_take(track, 0.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let made = s.end_takes([sample], 0.0, none, .Some(Takes { count: 4, take: 3, pass: 2.0 }))
+    (s, made[0])
+}
+
+priv fn mark_text(s: Session, sample: u32) -> str {
+    std.text.join(["${if x.good { "+" } else { "-" }}${short(x.from)}-${short(x.to)}" for x in s.take_marks(sample)], " ")
+}
+
+// `from-to:take` of every piece on the track, takes counted from 1.
+priv fn piece_text(s: Session, track: u32) -> str {
+    let cs = [c.clone() for c in s.p.clips if c.track == track]
+    cs.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${short(c.start)}-${short(c.end(s.p.bpm))}:${if c.takes is .Some(x) { x.take + 1 } else { 0 }}" for c in cs], " ")
+}
+
+test "marks stay at their sound when clips are split, moved and take another take" {
+    let (s, id) = marked_take([])
+    // Beats 1 to 2 of take 1, and of the one that plays.
+    assert s.mark_take(1, .Some(0), 1.0, 2.0, true) && s.mark_take(1, .None, 1.0, 2.0, false)
+    assert mark_text(s, 1) == "+0.5-1 -6.5-7"
+    let right = s.split(id, 1.5) ?? 0
+    assert s.move_clips([right], 10.0, 0) && s.choose_take(right, 0) && mark_text(s, 1) == "+0.5-1 -6.5-7"
+    // The moved piece marks the same sound from its new place.
+    assert s.mark_take(1, .Some(0), 11.5, 12.0, false) && mark_text(s, 1) == "+0.5-0.75 -0.75-1 -6.5-7"
+    // The same again takes it away, over a part that is only half marked it does not.
+    assert s.mark_take(1, .Some(0), 11.5, 12.0, false) && mark_text(s, 1) == "+0.5-0.75 -6.5-7"
+    assert s.undo() && s.undo() && mark_text(s, 1) == "+0.5-1 -6.5-7"
+    assert !s.mark_take(1, .Some(4), 0.0, 1.0, true) && !s.mark_take(1, .Some(0), 5.0, 6.0, true) && !s.mark_take(1, .Some(0), 2.0, 1.0, true)
+}
+
+test "marks, names and order are saved with the song, and damaged ones are refused" {
+    let (s, id) = marked_take([])
+    assert s.mark_take(1, .Some(1), 0.0, 1.0, true) && s.name_take(id, 1, "  Whisper ") && s.show_takes(id, [3, 1, 0])
+    let saved = s.save()
+    let t = Session.new()
+    t.load(std.bytes.of_str(saved)) catch { LoadError { reason } => assert reason == "" }
+    assert t.project() == s.project() && t.take_name(1, 1) == "Whisper" && t.take_name(1, 0) == "Take 1" && mark_text(t, 1) == "+2-2.5"
+    for (from, to, why) in [
+        ("\"from\":2.0,\"to\":2.5", "\"from\":2.0,\"to\":1.5", "invalid marks"), ("\"from\":2.0,\"to\":2.5", "\"from\":2.0,\"to\":99.0", "invalid marks")
+        ("[3,1,0]", "[3,3]", "invalid order of takes"), ("[3,1,0]", "[4000000]", "invalid order of takes"), ("\"Whisper\"", "\"\"", "invalid names of takes")
+        ("\"take_books\":[{\"sample\":1", "\"take_books\":[{\"sample\":7", "marks of a missing recording"), ("\"first\":0.0", "\"first\":-1.0", "invalid takes")
+    ] {
+        assert saved.contains(from)
+        assert load_reason(mut t, saved.replace(from, to)) == why
+    }
+    // Without a clip that has takes, nothing of it is in the file. Undo has all of it.
+    assert s.keep_takes([id]) && !s.save().contains("take_books") && s.undo() && s.save() == saved
+}
+
+test "lanes follow the order of the takes, and hidden ones have none" {
+    let (s, id) = marked_take([])
+    assert !s.show_takes(id, []) && !s.show_takes(id, [1, 1]) && !s.show_takes(id, [4]) && s.show_takes(id, [2, 0])
+    let c = s.clip(id) ?? return
+    assert s.shown_takes(c)[..] == [2, 0] && s.lane_take(c, 1) == .Some(0) && s.lane_take(c, 2).is_none()
+    assert s.play_take(1, 0, 0.0, 2.0) && piece_text(s, 1) == "0-2:3 2-4:4" && !s.play_take(1, 2, 0.0, 2.0)
+    assert s.show_takes(id, [0, 1, 2, 3]) && !s.save().contains("take_books")
+    assert s.name_take(id, 0, "One") && s.name_take(id, 0, " ") && s.take_name(1, 0) == "Take 1" && !s.name_take(id, 4, "Five")
+}
+
+test "the best is built from good places, without bad ones, with cuts at pauses" {
+    // In takes 2 and 4 a pause lies a quarter of a second after the first second.
+    let (s, id) = marked_take([(0.0, 8.0)])
+    assert !s.use_best_takes(id)
+    let (s, id) = marked_take([(2.0, 3.2), (3.3, 4.0), (6.0, 7.2), (7.3, 8.0)])
+    assert s.mark_take(1, .Some(1), 2.0, 4.0, true)
+    let steps = s.undos.len()
+    assert s.use_best_takes(id) && s.undos.len() == steps + 1
+    let row = s.take_pieces(id)
+    assert row.len() == 2
+    let cut = if s.clip(row[1]) is .Some(c) { c.start } else { 0.0 }
+    assert cut > 2.4 && cut < 2.6
+    assert s.undo() && piece_text(s, 1) == "0-4:4"
+    // Nothing is good, but the take that plays is bad in the first half.
+    let (s, id) = marked_take([])
+    assert s.mark_take(1, .None, 0.0, 2.0, false) && s.mark_take(1, .Some(0), 0.0, 2.0, false) && s.use_best_takes(id)
+    assert piece_text(s, 1) == "0-2:2 2-4:4"
+    // A place that is good in the take that plays stays.
+    assert s.mark_take(1, .Some(0), 2.0, 4.0, true) && s.mark_take(1, .Some(3), 2.0, 4.0, true) && s.use_best_takes(id) && piece_text(s, 1) == "0-2:2 2-4:4"
+}
+
+test "deleting takes leaves a shorter recording in which everything sounds as before" {
+    let (s, id) = marked_take([])
+    let right = s.split(id, 2.0) ?? 0
+    assert s.choose_take(right, 1) && s.mark_take(1, .None, 2.0, 3.0, true) && s.name_take(id, 3, "Last") && s.show_takes(id, [3, 1, 0])
+    assert s.take_cut(id, [3]).is_none() && s.take_cut(id, [1]).is_none() && s.take_cut(id, [4]).is_none() && s.take_cut(id, []).is_none()
+    let cut = s.take_cut(id, [0, 2]) ?? return
+    assert cut.starts[..] == [2.0, 6.0] && cut.long == 2.0
+    let short_one = add_sample(mut s, 31000)
+    let new = add_sample(mut s, 32000)
+    assert !s.drop_takes(id, [0, 2], .Some(short_one)) && !s.drop_takes(id, [0, 2], .None) && s.drop_takes(id, [0, 2], .Some(new))
+    assert layout(s, 1) == "$id:0.0-2.0@2.0 $right:2.0-4.0@1.0" && piece_text(s, 1) == "0-2:2 2-4:1"
+    assert mark_text(s, new) == "+1-1.5" && s.take_name(new, 1) == "Last" && s.take_name(new, 0) == "Take 2"
+    let c = s.clip(id) ?? return
+    assert s.shown_takes(c)[..] == [1, 0]
+    // The song no longer needs the old recording. Undo does, until the history is gone.
+    assert !uses(s.p, 1) && s.undo() && uses(s.p, 1) && layout(s, 1) == "$id:0.0-2.0@6.0 $right:2.0-4.0@3.0" && s.redo()
+    // The last one that stays is an ordinary clip.
+    assert s.play_take(1, 0, 0.0, 4.0)
+    let all = [c.id for c in s.p.clips]
+    let half = add_sample(mut s, 16000)
+    let gone = if s.p.clips[0].takes is .Some(x) { 1 - x.take } else { 9 }
+    assert s.drop_takes(all[0], [gone], .Some(half)) && s.p.clips[0].takes.is_none() && s.p.clips[0].offset == 0.0
+}
+
+test "windows that reach over their round keep their sound when takes are deleted" {
+    let (s, id) = loop_take()
+    assert s.trim_start(id, 1.5) && s.trim_end(id, 6.5)
+    let cut = s.take_cut(id, [0, 1]) ?? return
+    assert cut.starts[..] == [4.25, 6.25] && cut.long == 2.5
+    let new = add_sample(mut s, 40000)
+    assert s.drop_takes(id, [0, 1], .Some(new)) && layout(s, 1) == "$id:1.5-6.5@0.0" && s.choose_take(id, 1) && layout(s, 1) == "$id:1.5-6.5@2.5"
+}
+
+test "deleted takes of notes are gone at once" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs = [notes.Note { start: 4.0 * k.to_f64() + 1.0, length: 1.0, pitch: 60 + k, velocity: 0.5 } for k in 0..3i32]
+    assert s.begin_takes([], track, 0.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 3, take: 2, pass: 4.0 }) })[0]
+    assert s.mark_take(track, .Some(2), 0.0, 4.0, true)
+    assert s.drop_takes(id, [0], .None) && first_key(s, id) == 62 && s.choose_take(id, 0) && first_key(s, id) == 61
+    let c = s.clip(id) ?? return
+    assert mark_text(s, c.sample) == "+4-8" && (s.clip_notes(id) ?? return).len() == 2
+}
+
+test "after keeping what plays, an edge does not uncover the take beside it" {
+    // Beats 0 to 4 play take 2, seconds 2 to 4 of the recording.
+    let (s, id) = marked_take([])
+    assert s.choose_take(id, 1) && s.move_clips([id], 8.0, 0) && s.trim_start(id, 9.0) && s.trim_end(id, 11.0)
+    assert s.keep_takes([id]) && s.trim_start(id, 0.0) && s.trim_end(id, 40.0)
+    assert layout(s, 1) == "$id:8.0-12.0@2.0"
+    // It cannot be slid there either.
+    assert s.trim_end(id, 10.0) && s.slip_clips([id], -20.0) && layout(s, 1) == "$id:8.0-10.0@3.0"
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save())) catch { LoadError { reason } => assert reason == "" }
+    assert t.trim_end(id, 40.0) && layout(t, 1) == "$id:8.0-10.0@3.0"
+    assert load_reason(mut t, s.save().replace("\"only\":{\"from\":2.0", "\"only\":{\"from\":3.5")) == "invalid takes"
+    // Another recording has other limits.
+    let other = add_sample(mut s, 80000)
+    assert s.replace_audio(id, other, 4.0, 1.0) && s.trim_start(id, 0.0) && layout(s, 1) == "$id:0.0-10.0@0.0"
+}
+
+test "kept notes do not bring those of another take, and an old song knows its takes by their pieces" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs = [notes.Note { start: 4.0 * k.to_f64() + 1.0, length: 1.0, pitch: 60 + k, velocity: 0.5 } for k in 0..3i32]
+    assert s.begin_takes([], track, 0.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 3, take: 1, pass: 4.0 }) })[0]
+    assert s.keep_takes([id]) && s.trim_end(id, 20.0) && (s.clip_notes(id) ?? return).len() == 1 && first_key(s, id) == 61
+    let (t, a) = loop_take()
+    let text = t.save().replace(",\"first\":0.5", "")
+    assert text != t.save()
+    t.load(std.bytes.of_str(text)) catch { LoadError { reason } => assert reason == "" }
+    let b = t.split(a, 4.0) ?? 0
+    assert t.trim_end(b, 5.0) && t.keep_takes([a]) && t.trim_end(b, 20.0) && t.trim_start(b, 0.0)
+    assert layout(t, 1).contains("@4.5")
+}
+
+test "an edit of notes takes the marks along, and imported tracks bring theirs" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs = [notes.Note { start: 4.0 * k.to_f64() + 1.0, length: 1.0, pitch: 60 + k, velocity: 0.5 } for k in 0..2i32]
+    assert s.begin_takes([], track, 0.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert s.mark_take(track, .None, 0.0, 4.0, true) && s.set_clip_notes(id, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }])
+    assert mark_text(s, (s.clip(id) ?? return).sample) == "+4-8"
+    let t = Session.new()
+    let made = t.add_tracks(std.bytes.of_str(s.save()), []) catch { LoadError { reason } => { assert reason == ""; return } }
+    let c = [c.clone() for c in t.p.clips if c.track == made[0]][0].clone()
+    assert mark_text(t, c.sample) == "+4-8"
+}
+
+test "every change to takes has its name in the list of steps" {
+    let (s, id) = marked_take([])
+    assert s.mark_take(1, .None, 0.0, 1.0, true) && s.name_take(id, 0, "One") && s.show_takes(id, [3, 0])
+    let new = add_sample(mut s, 48000)
+    assert s.drop_takes(id, [1], .Some(new)) && s.keep_takes([id])
+    for name in ["Keep only what plays", "Delete takes", "Sort or hide takes", "Name a take", "Mark a take"] {
+        assert s.next_step(true) is .Some(x) && x.name == name
+        assert s.undo()
+    }
+}
+
+test "tracks with take marks can come back into their own song" {
+    let (s, id) = marked_take([])
+    assert s.mark_take(1, .None, 0.0, 1.0, true)
+    let file = std.bytes.of_str(s.export_tracks([1]) ?? "")
+    assert s.name_take(id, 0, "First")
+    assert s.add_tracks(file, [(1, 1)])?.len() == 1
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.take_name(1, 0) == "First" && mark_text(t, 1) == "+6-6.5"
+
+    // Two copies from the file share a single recording in the receiving song.
+    assert s.add_tracks(file, [])?.len() == 1 && mark_text(s, 2) == "+6-6.5"
+    let (other, _) = marked_take([])
+    assert other.add_tracks(std.bytes.of_str(s.save()), [(1, 1), (2, 1)])?.len() == 3
+    t.load(std.bytes.of_str(other.save()))?
+    assert t.take_name(1, 0) == "First" && mark_text(t, 1) == "+6-6.5"
+}
+
+test "keeping a take leaves the render of a track that follows it up to date" {
+    let (s, id) = marked_take([])
+    let bass = s.add_track("Bass") ?? 0
+    assert s.add_clip(bass, 1, 0.0).is_some()
+    let compressor = s.add_effect(bass, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(compressor, 1, false)
+    let render = tone(mut s, 8.0)
+    assert s.freeze([(bass, render)]) && s.outdated() == 0
+    assert s.keep_takes([id]) && s.outdated() == 0
+}

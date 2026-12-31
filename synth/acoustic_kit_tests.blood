@@ -1,0 +1,210 @@
+/// The acoustic drums, measured from outside: pitch and length of each piece, what changes from hit to hit, and the room.
+namespace synth
+
+// A key of each body, its first tone in hertz, its first setting, and how much longer than its setting it rings.
+priv const BODIES: [(u32, f64, u32, f64); 9] = [
+    (36, 55.0, 16, 1.0), (38, 185.0, 19, 1.0), (48, 160.0, 22, 0.8), (45, 119.0, 22, 1.0), (41, 84.0, 22, 1.3)
+    (46, 480.0, 25, 1.0), (51, 330.0, 28, 1.0), (49, 350.0, 31, 1.0), (57, 420.0, 31, 0.85)
+]
+
+// Close microphones only, with no chance, no wires and nothing on the skins.
+priv fn bare_kit(rate: f64) -> Instrument {
+    let i = make(ACOUSTIC_KIT, rate)
+    set_all(mut i, [
+        (catalog.AK_CLOSE, 1.0), (catalog.AK_ABOVE, 0.0), (catalog.AK_ROOM, 0.0), (catalog.AK_LEVEL, 1.0), (catalog.AK_DAMPING, 0.0)
+        (catalog.AK_VARIATION, 0.0), (catalog.AK_WIDTH, 0.0), (catalog.AK_WIRES, 0.0), (catalog.AK_BUZZ, 0.0), (catalog.AK_OPENING, 1.0)
+    ])
+    i
+}
+
+priv fn kit_strike(mut i: Instrument, key: u32, velocity: f64, frames: u64) -> Vec<f32> {
+    assert i.note_on(key, velocity)
+    play(mut i, [], frames)
+}
+
+priv fn tone_level(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let (re, im) = component(xs, hz, rate)
+    std.f64.sqrt(re * re + im * im)
+}
+
+test "each drum and cymbal follows tuning and size, and its first tone falls by 60 dB in its length, at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for (key, hz, first, longer) in BODIES {
+            for (tuning, size) in [(0.0f64, 1.0f64), (7.0, 1.0), (0.0, 1.5)] {
+                let i = bare_kit(rate)
+                set_all(mut i, [(first, tuning), (first + 1, 1.0), (catalog.AK_SIZE, size)])
+                let xs = kit_strike(mut i, key, 0.3, (0.8 * rate).to_u64())
+                let want = hz * std.f64.exp2(tuning / 12.0) / size
+                let (a, b) = ((0.2 * rate).to_u64(), (0.5 * rate).to_u64())
+                let part = (0.2 * rate).to_u64()
+                assert cents_off(xs[a..b], want, rate).abs() < 12.0
+                let fell = decibels(tone_level(xs[a..a + part], want, rate) / tone_level(xs[b..b + part], want, rate))
+                let seconds = longer * std.f64.sqrt(size)
+                assert (fell - 60.0 * 0.3 / seconds).abs() < 2.0
+            }
+        }
+    }
+}
+
+test "two hundred hits on a key all differ a little, and the same ones come back in each export" {
+    for key in [38u32, 42] {
+        let i = make(ACOUSTIC_KIT, 48_000.0)
+        let again = make(ACOUSTIC_KIT, 48_000.0)
+        let hits: Vec<Vec<f32>> = []
+        for n in 0..200u64 {
+            assert i.note_on(key, 0.7) && again.note_on(key, 0.7)
+            let (l, r) = play_stereo(mut i, [], 1500)
+            let (a, b) = play_stereo(mut again, [], 1500)
+            assert l == a && r == b
+            for k in 0..hits.len() { assert hits[k] != l }
+            // The first ones have no ringing below them.
+            if n > 8 { assert decibels(std.f64.sqrt(power(l) / power(hits[8]))).abs() < 4.0 }
+            hits.push(l)
+        }
+    }
+    // Without variation every hit is alike, but for the noise of wires and touch.
+    let i = bare_kit(48_000.0)
+    let a = kit_strike(mut i, 41, 0.7, 96_000)
+    let b = kit_strike(mut i, 41, 0.7, 96_000)
+    for k in 4800..96_000u64 { assert (a[k] - b[k]).abs() < 0.001 }
+}
+
+test "a fast roll is in time to the frame and does not swell" {
+    let levels: Vec<f64> = []
+    let i = make(ACOUSTIC_KIT, 48_000.0)
+    let fewer = make(ACOUSTIC_KIT, 48_000.0)
+    // Thirty-two hits a second. The second kit leaves out the last one.
+    for n in 0..64u64 {
+        assert i.note_on(38, 0.8) && i.voices() <= 24
+        if n < 63 { assert fewer.note_on(38, 0.8) }
+        let (l, _) = play_stereo(mut i, [], 1499)
+        let (a, _) = play_stereo(mut fewer, [], 1499)
+        levels.push(decibels(std.f64.sqrt(power(l))))
+        // Nothing of a hit comes before its frame, and it is there on the next.
+        if n < 63 { assert l == a } else { assert (l[1] - a[1]).abs() > 0.0001 }
+    }
+    for n in 8..levels.len() { assert (levels[n] - levels[8]).abs() < 3.0 }
+}
+
+test "a closing hat ends the open one, a drum that is hit again goes on, and neither clicks" {
+    for (key, cut) in [(42u32, true), (44, true), (51, false)] {
+        let i = bare_kit(48_000.0)
+        set_all(mut i, [(catalog.AK_VELOCITY, 1.0)])
+        let before = kit_strike(mut i, 46, 1.0, 4800)
+        let after = kit_strike(mut i, key, 0.0, 9600)
+        assert (after[0] - before[4799]).abs() < 0.3
+        assert (power(after[5760..]) < 0.0001 * power(before[..960])) == cut
+    }
+    let i = bare_kit(48_000.0)
+    let before = kit_strike(mut i, 41, 0.8, 4800)
+    assert i.note_on(41, 0.0)
+    let after = play(mut i, [], 9600)
+    assert (after[0] - before[4799]).abs() < 0.05 && largest_step(after) < 1.2 * largest_step(before[480..])
+    assert power(after[..2400]) > 0.1 * power(before[2400..])
+}
+
+test "the snare answers a tom, and harder hits are brighter" {
+    let still = bare_kit(48_000.0)
+    let answers = bare_kit(48_000.0)
+    set_all(mut answers, [(catalog.AK_BUZZ, 1.0)])
+    let (a, b) = (kit_strike(mut still, 45, 0.8, 9600), kit_strike(mut answers, 45, 0.8, 9600))
+    assert high_power(b[1200..]) > 3.0 * high_power(a[1200..]) && power(b) < 1.3 * power(a)
+    for key in [36u32, 38, 45, 49, 51] {
+        let part: [f64; 2] = [0.0; 2]
+        for (n, velocity) in [(0u64, 0.2f64), (1, 1.0)] {
+            let i = make(ACOUSTIC_KIT, 48_000.0)
+            set_all(mut i, [(catalog.AK_ROOM, 0.0), (catalog.AK_ABOVE, 0.0), (catalog.AK_WIDTH, 0.0)])
+            let xs = kit_strike(mut i, key, velocity, 9600)
+            part[n] = high_power(xs) / power(xs)
+        }
+        assert part[1] > 1.2 * part[0]
+    }
+}
+
+priv fn high_power(xs: [f32]) -> f64 {
+    let filter = audio.CytomicSvf.new_at_sr(2500.0, 0.7, 48_000.0)
+    power([filter.step(.HighPass, x) for x in xs])
+}
+
+test "the pair above hears a drum later from further away, and the room goes on for its length and then ends" {
+    let first: [u64; 2] = [0; 2]
+    for (n, metres) in [(0u64, 0.5f64), (1, 4.5)] {
+        let i = make(ACOUSTIC_KIT, 48_000.0)
+        set_all(mut i, [(catalog.AK_CLOSE, 0.0), (catalog.AK_ABOVE, 1.0), (catalog.AK_ROOM, 0.0), (catalog.AK_DISTANCE, metres), (catalog.AK_WIDTH, 0.0)])
+        let xs = kit_strike(mut i, 38, 1.0, 4800)
+        while xs[first[n]] == 0.0 { first[n] += 1 }
+    }
+    // Four metres at 343 metres in a second.
+    assert (first[1] - first[0]).to_f64() > 555.0 && (first[1] - first[0]).to_f64() < 565.0
+    for seconds in [0.4f64, 1.5] {
+        let i = make(ACOUSTIC_KIT, 48_000.0)
+        set_all(mut i, [(catalog.AK_CLOSE, 0.0), (catalog.AK_ABOVE, 0.0), (catalog.AK_ROOM, 1.0), (catalog.AK_ROOM_LENGTH, seconds), (catalog.AK_WIRES, 0.0), (19, 0.0), (20, 0.05)])
+        assert i.note_on(38, 1.0)
+        let (l, r) = play_stereo(mut i, [], 48_000)
+        assert l != r
+        let part = (0.15 * seconds * 48_000.0).to_u64()
+        let fell = decibels(std.f64.sqrt(power(l[7200..7200 + part]) / power(l[7200 + part..7200 + 2 * part])))
+        // The walls take a little more of the high tones.
+        assert fell > 7.5 && fell < 14.0
+        let _ = play_stereo(mut i, [], (2.0 * seconds * 48_000.0).to_u64())
+        assert !i.active()
+        i.release_all()
+    }
+}
+
+test "a voice taken away and a stop fade in five milliseconds, room and all" {
+    let i = bare_kit(48_000.0)
+    let before = kit_strike(mut i, 41, 0.8, 4800)
+    let .Some((voice, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(voice)
+    let after = play(mut i, [], 480)
+    assert (after[0] - before[4799]).abs() < 0.05 && largest_step(after) < 0.05 && peak(after[245..]) == 0.0
+    let all = make(ACOUSTIC_KIT, 48_000.0)
+    set_all(mut all, [(catalog.AK_ROOM, 1.0)])
+    for key in 35..60u32 { assert all.note_on(key, 0.8) }
+    let _ = play_stereo(mut all, [], 2400)
+    all.silence()
+    let (l, r) = play_stereo(mut all, [], 480)
+    assert peak(l[..100]) > 0.01 && peak(l[245..]) == 0.0 && peak(r[245..]) == 0.0
+    // A hit on the frame of the stop still sounds.
+    assert all.note_on(38, 0.8)
+    all.silence()
+    assert all.note_on(38, 0.8)
+    assert peak(play_stereo(mut all, [], 2400).0) > 0.1
+}
+
+test "keys from the second kick to the edge of the ride play, and the others are silent" {
+    for key in 0..128u32 {
+        let i = make(ACOUSTIC_KIT, 48_000.0)
+        assert i.note_on(key, 0.8)
+        let silent = key < 35 || key > 59 || key == 54 || key == 56 || key == 58
+        assert i.active() != silent
+        if !silent { assert peak(play_stereo(mut i, [], 2400).0) > 0.04 }
+    }
+}
+
+test "every acoustic kit is as loud as the sounds of the synth, stays below full level and sounds alike at every rate" {
+    for index in 0..catalog.preset_count(ACOUSTIC_KIT) {
+        let .Some(kit) = catalog.preset(ACOUSTIC_KIT, index) else { assert false; return }
+        for rate in [48_000u32, 96_000] {
+            // One of the kits is enough to compare the rates.
+            if rate != 48_000 && index != 0 { continue }
+            let i = make(ACOUSTIC_KIT, rate.to_f64())
+            for k in 0..kit.values.len() { assert i.set(k.to_u32(), kit.values[k]) }
+            let both: Vec<f32> = []
+            // Two bars at 120 beats a minute: kick, snare, rim, hats, a crash and four toms at the end.
+            for s in 0..32u64 {
+                if s % 8 == 0 || s % 16 == 10 { assert i.note_on(36, 0.8) }
+                if s % 8 == 4 { assert i.note_on(38, 0.8) }
+                if s % 16 == 12 { assert i.note_on(39, 0.8) }
+                if s % 2 == 0 { assert i.note_on(if s % 16 == 14 { 46 } else { 42 }, 0.8) }
+                if s == 0 { assert i.note_on(49, 0.8) }
+                if s >= 28 { assert i.note_on([50u32, 48, 45, 41][s - 28], 0.8) }
+                let (l, r) = play_stereo(mut i, [], (rate / 8).to_u64())
+                for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
+            }
+            let loud = audio.measure_lufs(both, rate).integrated_lufs
+            assert loud > -21.5 && loud < -19.0 && peak(both) < 0.87
+        }
+    }
+}

@@ -4,17 +4,19 @@ namespace app;
 
 /// What a pad or a button of a box can do in the launcher. The first three are about the grid's cursor.
 @derive(Copy, Eq)
-pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill }
+pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach, Repeat, Slower, Faster }
 
 /// Most rows and tracks that boxes can reach at once.
 priv const PAD_REACH: u64 = 32
 
 /// Assigning in the panel: name in the parameter key, label and what it is.
-priv const PAD_LINES: [(BoxPad, str, str); 15] = [
+priv const PAD_LINES: [(BoxPad, str, str); 19] = [
+    (.Teach, "teach", "Teach a box: four corners of 8 by 8")
     (.Fill, "fill", "A whole box of pads: press its two corners"), (.Cell, "cell", "This cell"), (.Row, "row", "This row")
     (.Stop, "stop", "Stop this track"), (.StopAll, "stopAll", "Stop grid"), (.BackAll, "backAll", "All back"), (.Capture, "capture", "Capture")
     (.Play, "play", "Play and pause"), (.Halt, "halt", "Stop the song"), (.Record, "record", "Record"), (.Loop, "loop", "Loop on or off")
     (.Up, "up", "Move the pads one row up"), (.Down, "down", "Move the pads one row down"), (.Left, "left", "Move the pads one track left"), (.Right, "right", "Move the pads one track right")
+    (.Repeat, "repeat", "Repeat held keys"), (.Slower, "slower", "Repeat slower"), (.Faster, "faster", "Repeat faster")
 ]
 
 priv fn of_grid(pad: BoxPad) -> bool { pad is .Cell | .Row | .Stop }
@@ -69,6 +71,10 @@ pub fn transport_button(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, l
 /// Does what a pad asks for, by its number in `web/controls.js`. False changes nothing.
 pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
     if !(col >= 0.0 && col < PAD_REACH.to_f64()) || row.to_u64() >= PAD_REACH { return false }
+    if repeat_pad(kind) is .Some(msg) { m.on_repeat(msg); return true }
+    let input = 2 + row.to_u64() * PAD_REACH + col.to_u64()
+    if kind == 10 { return m.release_cell(input) }
+    if kind == 11 { return m.release_cell(0) }
     let p = m.song.project()
     let tracks = [t.id for t in p.tracks if t.kind == session.TRACK]
     let rows = [r.id for r in p.rows]
@@ -80,7 +86,7 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
             let over = m.launch.pad_col + col.to_u64()
             if line >= rows.len() || over >= tracks.len() { return false }
             let at = Place { row: rows[line], track: tracks[over] }
-            if m.clip_at(.Some(at)) is .Some(id) { return m.launch_cell(id) }
+            if m.clip_at(.Some(at)) is .Some(id) { return m.press_cell(id, input) }
             // An empty cell does nothing, a Stop cell stops.
             if m.song.cell(at.row, at.track).is_none() || !m.stop_track(at.track) { return false }
             m.mark_stop(at.track, at.row, true)
@@ -109,8 +115,8 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
     true
 }
 
-// Has the pads begin at another cell, as far as there are any, and brings it into view.
-priv fn Model.move_pads(mut m: Model, row: u64, col: u64) {
+/// Has the pads begin at another cell, as far as there are any, and brings it into view.
+pub fn Model.move_pads(mut m: Model, row: u64, col: u64) {
     let p = m.song.project()
     let names = [t.name.clone() for t in p.tracks if t.kind == session.TRACK]
     if p.rows.is_empty() || names.is_empty() { return }
@@ -124,11 +130,32 @@ priv fn Model.move_pads(mut m: Model, row: u64, col: u64) {
     }
 }
 
+/// Outlines the part of the eight by eight box that lies in the visible grid.
+pub fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
+    if !m.controllers.pad_box { return }
+    let g = m.launch.grid
+    let left = std.num.max(g.first_col, m.launch.pad_col)
+    let top = std.num.max(g.first_row, m.launch.pad_row)
+    let right = std.num.min(g.first_col + g.visible_cols(), m.launch.pad_col + 8)
+    let bottom = std.num.min(g.first_row + g.visible_rows(), m.launch.pad_row + 8)
+    if left >= right || top >= bottom { return }
+    let x = GRID_LEFT + (left - g.first_col).to_f64() * GRID_TRACK
+    let y = GRID_TOP + (top - g.first_row).to_f64() * g.row_h()
+    let w = (right - left).to_f64() * GRID_TRACK
+    let h = (bottom - top).to_f64() * g.row_h()
+    v.col("pad-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
+            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(ON)
+        })
+    }
+}
+
 /// Launches a row by its number key: 1 is the first in reach of the pads, 0 the tenth.
 pub fn Model.row_key(mut m: Model, n: u32) { let _ = m.press_pad(1, if n == 0 { 9 } else { n - 1 }, 0.0) }
 
 /// The line of the snapshot for lamps: whether a capture runs, and a digit for each place in reach of the pads: 0 empty,
-/// 1 filled, 2 waiting, 3 playing.
+/// 1 filled, 2 waiting, 3 playing, 4 recording. C gives a palette index per clip in hex, or a dash.
 pub fn Model.pad_lamps(m: Model) -> str {
     let p = m.song.project()
     let cols: Map<u32, u64> = Map.new()
@@ -140,14 +167,28 @@ pub fn Model.pad_lamps(m: Model) -> str {
     for i in 0..wide { cols.insert(ids[left + i], i) }
     let lamps: Vec<u64> = [0u64 for _ in 0..tall * wide]
     let playing = [m.playing(ids[left + i]) for i in 0..wide]
+    let tracks = [t.colour for t in p.tracks if t.kind == session.TRACK]
+    let colours = ["-" for _ in 0..tall * wide]
+    let palette = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b"]
     for c in p.cells {
         let .Some(row) = rows.get_cloned(c.row) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         lamps[row * wide + col] = if c.clip is .Some(x) {
+            colours[row * wide + col] = palette[((x.colour ?? tracks[left + col]) % 12).to_u64()].clone()
             let id = x.id.to_f64()
             if playing[col].seq > 0.0 && playing[col].next == id { 2 } else if playing[col].now == id { 3 } else { 1 }
         } else { 1 }
     }
+    if m.cell_taking() {
+        for row in 0..tall { for col in 0..wide {
+            match m.cell_mark(p.rows[top + row].id, ids[left + col], false) {
+                .Waiting => lamps[row * wide + col] = 2
+                .On => lamps[row * wide + col] = 4
+                _ => ()
+            }
+        } }
+    }
+    let paint = [std.text.join(colours[row * wide..(row + 1) * wide].to_vec(), "") for row in 0..tall]
     let lines = [std.text.join(["${lamps[row * wide + col]}" for col in 0..wide], "") for row in 0..tall]
-    "\nG\t${if m.capture.on { "1" } else { "0" }}\t${std.text.join(lines, ",")}"
+    "\nG\t${if m.capture.on { "1" } else { "0" }}\t${std.text.join(lines, ",")}\nC\t${std.text.join(paint, ",")}"
 }

@@ -8,13 +8,15 @@ priv const SAVE_SHEET: u32 = 168
 /// whole bars from bar 1; tracks and songs keep their place. The status bar says what was simplified or left out, or
 /// why there is no file.
 pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
-    let song = m.midi_song(scope, true)
+    let (song, ids, from) = m.midi_parts(scope, true)
+    prepare_sheet(m, ids, mut song)
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
         .Ok(s) => move s
         .Err(e) => { m.notice = "The sheet music was not made. ${score.Error.reason(e)}"; return }
     }
     let lines = built.report.lines()
+    finish_sheet(m, ids, scope, from, mut built, mut lines)
     let by_chance = m.chance_note(scope)
     if !by_chance.is_empty() { lines.push(by_chance) }
     m.notice = if lines.is_empty() { "Saved sheet music." } else { "Saved sheet music. ${std.text.join(lines, " ")}" }
@@ -22,7 +24,7 @@ pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
     m.ask(SAVE_SHEET, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })
 }
 
-/// Writes the MusicXML file made last if `out` is long enough; returns the bytes it needs, 0 before the first.
+/// Writes the last sheet request (MusicXML for saving, page data for viewing) if `out` is long enough; returns the bytes it needs, 0 before the first.
 @export("app_sheet_file")
 pub fn app_sheet_file(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

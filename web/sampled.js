@@ -1,4 +1,4 @@
-// SF2 and SFZ instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
+// SF2, SF3, SFZ and Decent Sampler instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
 // the chosen sound plays. A file can be hundreds of megabytes, so nothing else is taken into memory.
 import { sameAudio } from './exchange.js'
 import { unzip } from './reaper.js'
@@ -13,22 +13,22 @@ const MAX_CHUNKS = 1000
 const MIN_RATE = 8000
 // The app takes no recording under a millisecond, but the loop of a synthetic sound can be shorter.
 const MIN_SECONDS = 0.002
-const TEXTS = /\.(sfz|sfzi|sfzh|inc|h|txt)$/i
+const TEXTS = /\.(dspreset|sfz|sfzi|sfzh|inc|h|txt)$/i
 
 const EARLY = 'The file ends too early. It may not have been copied completely.'
 
 const path = (file) => (file.webkitRelativePath || file.name).replaceAll('\\', '/')
 const key = (name) => name.normalize('NFC').toLowerCase()
 const isSf2 = (file) => /\.sf[23]$/i.test(file.name)
-const isSfz = (file) => /\.sfz$/i.test(file.name)
+const isPreset = (file) => /\.(sfz|dspreset)$/i.test(file.name)
 
 /** Whether these files hold an instrument. A REAPER project among them goes first. */
 export const holdsInstrument = (files) =>
-  files.some((file) => isSf2(file) || isSfz(file)) && !files.some((file) => /\.rpp$/i.test(file.name))
+  files.some((file) => isSf2(file) || isPreset(file) || /\.dslibrary$/i.test(file.name)) && !files.some((file) => /\.rpp$/i.test(file.name))
 
 /** The files, or what is in the ZIP if that is all there is. */
 export async function openZip(files) {
-  return files.length === 1 && /\.zip$/i.test(files[0].name) ? unzip(files[0]) : files
+  return files.length === 1 && /\.(zip|dslibrary)$/i.test(files[0].name) ? unzip(files[0]) : files
 }
 
 async function view(file, from, to) {
@@ -185,8 +185,9 @@ function decodedBytes(file, { frames, channels, rate: own }, rate) {
  * are for `app_sampled_open`, and `source` for `loadSampled`. Throws an Error for the user.
  */
 export async function readInstrument(files) {
+  if (files.length === 1 && /\.dslibrary$/i.test(files[0].name)) files = await openZip(files)
   const banks = files.filter(isSf2)
-  if (files.some(isSfz)) {
+  if (files.some(isPreset)) {
     const texts = []
     let total = 0
     for (const file of files.filter((x) => TEXTS.test(x.name))) {
@@ -201,12 +202,12 @@ export async function readInstrument(files) {
       }
       texts.push({ path: path(file).normalize('NFC'), text })
     }
-    const name = files.find(isSfz)
+    const name = files.find(isPreset)
     const folder = path(name).split('/').at(-2)
     const data = new TextEncoder().encode(JSON.stringify(texts))
     return { name: folder ?? name.name, kind: 1, data, frames: 0, source: { files: new Map(files.map((x) => [key(path(x)), x])) } }
   }
-  if (!banks.length) throw Error('There is no .sf2, .sf3 or .sfz file in this selection.')
+  if (!banks.length) throw Error('There is no SF2, SF3, SFZ or Decent Sampler instrument in this selection.')
   if (banks.length > 1) throw Error('Choose one SF2 file or SF3 file at a time.')
   const [file] = banks
   const { tables, frames, at, end, fine } = await readSf2(file)
@@ -258,8 +259,12 @@ export async function loadSampled(source, song) {
   const found = source.files
     ? recordings.map((x) => source.files.get(key(x.path)))
     : recordings.map((x) => (x.rate >= MIN_RATE ? source.file : undefined))
+  // An instrument in a sample folder has handles. Open only the recordings of the chosen preset.
+  for (const [i, file] of found.entries()) {
+    if (file?.getFile) found[i] = await file.getFile().catch(() => undefined)
+  }
   if (!found.some(Boolean)) {
-    throw Error(`The recordings of ${name} are not in the selection. Choose the folder that holds the .sfz file and its recordings.`)
+    throw Error(`The recordings of ${name} are not in the selection. Choose the folder that holds the instrument and its recordings, including ${recordings[0]?.path || name}.`)
   }
   const headers = []
   let bytes = 0
@@ -299,6 +304,7 @@ export async function loadSampled(source, song) {
         // One unreadable recording leaves out its zones, and the app says how many are missing.
         continue
       }
+      if (recordings[i].blend) sample = blended(sample, headers[i].rate, recordings[i].blend)
       const id = await song.add(recordings[i].name, sample)
       made.push(id)
       const known = await findTwin(id, sample, song)
@@ -317,4 +323,20 @@ export async function loadSampled(source, song) {
     // The app has already said why, or the user cancelled.
     if (error) throw error
   }
+}
+
+// Blend into a copy so two zones can use different loops of the same file.
+function blended(sample, rate, blend) {
+  const [start, end, requested] = blend.map((n) => Math.round(n * sample.rate / (rate || sample.rate)))
+  const length = Math.min(start, end - start, requested)
+  if (!(length > 0 && end <= sample.channels[0].length)) return sample
+  const channels = sample.channels.map((channel) => {
+    const out = channel.slice()
+    for (let i = 0; i < length; i++) {
+      const to = end - length + i
+      out[to] += (channel[start - length + i] - out[to]) * (i + 1) / length
+    }
+    return out
+  })
+  return { ...sample, channels }
 }

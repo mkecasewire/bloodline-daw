@@ -468,6 +468,8 @@ export function parseProjectXml(bytes) {
   const tracks = []
   const idMap = new Map()
   const pendingSends = []
+  // The track of each control that automation can move, by its id.
+  const controls = new Map()
   const counts = {
     plugins: 0, automation: 0, clipGainAuto: 0, warps: 0, video: 0,
     external: 0, badPath: 0, disabled: 0, scenes: 0, vca: 0, other: 0,
@@ -487,7 +489,14 @@ export function parseProjectXml(bytes) {
     if (attr(ch, 'solo') === 'true') tracks[idx].solo = true
 
     const devs = child(ch, 'Devices')
-    if (devs) counts.plugins += devs.children.length
+    tracks[idx].devices = devs?.children.filter((d) => EFFECTS.includes(d.tag)) ?? []
+    if (devs) counts.plugins += devs.children.length - tracks[idx].devices.length
+    for (const d of tracks[idx].devices) for (const known of allIds(d)) controls.set(known, idx)
+    tracks[idx].ids = {}
+    for (const tag of ['Mute', 'Pan', 'Volume']) {
+      const known = attr(child(ch, tag), 'id')
+      if (known) { tracks[idx].ids[tag] = known; controls.set(known, idx) }
+    }
     const mute = child(ch, 'Mute')
     if (mute && attr(mute, 'value') === 'true') tracks[idx].mute = true
     const pan = child(ch, 'Pan')
@@ -503,7 +512,7 @@ export function parseProjectXml(bytes) {
       const dest = attr(s, 'destination')
       const sv = child(s, 'Volume')
       const gv = num(attr(sv, 'value'), 1)
-      if (dest) pendingSends.push({ from: idx, dest, gain: clamp(unitToLinear(gv, attr(sv, 'unit')), 0, MAX_GAIN), pre: attr(s, 'type') === 'pre' })
+      if (dest) pendingSends.push({ from: idx, dest, gain: clamp(unitToLinear(gv, attr(sv, 'unit')), 0, MAX_GAIN), pre: attr(s, 'type') === 'pre', id: attr(sv, 'id') })
     }
   }
 
@@ -563,7 +572,8 @@ export function parseProjectXml(bytes) {
 
   for (const ps of pendingSends) {
     const to = idMap.get(ps.dest)
-    if (to !== undefined) tracks[ps.from].sends.push({ to, gain: ps.gain, pre: ps.pre })
+    if (to !== undefined) tracks[ps.from].sends.push({ to, gain: ps.gain, pre: ps.pre, ...(ps.id && { id: ps.id }) })
+    if (to !== undefined && ps.id) controls.set(ps.id, ps.from)
   }
 
   function readPointsGain(pts) {
@@ -747,8 +757,11 @@ export function parseProjectXml(bytes) {
         if (idx !== undefined) {
           for (const clipEl of children(el, 'Clip')) readClip(clipEl, idx, cunit)
         }
-      } else if (el.tag === 'Points') counts.automation++
-      else if (el.tag === 'Video') counts.video++
+      } else if (el.tag === 'Points') {
+        const idx = controls.get(attr(child(el, 'Target'), 'parameter'))
+        if (idx === undefined) counts.automation++
+        else (tracks[idx].lanes ??= []).push({ el, unit })
+      } else if (el.tag === 'Video') counts.video++
       else if (el.tag === 'Warps') counts.warps++
       else if (el.tag === 'markers') readMarkers(el)
     }
@@ -812,6 +825,19 @@ export function parseProjectXml(bytes) {
     },
     leftOut,
   }
+}
+
+// Effects that the format itself describes. They and automation go through as they are.
+const EFFECTS = ['Equalizer', 'Compressor', 'NoiseGate', 'Limiter']
+
+const allIds = (el) => [attr(el, 'id'), ...el.children.flatMap(allIds)].filter(Boolean)
+
+function writeElement(el, attrs, indent, lines) {
+  const head = `${indent}<${el.tag}${[...attrs].map(([name, value]) => ` ${name}="${esc(value)}"`).join('')}`
+  if (!el.children.length) { lines.push(`${head}/>`); return }
+  lines.push(`${head}>`)
+  for (const c of el.children) writeElement(c, c.attrs, `${indent}  `, lines)
+  lines.push(`${indent}</${el.tag}>`)
 }
 
 function parseMetadataXml(bytes) {
@@ -971,26 +997,42 @@ export function serializeDawprojectXml(project) {
   const masterIdx = tracks.findIndex((t) => t.kind === 'master')
   const masterId = masterIdx >= 0 ? `ch_${masterIdx}` : 'ch_master'
 
+  // An id can stand only once in a file, and automation needs the control that it moves.
+  const written = new Set()
+  function mark(id) {
+    if (!id || written.has(id)) return ''
+    written.add(id)
+    return ` id="${esc(id)}"`
+  }
+
   function writeChannel(t, idx, destId, indent) {
     const role = t.kind === 'group' ? 'submix' : t.kind === 'return' ? 'effect' : t.kind === 'master' ? 'master' : 'regular'
     const dest = destId && t.kind !== 'master' ? ` destination="${esc(destId)}"` : ''
     const solo = t.solo ? 'true' : 'false'
     lines.push(`${indent}<Channel id="ch_${idx}" name="${esc(t.name)}" role="${role}" audioChannels="2"${dest} solo="${solo}">`)
-    lines.push(`${indent}  <Mute value="${t.mute ? 'true' : 'false'}"/>`)
+    if (t.devices?.length) {
+      lines.push(`${indent}  <Devices>`)
+      for (const d of t.devices) {
+        for (const id of allIds(d)) written.add(id)
+        writeElement(d, d.attrs, `${indent}    `, lines)
+      }
+      lines.push(`${indent}  </Devices>`)
+    }
+    lines.push(`${indent}  <Mute${mark(t.ids?.Mute)} value="${t.mute ? 'true' : 'false'}"/>`)
     const panNorm = clamp(((t.pan ?? 0) + 1) * 0.5, 0, 1)
-    lines.push(`${indent}  <Pan min="0" max="1" unit="normalized" value="${panNorm}"/>`)
+    lines.push(`${indent}  <Pan${mark(t.ids?.Pan)} min="0" max="1" unit="normalized" value="${panNorm}"/>`)
     if (t.sends?.length) {
       lines.push(`${indent}  <Sends>`)
       for (const s of t.sends) {
         if (s.to >= 0 && s.to < tracks.length) {
           lines.push(`${indent}    <Send destination="ch_${s.to}" type="${s.pre ? 'pre' : 'post'}">`)
-          lines.push(`${indent}      <Volume min="0" max="${MAX_GAIN}" unit="linear" value="${clamp(s.gain ?? 1, 0, MAX_GAIN)}"/>`)
+          lines.push(`${indent}      <Volume${mark(s.id)} min="0" max="${MAX_GAIN}" unit="linear" value="${clamp(s.gain ?? 1, 0, MAX_GAIN)}"/>`)
           lines.push(`${indent}    </Send>`)
         }
       }
       lines.push(`${indent}  </Sends>`)
     }
-    lines.push(`${indent}  <Volume min="0" max="${MAX_GAIN}" unit="linear" value="${clamp(t.gain ?? 1, 0, MAX_GAIN)}"/>`)
+    lines.push(`${indent}  <Volume${mark(t.ids?.Volume)} min="0" max="${MAX_GAIN}" unit="linear" value="${clamp(t.gain ?? 1, 0, MAX_GAIN)}"/>`)
     lines.push(`${indent}</Channel>`)
   }
 
@@ -1065,6 +1107,15 @@ export function serializeDawprojectXml(project) {
       lines.push('        </Clip>')
     }
     lines.push('      </Clips>')
+  }
+  for (const [idx, t] of tracks.entries()) {
+    for (const { el, unit } of t.lanes ?? []) {
+      if (!written.has(attr(child(el, 'Target'), 'parameter'))) continue
+      const attrs = new Map(el.attrs).set('timeUnit', attr(el, 'timeUnit') || unit)
+      if (t.kind === 'track' || t.kind === 'group') attrs.set('track', `tr_${idx}`)
+      else attrs.delete('track')
+      writeElement(el, attrs, '      ', lines)
+    }
   }
   lines.push('    </Lanes>')
 

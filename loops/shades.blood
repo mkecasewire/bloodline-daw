@@ -1,0 +1,98 @@
+/// Loudness and colour of a sound over time.
+namespace loops
+
+priv const BANDS: u64 = 24
+// The lowest band begins here. Each spans a third of an octave.
+priv const LOWEST_HZ: f64 = 60.0
+
+// The power in each band at one place, in dB, and that of all together.
+struct Shade { bands: [f64; 24], level: f64 }
+
+struct Shades {
+    /// Frames from one place to the next.
+    hop: u64
+    places: Vec<Shade>
+}
+
+fn Shades.new(rate: f64, left: [f32], right: [f32], from: u64, to: u64) -> Shades {
+    let n: u64 = 256
+    while n.to_f64() < rate * 0.035 { n *= 2 }
+    let hop = n / 2
+    let window = audio.hann_window(n)
+    let band = [band_of(k.to_f64() * rate / n.to_f64()) for k in 0..n / 2]
+    let raw: Vec<[f64; 24]> = []
+    let re: Vec<f32> = Vec.filled(n, 0.0)
+    let im: Vec<f32> = Vec.filled(n, 0.0)
+    let at = from
+    while at + n <= to {
+        for i in 0..n {
+            re[i] = left[at + i] * window[i]
+            im[i] = if right.is_empty() { 0.0 } else { right[at + i] * window[i] }
+        }
+        audio.fft_radix2_inplace(mut re, mut im, n)
+        let sums: [f64; 24] = [0.0; 24]
+        // Both halves together hold the power of both channels.
+        for k in 1..n / 2 {
+            let m = n - k
+            sums[band[k]] += (re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]).to_f64()
+        }
+        raw.push(sums)
+        at += hop
+    }
+    // Averaged over three of them, as noise is never the same twice.
+    let places: Vec<Shade> = Vec.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let bands: [f64; 24] = [0.0; 24]
+        let all: f64 = 0.0
+        let (first, last) = (i - std.num.min(i, 1), std.num.min(i + 2, raw.len()))
+        for k in first..last {
+            for b in 0..BANDS { bands[b] += raw[k][b] / (last - first).to_f64() }
+        }
+        for b in 0..BANDS {
+            all += bands[b]
+            bands[b] = decibels(bands[b])
+        }
+        places.push(Shade { bands, level: decibels(all) })
+    }
+    Shades { hop, places }
+}
+
+priv fn decibels(power: f64) -> f64 { 10.0 * std.f64.log10(power + 1.0e-20) }
+
+priv fn band_of(hz: f64) -> u64 {
+    if hz <= LOWEST_HZ { return 0 }
+    std.num.min(BANDS - 1, (3.0 * std.f64.log2(hz / LOWEST_HZ)).to_u64())
+}
+
+// How many places there are until the sound has nearly faded.
+fn Shades.audible(s: Shades) -> u64 {
+    let loudest = -std.f64.INFINITY
+    for x in s.places { loudest = std.num.max(loudest, x.level) }
+    let end = s.places.len()
+    while end > 0 && s.places[end - 1].level < loudest - 40.0 { end -= 1 }
+    if end == 0 { 0 } else { end + 1 }
+}
+
+// The shade around a frame that lies `hops` after the beginning. The window of a place begins at it.
+fn Shades.at(s: Shades, hops: u64) -> view Shade { s.places[std.num.min(hops - std.num.min(hops, 1), s.places.len() - 1)] }
+
+// 1 if the sound at a place is as loud and as bright as `a`, 0 if it is too different.
+fn Shades.closeness(s: Shades, a: Shade, hops: u64) -> f64 {
+    let b = s.at(hops)
+    let louder = b.level - a.level
+    if std.f64.abs(louder) > MOST_LEVEL { return 0.0 }
+    let top = -std.f64.INFINITY
+    for x in a.bands { top = std.num.max(top, x) }
+    let (sum, all) = (0.0f64, 0.0f64)
+    for i in 0..BANDS {
+        // What is 40 dB below the loudest band does not count.
+        let weight = 1.0 + (std.num.max(a.bands[i], b.bands[i]) - top) / 40.0
+        if weight <= 0.0 { continue }
+        let d = b.bands[i] - a.bands[i] - louder
+        sum += weight * d * d
+        all += weight
+    }
+    let colour = std.f64.sqrt(sum / std.num.max(all, 1.0e-9))
+    if colour > MOST_COLOUR { return 0.0 }
+    1.0 / ((1.0 + louder * louder / 2.25) * (1.0 + colour * colour / 40.0))
+}

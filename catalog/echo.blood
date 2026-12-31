@@ -1,0 +1,147 @@
+/// Echo effect parameter definitions, tempo-sync divisions and limits.
+namespace catalog
+
+/// Echo left delay time in milliseconds (used when Sync is off).
+pub const ECHO_TIME_L: u64 = 0
+/// Echo right delay time in milliseconds (used when Sync is off).
+pub const ECHO_TIME_R: u64 = 1
+/// Echo tempo-sync switch (0 = milliseconds, 1 = synced divisions).
+pub const ECHO_SYNC: u64 = 2
+/// Echo left tempo-synced note division choice.
+pub const ECHO_DIV_L: u64 = 3
+/// Echo right tempo-synced note division choice.
+pub const ECHO_DIV_R: u64 = 4
+/// Echo feedback percentage (0..=110; values above 100 saturate smoothly).
+pub const ECHO_FEEDBACK: u64 = 5
+/// Echo ping-pong stereo bounce switch.
+pub const ECHO_PING_PONG: u64 = 6
+/// Echo overall age macro (0 = fresh, 100 = worn).
+pub const ECHO_AGE: u64 = 7
+/// Echo ducking amount (echoes drop when the dry signal plays).
+pub const ECHO_DUCK: u64 = 8
+/// Echo dry/wet mix percentage.
+pub const ECHO_MIX: u64 = 9
+/// Echo feedback low-cut frequency in Hz (20 = off).
+pub const ECHO_LOW_CUT: u64 = 10
+/// Echo feedback high-cut frequency in Hz (20000 = off).
+pub const ECHO_HIGH_CUT: u64 = 11
+/// Echo feedback allpass diffusion (blur) percentage.
+pub const ECHO_BLUR: u64 = 12
+/// Echo reversed playback switch.
+pub const ECHO_REVERSE: u64 = 13
+/// Echo freeze switch (holds the current buffer without decaying).
+pub const ECHO_FREEZE: u64 = 14
+/// Echo time-change mode (0 = tape glide, 1 = crossfade).
+pub const ECHO_TIME_MODE: u64 = 15
+/// Echo wow modulation percentage (slow pitch drift).
+pub const ECHO_WOW: u64 = 16
+/// Echo flutter modulation percentage (fast pitch ripple).
+pub const ECHO_FLUTTER: u64 = 17
+/// Echo high-frequency softening percentage in the feedback path.
+pub const ECHO_SOFTEN: u64 = 18
+/// Echo tape hiss/noise percentage.
+pub const ECHO_NOISE: u64 = 19
+/// Echo tape saturation percentage.
+pub const ECHO_SATURATION: u64 = 20
+
+/// Number of Echo parameters.
+pub const ECHO_PARAM_COUNT: u32 = 21
+/// Longest Echo delay time in seconds.
+pub const ECHO_MAX_S: f64 = 2.0
+/// Longest Echo delay time in milliseconds.
+pub const ECHO_MAX_MS: f64 = 2000.0
+/// Maximum Echo feedback percentage (just over 100% with smooth saturation).
+pub const ECHO_MAX_FEEDBACK: f64 = 110.0
+
+/// Echo time-change choice: pitch-shifting tape glide.
+pub const ECHO_MODE_GLIDE: u32 = 0
+/// Echo time-change choice: click-free dual-tap crossfade.
+pub const ECHO_MODE_CROSSFADE: u32 = 1
+
+/// Display names for Echo tempo-synced subdivisions.
+pub const ECHO_DIVISIONS: [str; 12] = [
+    "1/32", "1/16T", "1/16", "1/16D",
+    "1/8T", "1/8", "1/8D", "1/4T",
+    "1/4", "1/4D", "1/2", "1 bar",
+]
+
+/// Beats represented by each Echo division index (clamped to valid range).
+pub fn echo_div_beats(div: u32) -> f64 {
+    match div {
+        0 => 0.125
+        1 => 1.0 / 6.0
+        2 => 0.25
+        3 => 0.375
+        4 => 1.0 / 3.0
+        5 => 0.5
+        6 => 0.75
+        7 => 2.0 / 3.0
+        8 => 1.0
+        9 => 1.5
+        10 => 2.0
+        _ => 4.0
+    }
+}
+
+/// Describes one Echo parameter, or `.None` if out of range.
+priv fn echo_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        ECHO_TIME_L => .Some(knob("Time left", "ms", 1.0, ECHO_MAX_MS, 375.0))
+        ECHO_TIME_R => .Some(knob("Time right", "ms", 1.0, ECHO_MAX_MS, 375.0))
+        ECHO_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        ECHO_DIV_L => .Some(choice("Note L", 11.0, 5.0))
+        ECHO_DIV_R => .Some(choice("Note R", 11.0, 5.0))
+        ECHO_FEEDBACK => .Some(knob("Feedback", "%", 0.0, ECHO_MAX_FEEDBACK, 40.0))
+        ECHO_PING_PONG => .Some(choice("Bounce", 1.0, 0.0))
+        ECHO_AGE => .Some(knob("Age", "%", 0.0, 100.0, 25.0))
+        ECHO_DUCK => .Some(knob("Duck", "%", 0.0, 100.0, 0.0))
+        ECHO_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
+        ECHO_LOW_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 2000.0, 80.0))
+        ECHO_HIGH_CUT => .Some(knob("High cut", "Hz", 200.0, HIGH_CUT_OFF, 8000.0))
+        ECHO_BLUR => .Some(knob("Blur", "%", 0.0, 100.0, 0.0))
+        ECHO_REVERSE => .Some(choice("Reverse", 1.0, 0.0))
+        ECHO_FREEZE => .Some(choice("Freeze", 1.0, 0.0))
+        ECHO_TIME_MODE => .Some(choice("Change", 1.0, 0.0))
+        ECHO_WOW => .Some(knob("Wow", "%", 0.0, 100.0, 0.0))
+        ECHO_FLUTTER => .Some(knob("Flutter", "%", 0.0, 100.0, 0.0))
+        ECHO_SOFTEN => .Some(knob("Soften", "%", 0.0, 100.0, 0.0))
+        ECHO_NOISE => .Some(knob("Noise", "%", 0.0, 100.0, 0.0))
+        ECHO_SATURATION => .Some(knob("Saturation", "%", 0.0, 100.0, 0.0))
+        _ => .None
+    }
+}
+
+/// One factory Echo preset.
+priv struct EchoPreset {
+    name: str
+    values: [f64; 21]
+}
+
+/// Six starting settings for Echo with plain names describing what they are for.
+priv const ECHO_PRESETS: [EchoPreset; 6] = [
+    // [timeL, timeR, sync, divL, divR, fb, pp, age, duck, mix, loCut, hiCut, blur, rev, freeze, mode, wow, flut, soft, noise, sat]
+    EchoPreset { name: "Clean slapback", values: [
+        95.0, 115.0, 0.0, 5.0, 5.0, 15.0, 0.0, 0.0, 0.0, 28.0,
+        120.0, 12_000.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ] },
+    EchoPreset { name: "Warm tape echo", values: [
+        340.0, 355.0, 0.0, 5.0, 5.0, 55.0, 0.0, 65.0, 0.0, 38.0,
+        110.0, 5500.0, 0.0, 0.0, 0.0, 0.0, 15.0, 10.0, 20.0, 10.0, 25.0,
+    ] },
+    EchoPreset { name: "Ping-pong eighth", values: [
+        250.0, 250.0, 1.0, 5.0, 5.0, 50.0, 1.0, 15.0, 0.0, 35.0,
+        140.0, 9000.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ] },
+    EchoPreset { name: "Ducked vocal echo", values: [
+        375.0, 500.0, 1.0, 6.0, 8.0, 52.0, 0.0, 20.0, 75.0, 42.0,
+        220.0, 6500.0, 15.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ] },
+    EchoPreset { name: "Blurred cloud", values: [
+        480.0, 640.0, 0.0, 6.0, 8.0, 78.0, 1.0, 30.0, 20.0, 48.0,
+        160.0, 4800.0, 85.0, 0.0, 0.0, 0.0, 10.0, 0.0, 25.0, 0.0, 10.0,
+    ] },
+    EchoPreset { name: "Reverse wash", values: [
+        420.0, 540.0, 0.0, 5.0, 6.0, 62.0, 0.0, 35.0, 15.0, 45.0,
+        150.0, 6200.0, 45.0, 1.0, 0.0, 1.0, 0.0, 0.0, 15.0, 0.0, 15.0,
+    ] },
+]
