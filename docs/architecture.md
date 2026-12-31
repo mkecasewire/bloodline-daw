@@ -2605,6 +2605,8 @@ under `WIDE_W` the files fold and the headers narrow, and under `REDUCED_W` only
 the same for one `--seed`. It opens the song in headless Chrome or Chromium and prints how much work the page has for each frame
 while it scrolls, zooms, drags and plays. `--dist folder` measures another build, `--only dragging,playing` some of the actions.
 Compare two builds on the same quiet machine, in turns.
+With `--many` the song has instead as many effects as a project holds, on 123 tracks with three sends each, and 60 rows
+in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.
 
 The page paints only what changed. `web/blood-ui/changes.js` compares each frame with the one before, item by item, so a panel
 should leave the rest of its rectangles, texts and lines as they were when one thing in it moves.

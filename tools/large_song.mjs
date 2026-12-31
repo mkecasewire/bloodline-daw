@@ -1,5 +1,6 @@
 // Makes a large song and measures how quick the app is with it, in headless Chrome or Chromium.
 // Usage, after building: node tools/large_song.mjs [--dist folder] [--seed n] [--only actions] [--save song.bloodline]
+// With --many the song has as many tracks, effects and cells as a project holds, and the mixer and the launcher are measured.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -18,6 +19,7 @@ import { serve } from './serve.mjs'
 const RATE = 48000, BPM = 120, BLOCK = 128
 const GROUPS = 8, AUDIO_TRACKS = 60, NOTE_TRACKS = 20, CLIPS = 4000, LANES = 100
 const NOTE_CLIPS = 50
+const MANY_TRACKS = 122, MANY_ROWS = 60
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decode = (bytes) => JSON.parse(new TextDecoder().decode(bytes))
 
@@ -54,7 +56,7 @@ async function template(wasm) {
 }
 
 /** The JSON and the audio of the large song. The same seed gives the same song. */
-export async function largeSong(wasm, seed = 1) {
+export async function largeSong(wasm, seed = 1, many = false) {
   const next = random(seed)
   const app = await template(wasm)
   const { x, handle } = app
@@ -79,6 +81,38 @@ export async function largeSong(wasm, seed = 1) {
   let id = 1
   const newId = () => id++
   const device = (from) => ({ ...from, id: newId() })
+  function finish(changes) {
+    Object.assign(project, changes, { next_id: id })
+    const json = encode(saved)
+    assert(lend(x, [json], (p, n) => x.app_load(handle, p, n)), 'The app refused the song')
+    const plan = pull(x, Float64Array, (p, n) => x.app_plan(handle, 0, p, n))
+    const whole = encode(app.save())
+    app.close()
+    return { json: whole, samples, plan }
+  }
+  if (many) return finish(manyTracks())
+
+  // 122 tracks with four effects each, one with the longest chain and three returns: 507 of the 512 devices of a project.
+  // Three sends for each track, and 60 rows in which seven of eight cells are filled.
+  function manyTracks() {
+    const returns = [1, 2, 3].map((i) => ({ ...room, id: newId(), name: `Return ${i}`, effects: room.effects.slice(0, 1).map(device) }))
+    const chain = (count) => Array.from({ length: count }, (_, i) => device(i % 2 ? compressor : equaliser))
+    const tracks = Array.from({ length: MANY_TRACKS + 1 }, (_, i) => ({
+      ...plain, id: newId(), name: `Audio ${i + 1}`, group: 0, colour: i % 12, gain: 0.02, pan: next() - 0.5, lanes: [],
+      sends: returns.map((to) => ({ id: newId(), to: to.id, gain: 0.02 })), effects: chain(i ? 4 : 16),
+    }))
+    const loops = [...samples.keys()].slice(0, -1)
+    const rows = Array.from({ length: MANY_ROWS }, (_, i) => ({ id: newId(), name: `Scene ${i + 1}`, tempo: 0, then: null }))
+    const cells = rows.flatMap((row, i) => tracks.flatMap((track, k) => (i + k) % 8 === 7 ? [] : [{ row: row.id, track: track.id, clip: {
+      id: newId(), sample: loops[(i + k) % loops.length], name: `Loop ${i + 1}.${k + 1}`, offset: 0, dur: 2 + 2 * (k % 3),
+      gain: 1, fade_in: 0, fade_out: 0, once: false,
+    } }]))
+    const clips = tracks.map((track, i) => ({
+      ...window, id: newId(), track: track.id, sample: loops[i % loops.length], name: 'Loop', start: 0, offset: 0, dur: 8, tempo: 0,
+    }))
+    return { name: 'Many tracks', bpm: BPM, tracks: [...tracks, ...returns], clips, rows, cells }
+  }
+
   const tracks = [], clips = []
   const reverb = newId()
   const groups = Array.from({ length: GROUPS }, (_, i) => ({ ...group, id: newId(), name: `Group ${i + 1}`, colour: i }))
@@ -128,13 +162,7 @@ export async function largeSong(wasm, seed = 1) {
     }
   }
   assert.equal(clips.length, CLIPS)
-  Object.assign(project, { name: 'Large song', bpm: BPM, tracks, clips, next_id: id })
-  const json = encode(saved)
-  assert(lend(x, [json], (p, n) => x.app_load(handle, p, n)), 'The app refused the song')
-  const plan = pull(x, Float64Array, (p, n) => x.app_plan(handle, 0, p, n))
-  const whole = encode(app.save())
-  app.close()
-  return { json: whole, samples, plan }
+  return finish({ name: 'Large song', bpm: BPM, tracks, clips })
 }
 
 function quantile(values, q) {
@@ -229,8 +257,10 @@ async function until(what, probe, seconds = 60) {
 
 const CTRL = 2
 const VIEW = { zoom: 24, left: 60, top: 0 }
+// Where the first cell of the launcher begins.
+const LAUNCHER = { x: 352, y: 112 }
 
-async function measure(dist, file, only) {
+async function measure(dist, file, only, busy) {
   const app = serve(dist)
   const server = createServer((request, response) => {
     if (request.url === '/large-song') response.end(file)
@@ -287,6 +317,44 @@ async function measure(dist, file, only) {
       rows.push({ name, work, most: quantile(works, 0.95), app: step.reduce((a, b) => a + b, 0) / count, middle: quantile(times, 0.5), slow: quantile(times, 0.95), grab, release })
     }
 
+    const press = (name) => page.run(`[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.textContent) === '${name}')?.click()`)
+    const findFader = () => long(`(async () => {
+      for (let y = 100; y < 900; y += 6) for (let x = 40; x < 400; x += 12) {
+        point('pointermove', x, y)
+        await new Promise(requestAnimationFrame)
+        if (app.x.app_cursor(app.handle) === 7) return [x, y + 40]
+      }
+    })()`)
+
+    if (busy) {
+      await page.press('g')
+      await smooth('Launcher at rest, the pointer moves', 60, `(i) => point('pointermove', 700 + i, 500)`)
+      await smooth('Launcher: scrolling across', 60, `(i) => point('wheel', 900, 500, { deltaX: i < 30 ? 140 : -140 })`)
+      await smooth('Launcher: scrolling down', 60, `(i) => point('wheel', 900, 500, { deltaY: i < 30 ? 50 : -50 })`)
+      const cell = [LAUNCHER.x + 90, LAUNCHER.y + 10]
+      await smooth('Launcher: dragging a cell', 60, `(i) => point('pointermove', ${cell[0]} + 5 * i, ${cell[1]} + 5 * i)`,
+        `point('pointermove', ${cell}); point('pointerdown', ${cell})`, `point('pointerup', ${cell})`)
+      const mute = [LAUNCHER.x + 70, 955]
+      await smooth('Launcher: muting a track, every other frame', 40, `(i) => point(i % 2 ? 'pointerup' : 'pointerdown', ${mute})`)
+      const go = [LAUNCHER.x - 22, LAUNCHER.y + 24]
+      await smooth('Launcher: starting a row', 90, '() => {}', `point('pointerdown', ${go}); point('pointerup', ${go})`)
+      await smooth('Launcher: playing a row', 120, '() => {}')
+      await smooth('Launcher: scrolling across while playing', 60, `(i) => point('wheel', 900, 500, { deltaX: i < 30 ? 140 : -140 })`)
+      await page.press('g')
+      await page.press('m')
+      await smooth('Mixer: playing', 120, '() => {}')
+      await smooth('Mixer: scrolling while playing', 60, `(i) => point('wheel', 900, 500, { deltaY: i < 30 ? 60 : -60 })`)
+      const fader = await findFader()
+      assert(fader, 'No fader to drag')
+      await smooth('Mixer: dragging a fader while playing', 60, `(i) => point('pointermove', ${fader[0]}, ${fader[1]} + i)`,
+        `point('pointermove', ${fader[0]}, ${fader[1]}); point('pointerdown', ${fader[0]}, ${fader[1]})`,
+        `point('pointerup', ${fader[0]}, ${fader[1]} + 59)`)
+      await page.press('m')
+      await press('Effects of Audio 1')
+      await smooth('A chain of 16 effects: playing', 120, '() => {}')
+      assert.deepEqual(page.errors, [])
+      return rows
+    }
     if (wanted('opening')) {
       await visit()
       await delay(100)
@@ -463,20 +531,13 @@ async function measure(dist, file, only) {
     if (wanted('fader')) {
       await page.press('m')
       await settle()
-      const fader = await long(`(async () => {
-        for (let y = 100; y < 900; y += 6) for (let x = 40; x < 400; x += 12) {
-          point('pointermove', x, y)
-          await new Promise(requestAnimationFrame)
-          if (app.x.app_cursor(app.handle) === 7) return [x, y + 40]
-        }
-      })()`)
+      const fader = await findFader()
       assert(fader, 'No fader to drag')
       await smooth('Dragging a fader', 80, `(i) => point('pointermove', ${fader[0]}, ${fader[1]} + i)`,
         `point('pointermove', ${fader}); point('pointerdown', ${fader})`, `point('pointerup', ${fader[0]}, ${fader[1]} + 79)`)
       await page.press('m')
     }
     if (wanted('mixer')) {
-      const press = (name) => page.run(`[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.textContent) === '${name}')?.click()`)
       await page.press('m')
       await page.press(' ')
       await delay(2000)
@@ -502,12 +563,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { values } = parseArgs({ options: {
     dist: { type: 'string', default: fileURLToPath(new URL('../dist', import.meta.url)) },
     seed: { type: 'string', default: '1' }, only: { type: 'string' }, save: { type: 'string' },
+    many: { type: 'boolean', default: false },
   } })
-  const song = await largeSong(await readFile(join(values.dist, 'app.wasm')), Number(values.seed))
+  const song = await largeSong(await readFile(join(values.dist, 'app.wasm')), Number(values.seed), values.many)
   const file = Buffer.from(await (await packProject(song.json, song.samples)).arrayBuffer())
   if (values.save) await writeFile(values.save, file)
   const only = values.only?.toLowerCase().split(',')
-  const rows = await measure(values.dist, file, only)
+  const rows = await measure(values.dist, file, only, values.many)
   console.log('| Action | Work per frame (ms) | of it app.wasm | Start of frame to done, 95% (ms) | Frame, median (ms) | Frame, 95% (ms) | Grab (ms) | Release (ms) |\n|---|---:|---:|---:|---:|---:|---:|---:|')
   for (const r of rows) if (!('once' in r)) console.log(`| ${r.name} | ${r.work.toFixed(1)} | ${r.app.toFixed(1)} | ${r.most.toFixed(1)} | ${r.middle.toFixed(1)} | ${r.slow.toFixed(1)} | ${(r.grab ?? 0).toFixed(1)} | ${(r.release ?? 0).toFixed(1)} |`)
   console.log('\n| Once | ms, or as named |\n|---|---:|')
