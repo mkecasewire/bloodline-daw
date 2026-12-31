@@ -204,6 +204,19 @@ Settings, movement, macros, the track that a sidechain follows and the settings 
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
 
+## Play an effect with notes
+
+**Resonators**, **Filter** and **Pitch and harmony** can take notes from another track, or the chords of the song.
+
+1. Select the effect and click the field beside **Notes from**, at the top right of the panel. Choose a track, or **Chords of the song**.
+2. Draw notes on that track, or arm it and play. It needs no instrument, and it can be muted. A chord there tunes
+   the resonators, and how hard each note is played sets how loud it rings. On the filter, the newest note moves **Cutoff**: at middle C (C4)
+   it stays where it is set, and an octave higher it doubles. In **Pitch and harmony**, two notes choose the two voices, for one singer or lead at a time.
+3. Without notes the effect does what its settings say. Turn on **Hold last notes** to keep the last ones until others come.
+
+This also works in the launcher, for frozen tracks and in exports. A track cannot take notes from one that already gets its
+sound or notes, because that would go round in a circle. Bends and tails of the notes do not count.
+
 ## Macros: turn several settings with one knob
 
 A macro is a knob that moves up to 16 settings of a track at once. A track, a group, a return and **Main** can have eight.

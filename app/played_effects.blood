@@ -1,0 +1,57 @@
+/// "Notes from" in the panel of an effect that notes can play, such as Resonators: a track or the chords of the song.
+namespace app
+
+priv const NOTES_W: f64 = 150.0
+priv const NO_NOTES: str = "Off"
+priv const SONG_CHORDS: str = "Chords of the song"
+
+/// Whether notes can play the open effect.
+pub fn Model.played_open(m: Model) -> bool {
+    m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && catalog.takes_notes(x.kind)
+}
+
+/// Has notes play the effect of the panel, or none with `.Nowhere`.
+pub fn Model.play_effect(mut m: Model, device: u32, from: session.NotesFrom) {
+    let keeps = m.song.device(device) is .Some(x) && x.played is .Some(y) && y.keeps
+    let _ = m.song.set_device_notes(device, from, keeps)
+    if from == .Chords && m.song.chords().is_empty() { m.notice = "The song has no chords yet. Write them on the chord line." }
+}
+
+/// Switches between the last notes and the settings for when no note sounds.
+pub fn Model.hold_notes(mut m: Model, device: u32) {
+    let .Some(x) = m.song.device(device) else { return }
+    let (from, keeps) = (x.notes_from(), x.played is .Some(y) && y.keeps)
+    let _ = m.song.set_device_notes(device, from, !keeps)
+}
+
+/// The field for the notes, and what the effect does without any.
+pub fn draw_notes_from(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let from = x.notes_from()
+    let name = match from { .Nowhere => NO_NOTES, .Chords => SONG_CHORDS, .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { NO_NOTES } }
+    if from != .Nowhere {
+        let keeps = x.played is .Some(y) && y.keeps
+        button(mut v, "keep_notes", "Hold last notes", if keeps { .On } else { .Plain }, 104.0, 23.0, false, Msg.Device { msg: .KeepNotes })
+        v.describe(if keeps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Without notes the last ones go on, instead of the settings")
+    }
+    line(mut v, "notes_from", "Notes from", 11.0, 0, TEXT)
+    value_button(mut v, "notes", "Notes from", name, .Field, NOTES_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+}
+
+/// The menu of what can play the effect, in as many columns as it needs.
+pub fn notes_menu(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = x.notes_from()
+    let names: Vec<(session.NotesFrom, str)> = [(.Nowhere, NO_NOTES), (.Chords, SONG_CHORDS)]
+    for id in m.song.key_choices(x.id) { if m.song.track(id) is .Some(t) { names.push((.Track { id }, t.name.clone())) } }
+    let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
+    let columns = rows_of(names.len(), rows)
+    panel(mut v, m, m.w - 12.0 - NOTES_W, m.dock_top() + 1.0 + TABS_H + 30.0, NOTES_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
+        v.row("columns", ui.Box { h: .Fill }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(NOTES_W) }) { mut v =>
+                for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let (from, name) = names[i].clone()
+                    item(mut v, "from", name, NOTES_W, from == now, Msg.Device { msg: .PlayBy { from } })
+                } }
+            } }
+        }
+    }
+}

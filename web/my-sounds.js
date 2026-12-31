@@ -380,6 +380,13 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     },
 
     offer: offerSounds,
+
+    /** The app opened a list of its own, whose sounds have no recordings. */
+    offered() {
+      hush()
+      offer = new Map()
+    },
+
     open,
   }
 }

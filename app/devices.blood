@@ -177,6 +177,9 @@ pub enum DeviceMsg {
     Taps { msg: TapsMsg }
     Follow { track: u32 }
     KeyBefore { before: bool }
+    /// What plays the effect, and what it does without notes; see `played_effects.blood`.
+    PlayBy { from: session.NotesFrom }
+    KeepNotes
     /// Tunes the resonators to the key of the song.
     InKey
     /// Gives an effect that plays in key the key of the song.
@@ -279,6 +282,8 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let track = if m.song.device(d.device) is .Some(x) { x.key } else { 0 }
             let _ = m.song.set_device_key(d.device, track, before)
         }
+        .PlayBy { from } => m.play_effect(d.device, from)
+        .KeepNotes => m.hold_notes(d.device)
         .SongKey => {
             m.song.begin()
             in_song_key(mut m, d.device)
@@ -881,15 +886,17 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
+        if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
-        if x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
+        if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
             button(mut v, "song_key", "Use the song's key, ${key_words(k)}", .Plain, 260.0, 23.0, false, Msg.Device { msg: .SongKey })
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
+        if m.played_open() { draw_notes_from(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if x.kind == catalog.EQUALISER {
             button(mut v, "expand", "Turn into Equaliser 8", .Plain, 142.0, 23.0, false, Msg.Device { msg: .ExpandEqualiser })
@@ -979,6 +986,7 @@ priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
+    if m.played_open() { notes_menu(mut v, m, x); return }
     let key = x.key
     let names: Vec<(u32, str)> = [(0, NO_KEY)]
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }

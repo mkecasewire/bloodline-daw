@@ -182,7 +182,7 @@ A striped edge marks a missing recording.
 | Know what an instrument can do | [Each instrument in detail](each-instrument.md) |
 | Play an SF2, SFZ, Decent Sampler or MPC instrument | [SF2, SFZ and other sampled instruments](soundfonts.md) |
 | Play a synth or drum machine on my desk | [Synths and drum machines on your desk](hardware.md) |
-| Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
+| Use VST3 or CLAP plugins from my computer | [VST3 and CLAP plugins](plugins.md) |
 
 **Record and repair**
 
@@ -230,6 +230,18 @@ A striped edge marks a missing recording.
 | --- | --- |
 | Find out why something is silent, late or gone | [Questions and answers](questions.md) |
 | Find out why nothing plays, or the sound breaks up | [Sound problems](sound.md) |
+
+## When something went wrong
+
+Click **?** at the top right, then **Something went wrong…**, or open [Something went wrong…](app) here. You get a text with
+the version, your browser and system, the size of the song in numbers, the kinds of effects and instruments, and the last
+errors, messages and steps. After a crash, Bloodline offers it once when it starts again.
+
+Bloodline sends nothing by itself. The names of songs, tracks, clips, files, folders, devices and plugins, your words,
+your notes and what you typed are left out: **…** stands in their place. Read the text before you hand it on, and change what you like.
+
+Write above the line what happened and what you expected. Then choose **Copy** or **Save as a file**, and paste the text into a
+new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, under **Issues › New issue**. Everybody can read it there.
 
 ## What does not work yet
 

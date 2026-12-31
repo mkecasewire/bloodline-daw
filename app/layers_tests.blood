@@ -126,7 +126,7 @@ test "a frozen layer wakes while there is something to play it with" {
 }
 
 // The notes of each part of the MIDI file made last, as pitch:start+length@velocity.
-priv fn parts_of(m: Model) -> Vec<str> {
+priv fn midi_parts_of(m: Model) -> Vec<str> {
     let .Ok(got) = midi.read(m.midi_file) else { assert false; return [] }
     ["${t.name} ${std.text.join(["${n.pitch}:${short_number(n.start, 3)}+${short_number(n.length, 3)}@${n.velocity}" for n in t.notes], " ")}" for t in got.song.tracks]
 }
@@ -138,9 +138,9 @@ test "MIDI and DAWproject files have the notes of a layer on its own track, and 
     r.m.song.set_layer(b, .Some(session.Layer { of: t, low: 61, transpose: 12 }))
     r.m.export_midi(.Song)
     let layer = "B 73:17+0.5@127 74:18+0.5@127 75:19+0.5@127"
-    assert parts_of(r.m) == ["A 60:16+0.5@127 61:17+0.5@127 62:18+0.5@127 63:19+0.5@127", layer.clone()]
+    assert midi_parts_of(r.m) == ["A 60:16+0.5@127 61:17+0.5@127 62:18+0.5@127 63:19+0.5@127", layer.clone()]
     r.m.export_midi(.Track { id: b })
-    assert parts_of(r.m) == [layer]
+    assert midi_parts_of(r.m) == [layer]
     let xml = r.m.export_dawproject_xml()
     let got = dawproject.read_project(std.bytes.of_str(xml)) catch { dawproject.Refused { .. } => { assert false; return } }
     assert [x.note_clips.len() for x in got.tracks][0..2] == [1, 1]
@@ -164,7 +164,7 @@ test "MIDI and DAWproject files have no notes of a layer whose effects let none 
     assert r.m.song.set_device_param(range, 1, 127.0)
     assert r.m.song.layer_notes(b).is_empty()
     r.m.export_midi(.Song)
-    assert parts_of(r.m).len() == 1
+    assert midi_parts_of(r.m).len() == 1
     let xml = r.m.export_dawproject_xml()
     let got = dawproject.read_project(std.bytes.of_str(xml)) catch { dawproject.Refused { .. } => { assert false; return } }
     assert [x.note_clips.len() for x in got.tracks][0..2] == [1, 0]

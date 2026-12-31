@@ -262,6 +262,9 @@ in the chord of the song, and noise becomes a melody.
 3. **Decay** sets how long the notes ring, and **Mix** how much of the drums is left. **Brightness** and **Struck at** change
    the tone. A thing struck near its end sounds thin and bright, and in the middle hollow and dark.
 
+To have the notes follow the song, choose a track or **Chords of the song** beside **Notes from**.
+See [Play an effect with notes](effects.md).
+
 Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
 **Chord** to give each its own **Note**. They begin with the notes of the chord.
 

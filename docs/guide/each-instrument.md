@@ -99,6 +99,24 @@ the voice under its name in other songs. A voice may sound a little different he
 The sound engine comes from Music Synthesizer for Android by Google and the authors of Dexed, by way of Drip Synth. It is used
 under the Apache License 2.0.
 
+## FM synth: open sounds of a DX7
+
+There are many free sounds for this famous FM synth, mostly 32 in one `.syx` file. Drop one or more of these files on the window.
+A list shows the sounds, and nothing in your song changes yet.
+
+- **Listen** plays a sound and shows below the list what is left out of it.
+- **Use** puts one sound on the track where you dropped the file. If you dropped it elsewhere, it goes to the track whose panel is
+  open, or to a new one. **Undo** takes it back.
+- **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sounds.md).
+
+The DX7 has six operators and 32 ways to join them. The FM synth has four of each, so Bloodline takes the ones that matter most.
+To hear all six, open the file in **Six operators** instead, as above.
+**Close** means that nearly all of a sound came across. **Similar** means that a part is missing, such as an operator or a fixed
+pitch. Neither sounds exactly the same. Tremolo and the pitch envelope of the DX7 stay behind; you can add both under **More**.
+
+If a file was not copied completely, that part of it is left out. A wrong check sum is common: the sounds are still read, and
+the list says so.
+
 ## Bass line: write a sliding bass
 
 The **Bass line** listens to how its notes are written:

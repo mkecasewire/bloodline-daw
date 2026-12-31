@@ -29,6 +29,8 @@ pub struct GridRow {
     /// Its tempo and what follows it, briefly and in full.
     pub sign: str = ""
     pub follows: str = ""
+    /// Whether one of its cells plays.
+    pub live: bool = false
 }
 
 /// Track header and meter. Progress and meter are fractions from zero to one.
@@ -47,7 +49,11 @@ pub struct GridTrack {
     /// The side of the crossfader that fades it, and whether that is its own.
     pub side: Option<session.Side> = .None
     pub own_side: bool = true
+    /// Only the second output has it.
+    pub second: bool = false
     pub meter: f64 = 0.0
+    /// Whether recording may begin in a first row that is not there yet.
+    pub record: bool = false
 }
 
 /// A slot as displayed. The caller formats beat counts and the queued bar and beat.
@@ -82,7 +88,7 @@ pub struct GridCell {
 pub enum GridAction {
     None, Select, Launch, LaunchRow, Stop, Back, StopAll, BackAll, Cancel, Details, Rename,
     Move, Copy, Paste, Clear, Menu, AddRow, Mute, Solo, Side, InsertStop, CloseDetails, Transport,
-    RenameRow, RenameTrack, Record, SelectRow, SelectTrack, DropFile, DropClip
+    RenameRow, RenameTrack, CopyRow, Record, SelectRow, SelectTrack, DropFile, DropClip, Escape
 }
 
 /// A surface event for this view alone.
@@ -196,8 +202,14 @@ pub fn Grid.emit(mut g: Grid, action: GridAction, pos: GridPos) {
     if action is .Select | .Details { g.selected = .Some(pos) }
 }
 
+// Whether a track shows the round button without any row.
+priv fn Grid.begins(g: Grid, col: u64) -> bool { g.rows.is_empty() && col < g.tracks.len() && g.tracks[col].record }
+
 priv fn Grid.play(mut g: Grid, pos: GridPos) {
-    if !g.valid(pos) { return }
+    if !g.valid(pos) {
+        if g.begins(pos.col) { g.emit(.Record, pos) }
+        return
+    }
     let c = g.cells[pos.row * g.tracks.len() + pos.col]
     if c.record != .None { g.emit(.Record, pos) }
     else if c.state == .Next { g.emit(.Cancel, pos) }
@@ -227,6 +239,9 @@ pub fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
     } else if y >= g.h - GRID_BOTTOM {
         if left { part = if local < 72.0 { .Add } else { .Details } }
         else { part = if local < 48.0 { .Side } else if local < 92.0 { .Mute } else { .Solo } }
+    } else if !left && local < 44.0 && y - GRID_TOP < g.row_h() && g.begins(pos.col) {
+        pos.row = 0
+        part = .Go
     } else {
         if y - GRID_TOP >= g.visible_rows().to_f64() * g.row_h() { return .None }
         pos.row = g.first_row + ((y - GRID_TOP) / g.row_h()).to_u64()
@@ -386,7 +401,7 @@ pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> u
 // its controls by name. The description changes on acknowledgement, never with the progress bar.
 fn Grid.label(g: Grid) -> str {
     let p = g.cursor
-    if !g.valid(p) { return "Clip launcher. Add row. All back. Stop grid." }
+    if !g.valid(p) { return "Clip launcher. Add row. All back. Stop grid.${if g.tracks.any({ t => t.record }) { grid_record_text(.Ready) } else { "" }}" }
     let row = g.rows[p.row].name
     let track = g.tracks[p.col]
     let cell = g.cells[p.row * g.tracks.len() + p.col]
@@ -418,7 +433,7 @@ pub fn draw_grid(g: Grid, mut v: ui.View<GridMsg>) {
         let style = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp,
             bg: clear, hover_bg: clear, pressed_bg: clear })
         v.button_box("cursor", g.label(), .Fill, .Fill, style, GridMsg.Open)
-        v.describe(0, "Arrows move. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop.")
+        v.describe(0, "Arrows move. Shift with Up or Down launches the row there. Ctrl D duplicates the row. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop.")
         if !g.typing { grid_bindings(mut v) }
         v.on_input(|move e| { grid_input(e) })
     }
@@ -427,7 +442,7 @@ pub fn draw_grid(g: Grid, mut v: ui.View<GridMsg>) {
 // Focus belongs to one control. Tab leaves the grid and a text field keeps its own shortcuts.
 priv fn grid_bindings(mut v: ui.View<GridMsg>) {
     let plain = ui.Mods {}
-    for key in [ui.KeyIn.Left, .Right, .Up, .Down, .Home, .End, .Enter, .Escape, .Space, .Delete, .Backspace,
+    for key in [ui.KeyIn.Left, .Right, .Up, .Down, .Home, .End, .PageUp, .PageDown, .Enter, .Escape, .Space, .Delete, .Backspace,
                 .F { n: 2 }, .Char { ch: 63285 }, .Char { ch: 'l' }, .Char { ch: 'x' }, .Char { ch: 'b' }] {
         v.on_key(key, plain, GridMsg.Key { key, mods: plain })
     }
@@ -436,8 +451,9 @@ priv fn grid_bindings(mut v: ui.View<GridMsg>) {
     for key in [ui.KeyIn.F { n: 10 }, .Char { ch: 'l' }, .Char { ch: 'L' }, .Char { ch: 'b' }, .Char { ch: 'B' }] {
         v.on_key(key, shift, GridMsg.Key { key, mods: shift })
     }
+    for key in [ui.KeyIn.Up, .Down] { v.on_key(key, shift, GridMsg.Key { key, mods: shift }) }
     let ctrl = ui.Mods { cmd: true }
-    for key in [ui.KeyIn.Char { ch: 'c' }, .Char { ch: 'v' }] {
+    for key in [ui.KeyIn.Char { ch: 'c' }, .Char { ch: 'v' }, .Char { ch: 'd' }] {
         v.on_key(key, ctrl, GridMsg.Key { key, mods: ctrl })
     }
 }
@@ -452,17 +468,23 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         if dragging { return }
         if g.details { g.emit(.CloseDetails, p) }
         else if g.valid(p) && g.cells[p.row * g.tracks.len() + p.col].state is .Next { g.emit(.Cancel, p) }
+        else { g.emit(.Escape, p) }
         return
     }
     if !g.valid(p) {
         if key is .F { n: 10 } | .Char { ch: 63285 } { g.emit(.Menu, p) }
+        if key is .Char { ch: 'l' } && !mods.shift && g.tracks.find_index({ t => t.record }) is .Some(col) { g.play(GridPos { row: 0, col }) }
         return
     }
+    let page = std.num.max(1, g.visible_rows())
+    let old = p.row
     match key {
         .Left => p.col = std.u64.saturating_sub(p.col, 1)
         .Right => p.col = std.num.min(p.col + 1, g.tracks.len() - 1)
         .Up => p.row = std.u64.saturating_sub(p.row, 1)
         .Down => p.row = std.num.min(p.row + 1, g.rows.len() - 1)
+        .PageUp => p.row = std.u64.saturating_sub(p.row, page)
+        .PageDown => p.row = std.num.min(p.row + page, g.rows.len() - 1)
         .Home => p.col = 0
         .End => p.col = g.tracks.len() - 1
         _ => ()
@@ -470,6 +492,8 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
     g.cursor = p
     g.reveal()
     match key {
+        // With Shift the row above or below starts, so that one key walks through a set.
+        .Up | .Down if mods.shift && p.row != old => g.emit(.LaunchRow, p)
         .Enter => g.emit(.Details, p)
         .F { n: 2 } => g.emit(.Rename, p)
         .F { n: 10 } | .Char { ch: 63285 } => g.emit(.Menu, p)
@@ -479,6 +503,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         .Char { ch: 'b' } | .Char { ch: 'B' } => g.emit(if mods.shift { .BackAll } else { .Back }, p)
         .Char { ch: 'c' } if mods.cmd => g.emit(.Copy, p)
         .Char { ch: 'v' } if mods.cmd => g.emit(.Paste, p)
+        .Char { ch: 'd' } if mods.cmd => g.emit(.CopyRow, p)
         _ => ()
     }
 }
@@ -547,7 +572,7 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_block(mut v, x + w - 1.0, 0.0, 1.0, GRID_TOP, rgb(RULE))
     let queued = t.state is .Next && !t.target.is_empty()
     let ends = !queued && !t.coming.is_empty()
-    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else { grid_source_text(t.state) }
+    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else if t.second { "2nd out" } else { grid_source_text(t.state) }
     let room = if queued || ends { 69.0 } else { 46.0 }
     grid_write(mut v, t.name, x + 9.0, 6.0, w - room - 18.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + w - room - 6.0, 6.0, room, if queued { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))
@@ -585,6 +610,11 @@ priv fn grid_record(mut v: ui.View<GridMsg>, record: GridRecord, heard: str, x: 
     if record is .Waiting { grid_write(mut v, "Next", x + 48.0, mid - 7.0, GRID_TRACK - 54.0, LINK, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
 }
 
+// What plays has the full colour of its track, to be seen from a distance.
+priv fn grid_ground(cell: GridCell, hue: ui.Color) -> ui.Color {
+    if cell.state is .Live { hue } else { rgb(if cell.kind is .Missing | .Stop { PANEL } else { FIELD }) }
+}
+
 priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h: f64, hue: ui.Color, handle: bool) {
     let mid = y + h / 2.0
     if cell.record is .On | .Waiting || (cell.kind is .Empty && cell.record is .Ready) { grid_record(mut v, cell.record, cell.heard, x, y, h); return }
@@ -595,7 +625,8 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     let missing = cell.kind is .Missing
     let stop = cell.kind is .Stop
     let next = cell.state is .Next
-    grid_block(mut v, x, y, GRID_TRACK - 1.0, h - 1.0, rgb(if missing || stop { PANEL } else { FIELD }))
+    let live = cell.state is .Live
+    grid_block(mut v, x, y, GRID_TRACK - 1.0, h - 1.0, grid_ground(cell, hue))
     grid_block(mut v, x, y, 4.0, h - 1.0, hue)
     if missing {
         // Four steps of a diagonal, repeated down the edge.
@@ -615,14 +646,14 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     let label = if stop { "Stop" } else { cell.name.clone() }
     let state = if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if live { TEXT } else if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {
-        grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, DIM_TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, if live { TEXT } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
     }
     if cell.linked { link_mark(mut v, x + 48.0 + width + 2.0, mid - 14.0, rgb(TEXT)) }
     if !handle && cell.notes {
         // Three notes, to tell it from a recording.
-        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, hue) }
+        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, if live { rgb(TEXT) } else { hue }) }
     }
     grid_line(mut v, cell.state, cell.progress, x + 5.0, y + h - 5.0, GRID_TRACK - 10.0)
 }
@@ -650,16 +681,22 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
         grid_block(mut v, x + GRID_TRACK - 1.0, GRID_TOP, 1.0, bottom - GRID_TOP, rgb(ROW_RULE))
     }
     if g.rows.is_empty() || g.tracks.is_empty() {
-        grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0, 300.0, TEXT, ui.Font.sized(12.0, 0))
+        let below = if g.tracks.any({ t => t.record }) { h } else { 0.0 }
+        for j in 0..cols {
+            if g.tracks[g.first_col + j].record { grid_record(mut v, .Ready, "", GRID_LEFT + j.to_f64() * GRID_TRACK, GRID_TOP, h) }
+        }
+        grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0 + below, 300.0, TEXT, ui.Font.sized(12.0, 0))
     }
     for i in 0..rows {
         let row = i + g.first_row
         let y = GRID_TOP + i.to_f64() * h
         let number = if row < 9 { "0${row + 1}" } else { "${row + 1}" }
-        grid_write(mut v, number, 6.0, y + h / 2.0 - 7.0, 18.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+        let live = g.rows[row].live
+        if live { grid_block(mut v, 0.0, y, GRID_LEFT - 44.0, h - 1.0, rgb(TEXT)) }
+        grid_write(mut v, number, 6.0, y + h / 2.0 - 7.0, 18.0, if live { FIELD } else { DIM_TEXT }, ui.Font.sized(10.5, ui.FACE_MONO))
         let lift = if g.rows[row].sign.is_empty() { 7.0 } else { 15.0 }
-        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - lift, GRID_LEFT - 72.0, TEXT, ui.Font.sized(11.0, ui.FACE_MEDIUM))
-        grid_write(mut v, g.rows[row].sign, 26.0, y + h / 2.0, GRID_LEFT - 72.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - lift, GRID_LEFT - 72.0, if live { FIELD } else { TEXT }, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+        grid_write(mut v, g.rows[row].sign, 26.0, y + h / 2.0, GRID_LEFT - 72.0, if live { FIELD } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         grid_face(mut v, GRID_LEFT - 44.0, y, 44.0, h, "Go", .Plain)
         grid_block(mut v, 0.0, y + h - 1.0, g.w, 1.0, rgb(ROW_RULE))
         for j in 0..cols {

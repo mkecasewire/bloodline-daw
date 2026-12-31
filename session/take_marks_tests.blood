@@ -222,3 +222,39 @@ test "keeping a take leaves the render of a track that follows it up to date" {
     assert s.freeze([(bass, render)]) && s.outdated() == 0
     assert s.keep_takes([id]) && s.outdated() == 0
 }
+
+// Two tracks edited together with four takes each, the second recorded 37 frames later. Both play take 4 up to beat 2 and take 2 after it.
+priv fn tied_takes() -> (Session, u32, u32) {
+    let (s, id) = marked_take([])
+    let other = s.add_track("Room") ?? 0
+    let sample = add_sample(mut s, 64037)
+    assert s.begin_take(other, 0.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let made = s.end_takes([sample], 37.0 / 8000.0, none, .Some(Takes { count: 4, take: 3, pass: 2.0 }))
+    assert s.join_tracks([1, other]) && s.split_clips([id, made[0]], 2.0).len() == 2 && s.play_take_together(1, [1, other], 1, 2.0, 4.0)
+    (s, id, made[0])
+}
+
+test "deleting takes on tracks edited together keeps what plays in time, in one step, or changes nothing" {
+    let (s, id, twin) = tied_takes()
+    let other = (s.clip(twin) ?? return).track
+    let old = s.p.clone()
+    assert piece_text(s, 1) == "0-2:4 2-4:2" && piece_text(s, other) == "0-2:4 2-4:2"
+    let ids = s.takes_together(id, [1, other]) ?? return
+    assert ids.len() == 2 && s.takes_together(id, []) == .Some([id])
+    let (a, b, short_one) = (add_sample(mut s, 32000), add_sample(mut s, 32037), add_sample(mut s, 100))
+    // The second recording does not fit, so the first one stays too.
+    assert !s.drop_takes_together([(ids[0], .Some(a)), (ids[1], .Some(short_one))], [0, 2]) && s.p == old
+    assert s.drop_takes_together([(ids[0], .Some(a)), (ids[1], .Some(b))], [0, 2])
+    assert piece_text(s, 1) == "0-2:2 2-4:1" && piece_text(s, other) == "0-2:2 2-4:1"
+    assert s.undo() && s.p == old
+    // A take that plays on one of them stays on all.
+    assert s.choose_take(twin, 0) && s.take_cut(id, [0]).is_some() && s.take_cut(twin, [0]).is_none()
+}
+
+test "takes that do not match on tracks edited together are not deleted as one" {
+    let (s, id, twin) = tied_takes()
+    let other = (s.clip(twin) ?? return).track
+    let b = add_sample(mut s, 48037)
+    assert s.drop_takes(twin, [0], .Some(b)) && s.takes_together(id, [1, other]).is_none()
+}

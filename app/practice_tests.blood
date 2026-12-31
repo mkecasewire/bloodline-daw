@@ -120,6 +120,62 @@ test "practice keeps previews out of autosaves and undo, even after a tempo rend
     assert r.m.saved() == replacement
 }
 
+test "a recording without a tempo slows down with the song, and closing takes it back" {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (clip, track, sound) = (p.clips[0].id, p.clips[0].track, p.clips[0].sample)
+    let beats = p.clips[0].end(p.bpm) - p.clips[0].start
+    assert p.clips[0].tempo == 0.0
+    // Also on a frozen track, which would refuse it.
+    assert r.m.song.add_effect(track, catalog.GATE, 0).is_some() && r.m.song.freeze([(track, sound)])
+    let before = r.m.song.save()
+    open_practice(mut r.m)
+    for pct in [75u32, 50, 100] {
+        on_practice(mut r.m, .SetFrom { pct })
+        let now = r.m.song.project()
+        let c = now.clips[0].clone()
+        assert c.id == clip && (c.end(now.bpm) - c.start - beats).abs() < 0.000001 && r.m.practice.status.is_empty()
+    }
+    close_practice(mut r.m)
+    assert r.m.song.save() == before
+}
+
+test "a late report just after a round begins does not count another round" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.rounds_per_step = 1
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for beat in [3.0f64, 6.0, 7.9, 0.1, 7.95, 0.2, 4.0, 7.9, 0.1] {
+        r.m.clock.at = session.beats_to_seconds(beat, r.m.bpm())
+        r.m.clock.since = r.m.clock.now
+        tick_practice(mut r.m)
+    }
+    assert r.m.practice.completed_rounds == 2 && r.m.practice.current_speed == 85
+}
+
+test "a recording on Tape keeps the pitch it had before practising" {
+    // Without a tempo it plays as recorded. At twice its tempo Tape plays it an octave up.
+    for (tempo, heard) in [(0.0f64, 0.0f64), (60.0, 12.0)] {
+        let r = Rig.new()
+        assert r.m.song.set_bpm(120.0)
+        let ids = [c.id for c in r.m.song.project().clips]
+        let id = ids[0]
+        assert r.m.song.delete_clips(ids[1..])
+        assert r.m.song.set_clip_tempo(id, tempo) || tempo == 0.0
+        // Tape plays nothing of this setting, so it must not be heard now either.
+        assert r.m.song.set_clip_pitch(id, 5.0) && r.m.song.set_clip_mode(id, session.STRETCH_TAPE)
+        let before = r.m.song.save()
+        r.m.practice.from_speed = 50
+        open_practice(mut r.m)
+        let made = [w.what.clone() for w in r.m.song.next_stretches(0.0, 9).list]
+        assert made.len() == 1 && made[0].stretch_mode != session.STRETCH_TAPE && (made[0].pitch - heard).abs() < 0.000001
+        assert (made[0].speed - (if tempo == 0.0 { 0.5 } else { 1.0 })).abs() < 0.000001
+        close_practice(mut r.m)
+        assert r.m.song.save() == before
+    }
+}
+
 test "settings from a plugin window stay after practice, which closes first" {
     let h = open_surface(800.0, 600.0, false)
     let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
@@ -133,6 +189,117 @@ test "settings from a plugin window stay after practice, which closes first" {
     let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
     assert !t.model.practice.open && t.model.song.project().bpm.start() == bpm
     close_practice(mut t.model)
+    assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
+    std.hot.box_put<State>(h, move t)
+}
+
+// A song of 100 BPM with a loop from beat 16 to 32, that plays from a beat.
+priv fn rehearsal(beat: f64) -> Rig {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(100.0) && r.m.song.set_loop(16.0, 32.0) && r.m.song.set_loop_on(true)
+    r.m.practice.rounds_per_step = 1
+    r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+    r
+}
+
+test "practice begins at once in a song that plays, and Play on a controller starts it in the loop" {
+    // Outside the loop it goes there. Inside it stays on its beat, though the song is slower.
+    for (from, at) in [(4.0f64, 16.0f64), (40.0, 16.0), (20.0, 20.0)] {
+        let r = rehearsal(from)
+        open_practice(mut r.m)
+        assert (r.m.playhead() - at).abs() < 0.001
+        assert r.m.effects.view_of().any({ e => e.0 == PLAY && (e.1 - session.beats_to_seconds(at, r.m.bpm())).abs() < 0.001 })
+        let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+        assert !r.m.clock.playing
+        let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+        assert r.m.clock.playing && (r.m.playhead() - 16.0).abs() < 0.1
+    }
+}
+
+test "stopping late in a loop and playing again is not a round of practice" {
+    let r = rehearsal(16.0)
+    open_practice(mut r.m)
+    r.m.place(session.beats_to_seconds(31.0, r.m.bpm()), true)
+    r.redraw()
+    on_practice(mut r.m, .TogglePlay)
+    r.redraw()
+    r.m.place(session.beats_to_seconds(16.0, r.m.bpm()), true)
+    r.redraw()
+    assert r.m.practice.completed_rounds == 0 && r.m.practice.current_speed == 75
+}
+
+test "the practice list scrolls to every track" {
+    let r = Rig.new()
+    for i in 3..9 { assert r.m.song.add_track("Track $i").is_some() }
+    open_practice(mut r.m)
+    r.redraw()
+    assert r.controls("Quiet").len() == 6 && !painted_text(r).contains("Tracks 3 to 8 of 8")
+    assert r.m.wheel(700.0, 450.0, 0.0, 10000.0, 0)
+    r.redraw()
+    assert painted_text(r).contains("Tracks 3 to 8 of 8")
+    r.press_button("Earlier tracks")
+    assert r.m.practice.top == 0
+    r.press_button("Later tracks")
+    assert r.m.practice.top == 2
+}
+
+// Which of the buttons with a name are filled as on.
+priv fn lit(mut r: Rig, name: str) -> Vec<bool> {
+    r.redraw()
+    let ink = rgb(ON)
+    let out: Vec<bool> = []
+    for (x, y, w, h) in r.controls(name) {
+        let found = false
+        for q in r.s.shell.core.fb.quads {
+            let rect = std.simd.f32x4.to_array(q.rect)
+            let colour = std.simd.f16x4.to_array(q.fill)
+            let inside = rect[0].to_f64() >= x - 1.0 && rect[0].to_f64() < x + w && rect[1].to_f64() >= y - 1.0 && rect[1].to_f64() < y + h
+            if inside && colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { found = true }
+        }
+        out.push(found)
+    }
+    out
+}
+
+test "Quiet shows as on for the track that is quiet" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    open_practice(mut r.m)
+    assert lit(mut r, "Quiet") == [false, false]
+    on_practice(mut r.m, .QuietTrack { id })
+    assert lit(mut r, "Quiet") == [true, false]
+    on_practice(mut r.m, .QuietTrack { id })
+    assert lit(mut r, "Quiet") == [false, false]
+}
+
+test "a message in the practice panel has room above the buttons" {
+    let r = Rig.new()
+    for i in 3..7 { assert r.m.song.add_track("Track $i").is_some() }
+    assert r.m.song.set_tempo(8.0, 140.0, false)
+    open_practice(mut r.m)
+    r.redraw()
+    let (_, y, _, _) = r.controls("Loop off")[0]
+    let (_, last, _, high) = r.controls("Solo")[5]
+    let (_, close, _, tall) = r.controls("Close")[0]
+    // The padding and the title lie above the first button. Two lines and three gaps lie above the last.
+    assert close - last - high >= 54.0 && close + tall + 14.0 <= r.m.h - (y - 46.0) + 2.5
+}
+
+test "settings from a plugin window stay after an ear game, which closes first" {
+    let h = open_surface(800.0, 600.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.add_track("Bass") ?? 0
+    let device = s.model.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    let clip = sample(mut s.model, "loop", 2.0)
+    assert s.model.song.add_clip(track, clip, 0.0).is_some()
+    s.model.on_ears(.Open)
+    s.model.on_ears(.Start { game: .Reverb })
+    assert s.model.song.in_gesture() && s.model.song.project().main_effects.len() == 2
+    std.hot.box_put<State>(h, move s)
+    assert app_plugin_keep(h, device, std.bytes.of_str("QUJD"))
+    let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert !t.model.ears.open && t.model.song.project().main_effects.is_empty()
+    t.model.close_ears()
     assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
     std.hot.box_put<State>(h, move t)
 }

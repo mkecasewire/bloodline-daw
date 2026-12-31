@@ -184,6 +184,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden**
+  in the panel for takes work on all of them, as one step to undo. See [Recording](recording.md).
 - **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no
   longer records over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) See
   [Recording](recording.md).
@@ -215,6 +217,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other,
+  or let **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the
+  instrument. See [Choose an instrument](instruments.md).
+- **Find sounds that are like this one.** Right-click a sound under **Sounds** and choose **Find similar…** for the
+  nearest thirty among the built-in ones and your own folders. On a drum pad, **Try the next one** swaps the sound
+  while the beat plays. [Find sounds like the clip…](app) See [Find and keep sounds](sounds.md).
+- **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep
+  all in My sounds. They play on the FM synth. See [Each instrument in detail](each-instrument.md).
 - **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen
   instrument track, or on a new track if none is chosen. See [Find and keep sounds](sounds.md).
 - **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the
@@ -491,6 +501,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Play an effect with notes.** A chord on another track, or the chords of your song, now tunes **Resonators**, moves
+  **Filter** and chooses the voices of **Pitch and harmony**. [Notes from: play this effect with a track or the
+  chords…](app) See [Effects](effects.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the
   right effects in the right order. [Ready chains of effects…](app) See [Effects](effects.md).
 - **Start every effect from ready settings.** Open an effect, click **Default** above its controls and choose what you
@@ -623,6 +636,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
+  and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
+- **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
+  that names each part one bar before it begins, or with the song on the other side. [Click for the band…](app) See
+  [Export](export.md).
+- **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next
+  one, and what plays has the full colour of its track. A wrong key no longer clears a cell that plays. See [Launching
+  loops](launcher.md).
 - **Try loops against the song.** Start and stop loops and notes in a grid, and record the result into the song. [Clip
   launcher or arrangement](app) See [Launching loops](launcher.md).
 - **Record straight into the launcher.** Arm a track and press the round button in an empty cell, or its pad. Press it
@@ -662,6 +683,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
+- **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at
+  their ends, without touching the song. [Convert files…](app) See [Export](export.md).
+- **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play
+  the coda after the Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go
+  back and forth. See [Open songs from other programs](import.md).
 - **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open
   as the tracks of one song** at the bottom. They get names, colours, groups and a grid in one step. [Open files as
   the tracks of one song…](app) See [Files and formats](files.md).
@@ -785,6 +811,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Use plugins
 
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which.
+  If you built the companion yourself, build it again. See [VST3 and CLAP plugins](plugins.md).
 - **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song. **Launch Bloodline
   Companion App** at the top starts it. Without it, click **Download…** on the page that opens. [Preferences:
   Plugins](app) See [VST3 plugins](plugins.md).
@@ -847,6 +875,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find your way
 
+- **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
+  with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
+  save it yourself. [Something went wrong…](app) See [Your first song](README.md).
 - **Ask what a knob does.** Point at a control, and the line at the bottom says what you hear when it goes up.
   **Explain** at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse

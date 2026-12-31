@@ -14,6 +14,7 @@ Press **Ctrl+K** and choose **Practise…** to rehearse a loop at a slower speed
 ## Hear your part clearly
 
 - Use **Quiet**, **Mute** or **Solo** on each track to bring your part forward or silence the original.
+- The list shows six tracks at a time. Turn the wheel over it, or press **Later tracks**, to reach the others.
 - For a single imported stereo recording without separate tracks, use **Lower voice in middle** to reduce the centred vocal.
 
 ## Train your ears

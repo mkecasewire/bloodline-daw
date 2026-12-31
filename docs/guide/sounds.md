@@ -99,6 +99,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Find sounds that are like this one
+
+Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
+
+- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+  at the start marker.
+- For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
+- For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the
+  nearest sound on the pad at once. Play the beat and press it again for the next sound. **Keep it** makes all of this one undo step;
+  **Cancel** or **Esc** gives the pad its old sound back.
+
+The first search listens to every sound once and shows the nearest so far. This can take minutes for a large
+collection, and you can go on when the list has what you need. The browser remembers what it heard, so later searches are quick and only
+listen to new or changed files. Loudness makes no difference. Files over 60 MB are left out, and of long ones the first 30 seconds count.
+
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
