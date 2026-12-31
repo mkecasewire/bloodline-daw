@@ -19,7 +19,7 @@ test "the newest templates have 16 bars, and the ready-made effects that they na
 test "the band session has six armed tracks with channel strips, and two mixes" {
     let r = made(.Session)
     let expected: [(str, u32, bool); 6] = [
-        ("Lead voice", 1, false), ("Electric guitar", 2, false), ("Bass guitar", 3, false), ("Kick microphone", 4, false), ("Snare microphone", 5, false), ("Microphones above", 6, true),
+        ("Voice", 1, false), ("Guitar", 2, false), ("Bass", 3, false), ("Kick", 4, false), ("Snare", 5, false), ("Overheads", 6, true),
     ]
     assert r.m.rec.armed.len() == expected.len() && r.m.notice.is_empty()
     for i in 0..expected.len() {
@@ -51,10 +51,10 @@ test "every row of the live techno says what each of its tracks does" {
 
 test "the interview has three voices, and a theme that follows them" {
     let r = made(.Interview)
-    for name in ["You", "Your guest", "Guest on the phone"] {
-        assert device_kinds(track_named(r, name)) == [catalog.STRIP, catalog.LEVELLER] && track_named(r, name).group == track_named(r, "Conversation").id
+    for name in ["You", "Your guest", "Phone guest"] {
+        assert device_kinds(track_named(r, name)) == [catalog.STRIP, catalog.LEVELLER] && track_named(r, name).group == track_named(r, "Voices").id
     }
-    assert track_named(r, "Theme").effects[0].key == track_named(r, "Conversation").id
+    assert track_named(r, "Theme").effects[0].key == track_named(r, "Voices").id
 }
 
 test "the list of templates fits a wide, a narrow and a low window" {

@@ -20,7 +20,7 @@ test "every style is chosen from the list, saved and opened, and undone in one s
         answer(mut r)
         let saved = r.m.song.save()
         assert r.m.song.project().bpm.change(0.0).bpm == bpm
-        assert !r.m.launch.open && r.m.track.is_some()
+        assert r.m.launch.open == (which == .LiveTechno) && r.m.track.is_some()
         r.key(CTRL, 122.0)
         assert r.m.song.save() == empty
         assert r.m.rec.armed.is_empty()

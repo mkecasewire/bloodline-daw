@@ -90,7 +90,7 @@ function speech(seconds, level) {
   return out.map((v) => v * gain)
 }
 
-for (const [name, which, speaker, group] of [['podcast', 12, 'Host', 'Voices'], ['interview', 18, 'You', 'Conversation']]) test(`a voice in the ${name} is as loud as podcasts are, and the music makes room for it`, async () => {
+for (const [name, which, speaker, group] of [['podcast', 12, 'Host', 'Voices'], ['interview', 18, 'You', 'Voices']]) test(`a voice in the ${name} is as loud as podcasts are, and the music makes room for it`, async () => {
   const ui = await start(which)
   const x = ui.exports
   // Recorded with some room: an average of -26 dBFS, and peaks at -13.
