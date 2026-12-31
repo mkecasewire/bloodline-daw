@@ -9,6 +9,8 @@ pub struct LiveImport {
     pub preset: Option<u32> = .None
     // A clip or tracks for the open song.
     pub spot: Option<LiveSpot> = .None
+    // Of a clip for a cell: whether it plays once, and what follows it.
+    pub way: Option<(bool, Option<ableton.Follow>)> = .None
     pub found: Vec<bool>
     /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
     pub unsure: Vec<str> = []

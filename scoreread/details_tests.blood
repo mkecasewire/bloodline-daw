@@ -85,6 +85,13 @@ test "jumps in English and Italian words, with repeats and a coda together" {
     assert letters(music(flute(twice))?) == "CDECDFC"
 }
 
+test "rit. slides to three quarters of the tempo until the next mark, and a tempo brings it back" {
+    let m = music(flute("<measure>$IN_FOUR<sound tempo=\"100\"/>${note("C4 4", "")}${in_words("poco rit.")}${note("D4 4", "")}</measure><measure>${in_words("a tempo")}${note("E4 8", "")}</measure>${bar(in_words("rall."), "F4 8", "")}"))?
+    let tempos = [(t.beat, t.bpm) for t in m.song.tempos]
+    assert tempos[0..6] == [(0.0, 100.0), (2.0, 93.75), (2.5, 87.5), (3.0, 81.25), (3.5, 75.0), (4.0, 100.0)]
+    assert tempos[6].0 == 8.0 && tempos[tempos.len() - 1] == (11.5, 75.0) && m.slows == 2 && m.left_out.is_empty()
+}
+
 test "a jump that leads nowhere ends the piece and is named" {
     let nowhere = music(flute("${bar(IN_FOUR, "C4 8", in_words("To Coda"))}${bar("", "D4 8", in_words("D.C. al Coda"))}${bar("", "E4 8", "")}"))?
     assert letters(nowhere) == "CDC" && nowhere.left_out == ["1 jump to a sign that is missing"]

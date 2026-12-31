@@ -114,7 +114,7 @@ in presets are left out.
 
 Drop an `.alc` file on a track, or on a cell of the launcher, and its clip lands there. Drop it below the tracks and it comes on a
 new track, with its instrument, effects and mixer settings. Choose a folder for missing recordings as you would for a set, then
-click **Import**. A clip without its recording is silent, and **Project audio** lists
+click **Import**. In a cell it still plays once if it did in Live, and keeps its follow action. A clip without its recording is silent, and **Project audio** lists
 the recording as **Missing**. **Undo** takes back the whole edit. Drop one clip at a time.
 
 Tracks that you dragged out of Live as a set of their own can go into the open song: drop the `.als` file and click
