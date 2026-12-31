@@ -1,0 +1,141 @@
+/// The branches of a Split. A Split is an effect like others; what is in its branches follows directly in the same chain, branch
+/// by branch, and `Device.branch` says in which. A Split that is switched off takes its branches along.
+namespace session
+
+/// Whether an effect can stand in a branch: any but another Split, plugins, and effects on notes.
+pub fn fits_in_branch(kind: u32) -> bool { catalog.is_effect(kind) && kind != catalog.SPLIT }
+
+/// Where the devices of the Split at place `k` end: one past the last, or `k + 1` without any.
+pub fn split_end(chain: [Device], k: u64) -> u64 {
+    let end = k + 1
+    while end < chain.len() && chain[end].branch != 0 { end += 1 }
+    end
+}
+
+/// The place of the Split that the device at place `k` is in, or `.None`.
+pub fn split_of(chain: [Device], k: u64) -> Option<u64> {
+    if chain[k].branch == 0 { return .None }
+    let at = k
+    while at > 0 && chain[at].branch != 0 { at -= 1 }
+    if chain[at].kind == catalog.SPLIT { .Some(at) } else { .None }
+}
+
+/// The devices of a chain that are at work: switched on, and not in a Split that is off.
+pub fn used_devices(chain: [Device]) -> Vec<Device> {
+    let off = false
+    let made: Vec<Device> = []
+    for d in chain {
+        if d.kind == catalog.SPLIT { off = !d.on }
+        if d.on && !(off && d.branch != 0) { made.push(d.clone()) }
+    }
+    made
+}
+
+// These devices and all in the branches of a Split among them.
+priv fn with_branches(chain: [Device], ids: [u32]) -> Vec<u32> {
+    let all = ids.to_vec()
+    for k in 0..chain.len() {
+        if chain[k].kind == catalog.SPLIT && has(ids, chain[k].id) { for d in chain[k + 1..split_end(chain, k)] { if !has(all, d.id) { all.push(d.id) } } }
+    }
+    all
+}
+
+// Puts a device at place `k`. Between the devices of a Split it joins the branch there, or goes behind them if it cannot be in one.
+// One with a branch has its Split in front of it already.
+priv fn put_at(mut chain: Vec<Device>, k: u64, move d: Device) -> u64 {
+    let at = k
+    if d.branch == 0 && at < chain.len() && chain[at].branch != 0 {
+        if fits_in_branch(d.kind) { d.branch = std.num.max(1, chain[at - 1].branch) } else { while at < chain.len() && chain[at].branch != 0 { at += 1 } }
+    }
+    let rest = [x.clone() for x in chain[at..]]
+    chain.truncate(at)
+    chain.push(move d)
+    chain.append_move(move rest)
+    at
+}
+
+// Brings the chains in order after an edit: what lost its Split or cannot be in one stands in the chain itself, and the rest
+// goes branch by branch.
+priv fn settle_branches(mut p: Project) {
+    settle_chain(mut p.main_effects)
+    for t in mut p.tracks { settle_chain(mut t.effects) }
+}
+
+priv fn settle_chain(mut chain: Vec<Device>) {
+    if branches_in_order(chain) { return }
+    let made: Vec<Device> = []
+    // What has to leave the Split goes behind it.
+    let out: Vec<Device> = []
+    let first: u64 = 0
+    let inside = false
+    for d in chain {
+        if d.branch != 0 && inside && fits_in_branch(d.kind) && d.branch.to_u64() <= catalog.SPLIT_MOST {
+            let k = first
+            while k < made.len() && made[k].branch <= d.branch { k += 1 }
+            let _ = made.insert(k, d.clone()) catch { NotFound { .. } => { made.push(d.clone()); () } }
+            continue
+        }
+        if d.branch != 0 && inside { out.push(Device { branch: 0, ..d.clone() }); continue }
+        for x in out { made.push(x.clone()) }
+        out.clear()
+        made.push(Device { branch: 0, ..d.clone() })
+        inside = d.kind == catalog.SPLIT
+        first = made.len()
+    }
+    for x in out { made.push(x.clone()) }
+    chain = made
+}
+
+priv fn branches_in_order(chain: [Device]) -> bool {
+    let last: u32 = 0
+    let inside = false
+    for d in chain {
+        if d.branch == 0 { inside = d.kind == catalog.SPLIT; last = 1; continue }
+        if !inside || d.branch < last || d.branch.to_u64() > catalog.SPLIT_MOST || !fits_in_branch(d.kind) { return false }
+        last = d.branch
+    }
+    true
+}
+
+/// Puts an effect at the end of a branch of a Split in its chain, or behind the Split it is in for branch 0. False, changing
+/// nothing, if it cannot be there, and for a branch that the Split does not use.
+pub fn Session.move_to_branch(mut s: Session, id: u32, split: u32, branch: u32) -> bool {
+    let .Some((track, from)) = find_effect(s.p, id) else { return false }
+    let .Some((other, _)) = find_effect(s.p, split) else { return false }
+    if track != other || id == split { return false }
+    let d = if s.device(id) is .Some(x) { Device { branch: 0, ..x.to_owned() } } else { return false }
+    let before = s.p.clone()
+    edit_chain(mut s.p, track) { mut chain => let _ = chain.remove(from) catch { NotFound { .. } => d.clone() } }
+    if !put_in_branch(mut s, split, branch, d) { s.p = before; return false }
+    finish(mut s, move before)
+}
+
+/// Adds an effect with its default settings to the end of a branch. `.None` under the same conditions as `move_to_branch` and
+/// when there is no room.
+pub fn Session.add_to_branch(mut s: Session, split: u32, branch: u32, kind: u32) -> Option<u32> {
+    if branch == 0 || !fits_in_branch(kind) { return .None }
+    let before = s.p.clone()
+    let d = make_device(mut s.p, kind)
+    let id = d.id
+    if !put_in_branch(mut s, split, branch, d) { s.p = before; return .None }
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+priv fn put_in_branch(mut s: Session, split: u32, branch: u32, d: Device) -> bool {
+    let .Some((track, k)) = find_effect(s.p, split) else { return false }
+    let done = false
+    edit_chain(mut s.p, track) { mut chain =>
+        let fits = branch == 0 || chain[k].kind == catalog.SPLIT && fits_in_branch(d.kind) && branch.to_u64() <= catalog.split_branches(chain[k].params)
+        if fits && chain.len() < MAX_EFFECTS {
+            let end = split_end(chain, k)
+            let at = if branch == 0 { end } else { k + 1 + [x.id for x in chain[k + 1..end] if x.branch <= branch].len() }
+            let _ = put_at(mut chain, at, Device { branch, ..d.clone() })
+            done = true
+        }
+    }
+    done
+}
+
+priv fn check_branches(chain: Vec<Device>) fails { LoadError } {
+    check(branches_in_order(chain), "an effect is in a missing branch")?
+}

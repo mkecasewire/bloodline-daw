@@ -572,6 +572,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
     carry_books(mut s.p, before)
+    settle_branches(mut s.p)
     prune_macros(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)

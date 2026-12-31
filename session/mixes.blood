@@ -166,6 +166,7 @@ priv fn mixed_effects(mut p: Project, now: Vec<Device>, places: [u32], lanes: [L
     let out = [d.clone() for d in left if catalog.is_note_effect(d.kind)]
     out.append_move(move chain)
     for d in left { if !catalog.is_note_effect(d.kind) { out.push(d.clone()) } }
+    settle_chain(mut out)
     out
 }
 

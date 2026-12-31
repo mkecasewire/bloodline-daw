@@ -238,6 +238,9 @@ priv struct Mix {
     lags: Vec<u64> = []
     outside_of: Vec<u64> = []
     outsides: Vec<Outside> = []
+    /// The Splits with something in their branches, and how much sooner than the end of its Split a device in one has the sound.
+    forks: Vec<Fork> = []
+    ahead: Vec<u64> = []
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
@@ -1155,7 +1158,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
         let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
-                              e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
+                              e.current.keys, e.current.key_of, e.current.late, mut e.current.forks, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && !e.current.strips[i].line.is_used() {
@@ -1192,7 +1195,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
-                      e.current.keys, e.current.key_of, e.current.late,
+                      e.current.keys, e.current.key_of, e.current.late, mut e.current.forks,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     if !e.outlets.is_empty() {
         let bus = e.current.buses[0]

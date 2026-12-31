@@ -108,8 +108,11 @@ priv fn find_empty(p: Project, mut out: Vec<Mess>) {
 }
 
 priv fn find_effects(p: Project, track: u32, chain: [Device], lanes: [Lane], macros: [Macro], mut out: Vec<Mess>) {
-    for d in chain {
+    for k in 0..chain.len() {
+        let d: view Device = chain[k]
         let id = d.id
+        // What is in its branches may still be wanted.
+        if d.kind == catalog.SPLIT && split_end(chain, k) > k + 1 { continue }
         if d.plugin.is_some() || d.original.is_some() || !d.motions.is_empty() || p.others.view_of().any({ x => x.device == id }) { continue }
         if lanes.any({ l => l.target == id }) || macros.any({ m => m.moves.view_of().any({ x => x.target == id }) }) { continue }
         if !d.on { out.push(Mess { kind: .Off, track, ids: [id] }) } else if leaves_sound(d) { out.push(Mess { kind: .Idle, track, ids: [id] }) }
@@ -211,8 +214,8 @@ pub fn Session.tidy(mut s: Session, t: Tidying) -> bool {
         if next.is_finite() { s.p.clips[i].dur = c.inside(next, bpm) }
     }
     s.p.clips.retain { c => !has(clips, c.id) }
-    for x in mut s.p.tracks { x.effects.retain { d => !has(effects, d.id) } }
-    s.p.main_effects.retain { d => !has(effects, d.id) }
+    for x in mut s.p.tracks { drop_effects(mut x.effects, effects) }
+    drop_effects(mut s.p.main_effects, effects)
     let kept = s.stereo_files()
     for (old, new) in t.monos {
         let .Some(k) = sample_index(s.samples, old) else { continue }

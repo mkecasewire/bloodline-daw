@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 96
+priv const VERSION: u64 = 103
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -325,6 +325,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
+        check_branches(t.effects)?
         if t.frozen is .Some(f) {
             check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
@@ -332,6 +333,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
     }
     check_effects(p.main_effects, samples, false)?
+    check_branches(p.main_effects)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
     check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?

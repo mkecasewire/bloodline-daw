@@ -96,9 +96,9 @@ priv fn new_stand_in(id: u32, by: StandIn, plays: bool) -> Option<Device> {
 priv fn swap_device(mut p: Project, new: Device) {
     for t in mut p.tracks {
         if t.instrument is .Some(d) && d.id == new.id { t.instrument = .Some(new.clone()) }
-        for d in mut t.effects { if d.id == new.id { d = new.clone() } }
+        for d in mut t.effects { if d.id == new.id { d = Device { branch: d.branch, ..new.clone() } } }
     }
-    for d in mut p.main_effects { if d.id == new.id { d = new.clone() } }
+    for d in mut p.main_effects { if d.id == new.id { d = Device { branch: d.branch, ..new.clone() } } }
 }
 
 // The track that a plugin listened to may follow this one by now.

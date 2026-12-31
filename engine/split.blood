@@ -1,0 +1,129 @@
+/// The branches of a Split: its members run one branch after the other, each on its own part of the sound, and `run_chain`
+/// always finds the part of the next device in the same place.
+namespace engine
+
+/// What the role of a device in a plan counts for each branch of the Split before it.
+priv const BRANCH: u64 = 65_536
+
+/// A Split with devices in its branches. Without any it runs like every other effect.
+priv struct Fork {
+    /// The device in the plan and its id, and one past the last device of its branches.
+    row: u64
+    id: u64
+    end: u64
+    /// The branch of each device behind it, from 0.
+    of: Vec<u64>
+    /// How long each branch waits for the latest one.
+    delays: [u64; 4] = [0; 4]
+    lines: [Line; 4] = [Line {}, Line {}, Line {}, Line {}]
+    /// `Unit.renewed` when the lines were last emptied.
+    renewed: u64
+    parts: fx.Parts = fx.new_parts()
+    /// The branch whose sound the chain holds, while the Split is at work.
+    now: Option<u64> = .None
+}
+
+/// Finds the branches of a new mix. Call it when `lags` has how late each device is. From then on a Split is as late as its
+/// latest branch, and what is in the branches adds nothing to the chain.
+priv fn prepare_forks(mut m: Mix, units: [Unit]) {
+    m.ahead = Vec.filled(m.slots.len(), 0u64)
+    for row in 0..m.slots.len() {
+        if m.plan.devices[row].kind != catalog.SPLIT { continue }
+        let of: Vec<u64> = []
+        let sums: [u64; 4] = [0; 4]
+        let end = row + 1
+        while end < m.slots.len() && m.plan.devices[end].branch != 0 {
+            let b = m.plan.devices[end].branch - 1
+            of.push(b)
+            m.ahead[end] = sums[b]
+            sums[b] += m.lags[end]
+            m.lags[end] = 0
+            end += 1
+        }
+        if of.is_empty() { continue }
+        let slot = m.slots[row]
+        // Without the Split there is nothing that they could run on.
+        if slot == NO_UNIT {
+            for i in row + 1..end { m.slots[i] = NO_UNIT; m.ahead[i] = 0 }
+            continue
+        }
+        let most = std.num.max(std.num.max(sums[0], sums[1]), std.num.max(sums[2], sums[3]))
+        m.lags[row] += most
+        for i in row + 1..end { m.ahead[i] = most - m.ahead[i] }
+        let f = Fork { row, id: m.plan.devices[row].id, end, of: move of, renewed: units[slot].renewed }
+        for b in 0..4u64 {
+            f.delays[b] = most - sums[b]
+            f.lines[b] = new_line(f.delays[b])
+        }
+        m.forks.push(move f)
+    }
+}
+
+/// Whether two chains of as many devices have them in the same branches.
+priv fn same_branches(m: Mix, c: Chain, old: Mix, was: Chain) -> bool {
+    if m.forks.is_empty() && old.forks.is_empty() { return true }
+    for i in 0..c.limit - c.first { if m.plan.devices[c.first + i].branch != old.plan.devices[was.first + i].branch { return false } }
+    true
+}
+
+/// Exchanges the lines of the branches that go on. Doing it twice changes nothing.
+priv fn swap_forks(mut m: Mix, mut old: Mix) {
+    for f in mut m.forks {
+        let .Some(i) = old.forks.view_of().find_index({ x => x.id == f.id && x.delays == f.delays && x.of == f.of }) else { continue }
+        std.mem.swap(mut f.lines, mut old.forks[i].lines)
+        std.mem.swap(mut f.renewed, mut old.forks[i].renewed)
+    }
+}
+
+/// Has the chain hold the sound for the device in `row`: that of its branch, or of the chain once a Split has ended. True if
+/// the device is a Split that has divided the sound, so that nothing is left to do for it.
+@budget(max_heap_allocs: 0)
+priv fn reach_row(mut forks: [Fork], row: u64, slots: [u64], mut units: [Unit], mut watch: [Watch], mut left: [f32], mut right: [f32]) -> bool {
+    for k in 0..forks.len() {
+        if forks[k].now is .Some(b) {
+            keep_part(mut forks[k], b, left, right)
+            if row < forks[k].end {
+                let next = forks[k].of[row - forks[k].row - 1]
+                forks[k].now = .Some(next)
+                std.slice.copy_from(mut left, forks[k].parts.left[next][0..left.len()])
+                std.slice.copy_from(mut right, forks[k].parts.right[next][0..right.len()])
+                return false
+            }
+            let slot = slots[forks[k].row]
+            join_parts(mut forks[k], mut units[slot], mut left, mut right)
+            if !watch.is_empty() && watch[0].id == forks[k].id { leave_watch(mut watch[0], left, right, 0.0) }
+        }
+        if forks[k].row != row { continue }
+        let slot = slots[row]
+        if units[slot].stale { renew(mut units[slot]) }
+        if forks[k].renewed != units[slot].renewed {
+            for b in 0..4u64 { forks[k].lines[b].clear() }
+            forks[k].renewed = units[slot].renewed
+        }
+        if !watch.is_empty() && watch[0].id == forks[k].id { enter_watch(mut watch[0], left, right, left, right) }
+        if !units[slot].device.open(left, right, mut forks[k].parts) { return false }
+        let first = forks[k].of[0]
+        forks[k].now = .Some(first)
+        std.slice.copy_from(mut left, forks[k].parts.left[first][0..left.len()])
+        std.slice.copy_from(mut right, forks[k].parts.right[first][0..right.len()])
+        return true
+    }
+    false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn keep_part(mut f: Fork, branch: u64, left: [f32], right: [f32]) {
+    let _ = std.slice.copy_from(mut f.parts.left[branch][0..left.len()], left)
+    let _ = std.slice.copy_from(mut f.parts.right[branch][0..right.len()], right)
+}
+
+// Has every branch wait for the latest one and adds them up.
+@budget(max_heap_allocs: 0)
+priv fn join_parts(mut f: Fork, mut split: Unit, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    for b in 0..4u64 {
+        if f.delays[b] > 0 { f.lines[b].pass(f.delays[b], mut f.parts.left[b][0..n], mut f.parts.right[b][0..n]) }
+    }
+    split.device.close(f.parts, mut left, mut right)
+    f.now = .None
+}

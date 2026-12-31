@@ -1,0 +1,106 @@
+namespace session
+
+// Track 1 with Split 7, limiter 8 in its first branch, delay 9 and gate 10 in the second, and equaliser 11 behind it.
+priv fn split_rack() -> Session {
+    let s = fixture()
+    assert s.add_group("G") == .Some(4) && s.add_return("R") == .Some(5) && s.set_instrument(1, catalog.SYNTH) == .Some(6)
+    assert s.add_effect(1, catalog.SPLIT, 0) == .Some(7)
+    assert s.add_to_branch(7, 2, catalog.DELAY) == .Some(8) && s.add_to_branch(7, 1, catalog.LIMITER) == .Some(9)
+    assert s.add_to_branch(7, 2, catalog.GATE) == .Some(10) && s.add_effect(1, catalog.EQUALISER, 99) == .Some(11)
+    s
+}
+
+// The devices of a chain with their branches.
+priv fn branches_of(s: Session, track: u32) -> Vec<(u32, u32)> {
+    let chain = if s.track(track) is .Some(t) { t.effects.clone() } else { s.project().main_effects.clone() }
+    [(d.id, d.branch) for d in chain]
+}
+
+// The kinds of the plan with their branches, without the instrument.
+priv fn planned_branches(s: Session) -> Vec<(u32, u32)> {
+    let w = planned(s)
+    let at = 20 + 6 * w[8].to_u64()
+    [(w[at + 6 * i + 3].to_u32(), (w[at + 6 * i + 2] / 65_536.0).to_u32()) for i in 0..w[9].to_u64() if w[at + 6 * i + 2] != 1.0]
+}
+
+test "effects go into the branches of a Split, branch by branch, and the plan says where" {
+    let s = split_rack()
+    assert branches_of(s, 1) == [(7u32, 0u32), (9, 1), (8, 2), (10, 2), (11, 0)]
+    assert planned_branches(s) == [(catalog.SPLIT, 0u32), (catalog.LIMITER, 1), (catalog.DELAY, 2), (catalog.GATE, 2), (catalog.EQUALISER, 0)]
+    // Off, it takes them along.
+    assert s.set_device_on(7, false) && planned_branches(s) == [(catalog.EQUALISER, 0u32)]
+    assert s.set_device_on(7, true) && s.set_device_on(8, false)
+    assert planned_branches(s) == [(catalog.SPLIT, 0u32), (catalog.LIMITER, 1), (catalog.GATE, 2), (catalog.EQUALISER, 0)]
+    // Into another branch, and out.
+    assert s.move_to_branch(10, 7, 1) && branches_of(s, 1) == [(7u32, 0u32), (9, 1), (10, 1), (8, 2), (11, 0)]
+    assert s.move_to_branch(9, 7, 0) && branches_of(s, 1) == [(7u32, 0u32), (10, 1), (8, 2), (9, 0), (11, 0)]
+    assert s.undo() && s.undo() && branches_of(s, 1) == [(7u32, 0u32), (9, 1), (8, 2), (10, 2), (11, 0)]
+    assert s.redo() && branches_of(s, 1) == [(7u32, 0u32), (9, 1), (10, 1), (8, 2), (11, 0)]
+}
+
+test "what cannot be in a branch is refused, and a place between its devices is behind them" {
+    let s = split_rack()
+    let rev = s.revision()
+    for (split, branch, kind) in [(7u32, 1u32, catalog.SPLIT), (7, 3, catalog.DELAY), (7, 0, catalog.DELAY), (11, 1, catalog.DELAY), (99, 1, catalog.DELAY), (7, 1, catalog.NOTE_SCALE), (7, 1, catalog.SYNTH), (7, 1, PLUGIN)] {
+        assert s.add_to_branch(split, branch, kind).is_none()
+    }
+    assert !s.move_to_branch(7, 7, 1) && !s.move_to_branch(8, 7, 3) && !s.move_to_branch(6, 7, 1) && s.revision() == rev
+    let inner = s.add_effect(1, catalog.SPLIT, 2) ?? 0
+    assert branches_of(s, 1) == [(7u32, 0u32), (9, 1), (8, 2), (10, 2), (inner, 0), (11, 0)]
+    assert !s.move_to_branch(inner, 7, 1)
+    let plugin = s.add_plugin(1, ID, "P", "V", 2) ?? 0
+    assert branches_of(s, 1)[4] == (plugin, 0u32)
+    // An effect joins the branch there.
+    let filter = s.add_effect(1, catalog.FILTER, 1) ?? 0
+    let chorus = s.add_effect(1, catalog.CHORUS, 4) ?? 0
+    assert branches_of(s, 1)[0..6] == [(7u32, 0u32), (filter, 1), (9, 1), (8, 2), (chorus, 2), (10, 2)]
+}
+
+test "a Split moves, is copied and goes with all that is in it" {
+    let s = split_rack()
+    assert s.set_lane_points(Control { track: 1, target: 8, param: 5 }, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 50.0 }])
+    assert s.reorder_effect(7, 99) && branches_of(s, 1) == [(11u32, 0u32), (7, 0), (9, 1), (8, 2), (10, 2)]
+    let copy = s.copy_effect(7, 0, 0) ?? 0
+    assert copy != 0 && [b for (_, b) in branches_of(s, 0)] == [0u32, 1, 2, 2] && s.project().main_lanes.len() == 1
+    let moved = s.move_effects([7], 4, 0)
+    assert moved.ids.len() == 4 && [b for (_, b) in branches_of(s, 4)] == [0u32, 1, 2, 2] && branches_of(s, 1) == [(11u32, 0u32)]
+    // One of them alone leaves its branch behind.
+    let one = s.paste_effects(s.copy_effects([moved.ids[2]]), 1, 0)
+    assert branches_of(s, 1) == [(one.ids[0], 0u32), (11, 0)]
+    assert s.remove_device(moved.ids[0]) && branches_of(s, 4).is_empty()
+    assert s.undo() && branches_of(s, 4).len() == 4
+    // A copied track has everything too.
+    let twin = s.duplicate_track(4) ?? 0
+    assert [b for (_, b) in branches_of(s, twin)] == [0u32, 1, 2, 2]
+}
+
+test "a Split comes back from a file as it was, and a damaged one is refused" {
+    let s = split_rack()
+    assert s.set_device_param(7, catalog.split_param_of(1, catalog.SPLIT_VOLUME).to_u32(), -12.0) && s.copy_effect(7, 0, 0).is_some()
+    let text = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project() && planned_branches(copy) == planned_branches(s)
+    for (from, to) in [("\"branch\":1", "\"branch\":5"), ("\"branch\":1", "\"branch\":3"), ("\"kind\":48,", "\"kind\":13,")] {
+        assert text.contains(from) && (try copy.load(std.bytes.of_str(text.replace(from, to)))).is_err()
+    }
+    assert copy.project() == s.project()
+}
+
+test "a kept mix brings the branches back" {
+    let s = split_rack()
+    let mix = s.keep_mix("A") ?? 0
+    assert s.move_to_branch(8, 7, 1) && s.remove_device(10)
+    assert s.use_mix(mix, false, .None).is_some() && branches_of(s, 1) == [(7u32, 0u32), (9, 1), (8, 2), (10, 2), (11, 0)]
+    assert s.remove_device(7) && s.use_mix(mix, false, .None).is_some() && branches_of(s, 1).len() == 5
+}
+
+test "a frozen track keeps its Split" {
+    let s = split_rack()
+    let _ = s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }])
+    let before = s.project().to_owned()
+    let render = add_sample(mut s, 64_000)
+    assert s.freeze([(1, render)]) && planned_branches(s).is_empty()
+    assert !s.move_to_branch(8, 7, 1)
+    assert s.unfreeze([1]) && s.project() == before && planned_branches(s).len() == 5
+}

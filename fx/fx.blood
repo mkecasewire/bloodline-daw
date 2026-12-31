@@ -101,8 +101,10 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
+/// Branches side by side.
+pub const SPLIT: u32 = catalog.SPLIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 47] = catalog.EFFECTS
+pub const KINDS: [u32; 48] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -158,6 +160,7 @@ priv enum Unit {
     LiveClean(LiveClean)
     Vowel(Vowel)
     VolumeShape(VolumeShape)
+    Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
     Clipper(Clipper)
@@ -238,6 +241,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.LIVE_CLEAN => .LiveClean(new_live_clean(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
         catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
+        catalog.SPLIT => .Split(new_split(hz))
         catalog.DOUBLER => .Doubler(new_doubler(hz))
         catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
@@ -465,6 +469,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .SurroundWidth(u) => {
             surround_width_set(mut u, i, value, snap)
             d.unit = .SurroundWidth(move u)
+        }
+        .Split(u) => {
+            split_set(mut u, i, value, snap)
+            d.unit = .Split(move u)
         }
         .Soften(u) => {
             soften_set(mut u, i, value, snap)
@@ -769,6 +777,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             surround_width_process(mut u, mut left, mut right)
             d.unit = .SurroundWidth(move u)
         }
+        .Split(u) => {
+            split_process(mut u, mut left, mut right)
+            d.unit = .Split(move u)
+        }
         .Soften(u) => {
             soften_process(mut u, mut left, mut right)
             d.unit = .Soften(move u)
@@ -998,6 +1010,10 @@ pub fn Device.reset(mut d: Device) {
         .SurroundWidth(u) => {
             surround_width_reset(mut u)
             d.unit = .SurroundWidth(move u)
+        }
+        .Split(u) => {
+            split_arrive(mut u)
+            d.unit = .Split(move u)
         }
         .Soften(u) => {
             soften_reset(mut u)

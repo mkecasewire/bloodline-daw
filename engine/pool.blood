@@ -31,6 +31,8 @@ priv struct Unit {
     line: Line = Line {}
     device: fx.Device
     room: Vec<fx.RoomJob> = []
+    /// How often it was reset.
+    renewed: u64 = 0
 }
 
 /// Part of the devices of a plan, run in order, and whether anything in them still sounds.
@@ -128,6 +130,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
     }
     prepare_outsides(mut m, units, reaches)
+    prepare_forks(mut m, units)
     let row = 0u64
     for i in 0..=m.strips.len() {
         let c = Chain { first: row, limit: row }
@@ -171,6 +174,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
 priv fn same_devices(m: Mix, front: Chain, c: Chain, old: Mix, old_front: Chain, was: Chain) -> bool {
     m.slots[front.first..front.limit] == old.slots[old_front.first..old_front.limit] && m.slots[c.first..c.limit] == old.slots[was.first..was.limit]
         && m.lags[front.first..front.limit] == old.lags[old_front.first..old_front.limit]
+        && same_branches(m, front, old, old_front) && same_branches(m, c, old, was)
 }
 
 /// Gives the units the settings of the plan. The effects glide there by themselves.
@@ -216,7 +220,7 @@ fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
 /// Falling asleep and waking up happen on the exact frame, so the block size makes no difference.
 priv fn run_chain(
     mut c: Chain, slots: [u64], mut units: Vec<Unit>, mut watch: Vec<Watch>, rest: u64, clock: EffectClock, paces: Vec<Pace>,
-    keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
+    keys: [Key], key_of: [u64], late: [u64], mut forks: Vec<Fork>, mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
     // A sparse response may have ten seconds of silence before its last tap.
@@ -237,6 +241,7 @@ priv fn run_chain(
         let last = std.num.max(sound_end(left[at..to], right[at..to], 0.0), keys_end(keys, key_of, c, at, to))
         let (beat, bpm) = beat_at(paces, (clock.frame + at).to_f64(), clock.rate)
         for i in c.first..c.limit {
+            if !forks.is_empty() && reach_row(mut forks, i, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) { continue }
             let slot = slots[i]
             if slot == NO_UNIT { continue }
             let watched = !watch.is_empty() && watch[0].id == units[slot].id
@@ -267,6 +272,7 @@ priv fn run_chain(
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
         }
+        if !forks.is_empty() { let _ = reach_row(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }
         c.asleep = c.quiet >= resting

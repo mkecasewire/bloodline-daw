@@ -78,7 +78,7 @@ priv fn with_awake(s: Session, move p: Project) -> Project {
     p
 }
 
-priv fn uses_devices(t: Track) -> bool { t.output.is_some() || track_devices(t).view_of().any({ d => d.on }) }
+priv fn uses_devices(t: Track) -> bool { t.output.is_some() || !used_devices(track_devices(t)).is_empty() }
 
 /// The frozen tracks in a group, or the track itself if it is frozen.
 pub fn Session.frozen_tracks(s: Session, id: u32) -> Vec<u32> {
@@ -435,7 +435,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.id) { continue }
         t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
-        t.effects.retain { d => d.on }
+        t.effects = used_devices(t.effects)
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
         // As much later or earlier than the track itself as in the song, with the groups around both.

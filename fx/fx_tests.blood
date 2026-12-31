@@ -141,6 +141,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.WARMTH => [(WARM_BASS, 70.0), (WARM_OCTAVE, 40.0), (WARM_AIR, 60.0), (WARM_EDGE, 60.0), (WARM_MIX, 80.0)]
         catalog.SPECTRAL => [(catalog.SPEC_BLUR, 0.1), (catalog.SPEC_SMEAR, 5.0), (catalog.SPEC_SHIFT, 30.0), (catalog.SPEC_STRETCH, 110.0), (catalog.SPEC_WINDOW, 0.0), (catalog.SPEC_MIX, 80.0)]
         catalog.SURROUND_WIDTH => [(catalog.WIDE_PITCH, 60.0), (catalog.WIDE_TIME, 40.0), (catalog.WIDE_TONE, 50.0), (catalog.WIDE_PHASE, 80.0), (catalog.WIDE_NARROW, 50.0), (catalog.WIDE_MIX, 80.0)]
+        catalog.SPLIT => [(catalog.SPLIT_COUNT, 3.0), (catalog.split_param_of(1, catalog.SPLIT_VOLUME), 3.0), (catalog.split_param_of(2, catalog.SPLIT_PAN), 40.0)]
         catalog.SOFTEN => [(catalog.SOFT_STRENGTH, 20.0), (catalog.SOFT_FROM_HZ, 50.0), (catalog.SOFT_WIDTH, 0.1), (catalog.SOFT_OVER, 2.0), (catalog.SOFT_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -164,6 +165,8 @@ test "the kinds and their parameters keep their numbers" {
     for field in ["slope", "channel"] { for b in 1..=8 { eight.push("Band $b $field") } }
     let steps: Vec<str> = []
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
+    let branches: Vec<str> = []
+    for i in 1..=4 { for what in ["volume dB", "pan %", "mute", "solo"] { branches.push("Branch $i $what") } }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
         "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Sidechain low cut Hz, Sidechain high cut Hz, Listen to sidechain",
@@ -212,6 +215,7 @@ test "the kinds and their parameters keep their numbers" {
         "45 Harshness: Strength dB, Sticks out by dB, Widest peak oct, Works from Hz, Works up to Hz, Hear what goes, Mix %, Lows %, Mids %, Highs %, Attack ms, Release ms, Middle and sides",
         "46 Width: Wide by pitch %, Wide by time %, Wide by tone %, Wide by phase %, Middle below Hz, Widen above Hz, Turn %, Narrow if too wide %, Mix %, Pitch difference cents, Time difference ms, Widen up to Hz",
         "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
+        "48 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -228,7 +232,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 48, std.u32.MAX] {
+    for unknown in [0u32, 49, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -585,6 +589,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.SPECTRAL => 12.0
         // Four ways at once, and all-pass filters that gather noise into peaks.
         catalog.SURROUND_WIDTH => 14.0
+        // Four copies at +12 dB, panned to one side.
+        catalog.SPLIT => 24.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -631,6 +637,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         // The cut at 20 Hz and the first all-pass filters.
         catalog.SURROUND_WIDTH => 1.0
+        // The borders at 40 Hz.
+        catalog.SPLIT => 0.4
         // The filter at 20 Hz.
         catalog.WARMTH => 0.4
         // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
@@ -731,6 +739,7 @@ test "long random movement stays bounded: step effect" (seed: u64) { wander(STEP
 test "long random movement stays bounded: bass and air" (seed: u64) { wander(WARMTH, seed) }
 test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRAL, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
+test "long random movement stays bounded: split" (seed: u64) { wander(SPLIT, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

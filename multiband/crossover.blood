@@ -1,0 +1,37 @@
+/// The crossovers of the compressor on their own, for other effects that work on bands.
+namespace multiband
+
+/// Up to three borders between up to four bands. Whatever their frequencies, the bands add up to the sound with its phase
+/// turned and its level at every frequency unchanged.
+pub struct Crossover { priv borders: [Border; 3] }
+
+/// Three borders without a frequency yet.
+pub fn new_crossover() -> Crossover { Crossover { borders: [border(), border(), border()] } }
+
+/// Moves a border to a frequency within `frames` frames, evenly in octaves, or at once for 0.
+@budget(max_heap_allocs: 0)
+pub fn Crossover.tune(mut c: Crossover, index: u64, hz: f64, rate: f64, frames: u64) {
+    let g = std.f64.tan(std.f64.PI * std.num.clamp(hz, 20.0, rate * 0.45) / rate)
+    c.borders[index].target = g
+    tune(mut c.borders[index], if c.borders[index].g > 0.0 { frames } else { 0 })
+}
+
+/// Divides one stereo frame by the first `count` borders, from low to high.
+@inline
+pub fn Crossover.split(mut c: Crossover, count: u64, left: f64, right: f64) -> [simd<f64, 2>; 4] {
+    let bands = [pair(0.0); 4]
+    bands[0] = std.simd.f64x2.from_array([left, right])
+    for i in 0..count { split(mut c.borders[i], mut bands, i) }
+    bands
+}
+
+/// Forgets the sound that still rings, and lets moving borders arrive.
+@budget(max_heap_allocs: 0)
+pub fn Crossover.reset(mut c: Crossover) {
+    for i in 0..3u64 {
+        let target = c.borders[i].target
+        c.borders[i] = border()
+        c.borders[i].target = target
+        c.borders[i].g = target
+    }
+}

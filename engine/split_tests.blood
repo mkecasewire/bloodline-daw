@@ -1,0 +1,122 @@
+/// Branches side by side in a chain.
+namespace engine
+
+priv const LONG: u64 = 24_000
+
+// A track that plays noise through these devices: kind, branch and changed settings.
+priv fn split_plan(devices: [(u32, u64, Vec<(u64, f64)>)]) -> Vec<f64> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, LONG.to_f64())]), [(10.0 + i.to_f64(), 0.0, devices[i].0) for i in 0..devices.len()])
+    let at = settings_at(devices.len())
+    for i in 0..devices.len() {
+        words[26 + 6 * i + 2] = devices[i].1.to_f64() * 65_536.0
+        for (k, x) in devices[i].2 { words[at + k] = x }
+        at += catalog.param_count(devices[i].0).to_u64()
+    }
+    words
+}
+
+priv fn split_noise() -> Vec<f32> {
+    let seed: u64 = 11
+    [0.2 * audio.rng_bipolar(mut seed) for _ in 0..LONG]
+}
+
+priv fn split_engine(devices: [(u32, u64, Vec<(u64, f64)>)]) -> Engine {
+    let e = Engine.new(RATE.to_f32()) ?? panic_split()
+    assert e.begin_sample(1, 1, LONG.to_u32()) && e.write_sample(1, 0, 0, split_noise())
+    assert e.set_plan(split_plan(devices)) == PLAN_OK && e.play(0.0)
+    e
+}
+priv fn panic_split() -> Engine { assert false; panic_split() }
+
+// The largest difference from `times` the noise, as late as the engine says, in dB of full scale.
+priv fn split_apart(mut e: Engine, times: f64, block: u64) -> f64 {
+    let xs = split_noise()
+    let late = e.latency()
+    let (l, r) = render(mut e, LONG, block)
+    let most: f64 = 0.0
+    for i in late + 2000..LONG {
+        most = std.num.max(most, (l[i].to_f64() - times * xs[i - late].to_f64()).abs())
+        most = std.num.max(most, (r[i].to_f64() - times * xs[i - late].to_f64()).abs())
+    }
+    20.0 * std.f64.log10(std.num.max(1.0e-9, most))
+}
+
+priv const COPIES: [(u64, f64); 1] = [(0, 0.0)]
+
+test "three bands without effects equal the original" {
+    let e = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_COUNT, 3.0)])])
+    assert e.latency() == 0 && split_apart(mut e, 1.0, 128) < -90.0
+}
+
+test "a late effect in one branch stays in time with the others" {
+    let limiter = split_engine([(catalog.LIMITER, 0, [])])
+    let late = limiter.latency()
+    assert late > 0
+    // Alone in one of three copies, twice in a row in the second, with a device behind the Split.
+    let e = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0), (catalog.SPLIT_COUNT, 3.0)]), (catalog.LIMITER, 1, []), (catalog.LIMITER, 2, []), (catalog.LIMITER, 2, []), (catalog.LIMITER, 0, [])])
+    assert e.latency() == 3 * late
+    assert split_apart(mut e, 3.0, 128) < -90.0
+    // The copies would be hollow if they were a little apart, so the middle and the sides must meet too.
+    let sides = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 2.0)]), (catalog.LIMITER, 2, [])])
+    assert split_apart(mut sides, 1.0, 512) < -90.0
+}
+
+test "two Splits in a row, each with its own branches" {
+    let e = split_engine([
+        (catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0)]), (catalog.LIMITER, 2, []), (catalog.SPLIT, 0, [(catalog.SPLIT_BY, 3.0)]), (catalog.LIMITER, 1, []),
+    ])
+    assert split_apart(mut e, 2.0, 128) < -90.0
+}
+
+test "an effect reaches its own branch only" {
+    // Everything in the second copy is turned down to nothing by a gate that never opens.
+    let shut = [(0u64, 0.0f64), (2, -80.0)]
+    let e = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0)]), (catalog.GATE, 2, shut.to_vec())])
+    let (l, _) = render(mut e, LONG, 128)
+    let xs = split_noise()
+    for i in 12_000..LONG { assert (l[i] - xs[i]).abs() < 0.001 }
+}
+
+test "a branch that gives way to a busy computer stays in time" {
+    let e = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0)]), (catalog.LIMITER, 2, [])])
+    while e.shed(SHED_MAX) == SHED_EFFECTS { }
+    assert split_apart(mut e, 2.0, 128) < -90.0
+}
+
+test "the size of a block changes nothing" {
+    let chain = [(catalog.SPLIT, 0u64, [(catalog.SPLIT_COUNT, 3.0f64)].to_vec()), (catalog.LIMITER, 1, []), (catalog.SATURATOR, 2, []), (catalog.DELAY, 3, [])]
+    let a = split_engine(chain)
+    let b = split_engine(chain)
+    let (l, _) = render(mut a, LONG, 64)
+    let (m, _) = render(mut b, LONG, 1024)
+    for i in 0..LONG { assert (l[i] - m[i]).abs() < 1.0e-6 }
+}
+
+test "a device that moves to another branch while the song plays goes on in time" {
+    let e = split_engine([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0)]), (catalog.LIMITER, 1, [])])
+    let _ = render(mut e, 4800, 128)
+    let words = split_plan([(catalog.SPLIT, 0, [(catalog.SPLIT_BY, 0.0)]), (catalog.LIMITER, 2, [])])
+    words[13] = 2.0
+    assert e.set_plan(words) == PLAN_OK
+    let late = e.latency()
+    let (l, _) = render(mut e, 9600, 128)
+    let xs = split_noise()
+    for i in 6000..9600 { assert (l[i] - 2.0 * xs[4800 + i - late]).abs() < 1.0e-4 }
+    for i in 1..9600 { assert l[i].abs() < 0.9 }
+}
+
+test "a plan with branches in the wrong places is refused" {
+    let e = Engine.new(RATE.to_f32()) ?? panic_split()
+    for (devices, good) in [
+        ([(catalog.SPLIT, 0u64), (catalog.LIMITER, 1), (catalog.LIMITER, 4)].to_vec(), true),
+        ([(catalog.LIMITER, 1u64)].to_vec(), false),
+        ([(catalog.LIMITER, 0u64), (catalog.LIMITER, 1)].to_vec(), false),
+        ([(catalog.SPLIT, 0u64), (catalog.LIMITER, 2), (catalog.LIMITER, 1)].to_vec(), false),
+        ([(catalog.SPLIT, 0u64), (catalog.LIMITER, 5)].to_vec(), false),
+        ([(catalog.SPLIT, 0u64), (catalog.SPLIT, 1)].to_vec(), false),
+        ([(catalog.SPLIT, 0u64), (catalog.LIMITER, 0), (catalog.LIMITER, 1)].to_vec(), false),
+    ] {
+        let words = split_plan([(kind, branch, []) for (kind, branch) in devices])
+        assert (e.set_plan(words) == PLAN_OK) == good
+    }
+}

@@ -40,6 +40,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
+        SPLIT => pick(SPLIT_TEXTS, if i < SPLIT_BORDERS { i } else if i < SPLIT_FIRST { SPLIT_BORDERS } else { 3 + (i - SPLIT_FIRST) % SPLIT_EACH })
         SURROUND_WIDTH => pick(WIDTH_TEXTS, i)
         WARMTH => pick(WARMTH_TEXTS, i)
         DRUM_BUS => pick(DRUM_BUS_TEXTS, i)
@@ -1098,6 +1099,16 @@ priv const ECHO_TEXTS: [str; 21] = [
     "How much treble each repeat loses. Up makes every echo rounder than the last; start around 30 %.",
     "Hiss as from an old tape. Up is louder; keep it low, so that you miss it only when it is gone.",
     "How hard the repeats are pushed. Up is thicker and rougher; start around 20 %.",
+]
+
+priv const SPLIT_TEXTS: [str; 7] = [
+    "What each branch gets: all of the sound, a range of frequencies, the middle or the sides, or left or right. To treat only the highs, take frequencies.",
+    "How many branches there are. Two are enough to mix a crushed copy under clean drums; three divide bass, middle and highs.",
+    "Where one range of frequencies ends and the next begins. Up gives more to the lower branch; bass ends at about 150 Hz.",
+    "How loud this branch is in the sum. All the way down is silent; with copies, start low and turn up until you miss it when it is gone.",
+    "Where this branch sits between left and right. Leave the bass in the middle.",
+    "Takes this branch out of the sum.",
+    "Only the branches with a solo are heard, to find out what is in them. Switch it off again after listening.",
 ]
 
 priv const WIDTH_TEXTS: [str; 12] = [

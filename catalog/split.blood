@@ -1,0 +1,73 @@
+/// Split: the sound in up to four branches side by side. The effects of a branch follow in the chain (`session.Device.branch`).
+namespace catalog
+
+/// Divides the sound into branches, each with effects of its own, and adds them up again.
+pub const SPLIT: u32 = 48
+/// The most branches.
+pub const SPLIT_MOST: u64 = 4
+
+/// How the sound is divided: one of the `BY_` ways.
+pub const SPLIT_BY: u64 = 0
+/// How many branches there are, for `BY_COPY` and `BY_FREQUENCY`.
+pub const SPLIT_COUNT: u64 = 1
+/// The first of three borders between ranges of frequencies. They count from low to high, whatever their order.
+pub const SPLIT_BORDERS: u64 = 2
+/// The first setting of branch 1.
+pub const SPLIT_FIRST: u64 = 5
+/// Settings of each branch: volume, pan, mute and solo.
+pub const SPLIT_EACH: u64 = 4
+/// Volume of a branch. At its lowest it is silent.
+pub const SPLIT_VOLUME: u64 = 0
+/// Pan of a branch.
+pub const SPLIT_PAN: u64 = 1
+/// Mute of a branch.
+pub const SPLIT_MUTE: u64 = 2
+/// Solo of a branch.
+pub const SPLIT_SOLO: u64 = 3
+/// The lowest volume, which is silence.
+pub const SPLIT_SILENT: f64 = -60.0
+
+/// Every branch gets the whole sound.
+pub const BY_COPY: f64 = 0.0
+/// Each branch gets a range of frequencies.
+pub const BY_FREQUENCY: f64 = 1.0
+/// The middle and the sides.
+pub const BY_MIDDLE: f64 = 2.0
+/// Left and right.
+pub const BY_SIDE: f64 = 3.0
+
+/// The setting `what` of a branch, which counts from 0.
+pub fn split_param_of(branch: u64, what: u64) -> u64 { SPLIT_FIRST + branch * SPLIT_EACH + what }
+
+/// The branches in use at these settings of a Split.
+pub fn split_branches(params: [f64]) -> u64 {
+    if params[SPLIT_BY] >= BY_MIDDLE { 2 } else { params[SPLIT_COUNT].to_u64() }
+}
+
+/// Whether a branch, from 0, is heard, by its mute and the solos of all.
+pub fn split_heard(params: [f64], branch: u64) -> bool {
+    let n = split_branches(params)
+    if branch >= n || params[split_param_of(branch, SPLIT_MUTE)] != 0.0 { return false }
+    if params[split_param_of(branch, SPLIT_SOLO)] != 0.0 { return true }
+    for b in 0..n { if params[split_param_of(b, SPLIT_SOLO)] != 0.0 { return false } }
+    true
+}
+
+priv fn split_param(index: u32) -> Option<Param> {
+    let i = index.to_u64()
+    if i == SPLIT_BY { return .Some(choice("Split by", 3.0, BY_FREQUENCY)) }
+    if i == SPLIT_COUNT { return .Some(Param { name: "Branches", unit: "", min: 2.0, max: SPLIT_MOST.to_f64(), default: 2.0, whole: true }) }
+    if i < SPLIT_FIRST {
+        let hz: [f64; 3] = [500.0, 3000.0, 8000.0]
+        return .Some(knob("Border ${i - 1}", "Hz", 40.0, 16_000.0, hz[i - SPLIT_BORDERS]))
+    }
+    let branch = (i - SPLIT_FIRST) / SPLIT_EACH
+    if branch >= SPLIT_MOST { return .None }
+    let name = "Branch ${branch + 1}"
+    .Some(match (i - SPLIT_FIRST) % SPLIT_EACH {
+        SPLIT_VOLUME => knob("$name volume", "dB", SPLIT_SILENT, 12.0, 0.0)
+        SPLIT_PAN => knob("$name pan", "%", -100.0, 100.0, 0.0)
+        SPLIT_MUTE => choice("$name mute", 1.0, 0.0)
+        _ => choice("$name solo", 1.0, 0.0)
+    })
+}
