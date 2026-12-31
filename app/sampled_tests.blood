@@ -91,3 +91,15 @@ test "a file with many controllers shows and lets a song move as many sliders as
     assert slider_name(instrument_of(m), 5 + 31) == .Some("Move31") && slider_name(instrument_of(m), 5 + 32) is .None
     assert m.song.set_device_param(instrument_of(m).id, 5 + 31, 0.5) && instrument_of(m).params[36] == 0.5
 }
+
+test "the knobs and the menu of a Decent Sampler file stand in the panel where the file has them" {
+    let m = Model.new(1440.0, 900.0)
+    let turn = "level='group' parameter='ENABLED' translation='fixed_value' translationValue='true' position="
+    let text = "<DecentSampler><ui><labeled-knob label='Bow' maxValue='10' value='4'><binding type='amp' parameter='ENV_ATTACK'/></labeled-knob><menu value='2'><option name='Long'><binding $turn'0'/></option><option name='Short'><binding $turn'1'/></option></menu></ui><groups loNote='36'><group enabled='false'><sample path='low.wav'/></group><group enabled='false'><sample path='low.wav'/></group></groups></DecentSampler>"
+    assert m.open_sampled(1, "Keys", std.bytes.of_str("[{\"path\":\"b.dspreset\",\"text\":\"$text\"}]"), 0)
+    let a = add_tone(mut m, 4000)
+    assert m.add_sampled([a], [0.0, -1.0, -1.0]) && m.sampled.left_out.is_empty()
+    let x = instrument_of(m)
+    assert slider_name(x, catalog.SAMPLED_SLIDER) == .Some("Bow") && x.params[catalog.SAMPLED_SLIDER.to_u64()] == 0.4
+    assert style_keys(x) == [(34i32, "Long"), (35, "Short")] && x.params[catalog.SAMPLED_STYLE.to_u64()] == 1.0
+}
