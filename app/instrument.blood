@@ -469,10 +469,21 @@ priv fn reveal_sample(mut m: Model) {
 
 // The assignment and enabling sample playback on the pad are a single edit.
 priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
+    if m.song.device(d.device).is_none() { return false }
+    m.song.begin()
+    let ok = slot_sample(mut m, d, sample)
+    if ok { m.song.commit() } else {
+        m.song.cancel()
+        m.notice = "Cannot use that audio file. Choose another file."
+    }
+    ok
+}
+
+// The same inside an open gesture.
+priv fn slot_sample(mut m: Model, d: Dock, sample: u32) -> bool {
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     let slot = sample_slot(d, kind)
     let empty = m.song.device(d.device) is .Some(dev) && dev.samples[slot.to_u64()] == 0
-    m.song.begin()
     let ok = m.song.set_device_sample(d.device, slot, sample)
     if ok && kind == catalog.SAMPLER && sample != 0 && m.setting(d.device, catalog.SAMPLER_END) is .Some((_, end)) {
         ok = write_setting(mut m, d.device, catalog.SAMPLER_END, end)
@@ -493,10 +504,6 @@ priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
         if d.layer == 0 { let _ = m.song.rename_pad(d.device, d.pad, "") }
         ok = m.song.set_device_param(d.device, source, catalog.PAD_SAMPLE.to_f64())
             && m.song.set_device_param(d.device, layers, std.f64.max(count, (d.layer + 1).to_f64()))
-    }
-    if ok { m.song.commit() } else {
-        m.song.cancel()
-        m.notice = "Cannot use that audio file. Choose another file."
     }
     ok
 }

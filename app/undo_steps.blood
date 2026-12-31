@@ -172,12 +172,10 @@ priv fn step_row(mut v: ui.View<Msg>, m: Model, done: u64) {
     }
 }
 
-/// Shows where in the song the step under the pointer was, over the song map and the lanes.
+/// Shows where in the song the step under the pointer was, or the change that was clicked, over the song map and the lanes.
 fn draw_step_place(mut v: ui.View<Msg>, m: Model) {
-    if !(m.menu is .UndoSteps) { return }
-    let .Some(at) = m.undo_steps.over else { return }
-    if at == 0 || at > m.undo_steps.list.len() { return }
-    let .Some((from, to)) = m.undo_steps.list[at - 1].place else { return }
+    let place: Option<(f64, f64)> = if m.menu is .WhatChanged { m.change_place() } else if m.menu is .UndoSteps && m.undo_steps.over is .Some(at) && at > 0 && at <= m.undo_steps.list.len() { m.undo_steps.list[at - 1].place } else { .None }
+    let .Some((from, to)) = place else { return }
     let a = std.f64.clamp(from * m.map_zoom(), 0.0, m.w)
     let b = std.f64.clamp(to * m.map_zoom(), 0.0, m.w)
     let band = rgb(ON).with_alpha(0.3)
