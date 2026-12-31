@@ -31,7 +31,7 @@ priv struct Part { name: str, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: 
 priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
 
 @derive(std.Json)
-priv struct Pages { title: str, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
+priv struct Pages { title: str, note: str, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
 
 priv fn place(h: score.Head, top: i64, shift: i8) -> Head {
     let sign = if !h.accidental { "" } else { match h.alter { -2 => "♭♭", -1 => "♭", 0 => "♮", 1 => "♯", _ => "♯♯" } }
@@ -66,10 +66,10 @@ priv fn staff(s: score.Staff) -> Staff {
     out
 }
 
-/// Returns the parts and measures as JSON with each bar on the playback clock.
-pub fn pages(song: score.Score, seconds: [f64]) -> str {
+/// Returns the parts and measures as JSON with each bar on the playback clock. `note` is shown beside the pages.
+pub fn pages(song: score.Score, seconds: [f64], note: str) -> str {
     if seconds.len() != song.bars.len() { return "" }
-    let out = Pages { title: song.title.clone() }
+    let out = Pages { title: song.title.clone(), note: note.clone() }
     for i in 0..song.bars.len() {
         let b = song.bars[i]
         out.bars.push(Bar { second: seconds[i], top: b.numerator, bottom: b.denominator, length: b.length })

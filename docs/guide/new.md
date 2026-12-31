@@ -20,6 +20,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Print the words with the chords above them.** The new sheet puts each chord over its syllable. Choose another key or a capo for the
   paper, drag chords to their place, and save or open ChordPro files. [Lyrics: Sheet with words and chords…](app) Read more in
   [Lyrics](lyrics.md).
+- **Play a plugin as a layer.** VST3 plugins and frozen tracks now sound with the keys you play and with launcher cells, and
+  effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own track.
+  [Add a layer](app) Read more in [Choose an instrument](instruments.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

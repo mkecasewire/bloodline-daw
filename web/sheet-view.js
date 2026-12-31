@@ -273,7 +273,7 @@ export function showSheet(song) {
     pages = sheetPages(song, paper.value, Number(part.value))
     scroll.innerHTML = pages.join('')
     scroll.scrollTop = 0
-    footer.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} · To save a PDF, choose Save as PDF in the print dialog.`
+    footer.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} · To save a PDF, choose Save as PDF in the print dialog.${song.note ? ` ${song.note}` : ''}`
     viewer.index = -1
   }
   part.onchange = paper.onchange = draw

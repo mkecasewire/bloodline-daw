@@ -2,7 +2,7 @@
 import { portablePlan } from './plugin-sounds.js'
 import { BEND, MODULATION, PEDAL, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
-import { breathe, chunks, firstMovedClip, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
+import { breathe, chunks, firstMovedClip, firstNotes, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
 export const STATUS = { offline: 0, working: 1, ready: 2, missing: 3, stopped: 4, refused: 5, stored: 6 }
@@ -113,13 +113,14 @@ function fromBase64(text) {
 const sameWords = (a, b) => a?.length === b.length && a.every((x, i) => x === b[i])
 
 /**
- * The notes of an instrument's plan as key presses in order of frame: `{ at, key, velocity }`, velocity 0 to let go. As in the
- * engine, a later note takes over its key. A key is let go before anything is pressed on the same frame.
+ * The notes of an instrument's plan as key presses in order of frame: `{ at, key, velocity }`, velocity 0 to let go. Only those of the
+ * first track are its own; a layer has the tracks that it takes notes from behind it. As in the engine, a later note takes over its
+ * key. A key is let go before anything is pressed on the same frame.
  */
 export function pressesOf(words, rate) {
   const all = []
   const last = new Map()
-  for (const [start, end, key, velocity] of planNotes(words)) {
+  for (const [start, end, key, velocity] of planNotes(words).slice(0, firstNotes(words))) {
     const at = Math.round(start * rate)
     const off = { at: Math.max(at + 1, Math.round(end * rate)), key, velocity: 0 }
     const held = last.get(key)
@@ -1561,6 +1562,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
   }
 
+  /** Something is played by hand now, so groups, returns and the main track are mixed live. */
+  function mixByHand() {
+    if (byHand && mixing) return
+    byHand = mixing = true
+    arrange()
+  }
+
+  /** Gives a track to a stream for a hand, if its instrument is in the companion and not in one yet. */
+  function reachFor(id) {
+    const track = tracks.get(id)
+    if (track?.stages[0]?.instrument && !track.live && companion && usable(track.stages[0])) hand(id, track)
+  }
+
   /** The hand has the wheels of the instrument to itself. */
   const lanesByHand = (track) => track.stages.filter(usable).map((stage, place) => (place ? movesOf(stage) : movesOf(stage).filter((move) => !isWheel(move))))
 
@@ -1931,15 +1945,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
 
     /** Plays a key by hand, by `send`. False if the track has no instrument in the companion. */
     play(id, pitch, velocity, on, send = audio.live) {
-      if (on && !(byHand && mixing)) {
-        byHand = mixing = true
-        arrange()
-      }
+      if (on) mixByHand()
       const track = tracks.get(id)
       if (!track?.stages[0]?.instrument) return false
-      if (on && !track.live && companion && usable(track.stages[0])) hand(id, track)
+      if (on) reachFor(id)
       if (track.live) send(id, pitch, velocity, on)
       return true
+    },
+
+    /** A key goes down on a track whose layers are `ids`. The audio thread gives them their notes, so streams have to be there first. */
+    join(ids) {
+      if (!ids.length) return
+      mixByHand()
+      for (const id of ids) reachFor(id)
     },
 
     /** The sound that was played by hand on a track has ended. */
