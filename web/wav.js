@@ -843,7 +843,7 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
 export const canBeFiner = (rate) => 2 * rate <= 192000
 
 /** The rate a format is written at if `wanted` is asked for. */
-function rateOf(format, wanted) {
+export function rateOf(format, wanted) {
   if (format === 'opus') return 48000
   if (format === 'aac' || format === 'mp3') return wanted === 44100 ? 44100 : 48000
   return wanted
@@ -870,6 +870,7 @@ export function tagsOf(settings, picture, piece, track, tracks) {
     ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
+    composer: settings.composer, isrc: settings.isrc,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
   }
 }

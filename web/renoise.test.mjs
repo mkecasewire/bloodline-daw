@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
-import { openRenoisePreview, renoiseRate } from './renoise.js'
+import { openRenoisePreview, renoiseRate, withWayBack } from './renoise.js'
 import { kindOf } from './gather.js'
 
 test('Renoise selects Song.xml and reads the requested FLAC and WAV by slot', async () => {
@@ -32,4 +32,13 @@ test('the rate of a recording is read from FLAC and WAV, and is 0 when it is cut
   wave.set(new TextEncoder().encode('RIFF\0\0\0\0WAVEJUNK\x01\0\0\0\0\0fmt \x10\0\0\0\x01\0\x01\0\x22\x56'))
   assert.equal(renoiseRate(wave), 22050)
   for (const bytes of [flac.slice(0, 12), wave.slice(0, 34), new Uint8Array(0)]) assert.equal(renoiseRate(bytes), 0)
+})
+
+test('a loop back and forth is written out behind itself, at the rate of the file', () => {
+  const sample = { rate: 100, channels: [Float32Array.of(1, 2, 3, 4, 5)] }
+  const played = (...loop) => [...withWayBack(sample, ...loop).channels[0]]
+  assert.deepEqual(played(0, 1, 4), [1, 2, 3, 4, 4, 3, 2, 5])
+  assert.deepEqual(played(50, 1, 2), [1, 2, 3, 4, 4, 3, 5])
+  assert.deepEqual(played(100, 3, 99), [1, 2, 3, 4, 5, 5, 4])
+  for (const loop of [[100, 0, 0], [100, 9, 12]]) assert.deepEqual(played(...loop), [1, 2, 3, 4, 5])
 })
