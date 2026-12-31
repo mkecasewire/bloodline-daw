@@ -9,3 +9,10 @@ test "beat marks in the detail share a recording and can be undone" {
     assert r.m.song.undo()
     assert r.m.song.beat_strip(id).len() == 1
 }
+
+test "only the hit closest to a line moves there, and none against the ends of the clip" {
+    // A hit just after the start, a quiet one before the snare, the late snare, and one that would land on the end.
+    let hits: [(f64, f64)] = [(4.01, 4.0), (4.8, 5.0), (5.1, 5.0), (6.05, 6.0), (7.9, 8.0)]
+    assert hit_moves((4.0, 8.0), hits, 1.0) == [(5.1, 5.0), (6.05, 6.0)]
+    assert hit_moves((4.0, 8.0), [(4.01, 4.0)], 1.0).is_empty()
+}

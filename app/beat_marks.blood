@@ -54,6 +54,22 @@ pub fn Model.drag_mark(mut m: Model, clip: u32, d: Drag, t: Touch) {
     if !m.song.beat_mark(xs[i - 1].id, xs[i].id, .Some(beat)) { m.notice = MARK_LIMIT }
 }
 
+priv fn nearly_as_long(a: f64, b: f64) -> bool { a > 0.0 && b > 0.0 && a <= 2.0 * b && b <= 2.0 * a }
+
+// The hits that get a mark, with where they go. Of those nearest to one line only the closest moves, and none that would play
+// what lies before or after it at less than half or more than twice its speed. The others go along between the marks.
+priv fn hit_moves(clip: (f64, f64), hits: [(f64, f64)], amount: f64) -> Vec<(f64, f64)> {
+    let kept: Vec<(f64, f64)> = []
+    for i in 0..hits.len() {
+        let (hit, line) = hits[i]
+        if hits.any({ x => x.1 == line && (x.0 - line).abs() < (hit - line).abs() }) { continue }
+        let to = hit + (line - hit) * amount
+        let last = if kept.is_empty() { (clip.0, clip.0) } else { kept[kept.len() - 1] }
+        if nearly_as_long(hit - last.0, to - last.1) && nearly_as_long(clip.1 - hit, clip.1 - to) { kept.push((hit, to)) }
+    }
+    kept
+}
+
 /// Keep the split points in source order and move their joins together as one undo step.
 pub fn Model.mark_hits(mut m: Model, amount: u32) {
     let .Some(id) = m.detail_clip() else { m.say("Select a recording first."); return }
@@ -66,8 +82,10 @@ pub fn Model.mark_hits(mut m: Model, amount: u32) {
     if hits.is_empty() { m.say("No clear hits in this piece."); return }
     if hits.len() > 256 { m.say("Split the clip first to move at most 256 hits at once."); return }
     let grid = m.lines()
-    let targets = [hit + (grid.near(hit) - hit) * amount.to_f64() / 100.0 for hit in hits]
-    if !m.song.put_beat_marks(id, hits.view_of(), targets.view_of()) { m.notice = MARK_LIMIT; return }
+    let moves = hit_moves((c.start, c.end(m.bpm())), [(hit, grid.near(hit)) for hit in hits], amount.to_f64() / 100.0)
+    if moves.is_empty() { m.say("The hits are too close together for this grid. Choose a finer one."); return }
+    let (from, to) = ([x.0 for x in moves], [x.1 for x in moves])
+    if !m.song.put_beat_marks(id, from.view_of(), to.view_of()) { m.notice = MARK_LIMIT; return }
     m.beat_marks = true
     m.say("Moved the hits ${amount}% towards the grid.")
 }
