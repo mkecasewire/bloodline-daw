@@ -14,6 +14,8 @@ const FLAC_DEC_MORE = 0
 const FLAC_DEC_AUDIO = 1
 const FLAC_DEC_END = 2
 const IDLE_TERMINATE_MS = 5000
+// How often to look whether something more urgent has ended.
+const BUSY_MS = 500
 
 /**
  * Returns the narrowest FLAC PCM format (`{ bits, scale }`) that reproduces `sample` bit-for-bit,
@@ -275,7 +277,10 @@ function decodeFlacIndexed(x, record, parts) {
   }
 
   const maxBlockFrames = Math.max(1, ((header[10] << 8) | header[11]))
-  const channels = Array.from({ length: count }, () => new Float32Array(frames))
+  // Only these frames are kept, and nothing after them is decoded.
+  const { at: first, count: wanted } = record.part ?? { at: 0, count: frames }
+  const end = first + wanted
+  const channels = Array.from({ length: count }, () => new Float32Array(wanted))
   const scaleMode = scale === 'asym' ? 1 : 0
   const outCap = Math.max(maxBlockFrames, 4096) * count
   let hdrPtr = 0
@@ -295,7 +300,7 @@ function decodeFlacIndexed(x, record, parts) {
     const singlePart = parts.length === 1 ? parts[0] : null
     let at = 0
     let off = 42
-    for (let fi = 0; fi < frameSizes.length; fi++) {
+    for (let fi = 0; fi < frameSizes.length && at < end; fi++) {
       const sz = frameSizes[fi]
       const dstBytes = new Uint8Array(x.memory.buffer, pktPtr, sz)
       if (singlePart) {
@@ -309,25 +314,27 @@ function decodeFlacIndexed(x, record, parts) {
       if (n % count !== 0) throw Error('Incomplete FLAC frame')
       const blockFrames = n / count
       if (at + blockFrames > frames) throw Error('Stored FLAC audio is longer than expected')
+      const from = Math.max(0, first - at)
+      const to = Math.min(blockFrames, end - at)
       const view = new Float32Array(x.memory.buffer, outPtr, n)
       if (count === 2) {
         const l = channels[0]
         const r = channels[1]
-        for (let i = 0, s = 0; i < blockFrames; i++, s += 2) {
-          l[at + i] = view[s]
-          r[at + i] = view[s + 1]
+        for (let i = from, s = 2 * from, o = at + from - first; i < to; i++, s += 2, o++) {
+          l[o] = view[s]
+          r[o] = view[s + 1]
         }
       } else if (count === 1) {
-        channels[0].set(view, at)
+        if (to > from) channels[0].set(view.subarray(from, to), at + from - first)
       } else {
-        for (let i = 0, s = 0; i < blockFrames; i++) {
-          for (let ch = 0; ch < count; ch++, s++) channels[ch][at + i] = view[s]
+        for (let i = from, s = count * from, o = at + from - first; i < to; i++, o++) {
+          for (let ch = 0; ch < count; ch++, s++) channels[ch][o] = view[s]
         }
       }
       at += blockFrames
     }
-    if (at !== frames) throw Error('Stored FLAC audio ended early')
-    return { rate, channels }
+    if (at < end || (!record.part && at !== frames)) throw Error('Stored FLAC audio ended early')
+    return record.part ? { rate, frames, at: first, channels } : { rate, channels }
   } finally {
     if (hdrPtr) x.blood_free(hdrPtr, 42)
     if (pktPtr) x.blood_free(pktPtr, maxPacket)
@@ -336,7 +343,10 @@ function decodeFlacIndexed(x, record, parts) {
   }
 }
 
-/** Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`. */
+/**
+ * Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`. With
+ * `part: { at, count }` it gives only those frames, as `{ rate, frames, at, channels }`.
+ */
 export function decodeFlacSample(x, record) {
   if (!record || record.format !== 'flac') throw Error('Not a stored FLAC record')
   const { rate, count, frames, bits, scale = 'pow2' } = record
@@ -352,7 +362,10 @@ export function decodeFlacSample(x, record) {
   if (record.frameSizes !== undefined) {
     return decodeFlacIndexed(x, record, parts)
   }
-  return decodeFlacStream(x, record, parts)
+  const sample = decodeFlacStream(x, record, parts)
+  if (!record.part) return sample
+  const { at, count: wanted } = record.part
+  return { rate, frames, at, channels: sample.channels.map((data) => data.slice(at, at + wanted)) }
 }
 
 function decodeFlacStream(x, record, parts) {
@@ -483,6 +496,24 @@ function defaultIdle(run) {
   }
   const id = setTimeout(run, 50)
   return () => clearTimeout(id)
+}
+
+/** An `idle` that also waits until `busy()` is false, for work that would hold up something more urgent. */
+export function idleUnless(busy, idle = defaultIdle, later = setTimeout) {
+  return (run) => {
+    let stopped = false
+    let cancel = () => {}
+    function look() {
+      if (stopped) return
+      if (busy()) return void later(look, BUSY_MS)
+      cancel = idle(() => (busy() ? look() : run()))
+    }
+    look()
+    return () => {
+      stopped = true
+      cancel()
+    }
+  }
 }
 
 function defaultPoolSize() {

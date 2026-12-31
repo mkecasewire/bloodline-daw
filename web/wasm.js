@@ -180,15 +180,6 @@ export function planSamples(plan) {
   return [...ids]
 }
 
-/** The samples of a whole plan that are heard within `seconds` from `at`, and those of devices, which may be heard at any time. */
-export function samplesSoon(plan, at, seconds) {
-  const first = deviceSamplesAt(plan)
-  const ids = new Set(plan.subarray(first, first + plan[11]))
-  ids.delete(0) // an empty slot
-  for (let i = clipsAt(plan), k = 0; k < plan[15]; k++, i += CLIP_WORDS) if (plan[i + 2] < at + seconds && plan[i + 2] + plan[i + 4] > at) ids.add(plan[i + 1])
-  return ids
-}
-
 /** Earliest old or new start when only clips moved. Any other change can affect the entire song. */
 export function firstMovedClip(old, plan) {
   if (!old || old.length !== plan.length) return 0

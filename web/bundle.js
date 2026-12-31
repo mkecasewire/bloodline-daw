@@ -38,6 +38,8 @@ const WAV_HEADER_BYTES = 58
 const CHUNK_FRAMES = 65536
 const CHUNK_BYTES = 512 * 1024
 const YIELD_BYTES = 2 * 1024 * 1024
+// What `unpack` reads at once. The browser takes about as long for a small piece as for this.
+const READ_BYTES = 4 * 1024 * 1024
 const YIELD_ITEMS = 32
 
 // Where packProject builds large files, in the browser's private storage. web/store.js keeps nothing there.
@@ -57,16 +59,34 @@ const encoder = new TextEncoder()
 const utf8Fatal = new TextDecoder('utf-8', { fatal: true })
 const latin1 = new TextDecoder('latin1')
 
-const CRC_TABLE = new Uint32Array(256)
+// The second table is for a byte with one more behind it, and so on, so that eight bytes take one step.
+const CRC_TABLES = Array.from({ length: 8 }, () => new Uint32Array(256))
 for (let i = 0; i < 256; i++) {
   let c = i
   for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-  CRC_TABLE[i] = c >>> 0
+  CRC_TABLES[0][i] = c
+}
+for (let k = 1; k < 8; k++) {
+  for (let i = 0; i < 256; i++) {
+    const c = CRC_TABLES[k - 1][i]
+    CRC_TABLES[k][i] = (c >>> 8) ^ CRC_TABLES[0][c & 0xff]
+  }
 }
 
 export function crcUpdate(crc, bytes) {
+  const [t0, t1, t2, t3, t4, t5, t6, t7] = CRC_TABLES
   let c = crc
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+  let i = 0
+  // Whole words can only be read from an address that is a multiple of four.
+  while (i < bytes.length && (bytes.byteOffset + i) % 4) c = t0[(c ^ bytes[i++]) & 0xff] ^ (c >>> 8)
+  const words = bytes.length - i < 8 ? [] : new Uint32Array(bytes.buffer, bytes.byteOffset + i, (bytes.length - i) >>> 3 << 1)
+  for (let w = 0; w < words.length; w += 2, i += 8) {
+    const a = c ^ words[w]
+    const b = words[w + 1]
+    c = t7[a & 0xff] ^ t6[(a >>> 8) & 0xff] ^ t5[(a >>> 16) & 0xff] ^ t4[a >>> 24]
+      ^ t3[b & 0xff] ^ t2[(b >>> 8) & 0xff] ^ t1[(b >>> 16) & 0xff] ^ t0[b >>> 24]
+  }
+  for (; i < bytes.length; i++) c = t0[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
   return c
 }
 
@@ -469,8 +489,13 @@ async function readCentralDirectory(blob, cdOffset, cdSize, totalEntries) {
   return entries
 }
 
-/** `watch.read(bytes)` hears of every piece, and `watch.broken(entry)` may put up with an entry whose checksum is wrong. */
-async function verifyEntries(blob, entries, cdOffset, watch) {
+const CHECKSUM_ERROR = 'This project file is damaged (a file failed its checksum).'
+
+/**
+ * Checks the headers of all entries, and the checksums of those that `later(entry)` does not leave to the caller. `watch.read(bytes)`
+ * hears of every piece, and `watch.broken(entry)` may put up with an entry whose checksum is wrong.
+ */
+async function verifyEntries(blob, entries, cdOffset, watch, later = () => false) {
   const ordered = [...entries.values()].sort((a, b) => a.localOffset - b.localOffset)
   let prevEnd = 0
   let workBytes = 0
@@ -527,6 +552,10 @@ async function verifyEntries(blob, entries, cdOffset, watch) {
     }
 
     entry.dataOffset = dataOffset
+    if (later(entry)) {
+      entry.unchecked = true
+      continue
+    }
 
     let crc = 0xffffffff
     for (let at = dataOffset; at < dataEnd; at += CHUNK_BYTES) {
@@ -540,7 +569,7 @@ async function verifyEntries(blob, entries, cdOffset, watch) {
       }
     }
     if (((crc ^ 0xffffffff) >>> 0) !== entry.crc && !watch?.broken(entry)) {
-      throw Error('This project file is damaged (a file failed its checksum).')
+      throw Error(CHECKSUM_ERROR)
     }
 
     workItems++
@@ -651,7 +680,7 @@ async function parseWavHeader(blob, entry) {
   if (data.size % fmt.blockAlign !== 0) {
     throw Error('An audio file in this project is damaged (incomplete audio frame).')
   }
-  return { ...fmt, dataOffset: data.offset, frames: data.size / fmt.blockAlign }
+  return { ...fmt, dataOffset: data.offset, dataSize: data.size, frames: data.size / fmt.blockAlign }
 }
 
 /** Unpacks a `.bloodline` Blob into `{ json: Uint8Array, samples: Map }`. Throws a user-facing Error on refusal. */
@@ -659,8 +688,11 @@ export async function unpackProject(blob) {
   return unpack(PROJECT_ENTRY, blob, TRACKS_ENTRY, 'This file holds tracks, not a whole song. Add them to a song instead.')
 }
 
-/** Checks everything in a file but does not read its audio into memory. `watch` is that of `verifyEntries`. */
-async function openArchive(jsonName, blob, otherName, otherError, watch) {
+/**
+ * Checks everything in a file but does not read its audio into memory. `watch` and `later` are those of `verifyEntries`. The checksum of a
+ * recording that was left for later is still to be checked.
+ */
+async function openArchive(jsonName, blob, otherName, otherError, watch, later) {
   if (!blob || typeof blob.size !== 'number' || !Number.isInteger(blob.size) || blob.size < 0 || typeof blob.slice !== 'function') {
     throw Error('No project file was provided.')
   }
@@ -692,7 +724,7 @@ async function openArchive(jsonName, blob, otherName, otherError, watch) {
 
   const entries = await readCentralDirectory(blob, eocd.cdOffset, eocd.cdSize, eocd.totalEntries)
   if (entries.has(otherName)) throw Error(otherError)
-  await verifyEntries(blob, entries, eocd.cdOffset, watch)
+  await verifyEntries(blob, entries, eocd.cdOffset, watch, later)
 
   const manifestEntry = entries.get('bloodline.json')
   if (!manifestEntry) throw Error('This file is not a Bloodline project (missing bloodline.json).')
@@ -740,45 +772,59 @@ export async function inspect(jsonName, blob, read = () => {}) {
   }
 }
 
+const isRecording = ({ nameBytes }) => latin1.decode(nameBytes).startsWith('audio/')
+
 /** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
 export async function unpack(jsonName, blob, otherName, otherError) {
-  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, otherName, otherError)
+  // The checksum of a recording is worked out while it is read, so that the file is read only once.
+  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, otherName, otherError, undefined, isRecording)
   const samples = new Map()
   let workBytes = 0
-  let workItems = 0
 
-  for (const { id, wav } of wavSpecs) {
-    const { rate, channelCount, blockAlign, dataOffset, frames } = wav
-    const channels = Array.from({ length: channelCount }, () => new Float32Array(frames))
-    const outU32 = channels.map((ch) => new Uint32Array(ch.buffer, ch.byteOffset, ch.length))
-
-    for (let at = 0; at < frames; at += CHUNK_FRAMES) {
-      const count = Math.min(CHUNK_FRAMES, frames - at)
-      const byteLen = count * blockAlign
-      const chunkBuf = await readSlice(blob, dataOffset + at * blockAlign, byteLen)
-      const src = new Uint32Array(chunkBuf)
-      if (channelCount === 1) {
-        outU32[0].set(src, at)
-      } else {
-        const [left, right] = outU32
-        for (let i = 0; i < count; i++) {
-          left[at + i] = src[i * 2]
-          right[at + i] = src[i * 2 + 1]
-        }
-      }
-      workBytes += byteLen
-      if (workBytes >= YIELD_BYTES) {
+  /** Hands the bytes from `from` to `end` to `use` and returns the checksum with them. The next piece is read meanwhile. */
+  async function pass(crc, from, end, use = () => {}) {
+    const read = (at) => at < end ? readSlice(blob, at, Math.min(READ_BYTES, end - at)) : null
+    let coming = read(from)
+    for (let at = from; at < end; at += READ_BYTES) {
+      const bytes = new Uint8Array(await coming)
+      coming = read(at + READ_BYTES)
+      // Whoever waits for it hears of an error.
+      coming?.catch(() => {})
+      crc = crcUpdate(crc, bytes)
+      use(bytes, at - from)
+      workBytes += bytes.length
+      if (workBytes >= READ_BYTES) {
         workBytes = 0
         await breathe()
       }
     }
+    return crc
+  }
 
+  for (const { id, entry, wav } of wavSpecs) {
+    const { rate, channelCount, blockAlign, dataOffset, dataSize, frames } = wav
+    const channels = Array.from({ length: channelCount }, () => new Float32Array(frames))
+    const [left, right] = channels.map((ch) => new Uint32Array(ch.buffer, ch.byteOffset, ch.length))
+    let crc = await pass(0xffffffff, entry.dataOffset, dataOffset)
+    crc = await pass(crc, dataOffset, dataOffset + dataSize, (bytes, from) => {
+      const at = from / blockAlign
+      const src = new Uint32Array(bytes.buffer)
+      if (channelCount === 1) return left.set(src, at)
+      for (let i = 0; i < src.length / 2; i++) {
+        left[at + i] = src[i * 2]
+        right[at + i] = src[i * 2 + 1]
+      }
+    })
+    crc = await pass(crc, dataOffset + dataSize, entry.dataOffset + entry.size)
+    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) throw Error(CHECKSUM_ERROR)
+    entry.unchecked = false
     samples.set(id, { rate, channels })
-    workItems++
-    if (workItems >= YIELD_ITEMS) {
-      workItems = 0
-      await breathe()
-    }
+  }
+  // A file may have audio that its list does not name.
+  for (const entry of entries.values()) {
+    if (!entry.unchecked) continue
+    const crc = await pass(0xffffffff, entry.dataOffset, entry.dataOffset + entry.size)
+    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) throw Error(CHECKSUM_ERROR)
   }
 
   const plugins = await readSounds(entries, readEntry(blob))

@@ -385,6 +385,34 @@ function getSampleRange(samples, key, from, count) {
   return found
 }
 
+/**
+ * As `getSample`, but of a long recording only what has the seconds `from` to `to`, in whole blocks of `block` frames. Adds how many
+ * `frames` the recording has and the first one of the part as `at`. A FLAC record comes with the `part` to decode.
+ */
+function getSamplePart(samples, key, from, to, block) {
+  let found = {}
+  samples.get(key).onsuccess = ({ target: { result: head } }) => {
+    // A short one is stored in one piece.
+    if (!head?.frames || head.frames <= PIECE) return void (found = getSample(samples, key))
+    const { frames, rate } = head
+    const at = Math.min(Math.floor((from * rate) / block) * block, frames)
+    const end = Math.min(Math.ceil((to * rate) / block) * block, frames)
+    // FLAC is decoded from the start on.
+    const work = head.format === 'flac' ? end : end - at
+    if (end <= at || work > frames / 2) return void (found = getSample(samples, key))
+    found = head.format === 'flac' ? getSample(samples, key) : getSampleRange(samples, key, at, end - at)
+    part = { frames, at, count: end - at }
+  }
+  let part
+  return {
+    get result() {
+      const { result } = found
+      if (!result || !part) return result
+      return result.format === 'flac' ? { ...result, part } : { ...result, frames: part.frames, at: part.at }
+    },
+  }
+}
+
 async function assemblePiece(sides, frames, chunkFrames, readChunk, start, len) {
   const out = Array.from({ length: sides }, () => new Float32Array(len))
   if (len <= 0) return out
@@ -1587,6 +1615,18 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
       })
       return decoded(record)
+    },
+
+    /** A sample for a player that needs the seconds `from` to `to` first: all of it, or a part of a long one; see `getSamplePart`. */
+    samplePart: async (id, from, to, block) => {
+      if (held.has(id)) return held.get(id).sample
+      const record = await enqueue(() => {
+        if (unsaved.has(id)) return unsaved.get(id)
+        const key = history?.staged.get(id) ?? history?.links.get(id)
+        if (key !== undefined) return transaction(db, 'readonly', (_, samples) => getSamplePart(samples, key, from, to, block))
+      })
+      const sample = await decoded(record)
+      return sample && { at: 0, frames: sample.channels[0].length, ...sample }
     },
 
     /** Reads audio of the active project later, also once another one is open: a Map from id to a function that gives the

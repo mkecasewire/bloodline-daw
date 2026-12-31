@@ -34,7 +34,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
 import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 import { connectFolders } from './folders.js'
-import { createFlacStorage } from './flac-storage.js'
+import { createFlacStorage, idleUnless } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
@@ -710,7 +710,9 @@ const tab = {
     }
   },
 }
-const flac = createFlacStorage(loadEngine)
+// Nothing is compressed while a song opens: both read the recordings from storage. `arriving` asks the engine once there is one.
+let arriving = () => true
+const flac = createFlacStorage(loadEngine, { idle: idleUnless(() => restoring || arriving()) })
 const renders = openRenders({
   // While the page starts, the lock of its song may not be there yet.
   open: async () => [...await openSongs(), Number(tab.song)],
@@ -926,6 +928,7 @@ const audio = createAudio({
   onRenew: renewed,
   onLoading: () => songLoading.check(),
 })
+arriving = audio.arriving
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),

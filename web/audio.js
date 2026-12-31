@@ -5,7 +5,7 @@ import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
-import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
+import { breathe, CHUNK, chunks, mixPlan, planMaterial, planPlaces, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
@@ -27,10 +27,13 @@ export const SHED = {
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
-// Play waits for the recordings of this many seconds. The others arrive much faster than the song plays.
-const SOON_S = 10
+// How often to look for recordings that did not arrive in time, in seconds of the song.
+const LATE_S = 0.25
+const LATE = 'Some recordings are still loading, so you do not hear them yet.'
 // Two for each of `MAX_OUTLETS` in engine/outlets.blood.
 const SONG_CHANNELS = 32
+// Seconds read after a part of a recording, for the filter that brings it to another rate.
+const EDGE_S = 0.5
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -83,6 +86,21 @@ export async function convert(sample, rate) {
   const result = await decodeWithWorker({ sample: { rate: sample.rate, channels: stereo.channels } }, rate)
   if (!result.ok) throw Error(result.error)
   return result.sample
+}
+
+/**
+ * The same for a part of a sample as `samplePart` gives it, which has `EDGE_S` more than the seconds up to `to`. Undefined if only the
+ * whole sample can be converted: one with more channels, or a part that does not begin at its start.
+ */
+export async function convertStart(part, rate, to) {
+  if (!needsConversion(part, rate)) return part
+  if (part.at || part.channels.length > 2) return
+  const { channels } = await convert({ rate: part.rate, channels: part.channels }, rate)
+  const frames = Math.max(1, Math.round((part.frames * rate) / part.rate))
+  // The filter also hears what comes after a frame, so the last of them are not right yet.
+  const good = part.channels[0].length === part.frames ? frames : Math.floor((to * rate) / CHUNK) * CHUNK
+  if (!good) return
+  return { rate, frames, at: 0, channels: channels.map((data) => data.subarray(0, good)) }
 }
 
 /** The browser only mixes: at another rate, Chrome would draw straight lines between the samples, which dulls the sound. */
@@ -234,13 +252,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let heardAt = 0
   // The samples of the newest whole plan.
   let used = new Set()
-  // The last whole plan that needed more of them, by which those needed first are known.
-  let newest = null
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
   const uploads = createUploads({
-    load: (id) => load(id, context.sampleRate),
+    load: (id, soon) => load(id, context.sampleRate, soon),
     request,
+    playing: () => playing,
     playhead: () => playing ? position : startsAt ?? position,
     changed: () => onLoading(),
     makeRoom(id) {
@@ -248,6 +265,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
     readers: READERS,
   })
+  // Where the song was when it last looked for recordings that are late, and how often in a row it found one.
+  let looked = 0
+  let late = 0
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
@@ -412,8 +432,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       made = message.made
       playing = message.playing
       heardAt = performance.now()
+      if (playing) listenForLate()
+      else late = 0
       onState(message)
     }
+  }
+
+  /** Says so when the song has come to a recording that has not arrived. One that is a moment late is not worth a word. */
+  function listenForLate() {
+    if (Math.abs(position - looked) < LATE_S) return
+    looked = position
+    late = uploads.missing(position, 0).length ? late + 1 : 0
+    if (late === 2) report(LATE)
   }
 
   /**
@@ -492,8 +522,6 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function sendPlan(plan, serial) {
     // Read before it is sent, because sending may hand its memory over.
     const places = wholePlan(plan) && planPlaces(plan)
-    const coming = new Set(uploads.arriving())
-    if (places && [...places.keys()].some((id) => !uploads.has(id) || coming.has(id))) newest = plan.slice()
     const hasCells = plan[19] > 0
     const waitForRooms = !!places && plan[11] > 0
     const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
@@ -522,8 +550,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
-  async function load(id, rate) {
-    const sample = processed(id) ?? (await store.sample(id))
+  /** The sample at the engine's rate. Of a long one it may give only a part with the seconds `soon`; see `createUploads`. */
+  async function load(id, rate, soon) {
+    const made = processed(id)
+    const part = !made && soon && store.samplePart && (await store.samplePart(id, soon[0], soon[1] + EDGE_S, CHUNK))
+    if (part) {
+      const start = await convertStart(part, rate, soon[1])
+      if (start) return start
+    }
+    const sample = made ?? (await store.sample(id))
     return sample && convert(sample, rate)
   }
 
@@ -837,14 +872,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       startsAt = at
       if (opening && !port) return [{ key: 'engine' }]
       const list = []
-      const arriving = uploads.arriving()
-      if (arriving.length && newest) {
-        const soon = samplesSoon(newest, at, SOON_S)
-        for (const id of arriving) if (soon.has(id)) list.push({ key: `sample ${id}` })
-      }
+      for (const { id, there } of uploads.missing(at)) list.push({ key: `sample ${id}`, steps: there })
       if (whole && sender?.waits()) list.push({ key: 'plan' })
       return list
     },
+
+    /** Whether the engine still gets recordings, also those that Play does not wait for. */
+    arriving: () => uploads.arriving().length > 0,
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
     playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
