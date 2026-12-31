@@ -48,8 +48,8 @@ pub struct StartLevels {
     was: Vec<(f64, f64)> = []
 }
 
-priv const LISTEN_LEVELS: u32 = 271
-priv const STOP_LEVELS: u32 = 272
+priv const LISTEN_LEVELS: u32 = 281
+priv const STOP_LEVELS: u32 = 282
 priv const LEVELS_W: f64 = 640.0
 priv const LEVELS_PAGE: u64 = 8
 priv const LEVELS_ROW: f64 = 26.0

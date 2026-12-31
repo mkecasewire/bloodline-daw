@@ -1747,7 +1747,7 @@ seconds and stable track id. Ignore only removes a row from this report.
 ### A first balance
 
 "First balance…" (`app/start_levels.blood`) uses the same worker with the `advice_balance_*` functions of `advice.wasm`, which have the
-signatures of the check. Request `271` listens and `272` stops. `app_start_levels(h, progress, json)` answers like `app_mix_check`;
+signatures of the check. Request `281` listens and `282` stops. `app_start_levels(h, progress, json)` answers like `app_mix_check`;
 the rows are `advice.Heard`, the mix first. Each has the loudness of a track after its fader, shares of its spectrum, and loudness and
 peak of up to 1,024 stretches of the song. `advice/balance.blood` guesses the parts and works out the moves in the app, so that a
 corrected guess or another amount needs no new listening.

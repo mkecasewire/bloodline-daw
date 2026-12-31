@@ -19,7 +19,7 @@ priv fn balance_rig() -> Rig {
 priv fn open_levels(mut r: Rig) {
     r.click_on(0, "Project menu")
     r.click_on(0, "First balance…")
-    assert r.m.menu is .StartLevels && r.m.effects.view_of().any({ x => x.0 == 271 })
+    assert r.m.menu is .StartLevels && r.m.effects.view_of().any({ x => x.0 == 281 })
     let ids = [t.id for t in r.m.song.project().tracks]
     assert r.m.levels_heard(0.5, []) && r.m.levels_start.progress == 0.5
     assert !r.m.levels_heard(1.0, std.bytes.of_str("[")) && !r.m.levels_heard(1.0, std.bytes.of_str(report([heard_row(3, -20.0)])))
@@ -74,7 +74,7 @@ test "closing leaves no trace, and what was heard and chosen is there again" {
     let _ = on(mut r.m, .StartLevels { msg: .Open }, ui.Cmds.new())
     assert !r.m.trying_levels() && r.m.levels_start.running
     let _ = on(mut r.m, .StartLevels { msg: .Stop }, ui.Cmds.new())
-    assert !r.m.levels_start.running && r.m.effects[r.m.effects.len() - 1].0 == 272 && !r.m.levels_heard(0.5, [])
+    assert !r.m.levels_start.running && r.m.effects[r.m.effects.len() - 1].0 == 282 && !r.m.levels_heard(0.5, [])
 }
 
 test "volume lanes, groups, own low cuts and a Main that moves by itself stay as they are" {
