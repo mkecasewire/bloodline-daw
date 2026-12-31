@@ -44,6 +44,7 @@ import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -79,7 +80,7 @@ import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './p
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
-import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
@@ -132,6 +133,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
+  bloodsynthPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -232,6 +234,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   groove: 279,
+  keyNames: 306,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -361,7 +364,7 @@ const projectPicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
-const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
 let ui = null
 let revision = 0n
@@ -986,7 +989,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
-clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
+clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
 // When it was there, on the audio clock.
 let songSeen = 0
@@ -1091,7 +1094,7 @@ const freezer = createFreezer({
   make: renderPart,
   prepareHardware: rows => chooseReturn(rows, {
     recorder, context: audio.context(), midiOut, delay: recorder?.opened() ? recordingDelay() : 0,
-    settings: inputSettings(), remember: rememberInput,
+    settings: inputSettings(), inputName, remember: rememberInput,
   }),
   ready: async () => {
     syncPlugins()
@@ -1847,6 +1850,8 @@ function perform(effect, argument) {
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.mixJob:
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
+    case EFFECT.bloodsynthPage:
+      return window.open(argument ? 'bloodsynth/LICENSE.txt' : 'https://github.com/LordEmonad/bloodsynth', '_blank', 'noopener')
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
@@ -1904,6 +1909,7 @@ function perform(effect, argument) {
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
+    case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.hearChord:
@@ -4970,7 +4976,8 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  const build = document.querySelector('meta[name="build"]')?.content ?? binary.build ?? true
+  const rows = (await store.songs(build)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
   function list(rows) {
     const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
@@ -5065,7 +5072,7 @@ async function saveBackup(versions, progress, signal) {
       sounds: await mySounds.file(),
       templates,
       template: ownTemplates.file,
-      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
+      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), motion: settings.get('motion'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -5179,6 +5186,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)

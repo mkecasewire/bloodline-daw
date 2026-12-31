@@ -1,0 +1,43 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The deep values: what only the advanced panel shows. Each goes from 0 to 1 like a parameter,
+/// and rests at a value that changes nothing, so a sound that never heard of them stays the same.
+namespace drip
+
+pub const DEEP: u64 = 2208
+
+/// Who owns which: operators, motion, effects, pattern, playing, drum machine. Those below `D_PATTERN` belong
+/// to a sound, and the rest to your song.
+pub const D_FM: u64 = 0
+
+pub const D_MOTION: u64 = 192
+
+pub const D_STUDIO: u64 = 320
+
+pub const D_PATTERN: u64 = 384
+
+pub const D_EASE: u64 = 608
+
+/// The value that changes nothing.
+pub fn deep_rest(id: u64) -> f32 {
+    if id < D_MOTION { return fm_rest(id) }
+    if id < D_STUDIO { return motion_rest(id) }
+    if id < D_PATTERN { return studio_rest(id) }
+    if id < D_EASE { return 0.0 }
+    if id < 640 { return ease_rest(id) }
+    0.0
+}
+
+pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
+    if id < 0 || id >= 2208 || !std.f32.is_finite(value) { return }
+    let i = id.to_u64()
+    let v = std.f32.clamp(value, 0.0, 1.0)
+    if v == e.deep[i] { return }
+    e.deep[i] = v
+    if i < D_MOTION { e.new_patch = 1 } else if i < D_STUDIO { e.motion.wake(e.deep) }
+
+}
+
+/// Whether a deep value belongs to a sound. The quality sits among them, but goes with your computer.
+pub fn deep_of_sound(id: u64) -> bool { id < D_PATTERN && id != D_STUDIO + S_QUALITY }
