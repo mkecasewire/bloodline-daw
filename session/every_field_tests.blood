@@ -1,0 +1,196 @@
+/// Takes every field of a project and of a track through a kept undo step, by itself.
+namespace session
+
+priv fn field_device(id: u32) -> Device { Device { id, kind: catalog.SYNTH, on: true, params: [0.5], samples: [id] } }
+
+priv fn field_lane(value: f64) -> Lane { Lane { target: 1, param: 0, points: [Point { beat: 1.0, value }] } }
+
+priv fn field_motion(depth: f64) -> Motion { Motion { param: 0, shape: 0, beats: 4.0, depth } }
+
+priv fn field_macro(value: f64) -> Macro { Macro { slot: 0, name: "M", value, moves: [] } }
+
+// A track with something in every field. Another `n` changes them all.
+priv fn full_track(n: u32) -> Track {
+    let x = n.to_f64()
+    Track {
+        id: n
+        name: "T$n"
+        colour: n
+        gain: x / 8.0
+        pan: x / 9.0
+        mute: n == 1
+        solo: n == 1
+        kind: n
+        group: n
+        sends: [Send { id: n, to: 9, gain: 0.5 }]
+        instrument: .Some(field_device(n))
+        effects: [field_device(n)]
+        lanes: [field_lane(x)]
+        motions: [field_motion(x)]
+        macros: [field_macro(x)]
+        delay: x / 100.0
+        frozen: .Some(Frozen { sample: n, seconds: 1.0, bpm: Tempo.steady(90.0) })
+        side: .Some(if n == 1 { .A } else { .B })
+        layer: .Some(Layer { of: n })
+        output: .Some(OutputPair { id: n, pair: 1 })
+        bend_range: .Some(n)
+        joined: .Some(Joined { set: n })
+        locked: .Some(n == 1)
+    }
+}
+
+priv fn bare_track() -> Track { Track { id: 0, name: "", colour: 0, gain: 0.0, pan: 0.0, mute: false, solo: false } }
+
+// The same for a project.
+priv fn full_project(n: u32) -> Project {
+    let x = n.to_f64()
+    Project {
+        name: "P$n"
+        bpm: Tempo.steady(100.0 + x)
+        beats_per_bar: Meter.steady(n + 2)
+        loop_on: n == 1
+        loop_start: x
+        loop_end: x + 8.0
+        metronome: n == 1
+        master_gain: x / 4.0
+        tracks: [full_track(n)]
+        clips: [Clip { id: n, track: 1, sample: 1, name: "C", start: x, offset: 0.0, dur: 1.0, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }]
+        main_effects: [field_device(n)]
+        main_lanes: [field_lane(x)]
+        main_motions: [field_motion(x)]
+        main_macros: [field_macro(x)]
+        rows: [Row { id: n, name: "R" }]
+        cells: [Cell { row: n, track: 1, clip: .None }]
+        markers: [Marker { id: n, beat: x, name: "V", colour: 0 }]
+        tuning: .Some(Tuning { name: "U$n", keys: [440.0] })
+        others: [Other { device: n, shows_b: true, kept: Settings { params: [x], samples: [], plugin: .None } }]
+        throws: n
+        video: .Some(Video { name: "F$n", size: 1.0, start: 0.0 })
+        key: .Some(SongKey { tonic: n, scale: 0 })
+        crossfader: .Some(Crossfader { place: x / 10.0 })
+        links: [FaderLink { id: n, name: "L", colour: 0, tracks: [1, 2] }]
+        chords: [SongChord { beat: x, length: 1.0, root: 0, kind: 0, bass: 0 }]
+        lyrics: [LyricLine { text: "La $n" }]
+        details: .Some(SongDetails { title: "D$n" })
+        credits: .Some(Credits { artist: "A$n" })
+        to_dos: [ToDo { id: n, beat: x, text: "Do" }]
+        mixes: [Mix { id: n, name: "X", gain: 1.0, effects: [], macros: [], tracks: [] }]
+        mix_devices: [field_device(n)]
+        last_mix: .Some(LastMix { id: n, times: 1 })
+        sheet: .Some(Sheet { singer: n })
+        take_books: [TakeBook { sample: n, shown: [1] }]
+        imports: [ImportList { name: "I$n", lines: [] }]
+        next_id: 100 + n
+    }
+}
+
+priv fn bare_project() -> Project {
+    Project { name: "", bpm: Tempo.steady(60.0), beats_per_bar: Meter.steady(7), loop_on: false, loop_start: 0.0, loop_end: 1.0, metronome: false, master_gain: 0.0, tracks: [], clips: [], next_id: 1 }
+}
+
+// `t` with one field after the other from `other`. A new field does not compile until it stands here twice: it then also needs
+// something in `full_track`, and its lines in `TrackPatch`.
+priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
+    let Track {
+        id, name, colour, gain, pan, mute, solo, kind, group, sends, instrument, effects, lanes, motions, macros, delay, frozen, side, layer
+        output, bend_range, joined, locked
+    } = other.clone()
+    [
+        ("id", Track { id, ..t.clone() })
+        ("name", Track { name, ..t.clone() })
+        ("colour", Track { colour, ..t.clone() })
+        ("gain", Track { gain, ..t.clone() })
+        ("pan", Track { pan, ..t.clone() })
+        ("mute", Track { mute, ..t.clone() })
+        ("solo", Track { solo, ..t.clone() })
+        ("kind", Track { kind, ..t.clone() })
+        ("group", Track { group, ..t.clone() })
+        ("sends", Track { sends, ..t.clone() })
+        ("instrument", Track { instrument, ..t.clone() })
+        ("effects", Track { effects, ..t.clone() })
+        ("lanes", Track { lanes, ..t.clone() })
+        ("motions", Track { motions, ..t.clone() })
+        ("macros", Track { macros, ..t.clone() })
+        ("delay", Track { delay, ..t.clone() })
+        ("frozen", Track { frozen, ..t.clone() })
+        ("side", Track { side, ..t.clone() })
+        ("layer", Track { layer, ..t.clone() })
+        ("output", Track { output, ..t.clone() })
+        ("bend_range", Track { bend_range, ..t.clone() })
+        ("joined", Track { joined, ..t.clone() })
+        ("locked", Track { locked, ..t.clone() })
+    ]
+}
+
+// The same for a project, with `full_project` and `ProjectDelta`.
+priv fn each_project_field(p: Project, other: Project) -> Vec<(str, Project)> {
+    let Project {
+        name, bpm, beats_per_bar, loop_on, loop_start, loop_end, metronome, master_gain, tracks, clips, main_effects, main_lanes, main_motions
+        main_macros, rows, cells, markers, tuning, others, throws, video, key, crossfader, links, chords, lyrics, details, credits, to_dos, mixes
+        mix_devices, last_mix, sheet, take_books, imports, next_id
+    } = other.clone()
+    [
+        ("name", Project { name, ..p.clone() })
+        ("bpm", Project { bpm, ..p.clone() })
+        ("beats_per_bar", Project { beats_per_bar, ..p.clone() })
+        ("loop_on", Project { loop_on, ..p.clone() })
+        ("loop_start", Project { loop_start, ..p.clone() })
+        ("loop_end", Project { loop_end, ..p.clone() })
+        ("metronome", Project { metronome, ..p.clone() })
+        ("master_gain", Project { master_gain, ..p.clone() })
+        ("tracks", Project { tracks, ..p.clone() })
+        ("clips", Project { clips, ..p.clone() })
+        ("main_effects", Project { main_effects, ..p.clone() })
+        ("main_lanes", Project { main_lanes, ..p.clone() })
+        ("main_motions", Project { main_motions, ..p.clone() })
+        ("main_macros", Project { main_macros, ..p.clone() })
+        ("rows", Project { rows, ..p.clone() })
+        ("cells", Project { cells, ..p.clone() })
+        ("markers", Project { markers, ..p.clone() })
+        ("tuning", Project { tuning, ..p.clone() })
+        ("others", Project { others, ..p.clone() })
+        ("throws", Project { throws, ..p.clone() })
+        ("video", Project { video, ..p.clone() })
+        ("key", Project { key, ..p.clone() })
+        ("crossfader", Project { crossfader, ..p.clone() })
+        ("links", Project { links, ..p.clone() })
+        ("chords", Project { chords, ..p.clone() })
+        ("lyrics", Project { lyrics, ..p.clone() })
+        ("details", Project { details, ..p.clone() })
+        ("credits", Project { credits, ..p.clone() })
+        ("to_dos", Project { to_dos, ..p.clone() })
+        ("mixes", Project { mixes, ..p.clone() })
+        ("mix_devices", Project { mix_devices, ..p.clone() })
+        ("last_mix", Project { last_mix, ..p.clone() })
+        ("sheet", Project { sheet, ..p.clone() })
+        ("take_books", Project { take_books, ..p.clone() })
+        ("imports", Project { imports, ..p.clone() })
+        ("next_id", Project { next_id, ..p.clone() })
+    ]
+}
+
+// Whether a step from `a` to `b` leads back and forth again, written as JSON and read before each way.
+priv fn kept_step_leads(a: Project, b: Project) -> bool {
+    let d = diff_projects(a, b)
+    let p = b.clone()
+    for want in [a.clone(), b.clone()] {
+        d = std.json.decode<ProjectDelta>(std.json.encode(d)) catch { std.json.Bad { .. } => return false }
+        apply_delta(mut p, mut d)
+        if p != want { return false }
+    }
+    true
+}
+
+test "undoing a kept step of one field leaves all other fields of the project and the track alone" {
+    let p = full_project(1)
+    let songs: Vec<(str, Project)> = []
+    for other in [full_project(2), bare_project()] { songs.append_move(each_project_field(p, other)) }
+    for other in [full_track(2), bare_track()] {
+        for (name, t) in each_track_field(p.tracks[0], other) { songs.push(("track $name", Project { tracks: [t.clone()], ..p.clone() })) }
+    }
+    // A field that is the same in both would prove nothing.
+    let same = [name.clone() for (name, x) in songs if x == p]
+    std.test.assert_eq("fields that did not change", std.text.join(same, ", "), "")
+    let lost = [name.clone() for (name, x) in songs if !kept_step_leads(p, x) || !kept_step_leads(x, p)]
+    std.test.assert_eq("fields that lose something", std.text.join(lost, ", "), "")
+}
