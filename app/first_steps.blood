@@ -530,9 +530,9 @@ pub fn draw_first_steps(mut v: ui.View<Msg>, m: Model) {
     v.stack("tour", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         if m.tours.place is .Some((px_, py, pw, ph)) {
             frame_around(mut v, m, px_ - 4.0, py - 4.0, pw + 8.0, ph + 8.0, 1.0, WHITE)
-            frame_around(mut v, m, px_ - 3.0, py - 3.0, pw + 6.0, ph + 6.0, 3.0, ON)
+            frame_around(mut v, m, px_ - 3.0, py - 3.0, pw + 6.0, ph + 6.0, 3.0, LINK)
         }
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 2.0, border: .Some(rgb(ON)), corners: .Sharp, overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 2.0, border: .Some(rgb(LINK)), corners: .Sharp, overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(w), h: px(h), style: frame }) { mut v =>
             write(mut v, tour_words(tour_key(tour)), 14.0, 10.0, w - 130.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             let count = if ended { tour_words("finished") } else { tour_words2("count", "${m.tours.at + 1}", "$steps") }

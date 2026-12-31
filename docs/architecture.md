@@ -4113,7 +4113,12 @@ other. The clip, note and song map colours are mixed from the track colour, so `
 
 - A new colour goes in `app/theme.blood` with a light value nothing else has, and gets a row in `SHADES`, and in `INKS` if
   text in it needs another one. `web/appearance.test.mjs` fails for a colour anywhere else in `app/`, or without a row.
+- `ON` and `RED` are grounds for white text and too dark for a mark on black. Bars, lines and marks use `LINK` and `SIGNAL`, a
+  chosen row has an edge (`chosen_edge`), a chosen stretch a line at each end (`picked_span`), and a held key `KEY_DOWN` where it
+  may be black. Text on these is `ON_LINK`. `app/themes_tests.blood` calculates the contrast in all themes.
 - `web/style.css` holds the few colours the page needs as variables, for each theme. The same test compares them.
+  So do `player/style.css`, which follows the choice made in the app, and the page of `web/listening-page.js`, which follows the
+  computer of whoever listens.
 - A colour that is in no table, such as one halfway through a fade, has its lightness turned around.
 
 `web/appearance.js` keeps the choice, follows the computer's theme if that is chosen, and sets `data-theme` and `--size` on

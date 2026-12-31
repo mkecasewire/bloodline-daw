@@ -1067,7 +1067,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
     let h = 62.0 + ITEM_H * FIND_ROWS.to_f64()
     panel(mut v, m, (m.w - FIND_W) / 2.0, std.f64.min(80.0, m.h / 8.0), FIND_W, h) { mut v =>
         v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
             let spec = ui.FieldSpec { h: px(34.0), style, font: .Some(ui.Font.sized(14.0, 0)) }
             v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
             v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
@@ -1095,6 +1095,7 @@ priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
         let pad = ui.Insets { left: 10.0, top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad
         })
         v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })

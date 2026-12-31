@@ -219,7 +219,7 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
     let kind = device_name(x)
     let left = if narrow { 0.0 } else { SWITCH_W }
     v.stack_at("effect", id.to_u64(), ui.Box { w: px(w), h: px(LIST_ROW) }) { mut v =>
-        if chosen { block(mut v, 0.0, 0.0, w, LIST_ROW, rgb(ON)) }
+        if chosen { block(mut v, 0.0, 0.0, w, LIST_ROW, rgb(ON_EDGE)); block(mut v, 1.0, 1.0, w - 2.0, LIST_ROW - 2.0, rgb(ON)) }
         let ink = if chosen { WHITE } else if on { TEXT } else { OFF_TEXT }
         if on && catalog.turns_down(x.kind) {
             let most = w - left - 6.0
@@ -227,8 +227,8 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
             block(mut v, left + 2.0, LIST_ROW - 4.0, std.f64.round(most * std.f64.min(1.0, m.looks.cut(id) / CUT_RANGE)), 3.0, rgb(if chosen { WHITE } else { SIGNAL }))
         }
         if !narrow {
-            block(mut v, 5.0, 6.0, 7.0, 7.0, rgb(if chosen { WHITE } else { BUTTON_EDGE }))
-            if on != chosen { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(ON)) } else if !on { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(FIELD)) }
+            block(mut v, 5.0, 6.0, 7.0, 7.0, rgb(if chosen { CHALK } else { BUTTON_EDGE }))
+            if on != chosen { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(if chosen { ON } else { LINK })) } else if !on { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(FIELD)) }
         }
         write(mut v, if narrow { short_kind(kind) } else { kind.clone() }, left + 2.0, 1.0, w - left - 2.0, 14.0, ink, ui.Font.sized(if narrow { 10.0 } else { 11.0 }, 0))
         let clear = invisible(mut v)

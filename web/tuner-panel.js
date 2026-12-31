@@ -59,7 +59,7 @@ export function openTuner(context, settings) {
       #tuner-stats { margin-top: 8px }
       #tuner-strings { list-style: none; padding: 0; gap: 4px; margin: 10px 0 0 }
       #tuner-strings li { flex: 1; padding: 4px 0; border: 1px solid var(--soft-rule); text-align: center }
-      #tuner-strings [aria-current] { background: var(--on); color: var(--white-ink); font-weight: 700 }
+      #tuner-strings [aria-current] { background: var(--on); border-color: var(--on-edge); color: var(--white-ink); font-weight: 700 }
       #tuner-error { color: var(--red-ink) }
       #tuner p { margin: 10px 0 0 }
     </style>

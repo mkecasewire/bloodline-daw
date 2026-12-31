@@ -816,7 +816,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     let id = x.id
     let chosen = d.device == id
     let along = !chosen && m.chosen_effects().contains(id)
-    let bg = fill(mut v, if chosen { ON } else if along { ROW_PICKED } else { FIELD })
+    let bg = row_fill(mut v, if chosen { ON } else if along { ROW_PICKED } else { FIELD }, chosen || along)
     let ink = if chosen { WHITE } else if x.on { TEXT } else { DIM_TEXT }
     let name = device_name(x)
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
@@ -1394,9 +1394,9 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         let (a, b) = (std.f64.round(hx - out.x) - 8.0, std.f64.round(hy - out.y) - 8.0)
                         let chosen = band == d.band
-                        block(mut v, a, b, 17.0, 17.0, rgb(if on { if chosen { ON } else { LINK } } else { BUTTON_EDGE }))
+                        block(mut v, a, b, 17.0, 17.0, rgb(if on { LINK } else if chosen { OFF_TEXT } else { BUTTON_EDGE }))
                         if !chosen { block(mut v, a + 1.0, b + 1.0, 15.0, 15.0, rgb(WHITE)) }
-                        write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { WHITE } else if on { ON } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
+                        write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { ON_LINK } else if on { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
                     }
                 }
             }

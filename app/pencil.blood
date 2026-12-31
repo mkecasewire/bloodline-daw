@@ -457,7 +457,7 @@ priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
             v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
-                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
+                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(LINK)) }
                 pencil_times(mut v, p, pw, ph)
                 write(mut v, "Draw the wave", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
@@ -534,9 +534,9 @@ priv fn paint_pencil(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     block(mut v, 0.0, 0.0, w, h, rgb(FIELD))
     if p.chosen is .Some((from, to)) && p.select {
         // From between the first sample and the one before to between the last and the next.
-        let a = std.f64.clamp(((from.to_f64() - 0.5) / rate - p.left) / p.span * w, 0.0, w)
-        let b = std.f64.clamp(((to.to_f64() - 0.5) / rate - p.left) / p.span * w, 0.0, w)
-        for side in 0..sides { if !p.one_side || side == p.side { block(mut v, a, side.to_f64() * tall, std.f64.max(1.0, b - a), tall, ui.Color.mix_srgb(rgb(FIELD), rgb(ON), 0.35)) } }
+        let a = ((from.to_f64() - 0.5) / rate - p.left) / p.span * w
+        let b = ((to.to_f64() - 0.5) / rate - p.left) / p.span * w
+        for side in 0..sides { if !p.one_side || side == p.side { picked_span(mut v, a, std.f64.max(a + 1.0, b), 0.0, w, side.to_f64() * tall, tall, ui.Color.mix_srgb(rgb(FIELD), rgb(ON), 0.35)) } }
     }
     let peaks: Vec<session.Peak> = Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
     let near = p.span <= READ_SPAN && holds_wave(p)
@@ -561,7 +561,7 @@ priv fn paint_pencil(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
             let x = (i.to_f64() / rate - p.left) * w / p.span
             let y = mid - std.f64.clamp(p.now[side][i - p.first].to_f64() * p.tall, -1.0, 1.0) * half
             let fresh = p.now[side][i - p.first] != p.was[side][i - p.first]
-            if x >= 0.0 && x <= w { block(mut v, std.f64.round(x - size / 2.0), std.f64.round(y - size / 2.0), size, size, rgb(if fresh { ON } else { TEXT })) }
+            if x >= 0.0 && x <= w { block(mut v, std.f64.round(x - size / 2.0), std.f64.round(y - size / 2.0), size, size, rgb(if fresh { LINK } else { TEXT })) }
         }
     }
 }

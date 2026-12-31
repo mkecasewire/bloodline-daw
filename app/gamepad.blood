@@ -341,9 +341,9 @@ priv const GAMEPAD_PLACES: [(u64, f64, f64, f64, f64); 16] = [
 
 priv fn draw_stick(mut v: ui.View<Msg>, x: f64, y: f64, down: bool, across: f64, along: f64) {
     block(mut v, x, y, 52.0, 52.0, rgb(BUTTON_EDGE))
-    block(mut v, x + 1.0, y + 1.0, 50.0, 50.0, rgb(if down { ON } else { WHITE }))
+    block(mut v, x + 1.0, y + 1.0, 50.0, 50.0, rgb(if down { LINK } else { WHITE }))
     let moved = across != 0.0 || along != 0.0
-    block(mut v, x + 18.0 + across * 16.0, y + 18.0 + along * 16.0, 16.0, 16.0, rgb(if moved && !down { LINK } else { WAVE }))
+    block(mut v, x + 18.0 + across * 16.0, y + 18.0 + along * 16.0, 16.0, 16.0, rgb(if down { ON_LINK } else if moved { LINK } else { WAVE }))
 }
 
 priv fn draw_gamepad_button(mut v: ui.View<Msg>, m: Model, button: u64, left: f64, top: f64, w: f64, h: f64, text: str) {
@@ -354,10 +354,10 @@ priv fn draw_gamepad_button(mut v: ui.View<Msg>, m: Model, button: u64, left: f6
     v.stack_at("button", button, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
         v.stack("face", ui.Box { w: px(w), h: px(h) }) { mut v =>
             let edge = if at == button { 2.0 } else { 1.0 }
-            let ink = if g.held[button] && !trigger { WHITE } else { TEXT }
+            let ink = if g.held[button] && !trigger { ON_LINK } else { TEXT }
             if !stick {
                 block(mut v, 0.0, 0.0, w, h, rgb(if at == button { LINK } else { BUTTON_EDGE }))
-                block(mut v, edge, edge, w - 2.0 * edge, h - 2.0 * edge, rgb(if g.held[button] && !trigger { ON } else { WHITE }))
+                block(mut v, edge, edge, w - 2.0 * edge, h - 2.0 * edge, rgb(if g.held[button] && !trigger { LINK } else { WHITE }))
                 if trigger { block(mut v, edge, h - 5.0, (w - 2.0 * edge) * g.moved[button - 2], 4.0, rgb(LINK)) }
                 write(mut v, if text.is_empty() { if button == 8 { "Select" } else { "Start" } } else { text }, 1.0, h / 2.0 - if trigger { 9.0 } else { 7.0 }, w - 2.0, 14.0,
                     if text.is_empty() && !g.held[button] { DIM_TEXT } else { ink }, ui.Font.aligned(11.0, 0, .Center))

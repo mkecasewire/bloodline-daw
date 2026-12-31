@@ -351,7 +351,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
                 if i == np.active {
                     v.stack("active", ui.Box { w: .Fill, h: px(NOTE_LINE_H) }) { mut v =>
                         let style = v.style(ui.Style {
-                            bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp
+                            bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp
                             color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0)
                         })
                         let spec = ui.FieldSpec { w: .Fill, h: px(NOTE_LINE_H), style, font: .Some(small) }
