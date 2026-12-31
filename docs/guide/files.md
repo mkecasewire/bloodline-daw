@@ -99,9 +99,15 @@ The count and size at the bottom still include hidden files.
 Drag a name onto the arrangement to reuse the whole recording, even if you trimmed the
 original clip. Double-click to add it at the start marker on an empty or new track.
 
+Hold **Ctrl** (**Cmd** on a Mac) and click more names to select several, or **Shift** to select all up to there. With the keyboard, hold
+**Shift** and use the up and down arrows. The triangle then plays them one after the other, and below it **To tracks** puts each on a new
+track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove** asks and then removes those that the song does not need.
+
 A blue bar marks files used by audio clips. **Remove unused** asks before clearing unused
 audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
 stay. This does not delete the originals on your computer.
+
+A file that a tool made from a clip has the name of the track in front, such as **Voice - Correct pitch**.
 
 ## Use the built-in sounds
 

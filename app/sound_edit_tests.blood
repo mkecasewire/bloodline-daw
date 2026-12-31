@@ -24,7 +24,7 @@ test "an edit runs without a panel, applies itself and is one undo step" {
     let before = r.m.song.project().clips.clone()
     press_on(mut r, "Reverse", 0)
     assert r.m.menu is .None && r.m.effects == [(67, 0.0)] && r.m.notice == "Reverse…"
-    assert job_request(r.m) == "{\"tool\":\"Reverse\",\"clip\":$clip,\"settings\":{\"edit\":\"Reverse\"}}"
+    assert job_request(r.m) == "{\"tool\":\"Reverse\",\"clip\":$clip,\"settings\":{\"edit\":\"Reverse\"},\"track\":\"A\"}"
     // Another menu does not stop it.
     r.m.menu = .Keys
     r.m.effects.clear()

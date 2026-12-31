@@ -368,6 +368,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
         Command { name: "Fit to a length…", msg: .FitLength { msg: .Open }, lanes: true },
         Command { name: "Go to the previous part", keys: "Shift+Page Up", msg: .Part { msg: .Step { next: false } }, lanes: true },
+        Command { name: "Go to the next gap in the recordings", msg: .Gap { later: true }, lanes: true },
+        Command { name: "Go to the previous gap in the recordings", msg: .Gap { later: false }, lanes: true },
         Command { name: "Go to the next part", keys: "Shift+Page Down", msg: .Part { msg: .Step { next: true } }, lanes: true },
         Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
         Command { name: "Follow: centre the playhead", msg: .View { action: .Centre } },

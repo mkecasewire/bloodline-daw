@@ -8,10 +8,13 @@ priv const ALIGN_DONE: u32 = 111
 
 priv const ALIGN_W: f64 = 420.0
 priv const ALIGN_H: f64 = 128.0
+/// So little before the song is no more than rounding, in seconds.
+priv const EARLY_S: f64 = 0.0005
+priv const MOST_ROOM: f64 = 1000.0
 
 /// Commands of the Line up panel.
 @derive(Copy, Eq)
-pub enum AlignAction { Start, Cancel }
+pub enum AlignAction { Start, Cancel, MakeRoom }
 
 /// What the Line up panel knows about aligning selected clips to the first one.
 pub struct AlignState {
@@ -20,6 +23,10 @@ pub struct AlignState {
     pub note: str = ""
     pub ref_id: u32 = 0
     pub target_ids: Vec<u32> = []
+    /// How far each clip belongs after the first one, in seconds, while one of them would have to begin before the song.
+    offsets: Vec<f64> = []
+    /// The bars that the song would have to move back for that.
+    bars: u32 = 0
 }
 
 priv fn picked_audio_clips(m: Model) -> Vec<u32> {
@@ -30,6 +37,7 @@ priv fn on_align(mut m: Model, action: AlignAction) {
     match action {
         .Start => start_align(mut m)
         .Cancel => cancel_align(mut m)
+        .MakeRoom => make_room(mut m)
     }
 }
 
@@ -107,6 +115,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
     let ref_s = session.beats_to_seconds(ref_clip.start, bpm)
     let moves: Vec<(u32, f64)> = []
     let any_flipped = false
+    let earliest: f64 = 0.0
     for i in 0..ids.len() {
         let id = ids[i]
         if id != m.aligning.target_ids[i] || ok[i] != 1 || !offsets_s[i].is_finite() || !confidences[i].is_finite() {
@@ -118,6 +127,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
             m.stale = true
             return false
         }
+        earliest = std.f64.min(earliest, ref_s + offsets_s[i])
         let target_s = std.f64.max(0.0, ref_s + offsets_s[i])
         let target_beat = session.seconds_to_beats(target_s, bpm)
         if !target_beat.is_finite() {
@@ -132,6 +142,20 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
         moves.push((id, target_beat))
         if flipped[i] != 0 { any_flipped = true }
     }
+    if earliest < -EARLY_S {
+        let bar_s = m.bars().at(0.0) * 60.0 / m.bpm().at(0.0)
+        let bars = std.f64.clamp(std.f64.ceil((-earliest - EARLY_S) / bar_s), 1.0, MOST_ROOM)
+        m.aligning.running = false
+        m.aligning.progress = 0.0
+        m.aligning.offsets = offsets_s.to_vec()
+        m.aligning.bars = bars.to_u32()
+        m.aligning.note = "Nothing was moved: a clip would have to begin before the song."
+        m.notice = m.aligning.note.clone()
+        m.menu = .Align
+        m.stale = true
+        return false
+    }
+    let still = moves.view_of().all({ x => m.song.clip(x.0) is .Some(c) && (x.1 - c.start).abs() < 0.000001 })
     if !m.song.set_clip_starts(moves) {
         m.aligning.running = false
         m.aligning.progress = 0.0
@@ -148,13 +172,45 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
         m.notice = m.aligning.note.clone()
         m.menu = .Align
     } else {
-        m.aligning.note = "Lined up ${ids.len()} clip${if ids.len() == 1 { "" } else { "s" }} to the first."
+        m.aligning.note = if still { "The clips were lined up already. Nothing was moved." } else { lined_up(ids.len()) }
         m.notice = m.aligning.note.clone()
         m.menu = .None
     }
     m.ask(ALIGN_DONE, 1.0)
     m.stale = true
     true
+}
+
+priv fn lined_up(n: u64) -> str { "Lined up ${counted(n, "clip")} to the first." }
+
+// Moves the whole song back by some bars and then lines up, as one undo step.
+priv fn make_room(mut m: Model) {
+    let x = m.aligning.clone()
+    if x.running || x.bars == 0 { return }
+    cancel_align(mut m)
+    m.song.begin()
+    let moved = m.song.ripple(.Insert, 0.0, x.bars.to_f64() * m.bars().at(0.0)) && m.song.set_clip_starts(late_starts(m, x))
+    if !moved {
+        m.song.cancel()
+        m.notice = "The song could not be moved back. Nothing was moved."
+        return
+    }
+    m.song.commit()
+    m.clamp_view()
+    m.notice = "Moved the song back by ${counted(x.bars.to_u64(), "bar")}. ${lined_up(x.target_ids.len())}"
+}
+
+// Where the clips belong now; none if one is gone or still has no room.
+priv fn late_starts(m: Model, x: AlignState) -> Vec<(u32, f64)> {
+    let .Some(first) = m.song.clip(x.ref_id) else { return [] }
+    let from = session.beats_to_seconds(first.start, m.bpm())
+    let out: Vec<(u32, f64)> = []
+    for i in 0..x.target_ids.len() {
+        let at = from + x.offsets[i]
+        if at < -EARLY_S { return [] }
+        out.push((x.target_ids[i], session.seconds_to_beats(std.f64.max(0.0, at), m.bpm())))
+    }
+    out
 }
 
 priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
@@ -180,6 +236,7 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()
+                if x.bars > 0 && !x.running { button(mut v, "room", "Move the song back by ${counted(x.bars.to_u64(), "bar")}", .On, 200.0, 26.0, false, Msg.Align { action: .MakeRoom }) }
                 if x.running {
                     button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Align { action: .Cancel })
                 } else {

@@ -103,3 +103,18 @@ test "Cancelling Line up clears running state and asks the host to stop" {
     assert !r.m.aligning.running && r.m.menu is .None
     assert r.m.effects.contains((110, 0.0))
 }
+
+test "Line up says that a clip would begin before the song, and moves the song back by a bar when asked" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let before = r.m.song.project().to_owned()
+    r.m.picked = [clips[0], clips[1]]
+    on_align(mut r.m, .Start)
+    // Half a second before a clip that begins with the song.
+    assert !align_apply(mut r.m, [clips[1]], [1], [-0.5], [0.9], [0])
+    assert r.m.notice.contains("Nothing was moved") && r.m.song.project() == before
+    r.redraw()
+    r.press_button("Move the song back by 1 bar")
+    assert align_clip_start(r, clips[0]) == 4.0 && (align_clip_start(r, clips[1]) - 3.0).abs() < 1e-9 && align_clip_start(r, clips[2]) == 8.0
+    assert r.m.song.undo() && r.m.song.project() == before
+}

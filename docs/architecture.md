@@ -2293,7 +2293,9 @@ place in `track_rows` with a height of 0, as in a folded group, and `desk_tracks
 one rule: nothing hidden stays selected, and a hidden track on which an edit put the selected clips shows again. An edit that must
 reach hidden tracks goes through `asks_first`. None of it is in the project. The kept views belong to a song but not to its file:
 request `251` tells the page to take them with `app_track_views`, and `web/track-views.js` keeps them in the settings by the
-number of the song and gives them back through `app_use_track_views` after a song was opened.
+number of the song and gives them back through `app_use_track_views` after a song was opened. Folded tracks are kept in the same
+way (`app/kept_folds.blood`, request `431`), and so are the gaps in recordings (`app/recording_gaps.blood`): `web/recorder.js` counts them and
+the page gives them to `app_use_gaps`. Request `430` saves the files of `app_files_to_save`.
 
 `app/chord_name.blood` names chords for the editor and the panel to play. The kinds of `notes.Quality` come from there, and
 `MORE_CHORDS` adds the others. `name_held` tries every held key as the root and takes the cheapest reading in the key of the song.

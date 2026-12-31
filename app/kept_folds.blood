@@ -1,0 +1,38 @@
+/// Folded tracks and groups that stay folded after a reload. They belong to a song but not to its saved file, so the page keeps
+/// them, as it does the kept views; see `app/track_views.blood`.
+namespace app;
+
+// Asks the host to keep which tracks are folded.
+const KEEP_FOLDED: u32 = 431
+
+priv fn folded_tracks(m: Model) -> Vec<u32> { [t.id for t in m.song.project().tracks if m.is_folded(t.id)] }
+
+/// Has the page keep them after a change, once it has given back those from before.
+pub fn Model.check_folded(mut m: Model) {
+    let .Some(kept) = m.kept_folds else { return }
+    let now = folded_tracks(m)
+    if now == kept { return }
+    m.kept_folds = .Some(now)
+    m.ask(KEEP_FOLDED, 0.0)
+}
+
+/// Writes the ids of the folded tracks if `out` is long enough; returns how many there are.
+@export("app_folded")
+pub fn app_folded(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = folded_tracks(s.model)
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}
+
+/// Folds the tracks that `app_folded` named when the song was open before. Call it after a song was opened, also with none.
+@export("app_use_folded")
+pub fn app_use_folded(handle: u64, ids: [u32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for t in [t.id for t in s.model.song.project().tracks] { if ids.any({ x => x == t }) { s.model.set_height(t, FOLD_H) } }
+    s.model.kept_folds = .Some(folded_tracks(s.model))
+    s.model.clamp_view()
+    s.model.stale = true
+}

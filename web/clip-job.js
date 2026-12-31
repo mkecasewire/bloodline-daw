@@ -88,10 +88,10 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
     else worker.postMessage({ settings, rate, channels, offset, dur })
   }
 
-  function start({ tool, clip, settings }) {
+  function start({ tool, clip, settings, track = '' }) {
     stop()
     return new Promise((resolve) => {
-      const job = current = { tool, clip, resolve }
+      const job = current = { tool, clip, track, resolve }
       progress(0)
       run(job, settings).catch((error) => {
         if (job !== current) return
@@ -111,7 +111,8 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      imported = await importSample(result.settings?.name ?? job.tool, sample)
+      const name = result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
+      imported = await importSample(job.track ? `${job.track} - ${name}` : name, sample)
       if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
         throw Error('The clip could not be replaced')
       }
@@ -211,8 +212,8 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       const audio = sample && await store.sample(sample)
       return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line }
     },
-    async importSample(tool, sample) {
-      const id = await importSample(tool === 'invert' ? 'Turn upside down' : tool, sample)
+    async importSample(name, sample) {
+      const id = await importSample(name, sample)
       return { id, cancel: () => ui().exports.app_import_cancel(ui().handle, id) }
     },
     replace(clip, id, offset, dur, sample) {

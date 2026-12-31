@@ -221,6 +221,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
+    if grab is .File { sample } && (t.shift || t.cmd) { m.pick_file_too(sample, t.shift); return }
     // Ctrl copies a folded clip from anywhere.
     if grab is .Body { clip } && t.cmd && m.in_folded_row(clip) { grab = .Header { clip } }
     if grab is .Room { id, .. } && m.hold_room(id, t) { return }
@@ -743,7 +744,7 @@ priv fn release(mut m: Model, t: Touch) {
 
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
-        .File { sample } => m.select_file(sample, true)
+        .File { sample } => { m.files_picked.clear(); m.select_file(sample, true) }
         .Builtin { index } => m.select_builtin(index)
         .OwnSound { id } => m.use_sound(id, false)
         .Header { clip } => click_clip(mut m, d, clip)

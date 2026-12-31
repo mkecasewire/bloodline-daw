@@ -208,6 +208,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        .RemoveFiles => question(mut v, m, "Remove ${counted(m.files_picked.len(), "file")}?", "What the song or undo needs stays. You cannot undo removal.", "Remove files", Msg.ManyFiles { msg: .Remove })
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }

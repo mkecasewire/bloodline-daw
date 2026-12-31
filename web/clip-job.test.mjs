@@ -307,3 +307,11 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
 })
+
+test('a new recording has the name of its track in front', async (t) => {
+  const { jobs, imported } = setup(t)
+  globalThis.Worker = WebWorker
+  await jobs.start({ ...request, track: 'Voice' })
+  await jobs.apply()
+  assert.equal(imported[0].tool, 'Voice - Turn upside down')
+})

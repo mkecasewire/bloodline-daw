@@ -93,6 +93,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
                 if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if quiet { rgb(DARK) } else { rgb(TEXT) }) }
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - if marked { MARK_W + 2.0 } else { 2.0 }, picked, quiet))
+                if !m.gaps.is_empty() && !m.is_folded(t.id) { paint_gaps(mut v, m, c, y, tall) }
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c, blends)
                 add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut fades)

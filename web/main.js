@@ -115,6 +115,7 @@ import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
 import { roomBands, roomState } from './room.js'
 import { readSet } from './set-reader.js'
+import { zipSamples } from './save-files.js'
 import { openSettings } from './settings.js'
 import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -329,6 +330,8 @@ const EFFECT = {
   exportPicture: 226,
   keepStandIns: 220,
   keepViews: 251,
+  saveFiles: 430,
+  keepFolded: 431,
   launch: 154,
   setList: 272,
   stageView: 330,
@@ -408,6 +411,10 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const trackViews = openTrackViews(settings)
+// Which tracks are folded, and the gaps in the recordings: three numbers each, as `app_use_gaps` takes them.
+const foldedTracks = openTrackViews(settings, 'foldedTracks')
+const recordingGaps = openTrackViews(settings, 'recordingGaps')
+const keptWithSong = [trackViews, foldedTracks, recordingGaps]
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
@@ -2290,6 +2297,8 @@ function perform(effect, argument) {
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.keepViews:
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
+    case EFFECT.keepFolded: return foldedTracks.keep(store.song(), [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_folded(ui.handle, ptr, length))])
+    case EFFECT.saveFiles: return enqueue(savePickedFiles)
     case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.stageView:
@@ -3431,6 +3440,7 @@ async function keepTake() {
       made.push([await importSample(`${name}${mine.names[i]}`, sample), sample])
     }
     if (!endTake(made.map(([id]) => id), recording)) show('Not every recording fitted on its track. You find them under Project audio.')
+    keepGaps(made.map(([id]) => id), recording)
     await keepRecordings(made)
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -3440,6 +3450,16 @@ async function keepTake() {
     }
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
   }
+}
+
+/** Remembers where sound is missing in new recordings, and has their clips show it. */
+function keepGaps(ids, { rate, gaps }) {
+  if (!gaps.length) return
+  const rows = ids.flatMap((id) => gaps.flatMap(({ at, frames }) => [id, at / rate, frames / rate]))
+  if (!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))) return
+  recordingGaps.keep(store.song(), [...recordingGaps.of(store.song()), ...rows])
+  status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Edit audio, goes from one to the next.')
+  ui.wake()
 }
 
 /** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed. */
@@ -4120,6 +4140,20 @@ const hydrogen = connectHydrogen({ app: () => ui, lend, pull, status, enqueue, b
 
 // The controller of the REAPER project that is being saved.
 let reaperSave = null
+
+/** Saves the files selected in Project audio, as WAV files in one ZIP. */
+async function savePickedFiles() {
+  const files = JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_files_to_save(ui.handle, ptr, length))) || '[]')
+  status('Saving the files…')
+  try {
+    const { file, missing } = await zipSamples(files, (id) => store.sample(id))
+    download(file, `${fileTitle(songTitle(ui.handle)) || 'Bloodline'} audio.zip`)
+    status(missing.length ? `Saved ${files.length - missing.length} of ${files.length} files. Their audio is missing: ${missing.join(', ')}.` : `Saved ${files.length} files.`)
+  } catch (error) {
+    status('')
+    show(`The files were not saved: ${error.message}`)
+  }
+}
 
 async function saveReaperProject() {
   const { exports, handle } = ui
@@ -5751,10 +5785,12 @@ function replaceSong(json = withHiddenApp(projectJson)) {
   return loadInto(ui.handle, withHiddenApp(projectJson)) && loadInto(ui.handle, json)
 }
 
-/** Gives the app the kept views of the open song. */
+/** Gives the app the kept views of the open song, its folded tracks and the gaps in its recordings. */
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+  lend(ui.exports, [Uint32Array.from(foldedTracks.of(store.song()))], (ptr, length) => ui.exports.app_use_folded(ui.handle, ptr, length))
+  lend(ui.exports, [Float64Array.from(recordingGaps.of(store.song()))], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))
 }
 
 /** Tells the app when the stored files of the open song were recorded. */
@@ -5850,7 +5886,7 @@ async function catchIdea(what) {
     const old = store.song()
     if (what !== 1) await emptySong()
     if (what !== 2) name = ideaName(new Date())
-    else if (await store.deleteSong(old)) trackViews.keep(old, [])
+    else if (await store.deleteSong(old)) keptWithSong.forEach((kept) => kept.keep(old, []))
     else show('That song is open in another tab, so it was not deleted.')
   } catch (error) {
     show(error.message)
@@ -5902,7 +5938,7 @@ async function songs(effect, id) {
       if (id === store.song() && store.writable()) await saveCurrent()
       const before = new Set((await store.songs()).map((x) => x.id))
       await store.copySong(id)
-      for (const x of await store.songs()) if (!before.has(x.id)) trackViews.copy(id, x.id)
+      for (const x of await store.songs()) if (!before.has(x.id)) keptWithSong.forEach((kept) => kept.copy(id, x.id))
     }
     const inUse = 'That song is open in another tab. Close it there first.'
     if (effect === SONGS.rename) {
@@ -5910,7 +5946,7 @@ async function songs(effect, id) {
       if (!(await store.renameSong(id, new TextDecoder().decode(name)))) throw Error(inUse)
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
-    if (effect === SONGS.remove) trackViews.keep(id, [])
+    if (effect === SONGS.remove) keptWithSong.forEach((kept) => kept.keep(id, []))
     // The list shows the last saved name and length.
     if (effect === SONGS.list) await saveNow()
   } catch (error) {

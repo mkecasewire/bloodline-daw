@@ -617,6 +617,7 @@ pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     if id == 0 || id != s.model.preview.sample || !position.is_finite() || position < 0.0 { return }
+    if !playing && s.model.next_file() { s.model.stale = true; return }
     if s.model.song.sample(id) is .Some(x) {
         s.model.preview.position = std.f64.min(position, x.seconds())
         s.model.preview.playing = playing
