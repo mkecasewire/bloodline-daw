@@ -91,8 +91,8 @@ export function buildSingleTrackPlan(plan, trackId, { unity = false } = {}) {
   for (const l of parsed.lanes) {
     const [what, index, param, count] = l.row
     if (what === 0 && index === trackIdx) {
-      // Keep track delay (param 2); skip volume/pan if caller keeps them on the DAWproject channel.
-      if (!unity || param === 2) keptLanes.push({ row: [0, 0, param, count], points: l.points })
+      // Keep the delay (param 2) and how far the pitch wheel bends (4); skip volume/pan if caller keeps them on the DAWproject channel.
+      if (!unity || param === 2 || param === 4) keptLanes.push({ row: [0, 0, param, count], points: l.points })
     } else if (what === 1 && deviceMap.has(index)) {
       keptLanes.push({ row: [1, deviceMap.get(index), param, count], points: l.points })
     } else if (what === 3 && index === trackIdx) {

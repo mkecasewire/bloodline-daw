@@ -172,6 +172,12 @@ test('buildSingleTrackPlan and buildSingleClipPlan produce valid isolated plans'
   assert.equal(single[22], 0) // center pan
   assert.equal(single[15], 1) // 1 clip
 
+  // The levels stay outside, but not how far the pitch wheel bends.
+  const wide = Float64Array.from([...plan, 0, 1, 0, 1, 0, 1, 4, 1, 0, 0.5, 0, 12])
+  wide[17] = wide[18] = 2
+  const kept = buildSingleTrackPlan(wide, 20, { unity: true })
+  assert.deepEqual([kept[17], kept[18], ...kept.slice(-6)], [1, 1, 0, 0, 4, 1, 0, 12])
+
   const clipPlan = buildSingleClipPlan([3, 104, 0, 0, 0.5, 1, 0, 0, 0.5], 120)
   assert.equal(clipPlan[8], 1)
   assert.equal(clipPlan[15], 1)

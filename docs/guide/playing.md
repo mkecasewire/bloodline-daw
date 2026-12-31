@@ -228,7 +228,9 @@ are kept with the notes. A clip that has them shows thin curves over its notes: 
 the middle, vibrato and pressure from the bottom up. To take them out, right-click the clip and choose
 **Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
-### Choose how far the wheel bends
+The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Choose how far the wheel bends
 
 Leads often bend by seven or twelve semitones. Open the instrument and click **Bend 2 st** at the top, or click **±2 st** beside
 the [pitch bend under the notes](notes.md). Choose from 1 to 24 semitones, up and down alike. In a narrow window, right-click the
@@ -237,8 +239,6 @@ track and choose **Choose how far the pitch wheel bends…**.
 This counts for the whole track, while you play, in recordings and in exports. Bends that are in its notes already change with
 it. A layer bends as far as the track whose notes it plays. A plugin or a synth outside the computer has a range of its own,
 which you set there. The curve stays, so you can go back at any time.
-
-The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## Press harder for more
 
