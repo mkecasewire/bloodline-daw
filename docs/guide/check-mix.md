@@ -5,26 +5,26 @@
 ## See the mix
 
 Choose **Finish and share › Meters** in the project menu, or search for **Meters** with **Ctrl+K**. Play the song.
-The panel stays open in the arrangement, the mixer and the launcher while you turn knobs.
+The panel stays open in the [arrangement](words.md#arrangement), the [mixer](words.md#mixer) and the [launcher](words.md#launcher) while you turn knobs.
 
-- **Main** shows the whole mix. **Chosen track** shows the track you select, after its volume, and follows when you
+- **Main** shows the whole mix. **Chosen track** shows the [track](words.md#track) you select, after its volume, and follows when you
   select another one.
-- The dark square is the stereo picture. An upright line is mono. The wider the cloud, the wider the sound. Below it,
+- The dark square is the [stereo](words.md#stereo) picture. An upright line is [mono](words.md#mono). The wider the cloud, the wider the sound. Below it,
   **Correlation** near +1 is almost mono. Below 0, some sounds get lost in mono.
 - The large graph shows bass on the left and treble on the right. The areas are the sound now, the thick line is the slow
   average and the thin line the highest so far. Under it you read the **strongest tone** with its key.
-- The lower graph shows the loudness of the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 LUFS.
+- The lower graph shows the loudness of the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 [LUFS](words.md#lufs).
 - **Start again** clears the lines and measures from nothing. Playing from the beginning measures the loudness anew.
 
 To find out where two sounds fight, pick a track with the arrows beside **Compare with**. A second line shows it, a
-red bar marks where both are loud, and the text names the frequencies. Turn one of them down there with an **Equaliser**.
+red bar marks where both are loud, and the text names the [frequencies](words.md#frequency). Turn one of them down there with an **Equaliser**.
 
 **Listen to** changes what you hear: **Mono**, only **Left**, only **Right**, or the **Difference**, which is what
 gets lost in mono.
 
 **As on** plays the mix as other people may hear it: on a **Phone**, a **Laptop** or a **Kitchen radio**, in a **Car**, a
 **Large room** or a **Club**, on **Earphones** or with **One ear**. The line below says what to listen for in each place.
-A bass that is gone on the phone needs some sound above 350 Hz, for example from a **Saturator**.
+A bass that is gone on the phone needs some sound above 350 [Hz](words.md#hz), for example from a **Saturator**.
 
 Press **Shift+Q** to go from one place to the next, and after the last one back to the mix. It also works while **Meters** is closed.
 The small speakers also distort loud sound a little, as real ones do.
@@ -42,19 +42,19 @@ The **Playing** column measures what you’ve played since the last reset.
 
 - **Now** and **Last three seconds** follow the music. **Whole song** gives
   the overall loudness in LUFS. **Range** shows how much that loudness varies.
-- **True peak** estimates the highest level, including between samples.
+- **True peak** estimates the highest level, including between [samples](words.md#sample).
   **Stereo correlation** shows how closely the channels match. Negative
   readings can mean some sounds disappear in mono.
 - The graph shows bass on the left and treble on the right.
 
 Click **Measure the song** to fill the **Exported file** column without saving
-a file. Check its true peak. The panel warns above −1 dBTP.
+a file. Check its true [peak](words.md#peak). The panel warns above −1 dBTP.
 Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](finish.md).
 
 ## Check the mix
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
-track, then lists what could be a problem, such as clipping, clicks at a clip edge, hum, or bass
+track, then lists what could be a problem, such as [clipping](words.md#clipping), clicks at a [clip](words.md#clip) edge, hum, or bass
 that gets lost in mono. Each line says what you can try.
 
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
@@ -65,7 +65,7 @@ change the song, click **Check again**. These are hints. Your ears decide.
 Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
 lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
 
-Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your solos.
+Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your [solos](words.md#solo).
 **Ducker** uses the first track to turn down the second. **Dynamic EQ** reduces the band they share.
 You can also try **EQ cut**,
 **Pan apart** or **Up an octave**. Undo takes back one change at a time. After each change, Bloodline measures again and reports whether it helped.
@@ -93,10 +93,10 @@ Open the project menu and choose **Finish and share › Match a song…** to bri
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
 computer. A file opened directly in **Match a song…** is only measured on your computer.
 It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
-and the suggested settings for an equaliser, a compressor and a limiter.
+and the suggested settings for an equaliser, a [compressor](words.md#compressor) and a [limiter](words.md#limiter).
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.
-Click **Add to Main** to place the three effects at the end of **Main** as one undo step.
+Click **Add to Main** to place the three [effects](words.md#effect) at the end of **Main** as one undo step.
 You can adjust them afterwards like any other effects. Running **Match a song…** again and
 clicking **Add to Main** replaces only the three effects it added before, leaving your
 other effects on **Main** alone.
@@ -110,7 +110,7 @@ else. A microphone can find the notes that boom.
 2. Hold a microphone where your head is when you mix. Set the speakers as loud as you usually do. Click **Start** and allow the microphone.
 3. A rising tone comes from the left speaker, then from the right, at first very softly. Keep still. Then move the microphone a little to
    the left, and to the right, as the panel says. **Stop** or **Close** ends the tone at once.
-4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 dB too loud here".
+4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 [dB](words.md#db) too loud here".
 
 Tick **Even it out while listening** to turn those peaks down. From then on a button at the bottom says **Room evened out**. Click it to
 hear the room as it is. Measure again when you move the speakers or your chair.
@@ -124,7 +124,7 @@ between them.
   [Preferences: Audio](app) can change that.
 - Some computers report one output for the speakers and the headphone socket. Then also switch it off yourself.
 
-- Only what you hear changes. Exports, recordings, frozen tracks and meters stay as they are, and nothing leaves your computer.
+- Only what you hear changes. Exports, recordings, [frozen](words.md#freeze) tracks and meters stay as they are, and nothing leaves your computer.
 - Up to six bands for each speaker turn peaks down. Notes that vanish stay as they are, because turning them up helps little: move your
   chair or the speakers instead. Above 500 Hz nothing changes.
 - A cheap microphone is good enough below 500 Hz. Bluetooth headsets and microphones that remove noise are not.

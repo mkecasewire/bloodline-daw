@@ -3,12 +3,12 @@
 [First song and guide index](README.md) · [Ideas, drummer and drum steps](ideas.md) · [Swing and groove](groove.md) · [Choose an instrument](instruments.md)
 
 Three instruments play drums. The **drum machine** plays recordings, the **drum synth** calculates electronic drums, and **Acoustic
-drums** calculates a kit in a room. All of them play the same keys, so a beat fits each one. For a beat without
+drums** calculates a kit in a room. All of them play the same keys, so a [beat](words.md#beat) fits each one. For a beat without
 drawing it yourself, see [Ideas, drummer and drum steps](ideas.md).
 
 ## Drum machine: build a kit
 
-**Drum machine** has 16 pads on MIDI keys 36 to 51. Press a pad to hear it and to choose it. It is louder
+**Drum machine** has 16 pads on [MIDI](words.md#midi) keys 36 to 51. Press a pad to hear it and to choose it. It is louder
 towards its top edge. Each pad shows its sound and its key, and lights up when the song or a key plays it.
 Beside the pads are the settings of the chosen one.
 
@@ -26,7 +26,7 @@ hand percussion, from **Conga and bongos** to **Claves and wood**. See **Play ha
 - If some could not be made, or the song was closed too early, press **Make them** below the pads.
 - **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
-To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes **Sample**. In the
+To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes [**Sample**](words.md#sample). In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
 
 To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
@@ -44,10 +44,10 @@ that the folder has nothing for keeps its sound.
 To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
-another one or **clear** it. Copies and swaps take the automation of the pad along.
+another one or **clear** it. Copies and swaps take the [automation](words.md#automation) of the pad along.
 **Find similar…** and **Try the next one** there [look for other sounds like it](sounds.md).
 
-Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
+Each pad can use up to eight layers. The strip shows which [velocities](words.md#velocity) play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
 Fill every layer in use to avoid silent hits.
 Normally harder hits choose higher layers. At first all share the strengths evenly. The bar below the strip goes from the softest hit, 1, to
@@ -59,7 +59,7 @@ through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
 **Cut previous** stops an earlier hit on the same pad.
 
-Press **All pads** to set the level and pan of all of them side by side.
+Press **All pads** to set the level and [pan](words.md#pan) of all of them side by side.
 
 ## Draw a kick
 
@@ -70,7 +70,7 @@ last note, and those of **Level curve** to change how it fades. **Length** and *
 - Every key plays the same kick. Turn on **Follow the keys** to play bass lines with it, and **Stop with the key** to end each note
   when you let go.
 - **Click** is the knock at the beginning, made of noise, a short tone or both. **Drive** makes the kick heard on small speakers.
-- **To Sampler…** makes a recording of the kick and puts it into a Sampler, on the next free pad of a drum machine or into
+- **To Sampler…** makes a recording of the kick and puts it into a [Sampler](words.md#sampler), on the next free pad of a drum machine or into
   **My sounds**. The Kick maker stays as it is.
 
 ## Drum synth: make electronic drums
@@ -79,7 +79,7 @@ last note, and those of **Level curve** to change how it fades. **Length** and *
 recordings: each pad calculates its drum. Pick one of the sixteen kits, then choose a pad and change it. **Model** says what makes
 the sound. All models have the same settings:
 
-- **Pitch** moves the drum up or down by semitones. **Fall** starts the hit higher and lets it drop, which turns a low tone into a kick.
+- [**Pitch**](words.md#pitch) moves the drum up or down by [semitones](words.md#semitone). **Fall** starts the hit higher and lets it drop, which turns a low tone into a kick.
 - **Decay** is the time until the hit has died away. **Tone** goes from dark to bright.
 - **Noise** adds noise, such as the wires of a snare. **Snap** makes the front harder, and **Drive** makes the drum fuller and rougher.
 - **Character** is something else in each model:
@@ -127,19 +127,19 @@ and the tuning of the song leave them alone.
 
 ## Play hand percussion
 
-Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
+Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a [track](words.md#track) with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
 
 - Try **Maqsum**, **Saidi** or **Malfuf** for the contrast between low and high strokes on a darbuka. **Samai thaqil** and **Curcuna** use ten eighth notes.
 - Try **Dadra**, **Rupak** or **Teentaal** for tabla. Each counted pulse takes one eighth note here. Listen for the low drum dropping away in the lighter groups.
-- **Son clave** and **Rumba clave** run for two bars. In 3-2 the three strokes come first. In 2-3 they come second. **Agbadza bell** has seven strokes over twelve pulses.
+- **Son clave** and **Rumba clave** run for two [bars](words.md#bar). In 3-2 the three strokes come first. In 2-3 they come second. **Agbadza bell** has seven strokes over twelve pulses.
 
-At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
+At the beginning of an empty [arrangement](words.md#arrangement) the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the [clip](words.md#clip) to hear how the end leads into the next cycle.
 
-To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
+To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and [attack](words.md#attack). Put them on separate pads or layers.
 
 ## Fill a row with hits
 
-On a track with a drum machine or a sampled drum kit, turn on **Draw** and drag along a row. Every step of the grid gets a hit,
+On a track with a drum machine or a sampled drum kit, turn on **Draw** and drag along a row. Every step of the [grid](words.md#grid) gets a hit,
 and those that are there stay as they are. The whole drag is one step to undo. For one long hit, hold **Alt** while you
 drag, or drag the right end of a hit. Other instruments always draw one long note.
 
@@ -147,13 +147,13 @@ drag, or drag the right end of a hit. Other instruments always draw one long not
 
 Open the notes of a clip on a track with a drum machine or a sampled drum kit, and click **Steps** at the top of the
 editor. Each row is a pad and each square a step. **Notes** goes back. Both show the same notes, so you can change
-between them at any time. In the launcher, you can do this while the clip plays.
+between them at any time. In the [launcher](words.md#launcher), you can do this while the clip plays.
 
 - Click a square to set a hit and drag up or down for its strength. Drag along the row to fill its empty steps. Right-click clears it. A click on a step that is set
   only chooses it.
 - The panel on the left changes the chosen step: **Strength**, **Chance**, **Timing** (earlier or later) and **Hits**, which makes
   a roll of 2, 3, 4 or 6. Each hit of a roll plays by chance on its own.
-- A hit between two steps is a narrower mark in its place. It stays there until you change that step. If the clip swings, a new hit
+- A hit between two steps is a narrower mark in its place. It stays there until you change that step. If the clip [swings](words.md#swing), a new hit
   on an off-beat step swings along.
 - **Length** makes a row shorter than the clip. It then repeats to the end of the clip, against the other rows, and a change
   of one step changes every round. **As long as the clip** brings the whole row back. Bloodline writes the repeats out as notes
@@ -188,20 +188,20 @@ first beat, if the kit has one, also in the clip that follows unless that is a l
 - **Leave something out** does the opposite: only the kick or only the hats go on for a moment.
 - If the clip has linked copies, choose whether all of them change or only this one.
 
-A plugin needs names for its keys first, or a kick and a snare on the usual keys. See [Name the keys](notes.md).
+A [plugin](words.md#plugin) needs names for its keys first, or a kick and a snare on the usual keys. See [Name the keys](notes.md).
 
 ## Give a drum its own track
 
-To put an effect on one drum, choose its pad and press **Own track**. To do this for every
+To put an [effect](words.md#effect) on one drum, choose its pad and press **Own track**. To do this for every
 drum that is played, open the menu of the track and choose **Sound and layers › Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
-same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
+same **Choke group** stay together on one track. Remove effects on notes, such as [Scale](words.md#scale), first.
 
 ## Tune the drums to the song
 
 A kick that rings on a note outside the key makes the bass muddy. Give the song a key with **Key of the song…** first. Then open the
 menu of the track and choose **Sound and layers › Tune to the song…**. It is in the menu of a pad too. It works for the drum
-machine, the drum synth, the acoustic drums and sampled drums with one drum on each key.
+machine, the drum [synth](words.md#synthesiser), the acoustic drums and sampled drums with one drum on each key.
 
 - Bloodline plays each drum once, silently, and shows the note it rings on. Hats, claps and most snares have **no clear pitch** and
   stay as they are.
@@ -210,7 +210,7 @@ machine, the drum synth, the acoustic drums and sampled drums with one drum on e
 - Press **Play** and compare **Before** and **After**. You hear only the drums and the bass until you switch that off.
 - **Leave** keeps one drum as it is. **Apply** changes the pitch settings of the instrument, and one undo takes all of it back.
 
-The toms of the acoustic drums share one setting, so they move together, by the middle one. For a loop, right-click the clip and choose
+The toms of the acoustic drums share one setting, so they move together, by the middle one. For a [loop](words.md#loop), right-click the clip and choose
 **Stretch › Pitch of the kick…**. It says what the kick rings on and changes nothing.
 
 ## Put a second sound under a recorded drum
@@ -226,10 +226,10 @@ A recorded kick that is too thin often gets a better one under it. **Support wit
 5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
 You get a track with a drum machine under the original, with a note for every hit. Move, delete or add notes as usual, and use the
-fader for the balance.
+[fader](words.md#fader) for the balance.
 
 If the start of the sound and that of the original cancel each other, the kick would get thinner instead of fuller. The panel says so and
-turns the sound over with a **Stereo tool** on the new track. **Add under it** keeps the original. **Replace it** mutes the original track.
+turns the sound over with a **Stereo tool** on the new track. **Add under it** keeps the original. **Replace it** [mutes](words.md#mute) the original track.
 If you selected only some of its clips, those are turned down to silence instead.
 
 Low toms can be taken for kicks, and a hi-hat that is louder than a ghost note of the snare can hide it. Check quiet hits by eye.

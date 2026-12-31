@@ -3,7 +3,7 @@
 [First song and guide index](README.md) · [Keyboard and mouse shortcuts](shortcuts.md)
 
 After an update, a line at the bottom left names what was added. The buttons on this page open the place in the app. Some
-need a clip or a track first, and the line at the bottom then says which. To return here, open the project menu, choose
+need a [clip](words.md#clip) or a [track](words.md#track) first, and the line at the bottom then says which. To return here, open the project menu, choose
 **Guide** and then **Pages › What is new**.
 
 Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
@@ -15,25 +15,25 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
-- **Start in a style.** Begin with a beat, a whole song, a voice track, empty loops or one of eight styles, from house
+- **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
   and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
   See [Start from a template](templates.md).
 - **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
   audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
   drummer and drum steps](ideas.md).
-- **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the chorus,
+- **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the [chorus](words.md#chorus),
   with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).
-- **Make a whole song from eight bars.** Select 4 to 32 bars and press one button for a rough song of two and a half
+- **Make a whole song from eight bars.** Select 4 to 32 [bars](words.md#bar) and press one button for a rough song of two and a half
   minutes. Hear three proposals first, or choose another plan and change in a picture which track plays when. [Make a
   song from this…](app) See [Build the whole song](song-parts.md).
 - **Build one good take from several.** Sing a part again and again with the loop on, then drag over the best part of
   each take. Select the clip first. [Show or hide takes](app) See [Recording](recording.md).
 - **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group. [Split into
   parts…](app) See [Change and repair recordings](repair.md).
-- **Get a first balance with one button.** Bloodline listens to each track and proposes volumes, a few pans and low
+- **Get a first balance with one button.** Bloodline listens to each track and proposes volumes, a few [pans](words.md#pan) and low
   cuts. Compare before and after, and take as much of it as you like. [First balance…](app) See [Mixing](mixing.md).
-- **Open a song from Ableton Live.** Bloodline rebuilds its clips, notes, effects and automation. See [From Ableton
+- **Open a song from Ableton Live.** Bloodline rebuilds its clips, notes, [effects](words.md#effect) and [automation](words.md#automation). See [From Ableton
   Live](ableton.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or
   "gone". Thirty short answers say how to find the cause and what to press. See [Questions and answers](questions.md).
@@ -41,13 +41,13 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Make beats, chords and melodies
 
 - **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
-  changes along with the time signature. **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
+  changes along with the [time signature](words.md#time-signature). **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
   [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
   blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
-- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or
+- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its [swing](words.md#swing), once or
   every few bars, or leave all but the kick out for a moment. [Add a fill…](app) See [Drums](drums.md).
-- **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes,
+- **Put the whole song into another key.** Open **Change the key of the song…** to move the key, [chords](words.md#chord), notes,
   key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and
   undo in one step. See [Chords of the song](chords.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass
@@ -59,7 +59,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   full version and its own fill. Those in the time signature of your song come first. [Ideas](app) See [Ideas, drummer
   and drum steps](ideas.md).
 - **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood.
-  Drag one to a track or the launcher, and it fits the key of the song. [Phrases: chords, bass lines, melodies and
+  Drag one to a track or the [launcher](words.md#launcher), and it fits the key of the song. [Phrases: chords, bass lines, melodies and
   drums](app) See [Ideas, drummer and drum steps](ideas.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Edit audio › Turn into drums…**. Listen to
   each sound and choose its drum. See [Ideas, drummer and drum steps](ideas.md).
@@ -76,7 +76,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Build a beat in steps.** Click squares to place hits. [Drum steps](app) See [Ideas, drummer and drum
   steps](ideas.md).
 - **Play anything, and it fits the chords of the song.** The new effect **Follow the chords** moves every note to the
-  chord of the bar, or to its scale. Find it under **Notes** in **Effects**. See [Chords of the song](chords.md).
+  chord of the bar, or to its [scale](words.md#scale). Find it under **Notes** in **Effects**. See [Chords of the song](chords.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys,
   also with a capo. [Chords to play: guitar, ukulele and piano](app) See [Chords of the song](chords.md).
 - **Play any chord in a rhythm.** The new effect on notes **Rhythm** plays held chords as offbeats, a reggae skank, a
@@ -98,7 +98,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or
   lowest note, or every second one. Find it under **Notes** in **Effects**. See [Effects on notes](note-effects.md).
 - **Play without wrong notes.** The effect on notes **Scale** moves every key to the nearest one that fits.
-  **Arpeggiator**, **Chord**, **Pitch**, **Random**, **Velocity**, **Note length** and **Note echo** change what you
+  [**Arpeggiator**](words.md#arpeggiator), **Chord**, [**Pitch**](words.md#pitch), **Random**, [**Velocity**](words.md#velocity), **Note length** and **Note echo** change what you
   play and what your clips hold too. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Make a new beat from a loop.** Bloodline cuts the loop at its hits and puts them in another order. [New beat from
   this loop…](app) See [Find and keep sounds](sounds.md).
@@ -109,7 +109,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Write as tablature…](app) See [Sheet music](sheet-music.md).
 - **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
   C5. Chords, keys, sheets and the tuner follow, and you can type names that way. See [Writing notes](notes.md).
-- **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
+- **Read the names of the drums in every kit.** Drum kits of [SoundFonts](words.md#soundfont), kits of your own recordings and named drum [plugins](words.md#plugin) show their drums
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
   **Change all…** and **Quantise all** take every open clip, the strip under the notes shows them all, and one undo
@@ -124,7 +124,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Bend one note and leave the others.** Draw the pitch of a single note over it, or let it slide into the next one.
   Keyboards that tell your fingers apart (MPE) play and record that, too. [Draw the pitch of single notes, on or
   off](app) See [Writing notes](notes.md).
-- **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel. It
+- **Make a part swing.** Give notes or the pieces of a loop a ready [groove](words.md#groove), or click another clip to take its feel. It
   also works for the hi-hat alone, for the notes you selected and for cells of the launcher. [Groove…](app) See [Swing
   and groove](groove.md).
 - **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
@@ -137,19 +137,19 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Draw bends and pedal under the notes.** Open the notes of a clip first. [Show pitch bend under the notes](app) See
   [Writing notes](notes.md).
 - **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes
-  or chords on a MIDI keyboard or computer keys. [Step by step](app) See [Writing notes](notes.md).
+  or chords on a [MIDI](words.md#midi) keyboard or computer keys. [Step by step](app) See [Writing notes](notes.md).
 - **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads
   by name. Open the notes of a clip first. [Fold: only the keys that are used, on or off](app) See [Writing
   notes](notes.md).
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list,
-  or mark key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) See
+  or mark key switches, which then stay where they are when you [transpose](words.md#transpose) or [quantise](words.md#quantise). [Name the keys…](app) See
   [Writing notes](notes.md).
 - **Turn a recording into notes.** Hum a melody or tap a beat and play it with any instrument. [Turn into notes…](app)
   See [Writing notes](notes.md).
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or
   drop an `.abc` file. Its chords can play along. [Paste a tune in ABC notation…](app) See [Open songs from other
   programs](import.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names,
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
@@ -161,7 +161,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Save notes as sheet music.** The file opens in notation programs. [Export sheet music of the song](app) See [Sheet
   music](sheet-music.md).
 - **Write in 6/8, 7/8 or 12/8.** Click **4/4** at the top to choose a time signature, or type your own, such as 11/8.
-  Type 3+2+2/8 to choose where the metronome is louder. [Time signature: another, or its accents…](app) See [Time and
+  Type 3+2+2/8 to choose where the [metronome](words.md#metronome) is louder. [Time signature: another, or its accents…](app) See [Time and
   tempo](time.md).
 - **Play a song in another tuning.** Choose quarter tones, just intonation, an old temperament or a Scala file, and
   every instrument but the drums follows it. [Tuning of the song…](app) See [Other tunings](tunings.md).
@@ -182,7 +182,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   or of the loop now gets the nearest one. Read more in [Tablets, pens and phones](touch.md).
 - **Move a slider from where it stands.** With a finger, the sliders of effects and dialogs no longer jump to the place that you touch, so a
   tap changes nothing. The mouse still sets the value that you click.
-- **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its
+- **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 [semitones](words.md#semitone) for its
   track. MIDI files with wide bends come in and go out whole. See [Play an instrument](playing.md).
 - **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with
   the pointer, the number keys or a MIDI keyboard. [Chord pads](app) See [Play an instrument](playing.md).
@@ -193,7 +193,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend
   and shape the sound, and each button can learn something else. [Play with a game controller](app) See [Play an
   instrument](playing.md).
-- **Play any instrument with the pointer.** Two octaves of keys are now below every instrument, and they show the
+- **Play any instrument with the pointer.** Two [octaves](words.md#octave) of keys are now below every instrument, and they show the
   notes that sound. [Keys below the instrument on or off](app) See [Choose an instrument](instruments.md).
 - **See what you are playing.** The panel to play names the chord you hold, spelled for the key of the song. The note
   editor names selected notes too. [Play an instrument](app) See [Play an instrument](playing.md).
@@ -205,14 +205,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more
   follow each finger of an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel
   or a brighter tone. [Draw the pitch of single notes, on or off](app) See [Play an instrument](playing.md).
-- **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level,
+- **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the [filter](words.md#filter) or raises the level,
   and is recorded with the notes. Open a note clip first. [Show pressure under the notes](app) See [Play an
   instrument](playing.md).
-- **Hear the keys sooner.** The piano panel names effects that add delay and lets you leave them out while you play.
+- **Hear the keys sooner.** The piano panel names effects that add [delay](words.md#latency) and lets you leave them out while you play.
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
-  or mute your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
-- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb
+  or [mute](words.md#mute) your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
+- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, [reverb](words.md#reverb)
   and chords. [Train your ears…](app) See [Practise along](practice.md).
 
 ## Sing and record
@@ -226,7 +226,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   readable. Read more in [Lyrics](lyrics.md).
 - **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
   you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
-- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, plugin instruments and synths outside the computer
+- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, plugin instruments and [synths](words.md#synthesiser) outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the
   next part can begin right where the last one ends. See [Recording](recording.md).
@@ -247,7 +247,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   clip. [Keep what I just played](app) See [Recording](recording.md).
 - **Mark the good takes.** Press **Y** or **N** while you listen or record to mark a bar as good or bad. **Use the
   best** builds one take from the marks. [Names, order and cuts of takes](app) See [Recording](recording.md).
-- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the
+- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your [audio interface](words.md#audio-interface), if the
   browser offers them. [Choose track to record](app) See [Recording](recording.md).
 - **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and
   every clip you launch. [Choose track to record](app) See [Recording](recording.md).
@@ -275,7 +275,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
   song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to
-  FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
+  FM and drums. Hold a chord with **Arpeggio** on to hear it in the [tempo](words.md#tempo) of the song. Drip Synth is by Dotan J. Nahum. Read more in
   [Choose an instrument](instruments.md).
 - **Go through the sounds of Drip Synth at one volume.** They are now about as loud as those of the other instruments. Most
   changed by a few decibels, some by up to ten. In a song that you made with one before, check the volume of its track.
@@ -300,7 +300,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   nearest thirty among the built-in ones and your own folders. On a drum pad, **Try the next one** swaps the sound
   while the beat plays. [Find sounds like the clip…](app) See [Find and keep sounds](sounds.md).
 - **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep
-  all in My sounds. They play on the FM synth, and those with tremolo, a pitch envelope or levels that change over
+  all in My sounds. They play on the FM synth, and those with tremolo, a pitch [envelope](words.md#envelope) or levels that change over
   the keyboard on **Six operators**. See [Each instrument in detail](each-instrument.md).
 - **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen
   instrument track, or on a new track if none is chosen. See [Find and keep sounds](sounds.md).
@@ -326,7 +326,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-instrument.md).
 - **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound,
   or split the keyboard between two. [Add a layer](app) See [Choose an instrument](instruments.md).
-- **Play a plugin as a layer.** Plugins and frozen tracks now sound with the keys you play and with launcher
+- **Play a plugin as a layer.** Plugins and [frozen](words.md#freeze) tracks now sound with the keys you play and with launcher
   cells, and effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own
   track. [Add a layer](app) See [Choose an instrument](instruments.md).
 - **Build an instrument from your own recordings.** Drop them all at once, and Bloodline puts each on its keys by its
@@ -336,7 +336,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   play on every computer. [Make a sampled copy of the instrument…](app) See [Choose an instrument](instruments.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its
   recordings. [Save the instrument as SFZ…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
-- **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the
+- **Make a wavetable from your own recording.** Drop a sung note or a [WAV](words.md#wav) file of waves on an [oscillator](words.md#oscillator) of the
   Wavetable, choose the part you like and play it. See [Each instrument in detail](each-instrument.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The
   sounds are calculated, and come from Bloodsynth by The Emonad Foundation. See [Each instrument in
@@ -352,7 +352,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   reeds of the Accordion. Drag in the picture, or turn the knobs. [Instrument of the track](app) See [Choose an
   instrument](instruments.md).
 - **Click the drums themselves.** **Acoustic drums** calculates a kit that rings like a real one, played with sticks,
-  brushes or mallets, and shows it from above. Click a drum or a cymbal to hear and tune it. Three faders mix the
+  brushes or mallets, and shows it from above. Click a drum or a cymbal to hear and tune it. Three [faders](words.md#fader) mix the
   microphones beside a drawing of the room. [Instrument of the track](app) See [Drums](drums.md).
 - **Build your own electronic drums.** The new instrument **Drum synth** makes kicks, snares, claps, hats and more
   without recordings. Start from one of sixteen kits. See [Drums](drums.md).
@@ -392,14 +392,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   to blend into each other. See [Choose an instrument](instruments.md).
 - **Play strings and clouds of sound.** The instruments **Strings** and **Granular** are new. [Instrument of the
   track](app) See [Choose an instrument](instruments.md).
-- **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for
+- **Shape a recording on a large picture.** The [Sampler](words.md#sampler) and Granular show it across the whole panel, with handles for
   the start, the end, the loop and the grains. The Sampler also has a filter, a pitch envelope, glide and reverse.
   [Instrument of the track](app) See [Each instrument in detail](each-instrument.md).
 - **Hold a note of your own recording.** **Find loop** in the **Sampler** finds a part that can repeat unheard, and
-  sets the loop and its crossfade. Press it again to try another one. See [Each instrument in
+  sets the loop and its [crossfade](words.md#crossfade). Press it again to try another one. See [Each instrument in
   detail](each-instrument.md).
 - **Make synths wide and moving.** The three synths play up to seven copies of a note, slide with one voice, and have
-  two LFOs, and there are twenty new sounds to start from. [Instrument of the track](app) See [Each instrument in
+  two [LFOs](words.md#lfo), and there are twenty new sounds to start from. [Instrument of the track](app) See [Each instrument in
   detail](each-instrument.md).
 - **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
   instrument and effects, or onto an instrument track to use just its notes. See [Find and keep sounds](sounds.md).
@@ -468,11 +468,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change several tracks at once.** Shift-click or Ctrl-click their names, then mute, colour or group them together.
   See [The arrangement](arrangement.md).
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in
-  the menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at
+  the menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the [grid](words.md#grid) on every track at
   the same moments. See [The arrangement](arrangement.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose
   **Edit › Colour…**. Ableton sets bring theirs. [Colour of the clips…](app) See [The arrangement](arrangement.md).
-- **Shape the level inside a clip.** Turn down a single word with a line over the waveform. Select the clip first.
+- **Shape the level inside a clip.** Turn down a single word with a line over the [waveform](words.md#waveform). Select the clip first.
   [Level line over selected clips on or off](app) See [The arrangement](arrangement.md).
 - **Cut a loop at its hits.** Then mute, move or repeat each piece. [Cut at hits…](app) See [The
   arrangement](arrangement.md).
@@ -531,7 +531,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   choose **Tracks together › Put hits on the grid**. See [The arrangement](arrangement.md).
 - **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete**
   takes an answer out of every track. See [Change and repair recordings](repair.md).
-- **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up
+- **Repair a click by drawing the wave.** See single [samples](words.md#sample) as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
@@ -560,8 +560,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the original in **Clean up**. See [Change and repair recordings](repair.md).
 - **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. See [Change and repair recordings](repair.md).
-- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the
-  level if the rebuilt peaks need headroom. [Clean up the clip…](app) See [Change and repair recordings](repair.md).
+- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under [**Peaks**](words.md#peak), and lowers the
+  level if the rebuilt peaks need [headroom](words.md#headroom). [Clean up the clip…](app) See [Change and repair recordings](repair.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…**
   for a reverb that grows and ends where the clip begins. [Swell before…](app) See [Change and repair
   recordings](repair.md).
@@ -582,7 +582,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Mix the demo song in one evening.** Twelve steps from the first listen to the finished file. Each says what you should hear and
   how to tell that you went too far. See [An evening of mixing](evening-mixing.md).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
-  Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
+  Click **+ Add** in any strip of the [mixer](words.md#mixer) and type “comp” to find every [compressor](words.md#compressor). Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
   Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
   [Measure, check and compare a mix](check-mix.md).
@@ -592,7 +592,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   several at once. [Place the tracks in a room…](app) See [Mixing](mixing.md).
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their
   own faders stay where they are. See [Mixing](mixing.md).
-- **Turn several tracks together.** Drag the volume, pan, sends or headers of chosen tracks together, and hold **Alt**
+- **Turn several tracks together.** Drag the volume, pan, [sends](words.md#send) or headers of chosen tracks together, and hold **Alt**
   for one alone. **Even spread** fans out their pans. See [Mixing](mixing.md).
 - **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and
   have any of them back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) See
@@ -609,17 +609,17 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch at the same
   loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
-  compressor and a limiter that bring it closer. [Match a song…](app) See [Measure, check and compare a
+  compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
   mix](check-mix.md).
 - **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen
   radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
   line says what to listen for. It is only for listening and never in an export. [Meters](app) See
   [Measure, check and compare a mix](check-mix.md).
-- **See the mix.** The new **Meters** show the stereo picture, a large spectrum and the loudness of the last minutes.
+- **See the mix.** The new **Meters** show the [stereo](words.md#stereo) picture, a large spectrum and the loudness of the last minutes.
   Put a second track beside it to see where the two fight. [Meters](app) See [Measure, check and compare a
   mix](check-mix.md).
 - **Find clashes.** Choose **Finish and share › Find clashes…** to hear two tracks that compete for the same
-  frequencies. Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
+  [frequencies](words.md#frequency). Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
 - **Check the mix.** Bloodline listens to the song and lists what could be a problem. [Check the mix](app) See
   [Measure, check and compare a mix](check-mix.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan
@@ -648,7 +648,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   right effects in the right order. [Ready chains of effects…](app) See [Effects](effects.md).
 - **Start every effect from ready settings.** Open an effect, click **Default** above its controls and choose what you
   need, such as **Even out a voice** or **Drums: hit harder**. See [Effects](effects.md).
-- **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting,
+- **Do what most tracks need in one effect.** **Channel strip** has a low cut, a [gate](words.md#gate), a compressor with one setting,
   four bands of tone, warmth and level, with sounds to start from for eight kinds of tracks. See [Each effect in
   detail](each-effect.md).
 - **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and
@@ -657,7 +657,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb and
   more, often with handles to drag. A meter shows the sound before and after, and how much is turned down. **Match
   level** makes the comparison fair. [Effects of the track](app) See [Effects](effects.md).
-- **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**,
+- **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it [**Sidechain**](words.md#sidechain),
   at the top right of the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app)
   See [Mixing](mixing.md).
 - **Turn several settings with one knob.** Right-click a slider and choose **Move with a macro…**, then do the same
@@ -680,7 +680,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low
   note to every kick that can follow the key of the song. See [Each effect in detail](each-effect.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices
-  and a release that adapts to the music. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  and a [release](words.md#release) that adapts to the music. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, and listen
   to what is removed with **Hear cut**. Find it under **Loudness and tone** in **Effects**. See [Each effect in
@@ -716,14 +716,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Make huge, shimmering and frozen spaces.** The new effect **Space** rings for up to a minute, brings the sound
   back an octave or a fifth away, holds a chord for ever, or cuts the tail off for big drums. See [Each effect in
   detail](each-effect.md).
-- **Make a sound wide without losing it in mono.** The new effect **Width** spreads even a mono track and shows how
+- **Make a sound wide without losing it in mono.** The new effect **Width** spreads even a [mono](words.md#mono) track and shows how
   much would be lost on one speaker. Find it under **Space and voice** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction,
   height and distance for headphones, or lets it go round in time with the song. **For speakers** checks the mix
   without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
-- **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three
-  bands, a gate, feedback and six sounds to start from. Add it in the effects of a track. See [Each effect in
+- **Distort a sound, or only a part of it.** [**Distortion**](words.md#distortion) has twelve kinds from warm to destroyed, up to three
+  bands, a gate, [feedback](words.md#feedback) and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a tape, a cassette, a record, an old
   radio or a cheap sampler. Its **Stop** slows a track to a halt. See [Each effect in detail](each-effect.md).
@@ -803,7 +803,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   groups and returns, and the top line says how many are marked. [Second output…](app) See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
-- **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
+- **Make a click for the band.** Get the metronome as a file for the stage, with a [count-in](words.md#count-in) and a calculated voice
   that names each part one bar before it begins, or with the song on the other side. [Click for the band…](app) See
   [Export](export.md).
 - **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next
@@ -871,7 +871,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Keep muted clips from other programs.** Clips that are switched off in an AAF session, an Ardour session or a DAWproject come in muted,
   so **Alt+M** makes them heard. Saved as AAF or DAWproject, muted clips stay muted there too. Read more in
   [Open songs from other programs](import.md).
-- **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
+- **Bring in more of an AAF session.** Mute, [solo](words.md#solo) and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics
   with their times, so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app)
@@ -906,7 +906,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   limiters. **Also as sound** renders instrument tracks too. [Import DAWproject…](app) See [Open songs from other
   programs](import.md) and [Export](export.md).
 - **Open a session from Pro Tools, Logic, Cubase or Premiere.** Drop an AAF file on the window. Tracks, clips, fades,
-  clip gain and the recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) See
+  clip [gain](words.md#gain) and the recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) See
   [Open songs from other programs](import.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3`
   files and from older `.aup` projects with their folder. [Import Audacity project…](app) See [Open songs from other
@@ -914,7 +914,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Bring your songs over from LMMS.** Notes, beats, samples, mixer channels and automation of a `.mmp` or `.mmpz`
   project become a song with the closest of our instruments. [Import LMMS project…](app) See [Open songs from other
   programs](import.md).
-- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the
+- **Open Ardour sessions.** Tracks, [buses](words.md#bus), layered regions, fades, notes, markers and tempo come in when you drop the
   folder of a session. [Import Ardour session…](app) See [Open songs from other programs](import.md).
 - **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the
   pads of a new track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) See [Open songs
@@ -1116,6 +1116,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find your way
 
+- **Look up a music word.** Press **Ctrl+K** and type “what is a bus” or follow a word in the guide.
+  Browse [Music words](words.md) for examples.
 - **See at once what an update added.** On this page, **New** stands before what came since you last read it, and
   **Only these** hides the rest. See [Your first song](README.md).
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text

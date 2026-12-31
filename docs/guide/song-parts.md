@@ -9,47 +9,47 @@ ruler there and choose **Name this part**. Type a name, such as Verse, and press
 The part lasts until the next name. The song map at the top shows where each one begins.
 
 - Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
-- Double-click the ruler beside a name to loop that part.
-- Drag a name to move where the part begins. It goes from bar line to bar line, or to the lines of the grid that you chose. With **Alt** it goes
+- Double-click the ruler beside a name to [loop](words.md#loop) that part.
+- Drag a name to move where the part begins. It goes from [bar](words.md#bar) line to bar line, or to the lines of the [grid](words.md#grid) that you chose. With **Alt** it goes
   to the start of the nearest sentence: where sound begins after a short pause in a recording. Without one within five seconds it goes anywhere.
 - If the ruler shows only the time, parts go to sentences without **Alt** too, and so does a new one. With bars in the ruler, find
-  [Name a part at the nearest sentence](app) with **Ctrl+K**. The level that counts as sound is the **Threshold** of **Cut out pauses…**.
+  [Name a part at the nearest sentence](app) with **Ctrl+K**. The level that counts as sound is the [**Threshold**](words.md#threshold) of **Cut out pauses…**.
 - Double-click a name to rename it, or right-click it for a colour or **Delete**.
 
-Clips and time selections snap to the beginning of a part. The names stay on their bars when
+[Clips](words.md#clip) and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
 ## Make a whole song from a few bars
 
-You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
+You have eight good bars and no song? Drag across them on all the [tracks](words.md#track) they use, or select their clips. Right-click and choose
 **Stretch › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
 **Use elsewhere › Make a song from this…** to use its whole row.
 
 For a first try, press **Make the song** at once. You get a rough song of about two and a half minutes. To choose first:
 
 1. Three proposals stand at the top. **Grows slowly** holds the drums back and lets the bass in later, **Melody first** opens with
-   the tune, and **Drums first** with the beat. Each has a break without drums and a last part where everything plays.
+   the tune, and **Drums first** with the [beat](words.md#beat). Each has a break without drums and a last part where everything plays.
 2. Press **Listen** to hear the whole song before anything is written. Choose another proposal while it plays, and it goes on at the
    same bar. Click the name of a part to hear it from there. **Riser** and **Crash** are only made with the song.
-3. Below are six plans of other lengths, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
+3. Below are six plans of other lengths, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your [tempo](words.md#tempo) in whole
    bars, and the line at the bottom says how long the song will be.
 4. The picture shows which track plays in which part. Click a square to let a track play there, or to silence it.
-5. Bloodline guesses from the name, the instrument and the notes what each track does. Click **Drums**, **Bass**, **Chords**, **Lead**,
+5. Bloodline guesses from the name, the instrument and the notes what each track does. Click **Drums**, **Bass**, [**Chords**](words.md#chord), **Lead**,
    **Voice** or **Other** beside its name until it is right. The squares of tracks of that kind then follow the plan again.
-6. Switch off what you don't want between the parts. **Drum fills** change the last two beats. A **Riser** leads up to a drop or chorus,
+6. Switch off what you don't want between the parts. **Drum fills** change the last two beats. A **Riser** leads up to a drop or [chorus](words.md#chorus),
    and a **Crash** begins it; both come from the built-in sounds and get a track of their own. **Opening filter** takes the
    highs away from chords and melodies at the start of a build and brings them back.
-7. **Changes every 8 bars** keeps long parts alive: a fill of the drummer, a track that is silent for a bar, or a filter that opens,
+7. **Changes every 8 bars** keeps long parts alive: a fill of the drummer, a track that is silent for a bar, or a [filter](words.md#filter) that opens,
    by turns.
 8. **Behind the song** writes it after your last clip. **At the start marker** needs empty space there. Nothing is written over.
 
-**Make the song** gives you ordinary clips, named parts and automation to change as you like. One **Undo** takes all of it
+**Make the song** gives you ordinary clips, named parts and [automation](words.md#automation) to change as you like. One **Undo** takes all of it
 back. Your loop stays where it was: to have only the song, select its bars and choose **Time › Remove this time**. Automation
 of groups and of the main track isn't repeated.
 
 ## Move a section of the song
 
-Drag across a waveform, then right-click inside the range. These three commands
+Drag across a [waveform](words.md#waveform), then right-click inside the range. These three commands
 affect **every track**, even if you only dragged across one. They also move loop
 boundaries with the music.
 
@@ -60,8 +60,8 @@ boundaries with the music.
 - **Shift+Delete** does the same and also works with clips selected. Use it to take an
   answer out of a conversation: every voice stays in step.
 - If music lies under what was cut, the status bar then offers **Close the gap only on the voices**. The music runs on as it was, and the
-  voices, names of parts and lyrics move up. Bloodline takes a track for music if a **Compressor** or **Make room** on it follows a recording
-  under **Sidechain**, as in the podcast template. For any other, right-click its name and choose **Tracks together › Runs on when time is
+  voices, names of parts and lyrics move up. Bloodline takes a track for music if a [**Compressor**](words.md#compressor) or **Make room** on it follows a recording
+  under [**Sidechain**](words.md#sidechain), as in the podcast template. For any other, right-click its name and choose **Tracks together › Runs on when time is
   removed**. There is no offer if the tempo changes behind the cut. This browser keeps the mark, not the saved file.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
@@ -76,11 +76,11 @@ called **Start**.
    part you don't want.
 2. Click a block and press **Listen** to hear the new order from there. The song itself stays as it is, and you can go on changing the
    order while it plays.
-3. Press **Apply**. Clips on all tracks, automation, chords, names, tempo and time signatures go along. One **Undo** brings the old
+3. Press **Apply**. Clips on all tracks, automation, chords, names, tempo and [time signatures](words.md#time-signature) go along. One **Undo** brings the old
    order back.
 
 A clip that goes on into the next part stays whole while the two parts stay together. Otherwise it is cut at the border, with a very
-short fade. A video stays where it is, and frozen tracks that this changes play live again. With the keyboard, **Up** and **Down** move
+short fade. A video stays where it is, and [frozen](words.md#freeze) tracks that this changes play live again. With the keyboard, **Up** and **Down** move
 the chosen block and **Delete** leaves it out.
 
 ## Fit the song to 15, 30 or 60 seconds

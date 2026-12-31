@@ -26,12 +26,12 @@ time of a line away. While you type in the field, **T** is a letter, so use the 
 ## The lane under the ruler
 
 The lane shows each line from where it begins to where the next one does. Click a line to go there, drag it to move its
-beginning, and double-click it to change its words. Lines stay on the grid unless you hold **Alt**, and between their neighbours. **Hide**
+beginning, and double-click it to change its words. Lines stay on the [grid](words.md#grid) unless you hold **Alt**, and between their neighbours. **Hide**
 at the left puts the lane away, and the words stay in the song. [Lyrics: Show or hide the lane](app)
 
 While the lane shows, the lines also lie over the picture of a recording that you select, so you can see which word is where.
 
-Lines move along when you insert, remove or repeat time. They stay on their beat when you change the tempo.
+Lines move along when you insert, remove or repeat time. They stay on their [beat](words.md#beat) when you change the [tempo](words.md#tempo).
 
 ## Sing from the screen
 
@@ -42,11 +42,11 @@ during a take, but words and times cannot be changed until you stop. Press **Esc
 
 ## Print the words with the chords
 
-Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each chord stands
+Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each [chord](words.md#chord) stands
 above the syllable that is sung when it begins. [Lyrics: Sheet with words and chords…](app)
 
 - Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
-  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
+  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord [track](words.md#track) changes.
   **Use the song’s chords again** puts them all back.
 - [Named parts](song-parts.md), and lines in brackets such as `[Chorus]`, become headings.
 - **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
@@ -75,9 +75,9 @@ the song, and **Undo** brings the old ones back. Karaoke files come in with thei
 
 “Breath too loud here”, “try a second voice”: write it down where it is to be done.
 
-1. Press **Shift+Enter**. The note belongs to the selected time or clip, or else to the start marker. While the song plays, it belongs
+1. Press **Shift+Enter**. The note belongs to the selected time or [clip](words.md#clip), or else to the start marker. While the song plays, it belongs
    to the moment you hear. [To do: add a note here](app)
-2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two bars before it.
+2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two [bars](words.md#bar) before it.
 
 A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
 box of one when it is done, and its flag goes away. Click a note to change its words in
@@ -89,7 +89,7 @@ A template that keeps no clips keeps no notes either.
 
 ## Sing to a karaoke file
 
-A `.kar` file is a MIDI file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
+A `.kar` file is a [MIDI](words.md#midi) file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
 tracks, and the words become the lyrics, line by line, with their times. Ordinary `.mid` files with words work the same way.
 [Import MIDI](app)
 

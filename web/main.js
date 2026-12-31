@@ -2487,7 +2487,7 @@ function perform(effect, argument) {
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
-    case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
+    case EFFECT.guide: return argument ? openGuide(argument < 0 ? 'words' : 'questions', Math.abs(argument)) : openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
