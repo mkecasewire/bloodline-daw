@@ -263,3 +263,66 @@ test "motions of levels that make no sense refuse the plan" {
     twice.append_copy(good.to_vec())
     assert e.set_plan(levelled(1.0, twice)) == PLAN_AUTOMATION
 }
+
+// A held note through a low-pass filter whose cutoff goes with something that is played, from the bottom of its slider up.
+priv fn played_filter(notes: [Placed], shape: u32, depth: f64) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.SYNTH), (10.0, 0.0, catalog.FILTER)])
+    set_organ(mut words, settings_at(2))
+    let filter = settings_at(2) + catalog.param_count(catalog.SYNTH).to_u64()
+    words[filter + catalog.FLT_CUTOFF] = 20.0
+    words[filter + catalog.FLT_MIX] = 100.0
+    words[filter + catalog.FLT_LFO_AMOUNT] = 0.0
+    words[filter + catalog.FLT_ENV_AMOUNT] = 0.0
+    words.append_copy([1.0, 1.0, catalog.FLT_CUTOFF.to_f64(), shape.to_f64(), 1.0, depth, 0.0, 0.0])
+    words
+}
+
+priv fn filtered(words: [f64], block: u64) -> Vec<f32> {
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, 16000, block).0
+}
+
+test "the wheel opens the filter of an effect, by hand and from a clip, for every block size" {
+    let still = played_filter([note(0, 20000, 57)], catalog.BY_WHEEL, 1.0)
+    let e = open()
+    assert e.set_plan(still) == PLAN_OK && e.play(0.0)
+    let (closed, _) = render(mut e, 8000, 128)
+    assert e.wheels(1, 0.0, 1.0, 0.0)
+    let (open_now, _) = render(mut e, 4000, 128)
+    assert loudest(open_now[3000..]) > 10.0 * loudest(closed[7000..])
+    let row = still[still.len() - 8..].to_vec()
+    let written = with_wheels(still[0..still.len() - 8].to_vec(), [], [(0.0, 0.0), (8000.0, 0.0), (8000.0, 1.0)])
+    written.append_copy(row)
+    let l = filtered(written, 128)
+    assert loudest(l[14000..]) > 10.0 * loudest(l[6000..7000])
+    for block in [7u64, 64, 4096] { assert filtered(written, block) == l }
+}
+
+test "an effect follows the strength of the last note, the same in every block size and again after a start" {
+    let notes = [Placed { velocity: 0.1, ..note(0, 7000, 57) }, Placed { velocity: 1.0, ..note(8000, 15900, 57) }]
+    let words = played_filter(notes, catalog.BY_STRENGTH, 1.0)
+    let l = filtered(words, 128)
+    // The strength alone makes the second at most ten times as loud.
+    assert loudest(l[13000..15000]) > 15.0 * loudest(l[5000..7000])
+    for block in [7u64, 64, 4096] { assert filtered(words, block) == l }
+    let drawn = played_filter([note(0, 7000, 57), note(8000, 15900, 57)], catalog.BY_CHANCE, 1.0)
+    let e = open()
+    assert e.set_plan(drawn) == PLAN_OK && e.play(0.0)
+    let values: Vec<f64> = []
+    for _ in 0..2u64 {
+        for _ in 0..2u64 { let _ = render(mut e, 7000, 128); values.push(e.current.plan.motions[0].played) }
+        assert e.seek(0.0)
+    }
+    assert values[0] != values[1] && values[0] == values[2] && values[1] == values[3]
+}
+
+test "each voice keeps its own strength, and a wheel cannot belong to a single note" {
+    let organ_words = organ([note(0, 8000, 57)])
+    let level = catalog.SYNTH_LEVEL.to_f64()
+    let e = open()
+    assert e.set_plan(add_rows(organ_words, [3.0, 0.0, level, catalog.BY_WHEEL.to_f64(), 1.0, 0.5, 0.0, 0.0])) == PLAN_AUTOMATION
+    assert e.set_plan(add_rows(organ_words, [3.0, 0.0, level, catalog.BY_STRENGTH.to_f64(), 1.0, -0.5, 0.0, 0.0])) == PLAN_OK
+}
+
+priv fn add_rows(words: [f64], rows: [f64]) -> Vec<f64> { let out = words.to_vec(); out.append_copy(rows.to_vec()); out }

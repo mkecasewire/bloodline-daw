@@ -293,7 +293,7 @@ priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values, sl
 priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
     for i in 0..w.voices.len() {
         if !notes.slots[i].used { continue }
-        values.enter(WAVETABLE, notes.slots[i].pitch, notes.ages[i])
+        values.enter(WAVETABLE, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         w.voices[i].aim(w.bank, w.own, w.ranges, values, w.rate, notes.slots[i], false)
         values.leave()
     }

@@ -80,8 +80,10 @@ pub fn read_programs(text: str) -> ProgramList {
     for raw in text.replace("\u{feff}", "").replace("\r", "\n").replace("\t", " ").split("\n") {
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") { continue }
-        if std.text.lower(line).starts_with("bank ") {
-            let rest = line[5..line.len()].clone()
+        // Cut from the lowercase line, because lowercase letters can be shorter: the Kelvin sign becomes a k.
+        let low = std.text.lower(line)
+        if low.starts_with("bank ") {
+            let rest = low[5..low.len()].clone()
             let numbers = [small_number(w) ?? 999 for w in rest.split(" ") if !w.is_empty()]
             if numbers.len() > 2 || numbers.view_of().any({ n => n > 127 }) { out.skipped += 1; continue }
             bank = numbers[0].to_i32()

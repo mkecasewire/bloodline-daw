@@ -127,7 +127,7 @@ fn Held.start(mut g: Held, slot: u64, s: Stroke) {
         // A light stroke passes less of the high harmonics on.
         absorb: std.f64.clamp(-0.84 * accent - 0.23 * force, 0.0, 0.92) * (if p.source == .Bow { 1.0 } else if fast { 0.64 } else { 0.37 })
         follow: 1.0 - std.f64.exp(-std.f64.TAU * std.num.max(2.9 * hz, p.centers[2] * 0.73) / rate)
-        gain: v * level * (1.0 + 0.061 * accent + 0.047 * force + 0.092 * std.num.min(0.0, accent)) * HELD_TRIM[place]
+        gain: loudness(s.sound) * v * level * (1.0 + 0.061 * accent + 0.047 * force + 0.092 * std.num.min(0.0, accent)) * HELD_TRIM[place]
         decay: fall(attack * 0.48, rate), settle: fall(0.031 + p.attack * 0.71, rate)
     }
     for i in slot * g.side..(slot + 1) * g.side { g.sides[i] = 0.0 }
