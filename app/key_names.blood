@@ -9,7 +9,10 @@ priv const KEY_NAMES_HOST: u32 = 306
 pub struct NamingKeys { device: u32 = 0, key: i32 = 60 }
 
 /// Whether a key chooses how the instrument plays.
-pub fn Roll.is_switch(r: Roll, pitch: i32) -> bool { !r.names.is_empty() && r.names.view_of().any({ x => x.is_switch && x.key.to_i32() == pitch }) }
+pub fn Roll.is_switch(r: Roll, pitch: i32) -> bool {
+    if r.guest is .Some(keys) { return keys.contains(pitch) }
+    !r.names.is_empty() && r.names.view_of().any({ x => x.is_switch && x.key.to_i32() == pitch })
+}
 
 /// Whether any key does.
 pub fn Roll.has_switches(r: Roll) -> bool { r.names.view_of().any({ x => x.is_switch }) }
