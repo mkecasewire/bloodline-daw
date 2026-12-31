@@ -1,0 +1,121 @@
+/// Calculates a short piece of a recording anew from what lies on both sides of it.
+namespace edits
+
+priv const MOST_ORDER: u64 = 128
+// Frames on each side that say how the sound moves.
+priv const LEAST_SIDE: u64 = 1024
+priv const MOST_SIDE: u64 = 4096
+
+/// Replaces the frames from `from` up to `to` by the wave that goes on best from both sides: the one that a linear prediction,
+/// learned from the sides, errs least about. All other frames keep every bit. With hardly anything beside it, a straight line.
+/// False, changing nothing, for an empty or wrong range.
+pub fn smooth(mut x: [f32], from: u64, to: u64) -> bool {
+    let n = x.len()
+    if from >= to || to > n || (from == 0 && to == n) { return false }
+    let side = std.num.clamp(4 * (to - from), LEAST_SIDE, MOST_SIDE)
+    let first = std.u64.saturating_sub(from, side)
+    let last = std.num.min(n, to + side)
+    let y = [if (i < from || i >= to) && x[i].is_finite() { x[i].to_f64() } else { 0.0 } for i in first..last]
+    let (a, b) = (from - first, to - first)
+    let peak: f64 = 0.0
+    for v in y { peak = std.f64.max(peak, v.abs()) }
+    let made = bridge(y, a, b) ?? line(y, a, b)
+    for i in 0..made.len() { x[from + i] = std.f64.clamp(made[i], -2.0 * peak, 2.0 * peak).to_f32() }
+    true
+}
+
+priv fn line(y: [f64], a: u64, b: u64) -> Vec<f64> {
+    let left = if a > 0 { y[a - 1] } else { y[b] }
+    let right = if b < y.len() { y[b] } else { left }
+    [left + (right - left) * (i + 1).to_f64() / (b - a + 1).to_f64() for i in 0..b - a]
+}
+
+priv fn bridge(y: [f64], a: u64, b: u64) -> Option<Vec<f64>> {
+    let (n, gap) = (y.len(), b - a)
+    let order = std.num.min(std.num.min(MOST_ORDER, std.num.max(32, 3 * gap + 2)), (n - gap) / 6)
+    if order < 2 { return .None }
+    let .Some(p) = prediction([y[0..a], y[b..n]], order) else { return .None }
+    // The errors that the unknown frames have a part in, squared and added, are lowest where these equations hold. `m` has the
+    // diagonal of row i at i * w and what lies d to the left of it at i * w + d.
+    let w = order + 1
+    let m: Vec<f64> = Vec.filled(gap * w, 0.0)
+    let r: Vec<f64> = Vec.filled(gap, 0.0)
+    // Backwards the errors are the same, unless there is not enough beside the gap to predict all of it from one side.
+    for back in 0..(if a >= order && b + order <= n { 1u64 } else { 2 }) {
+        for t in std.num.max(a, order)..std.num.min(n, b + order) {
+            // Frame t - k counts p[k] times, or p[order - k] times when time runs the other way.
+            let known: f64 = 0.0
+            for k in 0..w { let i = t - k; if i < a || i >= b { known += y[i] * p[if back == 0 { k } else { order - k }] } }
+            let low = std.num.max(a, t - order)
+            let high = std.num.min(b - 1, t)
+            if low > high { continue }
+            for i in low..=high {
+                let c = p[if back == 0 { t - i } else { order + i - t }]
+                r[i - a] -= c * known
+                for j in low..=i { m[(i - a) * w + i - j] += c * p[if back == 0 { t - j } else { order + j - t }] }
+            }
+        }
+    }
+    let most: f64 = 0.0
+    for i in 0..gap { most = std.f64.max(most, m[i * w]) }
+    for i in 0..gap { m[i * w] += 1.0e-11 * most }
+    if solve(mut m, mut r, w) { .Some(r) } else { .None }
+}
+
+// The factors of the error of a linear prediction, 1 first, that is lowest over both sides, forwards and backwards.
+priv fn prediction(sides: [[f64]; 2], order: u64) -> Option<Vec<f64>> {
+    let w = order + 1
+    let c: Vec<f64> = Vec.filled(w * w, 0.0)
+    for x in sides {
+        let n = x.len()
+        if n <= order { continue }
+        let one: Vec<f64> = Vec.filled(w * w, 0.0)
+        for j in 0..w {
+            let sum: f64 = 0.0
+            for t in order..n { sum += x[t] * x[t - j] }
+            one[j] = sum
+        }
+        // Each further row is the one before, moved by a frame.
+        for i in 1..w { for j in i..w {
+            one[i * w + j] = one[(i - 1) * w + j - 1] + x[order - i] * x[order - j] - x[n - i] * x[n - j]
+        } }
+        for i in 0..w { for j in i..w {
+            c[i * w + j] += one[i * w + j]
+            c[(order - j) * w + order - i] += one[i * w + j]
+        } }
+    }
+    if !(c[0] > 1.0e-18) { return .None }
+    let m: Vec<f64> = Vec.filled(order * order, 0.0)
+    let r = [c[i] for i in 1..w]
+    let floor = 1.0e-9 * c[0]
+    for i in 0..order { for d in 0..=i { m[i * order + d] = c[(i - d + 1) * w + i + 1] + if d == 0 { floor } else { 0.0 } } }
+    if !solve(mut m, mut r, order) { return .None }
+    let out: Vec<f64> = [1.0]
+    for v in r { out.push(-v) }
+    .Some(out)
+}
+
+// Solves m * x = r for a symmetric band of width w by Cholesky's method, x in place of r. False if m has no such solution.
+priv fn solve(mut m: [f64], mut r: [f64], w: u64) -> bool {
+    let n = r.len()
+    for i in 0..n {
+        let low = std.u64.saturating_sub(i, w - 1)
+        for j in low..=i {
+            let sum = m[i * w + i - j]
+            for k in std.num.max(low, std.u64.saturating_sub(j, w - 1))..j { sum -= m[i * w + i - k] * m[j * w + j - k] }
+            if j < i { m[i * w + i - j] = sum / m[j * w] }
+            else if sum > 0.0 && sum.is_finite() { m[i * w] = std.f64.sqrt(sum) }
+            else { return false }
+        }
+        let sum = r[i]
+        for k in low..i { sum -= m[i * w + i - k] * r[k] }
+        r[i] = sum / m[i * w]
+    }
+    let i = n
+    while i > 0 {
+        i -= 1
+        r[i] = r[i] / m[i * w]
+        for k in std.u64.saturating_sub(i, w - 1)..i { r[k] -= m[i * w + i - k] * r[i] }
+    }
+    !r.any({ v => !v.is_finite() })
+}
