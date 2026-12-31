@@ -391,6 +391,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
 | **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
+| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
