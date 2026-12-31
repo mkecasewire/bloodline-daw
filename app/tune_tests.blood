@@ -92,6 +92,22 @@ test "stopping and closing leave the clip as it was" {
     assert !take_tune_notes(mut r.m, r.m.picked[0], [0.1, 0.6, 56.6, 57.0])
 }
 
+test "the first notes show while the rest is looked for, and keep what was chosen" {
+    let r = tune_rig()
+    let clip = r.m.picked[0]
+    assert take_tune_notes(mut r.m, clip, [0.1, 0.6, 56.6, 57.0, 0.7, 1.2, 59.9, 60.0])
+    job_progress(mut r.m, 0.4)
+    r.redraw()
+    assert r.controls("Note 2").len() == 1 && r.controls("Note 3").is_empty()
+    press_on(mut r, "Note 2", 0)
+    press_on(mut r, "Higher", 0)
+    assert job_request(r.m).contains("\"own\":[0.0,61.0]")
+    // The work begins again: fewer notes take none away, and more leave the choice.
+    assert take_tune_notes(mut r.m, clip, [0.1, 0.6, 56.6, 57.0]) && r.m.tune.notes.len() == 2 && r.m.tune.picked == 1
+    notes_found(mut r)
+    assert r.m.tune.notes.len() == 3 && r.m.tune.notes[1].own == 61.0 && r.m.tune.picked == 1
+}
+
 test "notes that make no sense are refused" {
     let r = tune_rig()
     let clip = r.m.picked[0]
