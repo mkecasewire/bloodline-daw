@@ -61,7 +61,7 @@ priv fn open_instrument(mut m: Model, track: u32) {
 }
 
 priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
-    if msg is .Open { track } { open_instrument(mut m, track); return }
+    if msg is .Open { track } { open_instrument(mut m, track); m.face_press(track); return }
     if msg is .SixFile { track } {
         if track != 0 && !(m.dock is .Some(o) && o.instrument && o.track == track) { open_instrument(mut m, track) }
         if m.dock is .Some(o) && o.instrument { m.ask(SIX_FILE, 0.0) }
