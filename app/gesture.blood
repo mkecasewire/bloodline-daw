@@ -524,8 +524,8 @@ priv fn select_range(mut m: Model, d: Drag, t: Touch) {
     let to = std.num.clamp(std.num.max(d.row, row) + 1, 0, tracks.len().to_i64()).to_u64()
     m.picked.clear()
     m.on_track = false
-    let shown = [x.id for x in tracks[from..to] if !m.hides(x.id)]
     m.range = if a == b || from >= to { .None } else {
+        let shown = [x.id for x in tracks[from..to] if !m.hides(x.id)]
         .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: if d.alone { shown } else { m.with_joined(shown) } })
     }
 }

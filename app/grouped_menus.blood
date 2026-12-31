@@ -200,10 +200,10 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Crossfader side B", "Put track on side B of the crossfader")
     (.Track, "Send and delay", "Off the crossfader", "Take track off the crossfader")
     (.Track, "", "Group", "Group track")
-    (.Track, "", "Ungroup", "Ungroup")
-    (.Track, "Edit together", "Edit together", "Edit tracks together")
-    (.Track, "Edit together", "Find hits here", "Find hits on this track")
-    (.Track, "Edit together", "Put hits on the grid", "Put hits on the grid 100%")
+    (.Track, "Tracks together", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Edit together", "Edit tracks together")
+    (.Track, "Tracks together", "Find hits here", "Find hits on this track")
+    (.Track, "Tracks together", "Put hits on the grid", "Put hits on the grid 100%")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
@@ -292,8 +292,6 @@ pub fn entries(m: Model) -> Vec<Entry> {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
             let why = missing_on(m, c.needs, id)
-            // A track is grouped and a group is ungrouped, so one of the two is enough.
-            if kind is .Track && !why.is_empty() && (label == "Group" || label == "Ungroup") { break }
             let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
             match kind {
                 .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Lyrics" => m.lyrics.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
@@ -519,7 +517,7 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Takes" => "menu.group.takes"
         "Send and delay" => "menu.group.send_delay"
         "Freeze and flatten" => "menu.group.freeze_flatten"
-        "Edit together" => "menu.group.edit_together"
+        "Tracks together" => "menu.group.tracks_together"
         "Export" => "menu.group.export"
         "Row and track" => "menu.group.row_track"
         "Loudness" => "menu.group.loudness"
