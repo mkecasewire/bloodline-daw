@@ -114,6 +114,7 @@ test "four estimates are auditioned before placing one undoable group" {
     let p = r.m.song.project()
     assert [t.name.clone() for t in p.tracks] == ["A", "Parts", "Drums", "Bass", "Voice", "Rest", "B"]
     for i in 2..6u64 { assert p.tracks[i].group == p.tracks[1].id }
+    r.redraw()
     r.key(CTRL, 122.0)
     assert r.m.song.project() == before
 }
