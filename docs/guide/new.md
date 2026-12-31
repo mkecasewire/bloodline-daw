@@ -10,10 +10,26 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
   at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
+- **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
+  and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
+  [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
+- **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
+  menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
+  Read more in [The arrangement](arrangement.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
+  [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
   [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
+- **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument and effects
+  below the tracks. Tracks saved as a set can join the open song too. Read more in [From Ableton Live](ableton.md).
+- **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
+  beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
+  in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
@@ -32,15 +48,17 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Play on a surface](app) Read more in [Play an instrument](playing.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
-
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
   answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
-- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
-  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Start from forty more rhythms and melodies.** The effect on notes **Step pattern** now has 52 bass lines, arpeggios, chord rhythms
+  and melodies, each with a **Listen** button. They follow the chord you hold. [Effects of the track](app) Read more in
+  [Play and record](playing.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
 - **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see
@@ -296,7 +314,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   makes small differences in time, strength and length, the same each time the song plays.
   Read more in [Writing notes](notes.md).
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
-  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  rolls, before any instrument. Start from a ready pattern or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
   fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a

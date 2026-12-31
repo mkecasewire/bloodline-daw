@@ -201,8 +201,12 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
     (.Track, "Send and delay", "Crossfader side B", "Put track on side B of the crossfader")
     (.Track, "Send and delay", "Off the crossfader", "Take track off the crossfader")
+    (.Track, "Send and delay", "Link to a fader…", "Link to a fader…")
     (.Track, "", "Group", "Group track")
-    (.Track, "", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Edit together", "Edit tracks together")
+    (.Track, "Tracks together", "Find hits here", "Find hits on this track")
+    (.Track, "Tracks together", "Put hits on the grid", "Put hits on the grid 100%")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
@@ -366,6 +370,9 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Paste" | "Paste settings only" => { e.label = "${e.label}$all"; if m.desk.held.is_empty() { e.why = NOTHING_HELD } }
         "Group" => e.label = "Group$all"
+        "Edit together" => { e.label = "Edit together$all"; e.on = m.is_together(id) }
+        "Find hits here" => { e.on = m.finds_hits(id); if m.song.joined_tracks(id).is_empty() { e.why = "Choose “Edit together” for this track and others first." } }
+        "Put hits on the grid" => if m.detail_clip().is_none() { e.why = "Select a clip first." }
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.has_pads(d.kind)) {
             // Audio has no drums to split, but may be a voice. The menu has no room for both.
             if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) { e.label = "Even out…"; e.msg = .Ride { msg: .Open { track: id } }; e.why = "" }
@@ -524,6 +531,7 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Takes" => "menu.group.takes"
         "Send and delay" => "menu.group.send_delay"
         "Freeze and flatten" => "menu.group.freeze_flatten"
+        "Tracks together" => "menu.group.tracks_together"
         "Export" => "menu.group.export"
         "Row and track" => "menu.group.row_track"
         "Loudness" => "menu.group.loudness"

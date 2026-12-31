@@ -68,6 +68,11 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 | Open project | Ctrl+O → Ctrl+O |
 | Preferences | Ctrl+, → Gear button, or Ctrl+K then Preferences |
 
+## Clips from packs
+
+Drop an `.alc` file on a track or a launcher cell to put its clip there, or below the tracks to bring its instrument and
+effects too. See [Drop a Live clip](ableton.md).
+
 ## What an import keeps and skips
 
 To open an `.als` file, choose **Import › Import from Ableton…** in the project menu, then **Open one set…**. Or drop the
