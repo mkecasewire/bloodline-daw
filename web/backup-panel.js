@@ -1,4 +1,5 @@
 // The panel for backing up all songs and bringing them back. What it does is in backup.js and main.js.
+import { desktop } from './desktop.js'
 import { addsLittle } from './backup.js'
 import { alreadyHere, downloaded, groups } from './move-songs.js'
 
@@ -151,8 +152,8 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     if (fromBrowser) return void fromDownloads()
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
     add(body, 'p', `${saves(songs.length, total)}, your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
-    add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
-    if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
+    if (!desktop) add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
+    if (manyFiles) add(body, 'p', 'The backup goes to your downloads. More than 1 GB comes as several files, and all of them belong to the backup.')
     if (moveTo) {
       add(body, 'p', 'The backup includes earlier versions and available plugin sound. Your songs stay in this browser.')
       add(body, 'p', 'Keep all parts of the backup together. In the installed program choose Other programs › Bring songs from your browser… and open this backup.')
@@ -180,7 +181,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     // Without it, backing up says what is wrong.
     wanted.catch((error) => (adds.textContent = error.message))
     add(body, 'p', lastBackup(last))
-    if (saved) add(body, 'p', 'Now make sure that the file can be opened. The browser cannot find it by itself: click Check this backup… and choose the file that was just saved.')
+    if (saved) add(body, 'p', 'Now make sure that the file can be opened. Click Check this backup… and choose the file that was just saved.')
     const { box } = tick(add(body, 'p'), 'Remind me after two weeks with changes', remind)
     box.onchange = () => onRemind((remind = box.checked))
     const go = button('Back up', async () => {

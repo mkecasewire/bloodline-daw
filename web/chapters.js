@@ -27,7 +27,7 @@ async function copyText(text, [copied, what, file], download, inform) {
     inform(copied)
   } catch {
     download(new Blob([text], { type: 'text/plain' }), file)
-    inform(`The browser could not copy the ${what}. Find ${file} in your downloads.`)
+    inform(`Bloodline could not copy the ${what}. Find ${file} in your downloads.`)
   }
 }
 

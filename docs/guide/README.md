@@ -157,6 +157,7 @@ A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
+| Install, update or remove the program | [Bloodline on Windows](windows.md) |
 | See what the last updates added | [What is new](new.md) |
 | Make a song from the recordings of a band, in one evening | [From recordings to a finished song](evening-band.md) |
 | Play loops in the launcher and make a song of them, in one evening | [An evening with the launcher](evening-launcher.md) |
