@@ -95,6 +95,12 @@ priv struct Pitcher {
     period: f64 = 0.0
     note: i64 = 60
     noted: bool = false
+    /// The note itself, also between those of the scale, and whether one was found yet.
+    sung: i64 = 60
+    heard: bool = false
+    /// While notes play the voices: which key each has, its pitch and its strength, 0 without one.
+    played: bool = false
+    keys: [PlayedKey; 2] = [PlayedKey { key: 0, pitch: 0.0, strength: 0.0 }; 2]
     differ: Vec<f64>
     copies: Vec<PitchCopy>
     /// The delay that each copy should have, in frames.
@@ -163,9 +169,16 @@ priv fn pitcher_set(mut u: Pitcher, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     if index == catalog.PITCHER_WAY { u.way = value.to_u64() }
     if index == catalog.PITCHER_MIX { glide_to(mut u.mix, value / 100.0, n) }
+    pitcher_mix(mut u, n)
+    if snap || index == catalog.PITCHER_WAY { pitcher_place(mut u) }
+}
+
+/// Gives every copy its delay and its levels.
+priv fn pitcher_mix(mut u: Pitcher, n: u64) {
     for k in 0..PV_COPIES {
         let voice = k % PV_VOICES
         let level = u.set[if voice == 0 { catalog.PITCHER_LEVEL_1 } else { catalog.PITCHER_LEVEL_2 }] / 100.0
+        if u.played { level *= u.keys[voice].strength }
         let pan = u.set[catalog.PITCHER_PAN_1 + voice] / 100.0
         if k >= PV_VOICES {
             let double = u.set[catalog.PITCHER_DOUBLE] / 100.0
@@ -176,7 +189,46 @@ priv fn pitcher_set(mut u: Pitcher, index: u64, value: f64, snap: bool) {
         glide_to(mut u.gains[2 * k], level * std.f64.min(1.0, 1.0 - pan), n)
         glide_to(mut u.gains[2 * k + 1], level * std.f64.min(1.0, 1.0 + pan), n)
     }
-    if snap || index == catalog.PITCHER_WAY { pitcher_place(mut u) }
+}
+
+/// The two newest notes choose the voices, the lower one the first. A voice keeps its note while that is held.
+priv fn pitcher_play(mut u: Pitcher, keys: [PlayedKey], snap: bool) {
+    let first = std.u64.saturating_sub(keys.len(), PV_VOICES)
+    let chosen = keys[first..]
+    let was = [u.keys[0].strength > 0.0, u.keys[1].strength > 0.0]
+    let old = u.keys
+    for i in 0..PV_VOICES { u.keys[i].strength = 0.0 }
+    // First those that go on, then the new ones from low to high.
+    for x in chosen { for i in 0..PV_VOICES { if was[i] && old[i].key == x.key { u.keys[i] = x } } }
+    for _ in chosen {
+        let next: Option<PlayedKey> = .None
+        for x in chosen {
+            let placed = (u.keys[0].strength > 0.0 && u.keys[0].key == x.key) || (u.keys[1].strength > 0.0 && u.keys[1].key == x.key)
+            if !placed && (next is .None || next is .Some(y) && x.pitch < y.pitch) { next = .Some(x) }
+        }
+        if next is .Some(x) { u.keys[if u.keys[0].strength > 0.0 { 1u64 } else { 0u64 }] = x }
+    }
+    let begins = !u.played
+    u.played = !keys.is_empty()
+    pitcher_mix(mut u, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    // A voice that was silent does not slide to its note.
+    for k in 0..PV_COPIES {
+        let voice = k % PV_VOICES
+        if u.played && !begins && !was[voice] && u.keys[voice].strength > 0.0 {
+            u.copies[k].semitones = pitcher_target(u, k)
+            u.copies[k].ratio = std.f64.exp2(u.copies[k].semitones / 12.0)
+        }
+    }
+}
+
+/// How far a voice is from the note that is sung to the key that plays it, at most two octaves.
+priv fn pitcher_reach(u: Pitcher, voice: u64) -> f64 {
+    if !u.heard { return 0.0 }
+    let far = u.keys[voice].pitch - u.sung.to_f64()
+    // In whole octaves, so that it stays the same note.
+    if far > 24.0 { far -= 12.0 * std.f64.ceil((far - 24.0) / 12.0) }
+    if far < -24.0 { far += 12.0 * std.f64.ceil((-24.0 - far) / 12.0) }
+    far
 }
 
 priv fn pitcher_reset(mut u: Pitcher) {
@@ -195,6 +247,8 @@ priv fn pitcher_reset(mut u: Pitcher) {
     u.period = 0.0
     u.note = 60
     u.noted = false
+    u.sung = 60
+    u.heard = false
     for i in 0..12u64 { glide_to(mut u.gains[i], u.gains[i].target, 0) }
     glide_to(mut u.mix, u.mix.target, 0)
     pitcher_place(mut u)
@@ -203,7 +257,7 @@ priv fn pitcher_reset(mut u: Pitcher) {
 /// The pitch that a copy should have now, in semitones from the original.
 priv fn pitcher_target(u: Pitcher, k: u64) -> f64 {
     let voice = k % PV_VOICES
-    let whole = if u.set[catalog.PITCHER_IN_KEY] != 0.0 {
+    let whole = if u.played { pitcher_reach(u, voice) } else if u.set[catalog.PITCHER_IN_KEY] != 0.0 {
         let steps = u.set[if voice == 0 { catalog.PITCHER_STEPS_1 } else { catalog.PITCHER_STEPS_2 }].to_i64()
         catalog.scale_steps(u.set[catalog.PITCHER_SCALE].to_u32(), u.set[catalog.PITCHER_KEY].to_u32(), u.note, steps).to_f64()
     } else { u.set[if voice == 0 { catalog.PITCHER_VOICE_1 } else { catalog.PITCHER_VOICE_2 }] }
@@ -334,6 +388,8 @@ priv fn find_note(mut u: Pitcher) {
     // A note between two others must not flutter.
     if !u.noted || std.f64.abs(pitch - near.to_f64()) + 0.2 < std.f64.abs(pitch - u.note.to_f64()) { u.note = near }
     u.noted = true
+    if !u.heard || std.f64.abs(pitch - std.f64.round(pitch)) + 0.2 < std.f64.abs(pitch - u.sung.to_f64()) { u.sung = std.f64.round(pitch).to_i64() }
+    u.heard = true
 }
 
 /// Where the peak or dip of a curve through three neighbours lies.
@@ -555,7 +611,7 @@ priv fn read_copy(u: Pitcher, mut c: PitchCopy, behind: f64, natural: bool, turn
 
 priv fn pitcher_process(mut u: Pitcher, mut left: [f32], mut right: [f32]) {
     let natural = u.set[catalog.PITCHER_NATURAL] != 0.0
-    let listens = natural || u.set[catalog.PITCHER_IN_KEY] != 0.0
+    let listens = natural || u.played || u.set[catalog.PITCHER_IN_KEY] != 0.0
     let dry = pitcher_latency(u).to_u64()
     let mask = u.dry_l.len() - 1
     let soften = 1.0 - std.f64.exp(-PV_TICK.to_f64() / (0.006 * u.rate))

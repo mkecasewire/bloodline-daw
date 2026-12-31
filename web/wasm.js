@@ -319,6 +319,34 @@ export function mixPlan(plan) {
   return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
+// `catalog.takes_notes`: Filter, Pitch and harmony, and Resonators.
+const PLAYED = new Set([22, 25, 27])
+const KEEPS = 1024
+const CHORDS = 3
+
+// A device's role counts the branches of a Split in steps of this, a multiple of `KEEPS`.
+const BRANCH = 65536
+
+/** Whether the notes of a track or the chords of the song play a device, from its row in the plan. */
+export const isPlayed = (row) => PLAYED.has(row[3]) && row[2] % BRANCH > 1
+
+/** Whether the chords of the song play it. */
+export const followsChords = (row) => isPlayed(row) && row[2] % KEEPS === CHORDS
+
+/** The row of the track that a device follows, by its sound or its notes, or -1. */
+export function followedRow(row) {
+  // Below 0 for a track that no one may hear.
+  const role = Math.abs(row[2]) % (isPlayed(row) ? KEEPS : BRANCH)
+  return role < 2 || followsChords(row) ? -1 : Math.floor((role - 2) / 2)
+}
+
+/** The role of a device whose track to follow has moved to row `to`. */
+export function roleFor(row, to) {
+  const played = isPlayed(row)
+  const place = Math.abs(row[2])
+  return Math.sign(row[2]) * (place - (place % (played ? KEEPS : BRANCH)) + 2 + 2 * to + (played ? 0 : place % 2))
+}
+
 let resting = false
 let restedAt = 0
 
