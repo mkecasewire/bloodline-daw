@@ -1,7 +1,7 @@
 namespace catalog
 
 test "every factory sound has a group, and unknown ones stand under More" {
-    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID, ADDITIVE, CHIP, PHASEBEND, STRUCK, TRANSITIONS, DRONE, REEDBOX] {
+    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID, ADDITIVE, CHIP, PHASEBEND, STRUCK, TRANSITIONS, DRONE, REEDBOX, BLOODSYNTH] {
         for i in 0..preset_count(kind) { assert sound_group(kind, i) != "More" }
         assert sound_group(kind, preset_count(kind)) == "More" && sound_group(kind, std.u32.MAX) == "More"
     }
@@ -16,6 +16,7 @@ test "each list of groups belongs to its sounds" {
         (PIANO, 1, "Bell attack", "Bells"), (STRINGS, 9, "Bright electric piano", "Keys"), (GRANULAR, 5, "Folded bass", "Bass"),
         (CHOIR, 19, "Glass android", "Pad"), (CHOIR, 15, "Sung bass", "Bass"), (WINDS, 17, "Brass section", "Brass"), (WINDS, 16, "Woodwind section", "Winds"),
         (ADDITIVE, 15, "Round bass", "Bass"), (CHIP, 14, "Kick", "Drums"), (PHASEBEND, 2, "Bent brass", "Brass"),
+        (BLOODSYNTH, 33, "Double bass", "Strings"), (BLOODSYNTH, 39, "Koto", "Pluck"), (BLOODSYNTH, 56, "Soprano", "Voice"), (BLOODSYNTH, 89, "Tape Haze", "Pad"),
     ] {
         assert preset(kind, index) is .Some(p) && p.name == name && sound_group(kind, index) == group
     }
