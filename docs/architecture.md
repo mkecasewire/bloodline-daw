@@ -76,7 +76,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
-| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, and CLAP plugins on Linux, see [the design](design/companion.md) |
+| `companion/` | C++, a separate program | running VST3 and CLAP plugins for the page, see [the design](design/companion.md) |
 
 ## Rules
 
@@ -453,6 +453,7 @@ without new project fields or a new plan version.
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
+| 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
@@ -493,6 +494,9 @@ shows no such needle.
 
 Around the head (51) delays only the far ear, so it is not late. It hears the place in the song, and a round in time stands at the
 same angle at the same beat. The far ear is turned down more than a head does around the pitch where the two would cancel in mono.
+
+Deep end (59) adds a sine below a bass or a kick, the same on both sides, and reports no latency. It reads the pitch of a bass about 300 times a second, and
+holds the sine to their phase so that both add up. For kicks it reads the phase at every frame. The sine is left out outside **From** and **To**.
 
 Amp capture (56) runs the network of a `.nam` file. The song has it in the one sample slot of the device as a mono recording with the rate
 `catalog.OWN_TABLE_RATE`, so nothing converts it, and it is saved and sent like every recording. Its numbers are those of `captures/shape.blood`:
@@ -1960,7 +1964,7 @@ app_lost_needs(h, mut out: [u8]) -> u32          the files and sources that the 
 app_lost_build(h, ids: [u32]) -> bool            puts found audio in: one sample per source of the last `app_lost_needs`, 0 where there is none; false if a track is frozen
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; 4 a file was written, with 1 if its peaks are over the limit; false if the app did not ask
-app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bit rate and details for the file of effect `150`; writes only if `out` holds it
+app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bits, bit rate and details for the file of effect `150`; writes only if `out` holds it
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
@@ -2213,6 +2217,8 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   `app/shortcuts.blood` reads them, with those a person chose in their place, and the host asks for the list with
   `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
+- `words` of a command are others that find it, such as VST for plugins. A command that gets another name keeps a person's own keys through a line in
+  `read_key_changes`.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 - The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
   its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from
@@ -2272,6 +2278,9 @@ arrangement, by its button or the G key, and closes the mixer.
 - `Grid.picked` holds several chosen cells by the ids of their rows and tracks. They count only while the cursor is on one of them
   (`Grid.several`). `app/several_cells.blood` changes them: `each_cell` does something to each as one undo step, `chosen_clips` gives their
   clips, and `Session.fill_cells` pastes a block from the cells as they were before. The panels show the values of `lead_place`.
+  A drag of one moves all (`drop_chosen`, `Session.move_cells`) or none. `type_in_cells` sets a typed value in all or in none.
+- A finger held on a cell sets `Grid.choosing`: until the cursor leaves the chosen cells, taps add others. `Grid.finger` tells it from the
+  right button of a mouse, which opens the menu.
 - The number keys begin at `Launcher.pad_row`, like the pads. Shift with Up or Down launches a row, so choosing cells upwards takes Ctrl+Shift.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
@@ -3016,9 +3025,10 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 `app/tool_parts.blood` lets "Clean up…" and "Correct pitch…" work on several clips and on best takes. `choose_parts` lists the recordings of the
 clips. Each is worked on once: all of it if a clip has takes, else from 1 s before its first to 1 s after its last chosen clip. The request then has
-`part: { from, dur, name }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
+`part: { from, dur, name, others }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
 play one clip, and messages begin with `name`. After Apply the app keeps each result of `app_clip_replace` and asks for the next recording. The last
-one calls `Session.use_recordings`, which moves all clips in one undo step. If a recording fails or a clip changed, the results are dropped.
+one calls `Session.use_recordings`, which moves all clips in one undo step. If there are `others` and a worker sends `{ error, nothing: true }`,
+the host gives the recording itself back: its clips are left out and named at the end. If a recording fails or a clip changed, the results are dropped.
 
 ## Templates
 

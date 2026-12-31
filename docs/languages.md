@@ -33,4 +33,4 @@ After a native speaker reads every string, set `language_reviewed` to `true` (an
 
 ## Check your work
 
-Run `blood test app/`, `node --test web/i18n.test.mjs`, and `node tools/build.mjs app` before opening a pull request. The tests verify key completeness against English, English fallback on missing keys, plural rules and reordered placeholders, locale number and date formatting, bidirectional `.` and `,` parsing, live switching via `app_language`, and layout fit at 1280 by 720 with strings 40% longer.
+Run `blood test app/i18n_tests.blood`, `node --test web/i18n.test.mjs`, and `node tools/build.mjs app` before opening a pull request. The tests verify key completeness against English, English fallback on missing keys, plural rules and reordered placeholders, locale number and date formatting, bidirectional `.` and `,` parsing, live switching via `app_language`, and layout fit at 1280 by 720 with strings 40% longer.

@@ -242,7 +242,7 @@ priv fn key_lines(m: Model) -> Vec<Command> {
     let out: Vec<Command> = []
     for c in move commands(m) {
         if c.msg is .ChooseTake { .. } { continue }
-        let text = std.text.lower("${c.name} ${m.keys_of(c)}")
+        let text = std.text.lower("${c.name} ${m.keys_of(c)} ${c.words}")
         if words.all({ w => text.contains(w) }) { out.push(move c) }
     }
     out
@@ -449,7 +449,8 @@ pub fn app_key_changes(handle: u64, mut out: [u8]) -> u32 {
 pub fn read_key_changes(m: Model, all: str) -> (u32, Vec<(str, str)>) {
     let names = [c.name.clone() for c in commands(m)]
     let (set, changed): (u32, Vec<(str, str)>) = (0, [])
-    for line in all.split("\n") {
+    // The name that this command had before CLAP plugins came.
+    for line in all.replace("Add effect: VST3 plugin…\t", "Add effect: Plugin…\t").split("\n") {
         if key_set_of(line) is .Some(n) { set = n; continue }
         let parts = [x.clone() for x in line.split("\t")]
         if parts.len() != 2 || !names.contains(parts[0]) || (!parts[1].is_empty() && !m.refused_here(parts[1]).is_empty()) { continue }

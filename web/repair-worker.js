@@ -13,6 +13,9 @@ const KINDS = {
 }
 const STEP = 65536
 
+/** Says that there is nothing to repair, so that the work on several clips can go on without this one. */
+const nothingHere = (message) => Object.assign(Error(message), { nothing: true })
+
 function readInfo(x, handle) {
   const ptr = alloc(x, 24)
   try {
@@ -43,7 +46,8 @@ function clipMessage({ repaired, longFlat, gainDb }) {
  */
 export function cleanClip(x, { settings, rate, channels, offset, dur }, progress = () => {}) {
   const { kind, amount, from, to } = settings
-  const nothing = kind === 'noise' && to > from ? 'The marked place is silent. Drag over a place that holds only the noise' : KINDS[kind]
+  const marked = kind === 'noise' && to > from
+  const nothing = marked ? 'The marked place is silent. Drag over a place that holds only the noise' : KINDS[kind]
   const first = Math.round(offset * rate)
   // A frame more rather than less, without one for a rounding error.
   const last = Math.min(channels[0].length, first + Math.ceil(dur * rate - 1e-6))
@@ -61,8 +65,8 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
     }
     if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) {
       const info = kind === 'clipped' && readInfo(x, handle)
-      if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
-      throw Error(nothing)
+      if (info && info.repaired === 0 && info.longFlat > 0) throw nothingHere(longFlatError(info.longFlat))
+      throw marked || kind === 'room' ? Error(nothing) : nothingHere(nothing)
     }
     for (let done = 0; done < 1; ) {
       done = x.repair_step(handle, STEP)
@@ -70,7 +74,7 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
       progress(done)
     }
     const info = kind === 'clipped' ? readInfo(x, handle) : null
-    if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
+    if (info && info.repaired === 0 && info.longFlat > 0) throw nothingHere(longFlatError(info.longFlat))
     let changed = false
     for (const _ of input) ptrs.push(alloc(x, CHUNK * 4))
     for (let at = 0; at < frames; at += CHUNK) {
@@ -82,7 +86,7 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
         data.set(part, at)
       }
     }
-    if (!changed && kind !== 'room') throw Error(nothing)
+    if (!changed && kind !== 'room') throw marked ? Error(nothing) : nothingHere(nothing)
     // A clip that plays the whole recording needs no other copy of it.
     const result = { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
     if (info) {
@@ -152,7 +156,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
         const spans = new Uint32Array(0)
         postMessage({ type: 'sound', id: data.id, spans, error: error.message }, [spans.buffer])
       } else {
-        postMessage({ error: error.message })
+        postMessage({ error: error.message, nothing: error.nothing })
       }
     }
   }
