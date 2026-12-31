@@ -1,0 +1,202 @@
+/// Shared drawn controls for instrument face windows: faders, switches, segmented choices, lamps, screens, and level meters.
+///
+/// Every interactive control delegates dragging, arrow keys, typing, undo, automation, and screen reader metadata to `turning`
+/// and `typing_field` so face parts behave identically to `picture_knob`.
+namespace app;
+
+// Draws a vertical rectangular plate with an optional rounded border.
+priv fn fp_plate(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, fill_color: u32, radius: f64, border_w: f64, border_color: u32) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
+        fill: rgb(fill_color)
+        radius: radius.to_f32()
+        border_w: border_w.to_f32()
+        border_color: rgb(border_color)
+    })
+}
+
+// Finds the mixer level channel offset for a track id (0 for Main, 2 + 2 * ix for track ix).
+priv fn fp_meter_channel(m: Model, track: u32) -> Option<u64> {
+    if track == 0 { return .Some(0) }
+    let tracks = m.song.project().tracks
+    for i in 0..tracks.len() {
+        if tracks[i].id == track { return .Some(2 + 2 * i) }
+    }
+    .None
+}
+
+/// A vertical fader with groove, active fill, cap handle, label above, and value readout below.
+pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, track: u32, cap: u32) {
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let of = m.setting_control(x.id, index)
+    let idle = setting_idle(x, index)
+    let now = m.value_now(x, index)
+    let low = std.f64.max(19.0, h - 17.0)
+    let slot_y = 19.0
+    let slot_h = std.f64.max(16.0, low - slot_y - 6.0)
+    let cap_w = std.f64.clamp(w * 0.56, 16.0, 30.0)
+    let cap_h = 12.0
+    let rail_w = 4.0
+    let cx = std.f64.floor(w / 2.0)
+    v.stack_at("picture-fader", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        fp_plate(mut v, cx - rail_w / 2.0, slot_y, rail_w, slot_h, track, 2.0, 0.0, track)
+        if !idle {
+            let at = std.f64.clamp(travel_of(p, m.held_value(of) ?? stored), 0.0, 1.0)
+            let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.clamp(travel_of(p, 0.0), 0.0, 1.0) } else { 0.0 }
+            let y_at = slot_y + (1.0 - at) * (slot_h - cap_h) + cap_h / 2.0
+            let y_zero = slot_y + (1.0 - zero) * (slot_h - cap_h) + cap_h / 2.0
+            let fill_top = std.f64.min(y_at, y_zero)
+            let fill_h = std.f64.max(1.0, std.f64.abs(y_at - y_zero))
+            fp_plate(mut v, cx - rail_w / 2.0, fill_top, rail_w, fill_h, ink, 1.0, 0.0, ink)
+            if m.swing(of, now) is .Some(way) {
+                let ya = slot_y + (1.0 - std.f64.clamp(travel_of(p, way.high), 0.0, 1.0)) * (slot_h - cap_h) + cap_h / 2.0
+                let yb = slot_y + (1.0 - std.f64.clamp(travel_of(p, way.low), 0.0, 1.0)) * (slot_h - cap_h) + cap_h / 2.0
+                fp_plate(mut v, cx + rail_w / 2.0 + 3.0, ya, 2.0, std.f64.max(1.0, yb - ya), ink, 1.0, 0.0, ink)
+            }
+            let cap_y = slot_y + (1.0 - at) * (slot_h - cap_h)
+            fp_plate(mut v, cx - cap_w / 2.0, cap_y, cap_w, cap_h, cap, 2.0, 1.0, ink)
+            fp_plate(mut v, cx - cap_w / 2.0 + 3.0, cap_y + cap_h / 2.0 - 0.5, cap_w - 6.0, 1.0, ink, 0.0, 0.0, ink)
+        }
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        if idle { return }
+        turning(mut v, m, x, p, index, low)
+        typing_field(mut v, m, x, p, index, low - 2.0, w)
+    }
+}
+
+/// A two-position toggle/rocker switch with label above and value readout below, wired through `turning` and `typing_field`.
+pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, off_bg: u32, on_bg: u32) {
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let of = m.setting_control(x.id, index)
+    let idle = setting_idle(x, index)
+    let now = m.value_now(x, index)
+    let low = std.f64.max(19.0, h - 17.0)
+    let sw_w = std.f64.clamp(w * 0.48, 22.0, 32.0)
+    let sw_h = std.f64.clamp(low - 24.0, 24.0, 44.0)
+    let sx = std.f64.floor((w - sw_w) / 2.0)
+    let sy = std.f64.floor(17.0 + (low - 17.0 - sw_h) / 2.0)
+    let is_on = !idle && travel_of(p, m.held_value(of) ?? stored) >= 0.5
+    v.stack_at("picture-switch", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        let body_bg = if is_on { on_bg } else { off_bg }
+        fp_plate(mut v, sx, sy, sw_w, sw_h, body_bg, 4.0, 1.0, ink)
+        if !idle {
+            let thumb_h = std.f64.floor(sw_h * 0.44)
+            let thumb_y = if is_on { sy + 2.0 } else { sy + sw_h - thumb_h - 2.0 }
+            fp_plate(mut v, sx + 2.0, thumb_y, sw_w - 4.0, thumb_h, ink, 2.0, 0.0, ink)
+        }
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        if idle { return }
+        turning(mut v, m, x, p, index, low)
+        typing_field(mut v, m, x, p, index, low - 2.0, w)
+    }
+}
+
+/// A 2-to-6 position segmented choice selector for whole-number settings, wired through `turning` and `typing_field`.
+pub fn picture_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, labels: [str], w: f64, h: f64, ink: u32, bg: u32, active: u32) {
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let of = m.setting_control(x.id, index)
+    let idle = setting_idle(x, index)
+    let now = m.value_now(x, index)
+    let low = std.f64.max(19.0, h - 17.0)
+    let raw_count = std.f64.round(p.max - p.min + 1.0)
+    let count = std.f64.clamp(raw_count, 2.0, 6.0).to_u64()
+    let body_y = 17.0
+    let body_h = std.f64.max(18.0, low - body_y - 4.0)
+    let seg_w = (w - 2.0) / count.to_f64()
+    let chosen = std.f64.clamp(std.f64.round((m.held_value(of) ?? stored) - p.min), 0.0, (count - 1).to_f64()).to_u64()
+    v.stack_at("picture-choice", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        fp_plate(mut v, 0.0, body_y, w, body_h, bg, 3.0, 1.0, ink)
+        for i in 0..count {
+            let sx = 1.0 + seg_w * i.to_f64()
+            let on = !idle && i == chosen
+            if on { fp_plate(mut v, sx + 1.0, body_y + 1.0, seg_w - 2.0, body_h - 2.0, active, 2.0, 0.0, active) }
+            let word = if i < labels.len { labels[i] } else { "${(p.min + i.to_f64()).to_u32()}" }
+            write(mut v, word, sx, body_y + std.f64.floor((body_h - 14.0) / 2.0), seg_w, 14.0, if on { bg } else { ink }, ui.Font.aligned(10.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+        }
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        if idle { return }
+        turning(mut v, m, x, p, index, low)
+        typing_field(mut v, m, x, p, index, low - 2.0, w)
+    }
+}
+
+/// An indicator lamp with a soft glow ring when lit.
+pub fn lamp(mut v: ui.View<Msg>, key: u64, on: bool, color: u32, off_color: u32, size: f64) {
+    let s = std.f64.max(4.0, size)
+    let pad = if on { 3.0 } else { 1.0 }
+    let outer = s + pad * 2.0
+    v.stack_at("lamp", key, ui.Box { w: px(outer), h: px(outer) }) { mut v =>
+        v.decorative()
+        if on {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 0.0, outer.to_f32(), outer.to_f32())
+                fill: rgb(color).with_alpha(0.28)
+                radius: (outer / 2.0).to_f32()
+                border_w: 0.0
+                border_color: rgb(color)
+            })
+        }
+        fp_plate(mut v, pad, pad, s, s, if on { color } else { off_color }, s / 2.0, 1.0, if on { color } else { off_color })
+        if on {
+            let hi = std.f64.max(2.0, s * 0.28)
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new((pad + s * 0.22).to_f32(), (pad + s * 0.18).to_f32(), hi.to_f32(), hi.to_f32())
+                fill: rgb(0xffffff).with_alpha(0.55)
+                radius: (hi / 2.0).to_f32()
+                border_w: 0.0
+                border_color: rgb(0xffffff)
+            })
+        }
+    }
+}
+
+/// A dark glass screen with a thin bezel edge and soft top shine highlight, drawing `body` inside.
+pub fn face_screen(mut v: ui.View<Msg>, key: u64, w: f64, h: f64, edge: u32, glass: u32, shine: u32, body: |mut ui.View<Msg>| -> ()) {
+    v.stack_at("face-screen", key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        fp_plate(mut v, 0.0, 0.0, w, h, edge, 4.0, 0.0, edge)
+        fp_plate(mut v, 1.0, 1.0, std.f64.max(0.0, w - 2.0), std.f64.max(0.0, h - 2.0), glass, 3.0, 0.0, glass)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(2.0, 2.0, std.f64.max(0.0, w - 4.0).to_f32(), std.f64.min(10.0, std.f64.max(0.0, h * 0.18)).to_f32())
+            fill: rgb(shine).with_alpha(0.16)
+            radius: 2.0
+            border_w: 0.0
+            border_color: rgb(shine)
+        })
+        body(mut v)
+    }
+}
+
+/// A live stereo bar level meter reading the same levels the mixer reads for `track` (0 for Main).
+pub fn face_level_meter(mut v: ui.View<Msg>, m: Model, track: u32, w: f64, h: f64, bg: u32, bar_low: u32, bar_high: u32) {
+    let first = fp_meter_channel(m, track)
+    let gap = 2.0
+    let bar_w = std.f64.max(2.0, std.f64.floor((w - gap) / 2.0))
+    let inner_h = std.f64.max(4.0, h - 2.0)
+    v.stack_at("face-level-meter", track.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        for i in 0..2u64 {
+            let bx = i.to_f64() * (bar_w + gap)
+            fp_plate(mut v, bx, 0.0, bar_w, h, bg, 1.0, 0.0, bg)
+            let level = if first is .Some(f) && f + i < m.levels.len() { m.levels[f + i] } else { Level {} }
+            let fill_h = std.f64.round(inner_h * std.f64.clamp(fader_at(level.now), 0.0, 1.0))
+            if fill_h > 0.0 {
+                let ink = if level.now > 0.9 { bar_high } else { bar_low }
+                fp_plate(mut v, bx, h - 1.0 - fill_h, bar_w, fill_h, ink, 0.0, 0.0, ink)
+            }
+            let peak_h = std.f64.round(inner_h * std.f64.clamp(fader_at(level.peak), 0.0, 1.0))
+            if peak_h >= 2.0 {
+                let peak_ink = if level.peak > 1.0 { bar_high } else { bar_low }
+                fp_plate(mut v, bx, h - 1.0 - peak_h, bar_w, 2.0, peak_ink, 0.0, 0.0, peak_ink)
+            }
+        }
+    }
+}
