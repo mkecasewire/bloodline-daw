@@ -11,6 +11,9 @@ priv const FOUND: f64 = 0.3
 @derive(Copy)
 priv enum Stage { Elements, Main, Song, Tracks { next: u32 }, Returns, Rest, Done }
 
+// The most memory kept free before any of the file is there: its size comes from the file itself, which may be damaged.
+priv const MAX_ROOM: u64 = 33554432
+
 /// A set that is being read.
 pub struct Reading {
     parsing: Parsing
@@ -22,8 +25,8 @@ pub struct Reading {
     planned: bool = false
 }
 
-/// Begins with an empty set and room for `size` bytes of XML.
-pub fn Reading.new(size: u64) -> Reading { Reading { parsing: Parsing.new(std.num.min(size, MAX_BYTES)) } }
+/// Begins with an empty set. `size` says about how many bytes of XML there will be; more or fewer may come.
+pub fn Reading.new(size: u64) -> Reading { Reading { parsing: Parsing.new(std.num.min(size, MAX_ROOM)) } }
 
 /// Takes the next bytes of the XML. All must be there before the first step.
 pub fn Reading.add(mut x: Reading, bytes: [u8]) fails { Refused } {

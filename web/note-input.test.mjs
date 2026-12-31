@@ -930,16 +930,17 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
 })
 
-test('the value of a control can say that it is a slider or a clip', () => {
+test('the value of a control can say that it is a slider, a clip or a picture to draw on', () => {
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C\u0001Moves it.'), { kind: 'slider', now: '50', value: 'C', about: 'Moves it.' })
   assert.equal(controlRole('\u0001clip').kind, 'clip')
+  assert.equal(controlRole('\u0001drawn\u0001\u0001\u0001Found by itself').about, 'Found by itself')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
 })
 
 test('the host lets the keys of the app through, whatever the layout makes of them', () => {
-  const shortcuts = readShortcuts('0 109 0\n2 44 0\n5 98 0\n0 63238 0')
+  const shortcuts = readShortcuts('0 109 0\n2 44 0\n2 13 0\n5 98 0\n0 63238 0')
   const press = (event) => shortcutCode({ code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }, shortcuts)
   assert.equal(press({ key: 'm' }), 109)
   assert.equal(press({ key: '\u044c', code: 'KeyM' }), 109)
@@ -951,6 +952,8 @@ test('the host lets the keys of the app through, whatever the layout makes of th
   // Sliders and lists have the arrows, and a focused button its Enter.
   assert.equal(press({ key: 'ArrowLeft' }), 63234)
   assert.equal(press({ key: 'Enter', target: { tagName: 'BUTTON' } }), 0)
+  assert.equal(press({ key: 'Enter', shiftKey: true }), 13)
+  assert.equal(press({ key: 'Enter', ctrlKey: true }), 0)
 })
 
 test('pressed keys are written as the app writes shortcuts', () => {
