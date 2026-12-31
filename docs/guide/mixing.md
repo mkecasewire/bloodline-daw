@@ -381,6 +381,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
+| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. Find it under **More**. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
@@ -600,6 +601,24 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
    sound. If it is much more, turn up **Narrow if too wide**, which turns the sides down whenever they are louder than the middle.
 
 **Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
+
+## Place a sound around the head
+
+**Around the head** is meant for headphones. Pan only moves a sound between the ears. This effect also gives it the small delay, the
+shadow of the head and the first echoes by which you hear where something is. Everything is calculated for an average head, so
+some people hear front and back more clearly than others.
+
+1. Open **Effects**, click **+ Add**, and choose **Around the head** under **More**. Put on headphones.
+2. Set **Direction**: 0 is in front, 90 at the right ear, -90 at the left and 180 behind. **Height** moves the sound above or below the ears.
+3. **Distance** goes from 20 cm to 10 m. Turn up **Room** if you cannot tell how far away it is: the echoes of the walls help.
+4. To make the sound go round, set **Turn** to **To the right** or **To the left**. **Every** is the time of one round in beats. Switch
+   **In time** off to choose it with **Speed**.
+
+Switch **For speakers** on to check the mix without headphones: the sound then only moves between left and right, with the same settings.
+If the song is mostly heard through speakers, leave it on or use pan.
+
+The effect turns a stereo track into one point, so put it on single sounds, not on a whole mix. In mono the sound gets thinner but
+no part of it vanishes.
 
 ## Hold and blur a sound
 

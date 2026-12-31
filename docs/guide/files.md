@@ -123,6 +123,10 @@ bars that follow the tempo and the key like the other loops. They come in five s
 voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
 "pitched", "breathy" or "room" in the search.
 
+**Places** holds forty loops of 20 to 40 seconds to put behind a song: rain, wind, waves, a stream, fire, thunder far
+away, crickets, birds, rooms, a train, streets, voices, applause, machines and space. Search for a word such as "water",
+"night" or "city". A place keeps its length at any tempo and repeats without a gap, so you can loop its clip for as long as you like.
+
 [Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.

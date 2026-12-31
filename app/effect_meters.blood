@@ -43,7 +43,7 @@ pub struct EffectMeters {
 
 /// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
+    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
@@ -90,6 +90,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
     m.hear_noise(device, values)
+    m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
