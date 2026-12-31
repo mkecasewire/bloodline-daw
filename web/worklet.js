@@ -40,6 +40,7 @@ class Player extends AudioWorkletProcessor {
     this.views = 0
     this.ears = createEars()
     this.load = createLoad(sampleRate)
+    this.showLoad = false
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
     // The instrument in the companion that is played by hand.
@@ -121,6 +122,9 @@ class Player extends AudioWorkletProcessor {
         if (message.action || !this.reference) x.bl_measure(handle, message.action)
         this.measuring = !!message.action
         this.report()
+        return
+      case 'showLoad':
+        this.showLoad = message.on
         return
       case 'watch':
         this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
@@ -391,6 +395,7 @@ class Player extends AudioWorkletProcessor {
       if (this.measuring) state.measured = values
       if (this.reference && Number.isFinite(values[4]) && values[4] > -70) this.reference.mix = values[4]
     }
+    if (this.showLoad) state.load = this.load.last
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
     const cuts = pull(x, Float64Array, (ptr, length) => x.bl_cuts(handle, ptr, length))

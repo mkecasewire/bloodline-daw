@@ -98,6 +98,10 @@ priv fn put_attributes(mut out: std.bytes.Bytes, score: Score, part: Part, b: u6
     if first {
         if part.staves.len() > 1 { out.push_str("<staves>${part.staves.len()}</staves>\n") }
         for s in 0..part.staves.len() {
+            if !part.staves[s].tuning.is_empty() {
+                out.push_str("<clef number=\"${s + 1}\"><sign>TAB</sign><line>${(part.staves[s].tuning.len() + 1) / 2}</line></clef>\n")
+                continue
+            }
             let sign = match part.staves[s].clef {
                 .Treble => "<sign>G</sign><line>2</line>"
                 .Alto => "<sign>C</sign><line>3</line>"
@@ -106,6 +110,7 @@ priv fn put_attributes(mut out: std.bytes.Bytes, score: Score, part: Part, b: u6
             }
             out.push_str("<clef number=\"${s + 1}\">$sign</clef>\n")
         }
+        for s in 0..part.staves.len() { put_tuning(mut out, part.staves[s], s + 1) }
         if part.transpose.diatonic != 0 {
             let t = part.transpose
             out.push_str("<transpose><diatonic>${t.diatonic % 7}</diatonic><chromatic>${t.chromatic % 12}</chromatic>")
@@ -128,7 +133,7 @@ priv fn put_direction(mut out: std.bytes.Bytes, above: bool, kind: str, offset: 
 }
 
 @derive(Copy)
-priv struct Marks { tempo: u64 = 0, rehearsal: u64 = 0, dynamic: u64 = 0 }
+priv struct Marks { symbol: u64 = 0, tempo: u64 = 0, rehearsal: u64 = 0, dynamic: u64 = 0 }
 
 // Marks for the whole score stand over the first part, loudness under each part.
 priv fn put_marks(mut out: std.bytes.Bytes, mut m: Marks, score: Score, p: u64, bar: u64, at: u64, until: u64) {
@@ -148,6 +153,12 @@ priv fn put_marks(mut out: std.bytes.Bytes, mut m: Marks, score: Score, p: u64, 
             t.at.to_i64() - at.to_i64(), 1, "<sound tempo=\"${hundredths(quarters)}\"/>")
         m.tempo += 1
     }
+    let start = score.bars[bar].start
+    while p == 0 && m.symbol < score.symbols.len() && score.symbols[m.symbol].tick < start + std.num.min(until, score.bars[bar].length) {
+        let c = score.symbols[m.symbol]
+        put_symbol(mut out, c, score.bars[bar].sharps, c.tick.to_i64() - (start + at).to_i64())
+        m.symbol += 1
+    }
     let marks = score.parts[p].dynamics
     while m.dynamic < marks.len() && marks[m.dynamic].bar == bar && marks[m.dynamic].at < until {
         let d = marks[m.dynamic]
@@ -157,11 +168,11 @@ priv fn put_marks(mut out: std.bytes.Bytes, mut m: Marks, score: Score, p: u64, 
 }
 
 @derive(Copy)
-priv struct Place { part: u64, drums: bool, staves: u64, staff: u64, voice: u64, voices: u64 }
+priv struct Place { doubled: bool, part: u64, drums: bool, staves: u64, staff: u64, voice: u64, voices: u64 }
 
 priv fn put_event(mut out: std.bytes.Bytes, e: Event, w: Place) {
     for i in 0..std.num.max(e.heads.len(), 1) {
-        out.push_str("<note>")
+        out.push_str(if w.doubled { "<note dynamics=\"0\">" } else { "<note>" })
         if i > 0 { out.push_str("<chord/>") }
         let head = e.heads.get_cloned(i)
         if head is .Some(h) {
@@ -203,12 +214,16 @@ priv fn put_event(mut out: std.bytes.Bytes, e: Event, w: Place) {
         }
         let start = i == 0 && e.tuplet_start
         let stop = i == 0 && e.tuplet_stop
-        if from || to || start || stop {
+        let tab = head is .Some(h) && h.string > 0
+        if from || to || start || stop || tab {
             out.push_str("<notations>")
             if from { out.push_str("<tied type=\"stop\"/>") }
             if to { out.push_str("<tied type=\"start\"/>") }
             if start { out.push_str("<tuplet type=\"start\" bracket=\"yes\"/>") }
             if stop { out.push_str("<tuplet type=\"stop\"/>") }
+            if tab && head is .Some(h) {
+                out.push_str("<technical><string>${h.string}</string><fret>${h.fret}</fret></technical>")
+            }
             out.push_str("</notations>")
         }
         if i == 0 {
@@ -247,7 +262,7 @@ priv fn put_measure(mut out: std.bytes.Bytes, score: Score, p: u64, b: u64, mut 
             if v > 0 { out.push_str("<backup><duration>${bar.length}</duration></backup>\n") }
             for e in m.voices[v] {
                 if s == 0 && v == 0 { put_marks(mut out, mut marks, score, p, b, e.at, e.at + e.length) }
-                put_event(mut out, e, Place { part: p, drums: part.drums, staves: part.staves.len(), staff: s, voice: v, voices: m.voices.len() })
+                put_event(mut out, e, Place { doubled: s > 0 && !part.staves[s].tuning.is_empty(), part: p, drums: part.drums, staves: part.staves.len(), staff: s, voice: v, voices: m.voices.len() })
             }
             if s == 0 && v == 0 { put_marks(mut out, mut marks, score, p, b, bar.length, std.u64.MAX) }
         }

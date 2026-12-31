@@ -124,14 +124,14 @@ fn Engine.choose_effects(mut e: Engine) {
     while left > 0 && cost > 0 {
         // The costliest kind below the last one.
         let next = 0u32
-        for kind in catalog.EFFECTS { if effect_cost(kind) < cost { next = std.num.max(next, effect_cost(kind)) } }
+        for kind in catalog.EFFECTS { if catalog.effect_cost(kind) < cost { next = std.num.max(next, catalog.effect_cost(kind)) } }
         cost = next
         for i in 0..e.current.strips.len() {
             if e.current.plan.tracks[i].kind != 0 { continue }
             let c = e.current.strips[i].chain
             for k in c.first..c.limit {
                 let slot = e.current.slots[k]
-                if left == 0 || slot == NO_UNIT || effect_cost(e.units[slot].kind) != cost { continue }
+                if left == 0 || slot == NO_UNIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
                 e.units[slot].chosen = true
                 left -= 1
             }

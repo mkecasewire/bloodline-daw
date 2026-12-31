@@ -76,6 +76,8 @@ pub const DISTORTION: u32 = 34
 pub const VOWEL: u32 = 43
 /// Makes one voice or guitar sound like several.
 pub const DOUBLER: u32 = 42
+/// Turns down only the frequencies that another track has at that moment.
+pub const MAKE_ROOM: u32 = 40
 /// Oversampled hard and soft peak clipper with true-peak option.
 pub const CLIPPER: u32 = 44
 /// Turns down narrow bands that stick out, for as long as they do.
@@ -215,6 +217,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
         DOUBLER => .Some("Doubler")
+        MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
         SURROUND_WIDTH => .Some("Width")
         SOFTEN => .Some("Harshness")
@@ -301,6 +304,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
         DOUBLER => doubler_param(index)
+        MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
         SURROUND_WIDTH => width_param(index)
         SOFTEN => soften_param(index)
@@ -355,13 +359,14 @@ pub fn is_effect(kind: u32) -> bool {
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
     kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE || kind == SOFTEN
+        || kind == MAKE_ROOM
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
 pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {
