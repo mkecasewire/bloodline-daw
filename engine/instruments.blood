@@ -167,6 +167,10 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
             players[slot].values[i] = value
             let _ = players[slot].instrument.set(i.to_u32(), value)
         }
+        if d.kind == catalog.DRUMS {
+            let own = m.plan.pad_borders.find_index({ x => x.0 == row })
+            if own is .Some(k) { players[slot].instrument.set_pad_borders(m.plan.pad_borders[k].1) } else { players[slot].instrument.set_pad_borders([]) }
+        }
         let samples = slots_of(m.plan, d)
         if players[slot].samples[..] == samples { continue }
         for i in 0..d.slots { players[slot].samples[i] = samples[i] }

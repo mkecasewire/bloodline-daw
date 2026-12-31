@@ -72,22 +72,29 @@ pub fn MpcProgram.first_bank(p: MpcProgram) -> MpcProgram {
     out
 }
 
-/// The zones of a pad for each of the fewest equal steps of strength, at most eight, that give what the file asks for. Only the
+/// What a pad plays from soft to loud: zones with the lowest of the velocities 1 to 127 of each, at most eight. Only the
 /// loudest of those that sound together fits. For a pad with turns, its layers in order. `there` says which recordings can
 /// be played: a layer without its recording takes no place from the others.
-pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<u64> {
+pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<(u64, u32)> {
     let all = [i for i in pad.first..pad.first + pad.count if there[p.instrument.zones[i].recording]]
-    if pad.turns { return [i for i in all[0..std.num.min(all.len(), 8)]] }
+    if pad.turns { return [(i, 1) for i in all[0..std.num.min(all.len(), 8)]] }
     let best = [loudest_at(p.instrument.zones, all, v) for v in 1..128u8]
-    for n in 1..9u64 {
-        let steps: Vec<Option<u64>> = []
-        for k in 0..n { steps.push(best[std.num.min(126, (127 * (2 * k + 1)) / (2 * n))]) }
-        let same = true
-        // As the drum machine chooses.
-        for v in 0..127u64 { if best[v] != steps[std.num.min(n - 1, (v + 1) * n / 127)] { same = false } }
-        if same || n == 8 { return [i ?? NO_ZONE for i in steps] }
+    let out: Vec<(u64, u32)> = []
+    for v in 0..127u64 {
+        let i = best[v] ?? NO_ZONE
+        if out.is_empty() || out[out.len() - 1].0 != i { out.push((i, v.to_u32() + 1)) }
     }
-    []
+    // The shortest go where there are too many, and the one below each goes on.
+    while out.len() > 8 {
+        let short = 1u64
+        let least = 128u32
+        for k in 1..out.len() {
+            let long = (if k + 1 < out.len() { out[k + 1].1 } else { 128 }) - out[k].1
+            if long < least { least = long; short = k }
+        }
+        out = [out[k] for k in 0..out.len() if k != short]
+    }
+    out
 }
 
 /// A step of strength without a sound.

@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
   start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
+  blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make

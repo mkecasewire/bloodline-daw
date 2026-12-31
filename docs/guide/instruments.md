@@ -552,8 +552,12 @@ another one or **clear** it. Copies and swaps take the automation of the pad alo
 Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
 Fill every layer in use to avoid silent hits.
-Normally harder hits choose higher layers. Turn on **Round robin** to cycle
-through them instead. Give two pads the same **Choke group** to let
+Normally harder hits choose higher layers. At first all share the strengths evenly. The bar below the strip goes from the softest hit, 1, to
+the hardest, 127: drag a border in it to say from which strength the next layer plays. **From loudness** measures the
+recordings instead, puts them in order from quiet to loud and sets the borders to fit. With **Soft blend** on, two layers sound together
+near their border, so that a roll that grows louder does not jump from one to the other. **Evenly**, or a double-click on a border, brings the even shares back.
+Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
+through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
 **Cut previous** stops an earlier hit on the same pad.
 

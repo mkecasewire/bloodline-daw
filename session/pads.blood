@@ -16,6 +16,7 @@ pub fn Session.swap_pads(mut s: Session, id: u32, a: u32, b: u32) -> bool {
                 d.samples[i] = d.samples[j]
                 d.samples[j] = x
             }
+            edit_borders(mut d) { mut x => for (i, j) in pad_places(a, b, catalog.PAD_LAYERS) { let y = x[i]; x[i] = x[j]; x[j] = y } }
             let (one, other) = (pad_name(d, a), pad_name(d, b))
             name_pad(mut d, a, other)
             name_pad(mut d, b, one)
@@ -36,6 +37,7 @@ pub fn Session.copy_pad(mut s: Session, id: u32, from: u32, to: u32) -> bool {
         change_device(mut p, id) { mut d =>
             for (i, j) in pad_places(from, to, catalog.PAD_PARAMS) { d.params[j] = d.params[i] }
             for (i, j) in pad_places(from, to, catalog.PAD_LAYERS) { d.samples[j] = d.samples[i] }
+            edit_borders(mut d) { mut x => for (i, j) in pad_places(from, to, catalog.PAD_LAYERS) { x[j] = x[i] } }
             let name = pad_name(d, from)
             name_pad(mut d, to, name)
             for x in d.motions.clone() { if pad_at(x.param) == from { d.motions.push(Motion { param: swapped(x.param, from, to), ..x.clone() }) } }
@@ -57,6 +59,7 @@ pub fn Session.clear_pad(mut s: Session, id: u32, pad: u32) -> bool {
             for i in 0..catalog.PAD_PARAMS { if catalog.param(catalog.DRUMS, i) is .Some(x) { d.params[(first + i).to_u64()] = x.default } }
             for (i, value) in [(0u32, catalog.PAD_SAMPLE.to_f64()), (4, 8.0), (6, 0.7)] { d.params[(first + i).to_u64()] = value }
             for i in 0..catalog.PAD_LAYERS { d.samples[(pad * catalog.PAD_LAYERS + i).to_u64()] = 0 }
+            d.set_layer_borders(pad, [], false)
             name_pad(mut d, pad, "")
         }
     }
@@ -66,6 +69,56 @@ pub fn Session.clear_pad(mut s: Session, id: u32, pad: u32) -> bool {
 pub fn Session.rename_pad(mut s: Session, id: u32, pad: u32, name: str) -> bool {
     let clean = clean_name(name) ?? ""
     edit_pads(mut s, id, [pad], { mut p, _ => change_device(mut p, id, { mut d => name_pad(mut d, pad, clean) }) })
+}
+
+/// Sets the lowest velocity of the second layer of a pad and of those after it, rising from 2 to 127, and whether two layers blend
+/// where they meet. Without borders all share the velocities evenly, and so they do while the pad has another number of layers. False for an
+/// unknown pad or borders that are not valid.
+pub fn Session.set_pad_borders(mut s: Session, id: u32, pad: u32, borders: [u32], blend: bool) -> bool {
+    if borders.len() >= catalog.PAD_LAYERS.to_u64() { return false }
+    for i in 0..borders.len() { if borders[i] < 2 || borders[i] > 127 || i > 0 && borders[i - 1] >= borders[i] { return false } }
+    let list = borders.to_vec()
+    edit_pads(mut s, id, [pad], { mut p, _ => change_device(mut p, id, { mut d => d.set_layer_borders(pad, list, blend) }) })
+}
+
+/// The lowest velocity of the second layer of a pad and of those after it, as they play.
+pub fn pad_borders(d: Device, pad: u32) -> Vec<u32> {
+    let layers = d.params[(pad * catalog.PAD_PARAMS + 11).to_u64()].to_u32()
+    let all = catalog.borders_of(border_row(d, pad), layers)
+    [all[k.to_u64()].to_u32() for k in 1..layers]
+}
+
+/// Whether the layers of a pad have borders of their own.
+pub fn own_borders(d: Device, pad: u32) -> bool {
+    let all = pad_borders(d, pad)
+    let layers = all.len().to_u32() + 1
+    all != [catalog.even_border(layers, k) for k in 1..layers]
+}
+
+/// Whether two layers of a pad blend where they meet.
+pub fn pad_blends(d: Device, pad: u32) -> bool { !d.pad_borders.is_empty() && border_row(d, pad)[0] == 1.0 }
+
+priv fn border_row(d: Device, pad: u32) -> [f64] {
+    let first = (pad * catalog.PAD_LAYERS).to_u64()
+    if d.pad_borders.is_empty() { d.pad_borders[..] } else { d.pad_borders[first..first + catalog.PAD_LAYERS.to_u64()] }
+}
+
+/// The same as `Session.set_pad_borders` for a device that is not in a song yet. The borders must be valid.
+pub fn Device.set_layer_borders(mut d: Device, pad: u32, borders: [u32], blend: bool) {
+    let layers = borders.len().to_u32() + 1
+    let own = [k for k in 1..layers].view_of().any({ k => borders[k.to_u64() - 1] != catalog.even_border(layers, k) })
+    edit_borders(mut d) { mut all =>
+        let first = (pad * catalog.PAD_LAYERS).to_u64()
+        all[first] = if blend { 1.0 } else { 0.0 }
+        for k in 1..catalog.PAD_LAYERS.to_u64() { all[first + k] = if own && k <= borders.len() { borders[k - 1].to_f64() } else { 0.0 } }
+    }
+}
+
+// Nothing is stored while every pad shares evenly.
+priv fn edit_borders(mut d: Device, f: (mut Vec<f64>) -> ()) {
+    if d.pad_borders.is_empty() { d.pad_borders = Vec.filled((catalog.DRUM_PADS * catalog.PAD_LAYERS).to_u64(), 0.0) }
+    f(mut d.pad_borders)
+    if d.pad_borders.view_of().all({ x => x == 0.0 }) { d.pad_borders = [] }
 }
 
 /// The name given to a pad, empty without one.

@@ -53,6 +53,8 @@ pub enum Area {
     Room
     /// A drawbar of the organ, and the keys below an instrument.
     Drawbar { id: u32, index: u32 }
+    /// The border below a layer of a pad.
+    PadBorder { id: u32, pad: u32, layer: u32 }
     Key
     /// An envelope or LFO of the wavetable, on its way to a control.
     Source { from: u32 }
@@ -112,6 +114,8 @@ pub enum Grab {
     /// A mark in the picture of the room, or the grip of its width.
     Room { id: u32, width: bool }
     Drawbar { id: u32, index: u32 }
+    /// The border below a layer of a pad.
+    PadBorder { id: u32, pad: u32, layer: u32 }
     Key
     Source { from: u32 }
     Fold { id: u32 }

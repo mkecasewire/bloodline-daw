@@ -211,6 +211,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Handle { id, across, up } => .Handle { id, across, up }
         .Room => m.grab_room(t.x, t.y)
         .Drawbar { id, index } => .Drawbar { id, index }
+        .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
         .Key => .Key
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
@@ -229,6 +230,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
+        if grab is .PadBorder { .. } { m.on_drum(.Evenly); return }
         if grab is .Drawbar { id, index } { m.reset_handle(id, .None, .Some(index)); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
@@ -288,7 +290,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
@@ -342,7 +344,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
         m.drag = .Some(move d)
         return
     }
@@ -490,6 +492,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
+        .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }

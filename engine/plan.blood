@@ -181,6 +181,8 @@ priv struct Plan {
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
+    /// At which strengths the layers of a drum machine play, by its device's place. Those without any are not in it.
+    pad_borders: Vec<(u64, Vec<f64>)> = []
     sends: Vec<Send> = []
     /// Every track after those it gets sound or a key from.
     order: Vec<u64> = []
@@ -349,6 +351,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let sent = words[params_at..device_samples_at]
     let params: Vec<f64> = Vec.with_capacity(param_count)
     let zones: Vec<Vec<f64>> = Vec.with_capacity(device_count)
+    let pad_borders: Vec<(u64, Vec<f64>)> = []
     let taken = 0u64
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
@@ -389,7 +392,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let count = catalog.param_count(kind).to_u64()
         let sampled = kind == catalog.SAMPLED
         let slots = if sampled { whole(d[5], multisample.MAX_RECORDINGS) ?? return .Err(PLAN_DEVICE) } else { catalog.sample_count(kind).to_u64() }
-        let total = if sampled && full { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
+        let total = if sampled && full || kind == catalog.DRUMS { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
         if d[4] != total.to_f64() || total < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
         if total > param_count - taken || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
         for k in 0..count {
@@ -398,7 +401,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             params.push(sent[taken + k])
         }
         let own = sent[taken + count..taken + total]
-        if own.is_empty() {
+        if kind == catalog.DRUMS {
+            if !catalog.valid_pad_borders(own) { return .Err(PLAN_DEVICE) }
+            if !own.is_empty() { pad_borders.push((i, own.to_vec())) }
+            zones.push([])
+        } else if own.is_empty() {
             if slots > multisample.MAX_RECORDINGS { return .Err(PLAN_DEVICE) }
             zones.push([])
         } else {
@@ -535,6 +542,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         devices: move devices
         params: move params
         zones: move zones
+        pad_borders: move pad_borders
         device_samples: move device_samples
         sends: move sends
         order: move order
