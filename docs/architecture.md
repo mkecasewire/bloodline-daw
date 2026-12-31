@@ -48,6 +48,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
+| `unmix/` | Blood package, builds `unmix.wasm` | the sound around the trained model that splits songs, for `web/unmix.js`; see [the design](design/ai-stems.md) |
 | `beatbox/` | Blood package, used by `listen/` | the hits of beatboxing or taps, sorted into sounds, and their tempo |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -512,6 +513,12 @@ Generation, shaping, normalisation and preparation of the partitioned transforms
 The old response continues until the new one is ready. Switching takes 20 ms. If a third response
 arrives during the fade, the most recent one waits for the exact frame when that fade ends.
 Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
+
+A browser prepares a function when it first runs, so the first block after Play would be the slowest. While nothing sounds, the
+worklet calls `bl_warm_step` once before each render. It lets a copy of one device of each kind in the plan run on the side for
+4,096 frames, 256 at a time, and then throws it away, so nothing in the song changes. An instrument waits until its recordings
+are there. Last, it takes and gives back as much memory as a new plan needs. During playback it only does this for what a waiting
+plan brings. An export never calls it (`engine/warm.blood`).
 
 Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
 as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
@@ -993,6 +1000,7 @@ Slices cross as pointer and length; the host allocates with the built-in `blood_
 bl_open(sample_rate: f32) -> u64                 0 if the rate is not in 8000..=192000
 bl_close(h) -> bool
 bl_room_step(h) -> bool                         prepare part of a room, true while more work remains
+bl_warm_step(h) -> bool                         let a copy of an effect or instrument of the song run a little, true while more work remains
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
@@ -1345,7 +1353,7 @@ selected track. A message of a device goes to one of them. `createSharedKeys` ke
 - `Model.rec.keys` is the first armed track with notes, for whoever has no track of their own. Others can be armed beside it only if they have a player
   (`notes_fit`), and are in `rec.more`. A take has a `Hand` for each. `app_note_tracks` names them, and the exports that take notes say for which one.
 - `end_takes` gets the notes of the others too, so all is one undo step. A piece that comes back after a crash is one step for each track.
-- Only the first track can erase. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
+- Keys erase on the track that their keyboard plays. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
 - `web/last-played.js` keeps parts for each player. What sounded at the same time as the last part goes with it to `app_keep_played`.
 
 ### Playing on a surface
@@ -1454,7 +1462,9 @@ it fills and turns the keys into notes; `web/cell-take.js` counts the frames. `a
   recorder has so far (`soFar`), `app_cell_loop` makes the cells, the plan goes out at once, and the cells are launched on that line.
   The rest of the sound arrives while the beginning of the cell plays and goes into the same sample with `patch`; then
   `app_import_again` has the waveform drawn anew. The engine asks `sample` for recordings that are not stored yet.
-- Notes added to a cell are only in the plan until the end (`try_notes`), so all rounds are one undo step.
+- Each track armed for notes has a `CellHand`. Cells that are added to are launched together, before the stops of the other tracks. If each
+  already plays, nothing is launched and the recording joins them.
+- Notes added to a cell are only in the plan until the end (`try_notes_of`), so all rounds are one undo step.
 - If the song stops, the cells are made up to the next possible end and nothing is launched. A lost input ends it on the bar with what there is.
 
 ### Keeping what was just played
@@ -1768,6 +1778,9 @@ app_capture_made(h, id: u32, mut out: [f32]) -> u32    numbers of the capture th
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
+app_swap_pair(h, mut out: [u32]) -> bool          the old and the new recording of "Replace a recording everywhere…"; see “Another recording in all places”
+app_swap_file(h, sample: u32) -> bool             the sample of the chosen file, 0 for none
+app_swap_shift(h, old: u32, new: u32, from: f64, flipped: bool) -> bool   the second of the old one at which the new one begins; not a number if unknown
 app_swell_request(h, mut out: [u8]) -> u32        JSON bytes needed, 0 while the panel for a swell before clips is closed
 app_swell(h, progress: f64, samples: [u32]) -> bool   progress of the swells; see “A swell before a clip”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
@@ -1952,7 +1965,7 @@ app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_capture_key(h, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool    a key that was heard `ahead` seconds after the song was at second `at`
 app_practice_key(h, track: u32, at: f64, ahead: f64, pitch: u32) -> bool    the same while practising; `ahead` is negative before the end of a count-in
-app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
+app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers and 3 for each further track of notes, see `cell_request` in app/cell_take.blood; 0 if none
 app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
 app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
@@ -3197,6 +3210,11 @@ offset, length, gain and fades. The host withholds each final chunk until all pa
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
 
+The desktop-only option is available after `app_unmix_state(h, ready, bytes, have, room)` reports the model state.
+Requests 471 and 472 in [the desktop split protocol](design/ai-stems.md) run separately from the import queue.
+Progress below 0.9 may carry two numbers, estimated seconds left and zero. The status bar offers a preview
+when all four parts are ready. Each clip is checked against its snapshot before a result can enter the song.
+
 ## Finding the parts of a recording
 
 **Find its parts…** sends `365` with a clip id, and `366` to stop. `web/find-parts.js` reads `app_parts_job` (the recording, the offset
@@ -3694,6 +3712,19 @@ the second of the first bar, how loud each beat of each part is and how loud tho
 they are not lost. The app chooses pitch, tempo and starts in `plan_voice`. A negative
 progress means a failure. The recordings are strays, and trying a start works as for a swell.
 
+### Another recording in all places
+
+`Session.swap_recording` puts one recording in the place of another in clips, cells, devices, the settings that wait in `others` and
+those of kept mixes, as one undo step, and `swap_report` says before what it would do. Windows, lines, zones and the start, end and loop
+of samplers count in seconds of the recording; `from` is where the new one begins in the old one. A clip or cell with nothing
+of the new one in its window keeps the old one. Takes stay only with a recording that is as long and not shifted, because their marks count
+in it. A frozen track with the old recording in its sound is thawed in the same step. Tables of waves and captures are refused.
+
+`app/swap_recording.blood` holds "Replace a recording everywhere…" and `web/swap-recording.js` the work on the page. Effect `979` ends at 0,
+asks for a file at 1, whose sample goes to `app_swap_file` (0 for none), and at 2 to compare the two of `app_swap_pair` with
+`align_line_up`; `app_swap_shift` takes the answer. Samples from files are strays until the panel closes, and listening works as for a
+voice over other music.
+
 ### Web effects on a clip
 
 `app/plugins.blood` lists the five approved DaisySP effects for one audio clip. These use the clip tool
@@ -3970,12 +4001,13 @@ cut times in file seconds, and the end of the film as the last, through `app_vid
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
-With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
+With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before
 the range and writes an edit list that skips the rest. A picture that is on screen at the start gets the start as its time,
-because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the M4A or
-WAV file that the export made anyway: AAC goes into an MP4, uncompressed sound into a MOV.
+because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the
+file that the export made anyway: AAC or MP3 goes into an MP4, uncompressed sound into a MOV. Firefox plays no uncompressed
+sound in a video, so a browser that cannot make AAC gets MP3.
 
 ## Play waits
 
@@ -4170,6 +4202,8 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
 - **Parts.** `picture_knob` is a knob from pictures, `picture` any picture; `knob`, `envelope_box`, `filter_box`, `choice_row` and `picture_handle`
   of the panels work too. `at_place` puts a part somewhere.
+  `app/face_parts.blood` has `picture_fader`, `picture_switch` and `lamp` from the pictures, and, drawn, `picture_choice`, `face_screen` and
+  `face_level_meter`.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
 - Host request `470` opens the window with the instrument as its argument.

@@ -19,6 +19,7 @@ import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
+import { createUnmix } from './desktop-unmix.js'
 import { harmony } from './listen.js'
 import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedSounds } from './builtin.js'
 import { createFolderKits } from './kit-from-folder.js'
@@ -294,6 +295,7 @@ const EFFECT = {
   makeSwells: 346,
   stopSwells: 347,
   twoSongs: 395,
+  swapSound: 979,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -800,7 +802,14 @@ const strays = createStrays({
   cancel: (id) => appFailed || ui.exports.app_import_cancel(ui.handle, id),
   changed: () => ui.wake(),
 })
-const listening = connectListening({ ui: () => ui, store, enqueue, report: show, preview: () => audio.preview })
+const unmix = createUnmix({
+  onState({ state, bytes, have, room }) {
+    if (!ui || appFailed) return
+    ui.exports.app_unmix_state(ui.handle, state === 'ready', bytes, have, room)
+    ui.wake()
+  },
+})
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show, preview: () => audio.preview, unmix })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = tool(show, async () => (await import('./hear-notes.js')).createHearNotes({ ui: () => ui, store, report: show }), 'stop')
 const findPitch = tool(show, async () => (await import('./clip-pitch.js')).createClipPitch({ ui: () => ui, store }))
@@ -997,15 +1006,23 @@ const harmonies = tool(show, async () => (await import('./harmonies.js')).create
 const whatChanged = tool(show, async () => (await import('./what-changed.js')).createWhatChanged({ ui: () => ui, store, readSong: readSongFile, offer: offerTracks }))
 const lineUpWords = tool(show, async () => (await import('./line-up-words.js')).createLineUpWords({ ui: () => ui, store, importSample, report: show }), 'stop')
 const swells = tool(show, async () => (await import('./swell-before.js')).createSwells({ ui: () => ui, store, strays, report: show }), 'stop')
+const pickSound = () => new Promise((resolve) => {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+  input.onchange = () => resolve(input.files[0] ?? null)
+  input.oncancel = () => resolve(null)
+  input.click()
+})
 const twoSongs = tool(show, async () => {
   const perform = (await import('./two-songs.js')).createTwoSongs({
     ui: () => ui, store, strays, report: show, decode: (file) => audio.decode(file),
-    pick: () => new Promise((resolve) => {
-      const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
-      input.onchange = () => resolve(input.files[0] ?? null)
-      input.oncancel = () => resolve(null)
-      input.click()
-    }),
+    pick: pickSound,
+  })
+  return { perform, stop: () => perform(0) }
+}, 'stop')
+const swapSound = tool(show, async () => {
+  const perform = (await import('./swap-recording.js')).createSwapRecording({
+    ui: () => ui, store, strays, report: show, pick: pickSound, decode: (file) => audio.decode(file),
+    tempo: async (file, sample) => resolveImportTempo(file, sample, { readTags: (await import('./tags.js')).readTags, findTempo }),
   })
   return { perform, stop: () => perform(0) }
 }, 'stop')
@@ -1979,6 +1996,7 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
@@ -2225,7 +2243,8 @@ function perform(effect, argument) {
     const text = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_song_folder(ui.handle, ptr, n)))
     return enqueue(() => fileSongs(effect, argument, text))
   }
-  if (effect >= 60 && effect <= 64) return listening(effect, argument)
+  if (effect === 472 && !argument) return settle(unmix.remove())
+  if ((effect >= 60 && effect <= 64) || effect === 471 || effect === 472) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
   if (effect === VERSIONS.restore) return hold.replace('Bringing the version back…', (wanted) => versions(effect, argument, wanted), () => enqueue(() => versions()))
@@ -2728,6 +2747,7 @@ function perform(effect, argument) {
     case EFFECT.makeSwells: return swells.start()
     case EFFECT.stopSwells: return swells.stop()
     case EFFECT.twoSongs: return settle(Promise.resolve(twoSongs.perform(argument)))
+    case EFFECT.swapSound: return settle(Promise.resolve(swapSound.perform(argument)))
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -6336,7 +6356,7 @@ async function startExport(settings, progress = null) {
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, song.picture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
-      name = `${title}.${read.webm ? 'webm' : settings.film === 'aac' ? 'mp4' : 'mov'}`
+      name = `${title}.${read.webm ? 'webm' : settings.film === 'wav' ? 'mov' : 'mp4'}`
     }
 
     controller.signal.throwIfAborted()
@@ -6679,6 +6699,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     // Its recordings belong to the song that goes. In the next one their ids can be other audio.
     swells.stop()
     twoSongs.stop()
+    swapSound.stop()
     copied.leave()
     if (store.writable()) { session.close(); faults.clear() }
     releaseHardware()

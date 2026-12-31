@@ -698,11 +698,13 @@ priv fn chip_own_list(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) 
 
 /// Where the settings of such a row are, from -1 at the foot to 1 at the top.
 pub fn Model.columns_drawn(m: Model, id: u32, first: u32, count: u32) -> Vec<f64> {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.ADDITIVE { return m.harmonics_columns(x.params, count) }
     [if m.setting(id, first + i) is .Some((p, value)) { 2.0 * (value - p.min) / (p.max - p.min) - 1.0 } else { 0.0 } for i in 0..count]
 }
 
 /// Gives them the places that were drawn.
 pub fn Model.draw_columns(mut m: Model, id: u32, first: u32, places: [f64]) {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.ADDITIVE { m.draw_harmonics(id, places); return }
     let old = m.columns_drawn(id, first, places.len().to_u32())
     for i in 0..places.len() {
         if places[i] == old[i] { continue }

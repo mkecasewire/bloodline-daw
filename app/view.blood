@@ -173,6 +173,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     if !m.import_progress.is_empty() { draw_import(mut v, m); return }
+    if m.listening.action == .AI && !m.listening.reviewing { draw_unmix_progress(mut v, m); return }
     let mid = (m.status_h() - 15.0) / 2.0 + 0.5
     v.stack("status", ui.Box { h: px(m.status_h()) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))

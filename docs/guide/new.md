@@ -16,6 +16,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
   window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
   instrument](app).
+- **Look into the Piano.** Its window shows the grand from above. The strings that sound move, the keys go down, and the
+  lid opens. See [Each instrument](each-instrument.md).
 
 ## Ten good ones to start with
 
@@ -241,6 +243,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Sing along…](app) See [Practise along with a song](practice.md).
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
+- **Record several players into the launcher.** The round button fills a cell in the row for every armed track, each from its own keyboard
+  or input, all of one length. While you add notes to a song, **Delete** erases on the track of the key you hold. See [Launching
+  loops](launcher.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).
@@ -572,6 +577,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair a click by drawing the wave.** See single [samples](words.md#sample) as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
+- **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
+  drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct
@@ -596,6 +603,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   See [Change and repair recordings](repair.md).
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app). Compare the result with
   the original in **Clean up**. See [Change and repair recordings](repair.md).
+- **Replace a recording everywhere at once.** Give all clips, cells, pads and zones that play a recording a better one, from a file or
+  from the song. The panel says before which clips do not fit, plays it in the song and lines the two up. [Replace a recording
+  everywhere…](app) See [Files and formats](files.md).
 - **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. See [Change and repair recordings](repair.md).
 - **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under [**Peaks**](words.md#peak), and lowers the

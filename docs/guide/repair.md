@@ -271,6 +271,14 @@ Click a part to hear it, **Stop** to stop listening or **Cancel** to leave the s
 **Use four tracks** puts the parts in a group below the clip and turns the original clip down to zero.
 The tracks keep the clip's timing and fades. **Undo** takes the whole group away and restores the clip.
 
+In the installed program, **Drums, bass, voice, rest with AI** uses Stem Fission by Meta.
+The first time, check the free space and approve the one-time download of about 850 MB from Hugging Face.
+The audio stays on your computer. You can remove the model in **Preferences › Files**.
+
+Keep working while the bottom line shows progress and the estimated time left. Click **Stop split** to discard
+the current result or **Hear parts** when it is ready. If you change or delete the source clip, start again.
+Select several audio clips to work through them one at a time. Each **Use four tracks** adds one group with its own undo.
+
 ## Put a voice over other music
 
 Choose **Import › Voice over other music…** in the project menu. You can also select two audio clips first.
