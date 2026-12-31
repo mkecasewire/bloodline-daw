@@ -286,7 +286,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         let shade = rgb(BASE).with_alpha(0.7)
         if from > 0.0 { block(mut v, 0.0, 0.0, from, WINDOW_H, shade) }
         if to < WINDOW_W { block(mut v, to, 0.0, WINDOW_W - to, WINDOW_H, shade) }
-        for edge in [std.f64.min(from, WINDOW_W - 3.0), std.f64.max(0.0, to - 3.0)] { block(mut v, std.f64.floor(edge), 0.0, 3.0, WINDOW_H, rgb(ON)) }
+        for edge in [std.f64.min(from, WINDOW_W - 3.0), std.f64.max(0.0, to - 3.0)] { block(mut v, std.f64.floor(edge), 0.0, 3.0, WINDOW_H, rgb(LINK)) }
         let now = m.playing(p.track)
         if now.now == x.id.to_f64() && !held { block(mut v, std.f64.floor(std.f64.clamp(from + (to - from) * now.progress, 0.0, WINDOW_W - 1.0)), 0.0, 1.0, WINDOW_H, rgb(OUTLINE)) }
         if lined { draw_cell_line(mut v, m, x, left, zoom, from, to) }

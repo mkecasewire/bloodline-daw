@@ -70,7 +70,7 @@ pub fn app_clip_trim(handle: u64, clip: u32, offset_s: f64, dur_s: f64) -> bool 
 }
 
 priv fn trim_clip(mut m: Model, clip: u32, offset: f64, dur: f64) -> bool {
-    let .Some(c) = m.song.clip(clip) else { return false }
+    let .Some(c) = m.song.lined(clip) else { return false }
     // Rounding to whole frames may go past the ends by less than one.
     let from = offset - c.offset
     if m.drag.is_some() || !(from >= -0.001 && dur > 0.0 && from + dur <= c.dur + 0.001) { return false }
@@ -80,7 +80,7 @@ priv fn trim_clip(mut m: Model, clip: u32, offset: f64, dur: f64) -> bool {
     let end = c.beat_at(std.f64.min(c.dur, from + dur), bpm)
     close_tool(mut m)
     m.song.begin()
-    let done = m.song.trim_end(clip, end) && m.song.trim_start(clip, start)
+    let done = if m.song.cell_of(clip).is_some() { m.trim_cell(clip, offset, dur) } else { m.song.trim_end(clip, end) && m.song.trim_start(clip, start) }
     if done { m.song.commit() } else { m.song.cancel() }
     m.prune()
     m.clamp_view()

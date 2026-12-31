@@ -50,6 +50,7 @@ export const ACCEPTED = {
   'Drip Synth: Bamboo rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Data rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Vinyl noise': { least: -26.1, why: CHORDS },
+  'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
 // The phrases of the sound browser (`trial_phrase` in app/sound_browser.blood): start and length in seconds, and pitch.

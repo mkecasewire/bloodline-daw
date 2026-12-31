@@ -142,3 +142,23 @@ test('a provided sound that a plan plays meanwhile is still reported when it is 
   uploads.want(new Map([[7, undefined]]), assert.fail)
   await assert.rejects(done, /missing from storage/)
 })
+
+test('a sample that plans no longer use can go after a while, but not one that is back or still waits for its plan', async () => {
+  let time = 0
+  const uploads = createUploads({
+    readers: 4, load: async () => ({ rate: RATE, channels: [new Float32Array(CHUNK)] }), request: async () => ({ ok: true }),
+    playhead: () => 0, makeRoom: assert.fail, clock: () => time,
+  })
+  const plan = (...ids) => uploads.want(new Map(ids.map((id) => [id, []])), assert.fail)
+  uploads.provide(9)
+  plan(1, 2, 3)
+  await settled()
+  plan(1)
+  time = 29_000
+  assert.deepEqual(uploads.unused(), [])
+  plan(1, 3)
+  time = 31_000
+  assert.deepEqual(uploads.unused(), [2])
+  plan(1)
+  assert.deepEqual(uploads.unused(), [2])
+})

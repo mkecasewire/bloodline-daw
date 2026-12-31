@@ -770,8 +770,8 @@ pub fn draw_song_files(mut v: ui.View<Msg>, m: Model) {
 
 priv fn song_files_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, w: f64, msg: SongFilesMsg) {
     v.stack("tick", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
-        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
-        if !on { block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(WHITE)) }
+        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(DIM_TEXT))
+        block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(if on { ON } else { WHITE }))
         write(mut v, name, 28.0, 6.0, if note.is_empty() { w - 34.0 } else { 170.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if !note.is_empty() { write(mut v, note, 206.0, 6.0, w - 212.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if on { placed(mut v, "mark", 6.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }

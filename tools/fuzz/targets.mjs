@@ -28,6 +28,7 @@ const SAMPLE_LMMS = readFileSync(join(root, 'tools/fuzz/sample.mmp'), 'utf8')
 const SAMPLE_HYDROGEN = readFileSync(join(root, 'tools/fuzz/sample.h2song'), 'utf8')
 const RENOISE = readFileSync(join(root, 'tools/fuzz/sample.renoise.xml'), 'utf8')
 const CAPTURE = readFileSync(join(root, 'tools/fuzz/sample.nam'), 'utf8')
+const FILM_CAPTURE = readFileSync(join(root, 'tools/fuzz/sample-film.nam'), 'utf8')
 const LITTLE_LSTM = '{"architecture":"LSTM","config":{"input_size":1,"hidden_size":1,"num_layers":1},"weights":[0.5,0.1,0.4,0.2,0.3,0.6,0.7,0.1,0,1,0,0,0,0,1,0]}'
 const REAPER = readFileSync(join(root, 'tools/fuzz/sample.rpp'), 'utf8')
 const MPC = readFileSync(join(root, 'tools/fuzz/sample.xpm'), 'utf8')
@@ -953,6 +954,8 @@ const CALLS = {
     app_credits: ['h', 'out8'],
     app_credits_set: ['h', 'json'],
     app_credits_leave: ['h'],
+    app_leave_unheard: ['h', 'out64'],
+    app_given_parts: ['h', 'id', 'out64'],
     app_song_video: ['h', 'out8'],
     app_fit_name: ['h', 'out8'],
     app_fit_length: ['h', 'channel'],
@@ -977,6 +980,10 @@ const CALLS = {
     app_cell_frames: ['h', 'id', 'frames'],
     app_import_again: ['h', 'id'],
     app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
+    app_wait_heard: ['h', 'channel'],
+    app_wait_piece: ['h', 'ids'],
+    app_wait_pieces: ['h', 'ids'],
+    app_wait_stack: ['h', 'ids', 'time'],
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],
     app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64'],
@@ -1403,7 +1410,7 @@ export function open(target, files = {}) {
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp', (r) => damageLines(r, REAPER)), modules }
   if (target === 'dawproject') return { ...reader('dawproject', modules, 'dawproject.xml'), modules }
   if (target === 'renoise') return { ...reader('renoise', modules, 'renoise.xml', (r) => damageXml(r, RENOISE), tags), modules }
-  if (target === 'captures') return { ...reader('captures', modules, 'nam', (r) => damageJson(r, r.chance(0.3) ? LITTLE_LSTM : CAPTURE)), modules }
+  if (target === 'captures') return { ...reader('captures', modules, 'nam', (r) => damageJson(r, r.pick([LITTLE_LSTM, CAPTURE, FILM_CAPTURE]))), modules }
   if (target === 'audacity') return { ...reader('audacity', modules, 'aupdoc', (r) => (r.chance(0.5) ? AUDACITY : new Uint8Array(Buffer.from(damageXml(r, AUDACITY_TEXT))))), modules }
   if (target === 'aaf') return { ...reader('aaf', modules, 'aaf'), modules }
   if (target === 'ardour') return { ...reader('ardour', modules, 'ardour', (r) => damageXml(r, ARDOUR)), modules }

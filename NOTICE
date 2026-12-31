@@ -5,3 +5,9 @@ Copyright (c) 2019-2025 Steven Atkinson, MIT licence
 https://pypi.org/project/neural-amp-modeler/
   The packages were read for the form of `.nam` files: the names in them, the order of the weights and the arithmetic of the layers.
   `captures/` and `fx/amp_captures.blood` were written for Bloodline from that. They contain no code, weights or captures of the packages.
+
+NeuralAmpModelerCore 0.7.0
+Copyright (c) 2023 Steven Atkinson, MIT licence
+https://github.com/sdatkinson/NeuralAmpModelerCore
+  Read for the newer forms of `.nam` files: groups, FiLM, `bottleneck`, `head1x1` and `slimmable`, with the order of their weights and their
+  arithmetic. `captures/` contains no code, weights or captures of it.
