@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
+  place and brightness. Find it under **More** in **Effects**. Read more in [Mixing](mixing.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.

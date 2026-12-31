@@ -49,6 +49,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIMITER => 6
         STEP_FX => 5
         VOLUME_SHAPE => 5
+        TAPS => 8
         BITCRUSHER => 6
         DYNAMIC_EQ => 2
         _ => 1

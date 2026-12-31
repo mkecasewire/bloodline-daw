@@ -37,6 +37,8 @@ pub enum Area {
     Curve
     /// A lane of the step effect: its levels, or what the steps move.
     Pattern { id: u32, ways: bool }
+    /// A lane of Drawn echoes: levels, places or brightness.
+    Taps { id: u32, lane: u64 }
     /// The steps in the panel of a motion.
     Steps
     /// The grid of the step pattern.
@@ -114,6 +116,8 @@ pub enum Grab {
     /// A handle in the picture of an effect.
     PictureHandle { id: u32, index: u32 }
     Pattern { id: u32, ways: bool }
+    /// A lane of Drawn echoes: levels, places or brightness.
+    Taps { id: u32, lane: u64 }
     Steps
     NotePattern
     /// A chord by its first beat, one of its ends, and the line beside them.

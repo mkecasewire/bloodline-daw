@@ -1,0 +1,16 @@
+namespace engine
+
+test "an echo drawn eight seconds after the sound is heard, though the track was silent for so long" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 800.0)]), [(9.0, 0.0, catalog.TAPS)])
+    words[1] = 60.0
+    // One track of six numbers and one device of six come before the settings.
+    let first = 32u64
+    words[first + catalog.TAPS_SPAN.to_u64()] = 4.0
+    words[first + catalog.TAPS_MIX.to_u64()] = 100.0
+    for i in 0..16u64 { words[first + catalog.TAPS_LEVELS.to_u64() + i] = if i == 15 { 100.0 } else { 0.0 } }
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 66_000, 128)
+    assert silent(l[0..64_000]) && near(l[64_400], 0.5)
+}

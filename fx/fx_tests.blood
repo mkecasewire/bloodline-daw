@@ -126,6 +126,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
         catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.TAPS => [(catalog.TAPS_SPAN.to_u64(), 0.0), (catalog.TAPS_GRID.to_u64(), 6.0), (catalog.TAPS_TIMES.to_u64(), 1.0), (catalog.TAPS_TIMES.to_u64() + 1, 2.5), (catalog.TAPS_TIMES.to_u64() + 2, 4.0), (catalog.TAPS_TIMES.to_u64() + 3, 5.5), (catalog.TAPS_TIMES.to_u64() + 4, 7.0), (catalog.TAPS_ROUND.to_u64(), 60.0), (catalog.TAPS_MIX.to_u64(), 60.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
         catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
         catalog.LIVE_TUNE => [(0, 9.0), (1, 0.0), (2, 0.0), (5, 20.0), (6, 3.0), (7, 80.0)]
@@ -164,6 +165,8 @@ test "the kinds and their parameters keep their numbers" {
     for field in ["slope", "channel"] { for b in 1..=8 { eight.push("Band $b $field") } }
     let steps: Vec<str> = []
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
+    let echoes: Vec<str> = []
+    for what in ["time %", "level %", "place %", "brightness %"] { for i in 1..=16 { echoes.push("Echo $i $what") } }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
         "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Sidechain low cut Hz, Sidechain high cut Hz, Listen to sidechain",
@@ -212,6 +215,7 @@ test "the kinds and their parameters keep their numbers" {
         "45 Harshness: Strength dB, Sticks out by dB, Widest peak oct, Works from Hz, Works up to Hz, Hear what goes, Mix %, Lows %, Mids %, Highs %, Attack ms, Release ms, Middle and sides",
         "46 Width: Wide by pitch %, Wide by time %, Wide by tone %, Wide by phase %, Middle below Hz, Widen above Hz, Turn %, Narrow if too wide %, Mix %, Pitch difference cents, Time difference ms, Widen up to Hz",
         "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
+        "52 Drawn echoes: Pattern, Grid, Round again %, Mix %, ${std.text.join(echoes, ", ")}",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -399,7 +403,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (TAPS, catalog.TAPS_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -581,6 +585,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.CLIPPER => 24.0
         // The top of the resonance, and ten times that if every echo adds up in step.
         catalog.STEP_FX => 170.0
+        // Sixteen echoes in step, each of the sound and at most twice full level of what came round.
+        catalog.TAPS => 48.0
         // Held noise and stretched tones can fall into step.
         catalog.SPECTRAL => 12.0
         // Four ways at once, and all-pass filters that gather noise into peaks.
@@ -627,6 +633,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.LIVE_CLEAN => 0.4
         // Noise that does not follow the music never ends. Otherwise the sound that a stop or start still holds back, and the fade of the noise.
         catalog.WORN => if values[WORN_FOLLOW] == 0.0 { 1.0e9 } else { 2.0 + 1.5 * values[WORN_STOP_TIME] }
+        // The longest pattern, and as often as it comes round.
+        catalog.TAPS => 0.5 + catalog.TAPS_LONGEST_S * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.TAPS_ROUND.to_u64()] / 100.0)))
         // Echoes up to 2 seconds apart.
         catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         // The cut at 20 Hz and the first all-pass filters.
@@ -685,6 +693,7 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
     if kind == DELAY { assert d.set(DELAY_TIME.to_u32(), 0.05) }
     if kind == REVERB { assert d.set(REVERB_DECAY.to_u32(), 0.3) }
     if kind == STEP_FX { assert d.set(catalog.STEP_ECHO_REPEATS, 0.0) }
+    if kind == TAPS { assert d.set(catalog.TAPS_ROUND, 0.0) }
     let gone = false
     for _ in 0..40 {
         let (l, r) = both(mut d, silence(rate.to_u64() / 4))
@@ -730,6 +739,7 @@ test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed)
 test "long random movement stays bounded: step effect" (seed: u64) { wander(STEP_FX, seed) }
 test "long random movement stays bounded: bass and air" (seed: u64) { wander(WARMTH, seed) }
 test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRAL, seed) }
+test "long random movement stays bounded: drawn echoes" (seed: u64) { wander(TAPS, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
@@ -743,7 +753,7 @@ test "no parameter clicks when it jumps across its range while a tone plays" {
     let tone = sine(48_000, 110.0, 0.5, 48_000.0)
     let smooth_kinds = [
         EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
-        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, SPACE, WARMTH, VOWEL, SURROUND_WIDTH, BUS_GLUE, SOFTEN, DOUBLER,
+        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, SPACE, WARMTH, VOWEL, SURROUND_WIDTH, BUS_GLUE, SOFTEN, DOUBLER, TAPS,
     ]
     for kind in smooth_kinds {
         let list = params(kind)
