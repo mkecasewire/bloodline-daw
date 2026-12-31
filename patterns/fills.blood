@@ -47,7 +47,7 @@ priv const FILL_DRUMS: [(str, i32); 7] = [
 pub fn drum_keys(names: [(i32, str)]) -> DrumKeys {
     let groups: Vec<Vec<i32>> = [[] for _ in 0..7]
     for (key, name) in names {
-        let words = words_of(name)
+        let words = words_of(std.text.lower(name).replace("bass drum", "bassdrum"))
         let k = for k in 0..7u64 { if words.view_of().any({ w => !w.is_empty() && FILL_DRUMS[k].0.split(" ").any({ x => w == x || (x.len() > 3 && w.starts_with(x)) }) }) { break k } } else { 7 }
         if k < 7 { groups[k].push(key) }
     }

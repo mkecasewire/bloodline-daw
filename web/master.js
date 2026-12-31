@@ -1,5 +1,5 @@
 // Finishing a mix for release: the work in `master-worker.js`, comparing before with after, and the file.
-import { needsConversion } from './audio.js'
+import { convert } from './audio.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
 import { encodeWav } from './wav.js'
 
@@ -26,21 +26,6 @@ export function fairGains(report) {
   const down = [Math.min(0, louder), Math.min(0, -louder)]
   const over = Math.max(0, report[BEFORE.peak] + down[0], report[AFTER.peak] + down[1])
   return down.map((db) => 10 ** ((db - over) / 20))
-}
-
-/** The sample at the engine's rate. */
-async function atRate(sample, rate) {
-  if (!needsConversion(sample, rate)) return sample.channels
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(channels.length, frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
-  channels.forEach((data, i) => buffer.copyToChannel(data, i))
-  const source = new AudioBufferSourceNode(offline, { buffer })
-  source.connect(offline.destination)
-  source.start()
-  const result = await offline.startRendering()
-  return channels.map((_, i) => result.getChannelData(i))
 }
 
 /**
@@ -82,7 +67,7 @@ export async function finishMix({ plan, rate, target, amount, sample }, { signal
         missing++
         continue
       }
-      const channels = await atRate(stored, rate)
+      const { channels } = await convert(stored, rate)
       await ask({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
       for (const { at, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
