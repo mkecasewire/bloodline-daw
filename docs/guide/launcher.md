@@ -196,7 +196,7 @@ including one across a gap.
 
 ## Record a loop
 
-1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
+1. [Arm](recording.md) a track with **R** below its column. **Ctrl+click** arms another one beside it. Every empty cell of an armed track shows a round red button.
 2. Press the button. Recording begins on the next bar, or as chosen at the top: **Beat**, or **Now**, which takes the next beat
    too. All armed tracks record into this row, sound and notes together. The other loops go on.
 3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
@@ -217,8 +217,9 @@ a new movement replaces the curve for that control. You can keep clips launched 
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
-piano panel open they set how [held keys repeat](playing.md) instead.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. Press **Shift+Page Down** for the next
+ten rows and **Shift+Page Up** to go back. A small key beside each row shows its number. If you play with a box of pads, the
+pads move along. With the piano panel open the number keys set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 
@@ -267,6 +268,8 @@ A small sign in the cell says what is set: "4 Next" is the next one after four b
 a question mark stands for chance. While it plays, the cell that comes next shows the bar on which it starts. **Go** and
 **Stop** still work at any time and come first; the count then begins with the new cell. If the next cell is not ready, the
 old one plays on.
+
+**Jump to row** keeps its goal: move that row, and the jump goes with it. If you delete it, what would have jumped there plays on.
 
 A row brings its whole next row, with its Stops and its tempo, if you started it with the row's own **Go**.
 
@@ -331,6 +334,20 @@ own. The wheels are not written: record them into a cell or into the song.
 Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
+
+## Change several cells at once
+
+1. Click a cell by its name, then hold **Shift** and click another one: all cells between them are chosen. **Ctrl+click** adds one
+   or takes it out. With the keyboard, hold **Ctrl+Shift** and press the arrow keys, or **Shift** with **Left** and **Right**.
+   **Shift+Up** and **Shift+Down** still launch a row.
+2. Press **Enter**, or right-click one of them and choose **Details…**. There you set the length, how they start and what follows,
+   the colour, and for recordings the volume and stretching. What you change there changes all of them.
+3. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
+   stay as they are if there is something else among the cells. Recordings that stretch like **Tape** keep their pitch.
+
+**Ctrl+C** copies the cells as a block, with their Stops, and **Ctrl+V** puts it with its top left corner on the chosen cell. If there are too
+few rows, new ones are added. **Delete** empties all chosen cells. Each of these is one step for **Undo**. **Esc**, an arrow key or a click
+chooses one cell again. Dragging still moves only the cell under the pointer.
 
 ## Change a cell
 

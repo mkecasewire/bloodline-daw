@@ -10,7 +10,7 @@ priv fn menu_rig(w: f64, h: f64, which: u64) -> Rig {
     let track = r.m.song.project().tracks[0].id
     let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
     let clip = r.m.song.project().clips[0].id
-    r.m.song.keep_import("Set", [])
+    r.m.keep_import("Set", [])
     match which {
         0 => r.m.menu = .Project
         // At the corner that leaves the least room.
@@ -123,7 +123,7 @@ test "every line of the table is in its menu, names a command, and the search sa
     // A cell of drums has all the tools.
     let first = r.m.song.project().tracks[0].id
     assert r.m.song.set_instrument(first, catalog.DRUMS).is_some() && r.m.song.set_cell_notes(row, first, "Beat", 4.0, []).is_some()
-    r.m.song.keep_import("Set", [])
+    r.m.keep_import("Set", [])
     let names = [c.name.clone() for c in commands(r.m)]
     for (_, _, _, name) in menu_places() { assert names.contains(name) }
     for (kind, count) in [(MenuKind.Project, 0u64), (.Clip, 1), (.Empty, 2), (.Track, 3), (.Cell, 4)] {

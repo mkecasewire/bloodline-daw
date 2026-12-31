@@ -92,14 +92,13 @@ fn LiveSpot.words(s: LiveSpot) -> str {
 }
 
 /// Puts the clip or the tracks into the song as one undo step. False, changing nothing, if there is no room.
-fn place_live_part(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u32]) -> bool {
+fn place_live_part(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u32], all: [u32]) -> bool {
     m.finish_edit()
     m.cancel_drag()
-    if spot is .Below { place_live_tracks(mut m, mut x, ids) } else { place_live_clip(mut m, mut x, spot, ids) }
+    if spot is .Below { place_live_tracks(mut m, mut x, ids, all) } else { place_live_clip(mut m, mut x, spot, all) }
 }
 
-priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u32]) -> bool {
-    let all = with_silence(mut m.song, x.set, ids)
+priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, all: [u32]) -> bool {
     let (song, report) = live_song(x.name, x.set, all, m.vst, [])
     m.song.begin()
     let (track, row): (u32, u32) = match spot {
@@ -115,11 +114,8 @@ priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u
         jumps = follow is .Some(f) && (f.first is .Jump(_) || f.second is .Jump(_))
         if !jumps && follow.is_some() { let _ = m.song.set_cell_then(row, track, then_of(follow)) }
     }
-    if ok { m.song.commit() } else {
-        m.song.cancel()
-        for i in 0..all.len() { if ids[i] == 0 && all[i] != 0 { m.song.drop_sample(all[i]) } }
-        return false
-    }
+    if !ok { m.song.cancel(); return false }
+    m.song.commit()
     choose_track(mut m, track)
     if spot is .Cell { .. } { m.select_cell(Place { row, track }) }
     let on = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
@@ -136,11 +132,10 @@ priv fn Model.put_live_clips(mut m: Model, song: session.Arrangement, track: u32
     true
 }
 
-priv fn place_live_tracks(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
+priv fn place_live_tracks(mut m: Model, mut x: LiveImport, ids: [u32], all: [u32]) -> bool {
     // A song of its own takes the set first, since the way in for a friend's tracks checks and counts everything.
     let own = session.Session.new()
     own.load(std.bytes.of_str(m.song.save())) catch { session.LoadError { .. } => return false }
-    let all = with_silence(mut own, x.set, ids)
     let (song, report) = live_song(x.name, x.set, all, m.vst, x.conversions)
     for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     let fed: Vec<u32> = []
@@ -182,14 +177,16 @@ priv fn place_live_tracks(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     true
 }
 
-// The samples for the sources of the set, with a silent one for each clip whose recording is not there.
-priv fn with_silence(mut s: session.Session, set: ableton.Set, ids: [u32]) -> Vec<u32> {
+// The samples for the sources of the set, with a silent one for each recording that is not there.
+fn with_silence(mut s: session.Session, set: ableton.Set, ids: [u32]) -> Vec<u32> {
     let all = ids.to_vec()
     for i in 0..all.len() {
         if all[i] != 0 { continue }
         let long: f64 = 0.0
         for t in set.tracks { for c in t.clips { if c.source == i { long = std.f64.max(long, c.offset + c.dur) } } }
-        if !(long > 0.0) || !(long <= LONGEST_SILENT_S) { continue }
+        // A pad or a sampler plays it.
+        if !(long > 0.0) { long = std.f64.clamp(set.files[set.sources[i].file].seconds, 1.0, LONGEST_SILENT_S) }
+        if !(long <= LONGEST_SILENT_S) { continue }
         let frames = std.f64.ceil(long * SILENT_RATE).to_u64() + 1
         let .Some(id) = s.begin_sample("Missing: ${file_name(set.files[set.sources[i].file].path)}", SILENT_RATE, 1, frames) else { continue }
         let left = frames
