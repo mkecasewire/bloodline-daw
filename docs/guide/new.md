@@ -563,7 +563,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   compressor and a limiter that bring it closer. [Match a song…](app) See [Measure, check and compare a
   mix](check-mix.md).
 - **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen
-  radio, in a car or a large room, or with one ear. It is only for listening and never in an export. [Meters](app) See
+  radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
+  line says what to listen for. It is only for listening and never in an export. [Meters](app) See
   [Measure, check and compare a mix](check-mix.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum and the loudness of the last minutes.
   Put a second track beside it to see where the two fight. [Meters](app) See [Measure, check and compare a
