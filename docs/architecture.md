@@ -3076,6 +3076,14 @@ that is steady on both sides, as in a held note, goes on with its own phase, ben
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
 `app_paint_view`. After a job it shows the result.
 
+### Draw the wave
+
+`app/pencil.blood` holds the panel "Draw the wave…". Request 829 asks `web/pencil.js` for the samples around the view, up to 2 s: it reads
+`app_pencil_want` (recording, first frame, count) and answers with `app_pencil_wave`. The panel draws and smooths in those samples by itself.
+Smooth is `edits.smooth`: a linear prediction learned from up to 4,096 frames on both sides, and the frames in between
+that it errs least about. The `pencil` job gets every change as `{ side, first, samples }`, counted from the start of the clip, and
+`web/pencil-worker.js` writes them into a copy of the part that the clip plays, piece by piece.
+
 ### Tidy a voice
 
 `app/voice_clean.blood` holds the panel "Tidy a voice…", `web/voice-worker.js` its worker, and `voice/` the work:
