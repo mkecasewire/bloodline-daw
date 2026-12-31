@@ -59,8 +59,12 @@ download it, and more than 1 GB comes as several files. Keep all of them.
 Tick **Earlier versions of the songs** to take those along too. The line below says how many there
 are and how much they add. The tick is already set if they make the backup less than a tenth larger.
 
-Sound that VST3 plugins have processed is not in the backup, because the Bloodline Companion makes
-it again. On a computer without it, those tracks play without their plugins.
+When finished plugin audio is available, Bloodline asks about it next. Tick **With the sound of
+plugins** to take it along. The number beside the tick shows the extra bytes for FLAC audio and its
+index. For songs you have closed, the backup uses audio that came with the file and matching results
+still stored in this browser. Open older songs with the companion first to let their plugins finish.
+If there is too much plugin audio, or some of it cannot be packed, the backup still has all songs
+and recordings. Bloodline then names the songs that go without some of it.
 
 To get songs back, choose **Bring songs back…** in the same window, or drop the file into
 Bloodline. Choose the songs you want. They are added to the ones you have. If a song of the
