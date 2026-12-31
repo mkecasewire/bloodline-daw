@@ -1,0 +1,136 @@
+/// Width: what is heard in mono stays, whatever makes the sound wide.
+namespace fx
+
+priv const WIDE_WAYS: [u64; 4] = [catalog.WIDE_PITCH, catalog.WIDE_TIME, catalog.WIDE_TONE, catalog.WIDE_PHASE]
+
+/// Only the settings that are named do anything.
+priv fn wide(rate: f32, settings: [(u64, f64)]) -> Device {
+    let d = device(SURROUND_WIDTH, rate, [(catalog.WIDE_PHASE, 0.0)])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+// Power of half the sum and of half the difference.
+priv fn wide_parts(l: [f32], r: [f32]) -> (f64, f64) {
+    let (m, s) = (Vec.from_fn(l.len()) { i => 0.5 * (l[i] + r[i]) }, Vec.from_fn(l.len()) { i => 0.5 * (l[i] - r[i]) })
+    (power(m), power(s))
+}
+
+test "the sum of left and right stays the input in every way, at every amount and rate, and the sound gets wide" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let input = noise(24_000, 0.5, 3)
+        for way in WIDE_WAYS {
+            let last = 0.0f64
+            for amount in [10.0f64, 50.0, 100.0] {
+                let d = wide(rate, [(way, amount)])
+                let (l, r) = both(mut d, input)
+                for i in 0..l.len() { assert (0.5 * (l[i] + r[i]) - input[i]).abs() < 0.00001 }
+                let (m, s) = wide_parts(l[6000..], r[6000..])
+                // More makes it wider, up to sides about as loud as the middle.
+                assert s > 1.5 * last && s < 1.5 * m
+                last = s
+                if amount == 100.0 { assert s > 0.15 * m }
+            }
+        }
+        // All at once, turned, narrowed and half mixed, for a sound in stereo.
+        let d = device(SURROUND_WIDTH, rate, [
+            (catalog.WIDE_PITCH, 100.0), (catalog.WIDE_TIME, 100.0), (catalog.WIDE_TONE, 100.0), (catalog.WIDE_PHASE, 100.0), (catalog.WIDE_TURN, 60.0)
+            (catalog.WIDE_NARROW, 70.0), (catalog.WIDE_MIX, 65.0)
+        ])
+        let other = noise(24_000, 0.5, 4)
+        let (left, right) = (input.clone(), other.clone())
+        play(mut d, mut left, mut right, 333)
+        for i in 0..left.len() { assert (left[i] + right[i] - input[i] - other[i]).abs() < 0.00001 }
+    }
+}
+
+test "bass below the chosen frequency is the same on both sides, and only the chosen band gets wide" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for way in WIDE_WAYS {
+            let sides = [0.0f64; 3]
+            for (k, hz) in [(0u64, 100.0f64), (1, 600.0), (2, 5000.0)] {
+                let d = wide(rate.to_f32(), [(way, 100.0), (catalog.WIDE_MIDDLE_HZ, 200.0), (catalog.WIDE_FROM_HZ, 3000.0), (catalog.WIDE_TURN, if k == 0 { 30.0 } else { 0.0 })])
+                let (l, r) = both(mut d, sine(rate.to_u64(), hz, 0.5, rate))
+                let (m, s) = wide_parts(l[rate.to_u64() / 2..], r[rate.to_u64() / 2..])
+                sides[k] = db(s / m) / 2.0
+            }
+            assert sides[0] < -30.0 && sides[1] < -15.0 && sides[2] > sides[1] + 12.0
+        }
+    }
+    // A bass that came in on one side only comes to the middle as well.
+    let d = wide(RATE, [(catalog.WIDE_MIDDLE_HZ, 200.0)])
+    let (left, right) = (sine(48_000, 90.0, 0.5, 48_000.0), silence(48_000))
+    play(mut d, mut left, mut right, 512)
+    let (m, s) = wide_parts(left[24_000..], right[24_000..])
+    assert s < 0.003 * m
+}
+
+test "the picture turns to either side" {
+    for (turn, left_only) in [(-100.0f64, true), (100.0, false)] {
+        let d = wide(RATE, [(catalog.WIDE_TURN, turn)])
+        let (l, r) = both(mut d, sine(48_000, 5000.0, 0.4, 48_000.0))
+        let (loud, quiet) = if left_only { (l, r) } else { (r, l) }
+        assert peak(loud[24_000..]) > 0.75 && peak(quiet[24_000..]) < 0.04
+    }
+    let d = wide(RATE, [(catalog.WIDE_TURN, 40.0)])
+    let (l, r) = both(mut d, sine(48_000, 5000.0, 0.4, 48_000.0))
+    assert peak(l[24_000..]) < 0.7 * peak(r[24_000..])
+}
+
+test "a sound that is too wide gets narrower, one that is not stays, and the number says what mono loses" {
+    let a = noise(48_000, 0.4, 5)
+    let b = noise(48_000, 0.4, 6)
+    for (share, lost) in [(0.5f32, 0.46f64), (1.0, 3.01), (3.0, 10.0)] {
+        for narrow in [0.0f64, 100.0] {
+            let d = wide(RATE, [(catalog.WIDE_NARROW, narrow), (catalog.WIDE_MIDDLE_HZ, 20.0)])
+            // The sides are `share` times as loud as the middle.
+            let scale = if share == 0.5 { 0.33f32 } else { share }
+            let left = Vec.from_fn(48_000) { i => 0.2 * (a[i] + scale * b[i]) }
+            let right = Vec.from_fn(48_000) { i => 0.2 * (a[i] - scale * b[i]) }
+            play(mut d, mut left, mut right, 128)
+            let want = if narrow > 0.0 { std.f64.min(lost, 3.01) } else { lost }
+            assert (d.reduction().to_f64() - want).abs() < 0.5
+            let (m, s) = wide_parts(left[24_000..], right[24_000..])
+            assert (10.0 * std.f64.log10(1.0 + s / m) - want).abs() < 0.5
+        }
+    }
+    // A sound in the middle loses nothing, and neither does silence.
+    let d = wide(RATE, [])
+    let _ = both(mut d, a)
+    assert d.reduction() < 0.001
+    let _ = both(mut d, silence(200_000))
+    assert d.reduction() < 0.001
+}
+
+test "ten seconds of noise at full level stay bounded with every setting of width at its ends" {
+    let list = params(SURROUND_WIDTH)
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(SURROUND_WIDTH, rate, [])
+        let state = 12u64
+        let n = (rate / 4.0).to_u64()
+        for round in 0..40u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * (2 * i + 1) / 3 + i) % 2 == 0 { list[i].max } else { list[i].min }) }
+            let left = noise(n, 1.0, round + 1)
+            let right = noise(n, 1.0, round + 100)
+            play(mut d, mut left, mut right, 1 + (audio.rng_u01(mut state) * 4095.0).to_u64())
+            assert peak(left) < 14.0 && peak(right) < 14.0
+        }
+    }
+}
+
+test "the time of width beside the reverb" {
+    for kind in [REVERB, SURROUND_WIDTH] {
+        let d = device(kind, RATE, lively(kind))
+        let left = noise(128, 0.5, 1)
+        let right = noise(128, 0.5, 2)
+        for _ in 0..200 { d.process(mut left, mut right) }
+        let start = std.perf.now_ns()
+        for i in 0..2000u64 {
+            left[i % 128] = 0.3
+            d.process(mut left, mut right)
+        }
+        let ns = (std.perf.now_ns() - start) / 2000
+        let _ = dbg("kind=$kind ns_per_128_block=$ns")
+        assert ns < 1_300_000
+    }
+}

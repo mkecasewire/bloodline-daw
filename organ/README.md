@@ -1,10 +1,11 @@
 # Drawbar organ and electric piano
 
 Use these instruments directly or through `synth.Instrument` with `catalog.ORGAN` (106) or
-`catalog.PIANO` (107). Both use the same controls and presets from `catalog/keys.blood`.
+`catalog.PIANO` (107). Both use the same controls and presets from `catalog/keys.blood` and
+`catalog/more_keys.blood`.
 The table below gives the indices for direct use. A project stores only the controls for
 its instrument. Organ indices 0–14 stay the same, with level at 15. Piano indices 15–19
-become 0–4. Each instrument has four presets numbered from zero in the catalog.
+become 0–4. The presets of each instrument are numbered from zero in the catalog.
 
 ## Playing
 
@@ -20,7 +21,7 @@ When all slots are busy, an extra note can be dropped to avoid a discontinuity.
   frames. The last two slices match the sampler interface and are unused. Bad dimensions
   return false without changing either channel. The output has no limiter.
 - `preset_count()` and `preset(index)` give the menu entries, including kind and settings.
-  `load_preset(index)` accepts only a matching instrument. The eight registrations and
+  `load_preset(index)` accepts only a matching instrument. The registrations and
   patches are original. `set(index, value)` rejects non-finite, invalid or unrelated values.
   Changes glide over 10 ms while sounding. Rotor speed has its own ramp.
 

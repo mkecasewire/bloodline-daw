@@ -1,0 +1,33 @@
+namespace catalog
+
+test "the synth has 78 sounds with names of their own and the first 18 keep their places" {
+    let first = [
+        "Bass", "Sub bass", "Lead", "Pad", "Keys", "Pluck", "Strings", "Brass", "Wide saw lead", "Sliding bass", "Sweeping pad",
+        "Festival pluck", "Wobble bass", "Dropping sine bass", "Breathing pulse pad", "Tremolo keys", "Whistling lead", "Stage keys",
+    ]
+    let names: Vec<str> = []
+    for i in 0..preset_count(SYNTH) {
+        let .Some(p) = preset(SYNTH, i) else { assert false; return }
+        if i.to_u64() < first.len() { assert p.name == first[i.to_u64()] }
+        assert !names.contains(p.name)
+        names.push(p.name.clone())
+    }
+    assert names.len() == 78 && names[18] == "Round house bass" && names[77] == "Deep impact"
+}
+
+test "every synth sound has a group that suits its name" {
+    let counts: [u64; 9] = [0; 9]
+    let groups = ["Bass", "Lead", "Pad", "Pluck", "Keys", "Strings", "Brass", "Moving", "Effect"]
+    for i in 0..preset_count(SYNTH) {
+        let .Some(p) = preset(SYNTH, i) else { assert false; return }
+        let group = synth_group(i)
+        let .Some(place) = groups.find_index({ g => g == group }) else { assert false; return }
+        counts[place] += 1
+        for (word, meant) in [("bass", "Bass"), ("lead", "Lead"), (" pad", "Pad"), ("pluck", "Pluck"), (" keys", "Keys")] {
+            if p.name.contains(word) { assert group == meant }
+        }
+    }
+    // The older ones, and those of this file.
+    assert counts == [5u64 + 14, 3 + 10, 3 + 10, 2 + 8, 3 + 6, 1 + 2, 1 + 2, 4, 4]
+    assert synth_group(preset_count(SYNTH)) == "" && synth_group(std.u32.MAX) == ""
+}

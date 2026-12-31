@@ -1,0 +1,59 @@
+/// Families of extra one-shots. Times are in milliseconds unless stated otherwise.
+namespace sounds
+
+priv fn kick_hit(seed: u64, hz: f32, ms: f32, sweep: f32, fall: f32, snap: f32, grit: f32) -> Bus {
+    let b = hit(seed, Drum {
+        tone: 1.0, hz, tone_ms: ms, sweep, sweep_ms: fall, snap
+        ratio: 2.0, upper: grit * 0.22, noise: snap, noise_ms: 54.0, mode: .LowPass, cut: hz * 27.0
+    })
+    if grit > 0.0 { b.drive(grit, 0.42) }
+    b
+}
+
+priv fn wire_hit(seed: u64, hz: f32, ms: f32, noise: f32, tail: f32, cut: f32) -> Bus {
+    hit(seed, Drum {
+        tone: 0.7, hz, tone_ms: ms, sweep: 0.48, sweep_ms: 9.0, ratio: 1.77, upper: 0.36, snap: 0.22
+        noise, noise_ms: tail, mode: .BandPass, cut, q: 0.65
+    })
+}
+
+priv fn palm_hit(seed: u64, cut: f32, ms: f32, bursts: u32, wide: f32) -> Bus {
+    hit(seed, Drum { noise: 1.0, noise_ms: ms, mode: .BandPass, cut, q: 1.2, bursts, wide })
+}
+
+priv fn brass_hit(seed: u64, hz: f32, ms: f32, cut: f32, noise: f32) -> Bus {
+    hit(seed, Drum {
+        metal: 0.77, metal_hz: hz, metal_ms: ms, metal_cut: cut
+        noise, noise_ms: ms * 0.82, cut, wide: 0.74
+    })
+}
+
+priv fn shell_hit(seed: u64, hz: f32, ms: f32, ratio: f32, upper: f32, noise: f32, sweep: f32) -> Bus {
+    hit(seed, Drum {
+        tone: 1.0, hz, tone_ms: ms, ratio, upper, sweep, sweep_ms: 23.0, snap: 0.16
+        noise, noise_ms: ms * 0.72, mode: .BandPass, cut: std.num.min(hz * 14.0, 9600.0)
+    })
+}
+
+priv fn impact_hit(seed: u64, hz: f32, ms: f32, cut: f32, noise: f32) -> Bus {
+    let b = hit(seed, Drum {
+        tone: 0.88, hz, tone_ms: ms, ratio: 2.38, upper: 0.41, sweep: 1.8, sweep_ms: 42.0
+        noise, noise_ms: ms * 0.8, mode: .BandPass, cut, wide: 0.9
+    })
+    b.drive(0.45, 0.3)
+    b
+}
+
+priv fn swell_hit(seed: u64, hz: f32, ms: f32, cut: f32, noise: f32) -> Bus {
+    let b = impact_hit(seed, hz, ms, cut, noise)
+    b.trim()
+    b.reverse()
+    b
+}
+
+priv fn foley_hit(seed: u64, cut: f32, ms: f32, attack: f32, bursts: u32) -> Bus {
+    hit(seed, Drum {
+        noise: 1.0, noise_ms: ms, noise_attack_ms: attack, bursts, wide: 0.7
+        mode: .BandPass, cut, q: 1.55
+    })
+}
