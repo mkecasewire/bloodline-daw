@@ -99,7 +99,8 @@ test "what a copy to give away keeps around a clip ends before a word that is co
     assert s.trim_start(more, 46.0) && s.trim_end(more, 47.0) && s.clip(more) is .Some(c) && c.offset == 3.0 && c.dur == 0.5
     let _ = s.leave_unheard()
     let parts = s.given_parts(first) ?? return
-    assert parts.len() == 1 && parts[0].0 >= 22000 && parts[0].0 <= 24000 && parts[0].1 >= 28000
+    // Only what the clip plays; an empty part marks where the recording ends.
+    assert [x for x in parts if x.0 < x.1] == [(24000, 28000)]
     assert s.clip(clip).is_some() && s.sample(first) is .Some(x) && x.levels[0][2 * 85] == 0 && x.levels[0][2 * 85 + 1] == 0 && x.levels[0][2 * 94 + 1] != 0
 }
 
