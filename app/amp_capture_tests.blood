@@ -1,0 +1,47 @@
+/// Tests for the panel of Amp capture, with the test in the place of the host.
+namespace app
+
+priv const CAPTURE_FILE: str = """
+{"architecture":"LSTM","config":{"input_size":1,"hidden_size":1,"num_layers":1},"metadata":{"name":"Little amp"},
+"weights":[0.5,0.1,0.4,0.2,0.3,0.6,0.7,0.1,0,1,0,0,0,0,1,0]}
+"""
+
+priv fn capture_rig() -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Amp capture")
+    r
+}
+
+priv fn capture_slot(r: Rig) -> u32 { if r.m.dock is .Some(d) && r.m.song.device(d.device) is .Some(x) { x.samples[0] } else { 999 } }
+
+test "an amp capture goes to its effect as one undo step, and the host keeps its numbers" {
+    let r = capture_rig()
+    assert capture_slot(r) == 0
+    let _ = asked(mut r)
+    r.press_button("Choose capture")
+    assert asked(mut r) == "333:0"
+    let before = r.m.song.project().to_owned()
+    assert r.m.open_capture("amp.nam", std.bytes.of_str(CAPTURE_FILE))
+    r.redraw()
+    let id = capture_slot(r)
+    assert r.m.song.sample(id) is .Some(s) && s.complete() && s.name == "Little amp" && s.frames == CAPTURE_LEAST && s.rate == 65_535.0
+    assert asked(mut r) == "333:$id"
+    let made = if r.m.amp_capture.made is .Some(x) { x.1.clone() } else { [] }
+    assert captures.work(made) == .Some(9)
+    // It is not in the list of recordings.
+    r.m.list_files()
+    assert !r.m.files.contains(id)
+    r.key(CTRL, 122.0)
+    assert capture_slot(r) == 0 && r.m.song.project().tracks == before.tracks
+}
+
+test "a damaged amp capture is refused by name and changes nothing" {
+    let r = capture_rig()
+    let count = r.m.song.samples().len()
+    assert r.m.capture_over(400.0, r.m.dock_top() + 60.0) && !r.m.capture_over(400.0, 100.0)
+    for (from, to, why) in [("LSTM", "ConvNet", "“ConvNet”"), ("0.5,", "", "wrong number of weights"), ("}", "", "damaged")] {
+        assert !r.m.open_capture("bad.nam", std.bytes.of_str(CAPTURE_FILE.replace(from, to)))
+        assert r.m.notice.contains(why) && r.m.notice.contains("bad.nam")
+    }
+    assert capture_slot(r) == 0 && r.m.song.samples().len() == count
+}

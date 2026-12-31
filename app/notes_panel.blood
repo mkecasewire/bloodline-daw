@@ -349,6 +349,7 @@ priv fn Model.follow_clips(mut m: Model) {
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         if picked && m.drag.is_none() { n.roll.show_row() }
@@ -396,6 +397,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         n.roll.refit()
@@ -483,8 +485,9 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 if !n.cell && m.chord_to_draw() is .Some(c) {
-                    value_button(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw })
-                    v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
+                    value_button_with(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw }) { mut v =>
+                        v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
+                    }
                 }
                 button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
             }

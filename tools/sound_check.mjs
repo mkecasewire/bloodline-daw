@@ -79,6 +79,14 @@ const songs = [
     effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
+  // A small made-up network as the numbers of captures/shape.blood, made at another rate than the song has.
+  { name: 'Amp capture', live: true, capture: [5128013, 1, 1, 44100, 1000, 1, 41, 24, 1, 2, 1, 1, 0, 2, 2, 1, 0, 0, 0, 2, 2, 0, 0, 0,
+    0.9, -0.4, 0.3, 1.1, -0.2, 0.5, 0.4, -0.7, 0.6, 0.2, 0.1, -0.05, 0.8, 0.5, 0.6, -0.3, 0.2, 0.4, 0.02, 0.03,
+    -0.5, 0.9, 0.3, 0.4, 0.7, -0.6, 0.1, 0.8, -0.1, 0.07, 0.3, 0.6, 0.4, 0.2, -0.3, 0.5, 0.01, -0.04, 0.6, 0.45, 1, ...Array(191).fill(0)],
+  project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 56, on: true, params: [12, 3, -4, 5, -50, -3, 80] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -12 }, { beat: 1, value: 18 }] }],
+  }] },
   { name: 'Channel strip', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 50, on: true, params: [80, -40, 50, 3, -4, 2, 4, 50, 1, 90, 1, 1, 1, 1, 1, 1, 0, 1, 100, 400, 2500, 9000] }],
     lanes: [{ target: 900, param: 2, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
@@ -281,9 +289,9 @@ function prepare({ app, engine, wasm }, song) {
   const samples = new Map()
   const text = new TextEncoder()
 
-  function add(name, channels) {
+  function add(name, channels, own = rate) {
     const id = wasm.lend(x, [text.encode(name)], (p, n) =>
-      x.app_import_begin(h, p, n, rate, channels.length, channels[0].length))
+      x.app_import_begin(h, p, n, own, channels.length, channels[0].length))
     if (!id) throw new Unsupported('sample refused')
     for (const { parts } of wasm.chunks(channels)) {
       const [l, r = l] = parts
@@ -311,9 +319,11 @@ function prepare({ app, engine, wasm }, song) {
     } else if (!x.app_import_end(h, add(song.name, audio(song, rate)), -1, -1)) {
       throw new Unsupported('import refused')
     }
+    const capture = song.capture && add('Capture', [Float32Array.from(song.capture)], 65535)
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (capture) saved.project.tracks[0].effects[0].samples = [capture]
     if (song.notes) saved.notes = song.notes
     if (song.instrument) {
       const { project } = saved, [track] = project.tracks, [clip] = project.clips

@@ -6,7 +6,19 @@ namespace app;
 pub fn Model.import_guitarpro(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
     if !can_import_notes(mut m, x, y, "import a Guitar Pro file") { return false }
     let read = guitarpro.read(bytes) catch { guitarpro.Refused { reason } => { m.notice = "$name was not imported. $reason"; return false } }
-    place_read_song(mut m, name, read.song.clone(), read.left_out, x, y)
+    place_read_song(mut m, name, fitting_bends(read.song.clone()), read.left_out, x, y)
+}
+
+// The song with ranges no wider than its bends, which the reader writes for a wheel of 24 semitones: a track is also played by hand.
+priv fn fitting_bends(move song: midi.Song) -> midi.Song {
+    for t in mut song.tracks {
+        let far = 0.0f64
+        for x in bend_moves(t, 24.0) { far = std.f64.max(far, x.value.abs()) }
+        let range = std.f64.clamp(std.f64.ceil(far - 0.01), session.BEND_RANGE.to_f64(), 24.0)
+        for x in mut t.bends { x.value = std.f64.clamp(std.f64.round(8192.0 + (x.value.to_f64() - 8192.0) * 24.0 / range), 0.0, 16383.0).to_u16() }
+        for c in mut t.controls { if c.number == 6 { c.value = range.to_u8() } }
+    }
+    song
 }
 
 /// Imports a Guitar Pro file at a place on the lanes, or at the start marker for a negative one.
