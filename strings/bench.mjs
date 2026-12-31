@@ -1,4 +1,4 @@
-// Run node strings/bench.mjs with Blood 0.0.24 and LLVM on PATH.
+// Run node strings/bench.mjs with Blood 0.0.28 and LLVM on PATH.
 // Build the two measurement exports in an isolated copy of the instrument.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -34,7 +34,7 @@ function build() {
     cpSync(fileURLToPath(new URL('.', import.meta.url)), dir, {
       recursive: true, filter: (path) => !path.endsWith('_tests.blood'),
     })
-    writeFileSync(join(cwd, 'workspace.blood'), 'Workspace { members: ["strings"], toolchain: "0.0.24" }\n')
+    writeFileSync(join(cwd, 'workspace.blood'), 'Workspace { members: ["strings"], toolchain: "0.0.28" }\n')
     const path = join(dir, 'package.blood')
     writeFileSync(path, readFileSync(path, 'utf8').replace(/}\s*$/, '    ffi: Ffi { symbols: ["start", "block"] }\n}\n'))
     writeFileSync(join(dir, 'bench.blood'), driver)

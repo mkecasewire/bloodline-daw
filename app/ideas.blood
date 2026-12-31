@@ -373,12 +373,6 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
     for (label, y) in labels { write(mut v, label, 16.0, y, 56.0, 14.0, TEXT, small) }
     if !m.song.chords().is_empty() {
         write(mut v, "Chords", 16.0, 393.0, 56.0, 14.0, TEXT, small)
-        placed(mut v, "follow", FIELD_X, 388.0) { mut v =>
-            v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
-                option(mut v, 0, "Follow the chords of the song", "Of the song", x.follow, 84.0, .Follow { on: true })
-                option(mut v, 1, "Make new chords", "New ones", !x.follow, 84.0, .Follow { on: false })
-            }
-        }
     }
     let percent = (x.progress * 100.0).to_u32()
     let status = match x.stage {
@@ -388,6 +382,14 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
         .Adding => "Adding it to the song… $percent%"
     }
     write(mut v, status, 16.0, ideas_h(m) - 56.0, IDEAS_W - 32.0, 14.0, DIM_TEXT, small)
+    if !m.song.chords().is_empty() {
+        placed(mut v, "follow", FIELD_X, 388.0) { mut v =>
+            v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+                option(mut v, 0, "Follow the chords of the song", "Of the song", x.follow, 84.0, .Follow { on: true })
+                option(mut v, 1, "Make new chords", "New ones", !x.follow, 84.0, .Follow { on: false })
+            }
+        }
+    }
     placed(mut v, "style", FIELD_X, 36.0) { mut v => pick(mut v, "pick", "Style of the idea", style_text(x.style), 180.0, .Style) }
     placed(mut v, "key", FIELD_X, 66.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
