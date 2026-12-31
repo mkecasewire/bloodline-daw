@@ -734,6 +734,21 @@ test('an export has the room from its first frame', async () => {
   assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
 })
 
+test('engine load travels with ordinary reports only while the load panel is open', () => {
+  withClock(() => 2, timed => {
+    const p = loaded()
+    timed(p)
+    p.send({ type: 'play', at: 0, seq: 1 })
+    assert.ok(!('load' in posted.at(-1)))
+    p.send({ type: 'showLoad', on: true })
+    p.render(RATE / BLOCK + 15)
+    assert.equal(posted.at(-1).load, 0.75)
+    p.send({ type: 'showLoad', on: false })
+    p.render(15)
+    assert.ok(!('load' in posted.at(-1)))
+  })
+})
+
 test('a live side input follows launcher starts, stops and a deleted source in the same block', () => {
   const p = loaded()
   p.send({ type: 'plan', words: withCell() })

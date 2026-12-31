@@ -424,6 +424,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     stage.followed.delete(setting)
     const writes = app.turned(stage.device, setting, phase, hand.value)
     const track = [...tracks.values()].find((one) => one.stages.includes(stage))
+    // The value stays until the song stops, and `sync` ends it then.
+    hand.stays = phase === RELEASE && writes && app.stays(stage.device, setting)
+    if (hand.stays) return true
     if (phase === RELEASE) {
       stage.hands.delete(setting)
       if (!stage.written.delete(setting) && !hand.wrote) return false
@@ -1610,6 +1613,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   /** Compares the plugins of the project with what is processed. */
   function sync(rows = app.list()) {
+    // The song has stopped, so the lanes are written.
+    for (const stage of stages.values()) {
+      for (const [setting, hand] of [...stage.hands]) if (hand.stays && !app.stays(stage.device, setting)) turn(stage, setting, RELEASE)
+    }
     const wanted = new Map()
     for (const row of rows) wanted.set(row.track, [...(wanted.get(row.track) ?? []), row])
     // Another song may use the same number for another plugin.

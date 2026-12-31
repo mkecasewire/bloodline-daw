@@ -8,13 +8,15 @@ priv const SAVE_SHEET: u32 = 168
 /// whole bars from bar 1; tracks and songs keep their place. The status bar says what was simplified or left out, or
 /// why there is no file.
 pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
-    let song = m.midi_song(scope, true)
+    let (song, ids, from) = m.midi_parts(scope, true)
+    prepare_sheet(m, ids, mut song)
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
         .Ok(s) => move s
         .Err(e) => { m.notice = "The sheet music was not made. ${score.Error.reason(e)}"; return }
     }
     let lines = built.report.lines()
+    finish_sheet(m, ids, scope, from, mut built, mut lines)
     let by_chance = m.chance_note(scope)
     if !by_chance.is_empty() { lines.push(by_chance) }
     m.notice = if lines.is_empty() { "Saved sheet music." } else { "Saved sheet music. ${std.text.join(lines, " ")}" }
