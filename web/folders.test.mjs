@@ -76,6 +76,24 @@ test('a drop keeps the target and all 500 Live preset paths together', async () 
   assert.deepEqual(result.imported, [])
 })
 
+test('one Live clip goes where it was dropped, and several are named', async () => {
+  const opened = []
+  const shown = []
+  const drop = async (...names) => {
+    let work
+    connectFolders({
+      picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading({}, {}), show: (text) => shown.push(text),
+      openLiveSet: async (file, search, point) => opened.push([file.name, search, point]),
+    }).start(names.map((name) => new File([SET], name)), [10, 20])
+    await work
+  }
+  await drop('Riff.alc')
+  assert.deepEqual([opened, shown], [[['Riff.alc', undefined, [10, 20]]], []])
+  await drop('Riff.alc', 'Beat.alc')
+  assert.equal(opened.length, 1)
+  assert.match(shown[0], /Riff\.alc was skipped: a Live clip\. Drop it alone\./)
+})
+
 test('sounds that lie beside a Live preset are imported, and the preset is named as skipped', async () => {
   const preset = gzipSync('<Ableton><Operator/></Ableton>')
   const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/snare.wav', Buffer.concat([WAV, WAV])], ['Pack/Kit.adg', preset]])

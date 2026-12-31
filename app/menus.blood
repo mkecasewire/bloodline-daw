@@ -70,6 +70,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .StandMemory => draw_stand_memory(mut v, m)
         .HardwareOutputs => draw_outputs(mut v, m)
         .HardwareNames => draw_controller_names(mut v, m)
+        .HardwarePrograms => draw_programs(mut v, m)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
@@ -117,6 +118,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
+        .SaveSfz { device, flac } => draw_save_sfz(mut v, m, device, flac)
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .Drummer { list } => draw_drummer_list(mut v, m, list)
@@ -288,8 +290,7 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 // The takes next to the one that plays, if a clip with takes is selected alone: clip, take and what to call it.
 priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
-    if m.picked.len() != 1 { return [] }
-    let clip = m.picked[0]
+    let .Some(clip) = m.sole_clip() else { return [] }
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
     let out: Vec<(u32, u32, str)> = []

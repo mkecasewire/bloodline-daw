@@ -7,6 +7,8 @@ pub struct LiveImport {
     pub set: ableton.Set
     // A preset goes to an existing track, or a new one for 0.
     pub preset: Option<u32> = .None
+    // A clip or tracks for the open song.
+    pub spot: Option<LiveSpot> = .None
     pub found: Vec<bool>
     /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
     pub unsure: Vec<str> = []
@@ -28,7 +30,7 @@ priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conv
 @derive(std.Json)
 priv struct Told { notice: str, came: Vec<str>, changed: Vec<str>, left_out: Vec<str> }
 
-priv const LIVE_W: f64 = 520.0
+priv const LIVE_W: f64 = 560.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
 priv const SHOWN_FOLDERS: u64 = 3
@@ -168,6 +170,7 @@ priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if x.done || ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     if x.preset is .Some(track) { return place_live_preset(mut m, mut x, track, ids) }
+    if x.spot is .Some(spot) { return place_live_part(mut m, mut x, spot, ids) }
     let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
     for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     if !m.song.arrange(move song) { return false }
@@ -275,6 +278,8 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             if x.preset is .Some(track) {
                 let action = if track == 0 { "Add this preset on a new track." } else { "Add effects or replace the instrument on the target track." }
                 write(mut v, action, 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            } else if x.spot is .Some(spot) {
+                write(mut v, spot.words(), 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             } else if !m.song.project().tracks.is_empty() {
                 write(mut v, "This makes a new song. The open one stays in Songs.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
@@ -293,6 +298,9 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 if x.looking is .Some(_) {
                     button(mut v, "stop", "Stop looking", .On, 130.0, 26.0, false, Msg.StopLooking)
                     return
+                }
+                if x.preset.is_none() && x.spot.is_none() && !m.song.project().tracks.is_empty() {
+                    button(mut v, "add", "Add to this song", .Plain, 120.0, 26.0, false, Msg.AddLiveSet)
                 }
                 let label = if missing == 0 { "Import" } else { "Import without $missing ${if missing == 1 { "file" } else { "files" }}" }
                 button(mut v, "yes", label, if missing == 0 { .On } else { .Plain }, 150.0, 26.0, false, Msg.BuildLiveSet)
