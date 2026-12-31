@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
+- **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
+  as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
@@ -29,6 +31,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
+- **Keep playing while a large Ableton set is read.** The page no longer stands still, shows how far it is, and has a
+  **Cancel** button. Read more in [Ableton](ableton.md).
 - **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
   the whole clip, and the editor stays on it when you repeat it. [Show the whole clip](app) Read more in [Notes](notes.md).
 - **Make a drum kit from a folder.** Drop a folder of drum sounds on the drum machine or choose [Kit from a folder…](app). Lock the pads you
@@ -153,6 +157,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own
   fader and effects. Read more in [Plugins](plugins.md).
+- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the folder of a
+  session. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 
 ## 30 December 2026: record and play
 
@@ -436,7 +442,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   raising pauses and breaths. Select the clips of the voice first. [Even out…](app) Read more in [Mixing](mixing.md).
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app). Compare the result with the
   original in **Clean up**. Read more in [The arrangement](arrangement.md).
-- **Cut out pauses.** Select one or more audio clips and choose **Edit audio › Cut out pauses…** to remove or split silent
+- **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. Read more in [The arrangement](arrangement.md).
 - **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the
   key of the song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in

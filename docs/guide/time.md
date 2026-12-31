@@ -69,7 +69,7 @@ The fields under an audio clip work as follows.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 
-To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
+To change a clip just once, right-click it. **Stretch › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 

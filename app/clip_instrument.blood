@@ -18,6 +18,8 @@ pub struct ClipSound {
     sample: u32 = 0
     offset: f64 = 0.0
     dur: f64 = 0.0
+    /// Only this part of the clip is meant, not all of it.
+    part: bool = false
     /// The sampler it goes to, or 0 for a new track.
     device: u32 = 0
     /// What the host heard, once it has answered.
@@ -40,7 +42,7 @@ pub fn Model.on_clip_sound(mut m: Model, msg: ClipSoundMsg) {
     if !one_recording(m) { m.notice = "Select one audio clip first."; return }
     let clip = m.picked[0]
     match msg {
-        .Play => find_pitch(mut m, clip, 0)
+        .Play => find_pitch(mut m, clip, .None, 0)
         .Pads { x, y } => m.menu = .Pads { x, y }
         .Pad { track } => clip_on_next_pad(mut m, clip, track)
     }
@@ -51,7 +53,7 @@ priv fn drop_clip_sound(mut m: Model, clip: u32) {
     if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
-    if x.kind == catalog.SAMPLER { find_pitch(mut m, clip, d.device); return }
+    if x.kind == catalog.SAMPLER { find_pitch(mut m, clip, .None, d.device); return }
     m.song.begin()
     if fill_pad(mut m, clip, d.device, d.pad) {
         m.song.commit()
@@ -62,9 +64,11 @@ priv fn drop_clip_sound(mut m: Model, clip: u32) {
     }
 }
 
-priv fn find_pitch(mut m: Model, clip: u32, device: u32) {
+// `part` is the place of one note in the recording, for less than the whole clip.
+priv fn find_pitch(mut m: Model, clip: u32, part: Option<(f64, f64)>, device: u32) {
     let .Some(c) = m.song.clip(clip) else { return }
-    m.clip_sound = ClipSound { clip, sample: c.sample, offset: c.offset, dur: c.dur, device, unsure: m.clip_sound.unsure }
+    let (offset, dur) = part ?? (c.offset, c.dur)
+    m.clip_sound = ClipSound { clip, sample: c.sample, offset, dur, part: part.is_some(), device, unsure: m.clip_sound.unsure }
     m.notice = "Listening for the pitch of “${c.name}”…"
     m.ask(FIND_PITCH, clip.to_f64())
 }
@@ -98,6 +102,8 @@ priv fn clear_pitch(rows: [f64], dur: f64) -> Option<f64> {
     .Some(pitch)
 }
 
+priv fn holds_part(c: session.Clip, offset: f64, dur: f64) -> bool { offset >= c.offset - 1.0e-6 && offset + dur <= c.offset + c.dur + 1.0e-6 }
+
 /// Finishes what `find_pitch` began, once the host has answered and no drag is under way.
 priv fn place_clip_sound(mut m: Model) {
     if m.clip_sound.heard.is_none() || m.drag.is_some() { return }
@@ -107,7 +113,10 @@ priv fn place_clip_sound(mut m: Model) {
     if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
     let .Some(found) = m.song.clip(x.clip) else { return }
     let c = found.to_owned()
-    if c.sample != x.sample || c.offset != x.offset || c.dur != x.dur { return }
+    if c.sample != x.sample || !(if x.part { holds_part(c, x.offset, x.dur) } else { c.offset == x.offset && c.dur == x.dur }) { return }
+    // The clip in the song stays as it is.
+    c.offset = x.offset
+    c.dur = x.dur
     let pitch = if x.heard is .Some(rows) { clear_pitch(rows, c.dur) } else { Option<f64>.None }
     m.song.begin()
     let made: Option<u32> = if x.device == 0 { sampler_below(mut m, c) } else { .Some(x.device) }
@@ -266,6 +275,17 @@ priv fn on_sampler(m: Model, x: f64, y: f64) -> bool {
 /// Whether an audio clip is being dragged there. It then stays at its place in the song.
 priv fn clip_to_sampler(m: Model, d: Drag, t: Touch) -> bool {
     d.grab is .Header { clip } && m.song.clip(clip) is .Some(c) && !m.has_notes(c) && on_sampler(m, t.x, t.y)
+}
+
+/// What to listen to for the pitch of this clip: the recording and its part in seconds. Returns 3, or 0 if nothing waits for it.
+@export("app_pitch_source")
+pub fn app_pitch_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let x = s.model.clip_sound
+    if clip == 0 || x.clip != clip { return 0 }
+    if out.len() >= 3 { out[0] = x.sample.to_f64(); out[1] = x.offset; out[2] = x.dur }
+    3
 }
 
 /// Takes the notes heard at the start of a clip: rows of a length in seconds, a key and cents above it. No rows if there

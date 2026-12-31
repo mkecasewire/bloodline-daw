@@ -21,6 +21,8 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 // The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
+// Waits for a control that comes with an answer of a worker.
+const shows = (name) => ({ run: `(async () => { for (let i = 0; i < 100 && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); i++) await new Promise((done) => setTimeout(done, 50)) })()` })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
 // A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
@@ -135,6 +137,7 @@ export const PANELS = [
   { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
+  { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
@@ -239,6 +242,7 @@ export const PANELS = [
   ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
+  { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip'].map((name) => effect(name)),
@@ -260,6 +264,7 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import Ardour session…': 'the file dialog of the browser',
   'Import Audacity project…': 'the file dialog of the browser',
   'Import Renoise song…': 'the file dialog of the browser',
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
@@ -299,6 +304,7 @@ export const ACCEPTED = [
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],

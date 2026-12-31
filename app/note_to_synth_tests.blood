@@ -1,0 +1,116 @@
+/// "Make an instrument of its tones…", driven through the menu and the panel, with the test in the place of the host.
+namespace app;
+
+// What the host sends for a made-up note of four multiples that dies away or not.
+priv fn note_words(hz: f64, held: bool) -> Vec<f64> {
+    let sound: Vec<f32> = [{
+        let t = i.to_f64() / 24_000.0
+        let x = 0.0f64
+        for h in 1..5u64 { x += std.f64.sin(std.f64.TAU * std.f64.fract(hz * h.to_f64() * t)) / h.to_f64() }
+        (0.3 * x * (if held { std.f64.min(1.0, 20.0 * (1.0 - t)) } else { std.f64.exp(-6.0 * t) })).to_f32()
+    } for i in 0..24_000u64]
+    try { resynth.take_apart(24_000.0, sound, [])?.words() } catch { resynth.ToneFault.Short | resynth.ToneFault.Unpitched | resynth.ToneFault.Uneven | resynth.ToneFault.Moving => [] }
+}
+
+priv fn Rig.tones_menu(mut r: Rig) {
+    r.m.picked = [second(r)]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Instrument of its tones…")
+}
+
+priv fn Rig.tones_heard(mut r: Rig, rows: [f64]) {
+    r.m.tones.heard = .Some([x for x in rows])
+    check_note_tones(mut r.m)
+    r.redraw()
+}
+
+test "a note goes to the Wavetable on a new track, in one undo step, with its waves for the host to keep" {
+    let r = trimmed()
+    let clip = second(r)
+    let before = r.m.song.save()
+    r.tones_menu()
+    assert asked(mut r) == "337:$clip" && r.m.tones.offset == 0.5 && r.m.tones.dur == 1.0
+    r.tones_heard(note_words(223.0, false))
+    assert r.m.menu is .NoteTones && r.m.song.save() == before
+    r.press_button("Wavetable")
+    assert names(r) == "A loop tones B" && r.m.menu is .None
+    let d = player(r, 1)
+    assert d.kind == catalog.WAVETABLE && d.samples[0] != 0 && heard_at(d, catalog.WT_TABLE_A) == 20.0 && heard_at(d, catalog.WT_AMOUNT) == 1.0
+    assert asked(mut r).contains("297:${d.samples[0]}") && r.m.table.made is .Some(made) && made.0 == d.samples[0] && made.1.len() % synth.OWN_WAVE == 0
+    assert r.m.song.sample(d.samples[0]) is .Some(s) && s.complete() && s.rate == 65_535.0
+    assert r.m.notice.contains("Its own pitch is A3, 23 cents high.")
+    assert r.m.live_play.on && r.m.dock is .Some(x) && x.instrument
+    r.key(CTRL, 122.0)
+    assert names(r) == "A B"
+}
+
+test "Harmonics gets its knobs and no recording" {
+    let r = trimmed()
+    r.tones_menu()
+    r.tones_heard(note_words(220.0, true))
+    let count = r.m.song.samples().len()
+    r.press_button("Harmonics")
+    let d = player(r, 1)
+    assert d.kind == catalog.ADDITIVE && heard_at(d, catalog.ADDITIVE_MOTION) == 0.0 && heard_at(d, catalog.ADDITIVE_SPREAD_A) == 0.0
+    assert r.m.song.samples().len() == count
+}
+
+test "noise, a bell and a melody are refused with a sentence, and a changed clip with none" {
+    for (why, words) in [(1.0f64, "too little sound"), (2.0, "no clear pitch"), (3.0, "as with a bell or a chord"), (4.0, "Drag across one note"), (0.0, "Try again")] {
+        let r = trimmed()
+        let before = r.m.song.save()
+        r.tones_menu()
+        r.tones_heard(Vec.filled(if why > 0.0 { 1 } else { 0 }, why))
+        assert r.m.menu is .None && r.m.notice.contains(words) && r.m.song.save() == before && r.m.tones.clip == 0
+    }
+    let r = trimmed()
+    r.tones_menu()
+    assert r.m.song.trim_end(second(r), 10.0)
+    r.tones_heard(note_words(220.0, true))
+    assert r.m.menu is .None && r.m.tones.clip == 0
+}
+
+test "the panel says what does not fit, and the Sampler plays the recording instead" {
+    let r = trimmed()
+    r.tones_menu()
+    let words = note_words(220.0, false)
+    // Tones between the multiples, noise and vibrato.
+    words[5] = 0.3
+    words[6] = 0.2
+    words[7] = 40.0
+    r.tones_heard(words)
+    let .Some(t) = r.m.tones.tones else { assert false; return }
+    let said = std.text.join(tones_words(t, 6.2), " ")
+    for part in ["no multiples, as a bell has. The Sampler suits it better", "6.2 dB off", "does not die away", "leaves it out", "vibrato is taken out"] { assert said.contains(part) }
+    let _ = asked(mut r)
+    r.press_button("Sampler")
+    assert asked(mut r) == "192:${second(r)}" && r.m.menu is .None
+}
+
+test "a stretch of selected time is the note that is taken" {
+    let r = trimmed()
+    let id = second(r)
+    let c = [x.clone() for x in r.m.song.project().clips if x.id == id][0].clone()
+    r.m.picked = []
+    r.m.range = .Some(Range { from: c.start + 0.5, to: c.start + 1.0, tracks: [c.track] })
+    r.m.on_note_tones(.Open)
+    // At 120 bpm.
+    assert r.m.tones.clip == c.id && close(r.m.tones.offset, 0.75) && close(r.m.tones.dur, 0.25)
+    // The Sampler plays that note as well, and the clip stays as it is.
+    let before = r.m.song.save()
+    r.tones_heard(note_words(220.0, false))
+    let _ = asked(mut r)
+    r.press_button("Sampler")
+    assert asked(mut r) == "192:$id" && close(r.m.clip_sound.offset, 0.75) && close(r.m.clip_sound.dur, 0.25)
+    r.m.clip_sound.heard = .Some([0.25, 57.0, 0.0])
+    place_clip_sound(mut r.m)
+    r.redraw()
+    let d = player(r, 1)
+    assert d.kind == catalog.SAMPLER && heard_at(d, catalog.SAMPLER_ROOT) == 57.0
+    assert close(heard_at(d, catalog.SAMPLER_START), 0.375) && close(heard_at(d, catalog.SAMPLER_END), 0.5) && close(heard_at(d, catalog.SAMPLER_LOOP_START), 0.375)
+    let .Some(now) = r.m.song.clip(id) else { assert false; return }
+    assert now.offset == c.offset && now.dur == c.dur && now.start == c.start
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

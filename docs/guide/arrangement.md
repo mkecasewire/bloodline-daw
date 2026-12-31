@@ -109,7 +109,7 @@ To make the loop swing, select its clips and choose **Time › Groove…**: see
 
 ## Cut out pauses
 
-Select one or more audio clips, right-click and choose **Edit audio › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
+Select one or more audio clips, right-click and choose **Time › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
 
 - Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
 - Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.

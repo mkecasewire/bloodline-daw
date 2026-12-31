@@ -18,7 +18,7 @@ priv struct AnalysisJob {
     source: Source
 }
 
-/// Starts a key and chord (0), melody (1), drum (2) or loop (4) job. Returns zero on failure.
+/// Starts a key and chord (0), melody (1), drum (2), loop (4) or single note (5) job. Returns zero on failure.
 @export("listen_open")
 pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
     if channels < 1 || channels > 2 || frames == 0 || frames > 100_000_000 { return 0 }
@@ -32,7 +32,7 @@ pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
             let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { return 0 }
             .Notes(move r)
         }
-        4 => {
+        4 | 5 => {
             if rate < 8000 || rate > 192000 { return 0 }
             .Held(Held { rate: rate.to_f32() })
         }
@@ -136,6 +136,13 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
                     words.push(hit.strength.to_f64())
                 }
             }
+        }
+        .Held(x) if kind == 5 => {
+            // One word above 0 for a refusal. A pitch is never as low.
+            let taken = try { resynth.take_apart(x.rate.to_f64(), x.left, x.right)?.words() } catch { f =>
+                Vec.filled(1, match f { .Short => 1.0f64, .Unpitched => 2.0, .Uneven => 3.0, .Moving => 4.0 })
+            }
+            words.append_copy(taken)
         }
         .Held(x) => {
             // The first frame of the sound, pitch in Hz, key and cents, then rows of start, end, blend and score.

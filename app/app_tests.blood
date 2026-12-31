@@ -2419,6 +2419,32 @@ pub fn Rig.press_button(mut r: Rig, name: str) {
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
 
+test "a set is read in steps, while the song is changed and a clip is dragged" {
+    let r = Rig.empty()
+    let set = std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack Id=\"1\"/><AudioTrack Id=\"2\"/></Tracks></LiveSet></Ableton>")
+    let _ = r.m.song.add_track("Own")
+    r.m.begin_live("Song", 5)
+    assert r.m.add_live(set[0..40]) && r.m.add_live(set[40..set.len()])
+    let shares: Vec<f64> = [r.m.read_live() ?? -1.0]
+    let _ = r.m.song.add_track("Own")
+    r.redraw()
+    let ruler = (at(2.0), RULER_Y + 22.0)
+    r.press(0, ruler.0, ruler.1)
+    assert r.m.drag.is_some()
+    for _ in 0..40 { shares.push(r.m.read_live() ?? -1.0) }
+    assert r.m.menu is .None && r.m.drag.is_some() && shares[40] < 1.0
+    for i in 1..shares.len() { assert shares[i] >= shares[i - 1] }
+    r.lift(0, ruler.0, ruler.1)
+    assert r.m.read_live() == .Some(1.0) && r.m.menu is .LiveSet && r.m.song.project().tracks.len() == 2
+    assert r.m.read_live().is_none()
+
+    r.m.begin_live("Broken", 0)
+    assert r.m.add_live(std.bytes.of_str("<Ableton>")) && r.m.read_live().is_none() && r.m.notice == "Broken was not imported: the file is damaged."
+    r.m.begin_live("Dropped", 0)
+    r.m.drop_live()
+    assert !r.m.add_live(set) && r.m.read_live().is_none()
+}
+
 test "the project menu can import a folder and stop it from the status bar" {
     let r = Rig.empty()
     r.press_button("Project menu")

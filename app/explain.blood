@@ -143,7 +143,11 @@ pub fn Model.explaining(m: Model) -> Option<str> {
 /// What a control does. `.None` if nobody has written it yet.
 pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
-        .Setting { id, index } => if m.song.device(id) is .Some(d) { catalog.explain(d.kind, index) } else { .None }
+        .Setting { id, index } => {
+            let .Some(d) = m.song.device(id) else { return .None }
+            let text = catalog.explain(d.kind, index)
+            if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
+        }
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")

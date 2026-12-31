@@ -406,3 +406,10 @@ test "clipper forgets the peaks of a channel while true peak is off" {
     assert r2[2000..].any({ x => x.abs() > 0.1 })
     for i in 60..4800u64 { assert (l2[i] - quiet[i - 27]).abs() < 1.0e-3 }
 }
+
+test "another oversampling comes in without a click" {
+    for from in [0.0f64, 1.0] {
+        let d = device(CLIPPER, RATE, [(catalog.CLIP_CEILING.to_u64(), 0.0), (catalog.CLIP_OVERSAMPLE.to_u64(), from)])
+        assert corner_after(mut d, catalog.CLIP_OVERSAMPLE, 1.0 - from) < 0.002
+    }
+}

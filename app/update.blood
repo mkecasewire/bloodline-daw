@@ -112,6 +112,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
+        .NoteTones { msg: asked } => if m.drag.is_none() { m.on_note_tones(asked) }
         .Alike { msg: asked } => if m.drag.is_none() { m.on_alike(asked) }
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
@@ -304,6 +305,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_beatbox(mut m)
     check_own_table(mut m)
     place_clip_sound(mut m)
+    check_note_tones(mut m)
     check_beat(mut m)
     m.check_zones()
     m.check_harmony()

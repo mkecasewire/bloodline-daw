@@ -93,6 +93,8 @@ test "a switch keeps its menu for the right button while it is explained" {
 test "the steps of a pattern are explained and can still be drawn" {
     let (r, id) = steps_rig()
     r.m.explain.on = true
+    // Without it a step's move does nothing, and the text says so first.
+    assert r.m.song.set_device_param(id, catalog.STEP_MOVES, 1.0)
     r.redraw()
     for (name, index) in [("Step 2 level", catalog.STEP_LEVELS), ("Step 3 move", catalog.STEP_WAYS), ("Step 4 tied", catalog.STEP_TIES)] {
         rest_on(mut r, name)
