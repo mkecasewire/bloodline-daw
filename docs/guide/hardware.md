@@ -1,0 +1,77 @@
+# Synths and drum machines on your desk
+
+[First song and guide index](README.md) · [Choose an instrument](instruments.md) · [Recording](recording.md)
+
+## Play a synth or drum machine on your desk
+
+Choose **Hardware synth** in the list of kinds to play a device that is connected over MIDI. Your browser asks once
+whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
+
+1. Choose the device under **Choose an output** and its **Channel**.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation,
+   pressure and the notes you play live all go to the device.
+3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
+   **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Bloodline sends the program when you open the song and each time you press Play. If you switched the device on later or
+turned its knobs, press **Send now** to send the program and all values of the track again.
+
+To choose sounds by name, click **Programs…** beside the output. Type a name for the program that is set, or press
+**Open a list…** and choose a text file with one program to a line, such as `5 Electric piano`. A line `Bank 2` or
+`Bank 2 32` says in which bank the lines after it are. Then click a name to hear it on the device.
+
+For another sound later in the song, right-click **Program**, choose **Show automation lane** and add a point where it
+begins. The device keeps each program until the next point, and gets the new one just before the note.
+
+Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
+the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
+choose **Show automation lane**. **Name controllers…** gives them names.
+
+The sound comes from the device, so it is late by the time it needs. Raise **Delay** until it is in time with the other
+tracks; its notes are then sent that much earlier. If a note hangs, press **End all notes**.
+
+To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
+input and turn on [Hear yourself](recording.md).
+
+The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
+Bends reach as far as the device is set to, often two semitones. Try an arpeggiator
+before **Hardware synth** and hold a chord. The outgoing notes follow the effect.
+
+The sustain pedal sends controller 64. Recorded notes keep their held lengths. To draw a pedal
+change, set a controller to 64 and use values of 64 or more for down, less for up. Two tracks
+on one channel share the pedal and wheels. Use separate channels for independent control.
+
+## Record a hardware synth
+
+To include the synth in an export, connect its return to your interface and open the input in the
+[recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
+Keep any audio clips on a separate track.
+
+1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+   For several synths sharing a return, choose **Record synths…** in **Export audio**.
+2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
+   then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
+   **Stop** or **Escape** discards the whole batch.
+3. The tracks now play their recordings, with level, pan and sends still live. Choose **Export** to write the mix.
+   A track named as silent in the export window still needs recording.
+
+A tempo change makes the old recording inactive. Freeze again to replace it. Use **Unfreeze** before editing
+notes or device settings, then record again. The recording is the raw input, so put effects for it on a group.
+To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
+
+If the delay in the panel of the instrument is an estimate, **Measure delay** plays a quiet test sound.
+Make sure the input can hear it. Bloodline remembers the result for this input.
+
+Keep the page in view. If you leave it, **Continue** keeps the complete bars and records again from the
+last bar line, or from the beginning of the part if no bar is complete. **Stop** discards the whole batch.
+When you choose **Freeze its tracks** for a group, a synth without an open input or a connected MIDI
+output stays live. Bloodline names it and freezes the other tracks.
+
+## Play in time with other devices
+
+Bloodline can send the beat to drum machines and other programs as MIDI clock, or follow theirs.
+
+1. Open [Preferences: Sync](app) and click **Turn on**. Allow MIDI if the browser asks.
+2. To send the beat, click each output that should get it. If a device sounds early, raise the number beside it
+   with **+**. If it sounds late, lower it with **-**. The number is in milliseconds.
+3. To follow another device, choose it under **Follow input**. **None** stops that.
