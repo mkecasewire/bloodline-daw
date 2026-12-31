@@ -961,6 +961,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
   [Export for Ableton Live…](app) See [Export](export.md).
+- **Keep every move of your fingers between Live and Bloodline.** The slide and pressure of single notes now come in from a
+  Live set, like their bends, and go out again with the modulation and pressure of the wheels. [Export for Ableton
+  Live…](app) See [From Ableton Live](ableton.md).
 - **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and
   all audio inside. Instruments and stretched clips become finished sound, and a list says what stays behind. [Save as
   AAF session…](app) See [Export](export.md).
