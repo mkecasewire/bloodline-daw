@@ -205,6 +205,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Ruler && m.loop_part(m.beat_at(t.x)) { return }
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
+        if grab is .Detail { clip } && m.edit_mark(clip, t.x) { return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
@@ -279,6 +280,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
 priv fn apply(mut m: Model, d: Drag, t: Touch) {
     let by = m.beat_at(t.x) - d.beat
     match d.grab {
+        .Detail { clip } => if m.beat_marks { m.drag_mark(clip, d, t) }
         .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else if !clip_to_sampler(m, d, t) { move_clips(mut m, d, clip, t) }
         .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {

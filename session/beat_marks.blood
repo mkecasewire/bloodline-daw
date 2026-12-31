@@ -1,0 +1,93 @@
+/// A mark is a join between consecutive pieces of one recording, as in a warped Live clip.
+/// The offset and duration always stay in source seconds. Only the beat at the join moves.
+namespace session
+
+priv fn meets_at_mark(a: Clip, b: Clip, bpm: Tempo) -> bool {
+    a.track == b.track && a.sample == b.sample && a.gain == b.gain && a.pitch == b.pitch
+        && a.takes.is_none() && b.takes.is_none() && a.link.is_none() && b.link.is_none()
+        && a.line == b.line && a.fade_out == 0.0 && b.fade_in == 0.0 && a.cross_out == 0.0 && b.cross_in == 0.0
+        && (a.end(bpm) - b.start).abs() <= TOUCH && (a.offset + a.dur - b.offset).abs() <= TOUCH
+}
+
+/// Pieces of this audio clip in playing order, stopping at a gap, a different source or a change of level.
+pub fn Session.beat_strip(s: Session, id: u32) -> Vec<Clip> {
+    let .Some(c) = s.clip(id) else { return [] }
+    if s.holds_notes(c) || c.takes.is_some() || c.link.is_some() { return [] }
+    let xs = [x.clone() for x in s.p.clips if x.track == c.track && x.sample == c.sample]
+    xs.sort_by { a, b => a.start.cmp(b.start) }
+    let at = xs.find_index({ x => x.id == id }) ?? return []
+    let (lo, hi) = (at, at + 1)
+    while lo > 0 && meets_at_mark(xs[lo - 1], xs[lo], s.p.bpm) { lo -= 1 }
+    while hi < xs.len() && meets_at_mark(xs[hi - 1], xs[hi], s.p.bpm) { hi += 1 }
+    xs[lo..hi].to_vec()
+}
+
+// Follow tempo uses beats of the song per minute of source audio.
+priv fn fit_mark(mut c: Clip, from: f64, to: f64, bpm: Tempo) -> bool {
+    let tempo = 60.0 * (to - from) / c.dur
+    if !within(tempo, MIN_BPM, MAX_BPM) || !bpm.holds(from, to) { return false }
+    c.start = from
+    c.tempo = tempo
+    follows(c, bpm)
+}
+
+/// Move or remove a join, keeping the outer edges and both original sample positions fixed.
+pub fn Session.beat_mark(mut s: Session, left: u32, right: u32, to: Option<f64>) -> bool {
+    let .Some(i) = clip_index(s.p, left) else { return false }
+    let .Some(j) = clip_index(s.p, right) else { return false }
+    let a = s.p.clips[i].clone()
+    let b = s.p.clips[j].clone()
+    if is_notes(s, a) || !meets_at_mark(a, b, s.p.bpm) { return false }
+    let end = b.end(s.p.bpm)
+    let start = a.start
+    let before = s.p.clone()
+    if to is .Some(beat) {
+        if !within(beat, start, end) || !fit_mark(mut a, start, beat, s.p.bpm) || !fit_mark(mut b, beat, end, s.p.bpm) { return false }
+        s.p.clips[i] = move a
+        s.p.clips[j] = move b
+    } else {
+        if a.tempo == b.tempo { return s.join_clips(left, right).is_some() }
+        a.dur += b.dur
+        a.fade_out = b.fade_out
+        a.cross_out = b.cross_out
+        if !fit_mark(mut a, start, end, s.p.bpm) { return false }
+        s.p.clips.remove(j) catch { NotFound { .. } => return false }
+        s.p.clips[if j < i { i - 1 } else { i }] = move a
+    }
+    finish(mut s, move before)
+}
+
+/// Strong rises in the stored waveform. Bound the work for long recordings and keep the original sample grid.
+pub fn Session.clear_hits(s: Session, c: Clip) -> Vec<f64> {
+    let .Some(sample) = s.sample(c.sample) else { return [] }
+    let rate = sample.rate
+    let n = std.num.min(65536, std.f64.ceil(c.dur * rate / PEAK_FRAMES.to_f64()).to_u64())
+    let peaks = Vec.filled(n, Peak { min: 0.0, max: 0.0 })
+    if !s.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks[..]) { return [] }
+    let hits: Vec<f64> = []
+    let last = 0.0
+    let prev = 1.0
+    for i in 0..n {
+        let level = std.f64.max(peaks[i].max.to_f64(), -peaks[i].min.to_f64())
+        let x = std.f64.round((c.offset + c.dur * i.to_f64() / n.to_f64()) * rate) / rate - c.offset
+        if level > 0.1 && level > 2.5 * prev && x - last >= 0.04 && x < c.dur - MIN_CLIP_S {
+            hits.push(c.beat_at(x, s.p.bpm))
+            last = x
+        }
+        prev = level
+    }
+    hits
+}
+
+test "beat marks keep the source sample and outer beats through a move, removal and undo" {
+    let s = following()
+    let id = s.split(4, 4.0) ?? 0
+    assert id != 0 && s.beat_strip(4).len() == 2
+    assert !s.beat_mark(4, id, .Some(2.1))
+    assert s.beat_mark(4, id, .Some(5.0))
+    let xs = s.beat_strip(id)
+    assert xs[0].end(s.p.bpm) == 5.0 && xs[1].start == 5.0 && xs[1].end(s.p.bpm) == 6.0
+    assert xs[0].offset + xs[0].dur == 3.0 && xs[1].offset == 3.0
+    assert s.beat_mark(4, id, .None) && s.beat_strip(4).len() == 1
+    assert s.undo() && s.beat_strip(id)[1].start == 5.0
+}

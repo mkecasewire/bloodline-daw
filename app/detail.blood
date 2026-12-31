@@ -30,6 +30,10 @@ pub fn Model.detail_zoom(m: Model, c: session.Clip) -> f64 { m.detail_w() / (c.e
 /// The beat at a surface x of the detail.
 pub fn Model.detail_beat(m: Model, x: f64) -> f64 {
     let .Some(id) = m.detail_clip() else { return 0.0 }
+    if m.beat_marks {
+        let xs = m.song.beat_strip(id)
+        if !xs.is_empty() { return xs[0].start + (x - DETAIL_X) / mark_zoom(m, xs) }
+    }
     if m.song.clip(id) is .Some(c) { c.start + (x - DETAIL_X) / m.detail_zoom(c) } else { 0.0 }
 }
 
@@ -54,7 +58,7 @@ pub fn Model.grab_detail(m: Model, x: f64, y: f64) -> Grab {
     let .Some(c) = m.song.clip(id) else { return .None }
     let top = m.h - m.status_h() - DETAIL_H + 1.0 + DETAIL_RULER_H
     let reach = m.reach(GRIP, 20.0)
-    if y >= top && y < top + 2.0 * reach && !m.has_notes(c) {
+    if !m.beat_marks && y >= top && y < top + 2.0 * reach && !m.has_notes(c) {
         let (a, b) = detail_handles(m, c)
         if std.f64.abs(x - DETAIL_X - a) <= reach { return .DetailFade { clip: id, right: false } }
         if std.f64.abs(x - DETAIL_X - b) <= reach { return .DetailFade { clip: id, right: true } }
@@ -189,7 +193,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
             }
             v.stack("wave", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 let h = mix(mix(mix(1, m.song.revision()), id.to_u64()), m.w.to_bits())
-                if v.begin_memo("wave", mix(h, m.marker.to_bits())) is .Some(memo) {
+                if v.begin_memo("wave", mix(h, if m.beat_marks { 1 } else { m.marker.to_bits() })) is .Some(memo) {
                     let body = v.style(ui.Style { bg: .Some(ClipInks.of(hue, false).body), clip_children: true })
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
                     v.end_memo(move memo)
@@ -231,6 +235,12 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c), m.shows_takes(c.track)) }
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+            if m.beat_marks && !m.has_notes(c) {
+                button(mut v, "half", "50%", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 50 })
+                button(mut v, "all", "100%", .Plain, 59.0, 26.0, false, Msg.BeatMarks { amount: 100 })
+                button(mut v, "done", "Done", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 0 })
+                return
+            }
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)
             button(mut v, "delete", "Delete", .Plain, 58.0, 26.0, false, Msg.Delete)
@@ -266,6 +276,7 @@ pub fn draw_field(mut v: ui.View<Msg>, m: Model, id: u32, text: str, i: u64, nam
 
 priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Color) {
     let w = m.detail_w()
+    if m.beat_marks && paint_marks(mut v, m, c.id, detail_ink(hue)) { return }
     let h = DETAIL_H - 1.0
     let body = h - DETAIL_RULER_H - 1.0
     let top = DETAIL_RULER_H + 1.0
