@@ -377,3 +377,29 @@ priv fn open_and_build(mut m: Model, xml: str, sample: u32) -> bool {
     m.dawproject = .Some(x)
     said == over && m.build_dawproject([sample])
 }
+
+// The lists copied while a song with this many clips of one note each, on ten tracks, is added.
+priv fn copies_to_add(clips: u64) -> u64 {
+    let tracks = std.text.join(["<Track id=\"t$t\" name=\"Keys $t\" contentType=\"notes\" loaded=\"true\"><Channel id=\"c$t\" role=\"regular\" audioChannels=\"2\" destination=\"main\"/></Track>" for t in 0..10u64], "")
+    let lanes: Vec<str> = []
+    for t in 0..10u64 {
+        let own = ["<Clip time=\"${i * 4}\" duration=\"4\"><Notes><Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.5\"/></Notes></Clip>" for i in 0..clips / 10]
+        lanes.push("<Clips track=\"t$t\">${std.text.join(own, "")}</Clips>")
+    }
+    let xml = "<Project version=\"1.0\"><Application name=\"Test\" version=\"1\"/><Structure><Channel id=\"main\" role=\"master\" audioChannels=\"2\"/>$tracks</Structure><Arrangement id=\"a\"><Lanes timeUnit=\"beats\">${std.text.join(lanes, "")}</Lanes></Arrangement></Project>"
+    let m = Model.new(1280.0, 800.0)
+    assert(m.open_dawproject("Many", std.bytes.of_str(xml).view_of()))
+    dawproject_command(mut m, .Build)
+    let before = std.perf.buffer_copies()
+    assert(m.build_dawproject([]))
+    let used = std.perf.buffer_copies() - before
+    let p = m.song.project()
+    assert(p.clips.len() == clips && p.tracks.view_of().all({ t => t.instrument is .Some(d) && d.kind == catalog.SYNTH }))
+    used
+}
+
+test "adding a dawproject with many clips does not copy the song for each of them" {
+    let few = copies_to_add(200)
+    let many = copies_to_add(800)
+    assert(many < 2 * few)
+}
