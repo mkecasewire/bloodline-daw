@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { createAppearance } from './appearance.js'
 import { createControls } from './controls.js'
 import { openLanguage } from './i18n.js'
+import { setNoteNames, shownNote } from './note-names.js'
 import { createWayBack } from './settings-before.js'
 import { openSettings } from './settings.js'
 import { collectSettings } from './settings-file.js'
@@ -27,6 +28,7 @@ async function computer(t, kept = {}, lists = {}) {
   const host = {
     x, handle, settings, storage, controls, appearance, listenForKeys() {},
     useLanguage: (code) => language.set(code),
+    useNotes: (code) => setNoteNames(settings, code),
     usePluginTags: (tags) => lend(x, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, n) => x.app_use_plugin_tags(handle, ptr, n)),
     useFingers: (mode) => settings.set('midiFingers', mode),
   }
@@ -69,7 +71,7 @@ async function computer(t, kept = {}, lists = {}) {
 
 const file = [
   { id: 'keys', values: { shortcuts: 'Split clips\tCtrl+Shift+Y' } },
-  { id: 'look', values: { theme: 'dark', ownTheme: '', size: 120, language: 6 } },
+  { id: 'look', values: { theme: 'dark', ownTheme: '', size: 120, language: 6, notes: 5 } },
   { id: 'work', values: { notesHeight: 333, ruler: 1 } },
   { id: 'favourites', values: { sounds: { stars: [5], used: [3] }, pluginTags: { entries: [{ id: 'ABC', tags: '', star: true, hidden: false }], recent: [] } } },
   { id: 'record', values: { clicks: { level: -9, sound: 1, parts: 2, time: 1 } } },
@@ -99,7 +101,9 @@ test('in and back: everything is as before, also what had never been chosen', as
     assert.equal(keys.now, '1 command with other keys')
     assert.match(look.now, /^Dark, 120%/)
     assert.match(look.comes, kept.theme ? /^Your own colours, 90%/ : /^Light, 100%/)
+    assert.equal(shownNote('B'), 'H')
     assert.match(await at.back(), /^Everything is as it was on [^.]*\.$/)
+    assert.equal(shownNote('B'), 'B')
     assert.deepEqual(at.all(), before)
     assert.deepEqual(at.names(), names)
     assert.deepEqual([at.offered, await at.way.look()], [false, null])
