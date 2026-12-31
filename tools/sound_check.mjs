@@ -35,6 +35,10 @@ const songs = [
     effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
   }] },
+  { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
+    lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {

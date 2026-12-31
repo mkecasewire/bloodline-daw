@@ -119,3 +119,20 @@ test "practice keeps previews out of autosaves and undo, even after a tempo rend
     close_practice(mut r.m)
     assert r.m.saved() == replacement
 }
+
+test "settings from a plugin window stay after practice, which closes first" {
+    let h = open_surface(800.0, 600.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.add_track("Bass") ?? 0
+    let device = s.model.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    let bpm = s.model.song.project().bpm.start()
+    open_practice(mut s.model)
+    assert s.model.practice.open && s.model.song.project().bpm.start() < bpm
+    std.hot.box_put<State>(h, move s)
+    assert app_plugin_keep(h, device, std.bytes.of_str("QUJD"))
+    let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert !t.model.practice.open && t.model.song.project().bpm.start() == bpm
+    close_practice(mut t.model)
+    assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
+    std.hot.box_put<State>(h, move t)
+}

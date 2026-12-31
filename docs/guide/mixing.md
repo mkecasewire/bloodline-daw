@@ -38,6 +38,23 @@ A slider that starts at silence moves only those that are silent too. Dragged he
 Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
+## Place the tracks in a room
+
+Choose **Send and delay › Tracks in a room…** in the menu of any track. Every track is a round mark in its colour. Left and right is
+its pan, the back of the room is quiet and the front is loud. Marks glow with the sound while the song plays.
+
+- Drag a mark or its name to change both. Hold **Shift** to change only one. **Ctrl-click** marks to move several together.
+- Marks at the same place keep names of their own around them, so you can take any of them. Clicking a mark again chooses the
+  next one below it.
+- A track with a **Stereo tool** has a line through its mark. Drag the square at its right end to set the width.
+- With the keyboard, press **Tab** to reach a name and move it with the arrow keys, in small steps with **Shift**.
+- **auto** beside a name means that [automation](automation.md) or a macro sets the pan or the volume. The mark shows where it is
+  now, and a drag leaves that value alone. The room writes no automation.
+- **Far away adds reverb** needs a return with a reverb, as in **Share one reverb** below. While it is on, moving a track also sets its send to
+  that return: off at 0 dB and in front of it, and more the further back you put it. This replaces a level you set by hand.
+
+Each drag is one step for undo. **Space** and **Ctrl+Z** work while the room is open.
+
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
@@ -142,6 +159,25 @@ Put compressors and other effects after it as usual: they get an even voice and 
 
 The meter at the right shows the sound before and after, and **Cut** how far it is turned down. The first word after a start plays at
 its own level, because the effect does not look ahead. Peaks come up too, so put a **Limiter** last.
+
+## Make two recordings of a voice sound like one
+
+A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
+
+1. Select the clips to change. They must lie on one track.
+2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
+3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
+4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
+
+If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
+**Less room…** applies the match and opens that tool for the first of the clips. The panel says so if noise hides how much room there is.
+
+A few seconds of voice on both sides are enough, but the more there is, the less the words themselves matter. **Take another** makes
+the next of the clips the good one.
 
 ## Put a track in a room
 
@@ -380,6 +416,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
+| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. Find it under **More**. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
@@ -600,6 +637,24 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
 
 **Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
 
+## Place a sound around the head
+
+**Around the head** is meant for headphones. Pan only moves a sound between the ears. This effect also gives it the small delay, the
+shadow of the head and the first echoes by which you hear where something is. Everything is calculated for an average head, so
+some people hear front and back more clearly than others.
+
+1. Open **Effects**, click **+ Add**, and choose **Around the head** under **More**. Put on headphones.
+2. Set **Direction**: 0 is in front, 90 at the right ear, -90 at the left and 180 behind. **Height** moves the sound above or below the ears.
+3. **Distance** goes from 20 cm to 10 m. Turn up **Room** if you cannot tell how far away it is: the echoes of the walls help.
+4. To make the sound go round, set **Turn** to **To the right** or **To the left**. **Every** is the time of one round in beats. Switch
+   **In time** off to choose it with **Speed**.
+
+Switch **For speakers** on to check the mix without headphones: the sound then only moves between left and right, with the same settings.
+If the song is mostly heard through speakers, leave it on or use pan.
+
+The effect turns a stereo track into one point, so put it on single sounds, not on a whole mix. In mono the sound gets thinner but
+no part of it vanishes.
+
 ## Hold and blur a sound
 
 **Freeze and blur** takes the sound apart into its frequencies. Until you change a setting you hear no difference.
@@ -705,7 +760,7 @@ level. **Boom** adds to it. Lower **Mix** to put the result under the original d
 
 A recorded kick that is too thin often gets a better one under it. **Support with a sound…** does that without drawing notes.
 
-1. Select the clips of the drum and choose **Support with a sound…** under **Notes** in the right-click menu. For all clips of a
+1. Select the clips of the drum and choose **Support with a sound…** under **Stretch** in the right-click menu. For all clips of a
    track use the same entry under **Sound and layers** in the track menu.
 2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
    Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.

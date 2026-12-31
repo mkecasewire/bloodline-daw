@@ -12,7 +12,7 @@ priv fn three_clips() -> (Rig, [u32; 3]) {
     (r, [one, two, low])
 }
 
-priv fn Rig.open(mut r: Rig, ids: [u32]) {
+fn Rig.open(mut r: Rig, ids: [u32]) {
     r.m.picked = ids.to_vec()
     r.m.open_notes(ids[0])
     r.redraw()
@@ -25,7 +25,7 @@ priv fn listing(r: Rig, ids: [u32]) -> str { std.text.join([listed((r.m.song.cli
 
 priv fn active(r: Rig) -> u32 { if r.m.notes is .Some(n) { n.clip } else { 0 } }
 
-priv fn Rig.click_at(mut r: Rig, mods: u32, beat: f64, pitch: i32) {
+fn Rig.click_at(mut r: Rig, mods: u32, beat: f64, pitch: i32) {
     let p = r.spot(beat, pitch)
     r.click(mods, p.0, p.1)
 }

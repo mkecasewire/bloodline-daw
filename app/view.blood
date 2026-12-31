@@ -3,6 +3,7 @@ namespace app;
 
 /// Draws the interface.
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    if m.stage.on { draw_stage(mut v, m); return }
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
     let base = fill(mut v, BASE)
@@ -244,6 +245,7 @@ pub fn status_text(m: Model) -> str {
         .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
         .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
+        .Room { .. } => ROOM_HOW.clone()
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."

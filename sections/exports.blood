@@ -1,0 +1,37 @@
+/// The `sections_*` WebAssembly exports.
+namespace sections
+
+priv struct Job { listener: Listener, words: Vec<f64> }
+
+/// Starts listening. Returns zero on failure.
+@export("sections_open")
+pub fn sections_open(rate: f32) -> u64 {
+    let .Some(listener) = move Listener.new(rate) else { return 0 }
+    std.hot.box_new<Job>(Job { listener: move listener, words: [] })
+}
+
+/// Takes the next piece, with an empty right channel for mono. False after `sections_finish`.
+@export("sections_feed")
+pub fn sections_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.words.is_empty() && job.listener.feed(left, right)
+}
+
+/// Finds the parts. `bars` are the caller's bar lines in seconds for a recording without a clear beat. Returns the numbers needed, 0
+/// without borders, and writes them if they fit: for each part its start in seconds, its letter from 0, how sure its border is and its
+/// level in dB.
+@export("sections_finish")
+pub fn sections_finish(h: u64, bars: [f64], mut out: [f64]) -> u32 {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move job) }
+    if job.words.is_empty() {
+        for p in job.listener.finish(bars) { for x in [p.start, p.letter.to_f64(), p.sure, p.loud] { job.words.push(x) } }
+    }
+    if out.len() >= job.words.len() { for i in 0..job.words.len() { out[i] = job.words[i] } }
+    job.words.len().to_u32()
+}
+
+/// Frees a job.
+@export("sections_close")
+pub fn sections_close(h: u64) -> bool { std.hot.try_box_drop<Job>(h) }
