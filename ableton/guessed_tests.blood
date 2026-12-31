@@ -8,6 +8,8 @@ test "guessed settings are found by whole parts of their names, and never by hal
     // `Type` ends the filter alone; `Volume` alone is the whole name; two that fit equally are none.
     assert guessed_place(names, "Type") == 1 && guessed_place(names, "volume") == 5 && guessed_place(names[0..5], "Volume") == 99
     assert guessed_place(names, "Missing|Osc Volume") == 3 && guessed_place(names, "") == 99
+    // A name for the whole instrument is not that of a part.
+    assert guessed_place(names, "=Volume") == 5 && guessed_place(["Resonator.1.Volume"], "GlobalVolume|=Volume") == 99
 }
 
 test "guessed units follow the range beside a value" {
@@ -42,6 +44,11 @@ test "the slots of an Impulse play the white keys from C3" {
     assert (z[0].decay - 0.3).abs() < 0.0001 && z[0].sustain == 0.0 && z[0].lost.is_empty()
     // A slot without known settings plays its whole recording and says what is missing.
     assert z[1].sustain == 1.0 && z[1].from == 0.0 && z[1].lost == ["the tuning", "the volume", "the decay"]
+    // The numbers count, not the order in the file; without clear ones the order does.
+    let turned = "<Slot.7>$sample</Slot.7>"
+    for i in 0..7 { turned.push("<Slot.$i/>") }
+    assert guessed_impulse("<Slots>$turned</Slots>", "")[0].low_key == 72
+    assert guessed_impulse("<Slots>${turned.replace("Slot.7", "Slot.3")}</Slots>", "")[0].low_key == 60
     // Seven or nine are no Impulse that we know.
     assert guessed_impulse("<Slots>$slots<Slot.8/></Slots>", "").is_empty()
 }

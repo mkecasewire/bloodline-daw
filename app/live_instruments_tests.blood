@@ -90,6 +90,27 @@ test "Impulse becomes the drum machine with its recordings, and its notes move a
     assert kit.samples[pad * catalog.PAD_LAYERS.to_u64()] == [7u32, 8][own] && told(x.changed, "Impulse became our")
 }
 
+test "a setting of one part does not count for the whole instrument too" {
+    let drift = synth_of("Drift", [x for x in DRIFT if x.0 != "Oscillator2_Transpose" && x.0 != "Global_Volume"], [("Oscillator1_Transpose", "1")], "")
+    // One octave up for the first alone, and ten cents for the second. The levels of both make 0.8.
+    assert wrong(drift, catalog.SYNTH, [(catalog.SYNTH_DETUNE, -1190.0), (catalog.SYNTH_LEVEL, 0.8)]) == ""
+    assert drift.effects.len() == 1 && drift.effects[0].params[0] == 12.0
+    let struck: Vec<(str, str)> = [x for x in COLLISION if x.0 != "Volume"]
+    struck.push(("Resonator1.Volume", "0.5"))
+    assert wrong(synth_of("Collision", struck, [], ""), catalog.STRUCK, [(catalog.STRK_LEVEL, 50.0)]) == ""
+    let meld = synth_of("InstrumentMeld", [x for x in MELD if x.0 != "Volume"], [], "")
+    assert wrong(meld, catalog.SYNTH, [(catalog.SYNTH_LEVEL, 0.5)]) == "" && told(meld.changed, "the volume")
+}
+
+test "a drum that moves to our keys leaves out those that silent notes play" {
+    let slots = "<Slot Id=\"0\"><SampleRef><FileRef>${el("Path", "D:/0.wav")}</FileRef>${el("DefaultDuration", "44100")}${el("DefaultSampleRate", "44100")}</SampleRef></Slot>"
+    for i in 1..8 { slots.push("<Slot Id=\"$i\"/>") }
+    let set = set_with("Drums", "<InstrumentImpulse><Slots>$slots</Slots></InstrumentImpulse>", "", "${note_xml(60, 100)}${note_xml(36, 100)}")
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [7])
+    assert x.key(60) == 37 && x.key(36) == 36
+}
+
 test "the guessed instruments stand in without their settings, and damaged values stay in range" {
     for (kind, all) in [("Collision", COLLISION.to_vec()), ("StringStudio", TENSION.to_vec()), ("LoungeLizard", ELECTRIC.to_vec()), ("Drift", DRIFT.to_vec()), ("InstrumentMeld", MELD.to_vec()), ("InstrumentImpulse", [])] {
         assert told(synth_of(kind, [("Volume", "1"), ("Surprise.Type", "2")], [], "").changed, "is replaced by")

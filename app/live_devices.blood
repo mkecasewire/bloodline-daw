@@ -265,7 +265,8 @@ priv fn pads_of(strip: ableton.Strip, rack: ableton.Device, notes: [ableton.Note
     let heard = Vec.filled(128, false)
     for (key, _) in sounding(notes) { heard[std.num.min(key, 127).to_u64()] = true }
     let first = catalog.DRUM_FIRST
-    let taken = Vec.filled(catalog.DRUM_PADS.to_u64(), false)
+    // Keys that notes without a sound play are not free, so that no silent note begins to sound.
+    let taken = Vec.from_fn(catalog.DRUM_PADS.to_u64()) { k => heard[first.to_u64() + k] && !filled[first.to_u64() + k] }
     let left: u64 = 0
     // Pads that are played come first: those on our keys, then others; after them the pads that are not played.
     for (played, inside) in [(true, true), (true, false), (false, true), (false, false)] {
@@ -274,7 +275,6 @@ priv fn pads_of(strip: ableton.Strip, rack: ableton.Device, notes: [ableton.Note
             let fits = key >= first && key < first + catalog.DRUM_PADS
             if !filled[at] || heard[at] != played || fits != inside { continue }
             let want: Option<u64> = if fits && !taken[(key - first).to_u64()] { .Some((key - first).to_u64()) } else {
-                // An empty pad that no note plays, so that no silent note begins to sound.
                 taken.find_index({ x => !x })
             }
             if want is .Some(k) {

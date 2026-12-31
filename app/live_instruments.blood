@@ -42,6 +42,12 @@ fn Voice.near(mut v: Voice, d: ableton.Device, index: u32, names: str, what: str
     v.take(d, index, p.name) { x => f(p, x) }
 }
 
+// The level of the whole instrument over that of its parts, `loud`, which counts also if the set does not say the first.
+fn Voice.guessed_loudness(mut v: Voice, d: ableton.Device, index: u32, names: str, loud: f64) {
+    v.put(index, loud)
+    v.near(d, index, names, "the volume") { p, x => p.level(x) * loud }
+}
+
 // Names what we have no setting for, if Live's stands elsewhere than usual.
 fn Voice.missed(mut v: Voice, d: ableton.Device, names: str, usual: f64, what: str) {
     if v.lost.contains(what) { return }
@@ -109,7 +115,7 @@ priv fn collision_from(d: ableton.Device) -> Option<Voice> {
     v.put(catalog.STRK_DAMP, if off > 0.0 { 1.0 } else { 0.0 })
     v.put(catalog.STRK_RELEASE, decay.seconds(first_value(decay)) * (1.0 - off))
     let loud = guessed_level(d, collision_names(d, side, "Volume|Gain|Level"), 1.0)
-    v.near(d, catalog.STRK_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => 100.0 * p.level(x) * loud }
+    v.guessed_loudness(d, catalog.STRK_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|=Volume", 100.0 * loud)
     v.guessed_tuning(d, "none", collision_names(d, side, "Tune|Transpose|TuneCoarse"), collision_names(d, side, "FineTune|TuneFine|Fine"))
     v.missed(d, collision_names(d, side, "PitchEnv|PitchEnvelope|PitchEnvAmount"), 0.0, "the pitch envelope")
     v.lose(on[0] && on[1], "the second resonator")
@@ -147,8 +153,8 @@ priv fn tension_from(d: ableton.Device) -> Option<Voice> {
         v.near(d, 9, "BodyMix|BodyAmount", "the mix of the body") { p, x => p.share(x) }
         v.lose(true, "the kind of body")
     }
-    v.near(d, 10, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => p.level(x) }
-    v.guessed_tuning(d, "Octave", "Semitone|Semi|Transpose", "FineTune|Fine|Detune")
+    v.near(d, 10, "GlobalVolume|OutputVolume|MasterVolume|=Volume", "the volume") { p, x => p.level(x) }
+    v.guessed_tuning(d, "=Octave|GlobalOctave", "=Semitone|=Semi|=Transpose|GlobalTranspose", "=FineTune|=Fine|=Detune")
     v.missed(d, "StringInharmonics|StrInharmon|StringInharm|StringInharmonicity", 0.0, "Inharmonics")
     v.lose(guessed_on(d, "FilterOn|FilterToggle|FilterOnOff|Filter.IsOn", false), "the filter")
     v.lose(guessed_on(d, "VibratoOn|VibratoToggle|VibratoOnOff|Vibrato.IsOn", false), "the vibrato")
@@ -169,8 +175,8 @@ priv fn electric_from(d: ableton.Device) -> Option<Voice> {
     v.take(d, 1, distance.name) { x => 1.0 - distance.share(x) }
     v.put(2, 0.0)
     // Half of it is about as loud as our other pianos.
-    v.near(d, catalog.PIANO_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => 0.5 * p.level(x) }
-    v.guessed_tuning(d, "Octave", "Semitone|Semi|Transpose", "Detune|FineTune|Fine")
+    v.near(d, catalog.PIANO_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|=Volume", "the volume") { p, x => 0.5 * p.level(x) }
+    v.guessed_tuning(d, "=Octave|GlobalOctave", "=Semitone|=Semi|=Transpose|GlobalTranspose", "=Detune|=FineTune|=Fine")
     for (names, what) in [
         ("MalletForce|HammerForce|MForce", "the force of the hammer"), ("NoiseAmount|HammerNoiseAmount|MalletNoiseAmount", "the noise of the hammer")
         ("ForkTineLevel|ForkTineVolume|TineLevel|TineVolume|FTineVol", "Tine and Tone of the fork"), ("DamperAmount|DamperLevel|DampAmount", "the damper")
@@ -204,7 +210,7 @@ priv fn drift_from(d: ableton.Device) -> Option<Voice> {
     let hiss = if guessed_on(d, "Mixer_NoiseOn|Noise_On", false) { guessed_level(d, "Mixer_NoiseLevel|Mixer_NoiseGain|Noise_Gain", 0.0) } else { 0.0 }
     let v = Voice { draft: Draft { device: new_device(catalog.SYNTH) } }
     let sum = levels[0] + levels[1]
-    let all = guessed_value(d, "Global_Transpose|Transpose", 0.0) * 100.0
+    let all = guessed_value(d, "Global_Transpose|=Transpose", 0.0) * 100.0
     if !(sum > 0.0) { return .None }
     if levels[0] > 0.0 && levels[1] > 0.0 {
         v.put(catalog.SYNTH_WAVE_1, drift_wave(0, types[0]))
@@ -220,7 +226,7 @@ priv fn drift_from(d: ableton.Device) -> Option<Voice> {
     v.put(catalog.SYNTH_NOISE, hiss / (sum + hiss))
     if levels[0] > 0.0 { v.missed(d, "Oscillator1_Shape", 0.0, "the shape of the wave") }
     let loud = std.f64.min(sum, 1.0)
-    v.near(d, catalog.SYNTH_LEVEL, "Global_Volume|Volume|Global_Gain", "the volume") { p, x => p.level(x) * loud }
+    v.guessed_loudness(d, catalog.SYNTH_LEVEL, "Global_Volume|=Volume|Global_Gain", loud)
     v.near(d, catalog.SYNTH_VELOCITY, "Global_VolVelMod|Global_VelocityVolume|VelocityToVolume", "how velocity changes the volume") { p, x => p.share(x) }
     v.guessed_envelope(d, catalog.SYNTH_ATTACK, "Envelope1_*|Envelope1_*Time", "envelope 1")
     v.near(d, catalog.SYNTH_CUTOFF, "Filter_Frequency|Filter_LowPassFrequency", "the frequency of the filter") { p, x => p.hertz(x) }
@@ -332,7 +338,7 @@ priv fn meld_from(d: ableton.Device) -> Option<Voice> {
         v.put(catalog.SYNTH_STEREO, 0.6)
     }
     let loud = std.f64.min(sum, 1.0)
-    v.near(d, catalog.SYNTH_LEVEL, "Global_Volume|MeldVoice_Global_Volume|Volume", "the volume") { p, x => p.level(x) * loud }
+    v.guessed_loudness(d, catalog.SYNTH_LEVEL, "Global_Volume|=Volume", loud)
     v.guessed_envelope(d, catalog.SYNTH_ATTACK, envelope, "the amplitude envelope")
     v.put(catalog.SYNTH_CUTOFF, 20000.0)
     v.put(catalog.SYNTH_RESONANCE, 0.0)

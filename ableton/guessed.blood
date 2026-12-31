@@ -14,7 +14,8 @@ priv fn plain_name(name: str) -> str {
 }
 
 /// The place of the setting with one of `names`, which are parted by `|` and stand in the order of trust. Elements around a
-/// setting may be missing from its name here. `.None` if there is none, or if several fit equally well.
+/// setting may be missing from its name here, but not for one that begins with `=`: a bare `Volume` could be that of a part.
+/// `.None` if there is none, or if several fit equally well.
 pub fn guessed_param(params: [Param], names: str) -> Option<u64> {
     let all: Vec<(str, Vec<str>)> = []
     for p in params { all.push((plain_name(p.name), p.name.replace("_", ".").split("."))) }
@@ -22,6 +23,7 @@ pub fn guessed_param(params: [Param], names: str) -> Option<u64> {
         let want = plain_name(name)
         if want.is_empty() { continue }
         if all.find_index({ x => x.0 == want }) is .Some(i) { return .Some(i) }
+        if name.starts_with("=") { continue }
         let found: Option<u64> = .None
         let several = false
         for i in 0..all.len() {
