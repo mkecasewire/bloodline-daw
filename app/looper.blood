@@ -78,7 +78,7 @@ pub fn Model.on_looper(mut m: Model, msg: LooperMsg) {
                 return
             }
             // A macro would put the setting back with the next edit, and that would be a press.
-            if m.song.mover(m.setting_control(id, index)).is_some() { m.press_loop(id, index); return }
+            if m.is_led(id, index) { m.press_loop(id, index); return }
             let _ = m.song.set_device_param(id, index, if old[index.to_u64()] == 1.0 { 2.0 } else { 1.0 })
         }
         .Keep { .. } => {
@@ -113,6 +113,12 @@ pub fn Model.by_foot(mut m: Model, of: session.Control, turn: (mut Model) -> boo
     let ok = turn(mut m)
     for (id, index) in down { if !m.is_down(id, index) { m.press_loop(id, index) } }
     ok
+}
+
+// Whether a macro moves this pedal, whatever track is open.
+priv fn Model.is_led(m: Model, id: u32, index: u32) -> bool {
+    m.song.mover(session.Control { track: 0, target: id, param: index }).is_some()
+        || m.song.project().tracks.view_of().any({ t => m.song.mover(session.Control { track: t.id, target: id, param: index }).is_some() })
 }
 
 priv fn Model.is_down(m: Model, id: u32, index: u32) -> bool {

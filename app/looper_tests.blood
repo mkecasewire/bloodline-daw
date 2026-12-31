@@ -108,7 +108,8 @@ test "a foot switch that stays down presses a looper on every step, and one that
         }
         r.m.on_looper(.Stays)
     }
-    // The button in the panel leaves the setting to the macro.
+    // The button in the panel leaves the setting to the macro, and so does a key while the panel is closed.
+    r.m.dock = .None
     r.m.on_looper(.Press { device: id, index: catalog.LOOP_PEDAL })
     assert asked(mut r).contains(press) && pedals(r, id)[0] == 0.0
 }
