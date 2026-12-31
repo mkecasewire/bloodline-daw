@@ -270,6 +270,7 @@ What sliding up and pressing harder do depends on the instrument:
 | --- | --- |
 | Synth, FM synth, Wavetable, Phase synth | Sliding up is brighter. Pressing does what **Pressure** says. |
 | Sampler | Sliding up is brighter. Pressing adds vibrato. |
+| Drip Synth | Sliding up is brighter. Pressing is brighter too, with vibrato |
 | Winds and brass, Accordion | Both give more breath or air. |
 | Voices | Both move the vowel towards U. Sliding down moves it towards A. |
 | Drone, Harmonics, Strings, Struck, Chip, Electric piano, Grains | Both are brighter. |

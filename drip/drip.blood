@@ -21,11 +21,14 @@ pub struct Instrument {
     priv shift: i32 = 0
     // Which note every key has started, or -1.
     priv keys: [i32; 128] = [-1; 128]
-    // The engine always renders 16 frames, whatever the blocks are like, so that a song sounds the same with blocks
+    // The engine always renders 16 frames of its own, whatever the blocks are like, so that a song sounds the same with blocks
     // of any size. These are the last ones, of which `ahead` are still to be given out.
-    priv piece_l: [f32; 16] = [0.0; 16]
-    priv piece_r: [f32; 16] = [0.0; 16]
+    priv piece_l: [f32; 64] = [0.0; 64]
+    priv piece_r: [f32; 64] = [0.0; 64]
     priv ahead: u64 = 0
+    // How many frames are given out for each one of the engine. Its sounds were made at 44100 and 48000 Hz, and much in it goes by
+    // the frame: aliases, chance and how fast knobs settle. So at 88200 Hz and more it runs at a half or a quarter of the rate.
+    priv times: u64
     // Frames without a sound, and whether that has been long enough. The effects ring on after the last note.
     priv quiet: u64 = 0
     priv asleep: bool = true
@@ -46,8 +49,9 @@ pub fn Instrument.new(rate: f32) -> Option<Instrument> {
     let values = [0.0f64; 22]
     for k in 0..22u64 { values[k] = catalog.DRIP_PARAMS[k].default }
     let e = Engine {}
-    e.init(rate)
-    let i = Instrument { e, values, sound: [0.0; 74], fade_step: 1.0 / (FADE_S * rate), level: values[catalog.DRIP_LEVEL.to_u64()].to_f32() }
+    let times: u64 = if rate >= 176400.0 { 4 } else if rate >= 88200.0 { 2 } else { 1 }
+    e.init(rate / times.to_f32())
+    let i = Instrument { e, values, times, sound: [0.0; 74], fade_step: 1.0 / (FADE_S * rate), level: values[catalog.DRIP_LEVEL.to_u64()].to_f32() }
     i.choose(0)
     .Some(i)
 }
@@ -248,6 +252,11 @@ pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, bend: f64, br
     true
 }
 
+/// Whether a key is down, held by a hand or by the song.
+pub fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool {
+    pitch < 128 && i.keys[pitch.to_u64()] >= 0 && i.e.fingers.down[pitch.to_u64()].key.live == live
+}
+
 /// Set the original instrument's shared modulation, pressure and expression controls, each from 0 to 1.
 pub fn Instrument.perform(mut i: Instrument, modulation: f64, pressure: f64, expression: f64) -> bool {
     if !(modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0 && expression >= 0.0 && expression <= 1.0) { return false }
@@ -259,7 +268,7 @@ pub fn Instrument.perform(mut i: Instrument, modulation: f64, pressure: f64, exp
 pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) {
     if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 {
         // the engine goes on where its last piece ends
-        let ahead = i.ahead.to_f64() * bpm / 60.0 / i.e.sr.to_f64()
+        let ahead = i.ahead.to_f64() * bpm / 60.0 / (i.e.sr.to_f64() * i.times.to_f64())
         i.e.transport(bpm, if playing { 1 } else { 0 }, beat + ahead)
         // The first echo is in time too, and does not slide there from another tempo.
         if !i.active() { i.e.fx.echo_time = i.e.echo_frames() }
@@ -278,13 +287,14 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
     let goal = i.goal()
     let made = i.e.tables.made
+    let near = 0.002 / i.times.to_f32()
     let at = 0u64
     while at < left.len() && i.active() {
         if i.ahead == 0 { i.piece() }
-        let l = i.piece_l[BLOCK - i.ahead]
-        let r = i.piece_r[BLOCK - i.ahead]
+        let l = i.piece_l[BLOCK * i.times - i.ahead]
+        let r = i.piece_r[BLOCK * i.times - i.ahead]
         i.ahead -= 1
-        i.level += (goal - i.level) * 0.002
+        i.level += (goal - i.level) * near
         l *= i.level * i.fade
         r *= i.level * i.fade
         i.out.pass(mut l, mut r, i.fade_step)
@@ -306,10 +316,21 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
 
 // Renders the next 16 frames, and falls asleep when the last echo is over.
 priv fn Instrument.piece(mut i: Instrument) {
-    i.e.render(mut i.piece_l, mut i.piece_r)
-    i.ahead = BLOCK
+    let l: [f32; 16] = [0.0; 16]
+    let r: [f32; 16] = [0.0; 16]
+    i.e.render(mut l, mut r)
     let loud = 0.0f32
-    for k in 0..BLOCK { loud = std.num.max(loud, std.num.max(i.piece_l[k].abs(), i.piece_r[k].abs())) }
+    for k in 0..BLOCK {
+        loud = std.num.max(loud, std.num.max(l[k].abs(), r[k].abs()))
+        i.piece_l[k] = l[k]
+        i.piece_r[k] = r[k]
+    }
+    if i.times > 1 {
+        // places in `halves` that the engine leaves free
+        thicken(mut i.e.fx.halves, 4, i.times, l, mut i.piece_l, BLOCK)
+        thicken(mut i.e.fx.halves, 6, i.times, r, mut i.piece_r, BLOCK)
+    }
+    i.ahead = BLOCK * i.times
     if loud > QUIET || i.e.playing() { i.quiet = 0; return }
     i.quiet += BLOCK
     // An echo or the space may be silent between two sounds.
