@@ -297,12 +297,12 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     write(mut v, if own { "Playing “${track_name(m, track)}”" } else { m.live_words() }, 216.0, 14.0, GAMEPAD_W - 228.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     let (two, second) = (m.gamepad.players[1].connected != 0, m.second_gamepad_track())
     let found = match g.connected {
-        0 => "Connect a game controller, then press one of its buttons. The browser shows it only after that."
+        0 => "Connect a game controller, then press one of its buttons. Bloodline shows it only after that."
         _ if two && second == 0 => "The second controller needs another track with an instrument."
         _ if two && k == 1 => "This is the second controller. The panel shows the one you touched last."
         _ if two => "The second controller plays ${track_name(m, second)}."
         1 => "Your controller is connected."
-        _ => "The browser does not know this controller, so its buttons may lie elsewhere than in the picture."
+        _ => "Bloodline does not know this controller, so its buttons may lie elsewhere than in the picture."
     }
     write(mut v, found, 12.0, 34.0, GAMEPAD_W - if two { 136.0 } else { 24.0 }, 14.0, if g.connected == 0 { TEXT } else { DIM_TEXT }, small)
 
@@ -323,7 +323,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
         else if sets.is_empty() { "The right stick moves the first settings of an instrument." }
         else if sets.len() == 1 { "Right stick: ${sets[0]} sideways." } else { "Right stick: ${sets[0]} sideways, ${sets[1]} up and down." }
     write(mut v, knobs, 12.0, 231.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
-    write(mut v, "A note starts up to 16 ms late, as a browser reads a controller only once for each picture.", 12.0, 248.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
+    write(mut v, "A note starts up to 16 ms late, as Bloodline reads a controller only once for each picture.", 12.0, 248.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
     // Text painted after a control does not show.
     write(mut v, "Drums layout", 12.0, 274.0, 74.0, 14.0, TEXT, small)
     if !drums { write(mut v, "Shoulders play chords", 150.0, 274.0, 120.0, 14.0, TEXT, small) }

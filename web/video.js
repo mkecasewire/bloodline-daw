@@ -78,14 +78,14 @@ export function createVideo({ element, onProblem }) {
         if (source !== url || error.name === 'AbortError') return
         if (error.name !== 'NotAllowedError') return failed()
         // Asking again on every report would repeat the refusal. Wait for the next press of play.
-        if (!blocked) onProblem(`The browser blocked “${name}” from playing. Stop the song and play it again.`)
+        if (!blocked) onProblem(`Could not start “${name}”. Stop the song and play it again.`)
         blocked = true
       })
     }
   }
 
   function failed() {
-    const message = `Cannot play “${name}”. Try a video format this browser supports.`
+    const message = `Cannot play “${name}”. Try a video format Bloodline supports.`
     close()
     onProblem(message)
   }
@@ -170,7 +170,7 @@ export async function extractAudio(file) {
       channels: Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)),
     }
   } catch (error) {
-    throw Error(`“${file.name}” has no audio this browser can decode.`, { cause: error })
+    throw Error(`“${file.name}” has no audio Bloodline can decode.`, { cause: error })
   }
 }
 

@@ -3,8 +3,8 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](effects.md) and [instruments](instruments.md) run in the browser. To use VST3 and CLAP
-plugins installed on your computer, run **Bloodline Companion** on it. You can download it for
-Windows, Mac and Linux. Below is a part for each.
+plugins on the website, run **Bloodline Companion** on your computer. You can download it for
+Windows, Mac and Linux. The installed Bloodline program includes the companion and needs no separate download.
 
 ## Connect the companion
 

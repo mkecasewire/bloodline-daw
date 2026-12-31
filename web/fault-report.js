@@ -180,7 +180,7 @@ export function openFault(text) {
     } catch {
       area.focus()
       area.select()
-      status.textContent = 'The browser did not allow it. The text is selected: copy it with Ctrl+C, or Cmd+C on a Mac.'
+      status.textContent = 'Copying failed. The text is selected: copy it with Ctrl+C, or Cmd+C on a Mac.'
     }
   }
   save.onclick = () => {

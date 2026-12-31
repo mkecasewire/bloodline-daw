@@ -171,7 +171,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H
             panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
-                if names.is_empty() { item(mut v, "none", "The browser's input", 300.0, true, Msg.OpenInput) }
+                if names.is_empty() { item(mut v, "none", "Default input", 300.0, true, Msg.OpenInput) }
                 for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
                     item(mut v, "input", names[i], 300.0, m.rec.device == i, Msg.ChooseInput { device: i })
                 } }
@@ -221,12 +221,12 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "This project is not saved in this browser and will be lost.", yes, Msg.ReplaceNow { demo })
+            question(mut v, m, text, "This project is not saved here and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither here nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
         .OwnTemplate { view } => draw_own_view(mut v, m, view)
-        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
+        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved here and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }
 
@@ -437,11 +437,11 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
     ]
     let rows: Vec<(str, str)> = []
-    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
+    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((m.with_own_keys(keys), c.name.clone())) } }
     // Lines move together in a low window. Where they would touch, the keys are left to their page in the preferences.
     if m.h < 14.0 * ((rows.len() + mouse.len() + 4) / 3).to_f64() + 82.0 { rows.clear() }
     let keyed = rows.len()
-    for x in mouse { rows.push((x.0.clone(), x.1.clone())) }
+    for x in mouse { rows.push((m.with_own_keys(x.0), x.1.clone())) }
     // Three columns of the same length. The mouse comes last, below an empty row and its title.
     let split = (rows.len() + 4) / 3
     let wide = std.f64.min(350.0, (m.w - 20.0) / 3.0)

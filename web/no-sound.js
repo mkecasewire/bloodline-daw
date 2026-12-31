@@ -1,7 +1,8 @@
 // Finds out why nothing is heard and says what to do. See "When there is no sound" in docs/architecture.md. The guide
 // has the same sentences in docs/guide/sound.md.
+import { wording } from './desktop.js'
 
-export const CLICK = 'The browser holds the sound back until you click. Click the page.'
+export const CLICK = wording('The browser holds the sound back until you click. Click the page.', 'Click in the window to start the sound.')
 export const NONE = 'This computer has no sound output. Plug in headphones or speakers, and the sound starts by itself.'
 export const HELD = 'The sound does not start. Another program may be using the sound device. Close that program, then press Play again.'
 export const STILL = 'The sound stands still, and Bloodline is trying to start it again. If it stays silent, close other programs that use the sound device.'

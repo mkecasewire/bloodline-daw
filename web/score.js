@@ -51,6 +51,6 @@ function toUtf8(bytes) {
   try {
     return new TextEncoder().encode(new TextDecoder(encoding).decode(bytes))
   } catch {
-    throw Error('its letters are written in a way that the browser does not know')
+    throw Error('its letters are written in a way that Bloodline does not know')
   }
 }
