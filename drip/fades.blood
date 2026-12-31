@@ -1,0 +1,126 @@
+/// Notes, drums and whole sounds that end without a click.
+namespace drip
+
+/// How long it takes to fade what is stolen or stopped.
+const FADE_S: f32 = 0.005
+
+const HITS: u64 = 16
+
+/// Notes and drums on their way out. They play beside the others and take no place from them.
+pub struct Leaving {
+    voices: [Voice; 12] = [Voice {}; 12],
+    hits: [Hit; 8] = [Hit {}; 8],
+    /// What is left of the gain of each, first the voices. It is free at 0.
+    left: [f32; 20] = [0.0; 20],
+}
+
+// A place among `count` from `first` on: a free one, or the one that is nearly gone.
+priv fn Leaving.place(l: Leaving, first: u64, count: u64) -> u64 {
+    let best = first
+    for i in first..first + count { if l.left[i] < l.left[best] { best = i } }
+    best
+}
+
+fn Leaving.empty(l: Leaving) -> bool { !l.left.any({ x => x > 0.0 }) }
+
+/// Takes a voice away from the player and fades it.
+fn Engine.leave_voice(mut e: Engine, i: u64) {
+    if e.voices[i].active == 0 { return }
+    let at = e.leaving.place(0, VOICES)
+    e.leaving.voices[at] = e.voices[i]
+    e.leaving.left[at] = 1.0
+    e.voices[i].active = 0
+}
+
+/// The same for a drum.
+fn Engine.leave_hit(mut e: Engine, i: u64) {
+    if e.drums[i].active == 0 { return }
+    let at = e.leaving.place(VOICES, 8)
+    e.leaving.hits[at - VOICES] = e.drums[i]
+    e.leaving.left[at] = 1.0
+    e.drums[i].active = 0
+}
+
+/// Continues a sound that is cut off: its last value sinks to 0, so that nothing jumps.
+@derive(Copy)
+pub struct Bridge {
+    /// The last frame heard.
+    l: f32 = 0.0,
+    r: f32 = 0.0,
+    from_l: f32 = 0.0,
+    from_r: f32 = 0.0,
+    left: f32 = 0.0,
+}
+
+/// Call it when what sounded stops at once.
+fn Bridge.cut(mut b: Bridge) {
+    b.from_l = b.l
+    b.from_r = b.r
+    b.left = 1.0
+}
+
+/// Passes on one frame. `step` is the part of the fade that one frame takes.
+@inline(always)
+fn Bridge.pass(mut b: Bridge, mut l: f32, mut r: f32, step: f32) {
+    if b.left > 0.0 {
+        b.left = std.f32.max(b.left - step, 0.0)
+        let g = b.left * b.left * (3.0 - 2.0 * b.left)
+        l += b.from_l * g
+        r += b.from_r * g
+    }
+    b.l = l
+    b.r = r
+}
+
+/// Ends all notes and drums at once, for a sound that is played in another way. The effects ring on.
+fn Engine.cut(mut e: Engine) {
+    e.dry.cut()
+    for v in mut e.voices { v.active = 0 }
+    for h in mut e.drums { h.active = 0 }
+    e.leaving.left = [0.0; 20]
+    e.desk = Desk {}
+    e.funnel = Funnel {}
+}
+
+/// Forgets everything that sounded. What the knobs and the song say stays.
+fn Engine.wipe(mut e: Engine) {
+    e.cut()
+    e.dry = Bridge {}
+    e.loud = [0.0; 28]
+    e.seed_voices()
+    e.open_hands()
+    e.keys = [0.0; 128]
+    e.arp_note = -1
+    e.arp_at = 0
+    e.running = 0
+    e.step = -1
+    e.clock = 0u32
+    e.last_pitch = 60.0
+    e.now = e.target
+    e.play = e.play_to
+    e.lfo = 0.0
+    e.mono_lfo = 0.0
+    e.slow = Slow {}
+    e.sway = Sway {}
+    e.motion = Motion {}
+    e.motion.wake(e.deep)
+    e.fx.clear()
+}
+
+/// Whether something plays or is about to, apart from what the effects still hold.
+fn Engine.playing(e: Engine) -> bool {
+    if e.voices.any({ v => v.active == 1 }) || e.drums.any({ h => h.active == 1 }) || !e.leaving.empty() || e.fingers.waits > 0 || e.dry.left > 0.0 { return true }
+    choice(e.target[P_ARP], 4) > 0 && e.clock_wanted()
+}
+
+/// Adds what one voice plays, fading from one gain to the other, and returns its peak.
+fn mix_in(own: [f32], from: f32, to: f32, mut out: [f32]) -> f32 {
+    let step = (to - from) / own.len().to_f32()
+    let peak = 0.0f32
+    for k in 0..own.len() {
+        let x = own[k] * (from + step * k.to_f32())
+        out[k] += x
+        peak = std.f32.max(peak, x.abs())
+    }
+    peak
+}
