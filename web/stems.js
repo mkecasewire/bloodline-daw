@@ -948,13 +948,13 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
     if (uneven.length) {
       lines.push(`The files do not add up to the mix exactly. The effects on ${uneven.map((name) => `"${name}"`).join(', ')} sound different with one track at a time than with the whole group.`)
     }
-    if (bare.length) lines.push(`Track files leave out the VST3 plugins on ${bare.map((name) => `"${name}"`).join(', ')} and the effects before them, which work on the whole group. Export with "Groups too" for a file with them.`)
+    if (bare.length) lines.push(`Track files leave out the plugins on ${bare.map((name) => `"${name}"`).join(', ')} and the effects before them, which work on the whole group. Export with "Groups too" for a file with them.`)
     for (const [bus, names] of takenOver(song)) {
-      lines.push(`${names.map((name) => `"${name}"`).join(', ')}: silent in ${names.length === 1 ? 'its own file' : 'their own files'}. The sound is in the file of the return "${bus}", whose VST3 plugins work on all of it together.`)
+      lines.push(`${names.map((name) => `"${name}"`).join(', ')}: silent in ${names.length === 1 ? 'its own file' : 'their own files'}. The sound is in the file of the return "${bus}", whose plugins work on all of it together.`)
     }
     if (!uneven.length && !bare.length) lines.push('Played together, the files are the mix before the volume and effects of the main track.')
   } else {
-    if (plugins) lines.push('Tracks with VST3 plugins keep them, because only their finished sound is known.')
+    if (plugins) lines.push('Tracks with plugins keep them, because only their finished sound is known.')
     if (frozen) lines.push('Frozen tracks keep their effects. Unfreeze them first to leave the effects out.')
     lines.push('Effects and returns are left out, so the files do not add up to the mix. Instruments, levels, pan and automation of both are in.')
   }
