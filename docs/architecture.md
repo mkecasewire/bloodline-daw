@@ -170,6 +170,8 @@ Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 `param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
 or earlier below 0, up to 1 either way. The header's count of lanes has them too, up to one for each track more.
+`param` 5 is none either: one point at 0 with how many semitones the pitch wheel bends the instrument of the track, 1 to 24, live and written
+notes alike. It is there only if that is not 2, once at most for each track, and the header counts it too.
 `param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
 `param` 4 of the main track has the chords of the song, for effects of role 3 below, and is there only if one has it. From each
 point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536, or 0 for no chord.
@@ -179,7 +181,7 @@ For `what = 5`, `index` names a clip row and `param` is 0: a line that is multip
 values from 0 to 2 in the session's plans. These lines count apart from the 2,048 lanes. Songs without them have the plan they
 always had. `what = 8` is the same line over a cell: `index` is its place among the cells, with at most 128 points, and times count
 from its beginning in every round, in beats if the cell's length is in beats and otherwise in seconds. For `what = 3`, `index` names an ordinary track and `param` is 0
-for the bend of its written notes, −1 to 1, 1 for their modulation, 0 to 1, or 2 for the pressure of the keyboard, 0 to 1.
+for the bend of its written notes, −1 to 1 of the range of the track, 1 for their modulation, 0 to 1, or 2 for the pressure of the keyboard, 0 to 1.
 `what = 4` is the same for the notes of a cell: `index` is its place among the cells, and times count from its beginning, again in every cycle.
 `what = 6` is one note on its own: `index` is its place in the table of notes, and `param` is 0 for its pitch, −48 to 48 semitones, 1 for its
 brightness, −1 to 1, or 2 for its pressure, 0 to 1. Times are seconds from the start of the note. `what = 7` is the same for the notes
@@ -276,6 +278,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   other audio in the clip ends its takes.
 - `Clip.colour` and `CellClip.colour` are `.None` for clips that look like their track, and then not in the file, because a song
   can hold thousands. `set_clip_colour` sets it for clips and cells alike. Whatever draws a clip uses `c.colour ?? t.colour`.
+- Clips with the same `boxed` number are taken as one (`session/boxes.blood`). Each keeps the number and name. Whatever copies clips
+  calls `own_boxes`, so that copies get a box of their own. In the app, `with_twins` adds the clips of a closed box to a selection.
 - Clips and cells with the same `link` share their contents (`session/linked.blood`). An edit changes one clip as ever; `finish`
   compares the song with the one before and gives the other copies the same source, gain, level line, pitch and tempo. Code that
   copies a clip sets `link: .None`; only pieces of a split clip keep it. An edit that moves the window of a clip together with
@@ -305,7 +309,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 128, and versions 1 to 127 still open. The number must rise with every new stored field, because
+- Saved files have version 131, and versions 1 to 130 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -324,9 +328,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
-- `Project.imports` (since version 129) has a list for each import, with its name, its day and at most 65,536 bytes of text. Each
+- `Project.imports` (since version 132) has a list for each import, with its name, its day and at most 65,536 bytes of text. Each
   sentence has the ids of the tracks it names; `app/imported.blood` shows them. An import that makes a new song starts the lists
-  anew; one into the open song adds its list to its own undo step (`add_import`). From version 56 to 128 there was one list, `imported`, beside
+  anew; one into the open song adds its list to its own undo step (`add_import`). From version 56 to 131 there was one list, `imported`, beside
   the project, which `load` moves. `lost` has the recordings of an Ableton import that were not there: the silent sample in
   their place, and what `ableton.File` and `ableton.Source` say. `fill_lost` puts found ones in, also for pads and samplers.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
@@ -685,6 +689,14 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 what four fingers can hold, and sorts by a cost in fingers. A capo only moves the open strings. `app/chord_shapes.blood` is the panel for
 guitar, ukulele and piano; its choices belong to the window and are not saved. Request `331` renders the plan of `app_grip_plan`, a song of
 its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
+
+## Notes to oneself in `session`
+
+- `Project.to_dos` (since version 130, absent when empty) holds at most 1,000 `ToDo`s: an id of the shared sequence, a beat, plain text of
+  at most 2,048 bytes on one line, and whether it is done. They stand in the order of their beats; `check_to_dos` refuses others.
+- `session/to_do.blood` changes them, each time as one undo step. `ripple` and `order_parts` move them with the bars; repeated time has them
+  once. No plan holds them, and freezing ignores them. A template without clips has none.
+- `app/to_do.blood` has the flags on the ruler and the panel. `app_listening_notes` adds what listeners wrote. The words are only drawn as text.
 
 ## Lyrics in `session`
 
@@ -1113,8 +1125,9 @@ keyboard to move each wheel owns it. Disconnecting that keyboard resets its cont
 tracks resets them all.
 
 `bl_wheels` rejects non-finite and out-of-range input without changing any control. Live attacks share a
-pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
-either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
+pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers the range of the track
+either way, two semitones unless `Track.bend_range` says otherwise (`Session.set_bend_range`; a layer has that of its source). The engine takes
+it from the plan, and a change of it takes 10 ms too. Zones of a sampled instrument with a range of their own keep it while the track has the usual one. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
 sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds and Accordion take it as more air.
@@ -1665,6 +1678,8 @@ app_set_key_changes(h, text: [u8]) -> bool       takes that text back; lines it 
 app_press_keys(h, text: [u8]) -> bool            whether the preferences wait for new keys, and hands them over, such as "Ctrl+Shift+K"
 app_key_file(h, mut out: [u8]) -> u32            the person's keys as a small file, after request 230 with 1; bytes needed
 app_open_key_file(h, text: [u8]) -> bool         shows what such a file would change, after request 230 with 2; false if it is not one
+app_settings_keys(h, text: [u8], mut out: [u8]) -> u32   the commands in text of `app_key_changes` that cannot be used here, a line each; bytes needed
+app_settings_sounds(h) -> f64                    adds the new sounds that `app_sounds_open` shows, without asking; how many, -1 after a notice if there is no room
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
@@ -1810,6 +1825,7 @@ app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, leng
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
+app_listening_notes(h, json: [u8]) -> bool        adds notes from listeners, a list of { seconds, text }, to the notes to oneself in one undo step; false and no change if they cannot be read or do not fit, and while recording
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
@@ -2215,6 +2231,21 @@ do not. A transaction counts as written only at `complete`: a full disk can refu
   what the saved song lists. The tar format has no checksum for `songs/N.json`, so a wrong name or date there goes unnoticed.
 - Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
   `{ last, since, remind }`.
+
+## A file of settings
+
+`web/settings-file.js` writes and reads `.bloodsettings`, a tar archive with `bloodline-settings.json` (the format and time), `settings.json`
+(a list of `{ part, name, values }`), `sounds.bloodsounds`, `templates/N.json` and `templates/N.bloodline` as in a backup, and `end.json` with
+the CRC-32 of each entry before it. `web/settings-panel.js` shows what is in one.
+
+- `PARTS` lists every value that may go in or out, each with a function that checks it and keeps only known fields. Nothing else of
+  the settings gets into a file. Never add `companionKey`, a device, a folder or anything about a song.
+- A file is untrusted. It is read whole before anything changes, and refused unless every entry has its sum. Own sounds and templates pass the
+  checks of their own files. A part or value that is unknown, as from a newer version, is left out and named; so are commands that
+  `app_settings_keys` does not find.
+- Ids of MIDI ports mean nothing elsewhere, so the setting `controllers` keeps their `names`, and a file has these alone. Brought in, an id is
+  `name:` and the name until `web/controls.js` meets a port called that. Two boxes of one name become one.
+- Effect `372`: 0 saves the file, 1 chooses one. `app_settings_sounds` adds the own sounds without their panel.
 
 ## Copies in a folder
 
@@ -3837,8 +3868,8 @@ keeping go the same way. The page has no recordings to hold for it (`offered` in
 - `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
 
 `app/midi_wheels.blood` reads controller 64 as longer notes, not for drums, and bends, controller 1 and the pressure of the channel as wheels. A file's own
-bend range counts, and what goes beyond two semitones is cut and named. Export writes bends for the usual range of two
-semitones, controller 1 and pressure; notes have their full length, so it writes no pedal.
+bend range (registered parameter 0) becomes that of the track, in whole semitones up to 24, and what goes beyond is cut and named. Export writes the range
+of the track before its bends, controller 1 and pressure; notes have their full length, so it writes no pedal.
 
 ## Settings
 

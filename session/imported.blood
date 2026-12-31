@@ -47,7 +47,7 @@ pub struct ImportList {
     pub name: str
     pub lines: Vec<ImportLine>
     pub cut: u32 = 0
-    /// The day, such as `2026-12-31`. Empty in songs from before version 129.
+    /// The day, such as `2026-12-31`. Empty in songs from before version 132.
     @std.Json(omit_empty)
     pub date: str = ""
     @std.Json(omit_empty)

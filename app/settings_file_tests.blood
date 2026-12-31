@@ -1,0 +1,39 @@
+/// The file of settings: its buttons, and what the host asks before it takes one.
+namespace app;
+
+test "the files page saves the settings and brings them in, and so does the search" {
+    let r = Rig.new()
+    for (name, argument) in [("Save my settings…", 0.0f64), ("Bring in settings…", 1.0)] {
+        r.m.menu = .Preferences { page: .Files }
+        r.m.effects.clear()
+        r.redraw()
+        r.click_on(0, name)
+        assert r.m.effects.view_of().any({ e => e == (372, argument) })
+        let all = commands(r.m)
+        assert all.view_of().any({ c => c.name == name })
+    }
+}
+
+test "the sounds of a file are added once, without a panel, and none without room" {
+    let from = synth_rig()
+    save_as(mut from, "Night bass", false)
+    let book = std.json.encode(from.m.own.book)
+    let file = std.json.encode(SoundFile { name: "Settings", sounds: [book] })
+    let r = Rig.new()
+    assert r.m.add_offered() == -1.0
+    assert r.m.offer_sounds(std.bytes.of_str(file))
+    r.m.effects.clear()
+    assert r.m.add_offered() == 1.0
+    assert r.m.menu is .None && r.m.own.offer.is_none()
+    assert r.m.own.book.sounds.len() == 1 && r.m.own.book.sounds[0].name == "Night bass"
+    // The host stores them, with the recordings of the file that it still holds.
+    assert asked(mut r) == "176:2"
+    assert r.m.offer_sounds(std.bytes.of_str(file)) && r.m.add_offered() == 0.0
+    assert r.m.own.book.sounds.len() == 1 && asked(mut r) == "176:5"
+    // Full.
+    let sound = r.m.own.book.sounds[0].clone()
+    while r.m.own.book.sounds.len() < MAX_SOUNDS { r.m.own.book.sounds.push(sound.clone()) }
+    for s in mut r.m.own.book.sounds { s.devices[0].params[0] = 0.123 }
+    assert r.m.offer_sounds(std.bytes.of_str(file)) && r.m.add_offered() == -1.0
+    assert r.m.own.book.sounds.len() == MAX_SOUNDS && !r.m.notice.is_empty()
+}

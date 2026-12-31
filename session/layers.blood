@@ -192,7 +192,7 @@ priv fn add_note_sources(p: Project, mut made: Project) {
         let effects = [d.clone() for d in t.effects if catalog.is_note_effect(d.kind)]
         let kept = [d.id for d in effects]
         let lanes = [l.clone() for l in track_lanes_until(t, live_end(p)) if has(kept, l.target)]
-        made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, ..plain_track(id, TRACK, effects) })
+        made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, bend_range: t.bend_range, ..plain_track(id, TRACK, effects) })
         for c in p.clips { if c.track == id && c.tempo == NOTE_TEMPO { made.clips.push(c.clone()) } }
         if t.layer is .Some(l) { ids.push(l.of) }
     }

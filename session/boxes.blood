@@ -1,0 +1,98 @@
+/// Clips that are taken as one, such as those of a chorus on all its tracks. A box only groups: sound, automation and export do not
+/// know it. The clips in it keep a copy of its number and name, so undo and saving need nothing more.
+///
+/// Whatever makes copies of clips calls `own_boxes`, which puts them into a box of their own. Cutting leaves both parts in the box,
+/// apart from `split_clips`, which cuts the box too.
+namespace session
+
+/// The box a clip is in. All its clips have the same.
+@derive(Eq, std.Json)
+pub struct ClipBox {
+    pub id: u32
+    pub name: str
+}
+
+// Gives copied clips that lay in a box a new one. Copies made together share `made`, which holds the old and new numbers.
+priv fn own_box(mut p: Project, mut made: Vec<(u32, u32)>, mut c: Clip) {
+    let b = c.boxed.clone() ?? return
+    let id = if made.find_index({ x => x.0 == b.id }) is .Some(k) { made[k].1 } else {
+        let id = new_id(mut p)
+        made.push((b.id, id))
+        id
+    }
+    c.boxed = .Some(ClipBox { id, ..b })
+}
+
+// The same for all clips of one copy.
+priv fn own_boxes(mut p: Project, mut clips: Vec<Clip>) {
+    let made: Vec<(u32, u32)> = []
+    for c in mut clips { own_box(mut p, mut made, mut c) }
+}
+
+// One clip alone needs no box, and all clips of one have its first name.
+priv fn prune_boxes(mut p: Project) {
+    if !p.clips.view_of().any({ c => c.boxed.is_some() }) { return }
+    let boxes: Map<u32, (u64, str)> = Map.new()
+    for c in p.clips {
+        let .Some(b) = c.boxed else { continue }
+        let (count, name) = boxes.get_cloned(b.id) ?? (0u64, clean_name(b.name) ?? "Box")
+        let _ = boxes.insert(b.id, (count + 1, name))
+    }
+    for c in mut p.clips {
+        let .Some(b) = c.boxed else { continue }
+        let .Some((count, name)) = boxes.get_cloned(b.id) else { continue }
+        if count < 2 || !valid_item_id(b.id) || b.id >= p.next_id { c.boxed = .None } else if b.name != name { c.boxed = .Some(ClipBox { id: b.id, name }) }
+    }
+}
+
+// What of a box lies from a beat on gets one of its own, if all the clips of the box are among `ids`.
+priv fn part_boxes(mut p: Project, ids: [u32], beat: f64) {
+    let wanted = id_set(ids)
+    let single = Set.new<u32>()
+    for c in p.clips { if c.boxed is .Some(b) && !wanted.contains(c.id) { let _ = single.insert(b.id) } }
+    let made: Vec<(u32, u32)> = []
+    let clips = p.clips.clone()
+    for c in mut clips { if wanted.contains(c.id) && c.start >= beat - TOUCH && c.boxed is .Some(b) && !single.contains(b.id) { own_box(mut p, mut made, mut c) } }
+    // Nothing to cut off where the whole box comes later.
+    for (old, new) in made {
+        if clips.view_of().any({ c => c.boxed is .Some(b) && b.id == old }) { continue }
+        for c in mut clips { if c.boxed is .Some(b) && b.id == new { c.boxed = .Some(ClipBox { id: old, name: b.name.clone() }) } }
+    }
+    p.clips = move clips
+}
+
+/// Puts clips into a new box and returns its number. They leave the boxes they were in. `.None` for fewer than two.
+pub fn Session.box_clips(mut s: Session, ids: [u32], name: str) -> Option<u32> {
+    let group = id_set([c.id for c in picked(s.p, ids)])
+    if group.len() < 2 { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    let name = clean_name(name) ?? "Box"
+    for c in mut s.p.clips { if group.contains(c.id) { c.boxed = .Some(ClipBox { id, name: name.clone() }) } }
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Takes the boxes away that these clips are in. The clips stay. False if there is none.
+pub fn Session.unbox_clips(mut s: Session, ids: [u32]) -> bool {
+    let gone = Set.new<u32>()
+    for c in picked(s.p, ids) { if c.boxed is .Some(b) { let _ = gone.insert(b.id) } }
+    if gone.is_empty() { return false }
+    let before = s.p.clone()
+    for c in mut s.p.clips { if c.boxed is .Some(b) && gone.contains(b.id) { c.boxed = .None } }
+    finish(mut s, move before)
+}
+
+/// Renames a box. False if it is unknown or the name is empty.
+pub fn Session.rename_box(mut s: Session, id: u32, name: str) -> bool {
+    let name = clean_name(name) ?? return false
+    if s.boxed_in(id).is_empty() { return false }
+    let before = s.p.clone()
+    for c in mut s.p.clips { if c.boxed is .Some(b) && b.id == id { c.boxed = .Some(ClipBox { id, name: name.clone() }) } }
+    finish(mut s, move before)
+}
+
+/// The clips in a box; none if it is unknown.
+pub fn Session.boxed_in(s: Session, id: u32) -> Vec<u32> { [c.id for c in s.p.clips if c.boxed is .Some(b) && b.id == id] }
+
+/// The box of a clip, if it is in one.
+pub fn Session.box_of(s: Session, clip: u32) -> Option<ClipBox> { if s.clip(clip) is .Some(c) { c.boxed.clone() } else { .None } }
