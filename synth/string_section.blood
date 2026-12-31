@@ -446,7 +446,7 @@ priv fn StringSection.aim(mut q: StringSection, slot: u64, n: Note, v: Values, j
             let still = turn * turn * turn * turn
             heard *= 1.3 * (0.25 + 0.75 * (1.0 - still))
         }
-        loudest = std.f64.max(loudest, heard)
+        loudest = std.f64.max(loudest, heard * on)
         // Notes near half the rate fade before they fold back.
         let sound = level * heard * on / std.f64.sqrt(power) * std.f64.clamp((0.42 - cycles) * 12.0, 0.0, 1.0)
         let apart = sides(0.45 * width * std.f64.min(1.0, players - 1.0) * SECTION_CHAIRS[k])

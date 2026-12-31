@@ -1786,7 +1786,7 @@ priv const SECTION_TEXTS: [str; 24] = [
     "How many people play each note. One is a soloist; from 5 on it sounds like a group. More costs hardly more time.",
     "Which instruments play. All, by key gives each note to the group that suits its height.",
     "Shares a chord out among the groups, as an orchestra does, so that it does not get louder with each note.",
-    "How strongly they bow. Up is louder and brighter. The modulation wheel and pressure go on from here to the strongest.",
+    "How strongly they bow. Up is louder and brighter. The wheel and pressure on the keys go on from here to the strongest.",
     "How much of the bright upper tones is heard. Down is soft and veiled, up cuts through a mix; start at 0.5.",
     "How far the pitch swings to and fro. At 0 they play straight; start near 14 cents.",
     "How quickly the vibrato swings. Slow is calm, fast is nervous; start near 5.4 Hz.",
