@@ -469,6 +469,7 @@ without new project fields or a new plan version.
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
+| 58 | Sing back | Hold, how soon, which overtone, wild, fade out, only with the pedal, the pedal, mix |
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
@@ -658,6 +659,12 @@ Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which 
 settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
+
+Smooth chords (217, `notefx/smooth_chords.blood`) moves the keys of a chord by octaves, so that the squares of all ways from the notes of the
+chord before are least. Keys within a tenth of a beat form one chord until all keys are up. Keys of one frame are laid together,
+later ones beside them. The effect starts afresh after four beats without a key. Live playing also starts afresh when playback
+starts or jumps. A plan always goes through all notes of a track or a cell, so playback from the middle, an export and a frozen
+track have the same notes.
 
 ## Tracks edited as one in `session`
 

@@ -1,0 +1,26 @@
+/// Tests for Smooth chords in the song, the launcher and a frozen track.
+namespace session
+
+test "a clip, a cell and a frozen track lay smooth chords alike, also after they are saved" {
+    let xs: [(f64, f64, i32); 6] = [(0.0, 1.0, 60), (0.0, 1.0, 64), (0.0, 1.0, 67), (1.0, 1.0, 65), (1.0, 1.0, 69), (1.0, 1.0, 72)]
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 2.0, tune(xs))
+    let id = s.add_effect(1, catalog.NOTE_SMOOTH, 0) ?? 0
+    let want = "60:0.0-1.0 64:0.0-1.0 67:0.0-1.0 60:1.0-2.0 65:1.0-2.0 69:1.0-2.0"
+    assert heard_notes(s, 1) == want
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 6.0 && part[part.len() - 24..] == whole[whole.len() - 24..]
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && heard_notes(t, 1) == want
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Pad", 2.0, tune(xs)) ?? 0
+    let words = cell_words(s, cell, plugin)
+    // The last three notes, a beat each second at the most.
+    let pitches = [words[words.len() - 10 + 4 * i].to_u32() for i in 0..3u64]
+    pitches.sort()
+    assert pitches == [60u32, 65, 69]
+}
