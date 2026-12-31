@@ -1316,7 +1316,7 @@ priv fn mark_delta_texts(texts: Vec<Text>, d: ProjectDelta, mut used: Vec<bool>)
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
 pub fn Session.begin(mut s: Session) {
     if s.beside { return }
-    s.commit()
+    s.commit_all()
     s.base = .Some(s.p.clone())
 }
 
@@ -1406,16 +1406,21 @@ pub fn Session.restart(mut s: Session) -> bool {
     true
 }
 
-/// Closes the gesture and records it as one undo step, if it changed anything.
+/// Closes one gesture. Ending a preview leaves a fader or knob held beside it open.
 pub fn Session.commit(mut s: Session) {
     if s.beside { return }
-    // What was begun beside practice is still open then.
-    if s.practising() || s.trial { s.cancel() }
+    if s.practising() || s.trial { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
         resume_stretches(mut s)
     }
+}
+
+// Starting a new gesture or moving through history must also finish the one restored by cancelling practice.
+fn Session.commit_all(mut s: Session) {
+    if !s.beside && s.holds_beside() { s.cancel() }
+    s.commit()
 }
 
 /// Closes the gesture and takes back everything it did. A gesture that was begun beside practice stays open.
@@ -1450,7 +1455,7 @@ pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_em
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
     if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
-    s.commit()
+    s.commit_all()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
     s.wrote = 0
@@ -1469,7 +1474,7 @@ pub fn Session.undo(mut s: Session) -> bool {
 /// Repeats the last undone step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.redo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
-    s.commit()
+    s.commit_all()
     let u = s.redos.pop() catch { NotFound { .. } => return false }
     s.wrote = 0
     s.rev += 1

@@ -26,3 +26,40 @@ test "an edit of several steps beside practice is one undo step, and leaves the 
     assert !s.in_gesture() && s.p.bpm.start() == 120.0 && s.p.tracks[0].mute && s.p.tracks[0].pan == 0.5 && s.p.tracks[0].gain != 0.1
     assert s.step_counts().0 == steps + 1 && s.undo() && !s.p.tracks[0].mute && s.p.tracks[0].pan == 0.0
 }
+
+test "a gesture beside practice keeps its original notes when the preview is swept" {
+    let s = Session.new()
+    let a = s.add_track("A") ?? 0
+    let original = tune([(0.0, 1.0, 60)])
+    let id = s.add_note_clip(a, "Tune", 0.0, 4.0, original) ?? 0
+    s.begin_practice()
+    assert s.set_track_mute(a, true)
+    s.begin_beside()
+    assert s.step_beside() && s.set_clip_notes(id, [])
+    s.step_back()
+    assert s.set_clip_notes(id, [])
+    s.step_done()
+    // Only the held gesture still needs the original list when cancel restores the unmuted track.
+    s.cancel()
+    s.commit_beside()
+    assert s.undo() && s.clip_notes(id) is .Some(xs) && xs == original.view_of()
+}
+
+test "a fader held beside practice stays in one gesture through commit" {
+    let s = Session.new()
+    let a = s.add_track("A") ?? 0
+    let before = s.p.tracks[0].gain
+    let steps = s.step_counts().0
+    s.begin_practice()
+    assert s.set_track_mute(a, true)
+    s.begin_beside()
+    assert s.step_beside() && s.set_track_gain(a, 0.5)
+    s.step_back()
+    assert s.set_track_gain(a, 0.5)
+    s.step_done()
+    s.commit()
+    assert !s.practising() && s.in_gesture() && !s.p.tracks[0].mute && s.p.tracks[0].gain == 0.5
+    assert s.set_track_gain(a, 0.25)
+    s.commit_beside()
+    assert s.step_counts().0 == steps + 1 && s.undo() && s.p.tracks[0].gain == before
+}
