@@ -37,6 +37,7 @@ import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawproje
 import { parseProjectXml } from './dawproject.js'
 import { exportDawprojectArchive } from './dawproject-export.js'
 import { createIdeas } from './ideas.js'
+import { createGrooves } from './grooves.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
@@ -202,6 +203,7 @@ const EFFECT = {
   hearChord: 245,
   usePads: 294,
   playPad: 295,
+  groove: 279,
   chooseRecordings: 240,
   zoneJob: 243,
   saveZones: 244,
@@ -953,6 +955,7 @@ function playNote(track, pitch, velocity, on) {
 }
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
   pedal: (...step) => audio.pedal(...step),
@@ -1543,6 +1546,7 @@ function perform(effect, argument) {
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
+    case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)

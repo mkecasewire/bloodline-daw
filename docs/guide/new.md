@@ -66,6 +66,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   a loop, and AIFF is a new format. Read more in [Export](export.md).
 - **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
   [Put all files where they were recorded](app) Read more in [Files](files.md).
+- **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
+  [Groove…](app) Read more in [Notes](notes.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

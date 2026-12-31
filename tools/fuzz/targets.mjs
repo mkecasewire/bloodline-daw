@@ -547,6 +547,8 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_import_text: ['h', 'out8'],
+    app_groove: ['h', 'id', 'out8'],
+    app_groove_open: ['h', 'json'],
     app_live_found: ['h', 'out8'],
     app_live_unsure: ['h', 'json'],
     app_live_looking: ['h', 'id'],
