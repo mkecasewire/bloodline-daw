@@ -209,8 +209,10 @@ plucked notes.
 ## Piano
 
 Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
-you can change the instrument itself.
+you can change the instrument itself. The panel shows it from above: the strings you hear tremble, and the pedals go down as you press them.
 
+- **Drag in the picture:** the edge of the lid opens it, and the two rings are the microphones. Pull them to the right for more distance and
+  apart for more width. The pedals can be dragged too.
 - **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
   front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
 - **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
