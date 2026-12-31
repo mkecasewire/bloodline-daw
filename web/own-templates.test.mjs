@@ -83,6 +83,7 @@ function page() {
     open: async (name, checked) => at.opened.push([name, checked]),
     empty: async () => at.opened.push(['', null]),
     leave() {},
+    replace: (job) => (jobs = jobs.then(() => job(() => true)).catch((error) => at.said.push(error.message))),
     enqueue: (job) => (jobs = jobs.then(job).catch((error) => at.said.push(error.message))),
     status() {},
     report: (text) => at.said.push(text),

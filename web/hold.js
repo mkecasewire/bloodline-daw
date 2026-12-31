@@ -1,0 +1,90 @@
+// While another song takes the place of the open one, nothing can be changed: it would be missing in the song that comes.
+
+/** `enqueue` runs jobs one after another, and `page` is the document. */
+export function createHold({ enqueue, page = globalThis.document }) {
+  // The last one with a title is the one that shows.
+  const holds = []
+  let card, title, detail, button
+  const shown = () => holds.findLast((x) => x.title)
+
+  function build() {
+    card = page.createElement('dialog')
+    card.id = 'hold'
+    // Has the keyboard instead of Cancel, which the Enter that chose a command would press.
+    card.autofocus = true
+    card.tabIndex = -1
+    const wheel = page.createElement('div')
+    wheel.className = 'wheel'
+    const text = page.createElement('p')
+    title = page.createElement('strong')
+    title.setAttribute('role', 'status')
+    detail = page.createElement('span')
+    text.append(title, detail)
+    button = page.createElement('button')
+    button.type = 'button'
+    button.textContent = 'Cancel'
+    button.onclick = () => shown()?.stop?.()
+    card.append(wheel, text, button)
+    card.oncancel = (event) => {
+      event.preventDefault()
+      shown()?.stop?.()
+    }
+    // Some browsers close a dialog at the second Escape, whatever the page says.
+    card.onclose = show
+    page.body.append(card)
+  }
+
+  function show() {
+    const top = shown()
+    if (!top) return void (card?.open && card.close())
+    if (!card) build()
+    if (title.textContent !== top.title) title.textContent = top.title
+    detail.textContent = ''
+    button.hidden = !top.stop
+    if (!card.open) card.showModal()
+  }
+
+  /**
+   * Lets nobody change the song until the returned function is called. With `stop` there is a Cancel, which calls it. Without a
+   * title no card shows, for a panel of the page that covers the song already.
+   */
+  function start(title, stop) {
+    const one = { title, stop }
+    holds.push(one)
+    show()
+    return () => {
+      const at = holds.indexOf(one)
+      if (at < 0) return
+      holds.splice(at, 1)
+      show()
+    }
+  }
+
+  return {
+    active: () => holds.length > 0,
+    start,
+    /** Says what is being done, below the title. */
+    tell(text) {
+      if (card?.open && text !== title.textContent) detail.textContent = text
+    },
+    /**
+     * Queues a job that ends in another song, and holds the open one from now until then. After Cancel the song is free at once, and
+     * the job does not begin, or finds that `wanted()` is false and has to end without another song. `stop` ends it sooner.
+     */
+    replace(title, job, stop) {
+      let wanted = true
+      const end = start(title, () => {
+        wanted = false
+        end()
+        stop?.()
+      })
+      enqueue(async () => {
+        try {
+          if (wanted) await job(() => wanted)
+        } finally {
+          end()
+        }
+      })
+    },
+  }
+}
