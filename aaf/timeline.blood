@@ -42,6 +42,7 @@ struct Place {
     depth: u64 = 0
     name: str = ""
     gain: f64 = 1.0
+    mute: bool = false
     pan: Option<f64> = .None
     // The line of a pan that moves, by its place in `Work.sways`.
     sway: Option<u64> = .None
@@ -233,9 +234,10 @@ priv fn Work.play(mut w: Work, segment: u64, rate: f64, move p: Place) fails { R
         }
         0x0E => if w.o.one(t, 0x0F01) is .Some(k) {
             let before = w.out.len()
-            w.play(k, rate, p)?
+            w.play(k, rate, p.clone())?
             // A muted clip lies beside the gap that is heard instead.
-            if w.out.len() == before && !w.o.many(t, 0x0F02).is_empty() { w.leave_out("Muted clips.") }
+            p.mute = true
+            for x in w.o.many(t, 0x0F02) { if w.out.len() == before { w.play(x, rate, p.clone())? } }
         }
         0x05 => {
             let choices = w.o.many(t, 0x0501)
@@ -441,7 +443,7 @@ priv fn same_time(a: f64, b: f64) -> bool { (a - b).abs() < 0.00001 }
 priv fn Work.matches(w: Work, a: Found, b: Found) -> bool {
     if a.right.is_some() || b.right.is_some() || a.lane != b.lane || a.pan != b.pan || a.sway != b.sway { return false }
     let (x, y): (view Clip, view Clip) = (a.clip, b.clip)
-    if !same_time(x.start, y.start) || !same_time(x.offset, y.offset) || !same_time(x.dur, y.dur) || x.gain != y.gain || x.line != y.line { return false }
+    if !same_time(x.start, y.start) || !same_time(x.offset, y.offset) || !same_time(x.dur, y.dur) || x.gain != y.gain || x.line != y.line || x.mute != y.mute { return false }
     if !same_time(x.fade_in, y.fade_in) || !same_time(x.fade_out, y.fade_out) { return false }
     // One of them must not be stereo already.
     let (l, r) = (w.sources[a.left], w.sources[b.left])
@@ -575,7 +577,7 @@ priv fn Work.add_clip(mut w: Work, m: u64, p: Place) fails { Refused } {
         w.sources.push(Source { mob: m, pick: p.pick })
         w.by_source.insert(source, left)
     }
-    let clip = Clip { name: if p.name.is_empty() { w.mobs[m].name.clone() } else { p.name.clone() }, start: p.at, offset: p.from, dur: p.dur, gain: p.gain }
+    let clip = Clip { name: if p.name.is_empty() { w.mobs[m].name.clone() } else { p.name.clone() }, start: p.at, offset: p.from, dur: p.dur, gain: p.gain, mute: p.mute }
     if clip.offset < 0.0 { clip.start -= clip.offset; clip.dur += clip.offset; clip.offset = 0.0 }
     if clip.dur <= NEAR { return }
     if p.rise.len > 0.0 && same_time(p.rise.at, p.at) { clip.fade_in = std.f64.min(p.rise.len, clip.dur) }

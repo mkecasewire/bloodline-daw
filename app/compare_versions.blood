@@ -237,6 +237,7 @@ priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip,
     if a.pitch != b.pitch { out.push("pitch") }
     if a.gain != b.gain || a.line != b.line { out.push("level") }
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.cross_in != b.cross_in || a.cross_out != b.cross_out { out.push("fades") }
+    if a.mute != b.mute { out.push(if b.mute.is_some() { "muted" } else { "heard again" }) }
     if a.name != b.name { out.push("name") }
     if a.colour != b.colour { out.push("colour") }
     out

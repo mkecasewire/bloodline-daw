@@ -50,6 +50,15 @@ test "effects, notes and automation say what is different in them" {
     assert text.contains("Changed on “A”: 1 clip: “Tune” at 6.1.1 (notes).")
 }
 
+test "a clip that was muted or is heard again is told" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    let saved = r.m.song.save()
+    assert r.m.song.set_clip_mute([ids[0]], true) && since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (muted)."
+    let muted = r.m.song.save()
+    assert r.m.song.set_clip_mute([ids[0]], false) && since(r, muted) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (heard again)."
+}
+
 test "time signatures, chords and kept mixes are compared" {
     let r = Rig.new()
     let saved = r.m.song.save()
