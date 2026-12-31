@@ -15,7 +15,8 @@ struct State {
     plan_cache_material: f64 = 0.0
     plan_cache_valid: bool = false
     /// What belongs to the surface behind: the window of an instrument, or the page while the window is in front.
-    face: Option<Face> = .None
+    // In a box: the compiler for the browser takes at most 128 KB for `State`.
+    face: Option<std.Box<Face>> = .None
 }
 
 priv const RESIZE: u32 = 2
@@ -73,7 +74,7 @@ pub fn step_surface(
     if s.model.face.done != done { s.tell_other() }
     if s.model.face.front { return ui.web.write_header(h, mut header) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
-    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns { h.wakeup = .Now }
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.chain_ready() { h.wakeup = .Now }
     if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }

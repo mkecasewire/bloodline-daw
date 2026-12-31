@@ -313,6 +313,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
         WAVETABLE => .Some(WT_PRESSURE)
         PHASEBEND => .Some(PHASE_PRESSURE)
         VECTOR => .Some(VECTOR_PRESSURE)
+        PATCHWORK => .Some(PATCH_PRESSURE)
         ACID => .Some(ACID_PRESSURE)
         _ => .None
     }
@@ -321,7 +322,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
 /// Whether an instrument bends each of its notes on its own. In the others all notes share the wheels.
 pub fn bends_each(kind: u32) -> bool {
     match kind {
-        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | KICK | VECTOR | DRIP | PIANOFORTE | EKEYS => true
+        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | KICK | VECTOR | DRIP | PIANOFORTE | EKEYS | STRINGS_SECTION | BASSGUITAR | PIPES | PATCHWORK => true
         _ => is_synthin(kind)
     }
 }

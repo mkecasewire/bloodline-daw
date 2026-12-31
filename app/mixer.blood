@@ -104,7 +104,7 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
 pub fn Model.desk_end(m: Model) -> f64 { m.h - m.status_h() - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } - m.fade_bar_h() }
 
 /// Whether there is no room for effects, and the sends are behind a button.
-pub fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
+pub fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END || (m.dock.is_some() && m.desk_end() < DESK_MIN_END + EFFECTS_H) }
 
 /// The height of the curves and the lists of effects.
 pub fn Model.effects_h(m: Model) -> f64 {
@@ -496,7 +496,7 @@ priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64, narr
             v.stack("open-place", ui.Box { w: px(room), h: px(22.0) }) { mut v =>
                 if m.looks.shows(.Sends) && m.returns().view_of().any({ x => x.0 != id }) {
                     let n = t.sends.len()
-                    let text = "$n ${if n == 1 { "send" } else { "sends" }}"
+                    let text = if n == 0 { "Sends…" } else { "$n ${if n == 1 { "send" } else { "sends" }}" }
                     if narrow { value_button(mut v, "open", "$text of ${t.name}", "$n", .Field, room, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Sends { id } }) }
                     else { button(mut v, "open", text, .Plain, room, 22.0, false, Msg.Open { menu: .Sends { id } }) }
                 }

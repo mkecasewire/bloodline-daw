@@ -375,6 +375,8 @@ export function shortcutCode(e, shortcuts) {
 }
 // In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+/** Whether Down goes from this field to a list below it, which the app says by calling the field selectable. */
+export const fieldHasList = c => c.role === ROLE.textField && !!(c.flags & A11Y_FLAG.selectable)
 // Held down, these go on; other shortcuts act once.
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
@@ -400,6 +402,14 @@ const keyCode = key => key === 'Enter' ? 13
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
   : 0
 
+// Each frame owns its control rectangles. Compare the fields mirrored on buttons,
+// including focus for the tab stop of an unselected clip.
+function sameButton(a, b) {
+  return a === b || (a && a.name === b.name && a.value === b.value && a.role === b.role &&
+    a.flags === b.flags && a.rect[0] === b.rect[0] && a.rect[1] === b.rect[1] &&
+    a.rect[2] === b.rect[2] && a.rect[3] === b.rect[3])
+}
+
 // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
 // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
 // controls cross in the middle of a spring.
@@ -408,6 +418,9 @@ export function semantics(
 ) {
   const containers = accessOverlay ? [access, accessOverlay] : [access]
   const nodes = new Map()
+  // A modal can temporarily remove the entire arrangement. Keep only detached
+  // buttons, by ID so their handlers still target the same control. Never cache editors.
+  const spare = new Map()
   const pendingMoves = new Map()
   const pendingBlurDrops = new Map()
   const parked = new Set()
@@ -512,6 +525,10 @@ export function semantics(
     if (unverifiedPointerFocus === b) unverifiedPointerFocus = null
     if (nodes.get(id) === b) nodes.delete(id)
     b.remove()
+    if (!isInputElement(b)) {
+      spare.set(id, b)
+      if (spare.size > 1280) spare.delete(spare.keys().next().value)
+    }
   }
   const scheduleBlurDrop = (id, b) => {
     if (!inAccess(b)) {
@@ -764,14 +781,28 @@ export function semantics(
         const input = c.role === ROLE.textField
         let b = nodes.get(c.id)
         if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
+        if (!b && !input && spare.has(c.id)) {
+          b = spare.get(c.id)
+          nodes.set(c.id, b)
+        }
+        if (!b || !b.parentNode) spare.delete(c.id)
         b ??= create(c.id, input)
         if (parked.delete(c.id)) {
           clearBlurDrop(b)
           unparkNode(b)
         }
-        // Bloodline: a clip as it was (see settle.js).
-        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
-        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
+        const clipTab = !input && isClip(c) && c.id === nextFocus
+        if (!input && b.clipTab === clipTab && sameButton(b.control, c)) {
+          if (host.children[idx] === b) continue
+          if (!b.parentNode) {
+            host.insertBefore(b, host.children[idx] ?? null)
+            continue
+          }
+        }
+        if (!input) {
+          b.control = c
+          b.clipTab = clipTab
+        }
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -784,6 +815,7 @@ export function semantics(
           // Bloodline: no label as a placeholder. The app draws its own hints.
         }
         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+        b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
@@ -1002,6 +1034,7 @@ export function semantics(
     parked.clear()
     pendingMoves.clear()
     nodes.clear()
+    spare.clear()
   }
   return sync
 }
@@ -1628,7 +1661,7 @@ export async function start(opts = {}) {
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
       if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)

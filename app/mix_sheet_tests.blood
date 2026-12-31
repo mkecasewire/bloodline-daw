@@ -1,0 +1,25 @@
+namespace app
+
+test "mix sheet keeps routes, changed settings and effect order without file names" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "/private/Jan.wav", 2.0)
+    let group = m.song.add_group("Band") ?? 0
+    let voice = m.song.add_track("Voice") ?? 0
+    let back = m.song.add_return("Echo") ?? 0
+    assert m.song.set_track_group(voice, group) && m.song.set_send(voice, back, 0.5)
+    assert m.song.add_clip(voice, id, 0.0).is_some() && m.song.set_track_pan(voice, -0.5)
+    let delay = m.song.add_effect(voice, catalog.DELAY, 0) ?? 0
+    assert m.song.set_device_param(delay, catalog.DELAY_FEEDBACK.to_u32(), 42.0)
+    assert m.song.add_effect(voice, catalog.REVERB, 1).is_some()
+    assert m.song.add_track("C:\\private\\hats.wav").is_some()
+    let inherited = m.song.add_track("Jan") ?? 0
+    assert m.song.add_clip(inherited, id, 0.0).is_some()
+    m.on_export(.MixSheet)
+    assert m.effects.contains((SHOW_MIX_SHEET, 0.0))
+    let text = m.mix_sheet()
+    assert text.contains("Band · Group") && text.contains("Echo · Return")
+    assert text.contains("Voice · 1 audio clip · 0.0 dB 25L · to Band · send to Echo −6.0 dB")
+    assert text.contains("\"Delay — Feedback 42%\",\"Reverb\"")
+    assert !text.contains("Jan") && text.contains("Track $inherited · 1 audio clip")
+    assert !text.contains("private") && !text.contains(".wav")
+}

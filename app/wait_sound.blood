@@ -172,7 +172,9 @@ fn Model.stack_pieces(mut m: Model, samples: [u32], pass: f64) -> bool {
 }
 
 /// What the status bar says meanwhile.
-fn Model.wait_text(m: Model, name: str) -> str {
+fn Model.wait_text(m: Model) -> str {
+    // Tracks armed for notes get none of it.
+    let name = if m.wait.tracks.len() > 3 { "${m.wait.tracks.len()} tracks" } else { std.text.join([track_name(m, id) for id in m.wait.tracks], " and ") }
     if m.wait.heard { "Recording to $name. ${m.wait_end_text()}" } else { "Waiting for sound on $name. Press Stop to end." }
 }
 
@@ -228,13 +230,13 @@ pub fn app_wait_stack(handle: u64, ids: [u32], pass_s: f64) -> bool {
 }
 
 /// The Record button of the bar, with a menu on a right click.
-fn record_button(mut v: ui.View<Msg>, label: str, on: bool) {
+fn record_button(mut v: ui.View<Msg>, m: Model, label: str, on: bool) {
     let look: Look = if on { .Record } else { .Plain }
     v.stack("record", ui.Box { w: px(29.0), h: px(24.0) }) { mut v =>
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, Msg.Record)
-        v.describe(0, "Right-click for more ways to record")
-        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Open { menu: .Record }) } else { .Pass } })
+        v.describe(0, m.taught(.Bar { button: .Record }, "Right-click for more ways to record"))
+        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Open { menu: .Record }) } else { heed(m, e, .Bar { button: .Record }) } })
         icon_at(mut v, .Record, 29.0, 24.0, colours(look).2)
     }
 }
@@ -277,7 +279,8 @@ fn wait_panel(mut v: ui.View<Msg>, m: Model) {
                     wait_option(mut v, "Clips one after the other", !x.takes, busy, 160.0, .Takes { on: false })
                     wait_option(mut v, "Takes of one place", x.takes, busy, 130.0, .Takes { on: true })
                 }
-                whole_line(mut v, "about", "Recording begins half a second before the sound. A click alone does not start it. The song stays silent.", 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "about", if m.rec.keys.is_none() { "Recording begins half a second before the sound. A click alone does not start it. The song stays silent." }
+                    else { "Notes are not recorded here. Afterwards, Keep what I just played puts them on their tracks." }, 11.0, 0, DIM_TEXT)
                 v.space()
                 v.row("bottom", ui.Box { h: px(28.0), gap: 8.0, align: .Center }) { mut v =>
                     let tracks = [track_name(m, a.track) for a in m.rec.armed if a.pick.song.is_none()]

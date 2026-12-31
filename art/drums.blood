@@ -1,0 +1,53 @@
+/// One soft pad in its case from above, for Bloodline's instrument windows: at rest, chosen, and lit by a hit. Pads side by side make
+/// one case, because each picture ends in the middle of the gap.
+namespace bloodshot.drums
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+pub struct Bench { priv pad: bloodshot.MeshId, priv rim: bloodshot.MeshId, priv well: bloodshot.MeshId, priv case: bloodshot.MeshId, priv card: bloodshot.MeshId }
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("pad", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let shot = std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5).to_u64()
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 14.0, 0.0), v(0.0, 0.0, 0.0), 13.7, 0.24, 1.38, 40.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 96u32, bounces: 5u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: v(0.24, 0.25, 0.27), exposure: 1.0
+            })
+            let still = bloodshot.Transform3D {}
+            let glow = match shot { 0 => v(0.0, 0.0, 0.0), 1 => v(0.22, 0.62, 1.05), _ => v(2.6, 0.95, 0.16) }
+            let skin = match shot { 2 => v(0.26, 0.036, 0.004), _ => v(0.0, 0.0, 0.0) }
+            stage.scene3d.instance(r.case, still, bloodshot.Material3D { albedo: v(0.014, 0.015, 0.017), roughness: 0.70 })
+            stage.scene3d.instance(r.well, still, bloodshot.Material3D { albedo: v(0.012, 0.012, 0.014), roughness: 0.80 })
+            stage.scene3d.instance(r.rim, still, bloodshot.Material3D { albedo: v(0.05, 0.05, 0.055), roughness: 0.45, emission: glow })
+            stage.scene3d.instance(r.pad, still, bloodshot.Material3D { albedo: v(0.060, 0.061, 0.066), roughness: 0.62, clearcoat: 0.15, coat_roughness: 0.5, emission: skin })
+            let up = v(0.0, 0.0, -1.0)
+            stage.scene3d.area_light(r.card, v(-2.8, 4.4, -3.4), v(0.0, 0.2, 0.0), up, 2.4, 1.6, v(150.0, 145.0, 138.0))
+            stage.scene3d.area_light(r.card, v(3.2, 3.0, 3.2), v(0.0, 0.2, 0.0), up, 2.0, 1.0, v(12.0, 15.0, 22.0))
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let case = bloodshot.Mesh3D {}
+    case.push_box(v(-6.0, -0.4, -6.0), v(6.0, 0.0, 6.0), 1.0)
+    let bench = Bench {
+        pad: g.add(bloodshot.Mesh3D.slab(v(1.90, 0.50, 1.90), 0.16))
+        rim: g.add(bloodshot.Mesh3D.slab(v(2.06, 0.10, 2.06), 0.05))
+        well: g.add(bloodshot.Mesh3D.slab(v(2.16, 0.06, 2.16), 0.03))
+        case: g.add(case), card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(100))
+    bloodshot.Scene<Bench> { title: "Drums", duration_ns: bloodshot.ms(100), rig: move bench, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } { 0 }
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(_: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film()?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}

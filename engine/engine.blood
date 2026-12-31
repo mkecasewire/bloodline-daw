@@ -244,6 +244,8 @@ priv struct Voice {
     /// Paged playback state: fades in cleanly when a ready piece arrives after a missing one.
     was_missing: bool = false
     miss_fade: u32 = 0
+    /// Whether a piece was ever missing.
+    missed: bool = false
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -404,6 +406,13 @@ pub struct Engine {
     priv skips_late: bool = false
     /// New loopers get memory; see `Engine.let_loops`.
     priv lets_loop: bool = false
+    /// The kinds of effects and instruments that have run on the side, the one that does so now, and whether to look for more.
+    priv warmed: Vec<u32> = []
+    priv warming: Vec<Warming> = []
+    priv warm_work: bool = false
+    /// The words of the largest plan, and of the one that memory was last touched for.
+    priv plan_words: u64 = 0
+    priv plan_room: u64 = 0
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -497,6 +506,8 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
     e.pending = true
+    e.warm_work = true
+    e.plan_words = std.num.max(e.plan_words, all.len())
     if e.swap_left == 0 { e.begin_change() }
     PLAN_OK
 }
@@ -753,6 +764,9 @@ pub fn Engine.ready_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
     true
 }
 
+/// Whether a clip was silent for a moment since the plan came because a piece of its recording was not there.
+pub fn Engine.missed_piece(e: Engine) -> bool { e.current.voices[..].any({ v => v.missed }) || e.old.voices[..].any({ v => v.missed }) }
+
 /// Frees one piece of a paged sample and refunds its memory from `pool_used`.
 pub fn Engine.drop_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
     let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
@@ -849,6 +863,7 @@ priv fn Engine.link(mut e: Engine) {
     if e.swap_left > 0 { e.old.link(e.samples, declick) }
     if e.pending { e.next.link(e.samples, declick) }
     for p in mut e.players { p.find_samples(e.samples) }
+    for w in mut e.warming { for p in mut w.players { p.find_samples(e.samples) } }
     e.link_grid()
 }
 
@@ -989,6 +1004,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.end_tail()
     } else if was_playing {
         e.stop_loops()
+        // A live input starts a tail too. Release the held note only when playback stops.
+        for u in mut e.units { if u.kind == catalog.SINGBACK { u.device.release_sing_back() } }
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
@@ -1655,6 +1672,7 @@ priv fn mix_voices(mut voices: [Voice], points: [Point], samples: [Sample], edge
             let fade_r = v.miss_fade
             mix_channel_paged(v, points, s, channels - 1, edge, mut was_r, mut fade_r, mut right)
             v.was_missing = was_l
+            if was_l || fade_l > 0 { v.missed = true }
             v.miss_fade = fade_l
         }
     }

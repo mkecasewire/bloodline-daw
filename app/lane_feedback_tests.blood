@@ -1,0 +1,23 @@
+namespace app
+
+test "lane feedback follows a lifted stretch away from the playhead" {
+    let r = LaneRig.new()
+    r.drag(SHIFT, spot(10.1, 0.9), spot(13.9, 0.9))
+    r.press(0, spot(12.0, 0.6))
+    let at = spot(12.0, 0.8)
+    r.send(3, 0, at.0, at.1)
+    let value = r.d.lane.text(r.d.lane.value_from(12.0))
+    assert value != r.d.lane.text(r.d.lane.now())
+    assert r.d.lane.drag_readout() == .Some(value.clone()) && r.d.lane.spoken().contains(value)
+    r.lift(0, at)
+    assert r.d.lane.drag_readout().is_none()
+}
+
+test "lane feedback keeps the last pixel above the separator for points" {
+    let r = LaneRig.new()
+    r.click(0, (300.0, AUTO_H - 2.0))
+    assert r.d.now.len() == 4 && r.d.now[2].beat == 12.0 && r.d.now[2].value == -1.0
+    assert r.d.lane.h == AUTO_H
+    r.drag(0, (300.0, AUTO_H - 1.0), (300.0, AUTO_H + 19.0))
+    assert r.d.lane.h == AUTO_H + 20.0 && r.d.now.len() == 4
+}

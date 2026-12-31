@@ -114,9 +114,14 @@ priv fn move_place(mut m: Model, later: bool, end: bool) {
 }
 
 priv fn run_cleanup(mut m: Model) {
-    let .Some((c, into)) = choose_parts(mut m, true) else { return }
+    let .Some((c, into)) = choose_parts(mut m, true, true) else { return }
     m.cleanup.held = .Nothing
     m.notice = ""
+    start_parts(mut m, .Cleanup, "cleanup", cleanup_settings(m, c.dur, .Some(into)), cleanup_settings(m, c.dur, .None))
+}
+
+// What the worker gets. The marked place counts from `into`, where the shown clip begins; without that the worker looks for one.
+priv fn cleanup_settings(m: Model, dur: f64, into: Option<f64>) -> str {
     let (name, kind) = match m.cleanup.fault {
         .Noise => ("Noise removed", "noise")
         .Hum => ("Hum removed", "hum")
@@ -125,16 +130,21 @@ priv fn run_cleanup(mut m: Model) {
         .Room => ("Less room", "room")
         .Peaks => ("Peaks repaired", "clipped")
     }
-    let rest = CleanupSettings { name, kind, amount: strength(m.cleanup), from: 0.0, to: 0.0 }
-    let settings = if m.cleanup.place is .Some((from, to)) { CleanupSettings { from: into + from * c.dur, to: into + to * c.dur, ..rest.clone() } } else { rest.clone() }
-    start_parts(mut m, .Cleanup, "cleanup", std.json.encode(settings), std.json.encode(rest))
+    let (first, last): (f64, f64) = if m.cleanup.place is .Some((from, to)) && into is .Some(x) { (x + from * dur, x + to * dur) } else { (0.0, 0.0) }
+    std.json.encode(CleanupSettings { name, kind, amount: strength(m.cleanup), from: first, to: last })
+}
+
+// The same for the original under the covered places of the shown clip, with the same marked place.
+priv fn original_settings(m: Model, p: ToolPart) -> str {
+    let into: Option<f64> = if shown_clip(m) is .Some(c) && m.song.covers(p.under) is .Some(x) { .Some(c.offset + x.offset - p.from) } else { .None }
+    cleanup_settings(m, if shown_clip(m) is .Some(c) { c.dur } else { 0.0 }, into)
 }
 
 /// Keeps the panel open after Apply, for the next fault. Nothing is worked out before somebody chooses one.
 priv fn rest_cleanup(mut m: Model) {
     m.cleanup.place = .None
     m.cleanup.held = .Nothing
-    let .Some((c, _)) = choose_parts(mut m, false) else { return }
+    let .Some((c, _)) = choose_parts(mut m, false, true) else { return }
     m.menu = .Cleanup
     m.tool = ToolPanel { menu: .Cleanup, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, progress: 0.0, idle: true, note: "Done. Choose what to clean up next, or close." }
 }

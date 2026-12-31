@@ -1,7 +1,7 @@
 // While another song takes the place of the open one, nothing can be changed: it would be missing in the song that comes.
 
-/** `enqueue` runs jobs one after another, and `page` is the document. */
-export function createHold({ enqueue, page = globalThis.document }) {
+/** `enqueue` runs jobs one after another, `page` is the document, and `leave` asks before something is lost: false keeps the open song. */
+export function createHold({ enqueue, page = globalThis.document, leave = () => true }) {
   // The last one with a title is the one that shows.
   const holds = []
   let card, title, detail, button
@@ -69,9 +69,11 @@ export function createHold({ enqueue, page = globalThis.document }) {
     },
     /**
      * Queues a job that ends in another song, and holds the open one from now until then. After Cancel the song is free at once, and
-     * the job does not begin, or finds that `wanted()` is false and has to end without another song. `stop` ends it sooner.
+     * the job does not begin, or finds that `wanted()` is false and has to end without another song. `stop` ends it sooner. It is also
+     * called when `leave` keeps the open song.
      */
     replace(title, job, stop) {
+      if (!leave()) return void stop?.()
       let wanted = true
       const end = start(title, () => {
         wanted = false

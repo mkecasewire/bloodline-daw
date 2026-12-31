@@ -227,7 +227,9 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
 | **Bass line** | Sliding, squelching basses |
 | **Piano** | Grands and uprights with pedals, a lid and felt, made by calculation |
+| **Strummed guitar** | Guitars with six or twelve strings and a ukulele that find the grip of your chord and strum it |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
+| **String section** | Violins, violas, cellos and basses with up to sixteen players a note: long, short, plucked or trembling |
 | **Struck** | Bells, bars, bowls, glass and plates |
 | **Accordion** | Accordion, harmonica and melodica |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
@@ -243,6 +245,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Drip Synth** | 377 small synth, bass, FM, keyboard and drum sounds with knobs, chords and an arpeggiator |
 | **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
+| **Patchwork** | Sounds that you build yourself from up to sixteen boxes and the cables between them |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -331,8 +334,8 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Endless |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
+| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Sing back, Endless, Crowd |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold, Ornaments, Smooth chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.
@@ -526,6 +529,8 @@ Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth),
 The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 Parts of the reader for Decent Sampler instruments come from [KONTRA](https://github.com/DerpcatMusic/KONTRA) by DerpcatMusic and
 contributors, under the [Apache License 2.0](multisample/LICENSE-Apache-2.0.txt). See [its notice](multisample/NOTICE).

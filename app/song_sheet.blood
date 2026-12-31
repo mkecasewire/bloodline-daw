@@ -23,7 +23,7 @@ pub struct SheetRow { pub line: i64 = -1, pub head: bool = false, pub text: str 
 priv struct SheetPage { title: str, keys: Vec<str>, own: bool, untimed: bool, rows: Vec<SheetRow> }
 
 // The name of a part without its brackets, if a line of the lyrics is one, such as `[Chorus]`.
-priv fn sheet_part_name(text: str) -> Option<str> {
+fn sheet_part_name(text: str) -> Option<str> {
     let plain = text.trim()
     if plain.len() > 2 && plain.starts_with("[") && plain.ends_with("]") && !plain[1..plain.len() - 1].contains("[") && !plain[1..plain.len() - 1].contains("]") { .Some(plain[1..plain.len() - 1].trim()) } else { .None }
 }
@@ -198,7 +198,11 @@ priv fn Model.rows_moved(m: Model, by: i32) -> Vec<SheetRow> {
 fn Model.sheet_page(m: Model, by: i32) -> SheetPage {
     let lines = m.song.lyrics()
     let rows = m.rows_moved(by)
-    for r in mut rows { for c in mut r.chords { if is_chord_name(c.name) { c.name = m.prefs.notes.shown(c.name) } } }
+    for r in mut rows {
+        for c in mut r.chords { if is_chord_name(c.name) { c.name = m.prefs.notes.shown(c.name) } }
+        // The places of the chords above a line count its letters as the song has them.
+        if r.chords.is_empty() && !r.head { r.text = m.prefs.notes.shown_line(r.text) }
+    }
     SheetPage {
         title: m.song.project().name.clone(), keys: if m.song.song_key().is_some() { [m.prefs.notes.shown(key_text(key_moved(m.song.song_key(), k))) for k in 0..12i32] } else { [] }
         own: lines.any({ x => x.beat.is_some() && !x.chords.is_empty() }), untimed: !lines.is_empty() && lines.all({ x => x.beat.is_none() }), rows

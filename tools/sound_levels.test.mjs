@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clicksOf, faults, measure, missing, offsetOf, peakOf, ringOf, trimOf } from './sound_levels.mjs'
+import { clicksOf, faults, louder, measure, missing, offsetOf, parts, peakOf, ringOf, trimOf } from './sound_levels.mjs'
 
 const RATE = 48000
 // A tone of 220 Hz from 0.1 to 2.1 seconds that fades in and out over 5 ms, with something added.
@@ -68,4 +68,20 @@ test('clicks of a chain and the offset of drums are measured', async () => {
 
 test('a sound that the list leaves out is named', () => {
   assert.deepEqual(missing([{ instrument: 'Drum machine', index: 0 }, { instrument: 'Drum machine', index: 2 }]), ['Drum machine 1'])
+})
+
+test('a sound with a home plays near it, and a single drum only there, without two notes at once', () => {
+  assert.equal(parts('Bass').phrase[0][2], 36)
+  const high = parts('Bass', 60)
+  assert.deepEqual([high.phrase[0][2], high.note[0][2], high.chord[0][2]], [60, 60, 60])
+  const { phrase, chord } = parts('Drums', 48)
+  assert.ok(phrase.every(([start, length, pitch], i) => pitch === 48 && (i === 0 || phrase[i - 1][0] + phrase[i - 1][1] <= start) && length > 0))
+  assert.equal(chord.length, 1)
+})
+
+test('a trim that the engine applies moves all levels by as much', () => {
+  const found = { lufs: -24, alone: -23, chord: -20, peak: -8, offset: -90, start: 1, release: 2, end: 3 }
+  const { sound, found: now } = louder({ group: 'Keys', sound: { level: -1, trim: 1, values: [] }, found })
+  assert.equal(sound.trim, 7)
+  assert.deepEqual(now, { lufs: -18, alone: -17, chord: -14, peak: -2, offset: -84, start: 1, release: 2, end: 3 })
 })

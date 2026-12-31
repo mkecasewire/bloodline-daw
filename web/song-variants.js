@@ -6,7 +6,7 @@ function barAt(beat, meter = 4) {
   for (const [i, { bar, beats, value = 4 }] of meter.entries()) {
     const length = beats * 4 / value
     const span = ((meter[i + 1]?.bar ?? Infinity) - bar) * length
-    if (beat < span) return bar + 1 + Math.floor(beat / length)
+    if (beat < span) return bar + 1 - (meter[0].one ?? 0) + Math.floor(beat / length)
     beat -= span
   }
 }
@@ -79,7 +79,7 @@ export async function fitVariant({ store, save, app, inform }) {
   const wanted = app.name()
   if (!wanted) return
   try {
-    if (!store.writable()) throw Error('Open the song in a writable tab to try variants.')
+    if (!store.writable()) throw Error('Open the song in a window where you can save changes to try variants.')
     await save()
     const { active, others } = await store.variants()
     const taken = [active, ...others.map(({ name }) => name)]
@@ -97,7 +97,7 @@ export async function fitVariant({ store, save, app, inform }) {
 /** A modal keeps the song still through each save and switch. Playback may continue. */
 export async function openVariants({ store, save, change, tracks, inform }) {
   if (document.getElementById('variants')) return
-  if (!store.writable()) throw Error('Open the song in a writable tab to try variants.')
+  if (!store.writable()) throw Error('Open the song in a window where you can save changes to try variants.')
   const panel = document.createElement('dialog')
   panel.id = 'variants'
   panel.setAttribute('aria-labelledby', 'variants-title')

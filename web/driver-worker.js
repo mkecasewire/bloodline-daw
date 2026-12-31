@@ -2,8 +2,12 @@
 import { connectCompanion } from './companion.js'
 
 const HEAD = 48, BLOCK = 128
+// A gap in the inputs longer than this many seconds is no gap any more.
+const LONGEST_GAP = 10
 const channels = count => Array.from({ length: count }, () => new Float32Array(BLOCK))
 const packetFrames = buffer => buffer * Math.ceil(BLOCK / buffer)
+// While the engine starts, no block can be answered. The companion tells of these up to a second later, and they say nothing about the margin.
+const START_MS = 1500
 const list = numbers => numbers.join(',') || '-'
 
 // Two late answers in ten seconds buy one buffer more for the rest of this run.
@@ -43,6 +47,9 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
   reply.setUint32(12, step, true)
   reply.setUint32(40, outputs.length, true)
   let engine, recorder, used = 0, written = 0, next = 0, tick = 0
+  // What the companion says was lost, until the block after it arrives, and the frames of the last gap.
+  let gap = null, lostFrom = 0, lostTo = 0
+  const wasLost = (from, to) => from >= lostFrom && to <= lostTo
   const clock = { type: 'clock', frame: 0, time: 0 }
 
   function part(socket) {
@@ -51,7 +58,15 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
     if (recorder) for (let i = 0; i < song.length; i++) song[i].fill(0)
     if (outputs.length > 2) { second[0].fill(0); second[1].fill(0) }
     if (engine && !engine.process(engineIn, engineOut)) engine = null
-    if (recorder && !recorder.process(recorderIn, recorderOut)) recorder = null
+    // Pass the exact lost interval so non-128 buffers mark partial blocks accurately and keep intact song channels.
+    if (recorder) {
+      const missFrom = Math.max(currentFrame, lostFrom)
+      const missTo = Math.min(currentFrame + BLOCK, lostTo)
+      recorder.lost = missFrom < missTo ? [missFrom, missTo] : null
+      recorderIn[0] = input
+      if (!recorder.process(recorderIn, recorderOut)) recorder = null
+      recorder && (recorder.lost = null)
+    }
     preview?.mix(main[0], main[1])
     for (let i = 0; i < BLOCK; i++) {
       if (!written) reply.setFloat64(16, currentFrame + i, true)
@@ -59,11 +74,26 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
         samples[c * step + written] = c < 2 ? main[c][i] : c < 4 ? second[c - 2][i] : 0
       }
       if (++written === step) {
-        socket.send(bytes)
+        // Nobody waits for the answer to what was lost.
+        const at = reply.getFloat64(16, true)
+        if (!wasLost(at, at + step)) socket.send(bytes)
         written = 0
       }
     }
     globalThis.currentFrame += BLOCK
+  }
+
+  // The song goes on through the gap with silent inputs, so that all that follows is in time.
+  function skip(to, socket) {
+    lostFrom = next
+    lostTo = to
+    for (; next < to; next++) {
+      for (let c = 0; c < input.length; c++) input[c][used] = 0
+      if (++used === BLOCK) {
+        part(socket)
+        used = 0
+      }
+    }
   }
 
   return {
@@ -71,13 +101,18 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
       if (name === 'bloodline-engine') engine = processor
       else recorder = processor
     },
+    lost(at, frames) { gap = { at, to: at + frames } },
     block(data, socket) {
       // The socket gives a new ArrayBuffer. Read it in place with one view, keeping all sample buffers.
       const packet = new DataView(data)
+      const at = data.byteLength < HEAD ? NaN : packet.getFloat64(16, true)
+      const announced = gap?.at === next && gap.to === at && at % step === 0 && at - next <= LONGEST_GAP * rate
+      gap = null
       if (data.byteLength !== HEAD + input.length * step * 4 || packet.getUint32(0, true) !== 7 ||
-        packet.getUint32(12, true) !== step || packet.getFloat64(16, true) !== next || packet.getUint32(40, true) !== input.length) {
+        packet.getUint32(12, true) !== step || (at !== next && !announced) || packet.getUint32(40, true) !== input.length) {
         throw Error('The driver sent an unexpected block of sound.')
       }
+      if (at !== next) skip(at, socket)
       for (let i = 0; i < step; i++) {
         for (let c = 0; c < input.length; c++) input[c][used] = packet.getFloat32(HEAD + (c * step + i) * 4, true)
         if (++used === BLOCK) {
@@ -97,7 +132,7 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
 }
 
 const processors = new Map()
-let nextPort, page, render, preview, ended = false
+let nextPort, page, render, preview, ended = false, settled = Infinity
 
 function gone(error) {
   if (ended) return
@@ -107,7 +142,7 @@ function gone(error) {
   postMessage({ type: 'gone', why: error.message })
 }
 
-async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
+async function start({ key, url, id, rate, buffer, inputs, outputs, beside }) {
   globalThis.currentFrame = 0
   globalThis.sampleRate = rate
   globalThis.AudioWorkletProcessor = class { port = nextPort }
@@ -121,14 +156,15 @@ async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
     if (event.event !== 'driver') return
     if (event.gone) return gone(Error(event.why || 'The driver stopped.'))
     if (event.reset) return postMessage({ type: 'reset' })
-    if (margin && event.late > 0) {
+    if (event.lost > 0) return render?.lost(event.at, event.lost)
+    if (margin && event.late > 0 && performance.now() > settled) {
       const frames = margin.late(event.late, performance.now())
       if (frames) page.driver(`margin ${frames}`).catch(gone)
       postMessage({ type: 'late', late: event.late, margin: margin.frames })
     }
   }
   page = await connectCompanion({
-    key, Socket: WebSocket, onEvent, onClose: () => gone(Error('The connection to the driver ended.')),
+    key, url, Socket: WebSocket, onEvent, onClose: () => gone(Error('The connection to the driver ended.')),
     driverBlock(data, socket) {
       try { render.block(data, socket) } catch (error) { gone(error) }
     },
@@ -156,6 +192,7 @@ if (typeof postMessage === 'function' && typeof document === 'undefined') global
       nextPort = data.port
       const Processor = processors.get(data.name)
       render.node(data.name, new Processor(data.options))
+      settled = performance.now() + START_MS
     } catch (error) {
       postMessage({ type: 'error', name: data.name, why: error.message })
     }

@@ -7,6 +7,8 @@ Package {
         Dep { name: "catalog", caps: [] }, Dep { name: "rates", caps: [] }, Dep { name: "multisample", caps: [] },
         Dep { name: "organ", caps: [.Fs] },
         Dep { name: "strings", caps: [.Fs] },
+        // The grips, which the app shows too.
+        Dep { name: "harmony", caps: [.Fs] },
         Dep { name: "bloodsynth", caps: [.Fs] },
         Dep { name: "drip", caps: [.Fs] },
         Dep { name: "synthin", caps: [] },

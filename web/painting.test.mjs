@@ -76,10 +76,14 @@ async function song() {
     for (const type of [EV.move, EV.down, EV.up]) step(type, 0, ...at)
     return step()
   }
-  return { shown, step, find, press }
+  const wheel = (...turn) => {
+    assert(ui.exports.app_wheel(ui.handle, 700, 500, ...turn))
+    return step()
+  }
+  return { shown, step, find, press, wheel }
 }
 
-/** Whether every canvas looks as if this frame had been the first one. */
+/** Checks that every canvas looks as if this frame had been the first one. Returns how much that paints. */
 async function looksNew(shown, frame) {
   const fresh = await page()
   fresh.paint(frame)
@@ -89,6 +93,7 @@ async function looksNew(shown, frame) {
     assert.equal(ink.canvas.style.display, other.canvas.style.display)
     if (ink.canvas.style.display !== 'none') assert.equal(ink.pixels.findIndex((p, i) => p !== other.pixels[i]), -1, 'canvas ' + at)
   }
+  return fresh.below[1].painted()
 }
 
 /** Moves the mark a few times. In the list no more than two rows are painted, and nothing of the page below it, unless that shows
@@ -131,4 +136,24 @@ test('trying one sound after another paints two rows of the list', async () => {
   step(EV.key, 0, 13)
   for (let i = 0; i < 3; i++) step(EV.key, 0, DOWN)
   await moves(shown, () => step(EV.key, 0, DOWN), false)
+})
+
+test('a view that scrolls or is zoomed looks as if all of it were painted', async (t) => {
+  // A frame here takes as long as in the browser.
+  let time = 0
+  t.mock.method(performance, 'now', () => time)
+  const { shown, wheel } = await song()
+  wheel(0, -90, 8)
+  for (const turn of [[60, 0, 0], [37, 0, 0], [0, 40, 0], [0, -25, 0], [0, 30, 8], [-33, 0, 0]]) for (let i = 0; i < 3; i++) {
+    shown.below[1].painted()
+    time += 16
+    const frame = wheel(...turn)
+    const count = shown.below[1].painted()
+    const whole = await looksNew(shown, frame)
+    assert(count < 0.9 * whole, `What stands still is not painted: ${count} of ${whole}`)
+  }
+  shown.below[1].painted()
+  time += 200
+  const count = (wheel(0, 0, 0), shown.below[1].painted())
+  assert.equal(count, await looksNew(shown, wheel(0, 0, 0)), 'All of it is painted once more when it is still')
 })

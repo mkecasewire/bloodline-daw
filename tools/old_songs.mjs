@@ -60,6 +60,8 @@ async function openBuild(root) {
       x, handle, read, samples,
       load: (json) => !!wasm.lend(x, [json], (ptr, length) => x.app_load(handle, ptr, length)),
       save: () => read('app_save', Uint8Array),
+      run: (name) => !!wasm.lend(x, [new TextEncoder().encode(name)], (ptr, length) => x.app_run(handle, ptr, length)),
+      loadSteps: (steps, ids) => wasm.lend(x, [steps, Uint32Array.from(ids)], (...slices) => x.app_steps_load(handle, ...slices)),
     }
   }
 
@@ -209,6 +211,28 @@ async function checkDamage(build, file, json, version) {
   }
 }
 
+// Commands that work in every song, each a different kind of change.
+const EDITS = ['Metronome on or off', 'Loop on or off', 'Add group', 'Add return']
+
+/** Changes one thing in a song, opens it again with its undo steps, and takes the change back. Nothing else may have changed. */
+function checkUndo(build, saved) {
+  for (const name of EDITS) {
+    const app = build.openApp()
+    app.load(saved)
+    app.run(name)
+    const [changed, steps] = [app.save(), app.read('app_steps_save', Uint8Array)]
+    if (same(changed, saved)) throw Error(`the command "${name}" does nothing`)
+    const again = build.openApp()
+    again.load(changed)
+    if (again.loadSteps(steps, parse(changed).samples.map(({ id }) => id)) !== 1) throw Error(`the undo step of "${name}" is not kept`)
+    again.run('Undo')
+    const gone = lost(parse(saved), parse(again.save()))
+    if (gone.length || !same(again.save(), saved)) throw Error(`undoing "${name}" after opening changes something else: ${gone.slice(0, 5).join('; ')}`)
+    again.run('Redo')
+    if (!same(again.save(), changed)) throw Error(`"${name}" cannot be done again after opening`)
+  }
+}
+
 /** Throws at the first thing that is wrong with a kept song. Returns how it sounds. */
 async function check(build, file, about, own) {
   const { json, samples } = await build.unpack(new Blob([file]))
@@ -227,6 +251,7 @@ async function check(build, file, about, own) {
   const repacked = await build.unpack(await build.pack(saved, samples))
   if (!same(repacked.json, saved) || !isDeepStrictEqual(repacked.samples, samples)) throw Error('a new project file of it holds another song')
 
+  checkUndo(build, saved)
   await checkDamage(build, file, json, about.version)
 
   const sound = describe(await build.listen(app))
