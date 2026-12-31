@@ -6346,7 +6346,7 @@ async function startExport(settings, progress = null) {
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, song.picture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
-      name = `${title}.${read.webm ? 'webm' : settings.film === 'aac' ? 'mp4' : 'mov'}`
+      name = `${title}.${read.webm ? 'webm' : settings.film === 'wav' ? 'mov' : 'mp4'}`
     }
 
     controller.signal.throwIfAborted()

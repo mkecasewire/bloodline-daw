@@ -3975,12 +3975,13 @@ cut times in file seconds, and the end of the film as the last, through `app_vid
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
-With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
+With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before
 the range and writes an edit list that skips the rest. A picture that is on screen at the start gets the start as its time,
-because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the M4A or
-WAV file that the export made anyway: AAC goes into an MP4, uncompressed sound into a MOV.
+because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the
+file that the export made anyway: AAC or MP3 goes into an MP4, uncompressed sound into a MOV. Firefox plays no uncompressed
+sound in a video, so a browser that cannot make AAC gets MP3.
 
 ## Play waits
 
@@ -4175,6 +4176,8 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
 - **Parts.** `picture_knob` is a knob from pictures, `picture` any picture; `knob`, `envelope_box`, `filter_box`, `choice_row` and `picture_handle`
   of the panels work too. `at_place` puts a part somewhere.
+  `app/face_parts.blood` has `picture_fader`, `picture_switch` and `lamp` from the pictures, and, drawn, `picture_choice`, `face_screen` and
+  `face_level_meter`.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
 - Host request `470` opens the window with the instrument as its argument.
