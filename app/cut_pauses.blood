@@ -328,6 +328,7 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
     if c.dur <= 0.0 { return }
     let at: f64 = c.offset
     let end = c.offset + c.dur
+    let ends: Vec<f64> = []
     for s in kept {
         let a = std.f64.max(c.offset, s.start)
         let b = std.f64.min(end, s.end)
@@ -337,14 +338,16 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
             if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, rgb(PANEL).with_alpha(0.65)) }
         }
         let ex = std.f64.floor((b - c.offset) / c.dur * w)
-        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(ON)) }
-        if b < end { block(mut v, ex, 0.0, 1.0, h, rgb(ON)) }
+        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(LINK)) }
+        if b < end { ends.push(ex) }
         at = std.f64.max(at, b)
     }
     if at < end {
         let x0 = std.f64.floor((at - c.offset) / c.dur * w)
         if w > x0 { block(mut v, x0, 0.0, w - x0, h, rgb(PANEL).with_alpha(0.65)) }
     }
+    // Last, or the shade of the pause behind a sound covers its end.
+    for x in ends { block(mut v, x, 0.0, 1.0, h, rgb(LINK)) }
 }
 
 /// Gives the host `[sample, offset, dur, threshold_linear, gap_seconds]` for the next pause-detection job.

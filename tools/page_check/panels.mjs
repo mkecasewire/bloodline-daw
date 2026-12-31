@@ -111,7 +111,8 @@ export const PANELS = [
   { name: 'record notes', open: [notes, 'Choose track to record'], after: ['Choose track to record', 'Choose track to record'] },
   toggled('game controller', 'Play with a game controller'),
   { name: 'game controller held', open: [notes, 'Play with a game controller', { click: 'Shoulders play chords' }, { run: heldController + ";dispatchEvent(new Event('gamepadconnected'))" }],
-    after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller'] },
+    // Its stick moved a setting. With a changed sound, each later choice of an instrument would only ask first.
+    after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller', undo] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
@@ -237,9 +238,9 @@ export const PANELS = [
   panel('track delay', audio, 'Track delay…'),
   panel('note editor', notes, 'Edit notes'),
   { name: 'steps of a drum clip', open: [notes, 'Use instrument: Drum machine', 'Edit notes', 'Notes or steps of a drum clip'], after: ['Notes or steps of a drum clip', undo] },
-  panel('change notes', notes, 'Edit notes', 'Change notes…'),
+  { name: 'change notes', open: [notes, 'Edit notes', { press: 'n' }, 'Change notes…'], after: [undo] },
   { name: 'second voice', open: [notes, 'Edit notes', { press: 'n' }, 'Write a second voice…'], after: [undo] },
-  panel('stretch notes', notes, 'Edit notes', 'Stretch notes…'),
+  { name: 'stretch notes', open: [notes, 'Edit notes', { press: 'n' }, 'Stretch notes…'], after: [undo] },
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
@@ -384,6 +385,8 @@ export const ACCEPTED = [
   [/^names of keys: Controls overlap: "Name of [^"]+" .* and "List to use"/, 'the list of keys scrolls and shows a part of its last row'],
   [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
+  [/^(guide|what is new): Control too small: "Drums, audio clip on Drums/, 'a clip that begins just before the edge of the arrangement shows its first pixels'],
+  [/^drum steps: Hard to read: "Melody"/, 'the shadow of the open panel darkens a clip half behind it'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]
 
