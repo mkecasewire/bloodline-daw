@@ -63,6 +63,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
         draw_mix_view(mut v, m)
         draw_lyrics(mut v, m)
+        draw_chord_shapes(mut v, m)
         draw_live(mut v, m)
         draw_chord_pads(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
