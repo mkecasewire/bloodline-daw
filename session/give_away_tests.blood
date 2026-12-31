@@ -138,3 +138,27 @@ test "the shared copy keeps places played through a macro and rounds the clip as
     let _ = s.leave_unheard()
     assert s.given_parts(1) == .Some([(0, 8000), (32000, 64000)])
 }
+
+test "the shared copy separates automated pad jumps and cell alternatives but keeps a sweep" {
+    let s = Session.new()
+    let track = s.add_track("Kit") ?? 0
+    let kit = s.set_instrument(track, catalog.DRUMS) ?? 0
+    let id = s.begin_sample("Hits", 8000.0, 1, 8000) ?? 0
+    assert s.feed_sample(id, [if i >= 2400 && i < 4800 { 1.0f32 } else { 0.0f32 } for i in 0..8000u64], [])
+    assert s.set_device_sample(kit, 0, id) && s.set_device_param(kit, 0, 6.0)
+    assert s.set_device_param(kit, 2, 0.4) && s.set_device_param(kit, 3, 0.1)
+    let start = Control { track, target: kit, param: 2 }
+    let length = Control { track, target: kit, param: 3 }
+    assert s.set_lane_points(start, [Point { beat: 1.0, value: 0.0 }, Point { beat: 1.0, value: 0.8 }])
+    let row = s.add_row("Alternate") ?? 0
+    let clip = s.set_cell_notes(row, track, "Kit", 2.0, []) ?? 0
+    assert s.set_cell_lane(clip, start, [Point { beat: 0.0, value: 0.625 }], 0.0)
+    assert s.set_cell_lane(clip, length, [Point { beat: 0.0, value: 0.125 }], 0.0)
+    let _ = s.leave_unheard()
+    assert s.given_parts(id) == .Some([(0, 800), (5000, 6000), (6400, 7200), (8000, 8000)])
+    for level in s.samples[0].levels { for v in level { assert v == 0 } }
+    // Moving continuously from the first hit to the second can play everything in between.
+    assert s.set_lane_points(start, [Point { beat: 0.0, value: 0.0 }, Point { beat: 1.0, value: 0.8 }])
+    let _ = s.leave_unheard()
+    assert s.given_parts(id) == .Some([(0, 7200), (8000, 8000)])
+}
