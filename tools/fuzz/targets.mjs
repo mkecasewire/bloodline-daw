@@ -14,13 +14,8 @@ import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTIL
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-<<<<<<< HEAD
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'tracker', 'renoise', 'mpc']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], renoise: ['readers'], mpc: ['readers'] }
-=======
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'aaf', 'tracker', 'renoise']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], aaf: ['readers'], renoise: ['readers'] }
->>>>>>> origin/import/aaf
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'aaf', 'tracker', 'renoise', 'mpc']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], aaf: ['readers'], renoise: ['readers'], mpc: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', audacity: 'audacity', aaf: 'aaf', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
@@ -575,16 +570,13 @@ const CALLS = {
     app_audacity_needs: ['h', 'out8'],
     app_audacity_found: ['h', 'frames', 'frames'],
     app_audacity_build: ['h', 'ids', 'ids'],
-<<<<<<< HEAD
     app_song_mix: ['h', 'json'],
-=======
     app_aaf_begin: ['h', 'frames', 'text'],
     app_aaf_wants: ['h', 'out64'],
     app_aaf_feed: ['h', 'aaf'],
     app_aaf_needs: ['h', 'out8'],
     app_aaf_found: ['h', 'frames', 'frames'],
     app_aaf_build: ['h', 'ids', 'ids'],
->>>>>>> origin/import/aaf
     app_lmms_open: ['h', 'text', 'lmms'],
     app_lmms_needs: ['h', 'out8'],
     app_lmms_found: ['h', 'out8'],
