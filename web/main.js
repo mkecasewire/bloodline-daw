@@ -72,16 +72,18 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
-import { createListenFirst } from './listen-first.js'
+import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
+import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
-import { createPluginTracks } from './plugin-tracks.js'
+import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
+import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
-import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
@@ -102,7 +104,7 @@ import { listenForTunes } from './abc.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, withoutTracks, instantiate } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
@@ -1154,7 +1156,7 @@ let songSeen = 0
 const finish = tool(show, async () => (await import('./master.js')).createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: (options) => exportPlan(options),
+  readPlan: (options) => exportPlan(options, exportChoices().finish_marked),
   readSpan: exportSpan,
   send: sendFinish,
   position: () => songPosition,
@@ -1171,6 +1173,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
+  readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
   store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
@@ -2101,7 +2104,7 @@ function perform(effect, argument) {
         const ok = lend(exports, [new TextEncoder().encode(JSON.stringify(notes))], (...slices) => exports.app_listening_notes(handle, ...slices))
         ui.wake()
         return ok
-      })))
+      }, exportChoices().omissions)))
     }
     case EFFECT.pencilWave:
       return settle(givePencil(ui, store))
@@ -2109,7 +2112,7 @@ function perform(effect, argument) {
       const { exports, handle } = ui
       const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
       return settle(arrive(() => import('./song-video.js')).then(({ openSongVideo }) => openSongVideo({
-        info, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
+        info, omissions: exportChoices().omissions, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
         fileName: (name) => exportFilename(name, 'wav').slice(0, -4),
       })))
     }
@@ -2343,8 +2346,14 @@ function perform(effect, argument) {
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
-    case EFFECT.tuner: return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
-    case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
+    case EFFECT.tuner:
+      if (!argument) return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
+      return settle(arrive(() => import('./sing-pitch.js')).then(({ openSinging }) => openSinging({
+        ui, store, track: argument - 1, input: inputSettings(), context: audio.context(),
+        current: () => ui?.handle,
+        transport: () => ({ playing: heardPlaying, position: songPosition + (heardPlaying ? audio.clock().currentTime - songSeen : 0) }),
+      })))
+    case EFFECT.album: return openAlbum({ store, marks: listenFirst.forExport, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
     case EFFECT.songMix: return settle(openSongMix({
@@ -2549,6 +2558,7 @@ function perform(effect, argument) {
         const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
+      if (argument > 8) return appearance.useTrackColours(argument - 9)
       return appearance.useTheme(argument)
     case EFFECT.useMotion:
       return appearance.useMotion(argument)
@@ -2586,8 +2596,10 @@ function perform(effect, argument) {
     case EFFECT.enterCode:
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
+      if (argument) return settle(openPluginList(liveCompanion, settings))
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
+      if (argument < 0) return settle(savePluginPreset(-argument))
       return settle(plugins.preset(argument, mySounds, pluginTracks))
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
@@ -2665,14 +2677,14 @@ const SLEPT = 'The computer slept or paused the sound, so the song stopped where
 const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
-function renewed() {
+function renewed(switching) {
   matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
-  trouble('sound', AGAIN, true)
+  if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
   songSources()
@@ -2728,6 +2740,48 @@ function sendMatch(state, values, text = '') {
 
 async function newEngine() {
   return new Engine(await WebAssembly.compile(await loadEngine()), audio.sampleRate())
+}
+
+async function openPluginPreset(file, track, song) {
+  if (track === 0xffffffff) throw Error('Drop a plugin sound on a track.')
+  if (file.size > 32 * 1024 * 1024) throw Error('This preset file is larger than 32 MB.')
+  const preset = readPreset(new Uint8Array(await file.arrayBuffer()), file.name)
+  const companion = liveCompanion
+  if (!companion) throw Error('Start Bloodline Companion to load the sound for plugin ' + preset.id + '.')
+  const plugin = presetPlugin(preset.id, pickerNames(livePlugins))
+  const { id, name } = plugin
+  const app = pluginCalls()
+  const existing = app.list().find(row => row.track === track && row.plugin === id)
+  const revision = ui.exports.app_revision(ui.handle)
+  if (song !== store.song()) throw Error('The song changed. Drop the file again.')
+  if (!existing) {
+    const action = plugin.instrument ? 'Use ' + name + ' in place of any instrument on this track' : 'Add ' + name + ' to this track'
+    if (!confirm(action + ' and load “' + preset.name + '”?')) return
+  }
+  const bytes = existing && preset.id.length === 32 ? preset.state : await acceptedState(companion, plugin, preset, audio.sampleRate())
+  if (companion !== liveCompanion || song !== store.song() || revision !== ui.exports.app_revision(ui.handle)) {
+    throw Error('The project or companion changed. Drop the file again.')
+  }
+  const state = toBase64(bytes)
+  if (existing) await pluginTracks.preset(existing.device, { id, name, state })
+  else {
+    const encode = new TextEncoder()
+    const ok = lend(ui.exports, [encode.encode(id), encode.encode(state)], (...args) =>
+      ui.exports.app_add_plugin_preset(ui.handle, track, ...args))
+    if (!ok) throw Error('This track cannot take ' + name + '. Try an empty, unfrozen track.')
+    ui.wake()
+  }
+}
+
+async function savePluginPreset(device) {
+  const app = pluginCalls()
+  const row = app.list().find(item => item.device === device)
+  if (!row || !liveCompanion) throw Error('Open the VST3 plugin in Bloodline Companion before saving its sound.')
+  const song = store.song()
+  await pluginTracks.preset(device, null)
+  if (store.song() !== song || !app.list().some(item => item.device === device && item.plugin === row.plugin)) return
+  const bytes = writePreset(row.plugin, fromBase64(app.state(device)))
+  download(new Blob([bytes]), fileTitle(row.name) + '.vstpreset')
 }
 
 /** The functions of the app for plugins on tracks. Texts and lists are read and written whole. */
@@ -2983,9 +3037,9 @@ function songAudio(json = projectJson(ui.handle)) {
 }
 
 /** All that an export of sound needs of the song. It never waits, so it is the song at one moment. End it with `audio.done()`. */
-function takeSong(silent = false) {
+function takeSong(silent = false, include = false) {
   const saved = projectJson(ui.handle)
-  return { saved, plan: withoutTracks(planNow(silent), secondOutput.only()), clicks: clicks(), picture: exportPicture, audio: songAudio(saved) }
+  return { saved, plan: exportMix(planNow(silent), secondOutput.only(), include), clicks: clicks(), picture: exportPicture, audio: songAudio(saved) }
 }
 
 /** The clicks for the band in the song. */
@@ -2994,10 +3048,11 @@ function clicks() {
 }
 
 /** Where the song ends in a file of all of it, for `renderMix`. */
-const exportSpan = () => songSpan(JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_export_settings(ui.handle, ptr, length)))))
+const exportChoices = () => JSON.parse(new TextDecoder().decode(readExportSettings()))
+const exportSpan = () => songSpan(exportChoices())
 
 /** The same for a file that others get: without the tracks that only the second output has. */
-const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
+const exportPlan = async (options, include = false) => exportMix(await finishedPlan(options), secondOutput.only(), include)
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
 // `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
@@ -5829,7 +5884,7 @@ async function startVersions(settings) {
       async plan() {
         await songReady(false)
         song?.audio.done()
-        return (song = takeSong())
+        return (song = takeSong(false, settings.include_marked))
       },
       progress: tell,
       async render(song, each, report) {
@@ -5904,7 +5959,7 @@ async function startExport(settings, progress = null) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
-    song = takeSong(!!settings.stems)
+    song = takeSong(!!settings.stems, settings.include_marked)
     const answer = await renderExport(job, song, settings, progress ?? ((value, stage) => sendExportState(1, value * 0.95, -200, -200, 0, stage || 'Exporting…')))
 
     if (settings.listening) {
@@ -5986,6 +6041,7 @@ const mixHost = {
     ui.wake()
   },
   plan: () => exportPlan(),
+  span: exportSpan,
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
@@ -6125,6 +6181,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
+  ui.exports.app_track_colours(ui.handle, appearance.trackColours())
   ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
@@ -6188,6 +6245,11 @@ addEventListener('drop', (event) => {
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
   if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
+  if (files.length === 1 && /\.(fxp|fxb|vstpreset)$/i.test(files[0].name)) {
+    const track = ui.exports.app_preset_track(ui.handle, ...surfacePoint(event)) >>> 0
+    const song = store.song()
+    return enqueue(() => openPluginPreset(files[0], track, song))
+  }
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
@@ -6941,6 +7003,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (TRACK_SETS.includes(values.trackColours)) appearance.useTrackColours(TRACK_SETS.indexOf(values.trackColours))
     if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
