@@ -22,6 +22,8 @@ priv struct SixSlot {
     // 1 while the note plays. A stolen or silenced one falls to 0.
     fade: f32 = 1.0
     peak: f32 = 0.0
+    // The constant part of the wave, which operators at the same pitch make. It is taken away, as the output of the old synths did.
+    still: f32 = 0.0
     // The piece that is made, and how much of it has been heard.
     piece: [f32; 64] = [0.0; 64]
     heard: u64 = SIX_PIECE
@@ -232,6 +234,8 @@ priv fn Six.step(mut s: Six, mut left: [f32], mut right: [f32]) {
         decay: 1.0, release: 1.0
     }
     let fall = 1.0 / (0.005 * s.rate)
+    // Follows what is slower than 5 Hz.
+    let follow = 1.0 - std.f32.exp2(-45.32 / s.rate)
     let sum = [0.0f32; 64]
     for n in 0..SIX_SLOTS {
         if !s.slots[n].used { continue }
@@ -242,14 +246,15 @@ priv fn Six.step(mut s: Six, mut left: [f32], mut right: [f32]) {
                 if x.ends { x.used = false; break }
                 let loud = render_classic(mut s.voices[n], s.sound, s.slow, b, x.octave, if x.live { s.live_bend } else { s.written_bend }, mut x.piece)
                 s.voices[n].time = 1.0
-                x.ends = loud < 0.00004
+                x.ends = loud < 0.00004 && x.still.abs() < 0.00004
                 x.heard = 0
             }
             if x.fading {
                 x.fade -= fall
                 if x.fade <= 0.0 { x.used = false; break }
             }
-            let y = x.piece[x.heard] * x.fade
+            x.still += (x.piece[x.heard] - x.still) * follow
+            let y = (x.piece[x.heard] - x.still) * x.fade
             x.heard += 1
             x.peak = std.f32.max(x.peak, y.abs())
             sum[k] += y
