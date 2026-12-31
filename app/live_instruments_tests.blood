@@ -43,9 +43,9 @@ test "Tension becomes Strings, but not when it is bowed" {
     assert told(synth_of("StringStudio", TENSION, [("ExciterType", "0")], "").changed, "is replaced by")
 }
 
-test "Electric becomes the electric piano" {
+test "Electric becomes Electric keys" {
     let x = synth_of("LoungeLizard", ELECTRIC, [], "")
-    assert wrong(x, catalog.PIANO, [(0, 0.3), (1, 0.75), (2, 0.0), (catalog.PIANO_LEVEL, 0.3)]) == ""
+    assert wrong(x, catalog.EKEYS, [(catalog.EK_HAMMER, 0.3), (catalog.EK_GAP, 0.25), (catalog.EK_LEVEL, 0.3)]) == ""
     assert x.effects[0].params[0] == 7.0 && told(x.changed, "Tine and Tone")
 }
 

@@ -343,7 +343,7 @@ pub fn draw_own_view(mut v: ui.View<Msg>, m: Model, view: OwnView) {
     match view {
         .Start { id } => {
             let what = if id == 0 { "an empty song" } else { "the template “${m.own_name(id)}”" }
-            question(mut v, m, "Replace this project with $what?", "This project is not saved in this browser and will be lost.", if id == 0 { "Empty song" } else { "Use template" }, own_msg(.Start { id }))
+            question(mut v, m, "Replace this project with $what?", "This project is not saved here and will be lost.", if id == 0 { "Empty song" } else { "Use template" }, own_msg(.Start { id }))
         }
         .Name { id, rename } => draw_own_name(mut v, m, id, rename)
     }

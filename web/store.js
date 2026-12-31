@@ -6,6 +6,8 @@
 // Very long settings of plugins lie beside the samples, once each, and are linked like them. The JSON has their keys, and a
 // version that no app opens, until `join` puts them back. Only `current`, the stored songs and the stored versions are like
 // that: everybody else gets whole songs.
+import { wording } from './desktop.js'
+import { foldersOf, placeOf } from './song-folders.js'
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
@@ -70,7 +72,7 @@ async function claimReading(id) {
   })
 }
 
-const IN_USE = 'This song is open in another tab, which may still need it. Close that tab first.'
+const IN_USE = wording('This song is open in another tab, which may still need it. Close that tab first.', 'Close the song first.')
 
 /** Does `work` while no other tab reads a song. Fails if one does: it may still need audio that this one would delete. */
 async function alone(id, work) {
@@ -199,7 +201,7 @@ function audioIds(saved) {
 export function whyRefused(json, own) {
   const version = (bytes) => JSON.parse(new TextDecoder().decode(bytes)).version
   try {
-    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Reload this page to update Bloodline, and try again.'
+    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Update Bloodline and try again.'
   } catch {
     // Not even JSON.
   }
@@ -644,7 +646,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         while (!freed && ways.length) {
           const way = ways.shift()
           freed = await way?.()
-          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept in this browser. After a reload, a song asks for its video file again.')
+          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept here. After a reload, a song asks for its video file again.')
         }
         if (!freed) throw error
       }
@@ -680,7 +682,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     fresh.clear()
     checked.clear()
     for (const key of Array.isArray(done) ? done : []) checked.add(key)
-    if (!mine) report('This song is already open in another tab. Changes made in this one are not saved.')
+    if (!mine) report(wording('This song is already open in another tab. Changes made in this one are not saved.', 'This song is already open. Changes made here are not saved.'))
     // The original store used numeric ids directly. Leave its PCM in place and do
     // not collect anything if we cannot tell which files the old project needs.
     if (!found && current) {
@@ -749,7 +751,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           try {
             if ((index.result?.revision ?? 0) !== history.revision) {
               writable = false
-              throw Error('Another tab changed this project. Reload before saving.')
+              throw Error('Another window changed this project. Reload before saving.')
             }
             const before = index.result && usedKeys(index.result)
             next = index.result ?? structuredClone(history)
@@ -766,7 +768,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const old = list.songs.find(({ id }) => id === song)
             const changed = json === current && old ? old.changed : now()
             if (json !== current || !old) {
-              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json, projects, song, saved) }]
+              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...placeOf(old), ...describe(json, projects, song, saved) }]
             }
             list.last = song
             projects.put(list, SONGS_KEY)
@@ -854,7 +856,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   } catch (error) {
     db = null
     writable = false
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
+    report(`This project cannot be saved here: ${explain(error)}. It will be lost when you close Bloodline.`, error)
   }
 
   // The host can call putSample and saveProject without awaiting them.
@@ -1065,7 +1067,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
       return true
     } catch (error) {
-      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
+      report(`Your last changes could not be saved: ${explain(error)}. Keep this window open, or export your mix.`, error)
       return false
     }
   }
@@ -1344,7 +1346,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const own = id === song
     if (own && !writable) throw Error(IN_USE)
     // Only locks tell whether another tab has a song.
-    if (!navigator.locks) throw Error('This browser does not say what other tabs need, so nothing was deleted.')
+    if (!navigator.locks) throw Error('Other open songs may need these files, so nothing was deleted.')
     if (!own && readLeft(id)) throw Error('This song was not closed properly. Open it once, and try again.')
     let old
     let drop
@@ -1520,6 +1522,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const mine = rescueKey()
     const pieces = []
     const played = []
+    const marks = []
     await transaction(db, 'readonly', (_, samples) => {
       samples.get(mine).onsuccess = ({ target }) => (info = target.result)
       const keys = samples.getAllKeys()
@@ -1527,6 +1530,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         for (const key of keys.result) {
           if (!Array.isArray(key) || key[0] !== mine) continue
           if (key[1] === 'notes') samples.get(key).onsuccess = ({ target }) => played.push([key[2], target.result])
+          else if (key[1] === 'gaps') samples.get(key).onsuccess = ({ target }) => marks.push(...target.result)
           else pieces.push(key)
         }
       }
@@ -1544,7 +1548,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const end = last.key[1] + framesOf(last)
     found = { pieces, from, end }
     const channels = last.key.length === 2 ? last.value.length : 1 + Math.max(...pieces.map((key) => key[2]))
-    return { ...info, from, end, channels, notes }
+    const gaps = marks.flatMap(({ at, frames }) => {
+      const start = Math.max(at, from)
+      const count = Math.min(at + frames, end) - start
+      return count > 0 ? [{ at: start - from, frames: count }] : []
+    })
+    return { ...info, from, end, channels, notes, ...(gaps.length && { gaps }) }
   }
 
   async function readSound(channel) {
@@ -1573,7 +1582,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         keeping = true
         await keepPieces([[info, rescueKey()]])
       }),
-      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
+      piece: (frame, channels, ...gaps) => enqueue(() => {
+        const parts = channels.map((data, i) => [data, [rescueKey(), frame, i]])
+        if (gaps.length) parts.push([gaps, [rescueKey(), 'gaps', frame]])
+        return keepPieces(parts)
+      }),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),
@@ -1788,7 +1801,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           unsaved.delete(id)
           converter?.schedule([key])
         } catch (error) {
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
         }
       })
     },
@@ -1833,7 +1846,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             converter?.schedule([key])
           } catch (error) {
             unsaved.set(id, { rate, channels })
-            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           }
           return true
         }
@@ -1865,7 +1878,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
             unsaved.set(id, { rate, channels })
           } catch {}
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           return unsaved.has(id)
         } finally {
           making = undefined
@@ -1898,6 +1911,23 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         for (const row of songs) if (row.search?.seconds !== undefined) row.seconds = row.search.seconds
       }
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
+    }),
+
+    /** The names of all folders of songs, in order. */
+    folders: () => enqueue(async () => db ? foldersOf(await readList()) : []),
+
+    /** Has `change(list)`, one of `web/song-folders.js`, put songs in folders or mark them. Their songs stay untouched, so another tab may have them open. */
+    arrange: (change) => enqueue(async () => {
+      if (!db) return false
+      let changed = false
+      await squeeze(() => transaction(db, 'readwrite', (projects) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+          const list = target.result
+          changed = !!list && change(list)
+          if (changed) projects.put(list, SONGS_KEY)
+        }
+      })).catch((error) => { throw Error(`The folders stay as they were: ${explain(error)}.`) })
+      return changed
     }),
 
     /**
@@ -2005,7 +2035,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const sounds = projects.get(songKey(PLUGINS_KEY, id))
             sounds.onsuccess = () => { if (sounds.result) projects.put(sounds.result, songKey(PLUGINS_KEY, to)) }
             projects.put(json, songKey(PROJECT_KEY, to))
-            list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
+            list.songs.push({ id: to, changed: now(), ...placeOf(row), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
             // The number of a version is a revision, so the copy goes on counting from there.
             const { links, revision, activeVariant, versions: waiting } = target.result
@@ -2193,7 +2223,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      * Throws if there is no room, and then nothing of it is left. Nothing else is deleted for it.
      */
     addVersion: ({ time, name, json, samples, shared }) => enqueue(async () => {
-      if (!writable) throw Error('this page cannot save')
+      if (!writable) throw Error('this window cannot save')
       try {
         const id = await commit((next, versions, projects, stored) => {
           const links = new Map([...samples.keys()].map((sample) => [sample, audioKey(next, sample)]))

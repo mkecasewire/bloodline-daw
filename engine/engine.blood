@@ -23,7 +23,30 @@ priv struct Sample {
     id: u32
     frames: u64
     /// One channel for mono, two for stereo. A complete channel holds one extra copy of its last value.
+    /// For paged samples (`piece_frames > 0`), holds empty channel stubs so `.len()` stays the channel count.
     channels: Vec<Vec<f32>>
+    /// 0 for contiguous samples; > 0 for long recordings held in fixed-size pieces.
+    piece_frames: u64 = 0
+    /// Sparse pieces for paged samples; `.None` means not loaded in memory.
+    pieces: Vec<Option<Vec<Vec<f32>>>> = []
+    /// Whether each piece has been completely written and marked ready to play.
+    ready: Vec<bool> = []
+}
+
+priv fn piece_len(frames: u64, piece_frames: u64, piece: u64) -> u64 {
+    let start = piece * piece_frames
+    if start >= frames { 0 } else { std.num.min(piece_frames, frames - start) }
+}
+
+priv fn sample_used(s: Sample) -> u64 {
+    if s.piece_frames == 0 { return s.frames * s.channels.len() }
+    let total = 0u64
+    for p in s.pieces {
+        if p is .Some(chans) {
+            for c in chans { total += c.len() }
+        }
+    }
+    total
 }
 
 /// A value that moves to its target in a straight line.
@@ -218,6 +241,9 @@ priv struct Voice {
     count: u64 = 0
     base: f64 = 0.0
     scale: f64 = 1.0
+    /// Paged playback state: fades in cleanly when a ready piece arrives after a missing one.
+    was_missing: bool = false
+    miss_fade: u32 = 0
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -284,6 +310,8 @@ priv fn empty_mix() -> Mix {
 pub struct Engine {
     priv rate: f64
     priv samples: Vec<Sample>
+    /// Total allocated f32 values across contiguous samples and resident paged pieces.
+    priv pool_used: u64 = 0
     priv current: Mix
     priv old: Mix
     priv next: Mix
@@ -649,11 +677,12 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
     let n = frames.to_u64()
     let pool = n * channels.to_u64()
     for s in e.samples {
-        if s.id != id { pool += s.frames * s.channels.len() }
+        if s.id != id { pool += sample_used(s) }
     }
     if pool > MAX_POOL { return false }
-    if e.samples.any({ s => s.id == id && s.frames == n && s.channels.len() == channels.to_u64() }) && e.still_sounds(id) { return true }
+    if e.samples.any({ s => s.id == id && s.piece_frames == 0 && s.frames == n && s.channels.len() == channels.to_u64() }) && e.still_sounds(id) { return true }
     e.samples.retain { s => s.id != id }
+    e.pool_used = pool
     e.room_changed(id)
     let data: Vec<Vec<f32>> = []
     for _ in 0..channels { data.push(Vec.with_capacity(n + 1)) }
@@ -662,9 +691,88 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
     true
 }
 
+/// Adds or replaces a long recording stored in fixed-size sparse pieces. Only allocated pieces count against `MAX_POOL`.
+pub fn Engine.begin_sample_paged(mut e: Engine, id: u32, channels: u32, frames: u64, piece_frames: u64) -> bool {
+    if id == 0 || channels == 0 || channels > 2 || frames == 0 { return false }
+    if piece_frames < 64 || piece_frames > 16_777_216 { return false }
+    let num_pieces = (frames - 1) / piece_frames + 1
+    if num_pieces > 65_536 { return false }
+    if e.samples.find_index({ s => s.id == id }) is .Some(old) {
+        let freed = sample_used(e.samples[old])
+        e.pool_used = std.u64.saturating_sub(e.pool_used, freed)
+        e.samples.retain { s => s.id != id }
+    }
+    e.room_changed(id)
+    let stubs: Vec<Vec<f32>> = Vec.with_capacity(channels.to_u64())
+    for _ in 0..channels { stubs.push([]) }
+    let pieces: Vec<Option<Vec<Vec<f32>>>> = Vec.with_capacity(num_pieces)
+    for _ in 0..num_pieces { pieces.push(.None) }
+    let ready = Vec.filled(num_pieces, false)
+    e.samples.push(Sample { id, frames, channels: move stubs, piece_frames, pieces: move pieces, ready: move ready })
+    e.link()
+    true
+}
+
+/// Writes part of one channel of one piece of a paged sample. Allocates the piece on first write; non-finite values become 0.
+pub fn Engine.write_sample_piece(mut e: Engine, id: u32, channel: u32, piece: u64, at: u64, data: [f32]) -> bool {
+    let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    let pf = e.samples[slot].piece_frames
+    if pf == 0 { return false }
+    let n_ch = e.samples[slot].channels.len()
+    if channel.to_u64() >= n_ch || piece >= e.samples[slot].pieces.len() { return false }
+    let plen = piece_len(e.samples[slot].frames, pf, piece)
+    if at > plen || data.len() > plen - at { return false }
+    if data.len() == 0 { return true }
+    let chans: Vec<Vec<f32>> = match move std.mem.take(mut e.samples[slot].pieces[piece]) {
+        .Some(c) => move c
+        .None => {
+            let add = plen * n_ch
+            if add > MAX_POOL - e.pool_used { return false }
+            let made: Vec<Vec<f32>> = Vec.with_capacity(n_ch)
+            for _ in 0..n_ch { made.push(Vec.filled(plen, 0.0f32)) }
+            e.pool_used += add
+            move made
+        }
+    }
+    let ch = channel.to_u64()
+    for i in 0..data.len() {
+        let x: f32 = if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }
+        chans[ch][at + i] = x
+    }
+    e.samples[slot].pieces[piece] = .Some(move chans)
+    e.samples[slot].ready[piece] = false
+    true
+}
+
+/// Marks a written piece of a paged sample as complete and safe to play.
+pub fn Engine.ready_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
+    let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    if e.samples[slot].piece_frames == 0 || piece >= e.samples[slot].pieces.len() { return false }
+    if e.samples[slot].pieces[piece] is .None { return false }
+    e.samples[slot].ready[piece] = true
+    true
+}
+
+/// Frees one piece of a paged sample and refunds its memory from `pool_used`.
+pub fn Engine.drop_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
+    let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    if e.samples[slot].piece_frames == 0 || piece >= e.samples[slot].pieces.len() { return false }
+    let freed = 0u64
+    if e.samples[slot].pieces[piece] is .Some(chans) {
+        for c in chans { freed += c.len() }
+    }
+    if freed > 0 {
+        e.pool_used = std.u64.saturating_sub(e.pool_used, freed)
+    }
+    e.samples[slot].pieces[piece] = .None
+    e.samples[slot].ready[piece] = false
+    true
+}
+
 /// Writes part of one channel, in any order. Values that are not finite become 0.
 pub fn Engine.write_sample(mut e: Engine, id: u32, channel: u32, at: u32, data: [f32]) -> bool {
     let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    if e.samples[slot].piece_frames > 0 { return false }
     let frames = e.samples[slot].frames
     let from = at.to_u64()
     if channel.to_u64() >= e.samples[slot].channels.len() || from > frames || data.len() > frames - from {
@@ -711,9 +819,10 @@ priv fn clean(mut data: [f32]) {
 
 /// Forgets a sample; clips that use it fall silent. False if there was none.
 pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
-    let before = e.samples.len()
+    let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    let freed = sample_used(e.samples[slot])
+    e.pool_used = std.u64.saturating_sub(e.pool_used, freed)
     e.samples.retain { s => s.id != id }
-    if e.samples.len() == before { return false }
     e.room_changed(id)
     e.link()
     true
@@ -880,6 +989,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.end_tail()
     } else if was_playing {
         e.stop_loops()
+        // A live input starts a tail too. Release the held note only when playback stops.
+        for u in mut e.units { if u.kind == catalog.SINGBACK { u.device.release_sing_back() } }
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
@@ -1210,9 +1321,9 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             // After a stop the clips are silent; only effects and released notes sound.
             if e.playing {
                 if e.hears_song(i) {
-                    mix_strip(e.current, i, e.samples, coming, mut e.mix_l[0..n], mut e.mix_r[0..n])
+                    mix_strip(mut e.current, i, e.samples, coming, mut e.mix_l[0..n], mut e.mix_r[0..n])
                     if e.swap_left > 0 && e.current.strips[i].previous is .Some(j) {
-                        mix_strip(e.old, j, e.samples, leaving, mut e.mix_l[0..n], mut e.mix_r[0..n])
+                        mix_strip(mut e.old, j, e.samples, leaving, mut e.mix_l[0..n], mut e.mix_r[0..n])
                     }
                 }
                 e.play_deck(i, n)
@@ -1402,7 +1513,7 @@ priv fn Engine.render_removed(mut e: Engine, edge: Edge, n: u64) {
         if !no_effects(s.chain) || s.line.is_used() { continue }
         std.slice.fill(mut e.mix_l[0..n], 0.0)
         std.slice.fill(mut e.mix_r[0..n], 0.0)
-        mix_strip(e.old, i, e.samples, edge, mut e.mix_l[0..n], mut e.mix_r[0..n])
+        mix_strip(mut e.old, i, e.samples, edge, mut e.mix_l[0..n], mut e.mix_r[0..n])
         e.fade_sources(n)
         route(mut e.old.strips[i], mut e.old.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -1423,8 +1534,8 @@ priv struct Edge {
     fade: u64
 }
 
-priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
-    mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], m.plan.points, samples, edge, mut left, mut right)
+priv fn mix_strip(mut m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
+    mix_voices(mut m.voices[m.strips[index].first..m.strips[index].limit], m.plan.points, samples, edge, mut left, mut right)
 }
 
 // What a mute leaves of the sends before the fader.
@@ -1472,8 +1583,6 @@ priv fn stands_later(m: Mix, old: Mix) -> bool {
 
 /// Adds voices as late as what they stand in for: the timeline of `wait` frames ago, perhaps before a loop went round.
 priv fn Engine.mix_late(mut e: Engine, s: Stand, edge: Edge, n: u64) {
-    let voices = if edge.leaving { e.old.voices[s.first..s.limit] } else { e.current.voices[s.first..s.limit] }
-    let points = if edge.leaving { e.old.plan.points.view_of() } else { e.current.plan.points.view_of() }
     let done: u64 = 0
     while done < n {
         let since = edge.since + done
@@ -1494,7 +1603,11 @@ priv fn Engine.mix_late(mut e: Engine, s: Stand, edge: Edge, n: u64) {
             then.loop_end = e.wrapped_at
             take = std.num.min(take, before)
         }
-        mix_voices(voices, points, e.samples, then, mut e.mix_l[done..done + take], mut e.mix_r[done..done + take])
+        if edge.leaving {
+            mix_voices(mut e.old.voices[s.first..s.limit], e.old.plan.points, e.samples, then, mut e.mix_l[done..done + take], mut e.mix_r[done..done + take])
+        } else {
+            mix_voices(mut e.current.voices[s.first..s.limit], e.current.plan.points, e.samples, then, mut e.mix_l[done..done + take], mut e.mix_r[done..done + take])
+        }
         done += take
     }
 }
@@ -1527,14 +1640,124 @@ priv fn Engine.stand_in(mut e: Engine, slot: u64, now: Stand, was: Stand, coming
     }
 }
 
-priv fn mix_voices(voices: [Voice], points: [Point], samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
-    for v in voices {
+priv fn mix_voices(mut voices: [Voice], points: [Point], samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
+    for v in mut voices {
         if v.start >= edge.pos + left.len() { break }
         if v.stop <= edge.pos { continue }
-        let channels = samples[v.slot].channels.len()
-        mix_channel(v, points, samples[v.slot].channels[0], edge, mut left)
-        mix_channel(v, points, samples[v.slot].channels[channels - 1], edge, mut right)
+        let s: view Sample = samples[v.slot]
+        let channels = s.channels.len()
+        if s.piece_frames == 0 {
+            mix_channel(v, points, s.channels[0], edge, mut left)
+            mix_channel(v, points, s.channels[channels - 1], edge, mut right)
+        } else {
+            let was_l = v.was_missing
+            let fade_l = v.miss_fade
+            mix_channel_paged(v, points, s, 0, edge, mut was_l, mut fade_l, mut left)
+            let was_r = v.was_missing
+            let fade_r = v.miss_fade
+            mix_channel_paged(v, points, s, channels - 1, edge, mut was_r, mut fade_r, mut right)
+            v.was_missing = was_l
+            v.miss_fade = fade_l
+        }
     }
+}
+
+priv fn paged_at(s: Sample, ch: u64, frame: u64) -> f32 {
+    let clamped = std.num.min(frame, s.frames - 1)
+    let p = clamped / s.piece_frames
+    if !s.ready[p] { return 0.0 }
+    let .Some(chans) = s.pieces[p] else { return 0.0 }
+    chans[ch][clamped - p * s.piece_frames]
+}
+
+priv fn between_paged(s: Sample, ch: u64, at: f64) -> f32 {
+    let last = s.frames
+    let i = std.num.min(at.to_u64(), last)
+    let t = (at - i.to_f64()).to_f32()
+    let a = paged_at(s, ch, if i > 0 { i - 1 } else { 0 })
+    let b = paged_at(s, ch, i)
+    let c = paged_at(s, ch, i + 1)
+    let d = paged_at(s, ch, i + 2)
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// Adds the part of a clip referencing a paged sample that lies in `out`, splitting across piece boundaries.
+/// Outputs silence for unloaded pieces and fades in over `edge.jump` frames when audio resumes.
+priv fn mix_channel_paged(
+    v: Voice, points: [Point], s: Sample, ch: u64, edge: Edge,
+    mut was_missing: bool, mut miss_fade: u32, mut out: [f32],
+) {
+    if v.offset >= s.frames { return }
+    let from = std.num.max(edge.pos, v.start)
+    let stop = if v.speed == 1.0 { std.num.min(v.stop, v.start + (s.frames - v.offset)) } else { v.stop }
+    let to = std.num.min(edge.pos + out.len(), stop)
+    if from >= to { return }
+    let n = to - from
+    let at = from - edge.pos
+    let pf = s.piece_frames
+    if v.speed == 1.0 && v.count == 0 && !was_missing && miss_fade == 0 {
+        let base_pos = v.offset + (from - v.start)
+        let first_p = base_pos / pf
+        let last_p = (base_pos + n - 1) / pf
+        let all_ready = true
+        for p in first_p..=last_p {
+            if !s.ready[p] || s.pieces[p] is .None { all_ready = false; break }
+        }
+        if all_ready {
+            let done = 0u64
+            while done < n {
+                let pos = base_pos + done
+                let p = pos / pf
+                let off = pos - p * pf
+                let take = std.num.min(n - done, pf - off)
+                if s.pieces[p] is .Some(chans) {
+                    mix_channel_src(v, chans[ch][off..off + take], edge, from + done, from + done + take, stop, at + done, mut out)
+                }
+                done += take
+            }
+            return
+        }
+    }
+    let bent = [0.0f32; 64]
+    let jump = std.num.max(1, edge.jump).to_u32()
+    let jump_f = jump.to_f32()
+    for i in 0..n {
+        let pos_f = v.offset.to_f64() + (from - v.start + i).to_f64() * v.speed
+        let idx = std.num.min(pos_f.to_u64(), s.frames - 1)
+        let p = idx / pf
+        if !s.ready[p] {
+            bent[i] = 0.0
+            was_missing = true
+            miss_fade = 0
+            continue
+        }
+        let .Some(chans) = s.pieces[p] else {
+            bent[i] = 0.0
+            was_missing = true
+            miss_fade = 0
+            continue
+        }
+        let sample = if v.speed != 1.0 {
+            between_paged(s, ch, pos_f)
+        } else {
+            chans[ch][idx - p * pf]
+        }
+        if was_missing {
+            was_missing = false
+            miss_fade = jump
+        }
+        if miss_fade > 0 {
+            let gain = (jump - miss_fade).to_f32() / jump_f
+            miss_fade -= 1
+            bent[i] = sample * gain
+        } else {
+            bent[i] = sample
+        }
+    }
+    if v.count > 0 {
+        shape(points[v.first..v.first + v.count], from, v.base, v.scale, mut bent[0..n])
+    }
+    mix_channel_src(v, bent[0..n], edge, from, to, stop, at, mut out)
 }
 
 /// The gain at `x` of a fade from 0 to 1.

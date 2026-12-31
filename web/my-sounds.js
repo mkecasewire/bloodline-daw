@@ -1,5 +1,6 @@
 // The sounds a person keeps for all songs. The app holds the list and checks it; this stores it with its recordings in this
 // browser, apart from the songs, and moves it to and from files. See "Own sounds" in docs/architecture.md.
+import { wording } from './desktop.js'
 import { needsConversion } from './audio.js'
 import { addTracks, sameAudio } from './exchange.js'
 import { packSounds, readSounds } from './sound-file.js'
@@ -67,7 +68,7 @@ export function openSoundStore() {
   }
 }
 
-const explain = (error) => (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message)
+const explain = (error) => (error?.name === 'QuotaExceededError' ? wording('the browser has no storage space left for this site', 'Bloodline has no storage space left') : error?.message)
 
 /** The list with other recordings in place of some, by id. A recording that this leaves twice is listed once. */
 function rename(json, known) {
@@ -144,7 +145,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     for (let i = 0; i < fresh.length; i += 2) reads.push([fresh[i], Promise.resolve(read(fresh[i + 1])).catch(() => null)])
     return next(async () => {
       if (mine !== generation) return
-      if (!readable) return goBack('The sound was not kept, because the sounds of this browser cannot be read.')
+      if (!readable) return goBack('The sound was not kept, because your saved sounds cannot be read.')
       try {
         const samples = new Map()
         for (const [id, reading] of reads) {
@@ -159,7 +160,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         if (!(await storage.write(stored, json, samples))) {
           stored = await storage.list()
           good = stored
-          return goBack('Your sounds were changed in another tab. They are up to date now, so try that again.')
+          return goBack(wording('Your sounds were changed in another tab. They are up to date now, so try that again.', 'Your sounds changed elsewhere. Try again.'))
         }
         stored = json
         good = json
