@@ -53,7 +53,8 @@ export function fitWindow({ x, y, w }, h, page) {
 
 /**
  * `app` has the functions for the video of the project: `read()` gives `{ name, size, at, place }` or null, `put(name,
- * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample)` hands audio to the project.
+ * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample, place)` hands audio to the project
+ * and says whether the song had it already.
  */
 export function createFilm({ app, files, settings, enqueue, importSound, report, status, onDone, onFile = () => {}, shows = canShow, decode = extractAudio, makePlayer = createVideo }) {
   let film = null
@@ -227,10 +228,11 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     if (!file) return
     const { name } = film
     status('Reading the sound of the video…')
+    let shared
     try {
-      await importSound(name.replace(/\.[^.]+$/, '') || name, await decode(file), app.sound)
+      shared = await importSound(name.replace(/\.[^.]+$/, '') || name, await decode(file), app.sound)
     } finally {
-      status('')
+      status(shared ? 'The song already had the sound of this video, so it takes no more space.' : '')
     }
   }
 

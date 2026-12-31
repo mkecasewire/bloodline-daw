@@ -67,6 +67,16 @@ export function addSteps(audio, json, fit) {
   for (const id of used) audio.unused.delete(id)
 }
 
+/** Groups of two or more of `keys` for which `look` gives the same words. Those it gives nothing for are left out. */
+export function alike(keys, look) {
+  const groups = new Map()
+  for (const key of keys) {
+    const words = look(key)
+    if (words) groups.set(words, [...(groups.get(words) ?? []), key])
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
+}
+
 // A sound that is several of these counts as the first of them.
 const KINDS = ['recordings', 'frozen', 'unused', 'stretched', 'versions']
 

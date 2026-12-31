@@ -114,12 +114,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (midi.length + scores.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
+        let shared = 0
         const tracks = []
         const result = await decodeAll(sounds, {
           signal, decode,
           progress: ({ finished, total }) => progress(`Importing audio · ${finished} of ${total}`),
           async each(item) {
-            const id = await importFile(item, place, ids.get(item.sameAs), signal).catch((error) => {
+            const id = await importFile(item, place, ids.get(item.sameAs), signal, () => shared++).catch((error) => {
               // The app stopped, so no other file can come in either.
               if (error instanceof WebAssembly.RuntimeError) {
                 crash = error
@@ -139,9 +140,10 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         const count = ids.size
         const summary = `${result.stopped ? 'Stopped. ' : ''}Imported ${count} ${count === 1 ? 'file' : 'files'}.`
         const reused = duplicates ? ` Reused identical audio ${duplicates} ${duplicates === 1 ? 'time' : 'times'}.` : ''
+        const there = !shared ? '' : count === 1 ? ' The song already had this recording, so it takes no more space.' : ` The song already had ${shared} of them, which ${shared === 1 ? 'takes' : 'take'} no more space.`
         messages.push(...result.problems.map((p) => p.message))
-        if (messages.length) show([summary + reused, ...messages].join('\n'))
-        else status(summary + reused)
+        if (messages.length) show([summary + reused + there, ...messages].join('\n'))
+        else status(summary + reused + there)
       } finally {
         loaded?.()
         pending.delete(controller)

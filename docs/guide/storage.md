@@ -119,6 +119,8 @@ Click **Save a copy** in that line.
 - **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
+- **Recordings that could be the same**: they are equally long. **Join** looks for those with exactly the same sound and stores them
+  once. All clips and names stay. A file that you drop again is stored once from the start.
 - **Undo steps**: what you can still take back in that song. They have no button.
 - **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
