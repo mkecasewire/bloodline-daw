@@ -61,6 +61,8 @@ await until(async () => await run(shown('Load the demo song')) === true, 'the em
 execFileSync('open', [song])
 tell(await until(async () => await run(shown(', audio clip on ')) === true, 'the song').catch((error) => error.message), `opens ${basename(song)} with a double click`)
 
+// While the song is still being stored, closing would ask a question. This asks the page the same and closes nothing.
+await until(async () => await run(`dispatchEvent(new Event('beforeunload', { cancelable: true }))`) === true, 'the song to be stored')
 // Closing the window like a person does also ends the program and the companion.
 send('Page.close')
 tell(await until(() => !running(), 'the end', 60).catch(() => `still running: ${running()}`), 'ends with its window, and the companion with it')
