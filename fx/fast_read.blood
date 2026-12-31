@@ -1,0 +1,38 @@
+/// Read a faster copy from its history, cutting off the frequencies that would fold back.
+namespace fx
+
+/// Blackman window centred between the two middle frames.
+priv const FAST_WINDOW: [f64; 32] = [
+    0.000870459096, 0.008047401118, 0.023484986467, 0.049101999080,
+    0.087196132157, 0.139856012945, 0.208340092389, 0.292528607403,
+    0.390545747733, 0.498624769643, 0.611252749771, 0.721589416321,
+    0.822112452443, 0.905406250816, 0.964987736850, 0.996055185768,
+    0.996055185768, 0.964987736850, 0.905406250816, 0.822112452443,
+    0.721589416321, 0.611252749771, 0.498624769643, 0.390545747733,
+    0.292528607403, 0.208340092389, 0.139856012945, 0.087196132157,
+    0.049101999080, 0.023484986467, 0.008047401118, 0.000870459096
+]
+
+/// Stereo at frame `at - part`. A stride of 2 means the two sides share one interleaved ring.
+/// Move the cutoff down with speed, leaving a transition band below the new Nyquist frequency.
+/// The sine recurrence needs only two starting values for the whole filter and both channels.
+priv fn fast_pair(left: [f32], right: [f32], stride: u64, at: u64, part: f64, speed: f64) -> (f64, f64) {
+    let mask = left.len() / stride - 1
+    let angle = 3.141592653589793 * std.f64.max(0.85, 1.0 - (speed - 1.0)) / speed
+    let twice = 2.0 * std.f64.cos(angle)
+    let prev = std.f64.sin(angle * (16.0 + part))
+    let now = std.f64.sin(angle * (15.0 + part))
+    let (l, r, total) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..32u64 {
+        let x = 15.0 + part - i.to_f64()
+        let w = FAST_WINDOW[i] * if std.f64.abs(x) < 1.0e-6 { angle } else { now / x }
+        let index = (at.wrapping_add(15).wrapping_sub(i) & mask) * stride
+        l += w * left[index].to_f64()
+        r += w * right[index + stride - 1].to_f64()
+        total += w
+        let next = twice * now - prev
+        prev = now
+        now = next
+    }
+    (l / total, r / total)
+}
