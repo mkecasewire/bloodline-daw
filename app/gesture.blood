@@ -242,7 +242,11 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     m.song.begin()
     m.grasp(grab)
     match grab {
-        .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
+        .Header { clip } => {
+            let from = if t.shift && !was_picked && !m.picked.is_empty() { m.picked[m.picked.len() - 1] } else { 0 }
+            pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
+            m.pick_between(from, clip)
+        }
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
@@ -263,6 +267,23 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
     m.on_track = false
     m.range = .None
     if m.song.clip(clip) is .Some(c) { m.track = Option.Some(c.track) }
+}
+
+// Selects what lies between two clips, over their time and on their tracks and those between.
+priv fn Model.pick_between(mut m: Model, a: u32, b: u32) {
+    let .Some(x) = m.song.clip(a) else { return }
+    let .Some(y) = m.song.clip(b) else { return }
+    let bpm = m.bpm()
+    let (from, to) = (std.f64.min(x.start, y.start), std.f64.max(x.end(bpm), y.end(bpm)))
+    let rows = [t.id for t in m.song.project().tracks]
+    let one = rows.find_index({ id => id == x.track }) ?? 0
+    let other = rows.find_index({ id => id == y.track }) ?? 0
+    let across = [id for id in rows[std.num.min(one, other)..std.num.max(one, other) + 1] if !m.hides(id)]
+    // The clip that was clicked stays the last, from where the next Shift+click goes on.
+    let more = [c.id for c in m.song.project().clips if across.contains(c.track) && c.start < to - 0.000001 && c.end(bpm) > from + 0.000001 && !m.is_picked(c.id)]
+    m.picked.retain { id => id != b }
+    m.picked.append_move(more)
+    m.picked.push(b)
 }
 
 priv fn drag_to(mut m: Model, t: Touch) {
@@ -697,7 +718,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => {
             choose_track(mut m, id)
-            if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+            m.follow_dock(id)
         }
         .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
