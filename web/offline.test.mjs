@@ -185,7 +185,7 @@ test('the page announces the scripts of the first picture and knows the hashes o
 
 test('panels, imports and exports are not among the scripts of the first picture', () => {
   const { now, later } = scriptsOf((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8'), 'main.js')
-  for (const file of ['credits.js', 'album.js', 'sampled.js', 'aaf.js', 'ableton-export.js', 'capture-instrument.js']) {
+  for (const file of ['credits.js', 'song-mix.js', 'sampled.js', 'aaf.js', 'ableton-export.js', 'capture-instrument.js']) {
     assert.ok(later.includes(file) && !now.includes(file), file)
   }
 })

@@ -1,6 +1,8 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { appModule } from './app-module.js'
 import { copyChapters } from './chapters.js'
+import { openAlbum } from './album.js'
+import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
 import { liveStems } from './stems.js'
 import { readScore } from './score.js'
@@ -97,7 +99,6 @@ import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
 const { abletonArchive } = late(() => import('./ableton-export.js'))
-const { openAlbum } = late(() => import('./album.js'))
 const { openSongMix } = late(() => import('./song-mix.js'))
 const { openCredits, pageCredits, readCredits } = late(() => import('./credits.js'))
 const { openListening } = late(() => import('./listening-page.js'))
@@ -704,10 +705,8 @@ const findLoop = tool(show, async () => (await import('./find-loop.js')).createF
 const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store }))
 const lendSound = tool(show, async () => (await import('./sample-lend.js')).createSampleLend({ ui: () => ui, store }))
 const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store }), 'stop')
-const convertFiles = tool(show, async () => {
-  const { convertApp, createConvertFiles } = await import('./convert-files.js')
-  return createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
-}, 'takes')
+// Not loaded late: what is dropped on the panel is gone after the event.
+const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
 const ownTables = createOwnTables({
   ui: () => ui,
   pick: () => new Promise((resolve) => {
@@ -2212,7 +2211,7 @@ function perform(effect, argument) {
       openRoomCheck({ context: audio.context(), room: settings.get('room'), inputId: inputSettings().id, onChange: useRoom })))
     case EFFECT.tellFault: return settle(tellFault())
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
-    case EFFECT.album: return settle(openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download }))
+    case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.songMix: return settle(openSongMix({
       store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download, loadStretch: () => (stretchModule ??= loadStretch()),
