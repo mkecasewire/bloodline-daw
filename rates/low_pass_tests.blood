@@ -1,0 +1,70 @@
+namespace rates
+
+// How loud a frequency comes out, with the shares.
+priv fn low_pass_gain(f: LowPass, hz: f64, rate: f64) -> f64 {
+    let w = warped(f.hz, rate)
+    let t = warped(hz, rate)
+    let real = w * w - f.high * t * t
+    let turned = f.band * w * t / f.q
+    std.f64.sqrt((real * real + turned * turned) / divisor(t * t, w, 1.0 / f.q))
+}
+
+test "a low pass stays within 1 dB up to 15 kHz at every cutoff and resonance" {
+    let faults: Vec<str> = []
+    for (rate, base) in [(96_000.0f64, 48_000.0f64), (88_200.0, 44_100.0), (192_000.0, 48_000.0)] {
+        for q in [0.3f64, 0.5, 0.71, 1.0, 2.5, 6.0, 16.0] {
+            for step in 0..60u64 {
+                let hz = 30.0 * std.f64.exp2(step.to_f64() * 0.16)
+                let fine = low_pass(hz, q, rate)
+                let plain = LowPass { hz: std.num.min(hz, 0.49 * base), q }
+                for k in 1..=60u64 {
+                    let at = 250.0 * k.to_f64()
+                    let off = 20.0 * std.f64.log10(low_pass_gain(fine, at, rate) / low_pass_gain(plain, at, base))
+                    if off.abs() > 1.0 { faults.push("$rate Hz, cutoff $hz, Q $q at $at: $off dB") }
+                }
+            }
+        }
+    }
+    assert faults == []
+}
+
+// The level when so much of the sound goes through the filter and the rest past it.
+priv fn low_pass_mixed(f: LowPass, hz: f64, rate: f64, mix: f64) -> f64 {
+    let w = warped(f.hz, rate)
+    let t = warped(hz, rate)
+    // The filter and the rest over the divisor, each as a real and an imaginary part.
+    let real = w * w - t * t
+    let turned = w * t / f.q
+    let a = mix * (w * w - f.high * t * t) + (1.0 - mix) * real
+    let b = mix * f.band * turned + (1.0 - mix) * turned
+    std.f64.sqrt((a * a + b * b) / (real * real + turned * turned))
+}
+
+test "a Butterworth low pass stays within 1 dB up to 15 kHz, also mixed with the sound that goes past it" {
+    let faults: Vec<str> = []
+    for (rate, base) in [(96_000.0f64, 48_000.0f64), (88_200.0, 44_100.0), (192_000.0, 48_000.0)] {
+        for step in 0..60u64 {
+            let hz = 30.0 * std.f64.exp2(step.to_f64() * 0.16)
+            let fine = butterworth(hz, rate)
+            assert fine.q > 0.0 && fine.hz > 0.0 && fine.hz < 0.5 * rate
+            let plain = LowPass { hz: std.num.min(hz, 0.49 * base), q: 0.7071067811865476 }
+            for mix in [0.3f64, 0.6, 0.9, 1.0] {
+                for k in 1..=60u64 {
+                    let at = 250.0 * k.to_f64()
+                    let off = 20.0 * std.f64.log10(low_pass_mixed(fine, at, rate, mix) / low_pass_mixed(plain, at, base, mix))
+                    if off.abs() > 1.0 { faults.push("$rate Hz, cutoff $hz, mix $mix at $at: $off dB") }
+                }
+            }
+        }
+    }
+    assert faults == []
+}
+
+test "below 72 kHz a low pass is the plain one" {
+    for rate in [44_100.0f64, 48_000.0, 64_000.0] {
+        let f = low_pass(1000.0, 2.0, rate)
+        assert f.hz == 1000.0 && f.q == 2.0 && f.band == 0.0 && f.high == 0.0
+        let b = butterworth(1000.0, rate)
+        assert b.hz == 1000.0 && b.band == 0.0 && b.high == 0.0
+    }
+}

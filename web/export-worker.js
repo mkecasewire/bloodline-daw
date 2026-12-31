@@ -1,4 +1,5 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
+import { finerNote, tryFiner } from './finer.js'
 import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
@@ -89,11 +90,20 @@ globalThis.onmessage = async ({ data }) => {
     const { wasm, plan, samples, projectRate, settings, picture } = data
     const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
     const module = new WebAssembly.Module(wasm)
+    if (data.trial) {
+      const { start_s: start, end_s: end } = settings
+      const times = await tryFiner({ module, plan, samples: sampleMap, projectRate, start, end, seconds: data.trial.seconds })
+      globalThis.postMessage({ type: 'trial', note: finerNote(times) })
+      return
+    }
     if (settings.listening) {
-      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings, signal: controller.signal }, report, exportFiles)
+      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings: { ...settings, finer: false }, signal: controller.signal }, report, exportFiles)
       globalThis.postMessage({ type: 'done', page })
       return
     }
+    // What a video of the song draws of it.
+    const video = settings.look && await import('./song-video.js')
+    let look
     const { files, ...result } = await exportFiles({
       module,
       plan,
@@ -102,13 +112,14 @@ globalThis.onmessage = async ({ data }) => {
       settings,
       picture,
       deferCompressed: true,
+      onMix: video && ((mix, rate) => { look = video.lookOf(mix, rate, settings.look) }),
       signal: controller.signal,
       onProgress: report,
     })
     // Pieces of one mix share its memory, which can be handed over only once.
     const transfer = new Set(files.flatMap(({ mix }) => mix?.blocks.flat().map(({ buffer }) => buffer) ?? []))
     const made = files.map(({ parts, mime, ...file }) => (parts ? { ...file, blob: new Blob(parts, { type: mime }) } : file))
-    globalThis.postMessage({ type: 'done', files: made, ...result }, [...transfer])
+    globalThis.postMessage({ type: 'done', files: made, look, ...result }, [...transfer])
   } catch (error) {
     if (error?.name === 'AbortError' || controller.signal.aborted) {
       globalThis.postMessage({ type: 'cancelled' })

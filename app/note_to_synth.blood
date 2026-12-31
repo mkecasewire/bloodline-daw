@@ -74,11 +74,10 @@ pub fn Model.on_note_tones(mut m: Model, msg: NoteTonesMsg) {
         }
         .Use { kind } => use_tones(mut m, kind)
         .Sampler => {
-            let clip = m.tones.clip
+            let (clip, part) = (m.tones.clip, (m.tones.offset, m.tones.dur))
+            let still = same_note(m)
             close_tones(mut m)
-            m.range = .None
-            m.picked = [clip]
-            m.on_clip_sound(.Play)
+            if still { find_pitch(mut m, clip, .Some(part), 0) }
         }
     }
 }
@@ -92,7 +91,7 @@ priv fn close_tones(mut m: Model) {
 // Whether the clip still plays the recording that was taken apart.
 priv fn same_note(m: Model) -> bool {
     let t = m.tones
-    m.song.clip(t.clip) is .Some(c) && c.sample == t.sample && t.offset >= c.offset - 1.0e-6 && t.offset + t.dur <= c.offset + c.dur + 1.0e-6
+    m.song.clip(t.clip) is .Some(c) && c.sample == t.sample && holds_part(c, t.offset, t.dur)
 }
 
 /// Opens the panel once the host has answered and no drag is under way, and closes it with its clip.

@@ -1,0 +1,81 @@
+/// Tests for "Versions…", driven through the panel, with the test in the place of the host.
+namespace app;
+
+// Three tracks with a clip: music, a lead and a backing voice, and a muted one. The panel is open.
+priv fn sung_song() -> Rig {
+    let r = Rig.new()
+    r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
+    let first = r.m.song.project().tracks[0].id
+    assert r.m.song.rename_track(first, "Piano")
+    for name in ["Lead vox", "Backing vocals", "Old take"] {
+        let id = r.m.song.add_track(name) ?? 0
+        assert id != 0
+    }
+    let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
+    assert r.m.song.set_track_mute(last, true)
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Versions…")
+    r
+}
+
+priv fn muted_now(m: Model) -> Vec<str> { [t.name.clone() for t in m.song.project().tracks if t.mute] }
+
+test "the versions guess the voices, have one pattern for their names, and leave out the right tracks" {
+    let r = sung_song()
+    assert r.m.chosen_versions() == [VersionKind.Complete, .Instrumental, .Voices]
+    r.press_button("Without the lead voice")
+    let parts = r.m.versions_job()
+    assert parts.is_empty()
+    r.press_button("Export versions")
+    assert r.m.effects.contains((EXPORT_WAV, 3.0)) && r.m.export_ui.is_running()
+    let job = r.m.versions_job()
+    for name in ["Complete", "Instrumental", "Voices only", "Without lead voice"] { assert job.contains("\"name\":\"$name\"") }
+    let music = [t.name.clone() for t in r.m.song.project().tracks if t.name != "Lead vox" && t.name != "Backing vocals"]
+    let want: [Vec<str>; 4] = [["Old take"], ["Lead vox", "Backing vocals", "Old take"], music, ["Lead vox", "Old take"]]
+    for i in 0..4 {
+        assert r.m.show_version(i + 1)
+        assert muted_now(r.m) == want[i]
+    }
+    assert !r.m.show_version(5)
+}
+
+test "the mutes of the song stay as they were after Stop, another change and the end of the export" {
+    for how in 0..3 {
+        let r = sung_song()
+        let before = r.m.song.save()
+        let undo = r.m.song.can_undo()
+        r.press_button("Export versions")
+        assert r.m.show_version(2) && r.m.song.save() != before
+        // Nothing of it is stored meanwhile.
+        assert r.m.saved() == before
+        match how {
+            0 => r.press_button("Stop")
+            1 => { let _ = on(mut r.m, .ToggleSnap, ui.Cmds.new()) }
+            _ => r.m.stop_versions()
+        }
+        assert r.m.song.save() == before && r.m.song.can_undo() == undo && !r.m.song.in_gesture()
+        assert r.m.versions_job().is_empty() && !r.m.show_version(1)
+        assert r.m.effects.contains((CANCEL_EXPORT, 0.0)) == (how < 2)
+    }
+}
+
+test "a person corrects the guess, and words with times are for the video" {
+    let r = sung_song()
+    assert !r.m.has_version(.SingAlong) && !r.m.has_version(.Part)
+    r.press_button("Music: Lead vox")
+    r.press_button("Music: Backing vocals")
+    assert !r.m.has_version(.Instrumental) && r.m.chosen_versions() == [VersionKind.Complete]
+    r.press_button("Lead voice: Piano")
+    assert r.m.has_version(.Voices)
+    assert r.m.song.set_lyrics([session.LyricLine { text: "One", beat: .Some(2.0) }, session.LyricLine { text: "Two", beat: .Some(4.0) }, session.LyricLine { text: "", beat: .Some(5.0) }])
+    assert r.m.song.add_marker(4.0, "Chorus").is_some()
+    r.redraw()
+    r.press_button("Sing-along video")
+    r.press_button("One part of the song")
+    r.press_button("Another part")
+    r.press_button("Export versions")
+    let job = r.m.versions_job()
+    assert job.contains("{\"name\":\"Chorus\",\"start_s\":2.0,") && job.contains("\"film\":\"wav\"")
+    assert job.contains("\"words\":[{\"text\":\"One\",\"start_s\":1.0,\"end_s\":2.0},{\"text\":\"Two\",\"start_s\":2.0,\"end_s\":2.5}]")
+}

@@ -97,4 +97,20 @@ test "a stretch of selected time is the note that is taken" {
     r.m.on_note_tones(.Open)
     // At 120 bpm.
     assert r.m.tones.clip == c.id && close(r.m.tones.offset, 0.75) && close(r.m.tones.dur, 0.25)
+    // The Sampler plays that note as well, and the clip stays as it is.
+    let before = r.m.song.save()
+    r.tones_heard(note_words(220.0, false))
+    let _ = asked(mut r)
+    r.press_button("Sampler")
+    assert asked(mut r) == "192:$id" && close(r.m.clip_sound.offset, 0.75) && close(r.m.clip_sound.dur, 0.25)
+    r.m.clip_sound.heard = .Some([0.25, 57.0, 0.0])
+    place_clip_sound(mut r.m)
+    r.redraw()
+    let d = player(r, 1)
+    assert d.kind == catalog.SAMPLER && heard_at(d, catalog.SAMPLER_ROOT) == 57.0
+    assert close(heard_at(d, catalog.SAMPLER_START), 0.375) && close(heard_at(d, catalog.SAMPLER_END), 0.5) && close(heard_at(d, catalog.SAMPLER_LOOP_START), 0.375)
+    let .Some(now) = r.m.song.clip(id) else { assert false; return }
+    assert now.offset == c.offset && now.dur == c.dur && now.start == c.start
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
 }

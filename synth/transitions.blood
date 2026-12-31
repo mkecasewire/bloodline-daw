@@ -135,6 +135,7 @@ priv fn Sweep.sound(mut t: Sweep, mut n: Note, at: u64, rate: f64, fade: f64, mu
     // A hand can keep the same key down after its written note ends.
     if n.live && t.written { t.written = false; t.frame = 0; t.age = 0; t.length = t.live_length }
     let ramp = 1.0 / (rate * 0.003)
+    let lift = noise_lift(rate)
     for j in 0..left.len() {
         if t.frame >= t.length { n.used = false; break }
         if n.fading {
@@ -150,8 +151,8 @@ priv fn Sweep.sound(mut t: Sweep, mut n: Note, at: u64, rate: f64, fade: f64, mu
         let harmonic = audio.fast_sin01(std.f64.fract(2.0 * t.phase).to_f32())
         t.phase += t.speed
         if t.phase >= 1.0 { t.phase -= 1.0 }
-        t.low += t.filter * (audio.rng_bipolar(mut t.random) - t.low)
-        t.side += t.filter * (audio.rng_bipolar(mut t.random) - t.side)
+        t.low += t.filter * (lift * audio.rng_bipolar(mut t.random) - t.low)
+        t.side += t.filter * (lift * audio.rng_bipolar(mut t.random) - t.side)
         let centre = t.body * (a + 0.45 * t.grit * harmonic) + t.noise * t.low
         let side = t.width * (t.noise * t.side + 0.28 * t.body * t.grit * harmonic)
         // Both ramps are inside the span. A note-off or a stolen voice can also end the sweep early.
