@@ -1,0 +1,83 @@
+namespace synth
+
+test "phase synth at both ends of every shape keeps folded tones quiet on high notes" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = make(PHASEBEND, rate)
+        assert i.set(catalog.PHASE_MIX, 0.0)
+        // Hold the two contours still after the attack.
+        for j in 0..5u32 {
+            assert i.set(catalog.PHASE_BEND_ENV + 2 * j + 1, 1.0)
+            assert i.set(catalog.PHASE_VOLUME_ENV + 2 * j + 1, 1.0)
+        }
+        let worst = -240.0f64
+        for shape in 0..catalog.PHASE_WAVES.len() {
+            for amount in [0.0f64, 1.0] {
+                assert i.set(catalog.PHASE_WAVE_A, shape.to_f64()) && i.set(catalog.PHASE_BEND_A, amount)
+                assert i.note_on(96, 0.8)
+                let _ = play(mut i, [], 1024)
+                let xs = play(mut i, [], 16_384)
+                assert peak(xs) > 0.001
+                let hz = hertz(96.0)
+                if amount == 0.0 { assert cents_off(xs, hz, rate).abs() < 0.01 }
+                worst = std.num.max(worst, worst_stray(xs, hz, rate, rate / 2.0))
+                i.silence()
+                let _ = play(mut i, [], 512)
+                assert !i.active()
+            }
+        }
+        let _ = dbg("Phase synth at $rate Hz, worst stray $worst dB")
+        assert worst < -60.0
+    }
+}
+
+test "phase synth has sixteen playable sounds at a similar level" {
+    assert PHASEBEND == 122 && catalog.preset_count(PHASEBEND) >= 16
+    let i = make(PHASEBEND, 48_000.0)
+    let ok = true
+    for index in 0..catalog.preset_count(PHASEBEND) {
+        let .Some(sound) = catalog.preset(PHASEBEND, index) else { assert false; return }
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
+        let xs = play(mut i, [], 48_000)
+        let stereo = Vec.from_fn(96_000) { k => xs[k / 2] }
+        let loud = audio.measure_lufs(stereo, 48_000).integrated_lufs
+        let _ = dbg("Phase synth $index, $loud LUFS")
+        ok = ok && loud > -23.0 && loud < -16.0 && peak(xs) < 1.0
+        i.release_all()
+        let _ = play(mut i, [], (sound.values[catalog.PHASE_VOLUME_ENV.to_u64() + 10] * 48_000.0).to_u64() + 32)
+        assert !i.active()
+    }
+    assert ok
+}
+
+test "phase synth plays a full chord without allocation and fades a stolen note" {
+    for kind in [SYNTH, PHASEBEND] {
+        let i = make(kind, 48_000.0)
+        let start = std.perf.now_ns()
+        let (most, voices) = sing_without_heap(mut i, 160)
+        let each = (std.perf.now_ns() - start) / 160
+        assert voices == 8 && most > 0.01 && most < 8.0
+        let _ = dbg("Instrument $kind, eight notes, $each ns per 128 frames")
+    }
+    let i = pure(PHASEBEND)
+    assert i.note_on(45, 1.0)
+    let _ = play(mut i, [], 1200)
+    let .Some((slot, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    let fade = play(mut i, [], 300)
+    assert peak(fade) > 0.01 && largest_step(fade) < 0.02 && !i.active()
+}
+
+test "phase synth hears tuning, wheels, pressure and the finger on one key" {
+    let i = pure(PHASEBEND)
+    i.tune_keys(only(60, 57.0))
+    assert i.wheels(1.0, 0.0, 0.0) && i.touch_on(60, 0.8, true, Finger { bend: 1.0 })
+    let xs = play(mut i, [], 24_000)
+    assert cents_off(xs[4096..], hertz(60.0), 48_000.0).abs() < 0.1
+    assert i.wheels(1.0, 0.0, 1.0)
+    let pressed = play(mut i, [], 9600)
+    assert cents_off(pressed[1024..4800], hertz(60.0), 48_000.0).abs() > 5.0
+    assert i.wheels(1.0, 1.0, 0.0)
+    let wheel = play(mut i, [], 9600)
+    assert cents_off(wheel[1024..4800], hertz(60.0), 48_000.0).abs() > 15.0
+}

@@ -1,0 +1,59 @@
+namespace synth
+
+test "transitions finish on the sample at three tempos and rates" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = make(TRANSITIONS, rate)
+        for bpm in [85.0f64, 120.0, 163.0] {
+            let end = std.f64.round(rate * 60.0 / bpm).to_u64()
+            assert i.note_on(60, 0.8)
+            i.transition_span(60, 0, 0, end)
+            let (l, r) = play_stereo(mut i, [], end + 32)
+            assert l[end - 1] != 0.0 && peak(l[end..]) == 0.0 && peak(r[end..]) == 0.0 && !i.active()
+            assert peak(l[end / 2..end]) > 0.05 && l != r
+        }
+    }
+}
+
+test "transitions preset chords have similar loudness" {
+    assert TRANSITIONS == 119 && catalog.preset_count(TRANSITIONS) >= 16
+    let ok = true
+    for index in 0..catalog.preset_count(TRANSITIONS) {
+        let i = make(TRANSITIONS, 48_000.0)
+        let .Some(sound) = catalog.preset(TRANSITIONS, index) else { assert false; return }
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        for key in [57u32, 60, 64, 69] {
+            assert i.note_on(key, 0.8)
+            i.transition_span(key, 0, 0, 48_000)
+        }
+        let (l, r) = play_stereo(mut i, [], 48_000)
+        let stereo = Vec.from_fn(96_000) { k => if k % 2 == 0 { l[k / 2] } else { r[k / 2] } }
+        let loud = audio.measure_lufs(stereo, 48_000).integrated_lufs
+        let most = std.num.max(peak(l), peak(r))
+        let _ = dbg("Transitions $index, $loud LUFS, peak $most")
+        ok = ok && loud > -23.0 && loud < -16.0 && most < 1.0
+    }
+    assert ok
+}
+
+test "transitions play an eight-note chord without allocation and fade a stolen voice" {
+    for kind in [SYNTH, TRANSITIONS] {
+        let i = make(kind, 48_000.0)
+        let start = std.perf.now_ns()
+        let (most, voices) = sing_without_heap(mut i, 160)
+        let each = (std.perf.now_ns() - start) / 160
+        assert voices == 8 && most > 0.01 && most < 8.0
+        let _ = dbg("Instrument $kind, eight notes, $each ns per 128 frames")
+    }
+    let i = pure(TRANSITIONS)
+    i.tune_keys(only(60, 55.0))
+    assert i.wheels(1.0, 0.0, 0.0) && i.live_note(60, 1.0)
+    let (l, _) = play_stereo(mut i, [], 12_000)
+    assert cents_off(l[2048..], hertz(57.0), 48_000.0).abs() < 0.1
+    assert i.wheels(1.0, 1.0, 1.0)
+    let (trembling, _) = play_stereo(mut i, [], 4800)
+    assert cents_off(trembling[1024..], hertz(57.0), 48_000.0).abs() > 15.0
+    let .Some((slot, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    let (fade, _) = play_stereo(mut i, [], 300)
+    assert peak(fade) > 0.01 && largest_step(fade) < 0.02 && !i.active()
+}

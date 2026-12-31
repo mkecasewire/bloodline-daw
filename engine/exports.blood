@@ -729,12 +729,13 @@ pub fn bl_wave_open(header: [u8], file_size: u64) -> u64 {
     std.hot.box_new<wave.Info>(move info)
 }
 
-/// Writes [container, rate, channels, bits, offset, frames, tempo, recovered] if `out` holds 8 values; returns 8 or 0.
+/// Writes [container, rate, channels, bits, offset, frames, tempo, recovered, recorded] if `out` holds 9 values; returns 9 or 0.
+/// The last is the time in seconds where the recording began, or -1.
 @export("bl_wave_info")
 pub fn bl_wave_info(handle: u64, mut out: [f64]) -> u32 {
     let .Some(info) = std.hot.try_box_take<wave.Info>(handle) else { return 0 }
     defer { std.hot.box_put<wave.Info>(handle, move info) }
-    if out.len() >= 8 {
+    if out.len() >= 9 {
         out[0] = match info.container {
             .Wav => 0.0
             .Rf64 => 1.0
@@ -749,8 +750,9 @@ pub fn bl_wave_info(handle: u64, mut out: [f64]) -> u32 {
         out[5] = info.frames.to_f64()
         out[6] = if info.metadata.tempo is .Some(t) { t.to_f64() } else { 0.0 }
         out[7] = if info.recovered { 1.0 } else { 0.0 }
+        out[8] = if info.metadata.time_reference is .Some(t) { t.to_f64() / info.sample_rate } else { -1.0 }
     }
-    8
+    9
 }
 
 /// Decodes one channel from a frame-aligned block of raw audio bytes; returns the complete frames written.

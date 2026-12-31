@@ -7,7 +7,7 @@ const PREFIX_SIZES = [65536, 262144, 1048576, 4194304]
 const MAX_U32 = 0xffffffff
 const MIN_RATE = 8000
 const MAX_RATE = 192000
-const INFO_WORDS = 8
+const INFO_WORDS = 9
 
 const fourCC = (bytes, at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
 
@@ -55,6 +55,7 @@ function readInfo(x, handle) {
       frames: values[5],
       tempo: values[6],
       recovered: values[7] !== 0,
+      recorded: values[8],
     }
   } finally {
     x.blood_free(ptr, byteLen)
@@ -123,7 +124,8 @@ function mixChunk(channels, left, right, count) {
 
 /**
  * Decodes a WAV, RF64, BW64, AIFF or AIFF-C Blob using `exports` (`engine.wasm`) in bounded slices.
- * Returns `{ rate, channels, tempo, container, sourceRate, recovered }` or `null` if unsupported/damaged.
+ * Returns `{ rate, channels, tempo, container, sourceRate, recovered, recorded }`, the last the time in seconds where it was
+ * recorded or -1, or `null` if unsupported/damaged.
  */
 export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK, quality = 0 } = {}) {
   if (!blob || !blob.size) return null
@@ -142,7 +144,7 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
   let ioCap = 0
 
   try {
-    const { rate: rawRate, channels, bits, offset, frames, tempo, container, recovered } = info
+    const { rate: rawRate, channels, bits, offset, frames, tempo, container, recovered, recorded } = info
     const srcRate = Math.round(rawRate)
     if (
       !Number.isFinite(rawRate) ||
@@ -206,6 +208,7 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
         container,
         sourceRate: rawRate,
         recovered,
+        recorded,
       }
     }
 
@@ -291,6 +294,7 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
       container,
       sourceRate: rawRate,
       recovered,
+      recorded,
     }
   } finally {
     if (resampler) x.bl_resample_close(resampler)

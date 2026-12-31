@@ -7,7 +7,7 @@ const DRAG_MS = 200
  * `app` calls the `app_render_*` functions, `make(job, transfer)` runs `render-worker.js` and `ready()` resolves once every
  * track with plugins is processed. `importSample` gives the app audio and `store` keeps it.
  */
-export function createFreezer({ app, audio, make, ready, importSample, store, status, report, later = setTimeout }) {
+export function createFreezer({ app, audio, make, ready, prepareHardware, importSample, store, status, report, later = setTimeout }) {
   async function render(place, start, end) {
     const plan = app.input(place)
     // The app has said why.
@@ -33,12 +33,16 @@ export function createFreezer({ app, audio, make, ready, importSample, store, st
       const rows = app.request()
       if (!rows.length) return
       const made = new Map()
-      let used = 0
+      let used = 0, returns
       try {
+        const synths = rows.filter(row => row.hardware)
+        if (synths.length) returns = await prepareHardware(synths)
         await ready()
         for (const [i, { name, start, end }] of rows.entries()) {
           status(`Turning ${name} into audio${rows.length > 1 ? ` (${i + 1} of ${rows.length})` : ''}…`)
-          const sample = await render(i, start, end)
+          returns?.signal.throwIfAborted()
+          const sample = rows[i].hardware ? await returns.record(rows[i]) : await render(i, start, end)
+          returns?.signal.throwIfAborted()
           if (!sample) return
           const id = await importSample(`${name} (audio)`, sample)
           made.set(id, sample)
@@ -47,12 +51,17 @@ export function createFreezer({ app, audio, make, ready, importSample, store, st
           await audio.provide(id)
         }
         status('')
-        while ((used = app.done([...made.keys()])) === 2) await new Promise((resolve) => later(resolve, DRAG_MS))
+        do {
+          returns?.signal.throwIfAborted()
+          used = app.done([...made.keys()])
+          if (used === 2) await new Promise((resolve) => later(resolve, DRAG_MS))
+        } while (used === 2)
       } catch (error) {
         status('')
-        report(`The audio could not be made: ${error.message}.`)
+        if (error.name !== 'AbortError') report(`The audio could not be made: ${error.message}.`)
       } finally {
-        if (!used) {
+        returns?.close()
+        if (used !== 1) {
           app.done([])
           for (const id of made.keys()) {
             audio.dropSample(id)

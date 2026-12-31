@@ -1,0 +1,59 @@
+/// Teaches the noise remover its noise: a second of the sound that goes into it, as the engine measures it for the open
+/// effect. The levels become settings of the effect, so they are saved, undone and copied like all others.
+namespace app;
+
+// Reports of the engine, about 29 a second. The first ones still hold what sounded before.
+priv const LEARN_SKIPPED: u64 = 9
+priv const LEARN_REPORTS: u64 = 29
+
+/// What was heard so far.
+pub struct NoiseLearning {
+    /// The effect that learns, 0 for none.
+    pub device: u32 = 0
+    pub reports: u64 = 0
+    /// The levels of its bands in dB, added up.
+    pub sums: Vec<f64> = []
+}
+
+/// Begins to learn the noise with the open noise remover, or stops without a change.
+pub fn Model.learn_noise(mut m: Model) {
+    if m.learning.device != 0 { m.learning = NoiseLearning {}; m.notice = ""; return }
+    let device = m.effect_meters.device
+    if !(m.song.device(device) is .Some(x) && x.kind == catalog.LIVE_CLEAN) { m.notice = "Open a Noise remover that is on first."; return }
+    m.learning = NoiseLearning { device, sums: Vec.filled(catalog.CLEAN_BANDS.to_u64(), 0.0) }
+    m.notice = "Let a second of the noise alone be heard: play a pause, or turn on Hear input and keep quiet."
+}
+
+/// Takes a report of what goes into the open effect; see `Model.measured_effect`.
+fn Model.hear_noise(mut m: Model, device: u32, values: [f32]) {
+    if m.learning.device == 0 { return }
+    if device != m.learning.device { m.learning = NoiseLearning {}; return }
+    // Silence teaches nothing, and a second in pieces is none.
+    if values[LEVEL_IN].to_f64() <= SILENT { m.learning.reports = 0; return }
+    m.learning.reports += 1
+    if m.learning.reports <= LEARN_SKIPPED {
+        std.slice.fill(mut m.learning.sums, 0.0)
+        return
+    }
+    // Every second band of the engine is one of the effect.
+    for b in 0..m.learning.sums.len() { m.learning.sums[b] += values[BANDS_IN + 2 * b + 1].to_f64() }
+    if m.learning.reports < LEARN_SKIPPED + LEARN_REPORTS { return }
+    let sums = m.learning.sums.clone()
+    m.learning = NoiseLearning {}
+    m.song.begin()
+    for b in 0..sums.len() {
+        let level = std.f64.round(sums[b] / LEARN_REPORTS.to_f64() * 10.0) / 10.0
+        let _ = m.song.set_device_param(device, catalog.CLEAN_NOISE + b.to_u32(), std.f64.clamp(level, catalog.CLEAN_NONE, 0.0))
+    }
+    let _ = m.song.set_device_param(device, catalog.CLEAN_FOLLOW, 0.0)
+    m.song.commit()
+    m.notice = "The noise is learned. Turn Follow on to let the effect find it by itself."
+}
+
+priv fn draw_learning(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let learns = m.learning.device == x.id
+    let none = x.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0 && x.params[catalog.CLEAN_NOISE.to_u64()..].all({ level => level == catalog.CLEAN_NONE })
+    if none && x.on && !learns && m.w >= 1100.0 { line(mut v, "ask", "No noise learned yet.", 11.0, 0, TEXT) }
+    button(mut v, "learn", if learns { "Listening…" } else { "Learn noise" }, if !x.on { .Off } else if learns { .On } else { .Plain }, 86.0, 23.0, false, Msg.LearnNoise)
+    v.describe(0, "Learns the noise from a second in which nothing else is heard")
+}

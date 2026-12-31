@@ -1,0 +1,149 @@
+/// First reflections from six faces, then a diffuse tail with three decay times.
+namespace convolve
+
+@derive(Copy, Eq)
+priv enum Colour { Room, Plate, Spring, Gate, Reverse, Speaker }
+
+@derive(Copy)
+priv struct Space {
+    metres: [f64; 3]
+    absorption: f64
+    // Seconds to lose 60 dB at low, middle and high frequencies.
+    seconds: [f64; 3]
+    colour: Colour = .Room
+}
+
+// Order after Recording in catalog.ROOM_NAMES. For a plate or spring the
+// dimensions describe its enclosure, for a forest the gaps between trees.
+priv const SPACES: [Space; 20] = [
+    Space { metres: [4.2, 3.6, 2.4], absorption: 0.26, seconds: [0.51, 0.39, 0.26] }
+    Space { metres: [3.1, 2.2, 2.7], absorption: 0.06, seconds: [0.77, 0.89, 0.75] }
+    Space { metres: [2.8, 2.1, 2.3], absorption: 0.72, seconds: [0.30, 0.18, 0.10] }
+    Space { metres: [5.0, 2.6, 16.0], absorption: 0.12, seconds: [1.63, 1.47, 1.20] }
+    Space { metres: [36.0, 17.0, 20.0], absorption: 0.09, seconds: [4.50, 4.00, 2.44] }
+    Space { metres: [12.0, 8.0, 5.4], absorption: 0.25, seconds: [1.02, 0.87, 0.60] }
+    Space { metres: [20.0, 14.0, 9.0], absorption: 0.23, seconds: [1.76, 1.48, 1.09] }
+    Space { metres: [32.0, 21.0, 14.0], absorption: 0.18, seconds: [2.80, 2.54, 1.90] }
+    Space { metres: [22.0, 13.0, 8.0], absorption: 0.81, seconds: [0.98, 0.61, 0.28] }
+    Space { metres: [85.0, 6.0, 5.0], absorption: 0.08, seconds: [2.51, 2.13, 1.68] }
+    Space { metres: [2.0, 1.0, 0.3], absorption: 0.08, seconds: [1.18, 1.84, 2.11], colour: .Plate }
+    Space { metres: [2.4, 1.3, 0.4], absorption: 0.39, seconds: [2.62, 1.74, 0.70], colour: .Plate }
+    Space { metres: [0.26, 0.08, 0.06], absorption: 0.20, seconds: [0.49, 0.78, 0.52], colour: .Spring }
+    Space { metres: [0.48, 0.11, 0.07], absorption: 0.17, seconds: [1.12, 1.89, 1.34], colour: .Spring }
+    Space { metres: [7.0, 5.0, 3.4], absorption: 0.21, seconds: [2.10, 2.30, 1.62], colour: .Gate }
+    Space { metres: [9.0, 6.0, 4.2], absorption: 0.28, seconds: [1.30, 1.08, 0.90], colour: .Reverse }
+    Space { metres: [0.45, 0.22, 0.26], absorption: 0.55, seconds: [0.10, 0.14, 0.07], colour: .Speaker }
+    Space { metres: [0.17, 0.06, 0.04], absorption: 0.78, seconds: [0.05, 0.08, 0.04], colour: .Speaker }
+    Space { metres: [6.0, 4.2, 2.2], absorption: 0.17, seconds: [1.07, 0.88, 0.53] }
+    Space { metres: [15.0, 12.0, 23.0], absorption: 0.11, seconds: [2.11, 2.61, 2.38] }
+]
+
+priv fn room_frames(index: u32, hz: f64) -> u64 {
+    let s = SPACES[index.to_u64() - 4]
+    let t = if s.colour == .Gate { 0.28 } else { std.f64.max(s.seconds[0], std.f64.max(s.seconds[1], s.seconds[2])) }
+    (t * hz).to_u64()
+}
+
+@derive(Copy)
+priv struct Echo { at: u64 = 0, level: f64 = 0.0 }
+
+@derive(Copy)
+priv struct Ring {
+    b: f64 = 0.0
+    a: f64 = 0.0
+    z1: f64 = 0.0
+    z2: f64 = 0.0
+    gain: f64 = 0.0
+    step: f64 = 0.0
+}
+
+priv struct Reflections {
+    echoes: [Echo; 6] = [Echo {}; 6]
+    next: u64 = 0
+    bands: [Ring; 3] = [Ring {}; 3]
+    seed: u64 = 0
+    start: u64 = 0
+    frames: u64 = 0
+    fade: u64 = 0
+    spring: u64 = 0
+}
+
+priv fn reflections(index: u32, hz: f64, side: u64) -> Reflections {
+    let s = SPACES[index.to_u64() - 4]
+    let r = Reflections { frames: room_frames(index, hz), seed: 7001 * index.to_u64() + side + 1 }
+    let source = [0.36f64, 0.42, 0.48]
+    let ear = [0.60f64, if side == 0 { 0.44 } else { 0.56 }, 0.52]
+    let power = 0.0f64
+    for face in 0..6u64 {
+        // Reflect the source through one wall. Sum squared distances to the listener.
+        let square = 0.0f64
+        for k in 0..3u64 {
+            let image = if face / 2 == k { 2.0 * (face % 2).to_f64() - source[k] } else { source[k] }
+            let d = (ear[k] - image) * s.metres[k]
+            square += d * d
+        }
+        let distance = std.f64.sqrt(square)
+        let level = 1.0 / distance
+        let at = (hz * distance / 343.0).to_u64()
+        let j = face
+        while j > 0 && r.echoes[j - 1].at > at { r.echoes[j] = r.echoes[j - 1]; j -= 1 }
+        r.echoes[j] = Echo { at, level }
+        power += level * level
+    }
+    if s.colour == .Reverse {
+        for i in 0..3u64 {
+            let a = r.echoes[i]
+            r.echoes[i] = r.echoes[5 - i]
+            r.echoes[5 - i] = a
+        }
+        for e in mut r.echoes { e.at = r.frames - 1 - e.at }
+    }
+    let early = (1.0 - s.absorption) * if s.colour == .Room { 0.22 } else { 0.045 }
+    for e in mut r.echoes { e.level *= std.f64.sqrt(early / power) }
+    r.start = if s.colour == .Reverse { 0 } else { r.echoes[0].at }
+    if s.colour == .Gate { r.fade = (hz * 0.005).to_u64() }
+    if s.colour == .Spring { r.spring = (hz * s.metres[0] * 0.075).to_u64() }
+    let q = match s.colour { .Plate => 1.8f64, .Spring => 4.5, .Speaker => 2.8, _ => 0.78 }
+    let weights = if s.colour == .Speaker { [0.01f64, 0.97, 0.02] } else { [0.17f64, 0.38, 0.45] }
+    let centres = [185.0f64, if index == 21 { 1690.0 } else { 1000.0 }, std.f64.min(hz * 0.38, 4900.0)]
+    for k in 0..3u64 {
+        let w = std.f64.TAU * centres[k] / hz
+        let alpha = std.f64.sin(w) / (2.0 * q)
+        let b = alpha / (1.0 + alpha)
+        let step = std.f64.exp(-std.f64.ln(1000.0) / (hz * s.seconds[k]))
+        let last = std.f64.exp(-std.f64.ln(1000.0) * (r.frames - r.start).to_f64() / (hz * s.seconds[k]))
+        // The bandpass has energy b. White noise has variance 1/3.
+        // The short, narrow telephone response loses about 1.5 dB while the filter starts.
+        let target = if index == 21 { 0.90f64 } else { 0.64 }
+        let gain = std.f64.sqrt((target - early) * weights[k] * 3.0 * (1.0 - step * step) / (b * (1.0 - last * last)))
+        let reverse = s.colour == .Reverse
+        r.bands[k] = Ring {
+            b, a: 2.0 * std.f64.cos(w) / (1.0 + alpha)
+            gain: if reverse { gain * last / step } else { gain }
+            step: if reverse { 1.0 / step } else { step }
+        }
+    }
+    r
+}
+
+priv fn room_sample(mut r: Reflections, i: u64) -> f32 {
+    if i < r.start { return 0.0 }
+    let total = 0.0f64
+    for band in mut r.bands {
+        r.seed = r.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+        let x = ((r.seed >> 40).to_f64() / 8_388_608.0 - 1.0) * band.b
+        let y = x + band.z1
+        band.z1 = band.a * y + band.z2
+        band.z2 = (2.0 * band.b - 1.0) * y - x
+        total += y * band.gain
+        band.gain *= band.step
+    }
+    // Repeated bursts as the wave travels back and forth along the spring.
+    if r.spring > 0 { total *= 1.62 - 1.45 * ((i - r.start) % r.spring).to_f64() / r.spring.to_f64() }
+    if r.frames - i <= r.fade { total *= (r.frames - i - 1).to_f64() / r.fade.to_f64() }
+    while r.next < 6 && r.echoes[r.next].at == i {
+        total += r.echoes[r.next].level
+        r.next += 1
+    }
+    total.to_f32()
+}

@@ -13,13 +13,15 @@ pub struct DawprojectImport {
     /// Unique safe archive paths requested by audio clips, in order.
     pub files: Vec<str>
     pub found: Vec<bool>
+    pub parts: Vec<renoise.Part> = []
+    pub instruments: Vec<Vec<renoise.Zone>> = []
     pub page: u64 = 0
     pub importing: bool = false
 }
 
 /// Actions of the DAWproject picker and preview dialog.
 @derive(Copy, Eq)
-pub enum DawprojectMsg { Choose, Page { page: u64 }, Build }
+pub enum DawprojectMsg { Choose, Renoise, Page { page: u64 }, Build }
 
 /// One audio item the host should pack when saving a `.dawproject` archive.
 @derive(std.Json)
@@ -72,9 +74,12 @@ priv struct DawprojectExportPlan {
     rate: u32
     audio: Vec<DawprojectExportAudio> = []
     renders: Vec<DawprojectExportRender> = []
+    /// What the project cannot take along, in words for the user.
+    left_out: Vec<str> = []
 }
 
 priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
+    if msg is .Renoise { m.ask(EFF_DAWPROJECT_OPEN, 1.0); return }
     if msg is .Choose { m.ask(EFF_DAWPROJECT_OPEN, 0.0); return }
     let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return }
     if !x.importing {
@@ -97,6 +102,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
 pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import a project"); return false }
+    if name.ends_with(".xrns") { return m.open_renoise(name, data) }
     let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
         m.notice = "Cannot import $name. $reason."
         return false
@@ -153,7 +159,8 @@ pub fn Model.build_dawproject(mut m: Model, ids: [u32]) -> bool {
 
 /// Serializes the current project to DAWproject `project.xml`.
 pub fn Model.export_dawproject_xml(m: Model) -> str {
-    dawproject.write_project(session_to_dawproject(m.song))
+    let lost = DawprojectLost {}
+    dawproject.write_project(session_to_dawproject(m.song, mut lost))
 }
 
 /// Returns JSON describing the audio clips and renderable tracks for saving a `.dawproject` archive.
@@ -200,8 +207,10 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         }
     }
     let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+    let lost = DawprojectLost {}
+    let _ = session_to_dawproject(m.song, mut lost)
     std.json.encode(DawprojectExportPlan {
-        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders
+        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders, left_out: export_notes(lost)
     })
 }
 
@@ -378,6 +387,7 @@ priv fn dawproject_limits(p: dawproject.Project) -> Vec<str> {
             if c.gain < 0.0 || c.gain > session.MAX_GAIN { bad_level = true }
         }
     }
+    for note in dawproject_mix(p).notes { notes.push(note.clone()) }
     if bad_level { notes.push("Levels outside Bloodline’s range are limited.") }
     if bad_sig { notes.push("Time signatures with more than 16 notes in a bar are left out.") }
     notes
@@ -451,10 +461,8 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     let p = x.project
     let base_bpm = clamp_bpm(p.bpm)
     let base = session.Signature.new(p.numerator, p.denominator) ?? session.Signature { bar: 0, beats: 4 }
-    let master_gain = 1.0
-    for t in p.tracks {
-        if t.kind == dawproject.MASTER { master_gain = clamp_gain(t.gain) }
-    }
+    let mix = dawproject_mix(p)
+    let rows = [t.id for t in mix.tracks]
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
@@ -462,59 +470,22 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         loop_on: false
         loop_start: 0.0
         loop_end: base.long() * 4.0
-        master_gain
-        tracks: []
-        clips: []
+        master_gain: mix.main_gain
+        tracks: mix.tracks.clone()
+        main_effects: mix.main_effects.clone()
+        main_lanes: mix.main_lanes.clone()
     }
     if !m.song.arrange(move arr) {
         m.song.cancel()
         return false
     }
 
-    // Create groups, returns, and tracks in file order and remember each mapped session track id.
+    // The id in the song of each track of the file.
     let mapped = Vec.filled(p.tracks.len(), 0u32)
-    for i in 0..p.tracks.len() {
-        let t = p.tracks[i]
-        if t.kind == dawproject.MASTER { continue }
-        let label = if t.name.trim().is_empty() {
-            if t.kind == dawproject.GROUP { "Group" } else if t.kind == dawproject.RETURN { "Return" } else { "Track" }
-        } else { t.name.clone() }
-        let created = if t.kind == dawproject.GROUP { m.song.add_group(label) }
-            else if t.kind == dawproject.RETURN { m.song.add_return(label) }
-            else { m.song.add_track(label) }
-        let .Some(id) = created else { m.song.cancel(); return false }
-        mapped[i] = id
-        m.song.set_track_colour(id, dawproject_colour(t.colour, i))
-        let g = clamp_gain(t.gain)
-        if g != 1.0 { m.song.set_track_gain(id, g) }
-        let pan = clamp_pan(t.pan)
-        if pan != 0.0 { m.song.set_track_pan(id, pan) }
-        if t.mute { m.song.set_track_mute(id, true) }
-        if t.solo && t.kind != dawproject.RETURN { m.song.set_track_solo(id, true) }
-    }
-
-    // Wire group parenting.
-    for i in 0..p.tracks.len() {
-        let t = p.tracks[i]
-        if mapped[i] == 0 || t.kind == dawproject.RETURN { continue }
-        if t.parent is .Some(pi) && pi < mapped.len() && mapped[pi] != 0 && p.tracks[pi].kind == dawproject.GROUP {
-            let _ = m.song.set_track_group(mapped[i], mapped[pi])
-        }
-    }
-
-    // Wire sends to return channels.
-    for i in 0..p.tracks.len() {
-        let t = p.tracks[i]
-        let from_id = mapped[i]
-        if from_id == 0 { continue }
-        for s in t.sends {
-            if s.to >= mapped.len() { continue }
-            let to_id = mapped[s.to]
-            if to_id == 0 || p.tracks[s.to].kind != dawproject.RETURN { continue }
-            if m.song.set_send(from_id, to_id, clamp_gain(s.gain)) && s.pre {
-                let _ = m.song.set_send_before(from_id, to_id, true)
-            }
-        }
+    let made = m.song.project().tracks
+    for k in 0..std.num.min(rows.len(), made.len()) { mapped[rows[k].to_u64() - 1] = made[k].id }
+    if !x.parts.is_empty() {
+        for i in 0..mapped.len() { if mapped[i] != 0 { place_renoise(mut m, x, i, mapped[i], ids) } }
     }
 
     // Apply tempo changes and time signatures.
@@ -607,7 +578,7 @@ priv fn dawproject_end_beat(p: session.Project) -> f64 {
     end
 }
 
-priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
+priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -> dawproject.Project {
     let p = song.project()
     let base_bpm = p.bpm.start()
     let sigs = p.beats_per_bar.signatures()
@@ -664,13 +635,16 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
                 if track_ids[j] == t.group { tracks[i].parent = .Some(j) }
             }
         }
+        let sends: Vec<u32> = []
         for s in t.sends {
             for j in 0..track_ids.len() {
                 if track_ids[j] == s.to {
+                    sends.push(s.id)
                     tracks[i].sends.push(dawproject.Send { to: j, gain: clamp_gain(s.gain), pre: s.before })
                 }
             }
         }
+        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen_ids.view_of().any({ id => id == t.id }), mut lost)
     }
 
     for c in p.clips {
@@ -711,9 +685,9 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
         }
     }
 
-    tracks.push(dawproject.Track {
-        id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain)
-    })
+    let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
+    export_mix(mut main, p.main_effects, p.main_lanes, [], false, mut lost)
+    tracks.push(main)
 
     dawproject.Project {
         title: if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }

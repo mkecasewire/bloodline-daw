@@ -1,0 +1,16 @@
+/// Screen and paper use the same spelling, parts and bar boundaries as the MusicXML writer.
+namespace app;
+
+priv const SHOW_SHEET: u32 = 252
+
+pub fn Model.show_sheet(mut m: Model) {
+    let song = m.midi_song(.Song, true)
+    if song.tracks.is_empty() { m.notice = "There are no notes to show."; return }
+    let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
+        .Ok(s) => move s
+        .Err(e) => { m.notice = score.Error.reason(e); return }
+    }
+    let times: Vec<f64> = [session.beats_to_seconds(b.start.to_f64() / score.TICKS.to_f64(), m.bpm()) for b in built.bars]
+    m.sheet_file = engrave.pages(built, times)
+    m.ask(SHOW_SHEET, 0.0)
+}

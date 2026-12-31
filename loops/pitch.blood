@@ -1,0 +1,134 @@
+/// The one pitch of a held or plucked note.
+namespace loops
+
+// Listening longer does not make the pitch clearer.
+priv const PITCH_S: f64 = 3.0
+// Places where the pitch is measured once more, more exactly, and the length of the sound compared there, in seconds.
+priv const CHECKS: u64 = 24
+priv const CHECK_S: f64 = 0.02
+
+priv fn key_of(hz: f64) -> f64 { 69.0 + 12.0 * std.f64.log2(hz / 440.0) }
+
+priv fn pitch_of(rate: f64, left: [f32], right: [f32], start: u64) -> Option<Pitch> {
+    let end = std.num.min(left.len(), start + (PITCH_S * rate).to_u64())
+    let (l, r) = (left[start..end], if right.is_empty() { right } else { right[start..end] })
+    let t = Take { rate, left, right, from: start, to: end }
+    // The tracker hears well from 37 to about 2,300 Hz. Played slower or faster, the highest and lowest keys are in its reach.
+    let heard: Option<f64> = .None
+    let (first, last): (f64, f64) = if strongest(t) > 1800.0 && rate >= 16_000.0 { (0.5, 1.0) } else { (1.0, 2.0) }
+    for speed in [first, last] { if heard.is_none() { heard = held_pitch(rate, speed, l, r) } }
+    let .Some(rough) = heard else { return .None }
+    let hz = octave_up(t, exactly(t, exactly(t, rough, 0.25 * CHECK_S), CHECK_S))
+    if !has_low_partials(t, hz) { return .None }
+    hz = exactly(t, hz, CHECK_S)
+    let pitch = key_of(hz)
+    let key = std.f64.round(pitch)
+    if !(key >= 0.0 && key <= 127.0) { return .None }
+    .Some(Pitch { hz, key: key.to_u8(), cents: (pitch - key) * 100.0 })
+}
+
+// The pitch that sounds most of the time, or `.None` for a melody or noise. The sound is taken to be `speed` times as fast.
+priv fn held_pitch(rate: f64, speed: f64, left: [f32], right: [f32]) -> Option<f64> {
+    let .Some(r) = move transcribe.Recording.new((rate * speed).to_f32()) else { return .None }
+    let taken = if right.is_empty() { r.mono(left) } else { r.stereo(left, right) }
+    if !taken { return .None }
+    let curve = transcribe.pitch_curve(r)
+    let keys = [key_of(p.hz / speed) for p in curve if p.hz > 0.0 && p.confidence > 0.5]
+    // Unvoiced for too long, or too short to tell.
+    if keys.len() < 8 || keys.len() * 4 < curve.len() { return .None }
+    keys.sort_by { a, b => a.cmp(b) }
+    let middle = keys[keys.len() / 2]
+    let sum: f64 = 0.0
+    let near: u64 = 0
+    // Vibrato swings to both sides of the pitch.
+    for k in keys { if std.f64.abs(k - middle) < 1.0 { sum += k; near += 1 } }
+    if near * 10 < keys.len() * 8 { return .None }
+    .Some(440.0 * std.f64.exp2((sum / near.to_f64() - 69.0) / 12.0))
+}
+
+// Above 2,300 Hz the tracker hears two or more waves as one. Compares the sound after a few of the shorter waves, but never
+// after a whole number of the longer ones.
+priv fn octave_up(t: Take, hz: f64) -> f64 {
+    for times in [4u64, 3, 2] {
+        let higher = hz * times.to_f64()
+        if higher < 2000.0 || higher > 0.4 * t.rate { continue }
+        let wave = t.rate / higher
+        let (lag, miss) = (0u64, 1.0f64)
+        for k in 1..12u64 {
+            let l = k.to_f64() * wave
+            let off = std.f64.abs(l - std.f64.round(l))
+            if k % times != 0 && (times != 4 || k % 2 != 0) && off < miss { miss = off; lag = std.f64.round(l).to_u64() }
+        }
+        let width = (CHECK_S * t.rate).to_u64()
+        if t.from + lag + width > t.to { return hz }
+        let at = t.from + (t.to - t.from - lag - width) / 4
+        if alikeness(t, at, at + lag, width) > 0.97 { return higher }
+    }
+    hz
+}
+
+// The power at `n / 2` frequencies, `rate / n` apart, a quarter into the sound.
+priv fn spectrum(t: Take, n: u64) -> Vec<f64> {
+    let window = audio.hann_window(n)
+    let (re, im): (Vec<f32>, Vec<f32>) = (Vec.filled(n, 0.0), Vec.filled(n, 0.0))
+    let count = std.num.min(n, t.to - t.from)
+    let from = t.from + (t.to - t.from - count) / 4
+    for i in 0..count {
+        re[i] = t.left[from + i] * window[i]
+        if !t.right.is_empty() { im[i] = t.right[from + i] * window[i] }
+    }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    Vec.from_fn(n / 2) { k =>
+        let m = (n - k) % n
+        (re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]).to_f64()
+    }
+}
+
+priv fn strongest(t: Take) -> f64 {
+    let power = spectrum(t, 4096)
+    let best: u64 = 0
+    for k in 1..power.len() { if power[k] > power[best] { best = k } }
+    best.to_f64() * t.rate / 4096.0
+}
+
+// Chords repeat like a very low note of which only high partials sound.
+priv fn has_low_partials(t: Take, hz: f64) -> bool {
+    let n: u64 = 1024
+    while n.to_f64() < 8.0 * t.rate / hz { n *= 2 }
+    let power = spectrum(t, n)
+    let (low, all) = (0.0f64, 0.0f64)
+    for k in 1..power.len() {
+        all += power[k]
+        if k.to_f64() * t.rate / n.to_f64() < 3.5 * hz { low += power[k] }
+    }
+    low > 0.003 * all
+}
+
+// Measures how far apart equal waves are, over as many as fit into some seconds, at many places, and takes the average. The
+// longer that is, the more exact, but the pitch must be known better to begin with.
+priv fn exactly(t: Take, hz: f64, seconds: f64) -> f64 {
+    let width = std.num.max((CHECK_S * t.rate).to_u64(), (t.rate / hz).to_u64())
+    let waves = std.num.max(1.0, std.f64.round(seconds * hz))
+    let lag = std.f64.round(waves * t.rate / hz).to_u64()
+    // Half a semitone, but never as far as the next wave.
+    let reach = std.num.clamp(std.num.min(0.03 * lag.to_f64(), 0.4 * t.rate / hz), 1.0, 1000.0).to_u64() + 1
+    let need = width + lag + reach + 1
+    if t.from + need >= t.to { return hz }
+    let (notes, count) = (0.0f64, 0.0f64)
+    for i in 0..CHECKS {
+        let at = t.from + (t.to - t.from - need) * i / CHECKS
+        let best = lag - reach
+        let most = -2.0f64
+        for l in lag - reach..=lag + reach {
+            let x = alikeness(t, at, at + l, width)
+            if x > most { most = x; best = l }
+        }
+        if best == lag - reach || best == lag + reach { continue }
+        let (before, after) = (alikeness(t, at, at + best - 1, width), alikeness(t, at, at + best + 1, width))
+        let round = before + after - 2.0 * most
+        let shift = if round < 0.0 { (before - after) / (2.0 * round) } else { 0.0 }
+        notes += std.f64.log2(waves * t.rate / (best.to_f64() + shift))
+        count += 1.0
+    }
+    if count > 0.0 { std.f64.exp2(notes / count) } else { hz }
+}

@@ -54,5 +54,8 @@ struct Pipe {
 	void close ();
 };
 
+/** Where the maker may have described the classes in a VST3 bundle. */
+std::string description_path (const std::string& path);
+
 /** Runs as the process of one plugin, or of one file while scanning. Returns the exit code. */
 int run_helper (Pipe& pipe, const std::vector<std::string>& arguments);

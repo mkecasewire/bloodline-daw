@@ -10,19 +10,25 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
         let pad = ui.Insets { left: 11.0, top: 0.0, right: 10.0, bottom: 0.0 }
         v.row("title", ui.Box { h: px(RULER_H - 1.0), align: .Center, justify: .SpaceBetween, pad, style: panel }) { mut v =>
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+            let wide = m.heads_w() == HEADS_W
             // There is no room for both.
-            if !p.tracks.view_of().any({ t => t.solo }) { if p.tracks.is_empty() || m.heads_w() == HEADS_W || m.reduced() { v.text("text", "Tracks", title) } } else { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
+            if !p.tracks.view_of().any({ t => t.solo }) { if wide && !p.tracks.is_empty() {
+                button(mut v, "views", "Tracks…", if m.views_h() > 0.0 { .On } else { .Plain }, 56.0, 22.0, false, Msg.Views { msg: .Toggle })
+                v.describe(if m.views_h() > 0.0 { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows only the tracks you choose, or all again")
+            } else if p.tracks.is_empty() || m.reduced() { v.text("text", "Tracks", title) } } else { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
             if !p.tracks.is_empty() && !m.reduced() {
                 let on = !m.autos.heights.is_empty()
                 button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
                 draw_carry(mut v, m)
-                draw_write(mut v, m, 22.0)
+                draw_write(mut v, m, 22.0, m.w, LANES_Y)
             }
         }
         let rule = fill(mut v, RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
         draw_chords_head(mut v, m)
+        draw_views_head(mut v, m)
+        draw_lyrics_head(mut v, m)
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("tracks", ui.Box { h: .Fill, style: clip }) { mut v =>
             let rows = m.rows()
@@ -67,6 +73,9 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
+        // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
+        let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)
+        if seen < 18.0 && m.drag.is_none() { return }
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })

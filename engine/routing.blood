@@ -27,7 +27,7 @@ priv struct Tap {
     delay: u64 = 0
 }
 
-// Short plans carry all the controls but may not change the routing graph.
+// Short plans carry all the controls but may not change the routing graph or how late an effect is.
 priv fn same_material(a: Plan, b: Plan) -> bool {
     if a.material != b.material || a.bpm != b.bpm || a.devices != b.devices { return false }
     if a.tracks.len() != b.tracks.len() || a.sends.len() != b.sends.len() { return false }

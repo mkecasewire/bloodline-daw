@@ -12,6 +12,8 @@ const PIECE_SECONDS = 0.5
 // Rounds of a loop: the most a clip can have, and the shortest last one that counts.
 const MAX_TAKES = 999
 const LEAST_TAKE_SECONDS = 0.25
+// What is kept after the second mark, so that the end of the take can be moved.
+const AFTER_MARK_SECONDS = 1
 // The page goes on without the end of a recording once this many checks in a row, this far apart, saw nothing arrive.
 // One long wait would not do: after a freeze its timer can run before the sound that is waiting for the page.
 const QUIET_CHECKS = 4
@@ -624,7 +626,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     input?.monitor?.gain.setTargetAtTime(on ? 1 : 0, context.currentTime, 0.01)
   }
 
-  async function playTest() {
+  // With an input selection, keep ten seconds for a microphone check. Neither test goes to rescue storage.
+  async function playTest(use, signal) {
     const sound = testSound(rate)
     const buffer = new AudioBuffer({ length: sound.length, sampleRate: rate })
     buffer.copyToChannel(sound, 0)
@@ -632,13 +635,44 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     const source = new AudioBufferSourceNode(context, { buffer })
     source.connect(context.destination)
     source.start(from / rate)
-    begin(from)
+    begin(from, null, use)
     const mine = take
-    end(from + sound.length + Math.ceil(MAX_DELAY_SECONDS * rate))
-    const { channels } = await collect(mine)
-    source.disconnect()
-    if (mine.interrupted || mine.audio.from !== from) return null
-    return findDelay(channels, rate)
+    end(from + (use ? 10 * rate : sound.length + Math.ceil(MAX_DELAY_SECONDS * rate)))
+    const cancel = () => {
+      source.stop()
+      if (!mine.over) cut()
+    }
+    signal?.addEventListener('abort', cancel)
+    try {
+      const { channels } = await collect(mine)
+      if (mine.interrupted || mine.audio.from !== from) return null
+      return channels
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+      source.disconnect()
+    }
+  }
+
+  async function measure(use, signal) {
+    requireReady()
+    if (!input.track) throw Error('Choose an input first.')
+    if (use?.some(channel => channel >= input.channels)) throw Error('Choose an input that is available.')
+    const settings = input.track.getSettings()
+    measuring = true
+    setMonitor(false)
+    try {
+      const channels = await playTest(use, signal)
+      if (use) {
+        if (!channels) throw Error('The microphone check stopped. Check the input and try again.')
+        return { channels, settings, rate }
+      }
+      const frames = channels && findDelay(channels, rate)
+      if (frames === null) throw Error(NOT_HEARD)
+      return frames / rate
+    } finally {
+      measuring = false
+      setMonitor(monitoring)
+    }
   }
 
   return {
@@ -659,6 +693,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
     /** Whether an input is open. */
     opened: () => !!input?.track,
+    inputChannels: () => input?.channels ?? 0,
 
     /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
     async song(channels) {
@@ -731,20 +766,10 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * seconds, or throws if the sound was not clearly heard. Move recordings earlier by this much. Through the air, it
      * includes about 3 ms for each metre between speaker and microphone.
      */
-    async measureLatency() {
-      requireReady()
-      if (!input.track) throw Error('Choose an input first.')
-      measuring = true
-      setMonitor(false)
-      try {
-        const frames = await playTest()
-        if (frames === null) throw Error(NOT_HEARD)
-        return frames / rate
-      } finally {
-        measuring = false
-        setMonitor(monitoring)
-      }
-    },
+    measureLatency: () => measure(),
+
+    /** Checks the chosen input for ten seconds. Aborting the signal stops the sound and the capture. */
+    checkInput: (use, signal) => measure(use, signal),
   }
 }
 
@@ -756,10 +781,14 @@ const engineFrame = (seconds, rate) => Math.floor(seconds * rate + 0.5001)
  * frame `played`. `loop` is `{ start, end }` in seconds if the song went round it, each round being a take. Returns what
  * `app_take` needs, `{ offset, pass, takes, take }`, and as `end` where the recording should end: after a whole round.
  * `take` is the last round that was played to its end. With one take, `pass` is 0.
+ * `marks` is `{ start, end }` in seconds from the start of the song if the take is only what lies between them: then a round
+ * counts if it came past the first mark, and is played to its end at the second. A recording that never came there ends where it starts.
  */
-export function findTakes({ from, end, played, loop, rate }) {
+export function findTakes({ from, end, played, loop, rate, marks = null }) {
   const one = { offset: (played - from) / rate, pass: 0, takes: 1, take: 0, end }
-  if (!loop || !Number.isFinite(played)) return one
+  if (!Number.isFinite(played)) return one
+  if (marks) return findMarked(one, { end, played, loop, rate, marks })
+  if (!loop) return one
   const pass = engineFrame(loop.end, rate) - engineFrame(loop.start, rate)
   const full = Math.floor((end - played) / pass)
   if (full < 1) return one
@@ -771,14 +800,36 @@ export function findTakes({ from, end, played, loop, rate }) {
   return { ...fitted, offset: one.offset + (gone * pass) / rate, pass: pass / rate, takes: takes - gone, take: full - 1 - gone }
 }
 
+function findMarked(one, { end, played, loop, rate, marks }) {
+  const least = Math.min(marks.start + LEAST_TAKE_SECONDS, marks.end) * rate
+  const tail = AFTER_MARK_SECONDS * rate
+  const pass = loop ? engineFrame(loop.end, rate) - engineFrame(loop.start, rate) : Infinity
+  const full = Math.floor((end - played) / pass)
+  const rest = end - played - (full && full * pass)
+  const takes = full + (rest >= least ? 1 : 0)
+  if (!takes) return { ...one, end: Math.floor(played) }
+  if (takes === 1) return { ...one, end: Math.floor(Math.min(end, played + marks.end * rate + tail)) }
+  const last = rest >= marks.end * rate ? takes - 1 : full - 1
+  const gone = Math.max(0, takes - MAX_TAKES)
+  // The last round is whole, and a little of the next one follows if there is any.
+  const whole = Math.ceil(played + takes * pass)
+  return {
+    end: Math.max(whole, Math.floor(Math.min(end, whole + tail))),
+    offset: one.offset + (gone * pass) / rate,
+    pass: pass / rate,
+    takes: takes - gone,
+    take: last - gone,
+  }
+}
+
 /**
  * Records a take of the song: starts `recorder` at once, then the song through `count()`, which resolves to the context's
  * `{ frame, latency }` of its first frame (see `count` in audio.js). `delay()` is the time in seconds from playing a sound
- * to having it recorded. `loop` is as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
+ * to having it recorded. `loop` and `marks` are as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
  * gets `{ rate, played, loop }` once the song is counted in, and `piece(frame, channels)` the sound. `use` lists the channels to
  * record, as in `start` of the recorder. With `sound`, the song is left alone and the take starts with its first sound.
  */
-export function startTake(recorder, rate, count, delay, { loop = null, keep = null, use, sound = false } = {}) {
+export function startTake(recorder, rate, count, delay, { loop = null, marks = null, keep = null, use, sound = false } = {}) {
   // Pieces that came before the song was counted in.
   let early = []
   // The song is recorded in the frame in which it sounds, so it must not begin before the recording has.
@@ -809,11 +860,65 @@ export function startTake(recorder, rate, count, delay, { loop = null, keep = nu
     async stop() {
       const { channels, startTime } = await recorder.stop(undefined, (end) => {
         // Only once: after a failure this is asked again with the end it gave.
-        found ??= findTakes({ from: 0, end, played, loop, rate })
+        found ??= findTakes({ from: 0, end, played, loop, rate, marks })
         return found.end
       })
       const { pass, takes, take, offset } = found
       return { rate, channels, startTime, pass, takes, take, offset: offset - startTime }
     },
+  }
+}
+
+// Allow the largest MIDI advance (500 ms) and the scheduler's lead time, then leave a second for releases.
+const COUNT = 0.65
+const TAIL = 1
+
+/** Clock time to record one synth, excluding setup and storing the result. */
+export const returnSeconds = ({ start, end }, delay) => COUNT + end - start + TAIL + delay
+
+/** Capture a real-time hardware part. Only the active stretch goes to the device. Frozen audio begins at song zero. */
+export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress,
+  wait = () => new Promise(resolve => setTimeout(resolve, 20)) }) {
+  const rate = context.sampleRate
+  const first = Math.round(row.start * rate)
+  const frames = Math.round((row.end + TAIL) * rate)
+  const frame = Math.round((context.currentTime + COUNT) * rate)
+  const until = (frame + frames - first) / rate + delay
+  signal.throwIfAborted()
+  const take = startTake(recorder, rate, async () => ({ frame, latency: 0 }), () => delay, { use: channels })
+  let player, stopped = false
+  try {
+    await take.started
+    player = midiOut.record(row.hardware, row.start, frame / rate)
+    while (context.currentTime < until) {
+      signal.throwIfAborted()
+      if (context.state !== 'running' || !recorder.recording()) throw Error('The audio input or clock stopped')
+      player.step()
+      progress?.(until - context.currentTime)
+      await wait()
+    }
+    signal.throwIfAborted()
+    player.stop()
+    player = null
+    stopped = true
+    const made = await take.stop()
+    signal.throwIfAborted()
+    const skip = Math.round(made.offset * rate)
+    if (skip < 0 || !made.channels.length || made.channels[0].length < skip + frames - first) {
+      throw Error('The recording ended too soon')
+    }
+    let heard = false
+    const sides = made.channels.map(data => {
+      const result = new Float32Array(frames)
+      const part = data.subarray(skip, skip + frames - first)
+      if (!heard) heard = part.some(value => Math.abs(value) > 1e-5)
+      result.set(part, first)
+      return result
+    })
+    if (!heard) throw Error('Nothing was heard. Check the input and output of the synth')
+    return { rate, channels: sides }
+  } finally {
+    player?.stop()
+    if (!stopped) await take.stop().catch(() => {})
   }
 }

@@ -1,0 +1,16 @@
+namespace session
+
+test "many volumes and pans are one step, and one bad number changes nothing" {
+    let s = Session.new()
+    let a = s.add_track("A") ?? 0
+    let b = s.add_track("B") ?? 0
+    let before = s.save()
+    assert !s.set_stands([Stand { track: a, gain: 0.5, pan: 0.0 }, Stand { track: b, gain: 0.0 / 0.0, pan: 0.0 }], .None) && s.save() == before
+    assert !s.set_stands([Stand { track: 999, gain: 0.5, pan: 0.0 }], .None) && !s.set_stands([], .Some(1.0 / 0.0)) && s.save() == before
+    assert s.set_stands([Stand { track: a, gain: 0.5, pan: -2.0 }, Stand { track: b, gain: 9.0, pan: 0.25, low_cut: .Some(80.0) }], .Some(0.7))
+    let p = s.project()
+    assert p.tracks[0].gain == 0.5 && p.tracks[0].pan == -1.0 && p.tracks[1].gain == MAX_GAIN && p.master_gain == 0.7
+    let cut: view Device = p.tracks[1].effects[0]
+    assert cut.on && cut.kind == catalog.EQUALISER && cut.params[catalog.BAND_SHAPE] == catalog.LOW_CUT.to_f64() && cut.params[catalog.BAND_FREQ] == 80.0
+    assert s.undo() && s.save() == before
+}

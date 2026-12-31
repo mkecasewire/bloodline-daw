@@ -1,0 +1,165 @@
+/// Names chords in every key and inversion, and shows them while playing and writing.
+namespace app;
+
+priv const CHORD_NO_KEY: Option<session.SongKey> = .None
+
+priv fn chord_in_key(tonic: u32, scale: u32) -> Option<session.SongKey> { .Some(session.SongKey { tonic, scale }) }
+
+priv fn chord_keys(pitches: [i32]) -> Vec<bool> {
+    let held = Vec.filled(128, false)
+    for p in pitches { held[p.to_u64()] = true }
+    held
+}
+
+// The name and the other name, as "Am7 or C6/A".
+priv fn chord_called(pitches: [i32], key: Option<session.SongKey>) -> str {
+    let .Some(c) = name_held(chord_keys(pitches), key) else { return "" }
+    if c.other.is_empty() { c.name } else { "${c.name} or ${c.other}" }
+}
+
+// The keys of a chord in thirds: seconds, fourths and sixths an octave up if there is a third below them.
+priv fn chord_stacked(tones: u32) -> Vec<i32> {
+    let (low, high): (Vec<i32>, Vec<i32>) = ([], [])
+    for i in 0..12u32 {
+        if (tones >> i) & 1 == 0 { continue }
+        let third = (tones >> 3) & 3 != 0
+        if third && (i == 1 || i == 2 || i == 5 || (i == 3 && (tones >> 4) & 1 == 1)) { high.push(i.to_i32() + 12) } else { low.push(i.to_i32()) }
+    }
+    for p in high { low.push(p) }
+    low
+}
+
+test "every kind of chord is found on every root and in every inversion" {
+    let kinds: Vec<(str, u32)> = []
+    for q in notes.QUALITIES {
+        let all = 0u32
+        for t in q.tones() { all = all | (1u32 << t.to_u32()) }
+        kinds.push((q.suffix(), all))
+    }
+    for (suffix, all, _) in MORE_CHORDS { kinds.push((suffix.clone(), all)) }
+    let (fewest, most) = (7u64, 2u64)
+    for (suffix, all) in kinds { for root in 0..12i32 {
+        let tones = chord_stacked(all)
+        fewest = std.num.min(fewest, tones.len())
+        most = std.num.max(most, tones.len())
+        for inversion in 0..tones.len() {
+            let pitches = [48 + root + tones[i] + if i < inversion { 24 } else { 0 } for i in 0..tones.len()]
+            let bass = pitches[0]
+            for p in pitches { bass = std.num.min(bass, p) }
+            let held = chord_keys(pitches)
+            let start = "${spelled_in(root.to_u32(), CHORD_NO_KEY)}$suffix"
+            let fits = chord_fits(held, CHORD_NO_KEY)
+            let found = fits.view_of().any({ f => if (bass - root) % 12 == 0 { f.name == start } else { f.name.starts_with("$start/") } })
+            if !found { std.test.fail_msg("$start, inversion $inversion") }
+            // With the root in the bass there is no doubt.
+            if inversion == 0 { assert name_held(held, CHORD_NO_KEY) is .Some(c) && c.name == start }
+        }
+    } }
+    assert fewest == 2 && most == 7
+}
+
+test "the names are those of notes, and a missing fifth or doubled keys change nothing" {
+    for q in notes.QUALITIES { for root in 60..72i32 {
+        let pitches = [root + t.to_i32() for t in q.tones()]
+        let plain = notes.ChordName { root: root % 12, quality: q, bass: root % 12 }.text()
+        // Without a key, notes writes sharps and this C, Db, D, Eb, E, F, F#, G, Ab, A, Bb and B.
+        if !(root % 12 is 1 | 3 | 8 | 10) { assert name_held(chord_keys(pitches), CHORD_NO_KEY) is .Some(c) && c.name == plain }
+    } }
+    assert chord_called([36, 48, 64, 67, 72], CHORD_NO_KEY) == "C"
+    assert chord_called([48, 64, 70], CHORD_NO_KEY) == "C7"
+    assert chord_called([50, 65, 72, 76], CHORD_NO_KEY).starts_with("Dm9")
+    assert chord_called([48, 55], CHORD_NO_KEY) == "C5" && chord_called([48, 53], CHORD_NO_KEY) == "F5/C"
+    assert chord_called([48, 52], CHORD_NO_KEY) == "C(no5)"
+}
+
+test "one key, a cluster and notes without a name give nothing" {
+    let few: Vec<Vec<i32>> = [[], [60], [60, 72], [60, 61], [60, 62], [60, 66], [60, 61, 62], [60, 62, 64], [59, 60, 62, 64], [60, 62, 64, 65, 67, 69, 71], [60, 61, 62, 63, 64, 65, 66], [60, 61, 66]]
+    for xs in few { assert chord_called(xs, CHORD_NO_KEY) == "" }
+}
+
+test "roots are spelled as each of the keys wants them" {
+    let major = [
+        "C D E F G A B", "Db Eb F Gb Ab Bb C", "D E F# G A B C#", "Eb F G Ab Bb C D", "E F# G# A B C# D#", "F G A Bb C D E"
+        "F# G# A# B C# D# E#", "G A B C D E F#", "Ab Bb C Db Eb F G", "A B C# D E F# G#", "Bb C D Eb F G A", "B C# D# E F# G# A#"
+    ]
+    let minor = [
+        "C D Eb F G Ab Bb", "C# D# E F# G# A B", "D E F G A Bb C", "D# E# F# G# A# B C#", "E F# G A B C D", "F G Ab Bb C Db Eb"
+        "F# G# A B C# D E", "G A Bb C D Eb F", "G# A# B C# D# E F#", "A B C D E F G", "Bb C Db Eb F Gb Ab", "B C# D E F# G A"
+    ]
+    for tonic in 0..12u32 {
+        assert std.text.join([spelled_in(tonic + s.to_u32(), chord_in_key(tonic, 0)) for s in notes.Scale.Major.intervals()], " ") == major[tonic.to_u64()]
+        assert std.text.join([spelled_in(tonic + s.to_u32(), chord_in_key(tonic, 1)) for s in notes.Scale.NaturalMinor.intervals()], " ") == minor[tonic.to_u64()]
+        // Seven tones have seven letters in every scale with the signature of a major key.
+        for scale in [4u32, 5, 6, 7, 8] {
+            let letters: Vec<u8> = []
+            for s in session.SONG_SCALES[scale.to_u64()].intervals() {
+                let letter = spelled_in(tonic + s.to_u32(), chord_in_key(tonic, scale)).byte(0)
+                assert !letters.contains(letter)
+                letters.push(letter)
+            }
+        }
+    }
+    assert chord_called([58, 62, 65], chord_in_key(5, 0)) == "Bb" && chord_called([58, 62, 65], chord_in_key(11, 0)) == "A#"
+    // The bass belongs to its chord.
+    assert chord_called([56, 59, 64], chord_in_key(0, 0)) == "E/G#" && chord_called([56, 60, 65], chord_in_key(0, 0)) == "Fm/Ab"
+    assert chord_called([56, 59, 62, 65], chord_in_key(9, 2)).starts_with("G#dim7")
+}
+
+test "of two names the likelier one in the key comes first" {
+    let same = [60i32, 64, 67, 69]
+    assert chord_called(same, chord_in_key(0, 0)) == "C6 or Am7/C" && chord_called(same, chord_in_key(9, 1)) == "Am7/C or C6"
+    assert chord_called([57, 60, 64, 67], chord_in_key(0, 0)) == "Am7 or C6/A"
+    assert chord_called([60, 62, 67], chord_in_key(0, 0)) == "Csus2 or Gsus4/C"
+    // Any tone of these can be the root; the one below the tonic leads home.
+    assert chord_called([62, 65, 68, 71], chord_in_key(0, 1)).starts_with("Bdim7/D")
+}
+
+test "held keys are named in the panel to play, and nothing is drawn while none is held" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some() && r.m.song.set_song_key(chord_in_key(5, 0))
+    choose_track(mut r.m, track)
+    r.m.use_keys(true)
+    assert r.m.played_chord(track).is_none()
+    r.redraw()
+    let rects = r.s.shell.core.fb.quads.len()
+    for p in [58u64, 62, 65] { r.m.live_play.held[p] = true }
+    r.redraw()
+    assert r.m.played_chord(track) is .Some(c) && c.name == "Bb"
+    assert r.s.shell.core.fb.quads.len() > rects
+    r.m.live_play.held = [false; 128]
+    r.redraw()
+    assert r.s.shell.core.fb.quads.len() == rects
+    for p in [36u64, 40, 43] { r.m.live_play.held[p] = true }
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some() && r.m.played_chord(track).is_none()
+}
+
+priv fn editor_chord(r: Rig) -> str { if r.m.notes is .Some(n) && n.roll.chord() is .Some(c) { c.name } else { "" } }
+
+test "the note editor names the chosen notes or those at the playhead, and the chords become a line of the song's notes" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some() && r.m.song.set_song_key(chord_in_key(5, 0))
+    let list: Vec<notes.Note> = []
+    // Bar 3: Bb, a little apart, then Gm; bar 4: a single key; bar 5: F, then its same chord again.
+    for (start, pitches) in [(0.0f64, [58i32, 62, 65]), (2.0, [55, 58, 62]), (8.0, [53, 57, 60]), (10.0, [53, 57, 60])] {
+        for i in 0..3u64 { list.push(roll_note(start + 0.03 * i.to_f64(), 2.05, pitches[i])) }
+    }
+    list.push(roll_note(5.0, 1.0, 70))
+    let clip = r.m.song.add_note_clip(track, "Keys", 8.0, 12.0, list) ?? 0
+    assert clip != 0 && r.m.song.set_notepad("Mine")
+    r.m.open_notes(clip)
+    r.redraw()
+    for (at, name) in [(8.5f64, "Bb"), (10.5, "Gm"), (13.5, ""), (17.0, "F"), (7.0, ""), (21.0, "")] {
+        r.m.with_notes { mut n => n.roll.playhead = .Some(at) }
+        assert editor_chord(r) == name
+    }
+    r.press_button("Keep chords as text")
+    assert r.m.song.notepad() == "Mine\nChords: bar 3 Bb Gm, bar 5 F"
+    assert find_bar_refs(r.m.song.notepad()) == [3, 5]
+    // The selected notes alone.
+    r.m.with_notes { mut n => n.roll.picked = [x.start < 1.0 for x in n.roll.list] }
+    assert editor_chord(r) == "Bb"
+    r.m.keep_chords()
+    assert r.m.song.notepad().ends_with("bar 5 F\nChords: bar 3 Bb")
+}

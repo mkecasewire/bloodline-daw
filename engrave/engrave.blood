@@ -1,0 +1,86 @@
+/// Staff coordinates for the page viewer. One unit is a step, two are a staff space.
+/// The browser fits columns to the chosen paper and parts without asking for the score again.
+namespace engrave
+
+@derive(std.Json)
+priv struct Head { y: i64, pitch: u8, sign: str, cross: bool, before: bool, after: bool }
+
+@derive(std.Json)
+priv struct Mark {
+    at: u64
+    voice: u64
+    value: u8
+    dots: u8
+    three: bool
+    full: bool
+    heads: Vec<Head>
+    beams: Vec<str>
+    lyric: str
+}
+
+@derive(std.Json)
+priv struct Staff { clef: str, bars: Vec<Vec<Mark>> = [], octaves: Vec<i8> = [] }
+
+@derive(std.Json)
+priv struct Dynamic { bar: u64, at: u64, text: str }
+
+@derive(std.Json)
+priv struct Part { name: str, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: Vec<Dynamic> = [] }
+
+@derive(std.Json)
+priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
+
+@derive(std.Json)
+priv struct Pages { title: str, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
+
+priv fn place(h: score.Head, top: i64, shift: i8) -> Head {
+    let sign = if !h.accidental { "" } else { match h.alter { -2 => "♭♭", -1 => "♭", 0 => "♮", 1 => "♯", _ => "♯♯" } }
+    let y = top - (h.octave.to_i64() - shift.to_i64()) * 7 - h.step.to_i64()
+    Head { y, pitch: h.pitch, sign, cross: h.shape == .Cross || h.shape == .CircleCross, before: h.tied_from, after: h.tied_to }
+}
+
+priv fn beam(b: score.Beam) -> str {
+    match b { .Begin => "begin", .Continue => "through", .End => "end", .Forward => "right", .Backward => "left" }
+}
+
+priv fn staff(s: score.Staff) -> Staff {
+    let name = match s.clef { .Treble => "treble", .Alto => "alto", .Bass => "bass", .Percussion => "drums" }
+    // The top line is F5, G4 or A3. Drums use the treble positions.
+    let top: i64 = match s.clef { .Bass => 26, .Alto => 32, _ => 38 }
+    let out = Staff { clef: name }
+    for m in s.measures {
+        let marks: Vec<Mark> = []
+        for v in 0..m.voices.len() {
+            for e in m.voices[v] {
+                let value: u8 = match e.value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
+                let lyric = if e.lyric is .Some(l) { l.text.clone() } else { "" }
+                marks.push(Mark {
+                    at: e.at, voice: v, value, dots: e.dots, three: e.tuplet_start, full: e.full_bar
+                    heads: [place(h, top, m.octaves) for h in e.heads], beams: [beam(b) for b in e.beams], lyric
+                })
+            }
+        }
+        out.bars.push(move marks)
+        out.octaves.push(m.octaves)
+    }
+    out
+}
+
+/// Returns the parts and measures as JSON with each bar on the playback clock.
+pub fn pages(song: score.Score, seconds: [f64]) -> str {
+    if seconds.len() != song.bars.len() { return "" }
+    let out = Pages { title: song.title.clone() }
+    for i in 0..song.bars.len() {
+        let b = song.bars[i]
+        out.bars.push(Bar { second: seconds[i], top: b.numerator, bottom: b.denominator, length: b.length })
+    }
+    for p in song.parts {
+        let part = Part { name: p.name.clone(), keys: [p.sharps(b) for b in song.bars], staves: [staff(s) for s in p.staves] }
+        for d in p.dynamics {
+            let text = match d.level { .Pianissimo => "pp", .Piano => "p", .MezzoPiano => "mp", .MezzoForte => "mf", .Forte => "f", .Fortissimo => "ff" }
+            part.dynamics.push(Dynamic { bar: d.bar, at: d.at, text })
+        }
+        out.parts.push(move part)
+    }
+    std.json.encode(out)
+}

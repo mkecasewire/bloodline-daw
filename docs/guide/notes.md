@@ -16,6 +16,8 @@ grid, [record what you play](recording.md), or import a MIDI file.
    Without a mouse, press **N** to add a note and the arrow keys to move it.
 4. Press **Space** to listen. You can keep drawing during playback.
 
+![Add an Instrument track below the track names, between Audio track and Return.](notes.png)
+
 To start on a particular beat, right-click an empty spot and choose **New note clip**.
 An audio track gets a synth if it needs one. Below the last track this adds a track
 too. Groups and returns can't hold clips.
@@ -59,6 +61,25 @@ reaches the clip boundary or another note of the same pitch.
 
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
+
+## Stretch and shape notes by hand
+
+Select two notes or more, with **Select** on. A frame appears around them, with a bar at its right
+edge and a row of small buttons above. Point at one and the line at the bottom says what it does.
+Esc during a drag puts everything back, and each drag is one step to undo.
+
+| To do this | Try this |
+| --- | --- |
+| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure stretch along. |
+| Draw a crescendo | Drag the first button up, or down for softer and softer. |
+| Swell in the middle, or come and go | Drag the second button, a curve, or the third, a wave. Drag the wave sideways for more waves. |
+| Bring soft and loud notes together | Drag the fourth button down. Drag it up to push them further apart. |
+| Split notes into equal parts | Drag the fifth button up. |
+| Let each note last until the next | Click the sixth button. Drag it sideways for an overlap or a gap. |
+| Make one note of several | Click the last button. It joins notes of one pitch that touch. |
+
+The same tools are in the third column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
+or for a single note. [Stretch notes…](app) [Split notes…](app)
 
 ## See only the keys you use
 
@@ -161,7 +182,8 @@ Choose **Off** to work freely, or hold **Alt** to ignore the grid during a drag.
 **Quantise** moves the starts of selected notes towards the grid. With nothing
 selected it works on the whole clip. Pick a grid first. Preview **50%**, **75%**
 or **100%**. At 100% the starts land on the lines. Check whether any notes
-would merge. Choose **Apply** to keep the result or **Cancel** to go back.
+would merge. If the clip has pitch bend, modulation or pressure, **With bends** moves those curves
+with their notes. Choose **Apply** to keep the result or **Cancel** to go back.
 
 Open **C major** to choose a root on the left or a scale on the right. Reopen
 the menu to change the other one. Either choice turns on **Scale**. Notes you
@@ -194,7 +216,7 @@ selected, only those change.
 
 1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
 2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
-   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+   and **Strum**. In the middle are effects such as **Arpeggiator**, **Chord** and **Note echo**.
 3. The new notes show at once. Press **Space** to hear them with the song.
 4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
 5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
@@ -202,6 +224,9 @@ selected, only those change.
 
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+To have all notes of a track fit the chords of the song while it plays, use the effect
+**Follow the chords**. See [Chords of the song](chords.md).
 
 ## Choose which notes play, or hold them
 
@@ -242,6 +267,26 @@ These settings make the small differences:
 Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
 ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
 
+## Play chords in a rhythm
+
+The effect on notes **Rhythm** plays the chords you hold in a rhythm, all their notes together. The notes in your clips stay long and
+easy to change.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Rhythm**.
+2. Choose a **Rhythm**, from **Offbeats** and **Reggae skank** to **Tresillo**, **Bossa nova** and **Two-step garage**. **Waltz** suits
+   bars of 3/4, **Six-eight** and **Twelve-beat bell** suit 6/8 and 12/8, and **Seven-eight** suits 7/8.
+3. **Length** makes the hits short or long. **Accents** says how much softer the other hits are, and **Swing** delays every
+   second step.
+4. **Bass** gives the lowest note a rhythm of its own, so that one chord plays the bass too. **Held** lets it sound
+   until you let go.
+
+**Spread evenly** puts a number of **Hits** over the **Steps** as evenly as it can: 3 over 8 is a tresillo. **Turn** begins any
+rhythm some steps later. For a rhythm of your own choose **Own steps**, set **Steps** and press the numbered
+buttons: each goes from **Off** to **Hit**, **Hold** and **Accent**. **Step** and **Feel** set how long one lasts.
+
+The steps count from the beginning of the song. Keys that you play live join a hit that already sounds, so you need not be
+exactly in time.
+
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
@@ -255,11 +300,59 @@ ended, the notes that still wait play at once, so two chords never mix. All sett
 **1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
 
+A recording that [follows the tempo](time.md) needs no cuts. Select it alone and choose **Time › Groove…**. Between the steps it is
+stretched a little, so you hear it only after **Use groove**. **Timing** and **Chance** work as for notes, and its loudness stays. A
+second groove adds to the first one, so undo that before you try another.
+
 To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
 many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
 
 For the clips of a drum machine, the panel can also change one drum alone, for example the hi-hat over a straight kick. **+** and
 **−** go to the next pad that has notes, and **All pads** goes back.
+
+Use **Classic**, **Swings**, **Feel** or **Styles** to change lists. **Hi-hat** plays a bar on its own with the
+current settings. **Keep this feel…** lets you name the groove for other songs in this browser, choose a saved
+one, or send or open a **.bloodgroove** file. Click a clip before keeping its feel. Only the timing and accents
+travel with the file. Use **Save file** to keep a copy before clearing the browser's data.
+
+## Thirty more grooves
+
+The numbers repeat from the beginning of each bar. Read them left to right. A minus sign means early,
+a positive shift means late, in thousandths of a beat at full **Timing**. A larger strength means a louder hit at full
+**Strength**. The first five use eighths and the others use sixteenths. Changing the division scales the shifts with it.
+
+| Groove | Shift, then strength (%) |
+| --- | --- |
+| **8ths 1**. Soften a rigid pulse. | 0 25 / 90 80 |
+| **8ths 2**. Give a steady part a slight lift. | 0 60 / 90 73 |
+| **8ths 3**. Put a bounce in a repeating line. | 0 95 / 90 66 |
+| **8ths 4**. Leave space after each strong hit. | 0 135 / 90 59 |
+| **8ths 5**. Make a loping rhythm with a short reply. | 0 175 / 90 52 |
+| **16ths 1**. Soften a rigid pulse. | 0 12 / 90 80 |
+| **16ths 2**. Give a steady part a slight lift. | 0 30 / 90 73 |
+| **16ths 3**. Put a bounce in a repeating line. | 0 48 / 90 66 |
+| **16ths 4**. Leave space after each strong hit. | 0 68 / 90 59 |
+| **16ths 5**. Make a loping rhythm with a short reply. | 0 88 / 90 52 |
+| **Back pocket**. Let the bass settle behind the kick. | 0 12 24 17 / 94 52 80 56 |
+| **Late snare**. Hold back the backbeat. | 0 0 4 8 32 8 6 0 / 84 50 64 50 100 54 70 48 |
+| **Hurry**. Lead a fast part into the next beat. | 0 -9 -19 -27 / 96 56 73 61 |
+| **Front edge**. Push the offbeat ahead of the band. | 0 3 -25 -5 / 78 60 98 55 |
+| **Shuffle walk**. Give a walking line a long and a short step. | 0 85 -6 78 / 92 55 80 67 |
+| **Shuffle drag**. Slow the second pair of a shuffle. | 0 98 12 90 / 94 56 83 42 |
+| **Shuffle skip**. Make the last hit of a beat jump out. | 0 64 -14 86 / 91 40 70 86 |
+| **Half-time easy**. Leave room for a slow snare. | 0 9 16 12 21 6 5 -4 / 99 44 57 43 66 42 55 48 |
+| **Half-time pull**. Rush the lead-in to a slow pulse. | 0 -4 -8 -24 16 8 6 -6 / 98 48 59 75 65 40 53 43 |
+| **Half-time sway**. Swing a slow two-beat pattern. | 0 55 2 59 9 62 8 51 / 99 58 68 47 64 42 58 48 |
+| **Samba lift**. Lift the last sixteenth in a samba shaker. | 0 14 -12 -23 / 76 49 62 96 |
+| **Bossa guitar**. Bring out a short guitar answer. | 0 8 -3 -15 12 5 -11 3 / 96 43 52 85 55 45 88 39 |
+| **Cumbia step**. Lean on the offbeat of a cumbia. | 0 6 14 5 / 67 48 98 51 |
+| **Bell in three**. Play two groups of three and one of two. | 0 8 -10 -16 6 9 0 8 / 98 49 62 88 48 59 98 49 |
+| **Highlife guitar**. Pick out a bright highlife offbeat. | 0 -6 11 -9 2 -4 14 -12 / 55 66 93 50 61 52 96 69 |
+| **Afrobeat hats**. Interlock hats with a syncopated bass. | 0 8 -14 9 -5 15 -3 -12 / 94 52 72 85 50 61 95 55 |
+| **Cross rhythm**. Play three uneven groups over two beats. | 0 3 9 -13 7 12 -9 6 / 98 53 47 89 52 45 92 48 |
+| **Tape flutter**. Give a repeated loop a wavering pulse. | 0 11 -7 16 -9 4 -13 8 / 89 64 77 59 85 62 76 67 |
+| **Loose motor**. Let a tired motor slow down and catch up. | 0 12 25 29 17 2 -13 -9 / 93 54 76 61 85 50 73 58 |
+| **Bent wheel**. Make a drum machine stumble slightly. | 0 -18 7 21 4 -11 26 -4 / 95 49 77 56 83 66 64 51 |
 
 ## Let notes play by chance
 
@@ -299,6 +392,9 @@ that would start past the end stay out. Editing a copied clip leaves the origina
    **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.
+4. Drag the round handle in the middle of a line to [bend it](automation.md). Double-click the handle to make it straight.
+5. To use a curve again, select its time and press **Ctrl+C**. Open another clip, choose a strip and press
+   **Ctrl+V**. It goes to the start marker if that lies in the clip, or else to the clip's beginning.
 
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
 grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
@@ -328,12 +424,25 @@ it to write a bass line against the chords. You cannot select or change them by 
   that track, or click a name to go over to its notes.
 - If the other parts are higher or lower than what you see, scroll up or down.
 
-## Compare clips and switch panels
+## Edit several clips together
 
-Shift+click several note clips' name strips. Press **Enter** or right-click and choose
-**Notes › Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
-appear faintly. Use **more clips** to cycle through a long list. Clips of the same track stand
-in a row: click in any of them to change its notes.
+A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
+their place in the song.
+
+- **Clips in view** lists them. The lit one is active: new notes go there, and its notes are solid while the others are
+  faint. Click another name, or a note of that clip, to make it active. **more clips** goes through a long list.
+- **Shift+click**, a box or **Ctrl+A** selects notes of all clips. Move them, copy them, delete them, quantise them, or change their
+  length and velocity: every clip changes, and one **Ctrl+Z** takes it all back. Notes stop at the ends of their clips.
+- Copied notes go back into the clips they came from, at the start marker. If one of those is not open, all go
+  into the active clip.
+- With **Draw** on, you can write over the notes of a clip on another track.
+- **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
+- [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
+
+**Change notes…**, the wheels and **Play only one** work on the active clip.
+
+## Switch panels
 
 **+ New note clip** starts a clip at the marker if there's room. You can also
 right-click a track name and choose **New note clip** there.
@@ -353,15 +462,24 @@ Choose **Import › Import MIDI** in the project menu to place notes at the star
 or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
 its own track at about −6 dB. Double-click a clip to edit the notes.
 
-Choose **Finish and share › Export MIDI** in the project menu for the whole song.
+Choose **Save and send › Export MIDI** in the project menu for the whole song.
 To [export just one part](export.md), right-click a track name or selected note clips.
+
+## Read and print sheet music
+
+Choose **Save and send › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
+current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
+**Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
+
+Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
+together on a staff. Dense passages can crowd the page. Use the MusicXML file below to refine the layout in a notation editor.
 
 ## Save notes as sheet music
 
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
 Dorico, Finale or Sibelius can open.
 
-- Click the project name at the top left and choose **Finish and share › Export sheet music** to save the whole song, with each
+- Click the project name at the top left and choose **Save and send › Export sheet music** to save the whole song, with each
   track that has notes as a part.
 - Open a track's menu and choose **Export › Export sheet music** to save that track on its own.
 - Select one or more note clips, right-click them and choose **Notes › Export sheet music** to save just those clips.
@@ -369,3 +487,18 @@ Dorico, Finale or Sibelius can open.
 The file carries the name of the song, its tempo and time signature, and writes drum tracks on a percussion
 staff. After saving, the status bar tells you which key signature was chosen and whether any timing or
 voices were simplified. If there are no notes to export, the status bar says so and no file is saved.
+
+Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
+**Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
+last until you close the song. They also apply when you export selected clips.
+
+- For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
+  strings run from low to high. Use **+** and **−** to tune each one by semitones. Bloodline tries
+  open strings and nearby frets, up to fret 24. The status bar names pitches it could not fit.
+  Choose **Both** to keep the full notes above the tablature.
+- **Drums** puts the kick low on the staff, with crosses for cymbals. Use the General MIDI drum keys.
+- **Chord names for the song** puts the chords that Bloodline finds in the notes above the first staff.
+  This switch affects the whole export.
+- If the notepad holds just the words of the song, turn on **Use the notepad as lyrics here** on one
+  track. Each new note or chord gets the next word, starting at the beginning of the export. Leave this
+  off to keep your notes to yourself.

@@ -23,7 +23,7 @@ companion continues to deliver the first pair. Explain this once when separate o
 ## Song and playback
 
 An output track remembers the instrument device and its zero-based bus number. Store those references
-in version 78. No second copy of plugin state or notes is needed. Compare the routes along with the
+in version 94. No second copy of plugin state or notes is needed. Compare the routes along with the
 input plan whenever the song changes. Output tracks receive the additional stereo renders at the
 instrument's timestamps, before the source track's inserts. The ordinary mixer takes over there.
 Keep all pairs aligned by dropping the same startup latency on each. A saved render of the first

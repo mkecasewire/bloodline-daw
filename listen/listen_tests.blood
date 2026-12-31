@@ -90,3 +90,16 @@ test "the timed chord for a major triad includes its root and quality" {
     assert out[7] == 0.0 && out[8] == 1.0 && out[9] == 9.0 && out[10] == 0.0
     assert listen_close(h)
 }
+
+test "a loop job gives the start, the pitch and loops of a held note, and one word for silence" {
+    let wave = Vec.from_fn(32000) { i => if i < 8000 { 0.0f32 } else { (0.5 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / 16000.0)).to_f32() } }
+    let h = listen_open(4, 16000, 2, 32000)
+    assert h != 0 && listen_feed(h, wave[0..20000], wave[0..20000]) && listen_feed(h, wave[20000..32000], wave[20000..32000])
+    let out: [f64; 25] = [0.0; 25]
+    assert listen_finish(h, mut out) == 25 && listen_close(h)
+    assert out[0] == 4.0 && std.f64.abs(out[1] - 8000.0) < 40.0 && std.f64.abs(out[2] - 220.0) < 0.3 && out[3] == 57.0
+    assert out[5] >= 8000.0 && out[5] < out[6] && out[6] <= 32000.0 && out[8] > 0.8
+    let quiet = listen_open(4, 16000, 1, 100)
+    assert quiet != 0 && listen_feed(quiet, Vec.filled<f32>(100, 0.0), []) && listen_finish(quiet, mut out) == 1 && listen_close(quiet)
+    assert listen_open(4, 7999, 1, 100) == 0
+}

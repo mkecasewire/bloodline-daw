@@ -2,7 +2,7 @@
 namespace app;
 
 // A place in the strip under the notes: a beat of the song and a part of its height, from the top.
-priv fn Rig.under(r: Rig, beat: f64, down: f64) -> (f64, f64) {
+fn Rig.under(r: Rig, beat: f64, down: f64) -> (f64, f64) {
     let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
     let h = n.roll.lane_h()
     (GRID_X + n.roll.x_of(beat), 900.0 - STATUS_H - h + down * h)
@@ -10,7 +10,7 @@ priv fn Rig.under(r: Rig, beat: f64, down: f64) -> (f64, f64) {
 
 priv fn bend_of(r: Rig, id: u32) -> str { if r.m.song.clip_wheels(id) is .Some(w) { curve_text(w.bend.clone()) } else { "-" } }
 
-priv fn Rig.open_lane(mut r: Rig, name: str) {
+fn Rig.open_lane(mut r: Rig, name: str) {
     r.m.with_notes { mut n => n.roll.menu = .Lane }
     r.redraw()
     r.press_button(name)

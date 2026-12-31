@@ -1,0 +1,128 @@
+namespace synth
+
+priv fn additive_plain(rate: f64) -> Instrument {
+    let i = make(ADDITIVE, rate)
+    set_all(mut i, [(catalog.ADDITIVE_ATTACK, 0.001), (catalog.ADDITIVE_MOTION, 0.0),
+        (catalog.ADDITIVE_BRIGHT_A, 1.0), (catalog.ADDITIVE_EVEN_A, 0.5),
+        (catalog.ADDITIVE_SPREAD_A, 0.0), (catalog.ADDITIVE_COMB_A, 0.0), (catalog.ADDITIVE_NOISE_A, 0.0)])
+    i
+}
+
+test "additive keys give all 128 partials their set strength" {
+    let i = additive_plain(48000.0)
+    assert i.set(catalog.ADDITIVE_EVEN_A, 0.25) && i.set(catalog.ADDITIVE_COMB_A, 0.6)
+    assert i.note_on(33, 1.0)
+    let samples = play(mut i, [], 10560)
+    // Eleven complete periods of 55 Hz, after the attack.
+    let root = level_at(samples[960..], 55.0, 48000.0)
+    assert (root - 0.115).abs() < 0.001
+    for h in 2..129u64 {
+        let octave = std.f64.min(6.0, std.f64.floor(std.f64.log2(h.to_f64())))
+        let tilt = if h % 2 == 0 { 0.5f64 } else { 1.0 }
+        let comb = 0.7 + 0.3 * std.f64.cos(std.f64.TAU * (h - 1).to_f64() / 5.0)
+        let expected = root * std.f64.pow(1.18, octave) * tilt * comb / h.to_f64()
+        let actual = level_at(samples[960..], 55.0 * h.to_f64(), 48000.0)
+        assert (actual / expected - 1.0).abs() < 0.008
+    }
+}
+
+test "additive keys leave out high partials before they fold back" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        let i = additive_plain(rate)
+        assert i.note_on(80, 1.0)
+        let hz = hertz(80.0)
+        let xs = play(mut i, [], 17408)
+        assert level_at(xs[1024..], 15.0 * hz, rate) > 0.01
+        assert worst_stray(xs[1024..], hz, rate, rate / 2.0) < -70.0
+    }
+}
+
+test "additive keys sweep between colours and damp the highest partials first" {
+    let i = additive_plain(48000.0)
+    set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.0), (catalog.ADDITIVE_BRIGHT_B, 1.0),
+        (catalog.ADDITIVE_SPREAD_B, 0.0), (catalog.ADDITIVE_COMB_B, 0.0), (catalog.ADDITIVE_NOISE_B, 0.0),
+        (catalog.ADDITIVE_MOTION, 1.0), (catalog.ADDITIVE_RATE, 2.0)])
+    assert i.note_on(57, 1.0)
+    let x = play(mut i, [], 25200)
+    assert level_at(x[200..1800], 440.0, 48000.0) < 0.01
+    assert level_at(x[11000..13000], 440.0, 48000.0) > 0.05
+    assert level_at(x[23000..25000], 440.0, 48000.0) < 0.01
+    assert i.set(catalog.ADDITIVE_MIX, 1.0) && i.set(catalog.ADDITIVE_DAMP, 1.0)
+    let y = play(mut i, [], 24000)
+    let low = level_at(y[21000..], 440.0, 48000.0) / level_at(y[600..3600], 440.0, 48000.0)
+    let high = level_at(y[21000..], 1760.0, 48000.0) / level_at(y[600..3600], 1760.0, 48000.0)
+    assert low > 0.1 && high < 0.02
+}
+
+test "additive keys keep the song tuning and follow the live pitch wheel" {
+    let i = pure(ADDITIVE)
+    i.tune_keys(only(60, 61.5))
+    assert i.live_note(60, 0.9)
+    let x = play(mut i, [], 14400)
+    assert cents_off(x[4800..], hertz(61.5), 48000.0).abs() < 0.5
+    assert i.wheels(-1.0, 0.0, 0.0)
+    let y = play(mut i, [], 14400)
+    assert cents_off(y[4800..], hertz(59.5), 48000.0).abs() < 0.5
+}
+
+priv fn additive_chord(rate: f64, block: u64) -> Vec<f32> {
+    let i = make(ADDITIVE, rate)
+    for pitch in [40u32, 47, 52, 56, 59, 64] { assert i.note_on(pitch, 0.8) }
+    let l = Vec.filled(12288, 0.0f32)
+    let r = l.clone()
+    let at = 0u64
+    while at < l.len() {
+        if at == 4096 { assert i.song_wheels(-0.5, 1.0, 0.7) }
+        if at == 8192 {
+            let .Some((slot, _)) = i.quietest() else { assert false; return l }
+            i.fade_voice(slot)
+            assert i.voices() == 5
+        }
+        assert i.render(mut l[at..at + block], mut r[at..at + block], [], [])
+        at += block
+    }
+    assert l == r
+    l
+}
+
+test "additive keys agree in playback and export while a chord bends and sheds a voice" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        let l = additive_chord(rate, 128)
+        assert peak(l) > 0.1 && largest_step(l) < 0.13
+        assert l == additive_chord(rate, 4096)
+    }
+}
+
+test "additive keys have sixteen starting sounds near the level of the Synth" {
+    for index in 0..catalog.preset_count(ADDITIVE) {
+        let .Some(p) = catalog.preset(ADDITIVE, index) else { assert false; return }
+        let i = make(ADDITIVE, 48000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        assert i.set(catalog.ADDITIVE_ATTACK, 0.005) && i.note_on(57, 0.8)
+        let mono = play(mut i, [], 48000)
+        let both: Vec<f32> = Vec.with_capacity(96000)
+        for x in mono { both.push(x); both.push(x) }
+        let loud = audio.measure_lufs(both, 48000).integrated_lufs
+        let _ = dbg("Harmonics sound $index LUFS $loud")
+        assert loud > -24.0 && loud < -16.0 && peak(mono) < 0.8
+    }
+}
+
+// Compare the three with --release --slowest. Keep timing out of assertions on shared machines.
+priv fn additive_timing(kind: u32) {
+    let i = if kind == ADDITIVE { additive_plain(48000.0) } else { make(kind, 48000.0) }
+    for key in 27..43u32 { assert i.note_on(key, 0.8) }
+    let a = [0.0f32; 128]
+    let b = a
+    let before = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    for _ in 0..480 { assert i.render(mut a, mut b, [], []) }
+    let ns = (std.perf.now_ns() - start) / 480
+    assert std.perf.heap_allocs() == before
+    assert i.voices() == 16 && ns > 0 && peak(a) > 0.01
+    let _ = dbg("kind=$kind ns_per_128_block=$ns")
+}
+
+test "additive timing for sixteen notes of 128 partials" { additive_timing(ADDITIVE) }
+test "additive timing for sixteen notes of FM" { additive_timing(FM) }
+test "additive timing for sixteen notes of Synth" { additive_timing(SYNTH) }

@@ -38,6 +38,7 @@ pub struct Sound {
 @derive(Copy)
 priv enum Recipe {
     Shot(Shot)
+    Hand(u64, u32)
     Loop(Set, Part)
 }
 
@@ -70,6 +71,11 @@ pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<
         .Shot(shot) => {
             let b = render_shot(shot, 1)
             .Some(b.convert((b.frames.to_f64() * rate / RATE + 0.5).to_u64(), rate, sound.stereo))
+        }
+        .Hand(index, strength) => {
+            let b = hand_hit(index, strength)
+            b.finish(sound)
+            .Some(b.convert((b.frames.to_f64() * rate / RATE + 0.5).to_u64(), rate, false))
         }
         .Loop(set, part) => {
             let .Some(info) = sound.timing else { return .None }

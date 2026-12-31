@@ -13,14 +13,23 @@ namespace ableton
 priv const GAP_S: f64 = 0.0001
 
 /// What a track does in one scene. `stops` says whether starting the scene silences the track when nothing is held.
-pub struct Slot { pub stops: bool, pub held: Held, pub follow: Option<Follow> = .None }
+pub struct Slot {
+    pub stops: bool
+    pub held: Held
+    pub follow: Option<Follow> = .None
+    /// Share of this clip sent to the selected chain. Zero makes a stop on its track.
+    pub share: f64 = 1.0
+    pub mode: u32 = 0
+    pub timing: u32 = 0
+    pub legato: bool = false
+}
 
 /// A scene, with a tempo of its own or 0.
 pub struct Scene { pub name: str, pub tempo: f64, pub follow: Option<Follow> }
 
 /// What plays after a clip or a scene.
 @derive(Copy, Eq, Show)
-pub enum Step { Stay, Stop, Next, Previous, First, Last, Other }
+pub enum Step { Stay, Stop, Next, Previous, First, Last, Other, Again, Jump(u32) }
 
 /// What comes after so many beats, or rounds of the clip. `chance` is how often it is `second`, from 0 to 1.
 @derive(Copy, Eq, Show)
@@ -67,12 +76,16 @@ fn Reader.follow(mut r: Reader, node: u32, once: bool) -> Option<Follow> {
         let step: Option<Step> = match if n >= 0.0 && n < 10.0 && std.f64.floor(n) == n { n.to_u32() } else { 10 } {
             0 => .Some(.Stay)
             1 => .Some(.Stop)
-            2 => if once { .None } else { .Some(.Stay) }
+            2 => if once { .Some(.Again) } else { .Some(.Stay) }
             3 => .Some(.Previous)
             4 => .Some(.Next)
             5 => .Some(.First)
             6 => .Some(.Last)
             7 | 8 => .Some(.Other)
+            9 => {
+                let k = r.doc.num(at, if steps.is_empty() { "FollowActionJumpIndexA" } else { "FollowActionJumpIndexB" }) ?? -1.0
+                if k >= 0.0 && k < 64.0 && k == std.f64.floor(k) { .Some(.Jump(k.to_u32())) } else { .None }
+            }
             _ => .None
         }
         let .Some(x) = step else {
@@ -95,7 +108,14 @@ fn Reader.slots(mut r: Reader, mut track: Track, node: u32) {
         let clip = if held == 0 { 0 } else { r.doc.first(held) }
         let made: Held = if clip == 0 { .Nothing } else { r.held(clip, targets) }
         let follow: Option<Follow> = if made is .Nothing { .None } else { r.follow(clip, !r.doc.on(clip, "Loop/LoopOn")) }
-        track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: move made, follow })
+        let mode = if clip != 0 { r.doc.num(clip, "LaunchMode") ?? 0.0 } else { 0.0 }
+        let q = if clip != 0 { r.doc.num(clip, "LaunchQuantisation") ?? 0.0 } else { 0.0 }
+        // Global, None, 8 to 1 bars, half, quarter, eighth and sixteenth. Triplets use the straight grid.
+        let timing: u32 = match if q >= 0.0 && q <= 14.0 { q.to_u32() } else { 0 } {
+            1 => 1, 2 => 9, 3 => 8, 4 => 7, 5 => 6, 6 | 7 => 5, 8 | 9 => 4, 10 | 11 => 3, 12 | 13 | 14 => 2, _ => 0
+        }
+        track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: move made, follow, timing,
+            mode: if mode >= 0.0 && mode <= 3.0 { mode.to_u32() } else { 0 }, legato: clip != 0 && r.doc.on(clip, "Legato") })
     }
 }
 
@@ -124,7 +144,6 @@ fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
 }
 
 fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Held {
-    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return .Nothing
