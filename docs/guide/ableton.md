@@ -74,7 +74,7 @@ project first, so that one folder is enough.
 | Electric | The electric piano, with the stiffness of its hammer, the distance of its pickup, tuning and volume |
 | Impulse | The drum machine with its recordings: tuning, start, decay, low-pass filter, pan and volume. Stretch and Drive are left out |
 | Other instruments of Live, and these six where a set stores them in a form that we do not know | A sound that fits the name of the track, mostly from the Synth |
-| Racks | One chain: its devices, in place. Several chains: see below |
+| Racks | One chain: its devices, in place. Two to four chains with effects: a Split. Other racks with several chains: see below |
 | A chain selector that moves, directly or by a macro | Volume [automation](words.md#automation) on the tracks of the rack, with slopes where chains blend. A [launcher](words.md#launcher) clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
 | The [MIDI](words.md#midi) effects [Scale](words.md#scale), [Arpeggiator](words.md#arpeggiator), [Chord](words.md#chord), Pitch, Random, [Velocity](words.md#velocity) and Note Length | The same, in front of the instrument, with their automation |
@@ -178,7 +178,21 @@ The list after the import says where this makes a difference and names the first
 
 ## Racks
 
-A rack with one chain leaves its devices on the track. If several chains play side by side, the track becomes a group of the
+A rack with one chain leaves its devices on the track. An effect rack with two to four chains becomes a
+[Split](each-effect.md) in the same place, on tracks, groups, returns and Main. Each chain is a branch with its level, pan, mute and solo,
+and the macros and the automation of the rack reach the branches. A chain that is switched off is a muted branch.
+
+An effect rack stays as described below if
+
+- it has more than four chains, not counting those that are switched off,
+- there is a plugin or another rack with several chains in it,
+- its chain selector moves, or automation switches the rack on and off,
+- the track would have more than 16 effects, with the Split as one of them.
+
+The list after the import names these racks with the reason. A Split has no zones of the chain selector: chains that it passes over stay out, and the
+list names them too.
+
+If several chains of any other rack play side by side, the track becomes a group of the
 same name with a track for each chain. A key or velocity zone leaves each track its own notes. What stands behind the rack,
 the volume, the pan and the sends are on the group. What stands before the rack is on each of its tracks, so change it on
 all of them.

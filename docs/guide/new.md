@@ -997,6 +997,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep the effect racks of Ableton Live in one place.** A rack with two to four chains of effects becomes a **Split** on the same track,
+  with the level, pan, mute and solo of each chain, and its macros. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
   notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
