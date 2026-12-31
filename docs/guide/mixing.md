@@ -432,7 +432,7 @@ sound itself lies at the left edge.
 
 **Pattern** sets how many beats the lanes show. The echoes snap to the **Grid**; choose **Free** to put them anywhere. **Round again**
 brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
-song, plays twice as fast.
+song, plays twice as fast, or four times as fast, so that it fits.
 
 ## Take the whistle out of a sound
 
