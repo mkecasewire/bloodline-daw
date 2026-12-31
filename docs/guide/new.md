@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
+  drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
+  [Choose an instrument](instruments.md) and [Mixing](mixing.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own

@@ -272,6 +272,10 @@ A good vocal sound is several effects in the right order. Open **FX** on a track
 your own chains are the ready ones, in groups: voice, drums, bass, guitar, keys, special ones such as an old tape or a
 telephone, and careful ones for Main. A line under each name says what it does. Click one to put it on the track.
 
+Eight chains for voice, drums and bass begin with a **Split**, so that a part of the sound stays as it is: **Clean low, dirty top** distorts
+only the upper part of a bass, and **Voice and two shadows** leaves the voice alone in the middle. Change **Volume** of a branch in the
+**Split** to have more or less of it.
+
 If the track has effects already, choose **Put behind** to add the new ones after them, or **Replace them** to take the old ones
 out. Effects on notes, such as an arpeggiator, stay either way. One **Undo** takes everything back.
 

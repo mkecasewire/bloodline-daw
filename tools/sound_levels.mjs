@@ -135,7 +135,7 @@ function openPlayer() {
     song.notes = [{ id: 3, notes: rows.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]).flatMap(([start, length, pitch]) => [start + LEAD, length, pitch, STRENGTH, 0]) }]
     song.project = {
       ...song.project, bpm: [{ beat: 0, bpm: 60, ramp: false }], master_gain: 1, main_effects: [], next_id: 1000,
-      tracks: [{ id: 1, name: 'Sound', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], instrument: device(2, kind, values, used), effects: effects.map((e, i) => device(10 + i, e.kind, e.values, Array(e.slots).fill(0))), lanes: [], motions: [], macros: [], delay: 0, frozen: null }],
+      tracks: [{ id: 1, name: 'Sound', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], instrument: device(2, kind, values, used), effects: effects.map((e, i) => ({ ...device(10 + i, e.kind, e.values, Array(e.slots).fill(0)), branch: e.branch })), lanes: [], motions: [], macros: [], delay: 0, frozen: null }],
       clips: [{ id: 4, track: 1, sample: 3, name: 'Notes', start: 0, offset: 0, dur: end, gain: 1, fade_in: 0, fade_out: 0, tempo: 60, pitch: 0, stretch_mode: 0, cross_in: 0, cross_out: 0, line: [] }],
     }
     const json = new TextEncoder().encode(JSON.stringify(song))

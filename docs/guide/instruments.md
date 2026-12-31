@@ -245,7 +245,7 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 
 ## Play six operators and open .syx files
 
-Choose **Six operators** and start with one of its eight sounds, such as **Lantern piano**, **Harbour bell** or **Chapel organ**.
+Choose **Six operators** and start with one of its 22 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
 Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
 
 - **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
@@ -278,7 +278,8 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 - **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
 - **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
 
-Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
+Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
+plucked notes.
 
 ## Play accordion, harmonica and melodica
 
