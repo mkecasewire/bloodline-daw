@@ -1,0 +1,179 @@
+/// Drives "Draw the wave…" with real events. The test plays the host's part.
+namespace app
+
+@derive(std.Json)
+priv struct PencilStepAsked { side: u64, first: u64, samples: Vec<f64> }
+@derive(std.Json)
+priv struct PencilAsked { name: str, hear: Vec<f64>, steps: Vec<PencilStepAsked> }
+@derive(std.Json)
+priv struct PencilRequest { tool: str, clip: u32, settings: PencilAsked }
+
+priv fn pencil_steps(r: Rig) -> Vec<PencilStepAsked> {
+    let none = PencilRequest { tool: "", clip: 0, settings: PencilAsked { name: "", hear: [], steps: [] } }
+    let q = try { std.json.decode_bytes<PencilRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "pencil" && q.settings.hear.len() == 2 && q.settings.hear[0] >= 0.0 && q.settings.hear[1] <= r.m.tool.dur
+    q.settings.steps.clone()
+}
+
+// A sine of two sides at 48 kHz with a click of 12 frames, and a clip that begins 0.1 s into it.
+priv fn pencil_sine(side: u64, i: u64) -> f32 { (0.4 * std.f64.sin(std.f64.TAU * (300.0 + 100.0 * side.to_f64()) * i.to_f64() / 48000.0)).to_f32() }
+priv const PENCIL_CLICK: u64 = 9600
+
+priv fn pencil_side(side: u64) -> Vec<f32> {
+    let out = [pencil_sine(side, i) for i in 0..48000u64]
+    for i in PENCIL_CLICK..PENCIL_CLICK + 12 { out[i] = 0.9 }
+    out
+}
+
+priv fn pencil_rig() -> Rig {
+    let r = Rig.empty()
+    let (left, right) = (pencil_side(0), pencil_side(1))
+    let id = r.m.song.begin_sample("take", 48000.0, 2, 48000) ?? 0
+    assert r.m.song.feed_sample(id, left, right)
+    let track = r.m.song.add_track("A") ?? 0
+    let clip = r.m.song.add_clip(track, id, 0.0) ?? 0
+    assert r.m.song.add_clip(track, id, 8.0).is_some() && trim_clip(mut r.m, clip, 0.1, 0.5)
+    r.m.picked = [clip]
+    on(mut r.m, .Pencil { msg: .Open }, ui.Cmds.new())
+    assert r.m.menu is .Pencil
+    pencil_feed(mut r)
+    r
+}
+
+// Gives the samples that the panel wants, as the host does.
+priv fn pencil_feed(mut r: Rig) {
+    let want = pencil_want(r.m)
+    if !want.is_empty() {
+        let (first, end) = (want[1].to_u64(), (want[1] + want[2]).to_u64())
+        assert take_pencil_wave(mut r.m, want[0].to_u32(), want[1], pencil_side(0)[first..end], pencil_side(1)[first..end])
+    }
+    r.redraw()
+}
+
+// Where a frame of the clip and a value lie in the picture, on the left side of the sound.
+priv fn pencil_spot(r: Rig, frame: u64, value: f64) -> (f64, f64) {
+    let (x, y, w, h) = pencil_box(r.m)
+    let p = r.m.pencil
+    (x + (frame.to_f64() / 48000.0 - p.left) / p.span * w, y + h / 4.0 * (1.0 - value * p.tall))
+}
+
+test "too far away the pencil says how close, and one click goes there" {
+    let r = pencil_rig()
+    let said = pencil_hint(r.m)
+    assert said.starts_with("To draw single samples, see ") && said.contains(" ms or less") && !pencil_close_enough(r.m)
+    let (x, y) = pencil_spot(r, 4800, 0.0)
+    r.click(0, x, y)
+    pencil_feed(mut r)
+    let p = r.m.pencil
+    assert pencil_close_enough(r.m) && p.left < 0.1 && p.left + p.span > 0.1 && p.steps.is_empty() && job_request(r.m) == ""
+    assert pencil_hint(r.m).starts_with("Drag to draw")
+}
+
+test "drawing changes only the samples it goes over, on both sides or on one" {
+    let r = pencil_rig()
+    show_pencil(mut r.m, 0.1, 0.004)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4790, -0.2), pencil_spot(r, 4810, 0.2))
+    let steps = pencil_steps(r)
+    assert steps.len() == 2 && steps[0].side == 0 && steps[1].side == 1 && steps[0].first == 4790 && steps[0].samples == steps[1].samples
+    let line = steps[0].samples.view_of()
+    assert line.len() == 21 && std.f64.abs(line[0] + 0.2) < 0.02 && std.f64.abs(line[10]) < 0.02 && std.f64.abs(line[20] - 0.2) < 0.02
+    for side in 0..2u64 { for i in 0..r.m.pencil.now[side].len() {
+        let frame = r.m.pencil.first + i
+        if frame < 4790 || frame > 4810 { assert r.m.pencil.now[side][i] == r.m.pencil.was[side][i] }
+    } }
+    r.redraw()
+    press_on(mut r, "One side", 0)
+    r.drag(0, pencil_spot(r, 4820, 0.1), pencil_spot(r, 4824, 0.1))
+    assert pencil_steps(r).len() == 3 && pencil_steps(r)[2].side == 0
+    press_on(mut r, "Undo change", 0)
+    press_on(mut r, "Undo change", 0)
+    // Without a change there is nothing to apply, and the wave is as it was.
+    assert job_request(r.m) == "" && r.m.menu is .Pencil && r.m.pencil.now == r.m.pencil.was
+    press_on(mut r, "Redo change", 0)
+    assert pencil_steps(r).len() == 2
+}
+
+test "Smooth takes the click away on both sides, and up to 20 ms at once" {
+    let r = pencil_rig()
+    press_on(mut r, "Select", 0)
+    show_pencil(mut r.m, 0.1, 0.01)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4798, 0.0), pencil_spot(r, 4814, 0.0))
+    assert r.m.pencil.chosen == .Some((4798u64, 4815u64)) && job_request(r.m) == ""
+    r.redraw()
+    press_on(mut r, "Smooth", 0)
+    let steps = pencil_steps(r)
+    assert steps.len() == 2
+    for s in steps {
+        assert s.first == 4798 && s.samples.len() == 17
+        // 0.4 less 40 dB.
+        for i in 0..17u64 { assert std.f64.abs(s.samples[i] - pencil_sine(s.side, 9598 + i).to_f64()) < 0.004 }
+    }
+    show_pencil(mut r.m, 0.1, 0.06)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4000, 0.0), pencil_spot(r, 5500, 0.0))
+    let (from, to) = r.m.pencil.chosen ?? (0u64, 0u64)
+    // A pixel is almost three frames here.
+    assert to - from == 960 && from >= 3997 && from <= 4003
+    assert r.m.pencil.note == "Smooth takes up to 20 ms at once."
+}
+
+test "a drawn wave is one undo step, and other clips of the recording stay" {
+    let r = pencil_rig()
+    let clip = r.m.tool.clip
+    let before = r.m.song.project().clips.clone()
+    show_pencil(mut r.m, 0.1, 0.004)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4790, 0.0), pencil_spot(r, 4800, 0.0))
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    let made = sample(mut r.m, "Wave drawn", 0.5)
+    assert r.m.song.replace_audio(clip, made, 0.0, 0.5)
+    let after = r.m.song.project().clips.clone()
+    for i in 0..after.len() { if after[i].id == clip { assert after[i].sample == made } else { assert after[i] == before[i] } }
+    assert r.m.song.undo() && r.m.song.project().clips == before
+}
+
+test "a drawn wave leaves linked copies of the clip alone" {
+    let r = pencil_rig()
+    let clip = r.m.tool.clip
+    let old = r.m.tool.sample
+    on(mut r.m, .Escape, ui.Cmds.new())
+    // Three copies, so that the others stay linked to each other.
+    let next = r.m.song.duplicate_linked([clip])[0]
+    let copies = [next, r.m.song.duplicate_linked([next])[0]]
+    let before = r.m.song.project().clips.clone()
+    r.m.picked = [clip]
+    on(mut r.m, .Pencil { msg: .Open }, ui.Cmds.new())
+    show_pencil(mut r.m, 0.1, 0.004)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4790, 0.0), pencil_spot(r, 4800, 0.0))
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    assert pencil_hint(r.m).contains("independent of its linked copies")
+    press_on(mut r, "Apply", 0)
+    let made = sample(mut r.m, "Wave drawn", 0.5)
+    assert take_result(mut r.m, clip, made, 0.0, 0.5)
+    assert r.m.song.clip(clip) is .Some(c) && c.sample == made && c.link.is_none()
+    for x in before { if x.id != clip { assert r.m.song.clip(x.id) is .Some(c) && c == x } }
+    assert r.m.song.clip(copies[0]) is .Some(c) && c.sample == old && r.m.has_link(copies)
+    // The link comes back in the same step.
+    assert r.m.song.undo() && r.m.song.project().clips == before
+}
+
+test "wrong samples are refused and change nothing" {
+    let r = pencil_rig()
+    show_pencil(mut r.m, 0.1, 0.004)
+    // They are all there, so none are wanted.
+    assert pencil_want(r.m).is_empty() && !take_pencil_wave(mut r.m, r.m.tool.sample, 0.0, [], [])
+    on(mut r.m, .Escape, ui.Cmds.new())
+    on(mut r.m, .Pencil { msg: .Open }, ui.Cmds.new())
+    let want = pencil_want(r.m)
+    let (id, n) = (want[0].to_u32(), want[2].to_u64())
+    let data: Vec<f32> = Vec.filled(n, std.f32.NAN)
+    assert !take_pencil_wave(mut r.m, id + 1, want[1], data, data) && !take_pencil_wave(mut r.m, id, want[1] + 1.0, data, data)
+    assert !take_pencil_wave(mut r.m, id, want[1], data, []) && !take_pencil_wave(mut r.m, id, want[1], data[1..], data[1..])
+    assert r.m.pencil.now[0].is_empty() && take_pencil_wave(mut r.m, id, want[1], data, data) && !r.m.pencil.now[0].any({ x => x != 0.0 })
+}
