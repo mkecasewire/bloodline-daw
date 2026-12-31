@@ -9,12 +9,18 @@ priv const MOST_TURNED: u64 = 200000
 priv const EARLY_START: f64 = 0.5
 /// The same for the next round of a loop.
 priv const EARLY_ROUND: f64 = 0.1
+/// In the events of a host this much is added to the pitch of a hit that a held key repeated (`web/live-take.js`).
+priv const REPEATED: f64 = 128.0
+/// Every rate of a repeat is a multiple of this part of a beat.
+priv const REPEAT_GRID: f64 = 96.0
+/// Closer than two hits ever are, and further than their times are off.
+const REPEAT_SLACK: f64 = 0.002
 /// Longer than any take, in seconds.
 const LONGEST_TAKE: f64 = 1000000.0
 
 /// A key that was played, in seconds from the start of the take. Without an end, it is still down.
 @derive(Copy)
-pub struct Played { pub from: f64, pub to: Option<f64> = .None, pub pitch: i32, pub velocity: f64 }
+pub struct Played { pub from: f64, pub to: Option<f64> = .None, pub pitch: i32, pub velocity: f64, pub repeats: bool = false }
 
 /// Where both wheels and the pressure were from a second of the take on.
 @derive(Copy)
@@ -54,9 +60,13 @@ pub fn Model.ask_notes(mut m: Model) {
     if m.rec.keys.is_some() { m.ask(TAKE_NOTES, if !m.rec.armed.is_empty() { 1.0 } else { 2.0 }) }
 }
 
-/// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative.
-pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
-    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on) }
+/// The line of the repeats that a beat is meant for.
+fn repeat_line(beat: f64) -> f64 { std.f64.round(beat * REPEAT_GRID) / REPEAT_GRID }
+
+/// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative. With `repeats`
+/// it is a hit of a held key, which lies on a line of the song.
+pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool, repeats: bool = false) -> bool {
+    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on, repeats) }
     if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) { return false }
     if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()
@@ -64,7 +74,7 @@ pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
     m.stale = true
     if !on { return true }
     if m.rec.played.len() >= MOST_PLAYED { return false }
-    m.rec.played.push(Played { from: at, pitch: key, velocity })
+    m.rec.played.push(Played { from: at, pitch: key, velocity, repeats })
     true
 }
 
@@ -148,6 +158,13 @@ priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
     if t >= next - EARLY_ROUND && whole >= next { (round.to_u64() + 1, 0.0) } else { (round.to_u64(), t - round * long) }
 }
 
+// The same for a hit of a held key, which is never early.
+priv fn repeat_spot(m: Model, t: f64) -> (u64, f64) {
+    let .Some((a, b)) = loop_of(m) else { return (0, t) }
+    let round = std.f64.floor((t + REPEAT_SLACK) / (b - a))
+    (round.to_u64(), std.f64.max(0.0, t - round * (b - a)))
+}
+
 /// The notes of the take after `whole` beats, and the clip they make. Each round of the loop up to the last with notes is
 /// a take in it, and the clip plays that one.
 pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_rounds(m, whole, false).0 }
@@ -159,30 +176,34 @@ priv fn kept_rounds(m: Model, whole: f64, bent: bool) -> (session.PlayedNotes, u
     let marked = m.song.between().is_some()
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
     let last = 0u64
-    let xs: Vec<(u64, notes.Note)> = []
+    let xs: Vec<(u64, notes.Note, bool)> = []
     let keys: Vec<Vec<Touched>> = if bent && !m.rec.touched.is_empty() { m.touches() } else { [] }
     let curves: Vec<session.NoteCurves> = []
     for p in m.rec.played {
         let from = beats_in(m, p.from)
         let start = from
         let to = if p.to is .Some(t) { beats_in(m, t) } else { whole }
-        if from < 0.0 {
+        if p.repeats {
+            // What sounded in the count-in was only for that.
+            if from < -REPEAT_SLACK { continue }
+            from = std.f64.max(0.0, from)
+        } else if from < 0.0 {
             // Played in the count-in: only what was meant for the first beat, or is still held there, counts.
             if from < -EARLY_START && to <= 0.0 { continue }
             if to <= 0.0 { to -= from } else { start = 0.0 }
             from = 0.0
         }
-        if from >= whole { continue }
-        let (round, beat) = loop_spot(m, from, whole)
+        if from >= whole - (if p.repeats { REPEAT_SLACK } else { 0.0 }) { continue }
+        let (round, beat) = if p.repeats { repeat_spot(m, from) } else { loop_spot(m, from, whole) }
         // Between marks, what was played along in the lead-in does not count.
-        if beat < lo - EARLY_ROUND || beat >= hi { continue }
+        if beat < lo - (if p.repeats { REPEAT_SLACK } else { EARLY_ROUND }) || beat >= hi { continue }
         beat = std.f64.max(0.0, beat - lo)
         let n = notes.Note { start: beat, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }
-        if !keys.is_empty() {
+        if !keys.is_empty() && !p.repeats {
             let c = m.finger_of(keys[p.pitch.to_u64()], p.from, p.to ?? LONGEST_TAKE, start, n.length)
             if !c.is_empty() { curves.push(move c); n.curve = curves.len().to_u32() }
         }
-        xs.push((round, n))
+        xs.push((round, n, p.repeats))
         last = std.num.max(last, round)
     }
     let start = m.rec.from + lo
@@ -191,9 +212,11 @@ priv fn kept_rounds(m: Model, whole: f64, bent: bool) -> (session.PlayedNotes, u
     // Beyond the most takes a clip can have, the first ones go.
     let first = std.num.max(last + 1, session.MAX_TAKES.to_u64()) - session.MAX_TAKES.to_u64()
     let kept: Vec<notes.Note> = []
-    for (round, n) in xs {
+    for (round, n, repeats) in xs {
         if round < first { continue }
-        let at = if step > 0.0 { std.f64.max(0.0, lines.near(start + n.start) - start) } else { n.start }
+        let line = if repeats { repeat_line(start + n.start) } else { lines.near(start + n.start) }
+        let at = if repeats || step > 0.0 { std.f64.max(0.0, line - start) } else { n.start }
+        if repeats && at >= dur { continue }
         // The grid can pull a note over the end.
         if at >= dur { at = if now > 0 && !marked { 0.0 } else { std.f64.max(0.0, dur - step) } }
         let length = std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, dur - at))
@@ -295,7 +318,10 @@ fn Model.notes_of(mut m: Model, track: u32, from: f64, round: Option<(f64, f64)>
         } else if what >= 2.0 {
             let now = if what == 2.0 { Turned { bend: a, modulation: b, ..held } } else { Turned { pressure: a, ..held } }
             if m.take_wheels(second, now.bend, now.modulation, now.pressure) { held = now }
-        } else if a >= 0.0 && a <= 127.0 { let _ = m.take_note(second, a.to_u32(), b, what == 1.0) }
+        } else if a >= 0.0 && a < 2.0 * REPEATED {
+            let repeats = a >= REPEATED
+            let _ = m.take_note(second, (if repeats { a - REPEATED } else { a }).to_u32(), b, what == 1.0, repeats)
+        }
     }
     let (x, first) = kept_rounds(m, beats_in(m, whole), true)
     let rounds = if x.takes is .Some(t) { t.count.to_f64() } else { 1.0 }
@@ -353,6 +379,14 @@ pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) 
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.take_note(at, pitch, velocity, on)
+}
+
+/// A hit of a held key that repeats; see `Model.take_note`.
+@export("app_take_repeat")
+pub fn app_take_repeat(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_note(at, pitch, velocity, on, true)
 }
 
 /// The wheels moved during a take; see `Model.take_wheels`.

@@ -109,6 +109,14 @@ export class Engine {
     return Array.from({ length: count }, (_, i) => [words[2 * i], words[2 * i + 1]])
   }
 
+  /** What keys that repeat do in the next `frames`, as `[frame, key, velocity]`, with velocity 0 for one that ends. See `bl_repeat_hits`. */
+  hits(frames) {
+    const count = this.x.bl_repeat_hits(this.handle, frames, this.keysPtr, HAND_WORDS)
+    if (!count) return NO_KEYS
+    const words = new Float64Array(this.x.memory.buffer, this.keysPtr, 3 * count)
+    return Array.from({ length: count }, (_, i) => [words[3 * i], words[3 * i + 1], words[3 * i + 2]])
+  }
+
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
   render(frames, realtime = false) {
     // Exports need the room from the first frame. The worklet schedules its own steps.

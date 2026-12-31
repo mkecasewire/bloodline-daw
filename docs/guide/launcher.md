@@ -128,7 +128,8 @@ a new movement replaces the curve for that control. You can keep clips launched 
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
+piano panel open they set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 

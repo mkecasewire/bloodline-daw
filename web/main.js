@@ -92,6 +92,8 @@ import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
+import { abletonArchive } from './ableton-export.js'
+import { liveStems } from './stems.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
@@ -126,6 +128,7 @@ const EFFECT = {
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
+  exportAbleton: 264,
   chooseLmms: 284,
   addLmmsAudio: 285,
   buildLmms: 286,
@@ -267,6 +270,7 @@ const EFFECT = {
   takeFrom: 246,
   takeTo: 247,
   useKeys: 169,
+  repeat: 253,
   useMidi: 170,
   fingers: 260,
   storeSounds: 175,
@@ -660,6 +664,7 @@ const audio = createAudio({
     for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note)
   },
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
+  onHits: heardHits,
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
   onCells: (any) => pluginTracks.launcher(any),
@@ -1078,7 +1083,7 @@ let livePlugins = []
 let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
-  send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+  send: (at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   now: () => audio.context().currentTime,
@@ -1106,6 +1111,24 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 const layerKeys = createLayerKeys()
+
+/** A note that was played by hand was heard. */
+function heard(note) {
+  liveTake.note(note)
+  lastPlayed.note(note, liveTake.active())
+}
+
+/** Keys that repeat played these. Synths outside the computer play them from here. */
+function heardHits(track, hits) {
+  if (!ui || appFailed) return
+  for (const { pitch, velocity, time } of hits) {
+    midiOut.play(track, pitch, velocity, velocity > 0, time)
+    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) midiOut.play(...note, time)
+    heard({ type: velocity > 0 ? 'on' : 'off', pitch, velocity, time, track, repeats: true })
+  }
+  ui.wake()
+}
+
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
   if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
@@ -1135,6 +1158,11 @@ const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
+  repeat: {
+    step: audio.repeat,
+    key: (...key) => pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key),
+    press: audio.repeatPress,
+  },
   hardwarePedal(track, down) {
     midiOut.pedal(track, down)
     for (const layer of layerKeys.tracks()) midiOut.pedal(layer, down)
@@ -1149,10 +1177,9 @@ const livePlay = createLivePlay({
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
-    liveTake.note(note)
-    lastPlayed.note(note, liveTake.active())
     ui.wake()
   },
+  onHeard: heard,
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
@@ -1366,6 +1393,8 @@ try {
   }
   sendTrackViews()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  // Controls are explained until somebody turns that off.
+  opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -1676,6 +1705,7 @@ function perform(effect, argument) {
       const pending = dawprojectSet
       return enqueue(() => buildDawproject(pending))
     }
+    case EFFECT.exportAbleton: return exportAbleton(!!argument)
     case EFFECT.tracker: {
       if (argument < 0) {
         trackerFile = null
@@ -1792,6 +1822,7 @@ function perform(effect, argument) {
     case EFFECT.listenLevels: return levelCheck.start()
     case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
@@ -2340,6 +2371,7 @@ function saveBeforeLeaving() {
   if (json.length) store.leave(json)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
+  settings.set('explain', !!exports.app_explain(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
@@ -2463,7 +2495,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2476,6 +2508,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
+    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
@@ -3476,6 +3509,32 @@ async function buildTracker(file) {
   }
 }
 
+async function exportAbleton(withSound) {
+  const controller = new AbortController()
+  const job = { controller }
+  activeExport = job
+  const { signal } = controller
+  try {
+    const plan = withSound && await finishedPlan({ silent: true })
+    const saved = JSON.parse(new TextDecoder().decode(songJson()))
+    const sample = (id) => pluginTracks.sample(id) ?? store.sample(id)
+    const render = withSound && liveStems({
+      module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
+    })
+    const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
+    const { name, blob } = await abletonArchive({ saved, sample, render, signal, progress })
+    signal.throwIfAborted()
+    download(blob, name)
+    sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')
+  } catch (error) {
+    if (signal.aborted) sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    else sendExportState(3, 0, -200, -200, 0, error.message || 'Could not export the Live set.')
+  } finally {
+    if (activeExport === job) activeExport = null
+    ui.wake()
+  }
+}
+
 async function exportDawproject(soundMode) {
   const { exports, handle } = ui
   activeExport?.controller.abort()
@@ -3567,8 +3626,37 @@ async function chooseSetsFolder() {
   }
 }
 
-/** `beside` looks where the list of sets found the set. */
-async function openLiveSet(file, beside) {
+/** Offer a batch in My sounds, or place a single preset on the arrangement. */
+async function openPresets(presets, point, signal) {
+  if (presets.length === 1) return openLiveSet(presets[0].file, undefined, point)
+  const { exports, handle } = ui
+  const sounds = []
+  const skipped = []
+  try {
+    for (const { file, path } of presets) {
+      if (signal.aborted || handle !== ui.handle) return
+      status(`Reading ${path}…`)
+      try {
+        const xml = await unpackSet(file)
+        const name = new TextEncoder().encode(path.replace(/\.ad[gv]$/i, ''))
+        const json = lend(exports, [name, xml], (...args) => pull(exports, Uint8Array, (p, n) => exports.app_live_sound(...args, p, n)))
+        if (json.length && sounds.length < 1000) sounds.push(new TextDecoder().decode(json))
+        else skipped.push(path)
+      } catch (error) {
+        if (error instanceof WebAssembly.RuntimeError) throw error
+        skipped.push(path)
+      }
+    }
+  } finally {
+    status('')
+  }
+  if (signal.aborted || handle !== ui.handle) return
+  if (sounds.length) mySounds.offer('Live presets', sounds)
+  if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
+}
+
+/** `beside` looks where the list of sets found the set. A drop point means a preset. */
+async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
   let opened = false
@@ -3577,9 +3665,9 @@ async function openLiveSet(file, beside) {
     // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
     if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
     if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
+    const name = new TextEncoder().encode(file.name.replace(/\.(?:als|ad[gv])$/i, ''))
     status('')
-    opened = !!lend(exports, [name, xml], (...slices) => exports.app_live_open(handle, ...slices))
+    opened = !!lend(exports, [name, xml], (...slices) => point ? exports.app_live_preset(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
@@ -3588,7 +3676,7 @@ async function openLiveSet(file, beside) {
   // The app says what is wrong with a set it refuses.
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
-    liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map(), file, unsure: new Map(), placed: new Set() }
+    liveSet = { preset: !!point, needs: JSON.parse(new TextDecoder().decode(json)), found: new Map(), file, unsure: new Map(), placed: new Set() }
     trouble(NOT_THERE, '')
     // Without the user: at the paths themselves, and in the folders of earlier sets.
     if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
@@ -3697,10 +3785,15 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
+  if (set.preset) {
+    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, 'The preset did not fit on this track.', {
+      cancelled: () => liveSet !== set, preset: true,
+    })
+  }
   return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
+async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
   problems.step('import')
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
@@ -3730,8 +3823,16 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    const apply = () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))
+    if (preset) {
+      // The existing song owns any recordings used after the edit. strays.drop stores just those.
+      if (cancelled() || handle !== ui.handle) return
+      if (!apply()) throw Error(problem)
+      ui.wake()
+      return
+    }
     trackCard.tell('Opening the song…')
-    if (cancelled() || handle !== ui.handle || !(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))))) {
+    if (cancelled() || handle !== ui.handle || !(await buildSong(samples, apply))) {
       throw Error(problem)
     }
   } catch (error) {
@@ -3804,7 +3905,7 @@ function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
   const pDb = Number.isFinite(peakDb) ? peakDb : -200
   const l = Number.isFinite(lufs) ? lufs : -200
   lend(exports, [new TextEncoder().encode(note)], (ptr, length) =>
-    exports.app_export_state(handle, state, progress, pDb, l, Math.min(bytes, 0xffffffff) >>> 0, ptr, length),
+    exports.app_export_state(handle, state, progress, pDb, l, bytes, ptr, length),
   )
   ui.wake()
 }
@@ -4100,7 +4201,7 @@ async function startExport(settings, progress = null) {
     if (!settings.listening) sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
-    if (shot) Object.assign(settings, { format: settings.film, also: [] })
+    if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
     const plan = await finishedPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
@@ -4749,7 +4850,7 @@ async function saveBackup(versions, progress, signal) {
       sounds: await mySounds.file(),
       templates,
       template: ownTemplates.file,
-      settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
+      settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -4861,6 +4962,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
+    if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
   const text = [songs.length ? `Brought back ${added} of ${songs.length} songs. Find them under Songs… in the project menu.` : 'Done.', ...problems].join(' ')

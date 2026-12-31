@@ -281,6 +281,10 @@ pub fn Reader.envelopes(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
             envelope.target = targets[i].name.clone()
             envelope.relative = targets[i].relative
         }
+        if envelope.target.is_empty() && r.slot_controls.get_cloned(id) is .Some(t) {
+            envelope.target = t.name.clone()
+            envelope.relative = t.relative
+        }
         if unlinked && own.is_none() { envelope.target = "" }
         made.push(move envelope)
     }

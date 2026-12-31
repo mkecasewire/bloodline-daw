@@ -3,6 +3,7 @@ import { PACK_FOLDER, crcUpdate, deleteOldPacks, writeArchive } from './bundle.j
 import { Engine } from './engine.js'
 import { createPool } from './stem-pool.js'
 import { breathe, changesAt, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
+import { broadcast, toFrame, wavHead, wavPlace } from './wav-place.js'
 import { resampleChannels } from './wav.js'
 
 const BLOCK = 4096
@@ -50,6 +51,7 @@ const encoder = new TextEncoder()
  * - `tracks` is 'heard', which leaves out what mute and solo silence, or 'all'.
  * - `effects` false leaves out all effects, and the returns with them. Instruments, levels and automation stay.
  * - `groups` true adds a file for each group, in a folder of its own.
+ * - `place` makes the files say where they belong: `{ markers, bpm, key, loop }`, as in `wavPlace`.
  * - `room`, `budget` and `start` are for making several files at once, see `createPool`. The files do not depend on them.
  * - `scratch` is an optional temporary store for the first pass so stems are rendered only once; defaults to OPFS.
  * - `workerTimeoutMs` is how long a silent worker may wait before it is stopped and named.
@@ -63,7 +65,7 @@ const encoder = new TextEncoder()
  */
 export async function exportStems(
   {
-    module, rate, plan, saved, sample, bits = 24, range = 'song', tracks = 'heard', effects = true, groups = false,
+    module, rate, plan, saved, sample, bits = 24, range = 'song', tracks = 'heard', effects = true, groups = false, place = null,
     room = () => 1, budget = 0, start, scratch, workerTimeoutMs = WORKER_TIMEOUT_MS,
   },
   onProgress = () => {},
@@ -95,7 +97,15 @@ export async function exportStems(
   const freezes = new Map(saved.project.tracks.map(({ id, frozen }) => [id, frozen?.sample]))
   const frozen = baked((track, clip) => clip[1] === freezes.get(track.row[0]))
 
-  const fileSize = () => wavHeader(frames, rate, bits).length + frames * 2 * (bits / 8)
+  const first = toFrame(from, rate)
+  /** What goes on either side of the audio of a stem. It is as large for all. */
+  const chunksOf = (name) => place
+    ? { before: broadcast(`${saved.project.name} - ${name}`, first), after: wavPlace({ rate, start: first, frames, signature: plan[2], ...place }) } : {}
+  const fileSize = () => {
+    const { before, after } = chunksOf('')
+    const size = frames * 2 * (bits / 8)
+    return wavHead({ rate, bits, size, frames, before }).length + size + (after?.length ?? 0)
+  }
   // Effects and notes may ring on after the end of a whole song. The first pass finds out for how long.
   let frames = base
   // Refused before any work. The names and the note, which hardly weigh anything, are counted below.
@@ -154,10 +164,10 @@ export async function exportStems(
     await temp?.discard()
   }
 
-  async function writeFromCache(i, cachedFrames, { frames, gain }, progress, put) {
+  async function writeFromCache(i, cachedFrames, { frames, gain, before, after }, progress, put) {
     const reader = await temp?.openRead(i)
     if (!reader) return null
-    const header = wavHeader(frames, rate, bits)
+    const header = wavHead({ rate, bits, size: frames * 2 * (bits / 8), frames, before, after: after?.length })
     await put(header, 0)
     let crc = crcUpdate(0xffffffff, header)
     let written = header.length
@@ -201,6 +211,10 @@ export async function exportStems(
         await breathe()
         signal?.throwIfAborted()
       }
+      if (after?.length) {
+        crc = crcUpdate(crc, after)
+        await put(after, written)
+      }
       return crc
     } finally {
       await reader.close?.().catch(() => {})
@@ -214,7 +228,7 @@ export async function exportStems(
       const { quota = 0, usage = 0 } = await navigator.storage.estimate()
       if (!(quota > 0)) return true
       const estScratch = stems.length * stop * 8
-      const estZip = stems.length * (wavHeader(stop, rate, bits).length + stop * 2 * (bits / 8))
+      const estZip = stems.length * wavHead({ rate, bits, size: stop * 2 * (bits / 8), frames: stop }).length + stems.length * stop * 2 * (bits / 8)
       return quota - usage > (estScratch + estZip) * 1.25 + 16 * 1024 * 1024
     } catch {
       return true
@@ -264,14 +278,15 @@ export async function exportStems(
         name: String.fromCharCode(...encoder.encode(stem.file)),
         size,
         async write(put) {
+          const extra = chunksOf(stem.track)
           if (!scratchFull && cached.has(i)) {
-            const crc = await writeFromCache(i, cached.get(i), { frames, gain }, (part) => report(writes + i, part), put)
+            const crc = await writeFromCache(i, cached.get(i), { frames, gain, ...extra }, (part) => report(writes + i, part), put)
             if (crc !== null) {
               report(writes + i, 1)
               return crc
             }
           }
-          return (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain }, progress, put))).crc
+          return (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain, ...extra }, progress, put))).crc
         },
       })),
     ]
@@ -314,6 +329,28 @@ export async function exportStems(
     return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins, frozen }
   }
 }
+/** Make individual 32-bit WAVs for the muted copies beside MIDI tracks in a Live set. */
+export function liveStems({ module, rate, plan, saved, sample, signal }) {
+  const base = Math.round(planSeconds(plan) * rate)
+  if (!wholePlan(plan) || !(base > 0)) throw Error('The recording needs the whole song.')
+  const song = readSong(plan, saved.project.tracks)
+  for (const track of song.tracks) track.row[3] = 1
+  const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects: true, groups: false })
+  const renderer = createRenderer({ module, rate, bits: 32, from: 0, base, stop: base, rings: true, sample, signal, lean: true })
+  return async (id) => {
+    const stem = stems.find((s) => s.id === id)
+    if (!stem) throw Error('Could not find a track for the Live set.')
+    const one = { track: stem.track, words: stem.plan() }
+    const { frames: end, missing } = await renderer.scan(one, () => {})
+    const frames = Math.max(base, end)
+    if (missing.length) throw Error(`Recording missing on “${stem.track}”`)
+    if (frames * 8 + 44 >= MAX_ZIP_BYTES) throw Error(TOO_LARGE)
+    const parts = []
+    await renderer.write(one, { frames, gain: 1 }, () => {}, (part) => parts.push(new Blob([part])))
+    return { blob: new Blob(parts, { type: 'audio/wav' }), frames, rate }
+  }
+}
+
 /** How many bytes of recordings a plan makes the engine hold, from the frames that the project knows. */
 function weights(saved, rate, frames) {
   const known = new Map([...(saved.samples ?? []), ...(saved.renders ?? [])].map(({ id, frames, rate: own = rate, channels = 2 }) => [id, (frames * rate / own) * 4 * channels]))
@@ -441,9 +478,9 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
       return { peak, frames, missing, cached: Boolean(writer), cachedFrames, quota }
     },
 
-    /** Makes a WAV file of so many `frames`, turned down by `gain`, with `put(bytes, at)`. `crc` is its checksum. */
-    async write(stem, { frames, gain }, report, put) {
-      const header = wavHeader(frames, rate, bits)
+    /** Makes a WAV file of so many `frames`, turned down by `gain` and with chunks `before` and `after` its audio, with `put(bytes, at)`. `crc` is its checksum. */
+    async write(stem, { frames, gain, before, after }, report, put) {
+      const header = wavHead({ rate, bits, size: frames * 2 * (bits / 8), frames, before, after: after?.length })
       await put(header, 0)
       let crc = crcUpdate(0xffffffff, header)
       let written = header.length
@@ -459,6 +496,10 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
         written += used
         report(at / frames)
         await pause()
+      }
+      if (after?.length) {
+        crc = crcUpdate(crc, after)
+        await put(after, written)
       }
       return { crc, missing }
     },
@@ -728,7 +769,7 @@ function listStems(song, late, { effects, groups }) {
     // The number keeps equal names apart.
     const file = `${String(i + 1).padStart(digits, '0')} ${fileName(track.name)}.wav`
     stems.push({
-      track: track.name,
+      id: track.row[0], track: track.name,
       kind,
       uneven,
       file: kind === GROUP ? `Groups/${file}` : file,
@@ -788,32 +829,6 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
     lines.push(`Every file was turned down by the same amount, ${decibels(1 / gain)}, because one of them would have clipped.`)
   }
   return lines.join('\r\n') + '\r\n'
-}
-
-function wavHeader(frames, rate, bits) {
-  const float = bits === 32
-  const frameBytes = 2 * (bits / 8)
-  const size = frames * frameBytes
-  const view = new DataView(new ArrayBuffer(float ? 58 : 44))
-  const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  text(0, 'RIFF')
-  view.setUint32(4, view.byteLength - 8 + size, true)
-  text(8, 'WAVEfmt ')
-  view.setUint32(16, float ? 18 : 16, true)
-  view.setUint16(20, float ? 3 : 1, true)
-  view.setUint16(22, 2, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * frameBytes, true)
-  view.setUint16(32, frameBytes, true)
-  view.setUint16(34, bits, true)
-  if (float) {
-    text(38, 'fact')
-    view.setUint32(42, 4, true)
-    view.setUint32(46, frames, true)
-  }
-  text(view.byteLength - 8, 'data')
-  view.setUint32(view.byteLength - 4, size, true)
-  return new Uint8Array(view.buffer)
 }
 
 /** Writes interleaved samples at `to` and returns where they end. */

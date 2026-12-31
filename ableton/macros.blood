@@ -58,7 +58,11 @@ fn Reader.follow_macros(mut r: Reader, list: u32, depth: u64) {
                 }
             }
             r.silence(d, branches)
+            // The pads of a drum rack share one instrument, so a rack in one of them is never split.
+            let splits = r.splits
+            if r.doc.is(d, "DrumGroupDevice") { r.splits = false }
             for b in branches { r.follow_macros(r.branch_devices(b), depth + 1) }
+            r.splits = splits
         }
         d = r.doc.next(d)
     }
@@ -68,7 +72,8 @@ fn Reader.follow_macros(mut r: Reader, list: u32, depth: u64) {
 fn Reader.silence(mut r: Reader, rack: u32, branches: [u32]) {
     if r.doc.is(rack, "DrumGroupDevice") { return }
     let solo = branches.any({ b => r.doc.on(b, "IsSoloed") })
-    let at = r.doc.num(rack, "ChainSelector/Manual")
+    // Moving selectors need every chain until the rack is split into tracks. Where that never happens, the place that was saved counts.
+    let at: Option<f64> = if r.splits && r.moving_selector(rack) { .None } else { r.doc.num(rack, "ChainSelector/Manual") }
     for b in branches {
         let passed = at is .Some(x) && (x < std.f64.floor(r.doc.num(b, "BranchSelectorRange/Min") ?? 0.0) || std.f64.floor(x) > (r.doc.num(b, "BranchSelectorRange/Max") ?? MACRO_TOP))
         let speaker = r.doc.find(b, "MixerDevice/Speaker/Manual")
@@ -152,6 +157,7 @@ fn Way.at(w: Way, place: f64) -> f64 {
     if x == 1.0 { return w.high }
     let line = w.low + (w.high - w.low) * x
     let (least, most) = (std.f64.min(w.low, w.high), std.f64.max(w.low, w.high))
+    if w.name == "ChainSelector" { return line }
     if w.name == "Mode" || w.name == "Type" { return std.f64.round(line) }
     if !(least > 0.0) { return line }
     // The ratio of a compressor can be endless.

@@ -1,0 +1,97 @@
+/// Recordings that say when they were made, placed at that time.
+namespace app;
+
+priv fn dated(mut r: Rig, name: str, seconds: f64, at: f64) -> u32 {
+    let id = sample(mut r.m, name, seconds)
+    assert at >= 0.0
+    r.m.recorded.at.insert(id, at)
+    r.m.recorded.fresh.push(id)
+    id
+}
+
+priv fn start_of(r: Rig, sample: u32) -> f64 {
+    let found = [c.start for c in r.m.song.project().clips if c.sample == sample]
+    assert found.len() == 1
+    found[0]
+}
+
+test "thirty new files go to their times at once, each on a track of its own, as one undo step" {
+    let r = Rig.new()
+    let tracks = r.m.song.project().tracks.len()
+    let ids = [dated(mut r, "Take ${i + 1}", 2.0, i.to_f64() * 0.5) for i in 0..30u64]
+    r.redraw()
+    r.click_on(0, "Put them where they were recorded")
+    // The song has 120 beats a minute.
+    for i in 0..30u64 { assert start_of(r, ids[i]) == i.to_f64() }
+    assert r.m.song.project().tracks.len() == tracks + 30 && r.m.picked.len() == 30
+    assert r.m.notice == "Put 30 clips where they were recorded."
+    assert r.controls("Put them where they were recorded").is_empty()
+    r.key(CTRL, 122.0)
+    assert clips(r) == START && r.m.song.project().tracks.len() == tracks
+}
+
+test "clips that would cover each other part, and one cut at its start keeps its sound in place" {
+    let r = Rig.empty()
+    let a = dated(mut r, "Voice", 4.0, 3.0)
+    let b = dated(mut r, "Boom", 4.0, 3.0)
+    let c = dated(mut r, "Room", 1.0, 0.0)
+    let track = r.m.song.add_track("Drop") ?? 0
+    for (id, beat) in [(a, 0.0f64), (b, 8.0), (c, 16.0)] { assert r.m.song.add_clip(track, id, beat).is_some() }
+    let cut = [x.id for x in r.m.song.project().clips if x.sample == a][0]
+    assert r.m.song.trim_start(cut, 2.0)
+    r.m.on_recorded(.All)
+    let p = r.m.song.project()
+    assert p.clips.len() == 3 && p.tracks.len() == 2
+    assert start_of(r, a) == 8.0 && start_of(r, b) == 6.0 && start_of(r, c) == 0.0
+    assert p.clips.view_of().all({ x => x.sample == a || x.dur == (if x.sample == b { 4.0 } else { 1.0 }) })
+}
+
+test "times of a clock keep their distances from the start marker on" {
+    let r = Rig.new()
+    let a = dated(mut r, "One", 2.0, 3600.0 + 5.0)
+    let b = dated(mut r, "Two", 2.0, 3600.0 + 7.5)
+    r.m.marker = 4.0
+    r.m.on_recorded(.Fresh)
+    assert start_of(r, a) == 4.0 && start_of(r, b) == 9.0 && r.m.notice.contains("start marker")
+}
+
+test "one clip goes back from its menu, and nothing moves if the song has no room" {
+    let r = Rig.new()
+    let known = r.m.song.project().clips[1].clone()
+    r.m.recorded.at.insert(known.sample, 1.5)
+    r.m.picked = [known.id]
+    r.m.menu = .Lane { x: 400.0, y: 300.0 }
+    let entry = entries(r.m).find({ e => e.label == "Put it where it was recorded" })
+    assert entry is .Some(e) && e.why.is_empty()
+    r.m.menu = .None
+    r.m.on_recorded(.Picked)
+    assert r.m.song.clip(known.id) is .Some(c) && c.start == 3.0
+
+    let far = dated(mut r, "Far", 2.0, 3000.0)
+    let farther = dated(mut r, "Farther", 2.0, 900000.0)
+    let before = clips(r)
+    r.m.on_recorded(.All)
+    assert clips(r) == before && r.m.notice.contains("no room") && far != farther
+    r.m.picked.clear()
+    r.m.on_recorded(.Picked)
+    assert clips(r) == before && r.m.notice.contains("do not say")
+}
+
+test "only a time after zero is offered, and bad reports are refused" {
+    let r = Rig.new()
+    let _ = dated(mut r, "Pack", 2.0, 0.0)
+    r.redraw()
+    assert !r.m.offers_places() && r.controls("Put it where it was recorded").is_empty()
+    let _ = dated(mut r, "Take", 2.0, 2.0)
+    r.m.notice = "Imported 2 files."
+    r.redraw()
+    assert r.m.recorded_text().starts_with("Imported 2 files.  2 new files")
+    r.click_on(0, "Leave the files where they are")
+    assert !r.m.offers_places() && clips(r) == START
+
+    let h = open_surface(1440.0, 900.0, false)
+    assert !app_import_recorded(h, 999, 1.0) && !app_import_recorded(0, 1, 1.0)
+    let id = app_import_begin(h, std.bytes.of_str("a"), 8000.0, 1, 800)
+    for bad in [-1.0f64, std.f64.NAN, std.f64.INFINITY, 1.0e9] { assert !app_import_recorded(h, id, bad) }
+    assert app_import_recorded(h, id, 12.5)
+}

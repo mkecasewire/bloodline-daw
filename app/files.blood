@@ -142,7 +142,8 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         let clip = v.style(ui.Style { clip_children: true })
         v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
             let chosen = m.preview.sample
-            let shown = std.f64.ceil(m.files_h() / FILE_H).to_u64()
+            // A row at the lower edge needs 18 pixels to be hit.
+            let shown = std.f64.floor((m.files_h() + FILE_H - 18.0) / FILE_H).to_u64()
             if m.builtin.shown { draw_builtin(mut v, m, shown); return }
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
                 if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == s.id) }
