@@ -19,19 +19,19 @@ test "the pedals of a looper say what comes next, press every time and make no u
     // Until the engine has the effect a press would be lost.
     pedal(mut r, "Record")
     assert pedals(r, id)[0] == 0.0 && asked(mut r).contains("354:0")
-    assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0])
+    assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0])
     r.redraw()
     pedal(mut r, "Record")
     assert pedals(r, id)[0] == 1.0
     for (doing, label, value) in [(1.0f64, "Play", 2.0f64), (2.0, "Add", 1.0), (3.0, "Stop", 2.0), (4.0, "Play", 1.0)] {
-        assert r.m.set_loops([id.to_f64(), doing, 3.2, 1.0])
+        assert r.m.set_loops([id.to_f64(), doing, 3.2, 1.0, 0.0, 0.0])
         r.redraw()
         pedal(mut r, label)
         assert pedals(r, id)[0] == value
     }
     r.m.on_looper(.Press { device: 0, index: catalog.LOOP_UNDO })
     assert pedals(r, id)[2] == 1.0 && r.m.song.steps().len() == steps
-    for bad in [[0.0f64, 1.0, 1.0, 1.0], [1.0, 10.0, 1.0, 1.0], [1.0, 1.0, std.f64.NAN, 1.0]] { assert !r.m.set_loops(bad) }
+    for bad in [[0.0f64, 1.0, 1.0, 1.0, 0.0, 0.0], [1.0, 10.0, 1.0, 1.0, 0.0, 0.0], [1.0, 1.0, std.f64.NAN, 1.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0, 9.0, 0.0]] { assert !r.m.set_loops(bad) }
     assert !r.m.set_loops([1.0, 2.0, 3.0])
 }
 
@@ -39,7 +39,7 @@ test "a loop becomes a clip on a new track as one undo step, and one that was no
     let (r, id) = metered("Looper")
     r.m.on_looper(.Keep { device: id })
     assert r.m.notice == "There is no loop to keep yet." && !asked(mut r).contains("354:")
-    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5])
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 0.0, 0.0])
     r.redraw()
     press_on(mut r, "Keep as a clip", 0)
     assert asked(mut r).contains("354:$id")
@@ -47,13 +47,69 @@ test "a loop becomes a clip on a new track as one undo step, and one that was no
     let part = Vec.filled<f32>(96_000, 0.25)
     assert r.m.song.feed_sample(sample, part, part)
     let (tracks, clips) = (r.m.song.project().tracks.len(), r.m.song.project().clips.len())
-    assert r.m.loop_kept(id, sample)
+    assert r.m.loop_kept(id, [sample])
     let p = r.m.song.project()
     assert p.tracks.len() == tracks + 1 && p.clips.len() == clips + 1 && p.tracks[tracks].effects.is_empty()
     r.m.notice = ""
     assert r.m.set_loops([]) && r.m.notice.is_empty()
     assert r.m.song.undo() && r.m.song.project().tracks.len() == tracks
     // Another loop, and then its effect goes.
-    assert r.m.set_loops([id.to_f64(), 4.0, 2.0, 0.0]) && r.m.set_loops([])
+    assert r.m.set_loops([id.to_f64(), 4.0, 2.0, 0.0, 0.0, 0.0]) && r.m.set_loops([])
     assert r.m.notice.contains("is gone")
+}
+
+priv fn quiet_sample(mut r: Rig, name: str) -> u32 {
+    let sample = r.m.song.begin_sample(name, 48000.0, 2, 96_000) ?? 0
+    let part = Vec.filled<f32>(96_000, 0.25)
+    assert r.m.song.feed_sample(sample, part, part)
+    sample
+}
+
+test "layers become clips on tracks below each other with the level of the loop, and a loop that is not kept asks before the page closes" {
+    let (r, id) = metered("Looper")
+    assert !r.m.loop_at_risk() && r.m.song.set_device_param(id, catalog.LOOP_LEVEL, 50.0)
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 0.0, 0.0]) && r.m.loop_at_risk()
+    r.m.on_looper(.KeepLayers { device: id })
+    assert r.m.notice.contains("no layers") && !asked(mut r).contains("354:")
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 1.0, 1.0])
+    r.redraw()
+    press_on(mut r, "Keep the layers", 0)
+    assert asked(mut r).contains("354:${id.to_u64() + 4294967296}")
+    press_on(mut r, "Redo", 0)
+    assert asked(mut r).contains("354:${id.to_u64() + 6 * 4294967296}")
+    let samples = [quiet_sample(mut r, "Vocal layer 1"), quiet_sample(mut r, "Layer 2")]
+    let (tracks, steps) = (r.m.song.project().tracks.len(), r.m.song.steps().len())
+    assert r.m.loop_kept(id, samples) && !r.m.loop_at_risk() && r.m.song.steps().len() == steps + 1
+    let p = r.m.song.project()
+    assert p.tracks.len() == tracks + 2 && r.m.picked.len() == 2
+    for i in 0..2u64 {
+        let .Some(c) = r.m.song.clip(r.m.picked[i]) else { assert false; return }
+        assert c.track == p.tracks[tracks + i].id && c.sample == samples[i] && c.gain == 0.5 && c.stretch_mode == session.STRETCH_VOICE
+    }
+    // Another layer is not in the song yet, and neither is what is left after Undo.
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 1.0, 1.0]) && !r.m.loop_at_risk()
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 0.0, 2.0]) && r.m.loop_at_risk()
+    assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0]) && !r.m.loop_at_risk()
+}
+
+test "a foot switch that stays down presses a looper on every step, and one that springs back only on its way down" {
+    let (r, id) = metered("Looper")
+    assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0])
+    let pedal = r.m.setting_control(id, catalog.LOOP_PEDAL)
+    let by = r.m.song.move_by(pedal, .None, .None) ?? pedal
+    let kind = MACRO_KIND + by.param - session.MACRO
+    let press = "354:${id.to_u64() + 2 * 4294967296}"
+    for stays in [false, true] {
+        assert r.m.loop_stays == stays
+        for down in [true, false, true, false] {
+            let _ = asked(mut r)
+            assert r.m.control_gesture(0, kind, by.track, 0.0) && r.m.control_gesture(1, kind, by.track, if down { 1.0 } else { 0.0 }) && r.m.control_gesture(2, kind, by.track, 0.0)
+            assert (pedals(r, id)[0] == 2.0) == down && asked(mut r).contains(press) == (stays && !down)
+        }
+        r.m.on_looper(.Stays)
+    }
+    // The button in the panel leaves the setting to the macro, and so does a key while the panel is closed.
+    r.m.dock = .None
+    r.m.on_looper(.Press { device: id, index: catalog.LOOP_PEDAL })
+    assert asked(mut r).contains(press) && pedals(r, id)[0] == 0.0
 }
