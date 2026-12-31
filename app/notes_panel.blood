@@ -388,7 +388,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     if n.seen != m.song.revision() {
         n.roll.name = x.name.clone()
         n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
-        n.roll.meter = m.bars().to_owned()
+        n.roll.meter = m.bars().from_start()
         n.roll.key_named = m.song.song_key()
         n.roll.lay_chords([])
         n.roll.leave_out(m.silent_keys(c.track))

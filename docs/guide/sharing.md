@@ -25,9 +25,9 @@ edges of clips, unused recordings, notes to yourself and the names of your files
 1. Choose **Project › Copy for somebody else…** in the project menu and tick **Leave out what cannot be heard**. The window lists what goes, and the size before and after.
 2. Click **Save the copy** and send the download. It sounds the same as your song.
 
-Your own song does not change. Keep it, because the copy cannot bring back what is gone. Only new files are smaller: copies that you
-have already sent stay as they are. A recording that an instrument plays, or that plays at another tempo or pitch, stays whole, and
-the window says so. Tracks that you muted stay too: delete them first if nobody may hear them.
+In the copy, a cut leaves silence. A crossfade keeps just the sound that plays across the cut. Check whether another clip, a cell, a pad or an instrument plays the same sound. Those parts stay, even on muted tracks. A stretched clip is made again from the remaining audio, so listen to its edges.
+
+Listen to frozen tracks too. You might still hear a word in the reverb. If the window says a whole recording stays, check it from start to end before you send it. Keep your original song. Neither it nor copies you already sent change.
 [Save a copy for somebody else…](app)
 
 ## Send tracks

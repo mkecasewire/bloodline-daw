@@ -1,0 +1,39 @@
+/// Tests for Ornaments in the song, the launcher and a frozen track.
+namespace session
+
+test "a clip, a cell and a frozen track have the same trill, in the key of the song" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 2.0, tune([(0.0, 0.75, 64), (1.0, 0.5, 60)]))
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    let id = s.add_effect(1, catalog.NOTE_ORNAMENTS, 9) ?? 0
+    assert s.set_device_param(id, catalog.ORNAMENT_SPEED, 3.0)
+    assert heard_notes(s, 1) == "64:0.0-0.25 65:0.25-0.5 64:0.5-0.75 60:1.0-1.25 62:1.25-1.5"
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 5.0 && part[part.len() - 20..] == whole[whole.len() - 20..]
+    // Another key makes other notes, so a frozen track would play live again.
+    let mark = key_mark(s.project(), 1)
+    assert s.set_song_key(.Some(SongKey { tonic: 1, scale: 0 })) && key_mark(s.project(), 1) != mark && heard_notes(s, 1) == "64:0.0-0.25 65:0.25-0.5 64:0.5-0.75 60:1.0-1.25 61:1.25-1.5"
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && heard_notes(t, 1) == heard_notes(s, 1)
+
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    // Held to the end of the cell, where the trill ends too. A beat is a second here.
+    let cell = s.set_cell_notes(row, 1, "Trill", 1.0, tune([(0.5, 0.5, 60)])) ?? 0
+    let words = cell_words(s, cell, plugin)
+    assert words[words.len() - 8..] == [1.5, 1.75, 60.0, 0.5, 1.75, 2.0, 61.0, 0.5]
+}
+
+test "a free trill in the plan keeps time across a tempo change inside a block" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 1.0, tune([(0.0, 0.5, 60)]))
+    assert s.set_bpm(120.0) && s.set_tempo(0.25, 60.0, false)
+    assert s.add_effect(1, catalog.NOTE_ORNAMENTS, 9).is_some()
+    assert near(start_times(s), [0.0, 0.08, 0.16, 0.24, 0.32])
+    assert s.set_tempo(0.25, 60.0, true)
+    assert near(start_times(s), [0.0, 0.08, 0.16, 0.24, 0.32, 0.40])
+}

@@ -13,22 +13,22 @@ Click **Listen** beside a template to hear its main part before you choose. Your
 
 | Template | What you get |
 | --- | --- |
-| **Beat** | Eight bars of drums and bass that repeat, at 94 BPM |
-| **Song** | Sixteen bars of drums, bass and keys, a track for your voice, two groups and a reverb, at 104 BPM |
-| **Voice** | One track with effects that remove rumble, even out the level and soften sharp S sounds |
-| **Loops** | Five tracks and five rows in the clip launcher, all empty |
-| **House** | A steady kick, chord stabs that open up, an offbeat bass, a break and a melody, at 122 BPM |
+| [**Beat**](words.md#beat) | Eight [bars](words.md#bar) of drums and bass that repeat, at 94 [BPM](words.md#bpm) |
+| **Song** | Sixteen bars of drums, bass and keys, a [track](words.md#track) for your voice, two groups and a [reverb](words.md#reverb), at 104 BPM |
+| **Voice** | One track with [effects](words.md#effect) that remove rumble, even out the level and soften sharp S sounds |
+| [**Loops**](words.md#loop) | Five tracks and five rows in the [clip](words.md#clip) [launcher](words.md#launcher), all empty |
+| **House** | A steady kick, [chord](words.md#chord) stabs that open up, an offbeat bass, a break and a melody, at 122 BPM |
 | **Techno** | A hard kick, a rumbling bass, an acid line and a stab with echoes, at 134 BPM |
 | **Trap** | A deep gliding bass, hats with rolls, dark bells and a choir, at 140 BPM |
 | **Drum and bass** | A fast broken beat, a sub bass, a growl and wide pads, at 174 BPM |
 | **Lo-fi** | Swinging drums, jazzy electric piano and a nylon guitar on a worn tape, at 76 BPM |
 | **Ambient** | Pads, a choir, a low drone and glass in a very large hall, without drums, at 72 BPM |
 | **Band** | Drums, bass and organ to play along to, and two armed tracks: a guitar with an amp and a voice, at 112 BPM |
-| **Podcast** | Two voices, opening music that goes down when somebody speaks, and a limiter, at 88 BPM |
+| **Podcast** | Two voices, opening music that goes down when somebody speaks, and a [limiter](words.md#limiter), at 88 BPM |
 | **Film** | A soft piano, then a choir and at last a whole orchestra with strings, horns, harp and big drums, at 84 BPM |
 | **Synth pop** | A pulsing bass, a drum computer, keys and brass from Six operators, a glassy pattern and a lead, at 118 BPM |
 | **Band session** | A guide of drums, bass and piano, and six armed tracks with channel strips to record a band, at 100 BPM |
-| **Rainy lo-fi** | An upright piano, a vibraphone and a muted trumpet on a crackling record over dusty drums, at 82 BPM |
+| **Rainy lo-fi** | An upright piano, a vibraphone and a [muted](words.md#mute) trumpet on a crackling record over dusty drums, at 82 BPM |
 | **Live techno** | Five rows of the clip launcher that go together, and 16 bars made from them, at 130 BPM |
 | **Interview** | Three voices held at one level, and a theme with marimba that goes down when somebody speaks, at 100 BPM |
 
@@ -42,7 +42,7 @@ repeat the main part while you try things.
 - Mute a track to hear what it does, then write your own part there.
 - For **Voice** and the voice track of **Song**, press **R** on the track to
   [record](recording.md). Click **FX** to change the effects.
-- In **Loops**, drop your own loops on the cells. The first one sets the tempo if Bloodline
+- In **Loops**, drop your own loops on the cells. The first one sets the [tempo](words.md#tempo) if Bloodline
   recognises it.
 
 ## Play with the band
@@ -58,7 +58,7 @@ microphones above the drums on 6 and 7. Your device needs that many inputs: pres
 don't use, or choose another input for it. Every track has a **Channel strip** that suits its instrument.
 
 The song comes with two mixes. **Headphones** has a loud guide and more reverb on the voice, and is on when you start. After
-recording, press **Mixes** at the top of the mixer and choose **Listen back**, where the guide is quiet. Mute the
+recording, press **Mixes** at the top of the [mixer](words.md#mixer) and choose **Listen back**, where the guide is quiet. Mute the
 group **Guide** when you no longer need it. More about mixes is in [Mixing](mixing.md).
 
 ## Play live techno
@@ -70,7 +70,7 @@ leaves out. The song below has the same loops in order, so **Space** plays it fr
 ## Record a podcast
 
 1. Arm **Host**, and **Guest** if somebody sits beside you with a second microphone.
-2. Speak at a normal distance and keep the peaks around −12 dB. The effects bring speech to about −16 LUFS, which is
+2. Speak at a normal distance and keep the [peaks](words.md#peak) around −12 [dB](words.md#db). The effects bring speech to about −16 [LUFS](words.md#lufs), which is
    what many podcast services ask for. Check it with **Loudness**.
 3. The music goes down by itself while you speak and is gone when **Talk** begins. For music at the end, copy its clips there
    or drop a file on **Music**: it goes down under the voices too.
@@ -89,8 +89,8 @@ If every song starts with the same tracks, keep them:
 2. Click the song's name at the top left and choose **Project › Keep as a template…**.
 3. Type a name. Tick **Keep the clips and recordings too** if they belong to it, and press **Keep**.
 
-Without the tick, tracks, groups, effects, instruments with their recordings, sends, colours, tempo, time signature, key, named
-parts, mixes and the rows of the launcher stay. Clips, chords, automation, notes in the notepad and the video go.
+Without the tick, tracks, groups, effects, instruments with their recordings, [sends](words.md#send), colours, tempo, [time signature](words.md#time-signature), key, named
+parts, mixes and the rows of the launcher stay. Clips, chords, [automation](words.md#automation), notes in the notepad and the video go.
 
 Your templates stand under the built-in ones in **New from template…**, with a small picture of their tracks. A song made from one is
 a song of its own: what you change there never changes the template. Press **…** beside a template to
@@ -101,4 +101,4 @@ a song of its own: what you change there never changes the template. Press **…
 - open it for **Every new song**. **New project** then starts with it. For a song without anything, choose **Empty song** in the list.
 
 **Back up all songs…** includes your templates. They are stored in this browser like your songs, and take space there if they
-hold recordings. Plugins in a template need the Bloodline Companion, as in any song.
+hold recordings. [Plugins](words.md#plugin) in a template need the Bloodline Companion, as in any song.

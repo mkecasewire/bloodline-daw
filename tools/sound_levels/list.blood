@@ -4,9 +4,9 @@ namespace listing;
 
 /// A sound of an instrument. `level` is the place of its output level among the values, or -1 if each pad has its own, and `top` the most
 /// it can be. A kit of the
-/// drum machine names the recording of each pad.
+/// drum machine names the recording of each pad. `home` is the key where a sound of Drip Synth is at home, and 0 for all others.
 @derive(std.Json)
-priv struct ListedPlayer { kind: u32, index: u32, instrument: str, name: str, group: str, level: i64, top: f64, trim: f64, values: Vec<f64>, pads: Vec<str>, slots: u32 }
+priv struct ListedPlayer { kind: u32, index: u32, instrument: str, name: str, group: str, level: i64, top: f64, trim: f64, values: Vec<f64>, pads: Vec<str>, slots: u32, home: u32 }
 
 @derive(std.Json)
 priv struct ListedStep { kind: u32, values: Vec<f64>, slots: u32, branch: u32 }
@@ -21,27 +21,33 @@ priv struct ListedStandIn { kind: u32, instrument: str, values: Vec<f64>, pads: 
 @derive(std.Json)
 priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain>, stand_ins: Vec<ListedStandIn> }
 
+// Not for the kits, which have a drum on every key.
+priv fn home_of(kind: u32, values: [f64]) -> u32 {
+    let sound = values[catalog.DRIP_SOUND.to_u64()]
+    if kind == catalog.DRIP && !catalog.is_drip_kit(sound) { drip.home_key(sound.to_u32()) } else { 0 }
+}
+
 priv fn all_sounds() -> str {
     let list: Vec<ListedPlayer> = []
     for kind in catalog.INSTRUMENTS {
-        // Their sounds are not in the list yet. Those of Drip Synth have levels of their own in `drip/`, by the loudness at their home keys.
-        if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
+        // Its sounds are not in the list yet.
+        if kind == catalog.BLOODSYNTH { continue }
         let title = catalog.kind_name(kind) ?? ""
         for index in 0..catalog.preset_count(kind) {
             if catalog.preset(kind, index) is .Some(p) {
                 let level = if catalog.level_setting(kind) is .Some(i) { i.to_i64() } else { -1 }
-                list.push(ListedPlayer { kind, index, instrument: title.clone(), name: p.name.clone(), group: catalog.sound_group(kind, index), level, top: if level < 0 { 1.0 } else { (catalog.param(kind, level.to_u32()) ?? catalog.Param { name: "", unit: "", min: 0.0, max: 1.0, default: 0.0 }).max }, trim: catalog.sound_trim(kind, index), values: p.values.clone(), pads: [], slots: catalog.sample_count(kind) })
+                list.push(ListedPlayer { kind, index, instrument: title.clone(), name: p.name.clone(), group: catalog.sound_group(kind, index), level, top: if level < 0 { 1.0 } else { (catalog.param(kind, level.to_u32()) ?? catalog.Param { name: "", unit: "", min: 0.0, max: 1.0, default: 0.0 }).max }, trim: catalog.sound_trim(kind, index), values: p.values.clone(), pads: [], slots: catalog.sample_count(kind), home: home_of(kind, p.values) })
             }
         }
     }
     for index in 0..catalog.PLAIN_KITS {
-        if catalog.plain_kit(index) is .Some(p) { list.push(ListedPlayer { kind: catalog.DRUMS, index, instrument: "Drum machine", name: p.name.clone(), group: "Drums", level: -1, top: 1.0, trim: 0.0, values: p.values.clone(), pads: [], slots: catalog.sample_count(catalog.DRUMS) }) }
+        if catalog.plain_kit(index) is .Some(p) { list.push(ListedPlayer { kind: catalog.DRUMS, index, instrument: "Drum machine", name: p.name.clone(), group: "Drums", level: -1, top: 1.0, trim: 0.0, values: p.values.clone(), pads: [], slots: catalog.sample_count(catalog.DRUMS), home: 0 }) }
     }
     for kit in 0..catalog.KIT_COUNT {
         list.push(ListedPlayer {
             kind: catalog.DRUMS, index: catalog.PLAIN_KITS + kit, instrument: "Drum machine", name: catalog.kit_name(kit), group: "Drums", level: -1, top: 1.0, trim: 0.0
             values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(catalog.DRUMS)]
-            pads: [catalog.kit_sound(kit, pad) for pad in 0..catalog.DRUM_PADS], slots: catalog.sample_count(catalog.DRUMS)
+            pads: [catalog.kit_sound(kit, pad) for pad in 0..catalog.DRUM_PADS], slots: catalog.sample_count(catalog.DRUMS), home: 0
         })
     }
     let chains: Vec<ListedChain> = []

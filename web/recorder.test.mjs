@@ -869,6 +869,21 @@ for (const [rate, delay] of [[44100, 1234], [48000, 3001]]) {
   })
 }
 
+test('a hardware return cuts off Talk before recording, even outside the transport', async () => {
+  let talking = true
+  recorder = createRecorder({ context, onLevel() {}, onProblem() {}, beforeRecord() {
+    assert.equal(recorder.recording(), false)
+    talking = false
+  } })
+  await recorder.open()
+  assert.equal(talking, true)
+  const take = startTake(recorder, RATE, async () => ({ frame: 0, latency: 0 }), () => 0, { use: [0] })
+  assert.equal(talking, false)
+  await take.started
+  render(BLOCK)
+  await take.stop()
+})
+
 test('a song that does not start is no take', async () => {
   await recorder.open()
   const take = startTake(recorder, RATE, async () => ({ frame: -1, latency: 0 }), () => 0)

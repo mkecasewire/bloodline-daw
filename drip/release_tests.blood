@@ -1,0 +1,41 @@
+/// The release of the sounds in which a click was once reported.
+namespace drip
+
+// Both sides of three seconds at 60 beats a minute, with the home key let go after `held` seconds or, at 0, not at all.
+priv fn release_play(number: u32, held: f64) -> Vec<f32> {
+    let .Some(i) = move Instrument.new(48000.0) else { return [] }
+    let _ = i.set(catalog.DRIP_SOUND, number.to_f64())
+    i.follow(60.0, false, 0.0)
+    let _ = i.press(home_key(number), home_key(number).to_f64(), 0.8, false)
+    let out: Vec<f32> = []
+    for n in 0..300u64 {
+        if held > 0.0 && n == (held * 100.0).to_u64() { i.note_off(home_key(number)) }
+        let l = [0.0f32; 480]
+        let r = [0.0f32; 480]
+        let _ = i.render(mut l, mut r)
+        for k in 0..480u64 { out.push(l[k]); out.push(r[k]) }
+    }
+    out
+}
+
+// The largest step on one side in the 10 ms from `at` seconds on.
+priv fn release_step(x: [f32], at: f64) -> f32 {
+    let from = (at * 48000.0).to_u64()
+    let most = 0.0f32
+    for n in from..from + 480 { for side in 0..2u64 { most = std.f32.max(most, (x[2 * n + side] - x[2 * n + side - 2]).abs()) } }
+    most
+}
+
+test "letting go of bent spring and ping city makes no step, and what is heard on the beat is their echo" {
+    for number in [729u32, 747] {
+        let down = release_play(number, 0.0)
+        // On the second beat the echo of the attack comes, whether the key is still down or not.
+        assert release_step(down, 2.0) > 4.0 * release_step(down, 1.98)
+        for held in [0.1f64, 1.9, 2.0] {
+            let up = release_play(number, held)
+            let by = [up[k] - down[k] for k in 0..up.len()]
+            // Only the release differs, and it begins gently.
+            assert release_step(by, held) < 0.1 * release_step(down, 0.1)
+        }
+    }
+}

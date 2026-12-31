@@ -58,3 +58,29 @@ test "the choice in Preferences is told to the host and shown everywhere" {
     assert !r.controls("do3").is_empty()
     assert r.m.prefs.notes.code() == 7 && r.m.pitch_text(60) == "do4" && r.m.key_words(session.SongKey { tonic: 8, scale: 1 }) == "sol# minor"
 }
+
+test "with do re mi Fadd9 is F with a ninth, and with fa in front it is too" {
+    assert read_chord(DO, "Fadd9") == "Fadd9" && read_chord(DO, "faadd9") == "Fadd9" && read_chord(DO, "fa") == "F"
+}
+
+test "chords in brackets are typed and shown in the chosen way, and the song has their usual names" {
+    let r = Rig.new()
+    assert r.m.set_note_names(7)
+    r.m.paste_lyrics("[lam]Paper [sib/re]boats [oh]\n[A]")
+    assert r.m.song.lyrics()[0].text == "[Am]Paper [Bb/D]boats [oh]" && r.m.lyric_text(0) == "[lam]Paper [sib/re]boats [oh]"
+    // A line that is all in brackets names a part.
+    assert r.m.song.lyrics()[1].text == "[A]" && r.m.lyric_text(1) == "[A]"
+    assert r.m.set_note_names(1) && r.m.lyric_text(0) == "[Am]Paper [Bb/D]boats [oh]"
+}
+
+test "the undo list and the hint name chords in the chosen way" {
+    let r = Rig.new()
+    assert r.m.set_note_names(7)
+    r.m.on_chords(.Open { beat: .Some(0.0) })
+    r.m.chords.field.set("Am")
+    r.m.on_chords(.Enter)
+    r.m.on_steps(.Open)
+    r.redraw()
+    assert !r.controls("Add chord lam").is_empty() && r.m.step_text("Undo", true) == "Undo: add chord lam"
+    assert DE.step("Change chord A#m to B/D#") == "Change chord Bm to H/D#" && DE.step("Rename track B") == "Rename track B"
+}

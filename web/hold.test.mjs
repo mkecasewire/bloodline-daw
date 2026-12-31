@@ -16,7 +16,7 @@ function make() {
   const page = { body: element('body'), createElement: element }
   const at = { song: { tracks: ['A'], undo: [] }, said: [], errors: [] }
   at.jobs = Promise.resolve()
-  at.hold = createHold({ page, enqueue: (job) => (at.jobs = at.jobs.then(job).catch((error) => at.errors.push(error.message))) })
+  at.hold = createHold({ page, leave: () => at.leave !== false, enqueue: (job) => (at.jobs = at.jobs.then(job).catch((error) => at.errors.push(error.message))) })
   at.card = () => page.body.children[0]
   at.button = () => at.card().children[2]
   at.title = () => at.card().children[1].children[0].textContent
@@ -105,4 +105,18 @@ test('main.js holds the song for everything that ends in another one', () => {
       assert.match(inside, /switchSong\(async/, `${call} at line ${before.split('\n').length}`)
     }
   }
+})
+
+test('the open song stays when the person does not want to lose what is not in it', async () => {
+  const at = make()
+  let stopped = 0
+  const open = () => at.hold.replace('Opening the song…', async () => { at.song = { tracks: [], undo: [] } }, () => stopped++)
+  at.leave = false
+  open()
+  await at.jobs
+  assert.deepEqual([at.song.tracks, stopped, at.hold.active()], [['A'], 1, false])
+  at.leave = true
+  open()
+  await at.jobs
+  assert.deepEqual([at.song.tracks, stopped], [[], 1])
 })

@@ -158,6 +158,8 @@ export function createSteps({ audio, readPlan, add }) {
     const worker = new Worker(new URL('./steps.js', import.meta.url), { type: 'module' })
     let groups = []
     let bpm, sign, meter, samples, active, frame, column
+    // Said until something is changed.
+    let dropped = ''
     let running = true, ready = false, busy = true, pending = false, fill = 0
 
     function stop() {
@@ -236,7 +238,8 @@ export function createSteps({ audio, readPlan, add }) {
     }
 
     // During a drag keep at most one outstanding render and one pending change.
-    function request() {
+    function request(news = '') {
+      dropped = news
       updateAdd()
       if (busy) { pending = true; return }
       busy = true
@@ -290,20 +293,20 @@ export function createSteps({ audio, readPlan, add }) {
       if (data.styles) {
         listStyles(data.styles)
         get('fill').disabled = false
-        return request()
+        return request(dropped)
       }
       // The time signature may have changed since, and with it the length of a bar.
       if (data.grid && data.steps === steps) {
         grid = data.grid
         draw()
-      }
+      } else if (data.grid) dropped = 'The time signature changed, so the style was not filled in. Start from a style again.'
       if (data.grid || data.error) {
         fill = 0
         panel.querySelectorAll('.row,.scroll').forEach((part) => { part.inert = false })
       }
-      if (pending) return request()
+      if (pending) return request(dropped)
       samples = data.samples
-      get('status').textContent = data.error || ''
+      get('status').textContent = data.error || dropped
       if (samples) listen()
       else stop()
       updateAdd()
