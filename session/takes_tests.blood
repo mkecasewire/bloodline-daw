@@ -29,6 +29,13 @@ test "takes are chosen piece by piece after a split, and undone one by one" {
     assert t.project() == s.project() && t.choose_take(left, 1) && layout(t, 1) == "$left:2.0-6.0@2.5"
 }
 
+test "pieces of one take that are stretched in different ways keep their crossfade" {
+    let (s, left) = loop_take()
+    let right = s.split(left, 4.0) ?? 0
+    assert s.set_clip_mode(right, STRETCH_DRUMS) && s.choose_take(left, 0) && s.choose_take(left, 2)
+    assert s.clip(left) is .Some(c) && c.cross_out > 0.0
+}
+
 test "an edge stops where one of the takes has no more sound" {
     let (s, id) = loop_take()
     assert s.trim_start(id, 0.0) && s.trim_end(id, 20.0)

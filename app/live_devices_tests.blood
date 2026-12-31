@@ -407,6 +407,14 @@ test "Simpler keeps its filter, its one voice, its slide and its loop" {
     assert holds(y, 9, [1.0, 0.04]) && holds(y, 28, [0.0, 0.0, 1.0, 1.0])
 }
 
+test "a reversed Sampler with a loop begins at the end of its part" {
+    let loop_ = "<SustainLoop>${el("Start", "8820")}${el("End", "13230")}${el("Mode", "1")}</SustainLoop>"
+    let device = simpler_xml(part_xml("k.wav", "0", "127", loop_), "", "").replace("OriginalSimpler", "MultiSampler").replace("<Player>", "<Player>${knob_xml("Reverse", "true", "")}")
+    let d = live_devices_of(set_with("Keys", device, "", note_xml(60, 100)), []).instrument ?? new_device(catalog.LIMITER)
+    // From 0.5 s down to 0.2 s, of which the last 0.1 s repeats.
+    assert d.kind == catalog.SAMPLER && d.params[catalog.SAMPLER_REVERSE.to_u64()] == 1.0 && holds(d, 2, [0.2, 0.5, 1.0, 0.4])
+}
+
 test "slices of a Simpler become pads" {
     let cuts = ""
     for i in 1..20u32 { cuts.push("<SlicePoint TimeInSeconds=\"${0.1 + i.to_f64() * 0.02}\" />") }
