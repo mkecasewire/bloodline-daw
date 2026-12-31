@@ -23,6 +23,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
+- **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and sides, left
+  and right, or whole copies, in up to four branches with their own effects. Read more in [Mixing](mixing.md).
+- **Check that a backup can really be opened.** Bloodline reads all of the file, opens every song in it and says what is missing,
+  without changing your songs. One song alone can be brought in from the list. [Back up all songs…](app)
+  Read more in [Saving and backups](storage.md).
+- **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the pads of a new
+  track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) Read more in [Files](files.md).
+- **Put the voice of one song over the music of another.** Choose two files or clips. Bloodline takes them apart and brings the voice to
+  the tempo and the key of the music. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
@@ -134,6 +143,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Play six operators.** Choose **Six operators** on an instrument track for electric pianos, bells and basses made from sine waves,
+  or open a `.syx` file of voices and pick one by ear. Read more in [Choose an instrument](instruments.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short

@@ -3,6 +3,8 @@ import { Engine } from './engine.js'
 import { changesAt, chunks, followedRow, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
 
 const BLOCK = 4096
+// A device's role without the branch of a Split that it is in.
+const roleOf = (word) => word % 65536
 
 // Like stem export, take tracks after their faders and before buses and the main chain.
 // Keep their instruments, effects, sample assignments and notes from the whole plan. The changes of the tempo and the
@@ -20,7 +22,7 @@ function streams(plan) {
     const device = plan.slice(devices + i * 6, devices + i * 6 + 6)
     const track = tracks[device[1]]
     if (track) {
-      if (device[2] > 1) track.keyed = true
+      if (roleOf(device[2]) > 1) track.keyed = true
       owners[i] = { track, index: track.devices.length / 6 }
       device[1] = 0
       track.devices.push(...device)

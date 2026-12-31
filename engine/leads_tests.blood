@@ -124,6 +124,27 @@ test "the notes come in time behind an effect that is late, and on a track that 
     }
 }
 
+test "the notes come in time in a branch of a Split that waits for a later one" {
+    let words = led_plan(catalog.RESONATORS, 2.0, [note(2005, 9000, 57)])
+    // The limiter in the other branch is not heard, but its branch is waited for.
+    let split = with_devices(with_notes(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 24_000.0)]), [note(2005, 9000, 57)]), [(8.0, 1.0, catalog.SPLIT), (9.0, 1.0, catalog.RESONATORS), (10.0, 1.0, catalog.LIMITER)])
+    split[23] = 0.0
+    split[40] = BRANCH.to_f64() + 2.0
+    split[46] = 2.0 * BRANCH.to_f64()
+    split[settings_at(4) + catalog.SPLIT_BY] = 0.0
+    split[settings_at(4) + catalog.split_param_of(1, catalog.SPLIT_MUTE)] = 1.0
+    let first = settings_at(4) + catalog.param_count(catalog.SPLIT).to_u64()
+    for i in 0..catalog.param_count(catalog.RESONATORS).to_u64() { split[first + i] = words[settings_at(2) + i] }
+    for block in [128u64, 37] {
+        let e = led_engine(split)
+        let late = e.latency()
+        assert late > 0
+        let (l, _) = render(mut e, 12_000, block)
+        let want = led_wish(words, 12_000 - late, [(2005, [(57u32, 0.8f64)]), (9000, [])])
+        assert led_apart(l[late..], want) == NO_UNIT
+    }
+}
+
 test "a loop, a seek and a new plan keep the notes of an effect right" {
     let words = led_plan(catalog.RESONATORS, 2.0, [note(1000, 3000, 57), note(3000, 4500, 60), note(6000, 9000, 62)])
     words[4] = 1.0

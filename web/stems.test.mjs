@@ -230,6 +230,8 @@ const EFFECT = {
   reverb: [4, [100, 0.6, 10, 50, 120, 100]],
   limiter: [5, [-12, 100]],
   stereo: [13, [150, 10, 120, 0, 0]],
+  // Two ranges of frequencies.
+  split: [55, [1, 2, 200, 3000, 8000, ...Array(16).fill(0)]],
 }
 
 // The pan of the drums, the volume of the bass, its send and that of the group, and the reverb.
@@ -457,6 +459,33 @@ test('a group that follows one track adds up, and one that follows a group insid
   }
   const { stems, mixed } = await apart(song(1), names, { groups: true })
   assert.ok(difference([stems[0], stems[4]], mixed) < 1e-5)
+})
+
+test('a stem has the effects in the branches of a Split, also one that follows another track', async () => {
+  // A limiter in the lower branch, and in the upper one a compressor that follows the bass.
+  const song = (branch) => planOf([track(1), track(2)], [clip(0, 1, 0, 2), clip(1, 2, 0.5, 1)],
+    { devices: [[0, ...EFFECT.split], [0, ...EFFECT.limiter, branch], [0, ...EFFECT.compressor, 2 * branch + 4]] })
+  const { stems, mixed, error } = await apart(song(65536), ['Pad', 'Bass'])
+  const { mixed: inARow } = await apart(song(0), ['Pad', 'Bass'])
+  assert.equal(stems.length, 2)
+  assert.ok(error < 1e-5, `${error}`)
+  assert.ok(difference([inARow], mixed) > 0.01)
+})
+
+test('an effect in a branch of a Split is played by the same notes in a stem as in the mix', async () => {
+  const branch = 65536
+  for (const role of [1024 + 2 + 2 * 2, 3]) {
+    const plan = planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+      devices: [[1, ...EFFECT.split], [1, 27, RESONATORS, branch + role], [2, ...SYNTH]],
+      notes: [[2, 0.1, 0.6, 60], [2, 0.7, 1.2, 69]],
+      lanes: role === 3 ? [[0, 3, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]] : [],
+    })
+    const { mixed, error } = await apart(plan, ['Pad', 'Bass', 'Keys'])
+    assert.ok(error < 1e-5, `role ${role}: ${error}`)
+    const still = plan.slice()
+    still[20 + 3 * 6 + 6 + 2] = branch
+    assert.ok(difference([mixed], mix(still, 0.2, mixed[0].length)) > 0.01, `role ${role}`)
+  }
 })
 
 test('plugins on groups, returns and the main track are in the files that can hold them', async () => {

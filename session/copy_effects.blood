@@ -60,12 +60,25 @@ pub fn EffectCopy.for_other_song(x: EffectCopy) -> EffectCopy {
 /// sound would have gone round in a circle, and `left_out` the macros without a free place.
 pub struct Placed { pub ids: Vec<u32>, pub cut_off: u64 = 0, pub left_out: u64 = 0 }
 
-/// Takes copies of effects, in the order of their chain. Ids of anything else are left out.
+/// Takes copies of effects, in the order of their chain, and with a Split of all that is in it. Ids of anything else are left out.
 pub fn Session.copy_effects(s: Session, ids: [u32]) -> Vec<EffectCopy> {
     let all: Vec<EffectCopy> = []
-    for t in s.p.tracks { for d in t.effects { if has(ids, d.id) { all.push(copy_of(s, d, t.id, false)) } } }
-    for d in s.p.main_effects { if has(ids, d.id) { all.push(copy_of(s, d, 0, false)) } }
+    for t in s.p.tracks { copy_chain(s, t.id, t.effects, ids, mut all) }
+    copy_chain(s, 0, s.p.main_effects, ids, mut all)
     all
+}
+
+priv fn copy_chain(s: Session, track: u32, chain: [Device], ids: [u32], mut all: Vec<EffectCopy>) {
+    let wanted = with_branches(chain, ids)
+    // Without its Split a device belongs to no branch.
+    let split: u32 = 0
+    for d in chain {
+        if d.kind == catalog.SPLIT { split = d.id }
+        if !has(wanted, d.id) { continue }
+        let x = copy_of(s, d, track, false)
+        if !has(ids, split) { x.device.branch = 0 }
+        all.push(move x)
+    }
 }
 
 /// Takes a copy of the instrument of a track. Empty if it has none.
@@ -171,11 +184,7 @@ priv fn put_effect(mut p: Project, track: u32, at: u64, d: Device) -> Option<u64
     let next: Option<u64> = .None
     edit_chain(mut p, track) { mut chain =>
         if chain.len() < MAX_EFFECTS {
-            let k = chain_place(chain, on_notes, at)
-            let rest = [x.clone() for x in chain[k..]]
-            chain.truncate(k)
-            chain.push(d.clone())
-            chain.append_move(move rest)
+            let k = put_at(mut chain, chain_place(chain, on_notes, at), d.clone())
             // One on notes goes in front of place `at`, which moves on by one.
             next = .Some(std.num.max(k, std.num.min(at, chain.len())) + 1)
         }
