@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { makeSwell } from './swell-before.js'
+import { createStrays } from './strays.js'
+import { createSwells, makeSwell } from './swell-before.js'
 import { instantiate } from './wasm.js'
 
 const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/process.wasm', import.meta.url))))
@@ -26,4 +27,64 @@ test('a swell grows towards its end, as loud there as the clip, and is no longer
 
 test('silence is refused in words', () => {
   assert.throws(() => makeSwell(x, { rate, channels: [new Float32Array(100)], seconds: 1, room: 8, high: 0 }), /is silent/)
+})
+
+/** The page with an open panel for one clip. `made()` ends once the app has the recording. */
+function page(t) {
+  const request = new TextEncoder().encode(JSON.stringify({ room: 11, high: 0, clips: [{ id: 1, name: 'Swell before word', take: 1, seconds: 1 }] }))
+  const app = { shown: new Set(), used: new Set(), stored: [], held: new Set() }
+  let next = 10
+  let arrived
+  const exports = {
+    ...x,
+    app_swell_request: (_, ptr, n) => {
+      if (n >= request.length) new Uint8Array(x.memory.buffer, ptr, request.length).set(request)
+      return request.length
+    },
+    app_clip_source: (_, id, ptr, n) => {
+      if (n >= 2) new Float64Array(x.memory.buffer, ptr, 2).set([5, 0])
+      return 2
+    },
+    app_swell: (_, progress) => {
+      if (progress === 1) arrived()
+      return progress >= 0
+    },
+  }
+  const store = {
+    sample: async () => ({ rate, channels: [word] }),
+    hold: (id) => app.held.add(id),
+    letGo: (id) => app.held.delete(id),
+    putSample: (id) => app.stored.push(id),
+  }
+  const strays = createStrays({
+    store, changed() {},
+    cancel: (id) => !app.used.has(id) && app.shown.delete(id),
+    async importSample(name, sample, begun) {
+      begun(next)
+      app.shown.add(next)
+      return next++
+    },
+  })
+  globalThis.Worker = class {
+    postMessage(parts) { queueMicrotask(() => this.onmessage({ data: { made: parts.map((part) => ({ rate, channels: part.channels })) } })) }
+    terminate() {}
+  }
+  t.after(() => { delete globalThis.Worker })
+  const swells = createSwells({ ui: () => ({ exports, handle: 1, wake() {} }), store, strays, report: assert.fail })
+  const made = () => new Promise((resolve) => { arrived = resolve; swells.start() })
+  return { ...app, strays, swells, made }
+}
+
+test('a swell that is only heard is no part of the song, and one that was added is', async (t) => {
+  const { shown, used, stored, held, strays, swells, made } = page(t)
+  await made()
+  assert.deepEqual([[...shown], [...strays.ids], [...held], stored], [[10], [10], [10], []])
+  await made()
+  assert.deepEqual([[...shown], [...strays.ids], stored], [[11], [11], []])
+  used.add(11)
+  swells.stop()
+  assert.deepEqual([[...shown], [...strays.ids], [...held], stored], [[11], [], [], [11]])
+  await made()
+  swells.stop()
+  assert.deepEqual([[...shown], [...strays.ids], [...held], stored], [[11], [], [], [11]])
 })

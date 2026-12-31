@@ -30,13 +30,24 @@ export function makeSwell(x, { rate, channels, seconds, room, high }, progress) 
   return swell
 }
 
-/** Makes the swells that the panel asks for. A new request or `stop` drops the one before. */
-export function createSwells({ ui, store, importSample, report }) {
+/**
+ * Makes the swells that the panel asks for. A new request or `stop` drops the one before. Until then its recordings are `strays`,
+ * so that no saved song has them unless it uses them.
+ */
+export function createSwells({ ui, store, strays, report }) {
   let current
 
-  function stop() {
-    current?.worker?.terminate()
+  function end() {
+    const job = current
     current = undefined
+    job?.worker?.terminate()
+    if (job) strays.drop(job.samples)
+  }
+
+  function stop() {
+    end()
+    // Not taken if the panel is closed or has its swells.
+    tell(-1)
   }
 
   function tell(progress, ids = []) {
@@ -49,33 +60,26 @@ export function createSwells({ ui, store, importSample, report }) {
   function fail(job, error) {
     if (job !== current) return
     stop()
-    tell(-1)
     report(error.message)
   }
 
   async function place(job, made) {
-    const { exports: x, handle } = ui()
     const ids = []
-    let taken = false
-    try {
-      for (const [i, sample] of made.entries()) {
-        ids.push(await importSample(job.names[i], sample))
-        if (job !== current) return
-      }
-      taken = tell(1, ids)
-      if (taken) ids.forEach((id, i) => store.putSample(id, made[i]))
-    } finally {
-      if (!taken) for (const id of ids) x.app_import_cancel(handle, id)
+    for (const [i, sample] of made.entries()) {
+      ids.push(await strays.add(job.samples, job.names[i], sample))
+      // What came in after the end was not there to be dropped.
+      if (job !== current) return strays.drop(job.samples)
     }
+    if (!tell(1, ids)) end()
   }
 
   async function start() {
-    stop()
+    end()
     const { exports: x, handle } = ui()
     const bytes = pull(x, Uint8Array, (ptr, n) => x.app_swell_request(handle, ptr, n))
     if (!bytes.length) return
     const { room, high, clips } = JSON.parse(new TextDecoder().decode(bytes))
-    const job = current = { names: clips.map((c) => c.name) }
+    const job = current = { names: clips.map((c) => c.name), samples: new Map() }
     try {
       const parts = []
       for (const { id, take, seconds } of clips) {

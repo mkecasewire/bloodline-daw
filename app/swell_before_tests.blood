@@ -19,6 +19,12 @@ priv fn swells_made(mut r: Rig, seconds: f64) -> Vec<u32> {
     made
 }
 
+// Drops what the song does not use, as the host does when it is asked to stop.
+priv fn host_drops(mut r: Rig, made: [u32]) {
+    assert asked(mut r).contains("347:0")
+    for id in made { let _ = r.m.drop_file(id) }
+}
+
 test "a swell is a clip on a new track below that ends where the clip begins, in one undo step" {
     let r = swell_rig([8.0])
     assert r.m.menu is .SwellBefore && asked(mut r) == "346:0"
@@ -65,7 +71,7 @@ test "listening plays the bar before the clip and leaves nothing behind" {
     let _ = asked(mut r)
     let first = r.m.song.save()
     let count = r.m.song.samples().len()
-    let _ = swells_made(mut r, 2.0)
+    let made = swells_made(mut r, 2.0)
     let before = r.m.song.save()
     r.press_button("Listen in the song")
     assert asked(mut r) == "1:2" && names(r) == "A Swells B" && r.m.saved() == before
@@ -73,6 +79,22 @@ test "listening plays the bar before the clip and leaves nothing behind" {
     r.press_button("Stop listening")
     assert names(r) == "A B" && !r.m.clock.playing && r.m.menu is .SwellBefore
     let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    host_drops(mut r, made)
     assert r.m.menu is .None && r.m.song.save() == first && r.m.song.samples().len() == count
     assert !take_swells(mut r.m, 0.5, [])
+}
+
+test "swells that find no track are not listened to, and the panel says why" {
+    let r = swell_rig([8.0])
+    while r.m.song.add_track("Full") is .Some(_) {}
+    let made = swells_made(mut r, 2.0)
+    let _ = asked(mut r)
+    let before = r.m.song.save()
+    r.press_button("Listen in the song")
+    assert !r.m.swell.trial && !r.m.song.in_gesture() && !r.m.clock.playing && r.m.song.save() == before
+    assert r.m.menu is .SwellBefore && r.m.notice.contains("no room for the swells")
+    // Without its recordings, which another song takes the place of, the panel closes.
+    for id in made { assert r.m.drop_file(id) }
+    r.press_button("Listen in the song")
+    assert r.m.menu is .None && r.m.swell.of.is_empty()
 }

@@ -49,6 +49,7 @@ import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
+import { createGripSound } from './grip-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
@@ -196,6 +197,8 @@ const EFFECT = {
   ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
+  sendAgain: 320,
+  choosePrograms: 321,
   syncOff: 95,
   syncOn: 96,
   syncApply: 97,
@@ -240,6 +243,7 @@ const EFFECT = {
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
+  hearGrip: 331,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -340,12 +344,12 @@ document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 // Keep the news line available at startup. Only build the search index when it is used.
 let guideReady
-function openGuide(page) {
+function openGuide(page, heading) {
   guideReady ??= loadGuide().catch(error => {
     guideReady = null
     throw error
   })
-  return settle(guideReady.then(open => open(page)))
+  return settle(guideReady.then(open => open(page, heading)))
 }
 
 async function loadGuide() {
@@ -370,6 +374,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
@@ -768,7 +773,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
-const swells = createSwells({ ui: () => ui, store, importSample, report: show })
+const swells = createSwells({ ui: () => ui, store, strays, report: show })
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -1254,6 +1259,12 @@ const phrase = createPhrase({
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const playGrip = createGripSound({
+  context: audio.context,
+  plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_grip_plan(ui.handle, ptr, length)),
+  make: renderPart,
+  report: show,
+})
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
@@ -1298,6 +1309,15 @@ const livePlay = createLivePlay({
     const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.context) - songSeen : 0))
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
+  },
+  surface: {
+    element: surface,
+    at(event, row) {
+      if (!ui || appFailed) return null
+      const [x, y] = surfacePoint(event)
+      const [pitch, place, velocity, snap, modulation] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_surface_at(ui.handle, x, y, row ?? y, ...out), 5)
+      return pitch === undefined ? null : { pitch, place, velocity, snap: !!snap, modulation: !!modulation, x, y }
+    },
   },
   taken: (device, data) => onStage() || controls.takes(device, data),
   onKeys({ octave, velocity }) {
@@ -1590,6 +1610,7 @@ function selectPreview() {
 function aimKeys() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
+  livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
@@ -1948,6 +1969,9 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.hearGrip:
+      audio.resume()
+      return settle(playGrip())
     case EFFECT.usePads: return livePlay.usePads(!!argument)
     case EFFECT.playPad:
       audio.resume()
@@ -1957,7 +1981,7 @@ function perform(effect, argument) {
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
-    case EFFECT.guide: return openGuide()
+    case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
@@ -2125,6 +2149,10 @@ function perform(effect, argument) {
     case EFFECT.endNotes:
       releaseHardware()
       return midiOut.endNotes()
+    case EFFECT.sendAgain:
+      return midiOut.sendAgain(argument)
+    case EFFECT.choosePrograms:
+      return programPicker.click()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -4664,6 +4692,20 @@ for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
   })
 }
 
+programPicker.addEventListener('change', async () => {
+  const [file] = programPicker.files
+  programPicker.value = ''
+  if (!file) return
+  try {
+    if (file.size > 1 << 20) throw Error('The list is larger than 1 MB.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    lend(ui.exports, [bytes], (...slice) => ui.exports.app_programs_open(ui.handle, ...slice))
+    ui.wake()
+  } catch (error) {
+    show(error.message)
+  }
+})
+
 picturePicker.addEventListener('change', async () => {
   const [file] = picturePicker.files
   picturePicker.value = ''
@@ -4834,6 +4876,8 @@ async function switchSong(enter) {
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
+    // Its recordings belong to the song that goes. In the next one their ids can be other audio.
+    swells.stop()
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()

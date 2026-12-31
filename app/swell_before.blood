@@ -38,7 +38,7 @@ pub struct SwellBefore {
     level: f64 = -6.0
     state: Swelling = .Working
     progress: f64 = 0.0
-    /// The recording for each clip, once they are ready. Nothing else uses them before they are kept.
+    /// The recording for each clip, once they are ready. The host leaves them out of what it saves, and drops them unless they are kept.
     made: Vec<u32> = []
     /// The song holds the swells in a gesture that is always taken back.
     trial: bool = false
@@ -59,7 +59,7 @@ priv const SWELL_W: f64 = 400.0
 priv const SWELL_H: f64 = 316.0
 
 priv fn swell_valid(m: Model) -> bool {
-    m.menu is .SwellBefore && !m.swell.of.is_empty() && m.swell.of.view_of().all({ c => m.song.clip(c.id) is .Some(now) && now == c })
+    m.menu is .SwellBefore && !m.swell.of.is_empty() && m.swell.of.view_of().all({ c => m.song.clip(c.id) is .Some(now) && now == c }) && m.swell.made.view_of().all({ id => m.song.sample(id) is .Some(_) })
 }
 
 /// Whether the song holds swells that are only being tried.
@@ -86,11 +86,10 @@ fn Model.check_swells(mut m: Model) {
     if !m.trying_swells() { quiet_swells(mut m) }
     if swell_valid(m) { return }
     if m.menu is .SwellBefore { m.menu = .None }
-    drop_swells(mut m)
     m.forget_swells()
 }
 
-/// Lets go of the clips. The recordings stay, for the swells that were kept or because another project was opened.
+/// Lets go of the clips. The host drops the recordings that the song does not use.
 pub fn Model.forget_swells(mut m: Model) {
     if m.swell.of.is_empty() { return }
     m.swell.of = []
@@ -98,11 +97,6 @@ pub fn Model.forget_swells(mut m: Model) {
     m.swell.trial = false
     m.ask(STOP_SWELLS, 0.0)
     m.stale = true
-}
-
-// Forgets recordings that the song does not use.
-priv fn drop_swells(mut m: Model) {
-    for id in std.mem.replace(mut m.swell.made, []) { let _ = m.song.drop_sample(id) }
 }
 
 /// Handles a message of the panel.
@@ -153,7 +147,7 @@ priv fn open_swells(mut m: Model) {
 // Asks for new recordings in place of those there are. A song that plays goes on without them until they arrive.
 priv fn make_swells(mut m: Model) {
     if m.swell.trial { let _ = m.song.restart() }
-    drop_swells(mut m)
+    m.swell.made = []
     m.swell.state = .Working
     m.swell.progress = 0.0
     try_swells(mut m)
@@ -171,7 +165,10 @@ priv fn try_swells(mut m: Model) {
     let _ = m.song.restart()
     let _ = m.song.set_loop(swell_heard_from(m), m.swell.of[0].end(m.bpm()))
     let _ = m.song.set_loop_on(true)
-    if m.swell.state is .Ready { let _ = put_swells(mut m) }
+    if m.swell.state is .Ready && put_swells(mut m).is_empty() {
+        quiet_swells(mut m)
+        no_room_for_swells(mut m)
+    }
 }
 
 priv fn hear_swells(mut m: Model) {
@@ -181,8 +178,13 @@ priv fn hear_swells(mut m: Model) {
     m.song.begin()
     m.swell.trial = true
     try_swells(mut m)
+    if !m.swell.trial { return }
     let at = session.beats_to_seconds(swell_heard_from(m), m.bpm())
     play(mut m, at)
+}
+
+priv fn no_room_for_swells(mut m: Model) {
+    m.notice = "There is no room for the swells. A project holds up to ${session.MAX_CLIPS} clips and ${session.MAX_TRACKS} tracks."
 }
 
 priv fn keep_swells(mut m: Model) {
@@ -192,7 +194,7 @@ priv fn keep_swells(mut m: Model) {
     let made = put_swells(mut m)
     if made.is_empty() {
         m.song.cancel()
-        m.notice = "There is no room for the swells. A project holds up to ${session.MAX_CLIPS} clips and ${session.MAX_TRACKS} tracks."
+        no_room_for_swells(mut m)
         return
     }
     m.song.commit()
