@@ -83,9 +83,23 @@ Right-click a recorded cell and choose **Details…**, then turn on **Level line
 middle of a line, or press **Ctrl+Up** and **Ctrl+Down** on its point, to bend it. Double-click the handle to make it straight. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
 into the song takes its line along.
 
+## Change the notes of a cell
+
+Right-click a cell of notes and point at **Notes**. The tools do what they do for a [clip in the song](notes.md), also while the cell plays:
+the change is heard at the latest when the cell comes round again, and nothing stops.
+
+- **Quantise**, **Vary a little**, **Strum**, **Chord**, **Octave up**, **Octave down**, **Reverse**, **Twice as fast** and **Twice as slow**
+  open the notes below the grid and show the result. Move its settings while you listen, then press **Apply**.
+- **Add a fill…** is there for a cell of drums. **Listen** puts the fill into the cell and launches it if it does not play yet. The fill comes at
+  its place in the round, so for one in the last bar you wait until then.
+- The length of the cell stays. After **Twice as fast** the second half is silent: choose a shorter length in **Details…**.
+
+One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there. For audio, copy the cell to
+the song, use the tools of the clip, and choose **Edit › Copy to launcher**.
+
 ## Swing a cell
 
-Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
+Right-click a cell of notes and choose **Notes › Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
 takes the change at once. While the panel is open you can start and stop cells, and a click on the name of another cell of
 notes takes its feel.
 
@@ -204,7 +218,7 @@ piano panel open they set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 
-1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
+1. Right-click a cell, choose **Edit › Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
    may ask whether it may use MIDI devices.
 2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
 

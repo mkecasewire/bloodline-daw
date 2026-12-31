@@ -1,0 +1,85 @@
+/// Tests for boxes of clips.
+namespace session
+
+// Ten clips on six tracks between beats 4 and 12, at 120 bpm, in the box "Chorus".
+priv fn boxed_song() -> (Session, Vec<u32>, u32) {
+    let (s, sound) = with_sample()
+    let ids: Vec<u32> = []
+    for i in 0u64..6 {
+        let t = s.add_track("Track $i") ?? 0
+        ids.push(s.add_clip(t, sound, 4.0) ?? 0)
+        if i < 4 {
+            assert s.trim_end(ids[ids.len() - 1], 8.0)
+            ids.push(s.add_clip(t, sound, 8.0) ?? 0)
+            assert s.trim_end(ids[ids.len() - 1], 12.0)
+        }
+    }
+    let b = s.box_clips(ids, "Chorus") ?? 0
+    assert ids.len() == 10 && b != 0 && s.boxed_in(b) == ids
+    (s, ids, b)
+}
+
+priv fn box_numbers(s: Session) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.project().clips { if c.boxed is .Some(b) && !out.contains(b.id) { out.push(b.id) } }
+    out
+}
+
+test "ten clips on six tracks move in their box, and a copy is a box of its own" {
+    let (s, ids, b) = boxed_song()
+    let steps = s.step_counts().0
+    assert s.move_clips(ids, 4.0, 0) && s.boxed_in(b) == ids && s.step_counts().0 == steps + 1
+    let made = s.copy_clips(ids, 16.0, 0)
+    let own = s.box_of(made[0])
+    assert made.len() == 10 && own is .Some(x) && x.id != b && x.name == "Chorus" && s.boxed_in(x.id) == made && s.boxed_in(b) == ids
+    // Every round of a repeat, a pasted copy and a copied track too.
+    let rounds = s.repeat_clips(ids, .Copies { count: 2 })
+    assert rounds.len() == 20 && box_numbers(s).len() == 3
+    let copy = s.copy_selection(ids)
+    let .Some(copy) = move copy else { assert false; return }
+    let (pasted, _) = s.paste(copy, .None, 200.0)
+    assert pasted.len() == 10 && box_numbers(s).len() == 4 && s.boxed_in(b) == ids
+    // One clip alone is no box.
+    let one = s.copy_clips([ids[0]], 300.0, 0)
+    assert one.len() == 1 && s.box_of(one[0]).is_none()
+}
+
+test "a split at the marker gives two boxes, but one clip that is split alone stays in its box" {
+    let (s, ids, b) = boxed_song()
+    let song = s.save()
+    let made = s.split_clips(ids, 6.0)
+    let first = s.boxed_in(b)
+    let numbers = box_numbers(s)
+    assert made.len() == 6 && numbers.len() == 2 && first.len() == 6
+    for n in numbers { for id in s.boxed_in(n) { assert s.clip(id) is .Some(c) && (c.start >= 6.0) == (n != b) } }
+    assert s.boxed_in(numbers[0]).len() + s.boxed_in(numbers[1]).len() == 16
+    assert s.undo() && s.save() == song
+    // Between the clips, only the box is cut.
+    assert s.split_clips(ids, 8.0).is_empty() && box_numbers(s).len() == 2
+    assert s.undo()
+    assert s.split_clips(ids[0..1], 6.0).len() == 1 && box_numbers(s) == [b] && s.boxed_in(b).len() == 11
+}
+
+test "a clip deleted from a box leaves the others in it, and the last one needs none" {
+    let (s, ids, b) = boxed_song()
+    assert s.delete_clips(ids[0..1]) && s.boxed_in(b).len() == 9
+    assert s.undo() && s.boxed_in(b) == ids && s.redo() && s.boxed_in(b).len() == 9
+    assert s.delete_clips(ids[1..9]) && s.boxed_in(b).is_empty() && s.box_of(ids[9]).is_none()
+}
+
+test "a box is saved, opened, renamed and taken away, and damaged ones are put right" {
+    let (s, ids, b) = boxed_song()
+    assert s.rename_box(b, " Last chorus ") && !s.rename_box(b, "  ") && !s.rename_box(b + 1000, "No")
+    let song = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(song))?
+    assert other.save() == song && other.boxed_in(b) == ids && other.box_of(ids[3]) is .Some(x) && x.name == "Last chorus"
+    // A sound that is recorded or dropped there does not belong to it.
+    let t = other.project().tracks[5].id
+    let more = other.add_clip(t, other.samples()[0].id, 14.0) ?? 0
+    assert more != 0 && other.box_of(more).is_none()
+    assert other.unbox_clips(ids[2..3]) && box_numbers(other).is_empty() && other.undo() && other.boxed_in(b) == ids
+    let bad = std.text.replace(song, "\"id\":$b,\"name\":\"Last chorus\"", "\"id\":4294967295,\"name\":\"Last chorus\"")
+    other.load(std.bytes.of_str(bad))?
+    assert bad != song && box_numbers(other).is_empty()
+}

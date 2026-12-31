@@ -439,8 +439,9 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     let wheels = if v.live { values.wheels } else { values.written }
     let bend = wheels.offset
     if p.bends || s.own_wheel {
-        let cents = if wheels.bend >= 0.0 { wheels.bend * p.zone.bend_up } else { -wheels.bend * p.zone.bend_down }
-        bend = cents / 100.0 + if s.own_wheel { 0.0 } else { wheels.offset - 2.0 * wheels.bend }
+        // A range that somebody chose for the track counts more than those of the zones.
+        let cents = if wheels.wide != USUAL_BEND { 100.0 * wheels.bent() } else if wheels.bend >= 0.0 { wheels.bend * p.zone.bend_up } else { -wheels.bend * p.zone.bend_down }
+        bend = cents / 100.0 + if s.own_wheel { 0.0 } else { wheels.offset - wheels.bent() }
     }
     let moved = Moved {}
     if p.moves {

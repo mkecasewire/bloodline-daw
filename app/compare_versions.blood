@@ -97,6 +97,7 @@ priv fn tell_track(mut out: Telling, a: session.Project, b: session.Project, x: 
     if x.mute != y.mute { out.push(if y.mute { "$name is now muted." } else { "$name is no longer muted." }) }
     if x.solo != y.solo { out.push(if y.solo { "$name now plays solo." } else { "$name no longer plays solo." }) }
     if x.delay != y.delay { out.push(was("The delay of $name", shift_text(x.delay * 1000.0), shift_text(y.delay * 1000.0))) }
+    if x.bend_range != y.bend_range { out.push(was("How far the pitch wheel bends $name", "${x.bend_range ?? session.BEND_RANGE} semitones", "${y.bend_range ?? session.BEND_RANGE} semitones")) }
     if x.frozen != y.frozen {
         out.push(if x.frozen.is_none() { "$name is now frozen." } else if y.frozen.is_none() { "$name is no longer frozen." } else { "$name was frozen anew." })
     }

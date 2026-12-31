@@ -1,0 +1,65 @@
+/// One file with a person's settings, to take along to another computer. The host writes and reads it in `web/settings-file.js`;
+/// see "A file of settings" in docs/architecture.md.
+namespace app;
+
+// Asks the host to save the file (0) or to choose one (1).
+priv const SETTINGS_FILE: u32 = 372
+
+/// Asks the host for a file with the settings, or with `bring` to read one. What it holds and what to take is chosen there.
+pub fn Model.settings_file(mut m: Model, bring: bool) { m.ask(SETTINGS_FILE, if bring { 1.0 } else { 0.0 }) }
+
+/// Adds the new sounds of the open file, as its panel would. The number of them, or -1 with a notice if there is no room.
+pub fn Model.add_offered(mut m: Model) -> f64 {
+    let .Some(o) = m.own.offer else { return -1.0 }
+    let count = [1u32 for x in o.rows if x.chosen].len()
+    if count > 0 { m.on_offer(.Add) }
+    let added = count == 0 || m.own.offer.is_none()
+    m.close_offer()
+    m.menu = .None
+    m.stale = true
+    if added { count.to_f64() } else { -1.0 }
+}
+
+/// Draws the two buttons in the preferences.
+pub fn settings_file_buttons(mut v: ui.View<Msg>, x: f64, y: f64) {
+    placed(mut v, "settings", x, y) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            button(mut v, "save", "Save my settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: false })
+            button(mut v, "bring", "Bring in settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: true })
+        }
+    }
+}
+
+/// Writes which lines of such text as `app_key_changes` gives cannot be used here, by the name of their command and one to a line, if
+/// `out` is long enough. Returns the bytes it needs. Nothing changes.
+@export("app_settings_keys")
+pub fn app_settings_keys(handle: u64, text: [u8], mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if text.len() > 65536 { return 0 }
+    let all = std.text.from_utf8_slice(text) ?? ""
+    let (_, taken) = read_key_changes(s.model, all)
+    let known: Map<str, bool> = Map.new()
+    for x in taken { known.insert(x.0.clone(), true) }
+    let lost: Vec<str> = []
+    for line in all.split("\n") {
+        if line.is_empty() || line == "!playing" { continue }
+        if line.starts_with("!set") {
+            if key_set_of(line).is_none() { lost.push("the keys of another program") }
+            continue
+        }
+        let name = [x.clone() for x in line.split("\t")][0].clone()
+        if !(known.get(name) ?? false) { lost.push(name) }
+    }
+    let len = out.len()
+    copy_text(std.text.join(lost, "\n"), mut out[0..len])
+}
+
+/// Adds the sounds that `app_sounds_open` has just shown and that are not here yet, without asking again. Returns how many, 0 if
+/// all are here, or -1 with a notice if there is no room.
+@export("app_settings_sounds")
+pub fn app_settings_sounds(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.add_offered()
+}
