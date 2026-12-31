@@ -69,6 +69,18 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     true
 }
 
+/// Where the history stands, for `join_steps`.
+pub fn Session.history_mark(s: Session) -> u64 { s.dropped + s.undos.len() }
+
+/// Makes one step with this name of all that came after a mark.
+pub fn Session.join_steps(mut s: Session, mark: u64, name: str) {
+    while s.undos.len() > 1 && s.history_mark() > mark + 1 { merge_last_undo(mut s) }
+    if s.history_mark() <= mark || s.undos.is_empty() { return }
+    let last = s.undos.len() - 1
+    s.undos[last].step = step(name)
+    s.wrote = 0
+}
+
 priv fn step(name: str) -> Step { Step { name: name.clone() } }
 
 priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } else { "$n $many" } }

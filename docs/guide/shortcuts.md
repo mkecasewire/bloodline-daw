@@ -38,6 +38,19 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 
 **Save…** keeps your keys as a small file. **Open…** reads one on another computer and shows what it changes first.
 
+## Do several commands with one key
+
+Click **My chains…** on the same page, or find it with **Ctrl+K**. A chain is up to 32 commands in order under a name. Five are there to start with.
+
+1. Click **New chain**, give it a name and type part of a command to add it. Drag a line to move it.
+2. Click **Keep**. Then find it with **Ctrl+K** as “Chain: …”, or click **Keys** to give it a key.
+
+**Take the next steps** writes down what you do instead, until you stop it. What cannot be repeated, such as dragging a clip, is named and left out.
+
+One undo takes back everything a chain changed in the song. If a command cannot run, the chain stops, says at which step and why, and leaves what
+was done. It waits for work that takes a while, such as finding the tempo. A command that opens a panel can only be the last one, and a chain can hold another
+chain but not itself. Chains are kept with your keys and go along with **Save…** and with [your settings](storage.md).
+
 ## Project and playback
 
 | Keys | What happens |

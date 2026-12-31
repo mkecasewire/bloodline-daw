@@ -246,7 +246,8 @@ export function tells(id, values) {
   if (id === 'keys' && values.shortcuts) {
     const lines = values.shortcuts.split('\n').filter((line) => line && line !== '!playing')
     const own = lines.filter((line) => !line.startsWith('!')).length
-    return [lines.length > own && 'The keys of a program', own && `${count(own, 'command')} with other keys`].filter(Boolean).join(', ')
+    const chains = lines.filter((line) => line.startsWith('!chain\t')).length
+    return [lines.some((line) => line.startsWith('!set')) && 'The keys of a program', own && `${count(own, 'command')} with other keys`, chains && count(chains, 'chain')].filter(Boolean).join(', ')
   }
   if (id === 'look') {
     return some([values.ownTheme ? 'Your own colours' : THEME_NAMES[values.theme], values.size && `${values.size}%`,

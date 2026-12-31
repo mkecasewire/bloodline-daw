@@ -2241,6 +2241,11 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
 - `words` of a command are others that find it, such as VST for plugins. A command that gets another name keeps a person's own keys through a line in
   `read_key_changes`.
+- A chain (`app/command_chains.blood`) is several commands under the name "Chain: …", which `commands` lists like the others. `run_chain` hands
+  one after another to `run_command`; `chain_waits` says what it waits for, and `tick_chain` goes on. `Session.join_steps` makes one undo step
+  of all since `history_mark`. A command that needs a person without "…" in its name goes in `LAST_ONLY`. Chains are kept in the same text as the
+  changed keys, after a line `!chains`: one line `!chain` for each, with its name and its commands between tabs. Without that line the
+  chains are the five that come with the app.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 - The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
   its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from

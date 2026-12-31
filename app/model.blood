@@ -269,6 +269,7 @@ pub enum Msg {
     /// A key of the table was pressed. `at` is its place in `Shortcuts.bound`.
     Shortcut { at: u64 }
     Shortcuts { msg: ShortcutMsg }
+    Chains { msg: ChainsMsg }
     /// For the menus with groups.
     Grouped { msg: GroupedMsg }
     /// A press of a clip's element.
@@ -1034,6 +1035,7 @@ pub struct Model {
     /// What opened the panels and menus.
     pub openings: Openings = Openings {}
     pub shortcuts: Shortcuts = Shortcuts {}
+    pub chains: Chains = Chains {}
     pub grouped: Grouped = Grouped {}
     pub point_keys: LineKeys = LineKeys {}
     /// The Bloodsynth or Drip Synth whose sound was chosen last, and the song after that: the next choice joins that undo step.
