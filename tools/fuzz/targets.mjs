@@ -627,6 +627,8 @@ const CALLS = {
     app_preview_state: ['h', 'id', 'time', 'channel'],
     app_seconds: ['h', 'channel', 'channel', 'lines'],
     app_second: ['h', 'outu32'],
+    app_marks: ['h', 'outu32'],
+    app_use_marks: ['h', 'ids'],
     app_outputs: ['h', 'channel', 'channel', 'lines'],
     app_storage: ['h', 'size64', 'size64', 'channel'],
     app_folder_copies: ['h', 'channel', 'text'],
