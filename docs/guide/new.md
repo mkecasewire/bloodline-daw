@@ -200,6 +200,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
   or mute your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
+- **See how well you play a part.** After each round of **Practise…**, read which notes you missed and which came early or
+  late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
+  along](practice.md).
 - **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb
   and chords. [Train your ears…](app) See [Practise along](practice.md).
 

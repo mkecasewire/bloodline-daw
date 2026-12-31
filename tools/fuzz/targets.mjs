@@ -1108,6 +1108,7 @@ const CALLS = {
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_capture_key: ['h', 'id', 'time', 'time', 'channel', 'time', 'channel'],
+    app_practice_key: ['h', 'id', 'time', 'time', 'channel'],
     app_touch: ['h', 'channel'],
     app_pointer: ['h', 'level', 'px', 'px'],
     app_held: ['h'],

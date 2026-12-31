@@ -1869,6 +1869,7 @@ app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty wh
 app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the frame on the audio clock in place of the frames ago
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_capture_key(h, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool    a key that was heard `ahead` seconds after the song was at second `at`
+app_practice_key(h, track: u32, at: f64, ahead: f64, pitch: u32) -> bool    the same while practising; `ahead` is negative before the end of a count-in
 app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
 app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
 app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
@@ -2085,6 +2086,11 @@ seconds, `85` use the input at this place in the list, `86` beats of the next co
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
 `8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `385` keep the best results of the ear games, all in one number, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording. `450` to `452`: see “Waiting for sound”.
+
+Practise…: `1045` counts in as many beats as `86` said and plays from arg seconds, without a recording. If `172` went before it, the
+audio thread stops the song at that second, and the app asks for the next count and round. A report during a count has `wait`, the
+seconds until the song begins. `web/practised.js` finds with it where in the song a key belongs, and `app/practice_notes.blood`
+compares the keys of a round with the notes of the track.
 
 Effect `154` launches cells: the host takes all requests with `app_launch`, passes them to the engine and answers each with
 `app_launched`. 155 to 157 are kept for the launcher.

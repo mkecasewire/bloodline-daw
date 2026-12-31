@@ -1,0 +1,112 @@
+/// Tests for judging what is played while practising.
+namespace app
+
+priv fn note_at(beat: f64, pitch: i32) -> PracticeNote { PracticeNote { beat, pitch } }
+
+// A synth with four notes on the beats of a loop of four, at 120 BPM and full speed, chosen to be played.
+priv fn practice_part() -> (Rig, u32) {
+    let r = Rig.empty()
+    let t = r.m.song.add_track("Synth") ?? 0
+    assert r.m.song.set_instrument(t, catalog.SYNTH).is_some() && r.m.song.set_bpm(120.0)
+    let xs = [notes.Note { start: i.to_f64(), length: 0.5, pitch: 60 + i } for i in 0..4i32]
+    assert r.m.song.add_note_clip(t, "Riff", 4.0, 4.0, xs).is_some()
+    assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.track = .Some(t)
+    r.m.practice.ramp = false
+    r.m.practice.from_speed = 100
+    open_practice(mut r.m)
+    (move r, t)
+}
+
+// The engine reports a beat of the song, and a frame is drawn.
+priv fn hear_at(mut r: Rig, beat: f64) {
+    let at = session.beats_to_seconds(beat, r.m.bpm())
+    r.m.transport(at, true)
+    if !r.m.practice.ear.counting { r.m.place(at, true) }
+    tick_practice(mut r.m)
+}
+
+test "a round of practice tells early, late, missed and extra notes, by milliseconds" {
+    let wanted = [note_at(i.to_f64(), 60 + i) for i in 0..5i32]
+    // Half a second a beat. The key on beat 3.98 belongs to the next round.
+    let keys = [note_at(0.01, 60), note_at(0.9, 61), note_at(2.12, 62), note_at(2.5, 70), note_at(3.98, 64)]
+    let r = compare_practice(wanted, keys, 4.0, 0.5, 0.4)
+    assert r.notes == 4 && r.on_time == 1 && r.extra == 1 && r.missed == [note_at(3.0, 63)]
+    assert r.early.len() == 1 && r.early[0].0 == note_at(1.0, 61) && (r.early[0].1 - 50.0).abs() < 0.001
+    assert r.late.len() == 1 && r.late[0].0 == note_at(2.0, 62) && (r.late[0].1 - 60.0).abs() < 0.001
+}
+
+test "after a round of practice the panel says how it went, and the song is as before" {
+    let (r, t) = practice_part()
+    close_practice(mut r.m)
+    let (before, steps) = (r.m.song.save(), r.m.song.step_counts())
+    open_practice(mut r.m)
+    on_practice(mut r.m, .TogglePlay)
+    hear_at(mut r, 4.0)
+    // Half a second a beat: the first is on time, the second 100 ms late, the third is left out.
+    assert r.m.practice_key(t, 2.0, 0.01, 60) && r.m.practice_key(t, 2.5, 0.1, 61)
+    for beat in [5.5f64, 7.0, 7.9] { hear_at(mut r, beat) }
+    // The last note comes 50 ms after its beat, and the first of the next round 40 ms before it.
+    assert r.m.practice_key(t, 3.5, 0.05, 63) && r.m.practice_key(t, 3.95, 0.01, 60)
+    hear_at(mut r, 4.05)
+    assert r.m.practice.completed_rounds == 1 && r.m.practice.ear.last.is_none()
+    hear_at(mut r, 4.8)
+    let .Some(x) = r.m.practice.ear.last else { assert false; return }
+    assert x.notes == 4 && x.on_time == 1 && x.extra == 0 && x.missed.len() == 1 && x.missed[0].pitch == 62 && x.late.len() == 2 && x.early.is_empty()
+    r.redraw()
+    let text = painted_text(r)
+    assert text.contains("Round 1: 3 of 4 notes played, 1 of them on time.") && text.contains("Late 2, by 75 ms on average")
+    assert text.contains("Missed 1: ${r.m.pitch_text(62)} at 2.3.1")
+    // That early key counts in the second round, and is the only one there.
+    for beat in [5.5f64, 7.0, 7.9] { hear_at(mut r, beat) }
+    hear_at(mut r, 4.05)
+    hear_at(mut r, 4.8)
+    let .Some(y) = r.m.practice.ear.last else { assert false; return }
+    assert y.early.len() == 1 && y.early[0].0.pitch == 60 && (y.early[0].1 - 40.0).abs() < 0.1 && y.missed.len() == 3
+    close_practice(mut r.m)
+    assert r.m.song.save() == before && r.m.song.step_counts() == steps
+}
+
+priv fn practice_asked(m: Model, what: u32) -> bool { m.effects.view_of().any({ e => e.0 == what }) }
+
+test "a bar is counted before the first round of practice, or before each" {
+    for when in [PracticeCount.First, .Every] {
+        let (r, t) = practice_part()
+        on_practice(mut r.m, .Count { when })
+        r.m.effects.clear()
+        on_practice(mut r.m, .TogglePlay)
+        assert r.m.effects.view_of().any({ e => e.0 == COUNT_IN && e.1 == 4.0 }) && r.m.effects.view_of().any({ e => e.0 == PRACTICE_COUNT && e.1 == 2.0 })
+        assert !practice_asked(r.m, PLAY) && practice_asked(r.m, TAKE_LOOP) == (when is .Every)
+        // The song stands still during the count. A key just before its end is early for the first note.
+        hear_at(mut r, 4.0)
+        assert r.m.practice.ear.counting && r.m.playhead() == 4.0 && r.m.practice_key(t, 2.0, -0.05, 60)
+        hear_at(mut r, 4.2)
+        assert !r.m.practice.ear.counting
+        for beat in [5.5f64, 7.0, 7.95] { hear_at(mut r, beat) }
+        r.m.effects.clear()
+        if when is .Every {
+            // The engine stops for the count. Keys that come late meanwhile belong to the round before.
+            r.m.transport(3.99, false)
+            assert r.m.practice.ear.counting && practice_asked(r.m, PRACTICE_COUNT) && !practice_asked(r.m, PLAY)
+            assert r.m.practice_key(t, 3.99, 0.02, 63)
+            // There is time to read how it went while the bar is counted.
+            r.m.clock.now += 400000000
+            tick_practice(mut r.m)
+            assert r.m.practice.ear.last is .Some(y) && y.extra == 1
+            hear_at(mut r, 4.0)
+        } else { hear_at(mut r, 4.02) }
+        hear_at(mut r, 4.8)
+        assert practice_asked(r.m, PRACTICE_COUNT) == (when is .Every) && r.m.practice.completed_rounds == 1
+        let .Some(x) = r.m.practice.ear.last else { assert false; return }
+        assert x.early.len() == 1 && (x.early[0].1 - 50.0).abs() < 0.1
+    }
+}
+
+test "keys are refused without practice, and in the wrong form" {
+    let (r, t) = practice_part()
+    assert !r.m.practice_key(t, 2.0, 0.0, 60)
+    on_practice(mut r.m, .TogglePlay)
+    assert !r.m.practice_key(t, std.f64.NAN, 0.0, 60) && !r.m.practice_key(t, 2.0, std.f64.INFINITY, 60) && !r.m.practice_key(t, 2.0, 0.0, 128)
+    close_practice(mut r.m)
+    assert !r.m.practice_key(t, 2.0, 0.0, 60) && !app_practice_key(0, t, 2.0, 0.0, 60)
+}
