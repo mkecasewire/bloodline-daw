@@ -17,9 +17,9 @@ test "a led song leaves its loop out without a change to the project, and has it
     let rev = s.revision()
     assert s.set_led(true) && s.loop_rests() && !led_plan_loops(s) && s.revision() != rev
     assert s.save() == saved && s.project().loop_on
-    // The last step is still the one from before.
-    assert s.undo() && !s.project().loop_on && s.redo() && s.project().loop_on
     assert s.set_led(false) && !s.loop_rests() && led_plan_loops(s) && s.save() == saved
+    // The last step is still the one from before, and to repeat it is a choice.
+    assert s.set_led(true) && s.undo() && !s.project().loop_on && s.redo() && led_plan_loops(s)
 }
 
 test "the loop that somebody chooses in a led song counts" {

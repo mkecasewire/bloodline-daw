@@ -402,7 +402,7 @@ test('MIDI clock leads from start to stop, not while its clocks only run', async
 test('a browser that allows no full messages can be asked again', async () => {
   const { panel, state, asked, reports } = await followed({ ...CODE, input: '', outputs: [{ id: 'out-1', offset: 0 }] }, { sysexEnabled: false })
   assert.deepEqual([asked.length, reports.at(-1).partial], [1, true])
-  assert.match(reports.at(-1).problem, /only while the song plays/)
+  assert.match(reports.at(-1).problem, /only during playback/)
   await panel.enable()
   assert.match(reports.at(-1).problem, /^Still refused/)
   state.allowed = true

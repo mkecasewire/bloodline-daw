@@ -7,8 +7,8 @@ import { lend, pull } from './wasm.js'
 export const SYNC_KEY = 'midi-sync'
 // The numbers of `app_sync`.
 export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
-const NO_FULL = 'Without permission for all MIDI messages, timecode is sent only while the song plays.'
-const STILL_NO = 'Still refused. Allow MIDI for this page in the settings of the browser first.'
+const NO_FULL = 'Some MIDI is not allowed. Timecode is sent only during playback.'
+const STILL_NO = 'Still refused. Allow MIDI for this page in the browser settings.'
 // ms that a follower which was made anew has to find its leader again.
 const REJOIN = 1500
 const MIN_OFFSET = -100
