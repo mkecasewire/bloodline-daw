@@ -940,7 +940,7 @@ test('the value of a control can say that it is a slider, a clip or a picture to
 })
 
 test('the host lets the keys of the app through, whatever the layout makes of them', () => {
-  const shortcuts = readShortcuts('0 109 0\n2 44 0\n5 98 0\n0 63238 0')
+  const shortcuts = readShortcuts('0 109 0\n2 44 0\n2 13 0\n5 98 0\n0 63238 0')
   const press = (event) => shortcutCode({ code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }, shortcuts)
   assert.equal(press({ key: 'm' }), 109)
   assert.equal(press({ key: '\u044c', code: 'KeyM' }), 109)
@@ -952,6 +952,8 @@ test('the host lets the keys of the app through, whatever the layout makes of th
   // Sliders and lists have the arrows, and a focused button its Enter.
   assert.equal(press({ key: 'ArrowLeft' }), 63234)
   assert.equal(press({ key: 'Enter', target: { tagName: 'BUTTON' } }), 0)
+  assert.equal(press({ key: 'Enter', shiftKey: true }), 13)
+  assert.equal(press({ key: 'Enter', ctrlKey: true }), 0)
 })
 
 test('pressed keys are written as the app writes shortcuts', () => {

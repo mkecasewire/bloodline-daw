@@ -85,6 +85,7 @@ priv fn order_song(mut p: Project, before: Project, moves: [Move]) -> bool {
     if !p.bpm.is_valid() || !p.beats_per_bar.is_valid() || !order_lanes(mut p, moves) || !order_chords(mut p, before, moves) { return false }
     order_loop(mut p, moves)
     order_markers(mut p, before, moves)
+    order_to_dos(mut p, before, moves)
     order_clips(mut p, before, moves)
     thaw_changed(mut p, before)
     true

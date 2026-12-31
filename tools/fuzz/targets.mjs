@@ -925,6 +925,7 @@ const CALLS = {
     app_fit_name: ['h', 'out8'],
     app_fit_length: ['h', 'channel'],
     app_listening_jump: ['h', 'time'],
+    app_listening_notes: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
     app_export_picture: ['h', 'text'],
     app_export_film: ['h', 'time', 'text'],

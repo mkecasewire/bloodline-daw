@@ -125,6 +125,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
+        .ToDo { msg: asked } => if m.drag.is_none() { m.on_to_do(move asked) }
         .Abc { msg: asked } => abc_command(mut m, move asked, mut cmds)
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
@@ -183,6 +184,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.chord_shapes.open { m.chord_shapes.open = false }
             else if m.lyrics.large { m.lyrics.large = false }
             else if m.lyrics.open { m.keep_words(); m.lyrics.open = false }
+            else if m.to_do.open { m.keep_to_do(); m.to_do.open = false }
             else if m.drummer.open { m.drummer.open = false }
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
@@ -345,6 +347,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_blend()
     m.check_chords()
     m.check_lyrics()
+    m.check_to_do()
     m.wake_frozen()
     m.check_mix()
     m.check_versions()

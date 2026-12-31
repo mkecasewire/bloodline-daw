@@ -345,6 +345,8 @@ pub enum Msg {
     Chords { msg: ChordMsg }
     /// For the words of the song; see `on_lyrics`.
     Lyrics { msg: LyricsMsg }
+    /// For the notes to oneself; see `on_to_do`.
+    ToDo { msg: ToDoMsg }
     /// For the large view for the stage; see `on_stage`.
     Stage { msg: StageMsg }
     CheckMix { action: CheckAction }
@@ -922,6 +924,7 @@ pub struct Model {
     pub layers: LayerPanel = LayerPanel {}
     pub notepad: Notepad = Notepad {}
     pub lyrics: LyricsView = LyricsView {}
+    pub to_do: ToDoView = ToDoView {}
     pub stage: StageView = StageView {}
     pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
@@ -1057,6 +1060,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone(), tempo: m.launch.tempo }
     m.chords = ChordLine { shown: !m.song.chords().is_empty() }
     m.lyrics = LyricsView.of(m.song)
+    m.to_do = ToDoView {}
     m.picked.clear()
     m.range = .None
     m.track = .None

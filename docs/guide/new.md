@@ -17,6 +17,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   what to bring in. [Save my settings…](app) Read more in [Saving and backups](storage.md).
 - **Keep the clips of a chorus together.** Put clips of several tracks into a box, and one click moves, copies, splits or deletes them
   all. Double-click to change a single one. [Put clips into a box, or take it away](app) Read more in [The arrangement](arrangement.md).
+- **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and press **Enter**. A flag
+  marks the place, and a list keeps what is still open. [To do: notes to yourself](app) Read more in [Lyrics](lyrics.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
