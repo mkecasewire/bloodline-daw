@@ -1,0 +1,32 @@
+/// A Live device preset has one device in place of the tracks of a set.
+namespace ableton
+
+/// Reads the unpacked XML of an ADV or ADG into one strip for the usual Live device conversion.
+pub fn read_preset(xml: [u8], name: str) -> Set fails { Refused } {
+    if xml.len() > MAX_BYTES { fail refuse("the preset is too large") }
+    let doc = parse(xml)?
+    let root = doc.first(0)
+    let wrapper = doc.first(root)
+    if !doc.is(root, "Ableton") || doc.next(root) != 0 || wrapper == 0 || doc.next(wrapper) != 0 || doc.is(wrapper, "LiveSet") {
+        fail refuse("it is not a Live device preset")
+    }
+    let list = root
+    if doc.name(wrapper).ends_with("Preset") {
+        list = doc.child(wrapper, "Device")
+        if list == 0 { list = doc.find(wrapper, "DeviceChain/Devices") }
+    } else if doc.is(wrapper, "Device") { list = wrapper }
+    let r = Reader { doc: move doc, set: Set {} }
+    // Some presets carry the same typed DeviceChain as a branch of a rack.
+    if list == 0 { list = r.branch_devices(wrapper) }
+    if list == 0 || r.doc.first(list) == 0 || r.doc.next(r.doc.first(list)) != 0 {
+        fail refuse("the preset needs one device or rack")
+    }
+    r.follow_macros(list, 0)
+    let zones: Vec<Zone> = []
+    r.zones(list, EVERY_KEY, mut zones)
+    let devices = r.device_list(list, 0)
+    let strip = Strip { name: name.clone(), devices, zones, macros: r.knobs.clone() }
+    r.set.tracks.push(Track { name: name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, clips: [], strip })
+    r.report()
+    move r.set
+}

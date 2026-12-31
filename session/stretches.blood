@@ -345,9 +345,9 @@ priv fn Session.plan_stretches(s: Session, waiting: [Waiting], making: [Wanted])
     out
 }
 
-/// The stretched audio that is missing, each once and without an id, the most urgent first. None during a gesture.
+/// The stretched audio that is missing, each once and without an id, the most urgent first. None during a gesture except practice.
 pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
-    if s.base.is_some() { return [] }
+    if s.base.is_some() && !s.practising() { return [] }
     [w.what.clone() for w in s.plan_stretches(s.waiting_stretches(beat), [])]
 }
 
@@ -360,12 +360,12 @@ priv fn Session.is_needed(s: Session, x: Stretch) -> bool { needs(s, s.p, x) || 
 
 /// The stretched audio the host should be making, up to `most` and the most urgent first, and then whatever else it has begun
 /// that is still needed. Each keeps its id until `end_stretch` or until nothing needs it any more: once it is not listed, the
-/// host throws it away. Ask again after every change and when the playhead jumps. Nothing new comes during a gesture.
+/// host throws it away. Ask again after every change and when the playhead jumps. Only practice requests new audio during a gesture.
 pub fn Session.next_stretches(mut s: Session, beat: f64, most: u64) -> StretchWork {
     let old = s.making.clone()
     let kept = [w.clone() for w in old if s.is_needed(w.what)]
     let work = StretchWork { list: [], waiting: 0, heard: 0, silent: 0 }
-    if s.base.is_none() {
+    if s.base.is_none() || s.practising() {
         let waiting = s.waiting_stretches(beat)
         for w in waiting {
             work.waiting += 1

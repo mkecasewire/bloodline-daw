@@ -160,6 +160,9 @@ With the piano panel open, these keys use their physical positions. See
 | W E T Y U O P | Play black keys. |
 | Z or X | Move down or up an octave. |
 | C or V | Play softer or louder. |
+| 1 to 5 | Repeat held keys, from 1/4 to 1/64. |
+| 6 or 7 | Repeat in triplets or dotted. Press again for straight notes. |
+| 8 | Switch Repeat on or off. |
 | Esc | Close the panel and return to shortcuts. |
 
 ## Draw automation

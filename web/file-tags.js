@@ -77,6 +77,15 @@ export function wavTags(tags) {
   return join(...(info.length ? [chunk('LIST', join(latin('INFO'), ...info))] : []), chunk('id3 ', tag))
 }
 
+/** The chunks that go behind the audio of an AIFF file: the name, the author, and ID3 with everything. */
+export function aiffTags(tags) {
+  const chunk = (name, data) => join(latin(name), big(data.length), data, new Uint8Array(data.length % 2))
+  const tag = id3(tags)
+  if (!tag) return new Uint8Array(0)
+  const texts = [['NAME', tags.title], ['AUTH', tags.artist]].filter(([, value]) => value).map(([name, value]) => chunk(name, utf8(value)))
+  return join(...texts, chunk('ID3 ', tag))
+}
+
 const PITCHES = /^([A-G][#b]?)(m?)$/
 
 /** Vorbis comments, as in FLAC and Ogg: the maker of the file, then NAME=value. */
