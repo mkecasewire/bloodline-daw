@@ -13,7 +13,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
-- **Throw.** An echo and room effect in **More** that hears nothing until you hold **Throw**, or turn on **By itself** to catch the end of each phrase before a pause. [Mix and master](mixing.md)
+- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
+  while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
@@ -605,6 +606,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Give a kick or a bass more weight in a club.** Add **Deep end** under **Split, buses and more**: it puts a low tone under each hit or note and can end
+  a kick on the key of the song. Small speakers do not play it. See [Each effect in detail](each-effect.md).
 - **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
   **Channel strip**, **Glue** and **Drum bus** are now under **Split, buses and more**. See [Effects](effects.md).
 - **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **Split, buses and more** to one of them, press **Fit to…** and choose the

@@ -586,6 +586,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Draw the wave…", msg: .Pencil { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Tidy a voice…", msg: .Voice { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Cover a word…", msg: .Cover { msg: .Open }, needs: .Selected, lanes: true },
+        Command { name: "Throw the selected words", msg: .Throw { msg: .Words }, lanes: true, words: "echo reverb delay automation" },
+        Command { name: "Hold Throw while the key is down", keys: "X", msg: .Throw { msg: .Key }, words: "echo reverb word" },
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
         Command { name: "Find its parts…", msg: .FindParts { msg: .Open }, needs: .Audio, lanes: true },
@@ -734,6 +736,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
         Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
+        Command { name: "Tune the Deep end of a kick to the key of the song", msg: .Device { msg: .TuneDeep } },
         Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {

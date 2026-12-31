@@ -118,12 +118,14 @@ pub const LOOPER: u32 = catalog.LOOPER
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = catalog.AMPCAP
 pub const STOPPER: u32 = catalog.STOPPER
+/// Puts a pure low tone under a kick or a bass.
+pub const DEEP: u32 = catalog.DEEP
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Echo and room in one effect fed only by a held word or the end of a phrase.
 pub const THROW: u32 = catalog.THROW
 /// Every kind, in menu order.
-pub const KINDS: [u32; 58] = catalog.EFFECTS
+pub const KINDS: [u32; 59] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -199,6 +201,7 @@ priv enum Unit {
     ChannelStrip(ChannelStrip)
     DrawnEchoes(DrawnEchoes)
     AmpCapture(AmpCapture)
+    DeepEnd(DeepEnd)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -308,6 +311,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.THROW => .Throw(new_throw(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
+        catalog.DEEP => .DeepEnd(new_deep_end(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -562,6 +566,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Soften(u) => {
             soften_set(mut u, i, value, snap)
             d.unit = .Soften(move u)
+        }
+        .DeepEnd(u) => {
+            deep_end_set(mut u, i, value, snap)
+            d.unit = .DeepEnd(move u)
         }
         .SteadyLevel(u) => {
             steady_level_set(mut u, i, value, snap)
@@ -889,7 +897,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Stopper(move u)
         }
         .Throw(u) => {
-            throw_process(mut u, mut left, mut right, beat, bpm)
+            throw_process(mut u, mut left, mut right, bpm)
             d.unit = .Throw(move u)
         }
         .VolumeShape(u) => {
@@ -940,6 +948,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             soften_process(mut u, mut left, mut right)
             d.unit = .Soften(move u)
         }
+        .DeepEnd(u) => {
+            deep_end_process(mut u, mut left, mut right)
+            d.unit = .DeepEnd(move u)
+        }
         .SteadyLevel(u) => {
             steady_level_process(mut u, mut left, mut right, .None)
             d.unit = .SteadyLevel(move u)
@@ -971,6 +983,10 @@ pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
         .Stopper(u) => {
             stopper_play(mut u, keys)
             d.unit = .Stopper(move u)
+        }
+        .Throw(u) => {
+            throw_play(mut u, keys)
+            d.unit = .Throw(move u)
         }
         .Resonators(u) => {
             resonators_play(mut u, keys, snap)
@@ -1254,6 +1270,10 @@ pub fn Device.reset(mut d: Device) {
         .Soften(u) => {
             soften_reset(mut u)
             d.unit = .Soften(move u)
+        }
+        .DeepEnd(u) => {
+            deep_end_reset(mut u)
+            d.unit = .DeepEnd(move u)
         }
         .SteadyLevel(u) => {
             steady_level_reset(mut u)

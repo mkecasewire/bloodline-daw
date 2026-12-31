@@ -98,6 +98,9 @@ There are two ways to turn a part down whenever the kick hits, so that both stay
 - **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
+If the kick or the bass still lacks weight on large speakers, add **Deep end** to it, which puts a low tone underneath. Small speakers do not play that tone, so check it in
+the spectrum of **Meters** and keep it modest. See [Each effect in detail](each-effect.md).
+
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
 round in a circle.
 
@@ -218,7 +221,14 @@ track below. Bloodline asks before it does that. To do this with some clips only
 
 ## Throw
 
-**Throw** (under **More**) holds a synced echo and a room reverb that hear nothing until you turn **Throw** on. Release it
-whenever you like and the tail keeps ringing out while **Duck** turns it down under the dry voice. Turn on **By itself** to
-watch for pauses longer than **Pause** and automatically throw the word right before each pause, spaced by at least **Wait**.
-Set **Mix** to 0 % to pass the sound through unchanged.
+**Throw** (under **More**) is an echo and a room that hear nothing until you throw something in. The tail always rings out, and
+**Duck** keeps it down while the voice sings on. There are five ways to throw:
+
+- **A word:** drag across it in the clip, press **Ctrl+K** and choose **Throw the selected words**. Bloodline draws the automation
+  of **Throw**, and adds the effect if the track has none.
+- **By hand:** hold **Hold to throw** in the panel, or the key **X**. With **Write** on, what you do is written while the song plays.
+- **With a pad:** right-click **Play**, choose **Throw while held** and press the pad.
+- **With notes:** choose a track under **Notes from**. The sound is thrown while a note of that track sounds.
+- **By itself:** throws the end of each phrase that is followed by a pause longer than **Pause**, at most once in every **Wait**.
+
+At a **Mix** of 0 % the sound passes unchanged.

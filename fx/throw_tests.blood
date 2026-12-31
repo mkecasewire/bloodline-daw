@@ -144,3 +144,45 @@ test "throw with mix at zero passes sound unchanged and stays finite with extrem
         }
     }
 }
+
+priv fn throw_burst(mut d: Device, rate: f64, seconds: f64, bpm: f64) -> Vec<f32> {
+    let n = (seconds * rate).to_u64()
+    let l = [if i.to_f64() < 0.1 * rate { (0.5 * std.f64.sin(TAU_F64 * 500.0 * i.to_f64() / rate)).to_f32() } else { 0.0f32 } for i in 0..n]
+    let r = l.clone()
+    let at = 0u64
+    while at < n {
+        let to = std.num.min(n, at + 512)
+        d.process_at(mut l[at..to], mut r[at..to], at.to_f64() / rate * bpm / 60.0, bpm)
+        at = to
+    }
+    l
+}
+
+test "throw keeps a short word through the longest pause" {
+    let d = make_throw(48_000.0, [(catalog.THROW_AUTO, 1.0), (catalog.THROW_PAUSE, 2.0), (catalog.THROW_ECHO_TIME, 8.0), (catalog.THROW_FREE_MS, 100.0), (catalog.THROW_ROOM, 0.0)])
+    let out = throw_burst(mut d, 48_000.0, 2.6, 120.0)
+    assert throw_peak(out[5_000..100_000]) < 1.0e-5 && throw_peak(out[104_000..112_000]) > 0.1
+}
+
+test "throw keeps four beats of echo at the slowest tempo" {
+    for (bpm, second) in [(40.0f64, 6.0f64), (20.0, 12.0)] {
+        let rate = 16_000.0f64
+        let d = make_throw(rate.to_f32(), [(catalog.THROW_THROW, 1.0), (catalog.THROW_ECHO_TIME, 7.0), (catalog.THROW_ROOM, 0.0), (catalog.THROW_DUCK, 0.0)])
+        let out = throw_burst(mut d, rate, second + 0.2, bpm)
+        let at = (second * rate).to_u64()
+        assert throw_peak(out[2_000..at - 100]) < 1.0e-4 && throw_peak(out[at + 100..at + 1_000]) > 0.1
+    }
+}
+
+test "a note throws for as long as it sounds" {
+    for played in [false, true] {
+        let d = make_throw(48_000.0, [(catalog.THROW_ECHO_TIME, 8.0), (catalog.THROW_FREE_MS, 200.0), (catalog.THROW_ROOM, 0.0)])
+        if played { d.play_keys([PlayedKey { key: 60, pitch: 60.0, strength: 1.0 }]) }
+        let out = throw_burst(mut d, 48_000.0, 0.35, 120.0)
+        assert (throw_peak(out[9_700..14_000]) > 0.1) == played
+        d.play_keys([])
+        let after = throw_burst(mut d, 48_000.0, 1.6, 120.0)
+        // Only what is left of the first tail, which halves with each repeat.
+        assert throw_peak(after[60_000..76_000]) < 0.05
+    }
+}

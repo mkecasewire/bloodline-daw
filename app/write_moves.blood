@@ -260,6 +260,15 @@ priv fn Held.set(mut h: Held, beat: f64, value: f64) {
     else { h.raw[n - 1] = session.Point { beat: h.raw[n - 1].beat, value } }
 }
 
+/// Moves a control that is held for writing. False if it is not. With `ends` the hand lets go.
+fn Model.move_held(mut m: Model, of: session.Control, value: Option<f64>, ends: bool) -> bool {
+    let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return false }
+    let beat = m.playhead()
+    m.moves.held[i].set(beat, value ?? m.moves.held[i].from)
+    if ends { m.moves.held[i].ended = true; release_moves(mut m, false) }
+    true
+}
+
 // Following the playhead
 
 priv fn begin_pass(mut m: Model) {

@@ -39,7 +39,9 @@ pub fn effect_cost(kind: u32) -> u32 {
         FILTER => 8
         VOWEL => 8
         BUS_GLUE => 8
+        DEEP => 8
         COMPRESSOR => 7
+        THROW => 7
         DE_ESSER => 6
         CHORUS => 6
         BODY => 6
@@ -57,7 +59,6 @@ pub fn effect_cost(kind: u32) -> u32 {
         BITCRUSHER => 3
         DELAY => 3
         STOPPER => 3
-        THROW => 15
         VOLUME_SHAPE => 2
         LIMITER => 2
         LOOPER => 1
