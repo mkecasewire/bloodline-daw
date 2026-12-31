@@ -55,5 +55,5 @@ priv fn draw_learning(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let none = x.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0 && x.params[catalog.CLEAN_NOISE.to_u64()..].all({ level => level == catalog.CLEAN_NONE })
     if none && x.on && !learns && m.w >= 1100.0 { line(mut v, "ask", "No noise learned yet.", 11.0, 0, TEXT) }
     button(mut v, "learn", if learns { "Listening…" } else { "Learn noise" }, if !x.on { .Off } else if learns { .On } else { .Plain }, 86.0, 23.0, false, Msg.LearnNoise)
-    v.describe(0, "Learns the noise from a second in which nothing else is heard")
+    teach_title(mut v, m, .LearnNoise, 0, "Learns the noise from a second in which nothing else is heard")
 }

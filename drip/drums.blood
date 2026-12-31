@@ -204,6 +204,10 @@ pub struct Hit {
     vel: f32 = 0.0,
     pan: f32 = 0.0,
     fade: f32 = 0.0,
+    /// The Attack, Decay and Release it was struck with: they reach the next hit, or this one would jump.
+    rise: f32 = 0.0,
+    longer: f32 = 1.0,
+    end: f32 = 1.0,
     freq: f32 = 0.0,
     sweep: f32 = 0.0,
     fall: f32 = 0.0,
@@ -371,7 +375,12 @@ fn drum_seconds(time: f32, falls: f32, release: f32) -> f32 {
 fn render_drum(mut h: Hit, b: Block, range: f32, white: f32, mut left: [f32; 16], mut right: [f32; 16]) {
     let sr = b.sr
     let n = b.n
-    let longer = b.decay
+    if h.time == 0.0 {
+        h.rise = b.attack * 0.1
+        h.longer = b.decay
+        h.end = b.release
+    }
+    let longer = h.longer
     let dt = 1.0 / sr
     let bend = (if h.live { b.hand_bend } else { b.song_bend }) + b.vib - b.hand
     let tune = range * std.f32.exp2(bend / 12.0)
@@ -380,33 +389,37 @@ fn render_drum(mut h: Hit, b: Block, range: f32, white: f32, mut left: [f32; 16]
     let a1 = 1.0 / (1.0 + g * (g + damp))
     let block = n.to_f32() * dt
     // a slow attack, and only then the fall
-    let rise = b.attack * 0.1
+    let rise = h.rise
     // clapping hands: a few short bursts before the tail
     let bursts = h.hands * 0.011
     let tone_falls = h.tone_time * longer
     let hiss_falls = h.hiss_time * longer
     let tone_from = std.f32.max(h.time - rise, 0.0)
     let hiss_from = std.f32.max(h.time - std.f32.max(bursts, rise), 0.0)
-    let tone = std.f32.exp2(FALL * drum_seconds(tone_from, tone_falls, b.release) / tone_falls)
-    let hiss = std.f32.exp2(FALL * drum_seconds(hiss_from, hiss_falls, b.release) / hiss_falls)
-    let tone_step = std.f32.exp2(FALL * dt / (if tone_from > tone_falls * END { tone_falls * b.release } else { tone_falls }))
-    let hiss_step = std.f32.exp2(FALL * dt / (if hiss_from > hiss_falls * END { hiss_falls * b.release } else { hiss_falls }))
+    let tone = std.f32.exp2(FALL * drum_seconds(tone_from, tone_falls, h.end) / tone_falls)
+    let hiss = std.f32.exp2(FALL * drum_seconds(hiss_from, hiss_falls, h.end) / hiss_falls)
+    let tone_step = std.f32.exp2(FALL * dt / (if tone_from > tone_falls * END { tone_falls * h.end } else { tone_falls }))
+    let hiss_step = std.f32.exp2(FALL * dt / (if hiss_from > hiss_falls * END { hiss_falls * h.end } else { hiss_falls }))
     let push = 1.0 + h.grit * h.grit * 9.0
     let pull = 1.0 / (1.0 + h.grit * h.grit * 3.0)
     let l = (1.0 - std.f32.max(h.pan, 0.0)) * h.gain * h.vel * 0.62
     let r = (1.0 + std.f32.min(h.pan, 0.0)) * h.gain * h.vel * 0.62
     let choke = if h.choke == 1 { std.f32.exp2(FALL * dt / 0.03) } else { 1.0 }
+    // the pitch has arrived when what is left of the sweep is less than a number can hold
+    let slides = h.sweep != 0.0 && h.time < h.fall * 6.0
+    let inc = std.f32.min(h.freq * tune * dt, 0.45)
+    let rings: [f32; 6] = [0.0; 6]
+    for j in 0..6 { rings[j] = std.f32.min(h.metal_hz * tune * RINGS[j] * dt, 0.5) }
     for i in 0..n {
-        let hz = h.freq * tune * std.f32.exp2(h.sweep / 12.0 * std.f32.exp2(FALL * h.time / h.fall))
-        let inc = std.f32.min(hz * dt, 0.45)
+        if slides { inc = std.f32.min(h.freq * tune * std.f32.exp2(h.sweep / 12.0 * std.f32.exp2(FALL * h.time / h.fall)) * dt, 0.45) }
         let p = h.phase + inc
         p -= std.f32.floor(p)
         h.phase = p
-        let body = match h.shape {
+        let body = if h.tone == 0.0 { 0.0 } else { match h.shape {
             0 => sin_turn(p)
             2 => if p < 0.5 { 0.8 } else { -0.8 }
             _ => wave(h.shape, p, inc)
-        }
+        } }
         // a short rise, so that the start does not snap
         let soften = std.f32.min(h.time * 1500.0, 1.0)
         let x = body * tone * h.tone * soften
@@ -426,8 +439,8 @@ fn render_drum(mut h: Hit, b: Block, range: f32, white: f32, mut left: [f32; 16]
             let ring = 0.0f32
             if h.metal > 0.0 {
                 for j in 0..6 {
-                    let q = h.rings[j] + std.f32.min(h.metal_hz * tune * RINGS[j] * dt, 0.5)
-                    q -= std.f32.floor(q)
+                    let q = h.rings[j] + rings[j]
+                    if q >= 1.0 { q -= 1.0 }
                     h.rings[j] = q
                     ring += if q < 0.5 { 0.3 } else { -0.3 }
                 }

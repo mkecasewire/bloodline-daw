@@ -1,6 +1,7 @@
 // Finds the parts of a recording away from the page. It asks for one piece of the recording after another, so that the page never
 // copies all of it at once.
 import { CHUNK, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** Listens piece by piece. `feed` takes the channels of one, `finish` returns the numbers of `sections_finish`. */
 export function listener(x, rate) {
@@ -22,7 +23,7 @@ export function listener(x, rate) {
 }
 
 async function open(rate) {
-  const response = await fetch(new URL('./sections.wasm', import.meta.url))
+  const response = await fetchPart(new URL('./sections.wasm', import.meta.url))
   if (!response.ok) throw Error(`sections.wasm could not be loaded (${response.status})`)
   return listener(instantiate(await WebAssembly.compile(await response.arrayBuffer())), rate)
 }
