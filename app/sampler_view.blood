@@ -577,8 +577,11 @@ priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 let more = if sampler { [catalog.SAMPLER_ROOT, catalog.SAMPLER_TUNE, catalog.SAMPLER_LEVEL] } else { [GRANULAR_ROOT, GRANULAR_TUNE, GRANULAR_LEVEL] }
                 for i in 0..3 { numbered.push((more[i], ["Root", "Tune", "Level"][i].clone())) }
             }
-            for (index, name) in numbered {
-                if catalog.param(x.kind, index) is .Some(p) && p.whole && p.max == 1.0 { sample_switch(mut v, m, x, index, name, each) } else { readout(mut v, m, x, index, name, each) }
+            for i in 0..numbered.len() {
+                let (index, name) = numbered[i]
+                // Where it is tight, the two long names in the middle take room from the short ones.
+                let own = if each >= 60.0 { each } else if i == 3 || i == 4 { each + 6.0 } else if i < 2 || i == 9 { each - 4.0 } else { each }
+                if catalog.param(x.kind, index) is .Some(p) && p.whole && p.max == 1.0 { sample_switch(mut v, m, x, index, name, own) } else { readout(mut v, m, x, index, name, own) }
             }
         }
     }
@@ -647,17 +650,17 @@ priv fn draw_sample_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, nu
         let c = columns[if places.back { columns.len() - 1 - i } else { i }]
         let (up, down) = (half * c.max.to_f64(), half * c.min.to_f64())
         let left = i.to_f64() + 1.0
-        block(mut v, left, h / 2.0 - up - 0.5, 1.0, 1.0 + up - down, rgb(if left >= a && left < b { DARK } else { RULE }))
+        block(mut v, left, h / 2.0 - up - 0.5, 1.0, 1.0 + up - down, rgb(if left >= a && left < b { WAVE } else { RULE }))
     }
     if sampler && places.looping {
         // The part that repeats, and the slope on which it blends into its next round.
         let left = std.f64.clamp(m.sample_view.x(w, places.again), 1.0, w - 1.0)
-        block(mut v, left, h - 4.0, b - left, 3.0, rgb(ON))
+        block(mut v, left, h - 4.0, b - left, 3.0, rgb(LINK))
         let (fade, end) = (m.sample_view.x(w, places.fade), m.sample_view.x(w, places.to))
         if end > 0.0 && fade < w && end - fade >= 1.0 {
             v.canvas_static("slope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
                 c.set_clip(ui.Rect.new(1.0, 1.0, (w - 2.0).to_f32(), (h - 2.0).to_f32()))
-                join(mut c, [(fade, SAMPLE_SLOPE_Y + SAMPLE_GRIP_W / 2.0), (end, h - 4.0)], ON)
+                join(mut c, [(fade, SAMPLE_SLOPE_Y + SAMPLE_GRIP_W / 2.0), (end, h - 4.0)], LINK)
             })
         }
     }

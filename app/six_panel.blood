@@ -121,7 +121,7 @@ priv fn draw_six_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen
     v.stack("operators", ui.Box { w: px(SIX_W), h: px(room) }) { mut v =>
         let back = x.params[catalog.SIX_FEEDBACK.to_u64()] > 0.0
         v.canvas_static("lines", ui.Size { w: SIX_W.to_f32(), h: room.to_f32() }, |mut c| {
-            six_lines(mut c, wiring, at, w, h, area, 2.0, if x.on { ON } else { RULE }, .Some(if back && x.on { ON } else { RULE }))
+            six_lines(mut c, wiring, at, w, h, area, 2.0, if x.on { LINK } else { RULE }, .Some(if back && x.on { LINK } else { RULE }))
         })
         v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()

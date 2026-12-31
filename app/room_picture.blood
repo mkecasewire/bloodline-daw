@@ -461,14 +461,14 @@ priv fn draw_floor(mut v: ui.View<Msg>, m: Model, f: Frame, marks: [RoomMark]) {
                 let hue = track_colour(p.tracks[x.ix].colour)
                 if x.width is .Some(w) {
                     let reach = x.reach()
-                    let ink = rgb(if w.led { ON } else { TEXT })
+                    let ink = rgb(if w.led { LINK } else { TEXT })
                     block(mut v, a - reach, b - 1.0, 2.0 * reach, 2.0, ink)
                     block(mut v, a - reach, b - 4.0, 2.0, 8.0, ink)
                     block(mut v, a + reach - ROOM_GRIP, b - ROOM_GRIP, 2.0 * ROOM_GRIP, 2.0 * ROOM_GRIP, ink)
                     block(mut v, a + reach - ROOM_GRIP + 1.0, b - ROOM_GRIP + 1.0, 2.0 * ROOM_GRIP - 2.0, 2.0 * ROOM_GRIP - 2.0, rgb(WHITE))
                 }
-                if chosen { disc(mut v, a, b, x.r + 4.0, rgb(PAPER), 2.0, rgb(ON)) }
-                disc(mut v, a, b, x.r, if p.audible(p.tracks[x.ix]) { hue } else { ClipInks.of(hue, true).head }, if x.auto_pan || x.auto_gain { 3.0 } else { 1.0 }, rgb(if x.auto_pan || x.auto_gain { ON } else { TEXT }))
+                if chosen { disc(mut v, a, b, x.r + 4.0, rgb(PAPER), 2.0, rgb(LINK)) }
+                disc(mut v, a, b, x.r, if p.audible(p.tracks[x.ix]) { hue } else { ClipInks.of(hue, true).head }, if x.auto_pan || x.auto_gain { 3.0 } else { 1.0 }, rgb(if x.auto_pan || x.auto_gain { LINK } else { TEXT }))
             } }
         }
         for x in marks { draw_tag(mut v, m, f, x) }
