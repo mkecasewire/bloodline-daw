@@ -56,6 +56,7 @@ priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
             || p[catalog.VOICES_STEP.to_u64()] == 0.0 && index > catalog.VOICES_STEP
             || p[catalog.VOICES_STEP.to_u64()] > 0.0 && (index == catalog.VOICES_VOWEL || index.to_f64() >= catalog.VOICES_STEP_1.to_f64() + p[catalog.VOICES_STEPS.to_u64()])
     }
+    if kind == catalog.KICK { return index == catalog.KICK_TAIL && p[catalog.KICK_FOLLOW.to_u64()] == 1.0 }
     if kind == catalog.VECTOR { return vector_idle(index, p) }
     kind == catalog.CHIP && chip_idle(index, p)
 }

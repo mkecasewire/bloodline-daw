@@ -482,6 +482,9 @@ priv fn Model.reset_button_fits(m: Model, d: Dock) -> bool { !d.instrument || m.
 /// The same with the switch for the keys and "Sampled copy…" as well. The command search always has them.
 pub fn Model.copy_button_fits(m: Model, d: Dock) -> bool { m.row_left(d) >= if m.keys_button_fits(d) { 394.0 } else { 308.0 } }
 
+/// The same with the button for the pitch wheel, and with the note about A and B if there are both.
+pub fn Model.bend_button_fits(m: Model, d: Dock) -> bool { m.copy_button_fits(d) && m.row_left(d) >= if m.song.compared(d.device).0 { 672.0 } else { 484.0 } }
+
 /// A and B of the open device, beside the tabs.
 pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }

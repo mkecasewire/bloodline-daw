@@ -1,0 +1,61 @@
+/// Settings of the looper in saved order, and its factory sounds.
+namespace catalog
+
+/// Does what comes next: record, play, add, stop.
+pub const LOOP_PEDAL: u32 = 0
+/// Stops the loop and keeps it.
+pub const LOOP_STOP: u32 = 1
+/// Takes the last layer away, or brings it back.
+pub const LOOP_UNDO: u32 = 2
+/// Forgets the loop.
+pub const LOOP_CLEAR: u32 = 3
+/// How loud the loop is beside the sound that passes.
+pub const LOOP_LEVEL: u32 = 4
+/// Waits for the bar while the song plays.
+pub const LOOP_WAIT: u32 = 5
+/// What a press does while something is added: 0 stops, 1 plays on.
+pub const LOOP_NEXT: u32 = 6
+/// Plays the loop at half speed.
+pub const LOOP_HALF: u32 = 7
+/// Plays the loop backwards.
+pub const LOOP_BACK: u32 = 8
+/// Number of parameters.
+pub const LOOP_PARAMS: u64 = 9
+
+/// The longest loop, in seconds.
+pub const LOOP_SECONDS: f64 = 60.0
+/// How many loopers of a song have memory at the same time.
+pub const LOOPERS: u64 = 4
+/// What `LOOP_NEXT` chooses, in words.
+pub const LOOP_NEXTS: [str; 2] = ["Stop", "Play on"]
+/// The places of a control that is pressed. Each change to one that is not "Up" is a press.
+pub const PRESSES: [str; 3] = ["Up", "Down", "Down again"]
+
+/// Whether a setting is pressed like a pedal instead of holding a value. Undo leaves it alone.
+pub fn is_press(kind: u32, index: u32) -> bool { kind == LOOPER && index <= LOOP_CLEAR }
+
+priv fn looper_param(index: u32) -> Option<Param> {
+    match index {
+        LOOP_PEDAL => .Some(choice("Record, play, add", 2.0, 0.0))
+        LOOP_STOP => .Some(choice("Stop the loop", 2.0, 0.0))
+        LOOP_UNDO => .Some(choice("Undo the last layer", 2.0, 0.0))
+        LOOP_CLEAR => .Some(choice("Clear", 2.0, 0.0))
+        LOOP_LEVEL => .Some(knob("Loop level", "%", 0.0, 100.0, 100.0))
+        LOOP_WAIT => .Some(choice("Wait for the bar", 1.0, 0.0))
+        LOOP_NEXT => .Some(choice("Then play on", 1.0, 0.0))
+        LOOP_HALF => .Some(choice("Half speed", 1.0, 0.0))
+        LOOP_BACK => .Some(choice("Backwards", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+priv struct LooperSound { name: str, values: [f64; 9] }
+
+priv const LOOPER_SOUNDS: [LooperSound; 6] = [
+    LooperSound { name: "One pedal, no song", values: [0.0, 0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0] }
+    LooperSound { name: "In time with the song", values: [0.0, 0.0, 0.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0] }
+    LooperSound { name: "Pile up a choir", values: [0.0, 0.0, 0.0, 0.0, 85.0, 1.0, 1.0, 0.0, 0.0] }
+    LooperSound { name: "Chords under a solo", values: [0.0, 0.0, 0.0, 0.0, 55.0, 0.0, 1.0, 0.0, 0.0] }
+    LooperSound { name: "Low and slow bed", values: [0.0, 0.0, 0.0, 0.0, 70.0, 0.0, 1.0, 1.0, 0.0] }
+    LooperSound { name: "Backwards swells", values: [0.0, 0.0, 0.0, 0.0, 75.0, 0.0, 1.0, 0.0, 1.0] }
+]

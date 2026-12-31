@@ -76,7 +76,7 @@ selection are grey.
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
-- **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
+- **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
   whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
@@ -299,6 +299,19 @@ the others get a faint outline.
   others keep the old sound and become independent.
 - If a copy is on a frozen track, unfreeze that track before you change any of them.
 
+## Keep clips together in a box
+
+A chorus of ten clips on six tracks is easier to move as one thing. Select the clips, right-click one and choose
+**Edit › Put into a box**, then type a name. A thin frame with that name shows what belongs together.
+
+- Click any clip in the box to select them all. Move, copy, repeat, colour or delete them as usual.
+- A copy is a box of its own. **Split** at the start marker cuts the box in two.
+- Double-click a clip to open the box. Now you can change single clips. Click beside them to close it again.
+- What you record or drop inside the frame does not join the box.
+- **F2** renames a selected box. **Edit › Take the box away** leaves the clips where they are.
+
+A box only groups. It changes nothing in the sound, the automation or an export.
+
 ## Move a section of the song
 
 Drag across a waveform, then right-click inside the range. These three commands
@@ -350,6 +363,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Draw the wave…** | Repairs one click by hand, sample by sample. See [Repair a click by drawing](sound.md). |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
+| **Cover a word…** | Puts silence, a tone or something else over words that must not be heard. See **Cover a word** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
 | **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
@@ -476,6 +490,27 @@ air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voi
 
 It can be wrong, so listen first. With music or much noise under the voice the panel warns you, because then the marks are often wrong.
 Recordings at 8 kHz hold too little to tell an f from a breath.
+
+## Cover a word
+
+For a version that radio can play, some words must not be heard. Drag across the word in the arrangement, or select the clip, then
+right-click and choose **Takes › Cover a word…**. [Cover a word…](app)
+
+1. Zoom in with **+** and drag over the word in the picture. Its borders move to the quietest place within 30 ms and get short fades,
+   so a drag that is a bit off does not click.
+2. Choose what is heard instead: **Silence**, **A tone**, the word **Backwards**, a **Dull** version that keeps only its melody, or the
+   **Music alone** in a finished stereo mix.
+3. Press **After** to hear the place with two seconds before and after it.
+4. The list holds every covered place. Click one to choose another way or move its start and end by 10 ms, or press **×** to take it back.
+   If the song has [lyrics](lyrics.md) with times, click a line beside the list to go there.
+5. **Apply** puts a new recording in the clip, as one step to undo. Everything outside the places stays exactly as it was.
+
+Open the panel again on the same clip, even after you saved and closed the song, and the places are still there to change or take back. The
+original recording stays in the project, and in a copy of the song that you save. Send an export if nobody may hear the words.
+If you change the clip with another audio edit afterwards, the list starts again from the result.
+
+**Music alone** is an estimate. It needs a stereo mix with the voice in the middle, and some of the voice can stay audible. Listen to
+every place before you give the song away.
 
 ## Work with tracks
 

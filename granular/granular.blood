@@ -17,8 +17,16 @@ priv struct Values { all: [f64; 23] }
 @inline
 priv fn Values.get(v: Values, index: u32) -> f64 { v.all[index.to_u64()] }
 
+/// Frames of a recording.
+@derive(Copy)
+priv struct Part { from: u64 = 0, end: u64 = 0 }
+
+priv fn Part.size(r: Part) -> f64 { (r.end - r.from).to_f64() }
+
 @derive(Copy)
 priv struct Grain {
+    // The part of the recording that it reads. It keeps this when the loop is moved.
+    part: Part
     pos: f64
     step: f64
     bank: u64
@@ -42,7 +50,8 @@ priv fn Envelope.advance(mut e: Envelope, params: Values, rate: f64) {
     } else if e.falling {
         let sustain = params.get(SUSTAIN)
         let step = (1.0 - sustain) / (params.get(DECAY) * rate)
-        e.level = std.num.max(sustain, e.level - step)
+        // A higher sustain is reached at the pace of `Instrument.level`, so that a jump of the setting does not click.
+        e.level = if e.level < sustain { std.num.min(sustain, e.level + 100.0 / rate) } else { std.num.max(sustain, e.level - step) }
     } else {
         e.level = std.num.min(1.0, e.level + 1.0 / (params.get(ATTACK) * rate))
         e.falling = e.level == 1.0
@@ -87,6 +96,9 @@ pub struct Instrument {
     priv seed: u64
     priv order: u64 = 0
     priv filter: f32 = 1.0
+    /// How long the recording of the last block was, and the last loop in it that can sound.
+    priv size: u64 = 0
+    priv part: Part = Part {}
     /// The set level on its way to a new one.
     priv level: f64 = 0.0
     priv live_ratio: f64 = 1.0
@@ -163,12 +175,11 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
 pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
     if frames == 0 { return 0 }
     let size = frames.to_f64()
-    let from = if i.values.get(LOOP) == 1.0 { std.f64.floor(i.values.get(LOOP_START) * size) } else { 0.0 }
     let count = 0u64
     for v in i.voices {
         if v.order == 0 { continue }
         for g in v.grains {
-            if count < out.len() { out[count] = std.f64.clamp((from + g.pos) / size, 0.0, 1.0).to_f32() }
+            if count < out.len() { out[count] = std.f64.clamp((g.part.from.to_f64() + g.pos) / size, 0.0, 1.0).to_f32() }
             count += 1
         }
     }
@@ -240,13 +251,13 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64
 
 /// Retune sounding hand-played voices by `semitones`.
 pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.live_ratio = std.f64.exp2(semitones / 12.0)
 }
 
 /// The same for written voices.
 pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.written_ratio = std.f64.exp2(semitones / 12.0)
 }
 
@@ -279,7 +290,8 @@ priv fn wrap(pos: f64, frames: f64) -> f64 {
     if x >= 0.0 && x < frames { x } else { 0.0 }
 }
 
-priv fn Voice.launch(mut v: Voice, head: f64, size: f64, target: u64, rate: f64, p: Values, mut seed: u64) {
+priv fn Voice.launch(mut v: Voice, head: f64, part: Part, target: u64, rate: f64, p: Values, mut seed: u64) {
+    let size = part.size()
     let frames = std.f64.round(p.get(LENGTH) * rate / 1000.0)
     let semitones = v.place - p.get(ROOT) + (p.get(TUNE) + draw(mut seed) * p.get(PITCH_SPREAD)) / 100.0
     let speed = std.f64.exp2(semitones / 12.0)
@@ -288,7 +300,7 @@ priv fn Voice.launch(mut v: Voice, head: f64, size: f64, target: u64, rate: f64,
     let gain = (1.0 - 0.5 * (1.0 + draw(mut seed)) * p.get(LEVEL_SPREAD)).to_f32()
     let (l, r) = audio.equal_power_pan((draw(mut seed) * p.get(PAN_SPREAD)).to_f32())
     v.grains.push(Grain {
-        pos, step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
+        part, pos, step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
         bank: band * (PHASES + 1) * TAPS
         frames: frames.to_u64(), edge: (p.get(EDGE) * frames).to_f32()
         left: l * gain, right: r * gain
@@ -307,6 +319,8 @@ priv fn window(g: Grain) -> f32 {
 priv struct Source {
     l: [f32]
     r: [f32]
+    // Where new grains read.
+    part: Part
     kernels: [f32]
     rate: f64
     repeat: bool
@@ -320,11 +334,13 @@ priv fn Source.read(s: Source, g: Grain) -> Pair {
     let phase = ((g.pos - at.to_f64()) * PHASES.to_f64() + 0.5).to_u64()
     let offset = g.bank + phase * TAPS
     let weights = s.kernels[offset..offset + TAPS]
-    let l = read_at(s.l, at, weights)
-    let r = if s.r.is_empty() { l } else { read_at(s.r, at, weights) }
+    let l = read_at(s.l[g.part.from..g.part.end], at, weights)
+    let r = if s.r.is_empty() { l } else { read_at(s.r[g.part.from..g.part.end], at, weights) }
     // A grain may itself cross the cut at the ends of the recording.
-    let room = std.num.min(g.pos, s.l.len().to_f64() - g.pos)
-    let seam = std.num.min(1.0, room / (0.0005 * s.rate * g.step.abs())).to_f32()
+    let room = std.num.min(g.pos, g.part.size() - g.pos)
+    // Over 2 ms, but no more than an eighth of a short loop, with a level start and end like a grain's own.
+    let near = std.num.min(1.0, room / std.num.min(0.002 * s.rate * g.step.abs(), 0.125 * g.part.size())).to_f32()
+    let seam = near * near * (3.0 - 2.0 * near)
     Pair { l: l * g.left * seam, r: r * g.right * seam }
 }
 
@@ -336,9 +352,9 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
     let power: f32 = 0.0
     let weight: f32 = 0.0
     let keep: u64 = 0
-    let size = s.l.len().to_f64()
     for j in 0..v.grains.len() {
         let g = v.grains[j]
+        let size = g.part.size()
         if g.pos < 0.0 || g.pos >= size {
             if !s.repeat { continue }
             g.pos = wrap(g.pos, size)
@@ -368,7 +384,7 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
 }
 
 priv fn Voice.frame(mut v: Voice, s: Source, p: Values, level: f64, target: u64, filter: f32, ratio: f64, mut seed: u64) -> Pair {
-    let size = s.l.len().to_f64()
+    let size = s.part.size()
     let head = p.get(POSITION) * (size - 1.0) + v.offset
     if v.grains.len() > target {
         // Keep the newest grain of each evenly spaced group. Dropping all
@@ -383,7 +399,7 @@ priv fn Voice.frame(mut v: Voice, s: Source, p: Values, level: f64, target: u64,
         v.fade = 1.0
     }
     if s.repeat || (head >= 0.0 && head < size) {
-        while v.wait <= 0.0 && v.grains.len() < target { v.launch(head, size, target, s.rate, p, mut seed) }
+        while v.wait <= 0.0 && v.grains.len() < target { v.launch(head, s.part, target, s.rate, p, mut seed) }
         // Carry fractional spacing across launches, even for intervals below one frame.
         v.wait = std.num.max(-1.0, v.wait - 1.0)
         v.offset += p.get(SPEED)
@@ -428,13 +444,23 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
     let size = sample_l.len()
     let from = if repeat { (i.values.get(LOOP_START) * size.to_f64()).to_u64() } else { 0 }
     let end = if repeat { (i.values.get(LOOP_END) * size.to_f64()).to_u64() } else { size }
-    if end < from + 3 {
-        i.silence()
-        return true
+    if size != i.size {
+        for v in mut i.voices { v.grains.clear() }
+        i.size = size
+        i.part = Part {}
+    }
+    if end >= from + 3 { i.part = Part { from, end } } else {
+        // Too short to sound. What sounds fades out where it is.
+        for k in 0..i.voices.len() { if i.voices[k].env.level > 0.0 { i.fade_voice(k) } else { i.voices[k].stop() } }
+        if i.part.end == 0 || !i.active() {
+            i.silence()
+            return true
+        }
     }
     let source = Source {
-        l: sample_l[from..end]
-        r: if sample_r.is_empty() { sample_r } else { sample_r[from..end] }
+        l: sample_l
+        r: sample_r
+        part: i.part
         kernels: i.kernels.view_of()
         rate: i.rate
         repeat
