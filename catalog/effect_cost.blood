@@ -24,6 +24,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         SATURATOR => 16
         SHIFTER => 15
         PHASER => 15
+        CROWD => 40
         GRAINS => 14
         ROTARY => 14
         SURROUND_WIDTH => 14

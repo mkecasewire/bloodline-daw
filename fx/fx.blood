@@ -118,10 +118,12 @@ pub const LOOPER: u32 = catalog.LOOPER
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = catalog.AMPCAP
 pub const STOPPER: u32 = catalog.STOPPER
+/// Turns one voice or clap into many people.
+pub const CROWD: u32 = catalog.CROWD
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 57] = catalog.EFFECTS
+pub const KINDS: [u32; 58] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -181,6 +183,7 @@ priv enum Unit {
     Vowel(Vowel)
     VolumeShape(VolumeShape)
     Stopper(Stopper)
+    Crowd(Crowd)
     Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
@@ -303,6 +306,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
         catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
         catalog.STOPPER => .Stopper(new_stopper(hz))
+        catalog.CROWD => .Crowd(new_crowd(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         _ => { return .None }
     }
@@ -503,6 +507,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             vowel_set(mut u, i, value, snap)
             d.unit = .Vowel(move u)
         }
+        .Crowd(u) => {
+            crowd_set(mut u, index, value, snap)
+            d.unit = .Crowd(move u)
+        }
         .Stopper(u) => {
             stopper_set(mut u, i, value, snap)
             d.unit = .Stopper(move u)
@@ -695,6 +703,7 @@ priv fn Device.place(d: Device) -> (f64, f64) {
         .Vowel(u) => vowel_beat(u)
         .VolumeShape(u) => volume_shape_place(u)
         .Stopper(u) => stopper_place(u)
+        .Crowd(u) => crowd_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         .Doubler(u) => doubler_place(u)
@@ -875,6 +884,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Vowel(u) => {
             vowel_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Vowel(move u)
+        }
+        .Crowd(u) => {
+            crowd_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Crowd(move u)
         }
         .Stopper(u) => {
             stopper_process(mut u, mut left, mut right, beat, bpm, fresh)
@@ -1186,6 +1199,10 @@ pub fn Device.reset(mut d: Device) {
         .Vowel(u) => {
             vowel_reset(mut u)
             d.unit = .Vowel(move u)
+        }
+        .Crowd(u) => {
+            crowd_reset(mut u)
+            d.unit = .Crowd(move u)
         }
         .Stopper(u) => {
             stopper_reset(mut u)
