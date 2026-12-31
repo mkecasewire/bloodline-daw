@@ -233,7 +233,7 @@ pub fn Model.sound_at(m: Model, x: session.Device, place: u32) -> (str, Msg) {
 /// What an instrument or an effect sounds like by name, or "Modified".
 pub fn Model.sound_label(m: Model, x: session.Device) -> str {
     if catalog.is_instrument(x.kind) {
-        return if m.sound_place(x) is .Some(i) { m.sound_at(x, i).0 } else if x.kind == catalog.SAMPLED { sampled_name(m, x) } else { "Modified" }
+        return if m.sound_place(x) is .Some(i) { m.sound_at(x, i).0 } else if x.kind == catalog.SAMPLED { sampled_name(m, x) } else if m.bank_place(x) is .Some(i) { m.browse.bank[i.to_u64()].name.clone() } else { "Modified" }
     }
     for k in m.own_for(x) { if m.holds(x, m.own.book.sounds[k].devices[0]) { return m.own.book.sounds[k].name.clone() } }
     if x.plugin.is_some() { return "Sounds" }

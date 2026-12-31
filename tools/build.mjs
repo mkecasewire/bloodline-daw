@@ -181,6 +181,12 @@ export function collectSite(folder) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')
   }
+  if (existsSync(join(folder, 'drip'))) {
+    for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'drip', from), join(dist, 'drip', to))
+      paths.push('drip/' + to)
+    }
+  }
 
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return

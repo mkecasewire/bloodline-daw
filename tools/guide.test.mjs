@@ -97,3 +97,15 @@ test('the site brings the licence of Bloodsynth, also for use without the intern
   assert.match(readFileSync(join(root, 'dist/bloodsynth/LICENSE.txt'), 'utf8'), /MIT License[^]*2026 The Emonad Foundation/)
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsynth/LICENSE.txt"'))
 })
+
+test('the site brings the licences and the credit of the six operators', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  mkdirSync(join(root, 'drip'))
+  for (const name of ['LICENSE', 'LICENSE-Apache-2.0.txt', 'NOTICE']) cpSync(new URL('../drip/' + name, import.meta.url), join(root, 'drip', name))
+  build()
+  assert.match(readFileSync(join(root, 'dist/drip/LICENSE.txt'), 'utf8'), /MIT License/)
+  assert.match(readFileSync(join(root, 'dist/drip/LICENSE-Apache-2.0.txt'), 'utf8'), /Apache License/)
+  assert.match(readFileSync(join(root, 'dist/drip/NOTICE.txt'), 'utf8'), /Copyright 2012-2013 Google Inc\./)
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"drip/LICENSE-Apache-2.0.txt"'))
+})
