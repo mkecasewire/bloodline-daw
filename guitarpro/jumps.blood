@@ -1,0 +1,145 @@
+/// The order in which the bars of a song sound: its repeats with their endings, and jumps such as Da Capo.
+namespace guitarpro
+
+// The words a bar can have, each a bit of `Bar.signs`, in the order in which version 5 stores them.
+priv const SIGNS: [str; 19] = [
+    "Coda", "DoubleCoda", "Segno", "SegnoSegno", "Fine", "DaCapo", "DaCapoAlCoda", "DaCapoAlDoubleCoda", "DaCapoAlFine"
+    "DaSegno", "DaSegnoAlCoda", "DaSegnoAlDoubleCoda", "DaSegnoAlFine", "DaSegnoSegno", "DaSegnoSegnoAlCoda"
+    "DaSegnoSegnoAlDoubleCoda", "DaSegnoSegnoAlFine", "DaCoda", "DaDoubleCoda"
+]
+priv const CODA: u32 = 0
+priv const DOUBLE_CODA: u32 = 1
+priv const SEGNO: u32 = 2
+priv const SEGNO_SEGNO: u32 = 3
+priv const FINE: u32 = 4
+// Twelve jumps from here on: to the start, the segno or the second one, each to the end, a coda, the second coda or the Fine.
+priv const JUMPS: u32 = 5
+priv const DA_CODA: u32 = 17
+priv const DA_DOUBLE_CODA: u32 = 18
+
+// A jump leads back to a bar. After it, only the signs that it names count, or all for one that names none.
+@derive(Copy)
+priv struct Jump { to: u64, fine: bool, coda: bool, double: bool }
+
+priv fn has(b: Bar, sign: u32) -> bool { (b.signs >> sign) & 1 == 1 }
+
+priv fn bar_with(bars: [Bar], sign: u32) -> Option<u64> {
+    for i in 0..bars.len() { if has(bars[i], sign) { return .Some(i) } }
+    .None
+}
+
+// The first jump written in a bar. `.None` too if the place it leads to is missing.
+priv fn jump_in(b: Bar, segno: Option<u64>, second: Option<u64>) -> Option<Jump> {
+    for k in 0..12u32 {
+        if !has(b, JUMPS + k) { continue }
+        let to = if k < 4 { 0 } else if k < 8 { segno ?? return .None } else { second ?? return .None }
+        let way = k % 4
+        return .Some(Jump { to, fine: way == 0 || way == 3, coda: way < 2, double: way == 0 || way == 2 })
+    }
+    .None
+}
+
+/// Whether a jump names a place that the song does not have.
+priv fn lost_jumps(bars: [Bar]) -> bool {
+    let all: u32 = 0
+    for b in bars { all = all | b.signs }
+    let there = Bar { signs: all }
+    for k in 0..12u32 {
+        if !has(there, JUMPS + k) { continue }
+        if k >= 4 && k < 8 && !has(there, SEGNO) || k >= 8 && !has(there, SEGNO_SEGNO) { return true }
+        if k % 4 == 1 && !(has(there, DA_CODA) && has(there, CODA)) || k % 4 == 3 && !has(there, FINE) { return true }
+        if k % 4 == 2 && !(has(there, DA_DOUBLE_CODA) && has(there, DOUBLE_CODA)) { return true }
+    }
+    false
+}
+
+// The bars with their repeats, before any jump. True stands for the last round of a repeat, and for bars outside of one.
+priv fn repeated(bars: [Bar]) -> Vec<(u64, bool)> {
+    let n = bars.len()
+    let endings = Vec.with_capacity<u32>(n)
+    // For each bar, how many rounds the endings between two openings name.
+    let rounds = Vec.filled(n, 0u32)
+    let (now, first, most) = (0u32, 0u64, 0u32)
+    for i in 0..n {
+        if bars[i].open {
+            for k in first..i { rounds[k] = most }
+            first = i
+            most = 0
+            now = 0
+        }
+        if bars[i].endings != 0 { now = bars[i].endings }
+        endings.push(now)
+        for k in 0..32u32 { if (now >> k) & 1 == 1 { most = std.num.max(most, k + 1) } }
+        if bars[i].plays > 0 { now = 0 }
+    }
+    for k in first..n { rounds[k] = most }
+
+    let out: Vec<(u64, bool)> = []
+    let (i, start, round, from) = (0u64, 0u64, 1u32, 0u64)
+    while i < n && out.len() < MAX_PLAYED {
+        if bars[i].open && i != start { start = i; round = 1; from = out.len() }
+        if endings[i] != 0 && (round > 32 || (endings[i] >> (round - 1)) & 1 == 0) { i += 1; continue }
+        out.push((i, true))
+        if bars[i].plays > 0 {
+            let wanted = if endings[i] == 0 { bars[i].plays } else { std.num.max(bars[i].plays, rounds[i]) }
+            if round < wanted {
+                for k in from..out.len() { out[k] = (out[k].0, false) }
+                from = out.len()
+                round += 1
+                i = start
+                continue
+            }
+            start = i + 1
+            round = 1
+            from = out.len()
+        }
+        i += 1
+    }
+    out
+}
+
+/// The order in which the bars sound. A jump is taken once, when its repeat is over. What is played again after it comes without
+/// repeats, with the last ending; what is new has them.
+priv fn played(bars: [Bar]) -> Vec<u64> {
+    let long = repeated(bars)
+    let none = bars.len()
+    // Where each bar comes first and last in `long`.
+    let first = Vec.filled(none, long.len())
+    let last = Vec.filled(none, 0u64)
+    for k in 0..long.len() { let i = long[k].0; if first[i] == long.len() { first[i] = k }; last[i] = k }
+    let used = Vec.filled(none, false)
+    let (segno, second) = (bar_with(bars, SEGNO), bar_with(bars, SEGNO_SEGNO))
+    let (coda, double) = (bar_with(bars, CODA) ?? none, bar_with(bars, DOUBLE_CODA) ?? none)
+    let out: Vec<u64> = []
+    let k: u64 = 0
+    // The jump that was taken, until its coda, and the bar up to which everything was played before.
+    let jump = Option<Jump>.None
+    let known: u64 = 0
+    while k < long.len() && out.len() < MAX_PLAYED {
+        let (i, final) = long[k]
+        let again = i < known
+        if again && !final { k += 1; continue }
+        out.push(i)
+        let done = k == last[i]
+        k += 1
+        if !done { continue }
+        if jump is .Some(j) {
+            if j.fine && has(bars[i], FINE) { break }
+            let to = if j.coda && has(bars[i], DA_CODA) { coda } else if j.double && has(bars[i], DA_DOUBLE_CODA) { double } else { none }
+            if to < none && first[to] < long.len() {
+                k = first[to]
+                jump = .None
+                continue
+            }
+        }
+        if used[i] { continue }
+        if jump_in(bars[i], segno, second) is .Some(j) {
+            used[i] = true
+            if first[j.to] == long.len() { continue }
+            known = std.num.max(known, i + 1)
+            k = first[j.to]
+            jump = .Some(j)
+        }
+    }
+    out
+}

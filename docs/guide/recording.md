@@ -186,8 +186,10 @@ Click **Hear yourself** in the Recording panel to hear every armed track's input
   turn that off or leave this off, or you hear yourself twice.
 - The recording stays without effects, so you can change them later.
 - The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
-- A limiter or saturator anywhere in the song adds a little to it. The panel names them, and **Leave out** plays the song
-  without them while you hear yourself. Without its limiter, the song can be louder and distort. Exports always have them.
+- Some effects, such as **Pitch and harmony** or **Noise remover**, add a delay that you can feel, wherever in the song they are. The
+  panel names them, and **Leave out** plays the song without them while you hear yourself. Exports always have them.
+- **Distortion**, **Saturator**, **Clipper** and **Limiter** are so quick that they stay: you hear your guitar through them. Only
+  if several of them add up to more than 5 milliseconds on one way through the song, the longest go, and the panel names those too.
 - You don't hear a track that is muted, or while another one is soloed.
 
 ## Record what you play
