@@ -200,7 +200,7 @@ test('an older companion is said to have stopped only once it has', async ({ pag
   await page.keyboard.press('Escape')
   await find('Add instrument track')
   await press(page, 'Synth')
-  await press(page, 'VST3 instrument…')
+  await press(page, 'Plugin…')
   await press(page, 'Made-up Tone v1.0, Test, Instrument|Synth')
   await stored(page, (p) => JSON.stringify(p).includes('Made-up Tone'))
   // The list of plugins comes again.
@@ -479,7 +479,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
   await choose(page, () => press(page, 'Import audio'), { name: 'Hum.wav', mimeType: 'audio/wav', buffer: wav(2) })
   await stored(page, (p) => p.clips.length === 1)
   await command(page, 'Export song or tracks as WAV…')
-  await press(page, 'Title, artist, picture…')
+  await press(page, 'Details…')
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('First light')
   await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('Nobody')
   await choose(page, () => press(page, 'Choose picture…'), cover)

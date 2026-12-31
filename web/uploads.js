@@ -10,8 +10,8 @@ const STEP = 0.25
 // When a sample is needed that no clip ahead plays, and one that only cells play. Both come after everything ahead.
 const BEHIND = 1e9
 const UNKNOWN = 1e12
-// How long the audio thread keeps a sample that the song no longer uses: undo brings it back at once, and a cell of the
-// launcher plays its old window to the end.
+// How long the audio thread keeps a sample that the song no longer uses, so that undo brings it back at once. What still sounds
+// then, as the old window of a launcher cell, it keeps until that ends; see `web/worklet.js`.
 const KEEP_MS = 30_000
 
 /**
@@ -110,13 +110,16 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
     }
   }
 
-  /** Room for a sample may come from others that nothing plays. They are sent again when a plan needs them. */
+  /**
+   * Room for a sample may come from others that the song does not use. They are sent again when a plan needs them. The second
+   * time those give way too that only still sound, because the song comes first.
+   */
   async function begin(entry) {
     const { channels } = entry.sample
-    const ask = () => request({ type: 'begin', id: entry.id, channels: channels.length, frames: channels[0].length })
+    const ask = (force = false) => request({ type: 'begin', id: entry.id, channels: channels.length, frames: channels[0].length, force })
     if ((await ask()).ok || !current(entry)) return
     makeRoom(entry.id)
-    const { ok } = await ask()
+    const { ok } = await ask(true)
     if (!current(entry)) return
     if (!ok) throw Error('the project holds too much audio')
     // What was sent meanwhile had no place.

@@ -7,6 +7,7 @@ import { fixture, title } from './fixture.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const project = Buffer.from(await (await fixture()).arrayBuffer())
+const second = Buffer.from(await (await fixture('Second song')).arrayBuffer())
 const server = serve(fileURLToPath(new URL('../dist', import.meta.url)))
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const origin = 'http://127.0.0.1:' + server.address().port
@@ -42,6 +43,14 @@ try {
     }
   })
   await page.goto(player)
+  // With --enable-features=WebAssemblyUnlimitedSyncCompilation this check would miss what Chrome refuses other people.
+  assert(await page.evaluate(() => {
+    const size = 9 * 1024 * 1024 // one empty section of its own, after the 8 bytes that begin a module
+    const bytes = new Uint8Array(13 + size)
+    bytes.set([0, 97, 115, 109, 1, 0, 0, 0, 0, ...[0, 7, 14, 21].map((shift) => ((size >> shift) & 127) | (shift < 21 ? 128 : 0))])
+    try { new WebAssembly.Module(bytes) } catch (error) { return /main thread/.test(error.message) }
+    return false
+  }), 'This browser starts large modules at once, unlike the Chrome that people have. Run it without that switch.')
   await page.locator('#song').waitFor()
   assert.equal(await page.locator('#title').textContent(), title)
   assert.equal(await page.locator('#song img, #song script').count(), 0)
@@ -89,6 +98,17 @@ try {
   await page.locator('#song').waitFor()
   assert.equal(await page.locator('.track').count(), 2)
 
+  // A second song takes the place of one that plays, and plays too.
+  await page.locator('#play').click()
+  await page.locator('[aria-label="Pause"]').waitFor()
+  await drop(second)
+  await page.getByText('Second song').waitFor()
+  assert.equal(await page.locator('#position').inputValue(), '0')
+  await page.locator('[aria-label="Play"]').click()
+  await page.waitForFunction(() => document.querySelector('#position').valueAsNumber > 0.1 && window.meters?.[2] > 0)
+  await page.locator('#position').press('End')
+  await page.locator('[aria-label="Play"]').waitFor()
+
   await page.setViewportSize({ width: 800, height: 640 })
   await page.route(origin + '/frame-test', (route) => route.fulfill({ contentType: 'text/html', body:
     ('<iframe width="360" height="580" src="' + player + '"></iframe>').repeat(2) }))
@@ -110,7 +130,7 @@ try {
   await one.locator('[aria-label="Play"]').waitFor()
   assert.equal(await two.locator('#play').getAttribute('aria-label'), 'Pause')
   assert.deepEqual(errors, [])
-  console.log('Player passed: 320px, keyboard playback and mixing, huge and damaged files, drop and two independent frames.')
+  console.log('Player passed: 320px, keyboard playback and mixing, huge and damaged files, a second song and two independent frames.')
 } finally {
   await browser.close()
   server.close()

@@ -1,0 +1,69 @@
+/// That all sounds are equally loud where they are at home.
+namespace drip
+
+// One of the two filters of ITU-R BS.1770 at 48 kHz: b0, b1, b2, a1 and a2.
+const LEVEL_FILTERS: [[f64; 5]; 2] = [
+    [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585],
+    [1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621],
+]
+
+// The loudest 400 ms in LUFS and the peak in dBFS of the home key, held for three seconds at most.
+fn level_at_home(number: u32) -> (f64, f64) {
+    let i = steady_open(number, true)
+    i.prepare()
+    let _ = i.press(home_key(number), home_key(number).to_f64(), 0.8, false)
+    let states = [[0.0f64; 4]; 2]
+    let steps: Vec<f64> = []
+    let (peak, most) = (0.0f64, 0.0f64)
+    // The riser takes its time.
+    for at in 0..if number == 426 { 40u64 } else { 30 } {
+        let l = [0.0f32; 4800]
+        let r = [0.0f32; 4800]
+        for half in 0..2 { let _ = i.render(mut l[half * 2400..half * 2400 + 2400], mut r[half * 2400..half * 2400 + 2400]) }
+        let sum = 0.0f64
+        for side in 0..2 {
+            for k in 0..4800 {
+                let x = (if side == 0 { l[k] } else { r[k] }).to_f64()
+                peak = std.f64.max(peak, x.abs())
+                for f in 0..2 {
+                    let c = LEVEL_FILTERS[f]
+                    let y = c[0] * x + states[side][f * 2]
+                    states[side][f * 2] = c[1] * x - c[3] * y + states[side][f * 2 + 1]
+                    states[side][f * 2 + 1] = c[2] * x - c[4] * y
+                    x = y
+                }
+                sum += x * x
+            }
+        }
+        steps.push(sum / 19200.0)
+        if at < 3 { continue }
+        let now = steps[at] + steps[at - 1] + steps[at - 2] + steps[at - 3]
+        most = std.f64.max(most, now)
+        // A sound that has fallen by 10 dB after a second will not get louder.
+        if at >= 10 && now < most * 0.1 { break }
+    }
+    (-0.691 + 10.0 * std.f64.log10(most), 20.0 * std.f64.log10(peak))
+}
+
+// The sounds that miss the goal, of every fourth one from `first` on.
+fn levels_off(first: u64) -> str {
+    let odd = ""
+    for at in 0..catalog.DRIP_SOUNDS.len() {
+        if at % 4 != first { continue }
+        let s = catalog.DRIP_SOUNDS[at]
+        let goal = if catalog.DRIP_FAMILIES[s.family.to_u64()] == "Drums" { -24.8 } else { -18.0 }
+        let (loud, peak) = level_at_home(s.number)
+        // The loudest 400 ms are looked for in steps of 100, which finds a little less.
+        let fits = loud < goal + 3.2 && (loud > goal - 3.4 || peak > -6.3)
+        if !fits || peak > -5.8 { odd = "${odd};${s.name} ${loud} ${peak}" }
+    }
+    odd
+}
+
+test "every Drip Synth sound is as loud as the others at home, or as its peak allows, part 1" { assert levels_off(0) == "" }
+
+test "every Drip Synth sound is as loud as the others at home, or as its peak allows, part 2" { assert levels_off(1) == "" }
+
+test "every Drip Synth sound is as loud as the others at home, or as its peak allows, part 3" { assert levels_off(2) == "" }
+
+test "every Drip Synth sound is as loud as the others at home, or as its peak allows, part 4" { assert levels_off(3) == "" }

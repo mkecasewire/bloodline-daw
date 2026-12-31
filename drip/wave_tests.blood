@@ -47,17 +47,6 @@ fn wave_part(xs: [f32], turns: f64) -> (f64, f64) {
     (std.f64.sqrt(re * re + im * im) * 2.0 / xs.len().to_f64(), std.f64.atan2(im, re) / 6.283185307179586)
 }
 
-test "every wave sound peaks near -12 dBFS on its home key" {
-    let odd = ""
-    for n in 654..754u32 {
-        let i = wave_with(n, 48000.0, [])?
-        let _ = i.press(home_key(n), home_key(n).to_f64(), 0.8, false)
-        let peak = wave_peak(mut i, 150)
-        if !(peak > 0.178 && peak < 0.355) { odd = "${odd};${n} ${peak}" }
-    }
-    assert odd == ""
-}
-
 test "tone, attack and release reach every wave sound" {
     // A snap of the fingers is over before the key is up.
     let odd = ""

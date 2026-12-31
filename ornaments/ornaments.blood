@@ -90,6 +90,13 @@ priv fn strokes_in(length: f64, beat: f64, strokes: u32) -> u64 {
     std.f64.clamp(n, 2.0, MAX_PIECES.to_f64()).to_u64()
 }
 
+/// How often two notes or chords strike together if they take turns for some length: an even number, at least 2.
+pub fn turns(length: f64, bpm: f64, strokes: u32) -> u64 {
+    if !(length > 0.0) || !length.is_finite() { return 2 }
+    let n = strokes_in(length, pace(bpm), strokes)
+    n - n % 2
+}
+
 /// How long each of `count` grace notes before a note is. A single `long` one takes half of the note. Together they never take more.
 pub fn grace_length(count: u64, long: bool, length: f64, bpm: f64) -> f64 {
     let most = length / 2.0 / std.num.max(count, 1).to_f64()

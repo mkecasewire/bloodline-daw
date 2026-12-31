@@ -89,6 +89,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_ears()
     m.keep_late()
     m.check_lyrics()
+    m.check_details()
     m.check_heavy()
     m.check_led()
     m.check_tour()
