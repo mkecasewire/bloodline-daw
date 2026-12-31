@@ -248,7 +248,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
 }
 
 priv fn instrument_columns(m: Model) -> u64 {
-    std.f64.clamp(std.f64.floor((m.w - FILES_W) / 210.0), 1.0, 6.0).to_u64()
+    std.f64.clamp(std.f64.floor((m.w - FILES_W - side_envelope_w(kind)) / 210.0), 1.0, 6.0).to_u64()
 }
 
 priv fn page_size(m: Model, kind: u32) -> u64 {
@@ -263,11 +263,11 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         return all[from..std.num.min(all.len(), from + size)].to_vec()
     }
     let drums = catalog.has_pads(x.kind)
-    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
+    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { column_settings(x.kind).len() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
     if drums { return [d.pad * catalog.pad_params(x.kind) + i.to_u32() for i in first..last] }
-    paged_settings(x.kind)[first..last].to_vec()
+    column_settings(x.kind)[first..last].to_vec()
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
@@ -324,7 +324,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let count = m.sound_total(x)
     let here = m.sound_place(x) ?? 0
     let name = m.sound_label(x)
-    let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
+    let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else if side_envelope_w(x.kind) > 0.0 { column_settings(x.kind).len() } else { x.params.len() }
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
