@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 101
+priv const VERSION: u64 = 104
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -301,6 +301,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for d in all_devices(p) { ids.push(d.id) }
     for r in p.rows { ids.push(r.id) }
+    for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
@@ -370,6 +371,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_chords(p)?
     check_lyrics(p)?
     check_macros(p)?
+    check_links(p)?
     check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?

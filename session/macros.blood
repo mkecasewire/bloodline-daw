@@ -87,7 +87,7 @@ pub fn Session.moved_to(s: Session, id: Control, place: f64) -> Option<f64> {
 pub fn Session.slider(s: Session, id: Control) -> Option<catalog.Slider> { slider_of(s.p, id) }
 
 priv fn slider_of(p: Project, id: Control) -> Option<catalog.Slider> {
-    if limits_of(p, id).is_none() || id.is_macro() { return .None }
+    if limits_of(p, id).is_none() || id.is_macro() || p.link_of(id).is_some() { return .None }
     if id.track == 0 { return .Some(slider_in(p.main_effects, id.target, id.param)) }
     .Some(slider_in(track_devices(p.tracks[track_index(p, id.track) ?? return .None]), id.target, id.param))
 }
