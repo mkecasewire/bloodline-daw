@@ -6,8 +6,9 @@ import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
 import { createFreezer } from './freeze.js'
 import { renderPart } from './render-worker.js'
+import { exportStems } from './stems.js'
 import { drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
-import { renderMix } from './wav.js'
+import { exportFiles, renderMix } from './wav.js'
 
 const RATE = 48000
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
@@ -189,6 +190,41 @@ test('without automation a frozen group sounds the same down to -85 dB', async (
   })
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('an export of frozen tracks is as long as before, also from a song saved with them, and lacks nothing above -100 dB', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [group, audio, notes, { effects: [reverb] }] = json.project.tracks
+  // So quiet in the mix that it is silent there long before the render of the track is.
+  group.effects = []
+  group.gain = 0.1
+  audio.sends = []
+  notes.effects.push({ ...reverb, id: 160, params: reverb.params.with(1, 6) })
+  assert(app.load(json), 'the app refused the song')
+  const settings = (app) => ({ ...JSON.parse(new TextDecoder().decode(pull(app.x, Uint8Array, (ptr, n) => app.x.app_export_settings(app.handle, ptr, n)))), format: 'wav', bits: 24 })
+  const mix = async (app) => (await exportFiles({ module: engineModule, plan: app.plan(), samples: app.samples, projectRate: RATE, settings: settings(app) })).files[0].frames / RATE
+  // The size says how long the files are: 24 bits, two sides.
+  const stems = async (app) => {
+    const { file, count } = await exportStems({
+      module: engineModule, rate: RATE, plan: app.plan(), saved: app.json(), sample: async (id) => app.samples.get(id), scratch: null, clipsEnd: settings(app).clips_end_s,
+    })
+    return file.size / count / 6 / RATE
+  }
+  const live = [await mix(app), await stems(app)]
+  await turnIntoAudio(app, () => {
+    for (const name of ['Group menu', 'Freeze and flatten', 'Freeze its tracks']) app.press(name)
+  })
+  const again = openApp()
+  assert(again.load(app.json()))
+  again.samples = app.samples
+  for (const one of [app, again]) {
+    const frozen = [await mix(one), await stems(one)]
+    for (const i of [0, 1]) assert(Math.abs(frozen[i] - live[i]) < 0.1, `${['the mix', 'a stem'][i]} takes ${frozen[i]} s frozen and ${live[i]} s live`)
+  }
+  const { frames, sides } = await listen(app)
+  assert(frames > (live[0] + 1) * RATE, 'the render rings on for longer than the export')
+  for (const side of sides) assert(side.slice(Math.round(live[0] * RATE) + 1).every((x) => Math.abs(x) <= 1e-5))
 })
 
 test('a choir sounds the same each time, after opening the song again and frozen', async () => {

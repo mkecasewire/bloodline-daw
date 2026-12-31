@@ -1,0 +1,50 @@
+namespace drip
+
+// The strongest tone, and the strongest that folds back from above the sample rate's reach, of a held note without effects and vibrato.
+fn fine_tones(sound: f64, key: u32, first: f64, rate: f64) -> (f64, f64) fails { std.NotFound } {
+    let i = small_with(sound, rate.to_f32(), [(catalog.DRIP_EFFECTS, 0.0), (catalog.DRIP_VIBRATO, -1.0), (catalog.DRIP_SUSTAIN, 1.0)])?
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let _ = small_play(mut i, 0.5, rate.to_f32())
+    let x = small_play(mut i, 0.2, rate.to_f32())
+    let hz = first * 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
+    let own = 0.0f64
+    for k in 1..9 { own = std.num.max(own, small_tone(x, hz * k.to_f64(), rate).0) }
+    let foreign = 0.0f64
+    let k = std.f64.ceil(rate * 0.5 / hz)
+    while k * hz < rate * 1.5 {
+        let folded = (k * hz - rate).abs()
+        let near = std.f64.round(folded / hz) * hz
+        if (folded - near).abs() > 60.0 { foreign = std.num.max(foreign, small_tone(x, folded, rate).0) }
+        k += 1.0
+    }
+    (own, foreign)
+}
+
+test "laser gum, zipper and glass elevator have no foreign tones in their upper two octaves" {
+    // Laser gum has a sub an octave below the key, and glass elevator plays an octave above it.
+    for (sound, first) in [(9.0f64, 0.5f64), (293.0, 1.0), (423.0, 2.0)] {
+        for key in [73u32, 85, 92, 95, 96] {
+            let (own, foreign) = fine_tones(sound, key, first, 44100.0)?
+            assert own > 0.001 && foreign < own * 0.01
+        }
+    }
+}
+
+// Whether the voice of a key plays at twice the rate.
+fn fine_at(sound: f64, key: u32, rate: f32, playing: f64) -> bool fails { std.NotFound } {
+    let i = small_with(sound, rate, [(catalog.DRIP_PLAYING, playing)])?
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let _ = small_play(mut i, 0.05, rate)
+    i.e.voices.any({ v => v.fine })
+}
+
+test "only the keys and sounds that need it play at twice the rate" {
+    for (sound, key) in [(9.0f64, 84u32), (293.0, 84), (423.0, 72)] {
+        assert fine_at(sound, key, 48000.0, 0.0)? && !fine_at(sound, key - 1, 48000.0, 0.0)?
+        assert !fine_at(sound, key, 96000.0, 0.0)?
+        // A single voice may slide up from any key.
+        assert fine_at(sound, 48, 48000.0, 3.0)?
+    }
+    // One of each other group.
+    for sound in [0.0f64, 272.0, 320.0, 384.0, 432.0, 601.0, 654.0] { assert !fine_at(sound, 96, 48000.0, 0.0)? }
+}

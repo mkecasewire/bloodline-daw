@@ -66,7 +66,7 @@ Save any version you want to keep before changing settings or leaving the page.
 ## If the mix misses the goal
 
 A few loud hits can keep the whole mix below the goal. Turn those hits down
-or try a [compressor](mixing.md) on their track. A very short or quiet song
+or try a [compressor](effects.md) on their track. A very short or quiet song
 may only get its peaks limited.
 
 Long songs need more memory. If Bloodline says the song won’t fit, the job
