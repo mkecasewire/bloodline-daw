@@ -113,21 +113,23 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
   }
 
   /** Of the recordings in `samples`, those that are stored already or stand there twice: a Map of its id to the other. */
-  async function findKnown(json, samples) {
+  async function findKnown(items, samples, fromFile = false) {
     const found = new Map()
     const candidates = stored ? parse(stored).samples : []
-    for (const item of parse(json).samples) {
+    for (const item of items) {
       const sample = samples.get(item.id)
       if (!sample) continue
       for (const other of candidates) {
         if (!sameItem(item, other)) continue
-        const audio = samples.get(other.id) ?? (await storage.audio(other.id).catch(() => null))
+        // A file can reuse a library id for an unrelated take. Never compare that take with itself.
+        const local = fromFile ? undefined : samples.get(other.id)
+        const audio = local ?? (await storage.audio(other.id).catch(() => null))
         if (audio && (await sameAudio(sample, audio))) {
           found.set(item.id, other.id)
           break
         }
       }
-      if (!found.has(item.id)) candidates.push(item)
+      if (!fromFile && !found.has(item.id)) candidates.push(item)
     }
     return found
   }
@@ -151,7 +153,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         }
         const missing = reads.length - samples.size
         if (missing && !lost) return goBack('The sound was not saved: one of its recordings is missing from storage.')
-        const found = await findKnown(json, samples)
+        const found = await findKnown(parse(json).samples, samples)
         for (const id of found.keys()) samples.delete(id)
         json = rename(json, new Map([...known, ...found]))
         if (!(await storage.write(stored, json, samples))) {
@@ -188,8 +190,8 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     select()
   }
 
-  function offerSounds(name, sounds, samples = new Map()) {
-    if (!app.open(encode({ name, sounds }))) return
+  function offerSounds(name, sounds, samples = new Map(), matches = []) {
+    if (!app.open(encode({ name, sounds, matches }))) return
     hush()
     offer = samples
   }
@@ -206,7 +208,9 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         status('')
       }
       // The app shows what is in it, or says why it cannot.
-      offerSounds(file.name, read.sounds, read.samples)
+      await jobs
+      const found = await findKnown(read.listed.values(), read.samples, true)
+      offerSounds(file.name, read.sounds, read.samples, Array.from(found, ([incoming, stored]) => ({ incoming, stored })))
     })
   }
 

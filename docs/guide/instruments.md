@@ -36,7 +36,7 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 - Click a sound to hear it. It plays a short phrase that suits its group, or the first seconds of the note clip
   you selected on the track. While the song plays, the track changes to the sound at once.
 - **Up** and **Down** go to the next sound and play it.
-- **Enter** or **Use sound** keeps the sound. All tries together are one step for **Undo**. **Escape**, or a click beside
+- **Enter**, a double-click or **Use sound** keeps the sound. A track that you have not named takes its name. All tries together are one step for **Undo**. **Escape**, or a click beside
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.
@@ -99,6 +99,7 @@ last until you copy something else or close the page.
   voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
   Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
   tempo of the song.
+  With **Own table…** you can bring your own waves; see **Make a table from your own recording** below.
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
@@ -308,6 +309,20 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
 - In the picture of a table, the dark lines are those that the connections can reach. The bold line shows the position that
   is set, with its automation. It does not follow single notes.
 - Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
+
+## Make a table from your own recording
+
+1. Open the panel of the Wavetable and drop an audio file on an oscillator, or press **Own table…** beside its picture. A sung or
+   played note that changes slowly works best.
+2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
+3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
+
+A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
+pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.
+WAV files of tables made for other synths, with 2,048 samples for each wave, come in as they are, up to 256 waves.
+
+The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
+The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
 
 ## Let voices sing
 
