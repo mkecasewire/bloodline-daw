@@ -100,7 +100,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
 - **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in
-  My sounds. They play on the FM synth. Read more in [Instruments](instruments.md).
+  My sounds. They play on the FM synth, and those with tremolo, a pitch envelope or levels
+  that change over the keyboard on Six operators. Read more in [Instruments](instruments.md).
 - **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
   Read more in [Launching loops](launcher.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).
