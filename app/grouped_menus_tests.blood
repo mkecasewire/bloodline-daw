@@ -140,3 +140,13 @@ test "the panel with all keys and their page in the preferences fit a low window
         assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h
     } }
 }
+
+test "a new note clip is the first thing to do with empty selected time" {
+    let r = menu_rig(1280.0, 720.0, 3)
+    let track = r.m.song.project().tracks[0].id
+    r.m.range = .Some(Range { from: 100.0, to: 108.0, tracks: [track] })
+    let all = entries(r.m)
+    assert all[0].label == "New note clip" && all[0].group == "" && menu_lines(all).len() <= MOST_LINES
+    r.m.range = .Some(Range { from: 0.0, to: 108.0, tracks: [track] })
+    assert entries(r.m)[0].label == "Cut"
+}

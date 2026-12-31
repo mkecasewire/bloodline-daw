@@ -42,3 +42,17 @@ test('Letter and a single part reflow without the other staff', () => {
   assert.doesNotMatch(pages[0], /treble/)
   assert.equal(pages.join('').match(/data-bar=/g).length, 10)
 })
+
+test('names, words and dynamics of a file stay text in the sheet', () => {
+  const song = example(1)
+  const bad = '<img src=x onerror=x()>'
+  song.title = bad
+  for (const part of song.parts) {
+    part.name = bad
+    part.dynamics[0].text = bad
+    part.staves[0].bars[0][0].lyric = bad
+  }
+  const pages = sheetPages(song).join('') + sheetPages(song, 'A4', 0).join('')
+  assert.doesNotMatch(pages, /<img/)
+  assert.match(pages, /&lt;img src=x onerror=x\(\)&gt;/)
+})

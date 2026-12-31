@@ -6,14 +6,14 @@
 <Staves><Staff><Properties><Property name="CapoFret"><Fret>1</Fret></Property><Property name="Tuning"><Pitches>40 45 50 55 59 64</Pitches></Property></Properties></Staff></Staves></Track>
 <Track id="1"><Name>Drums</Name><InstrumentSet><Type>drumKit</Type><Elements><Element><Articulations><Articulation><OutputMidiNumber>38</OutputMidiNumber></Articulation></Articulations></Element>
 <Element><Articulations><Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element></Elements></InstrumentSet></Track></Tracks>
-<MasterBars><MasterBar><Time>4/4</Time><Bars>0 1</Bars><Repeat start="true" end="false" count="0"/><Section><Letter>A</Letter><Text><![CDATA[Intro]]></Text></Section></MasterBar>
+<MasterBars><MasterBar><Directions><Target>Segno</Target><Target>Fine</Target></Directions><Time>4/4</Time><TripletFeel>Triplet8th</TripletFeel><Bars>0 1</Bars><Repeat start="true" end="false" count="0"/><Section><Letter>A</Letter><Text><![CDATA[Intro]]></Text></Section></MasterBar>
 <MasterBar><Time>4/4</Time><Bars>2 -1</Bars><AlternateEndings>1</AlternateEndings><Repeat start="false" end="true" count="2"/></MasterBar>
-<MasterBar><Time>6/8</Time><Bars>0 1</Bars><AlternateEndings>2</AlternateEndings></MasterBar></MasterBars>
+<MasterBar><Directions><Jump>DaSegnoAlFine</Jump></Directions><Time>6/8</Time><Bars>0 1</Bars><AlternateEndings>2</AlternateEndings></MasterBar></MasterBars>
 <Bars><Bar id="0"><Voices>0 -1 -1 -1</Voices></Bar><Bar id="1"><Voices>1 -1 -1 -1</Voices></Bar><Bar id="2"><Voices>2 -1 -1 -1</Voices></Bar></Bars>
 <Voices><Voice id="0"><Beats>0 1</Beats></Voice><Voice id="1"><Beats>2</Beats></Voice><Voice id="2"><Beats>3</Beats></Voice></Voices>
 <Beats><Beat id="0"><Dynamic>FF</Dynamic><Rhythm ref="0"/><Notes>0</Notes></Beat><Beat id="1"><Rhythm ref="1"/><Notes>1</Notes></Beat>
-<Beat id="2"><Rhythm ref="1"/><Notes>2</Notes></Beat><Beat id="3"><Rhythm ref="0"/><Notes>3</Notes></Beat></Beats>
-<Notes><Note id="0"><Properties><Property name="Fret"><Fret>2</Fret></Property><Property name="String"><String>5</String></Property>
+<Beat id="2"><Rhythm ref="1"/><Notes>2</Notes></Beat><Beat id="3"><Tremolo>1/4</Tremolo><Rhythm ref="0"/><Notes>3</Notes></Beat></Beats>
+<Notes><Note id="0"><Trill>69</Trill><XProperties><XProperty id="688062467"><Int>120</Int></XProperty></XProperties><Properties><Property name="Fret"><Fret>2</Fret></Property><Property name="String"><String>5</String></Property>
 <Property name="Bended"><Enable/></Property><Property name="BendDestinationOffset"><Float>50.0</Float></Property><Property name="BendDestinationValue"><Float>50.0</Float></Property>
 <Property name="BendOriginValue"><Float>0</Float></Property></Properties></Note>
 <Note id="1"><Properties><Property name="Fret"><Fret>0</Fret></Property><Property name="String"><String>0</String></Property><Property name="PalmMuted"><Enable/></Property></Properties></Note>
