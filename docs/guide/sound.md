@@ -89,7 +89,7 @@ Open **Play and write** in the project menu and choose [Percussion beats](app). 
 
 At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
 
-To play your own part, search for **Use drum kit** with **Ctrl+K**. The new kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
+To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
 
 ## Save your own sounds
 
