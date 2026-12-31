@@ -332,7 +332,7 @@ priv fn swell_panel(mut v: ui.View<Msg>, m: Model) {
                     .Ready => "Ready. The clip itself stays as it is."
                     .Failed => "The swell could not be made."
                 }
-                line(mut v, "status", status, 11.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "status", status, 11.0, ui.FACE_SEMIBOLD, TEXT)
                 if x.without > 0 { line(mut v, "without", "A clip that begins the song gets none.", 11.0, 0, DIM_TEXT) }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
