@@ -155,6 +155,16 @@ test "the ducker keeps to the beat it is heard with, after a late effect and aro
     for block in [7u64, 64, 4096] { assert ducked_loop(block) == l }
 }
 
+test "the gate of Glitch keeps to the beat it is heard with after a late effect" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.GLITCH)])
+    // Sixteenths last 1200 frames, and every second one is closed.
+    words[1] = 100.0
+    words[20 + 6 * 3 + catalog.param_count(catalog.LIMITER).to_u64() + catalog.GLITCH_MODE.to_u64()] = 4.0
+    let (l, _) = render(mut duck_engine(words), 4000, 128)
+    let late = limiter_delay()
+    assert near(l[1199 + late], 0.5) && silent(l[1240 + late..2400 + late]) && l[2400 + late] > 0.0 && near(l[2500 + late], 0.5)
+}
+
 priv fn stepped_loop(block: u64) -> Vec<f32> {
     let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.STEP_FX)])
     // Steps of a beat, 1000 frames each, the first half of every second one sounds. The loop goes from 500 to 3250.
