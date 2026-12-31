@@ -83,6 +83,10 @@ test('after a reload with two marks nothing of them is in Main from the first bl
   assert.equal(main, 0)
   assert.ok(own > 0.01)
   assert.deepEqual(app.save(), json)
+  // A return can be marked by itself. What feeds it still plays in Main.
+  const hall = tracks.find((t) => t.name === 'Reverb').id
+  const wet = play([{ what: 1, marks: [hall] }])
+  assert.ok(wet.main > 0.01 && wet.own > 0.0001)
 })
 
 test('the marks belong to their song in this browser', () => {

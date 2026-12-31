@@ -41,6 +41,18 @@ pub fn Model.set_apart(m: Model) -> Vec<u32> {
     out
 }
 
+/// Whether only the second output has a track: it is marked, or a group that it is in.
+pub fn Model.is_apart(m: Model, t: session.Track) -> bool {
+    if m.second.chosen == 0 || m.second.marks.is_empty() { return false }
+    let (id, group) = (t.id, t.group)
+    loop {
+        if m.second.marks.contains(id) { return true }
+        let .Some(g) = m.song.track(group) else { return false }
+        id = g.id
+        group = g.group
+    }
+}
+
 /// How many tracks and cells of the song are marked, for the top line. "" for none, or without a second output.
 pub fn Model.marked_text(m: Model) -> str {
     if m.second.chosen == 0 || m.second.marks.is_empty() { return "" }

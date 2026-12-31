@@ -47,6 +47,7 @@ test "a marked group takes its tracks along, a return is marked too, and the top
     mark(mut r, Msg.Second { msg: .Track { id: back } })
     let apart = r.m.set_apart()
     assert r.m.second.marks == [group, back] && apart.len() == 3 && apart.contains(id) && r.m.song.revision() == before
+    assert [t.id for t in r.m.song.project().tracks if r.m.is_apart(t)].len() == 3
     assert r.m.marked_text() == "2 listen first"
     let _ = r.control("2 listen first")
     // A deleted track stays marked, because undo brings it back, but it is not counted.
