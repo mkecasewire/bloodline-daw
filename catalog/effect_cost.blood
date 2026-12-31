@@ -13,13 +13,8 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIVE_TUNE => 40
         VOCODER => 36
         DISTORTION => 24
-        DRUM_BUS => 29
-        SURROUND_WIDTH => 28
-        PITCHER => 25
-        PHASER => 40
-        LIVE_CLEAN => 40
-        REVERB => 23
-        FLANGER => 23
+        LIVE_CLEAN => 21
+        DRUM_BUS => 24
         ECHO => 20
         WARMTH => 20
         CLIPPER => 20
