@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { joinSides, runSongFilesJob, together, withBarsOf } from './song-files.js'
+import { joinSides, runSongFilesJob, together } from './song-files.js'
 
 const mono = (values, rate = 4) => ({ rate, channels: [Float32Array.from(values)] })
 const audio = new Map([[1, mono([0.5, 0.5])], [2, mono([0.25, 0.25, 0.25, 0.25], 8)], [3, { rate: 4, channels: [Float32Array.of(1, 1), Float32Array.of(0, 0)] }]])
@@ -22,7 +22,7 @@ test('two sides become one recording as long as the longer one', () => {
 /** A host with this job, and what happened. */
 function hostOf(job, more = {}) {
   const did = []
-  const text = JSON.stringify({ turn: 1, make: false, drums: [], all: [], tones: [], pairs: [], ...job })
+  const text = JSON.stringify({ turn: 1, make: false, drums: [], kick: [], snare: [], bass: [], all: [], tones: [], pairs: [], ...job })
   let open = true
   return { did, close: () => { open = false }, job: () => (open ? text : ''), read,
     key: async () => ({ key: [9, 1, 0.9], runnerUp: [0, 0, 0.5] }),
@@ -31,14 +31,19 @@ function hostOf(job, more = {}) {
     done(ids, words = []) { did.push(['done', [...ids], [...words]]); open = false; return true }, ...more }
 }
 
-test('the beats come from the drums, or from everything if those have none, and a failure leaves them out', async () => {
+test('each part is heard alone and at one rate, everything has the beat without drums, and a failure leaves the beats out', async () => {
   const heard = []
-  const beats = async ({ channels: [data] }) => (heard.push(data.length), heard.length === 1 ? [4, 0] : [4, 1, 0.5, 0, 1, 1])
-  const host = hostOf({ drums: [{ id: 1, at: 0 }], all: [{ id: 1, at: 0 }, { id: 3, at: 1 }], tones: [{ id: 3, at: 1 }] })
-  await runSongFilesJob(host, beats)
-  assert.deepEqual([heard, host.did], [[2, 6], [['done', [], [9, 1, 0.9, 0.5, 4, 1, 0.5, 0, 1, 1]]]])
-  const lost = hostOf({ all: [{ id: 1, at: 0 }], tones: [{ id: 1, at: 0 }] }, { key: async () => { throw Error('busy') } })
-  await runSongFilesJob(lost, async () => { throw Error('no beats') })
+  const ears = () => ({ hear: async (part, { rate, channels: [data] }) => heard.push([part, rate, data.length]), likely: async () => [4, 1, 0.5, 0, 1, 1], close: () => heard.push('closed') })
+  const [one, eight, wide] = [{ id: 1, at: 0 }, { id: 2, at: 0 }, { id: 3, at: 1 }]
+  const host = hostOf({ drums: [one, eight], snare: [eight], bass: [wide], all: [one, eight, wide], tones: [wide] })
+  await runSongFilesJob(host, ears)
+  assert.deepEqual(heard, [['hits', 4, 2], ['snare', 4, 2], ['bass', 4, 6], ['all', 4, 6], 'closed'])
+  assert.deepEqual(host.did, [['done', [], [9, 1, 0.9, 0.5, 4, 1, 0.5, 0, 1, 1]]])
+  heard.length = 0
+  await runSongFilesJob(hostOf({ bass: [wide], all: [one, wide], tones: [wide] }), ears)
+  assert.deepEqual(heard.map(([part]) => part), ['hits', 'bass', 'c'])
+  const lost = hostOf({ all: [one], tones: [one] }, { key: async () => { throw Error('busy') } })
+  await runSongFilesJob(lost, () => ({ ...ears(), likely: async () => { throw Error('no beats') } }))
   assert.deepEqual(lost.did, [['done', [], [-1, 0, 0, 0]]])
 })
 
@@ -53,11 +58,4 @@ test('joined files are kept once the song has them, and dropped if the window wa
   const missing = hostOf({ make: true, pairs: [...pairs, { left: 1, right: 9, name: 'Vox' }] })
   await assert.rejects(runSongFilesJob(missing), /Vox is missing/)
   assert.deepEqual(missing.did, ['add Gtr', 'drop 50', ['done', [], []]])
-})
-
-test('the bars of all tracks go to the beats of the drums only where most beats agree', () => {
-  const words = (bar, times, places) => [bar, times.length, ...times, ...places, times.length, 0.9]
-  const drums = words(4, [0.5, 1, 1.5, 2, 2.5], [0, 1, 2, 3, 0])
-  assert.deepEqual(withBarsOf(drums, words(4, [1.02, 1.48, 2, 2.5], [3, 0, 1, 2])), words(4, [0.5, 1, 1.5, 2, 2.5], [2, 3, 0, 1, 2]))
-  for (const others of [[], words(3, [0.5, 1, 1.5], [1, 2, 0]), words(4, [], []), words(4, [0.75, 1.25, 1.75, 2.25], [2, 3, 0, 1])]) assert.equal(withBarsOf(drums, others), drums)
 })

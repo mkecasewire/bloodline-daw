@@ -245,6 +245,8 @@ priv struct Mix {
     /// The Splits with something in their branches, and how much sooner than the end of its Split a device in one has the sound.
     forks: Vec<Fork> = []
     ahead: Vec<u64> = []
+    /// How many frames after a Split divides the sound it adds its branches up.
+    joins: Vec<u64> = []
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
@@ -428,7 +430,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     let cells_at = last - words[19].to_u64() * CELL_WORDS
     let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], if words[19] == 0.0 { words[0..0] } else { words[last..] }, e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_controls(mut plan, [], [], e.moment(0))
+    read_controls(mut plan, [], [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -454,7 +456,8 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches, e.lets_loop)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
+    let live = e.live()
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples, live)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_leads(mut e.next, mut e.units)
@@ -539,7 +542,7 @@ priv fn Engine.activate(mut e: Engine) {
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
         read_hands(mut e.current, e.players)
-        read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+        read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -571,7 +574,7 @@ priv fn Engine.activate(mut e: Engine) {
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
     read_hands(mut e.current, e.players)
-    read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+    read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_leads(e.current, mut e.units)

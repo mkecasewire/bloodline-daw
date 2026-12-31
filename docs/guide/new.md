@@ -36,6 +36,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Make beats, chords and melodies
 
+- **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
+  changes along with the time signature. **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
+  [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
   blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or
@@ -232,6 +235,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
+  FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
+  [Choose an instrument](instruments.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
