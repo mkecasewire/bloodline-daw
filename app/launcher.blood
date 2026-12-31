@@ -761,7 +761,7 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
 priv fn Model.copy_row_name(m: Model, name: str) -> str {
     let rows = m.song.project().rows.view_of()
     let at = name.rfind(" ") catch { NotFound => name.len() }
-    let numbered = at < name.len() && std.text.parse_u64(name[at + 1..]).is_some()
+    let numbered = at < name.len() && (std.text.parse_u64(name[at + 1..]) ?? 0) > 0
     let base = if numbered { name[0..at].clone() } else { name.clone() }
     let n = if numbered && base == "Row" { rows.len() + 1 } else { 2 }
     loop {
