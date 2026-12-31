@@ -79,6 +79,7 @@ export const PANELS = [
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   toggled('play an instrument', 'Play an instrument'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
+  { name: 'record notes', open: [notes, { press: 'r' }], after: [{ press: 'r' }] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
