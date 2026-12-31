@@ -374,6 +374,8 @@ export function shortcutCode(e, shortcuts) {
 }
 // In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+/** Whether Down goes from this field to a list below it, which the app says by calling the field selectable. */
+export const fieldHasList = c => c.role === ROLE.textField && !!(c.flags & A11Y_FLAG.selectable)
 // Held down, these go on; other shortcuts act once.
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
@@ -783,6 +785,7 @@ export function semantics(
           // Bloodline: no label as a placeholder. The app draws its own hints.
         }
         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+        b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
@@ -1625,7 +1628,7 @@ export async function start(opts = {}) {
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
       if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)

@@ -1,8 +1,8 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { controlRole, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
-import { ROLE } from './blood-ui/abi.js'
+import { controlRole, fieldHasList, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { A11Y_FLAG, ROLE } from './blood-ui/abi.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -929,6 +929,12 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   }
   for (const key of [' ', 'm', 'Delete', 'Home', 'ArrowLeft']) assert.equal(works({ key }, true), false)
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
+})
+
+test('Down leaves a search field outside a menu only if the app says that a list belongs to it', () => {
+  assert.equal(fieldHasList({ role: ROLE.textField, flags: A11Y_FLAG.selectable }), true)
+  assert.equal(fieldHasList({ role: ROLE.textField, flags: 0 }), false)
+  assert.equal(fieldHasList({ role: ROLE.button, flags: A11Y_FLAG.selectable }), false)
 })
 
 test('the value of a control can say that it is a slider, a clip or a picture to draw on', () => {
