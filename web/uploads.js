@@ -94,7 +94,7 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
       reading++
       load(entry.id).then((sample) => {
         if (!current(entry)) return
-        if (!sample) return settle(entry, Error('it is missing from storage, so its clips are silent'))
+        if (!sample) return settle(entry, Object.assign(Error('it is missing from storage, so its clips are silent'), { missing: true }))
         entry.sample = sample
         entry.rate = sample.rate
         held += bytes(sample)
@@ -166,15 +166,17 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
     arriving: () => [...waiting].map(({ id }) => id),
 
     /**
-     * The samples of a new plan, each with its clips or with none if it is needed at once. `failed(error)` hears of each
+     * The samples of a new plan, each with its clips or with none if it is needed at once. `failed(error, id)` hears of each
      * that cannot be had. Resolves when all without clips have arrived or failed.
      */
     want(samples, failed) {
       const soon = []
       for (const [id, clips] of samples) {
         const entry = entries.get(id)
-        if (entry) entry.clips = clips
-        else add(id, clips).catch(failed)
+        if (entry) {
+          entry.clips = clips
+          entry.wanted = true
+        } else add(id, clips).catch((error) => failed(error, id))
         if (!clips) soon.push(entries.get(id).done.catch(() => {}))
       }
       ordered = NaN
@@ -183,11 +185,18 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
       return Promise.all(soon)
     },
 
-    /** One sample before a plan needs it. */
+    /**
+     * One sample before a plan needs it. If it is gone before it was read, for example by undo, and no plan has asked for it,
+     * that is no fault. It is then forgotten, so that a plan can ask for it once it is back.
+     */
     provide(id) {
       const done = add(id)
+      const entry = entries.get(id)
       read()
-      return done
+      return done.catch((error) => {
+        if (entry.wanted || !error.missing) throw error
+        if (current(entry)) entries.delete(id)
+      })
     },
 
     /** Forgets a sample. What is on its way does no harm. */
