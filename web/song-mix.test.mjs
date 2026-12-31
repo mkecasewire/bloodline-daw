@@ -113,6 +113,18 @@ test('the finished file is as long as the set, and its list has the right times'
   assert.ok(Math.abs(seconds - end) < 0.01, `${seconds} instead of ${end}`)
 })
 
+test('each song is heard from its first drum, wherever the cut lies', async () => {
+  // Cuts at 24 seconds, between two looks for the next song, and at 62, after the first piece of the file.
+  const tracks = [track('One', 120, 12, 2), track('Two', 120, 19, 2), track('Three', 120, 10)]
+  const set = await makeSet(app, 'Set', tracks, [12, 19, 10].map((bars) => sound(song(120, bars, 0, 0))), options)
+  assert.deepEqual(set.starts, [0, 24, 62])
+  const all = await render(set, 0, 66)
+  for (const start of set.starts) {
+    const peak = all.subarray(start * RATE, (start + 0.05) * RATE).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
+    assert.ok(peak > 0.3, `${peak} at ${start}`)
+  }
+})
+
 test('the grid of a finished file: its tempo and where its first bar begins', async () => {
   const beats = instantiate(await compile('beats'))
   for (const [bpm, first] of [[126, 0.31], [120, 1.2], [97.5, 0.05]]) {

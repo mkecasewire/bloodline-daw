@@ -21,6 +21,8 @@ const JOINS = [8, 16, 32]
 const LONGEST_SONG_S = 90 * 60
 // Blocks of the finished file that are kept before they are encoded, about a minute.
 const PIECE = 700
+// Blocks between two looks at which songs are needed next.
+const LOOK = 32
 
 const beatsOf = ({ beats, value }) => beats * 4 / value
 const secondsOf = track => track.bars * beatsOf(track) * 60 / track.bpm
@@ -201,11 +203,14 @@ export async function makeSet(x, name, tracks, ready, { stretch, work = startWor
 /** Renders the seconds between `from` and `to` and hands on `take(blocks, frames)`, with no more than two or three songs in memory. */
 export async function renderSet(engine, { plan, sample }, from, to, signal, take) {
   if (engine.plan(plan)) throw Error('The engine refused the set.')
+  // Effects that look ahead make the sound late, so the engine is this much further than the file.
+  const late = engine.x.bl_latency(engine.handle)
+  const ahead = (LOOK * BLOCK + late) / RATE + 1
   const places = planPlaces(plan)
   const held = new Set()
   async function load(second) {
     for (const [id, spots] of places) {
-      const near = spots.some(({ start, dur }) => start < second + 2 && start + dur > second - 1)
+      const near = spots.some(({ start, dur }) => start < second + ahead && start + dur > second - 1)
       if (near === held.has(id)) continue
       if (!near) {
         engine.x.bl_sample_drop(engine.handle, id)
@@ -221,22 +226,20 @@ export async function renderSet(engine, { plan, sample }, from, to, signal, take
   }
   await load(from)
   if (!engine.x.bl_play(engine.handle, from)) throw Error('The set is too long.')
-  // Effects that look ahead make the sound late.
-  for (let early = engine.x.bl_latency(engine.handle); early > 0; early -= BLOCK) engine.render(Math.min(BLOCK, early))
+  for (let early = late; early > 0; early -= BLOCK) engine.render(Math.min(BLOCK, early))
   const total = Math.round((to - from) * RATE)
   let blocks = []
   let done = 0
   for (let at = 0; at < total; at += BLOCK) {
-    const size = Math.min(BLOCK, total - at)
-    engine.render(size)
-    blocks.push([engine.left.slice(), engine.right.slice()])
-    if (blocks.length < PIECE && at + size < total) {
-      if (blocks.length % 32) continue
+    if (at && at % (LOOK * BLOCK) === 0) {
       await load(from + at / RATE)
       await breathe()
       signal?.throwIfAborted()
-      continue
     }
+    const size = Math.min(BLOCK, total - at)
+    engine.render(size)
+    blocks.push([engine.left.slice(), engine.right.slice()])
+    if (blocks.length < PIECE && at + size < total) continue
     await take({ blocks, frames: at + size - done, peak: 1 }, (at + size) / total)
     done = at + size
     blocks = []
