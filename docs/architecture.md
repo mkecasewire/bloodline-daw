@@ -1498,6 +1498,8 @@ app_set_key_changes(h, text: [u8]) -> bool       takes that text back; lines it 
 app_press_keys(h, text: [u8]) -> bool            whether the preferences wait for new keys, and hands them over, such as "Ctrl+Shift+K"
 app_key_file(h, mut out: [u8]) -> u32            the person's keys as a small file, after request 230 with 1; bytes needed
 app_open_key_file(h, text: [u8]) -> bool         shows what such a file would change, after request 230 with 2; false if it is not one
+app_settings_keys(h, text: [u8], mut out: [u8]) -> u32   the commands in text of `app_key_changes` that cannot be used here, a line each; bytes needed
+app_settings_sounds(h) -> f64                    adds the new sounds that `app_sounds_open` shows, without asking; how many, -1 after a notice if there is no room
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
@@ -1962,6 +1964,21 @@ What is deleted, and what never is:
   To replace one, the new song is stored first and only then the old one deleted.
 - Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
   `{ last, since, remind }`.
+
+## A file of settings
+
+`web/settings-file.js` writes and reads `.bloodsettings`, a tar archive with `bloodline-settings.json` (the format and time), `settings.json`
+(a list of `{ part, name, values }`), `sounds.bloodsounds`, `templates/N.json` and `templates/N.bloodline` as in a backup, and `end.json` with
+the CRC-32 of each entry before it. `web/settings-panel.js` shows what is in one.
+
+- `PARTS` lists every value that may go in or out, each with a function that checks it and keeps only known fields. Nothing else of
+  the settings gets into a file. Never add `companionKey`, a device, a folder or anything about a song.
+- A file is untrusted. It is read whole before anything changes, and refused unless every entry has its sum. Own sounds and templates pass the
+  checks of their own files. A part or value that is unknown, as from a newer version, is left out and named; so are commands that
+  `app_settings_keys` does not find.
+- Ids of MIDI ports mean nothing elsewhere, so the setting `controllers` keeps their `names`, and a file has these alone. Brought in, an id is
+  `name:` and the name until `web/controls.js` meets a port called that. Two boxes of one name become one.
+- Effect `372`: 0 saves the file, 1 chooses one. `app_settings_sounds` adds the own sounds without their panel.
 
 ## Copies in a folder
 

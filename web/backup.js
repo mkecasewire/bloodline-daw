@@ -35,7 +35,7 @@ export function personal(settings) {
   return kept
 }
 
-function header(name, size, time) {
+export function header(name, size, time) {
   const bytes = new Uint8Array(BLOCK)
   const text = (at, value) => bytes.set(new TextEncoder().encode(value), at)
   const octal = (at, digits, value) => text(at, value.toString(8).padStart(digits, '0'))
@@ -54,7 +54,7 @@ function header(name, size, time) {
   return bytes
 }
 
-const padded = (size) => Math.ceil(size / BLOCK) * BLOCK
+export const padded = (size) => Math.ceil(size / BLOCK) * BLOCK
 
 /** Writes entries one after another with `put(bytes, position)`. */
 function createTar(put, time) {
@@ -211,6 +211,17 @@ function number(bytes, at, length) {
   return /^[0-7]+$/.test(text) ? parseInt(text, 8) : NaN
 }
 
+/** The entry of a tar archive at a place, `{ name, size, file, next }`; null at the end. `file` is short if the archive was cut off. */
+export async function tarEntry(blob, at) {
+  const head = new Uint8Array(await blob.slice(at, at + BLOCK).arrayBuffer())
+  if (head.every((byte) => !byte)) return null
+  const size = number(head, 124, 12)
+  const sum = head.reduce((total, byte, place) => total + (place >= 148 && place < 156 ? 32 : byte), 0)
+  if (number(head, 148, 8) !== sum || !Number.isSafeInteger(size)) throw damaged('a header')
+  const name = decoder.decode(head.subarray(0, 100)).replace(/\0.*$/s, '')
+  return { name, size, file: blob.slice(at + BLOCK, at + BLOCK + size), next: at + BLOCK + padded(size) }
+}
+
 /** What the backup says about a version. Anything may be in there. */
 function readRow(row) {
   const time = Number.isFinite(row?.time) && row.time > 0 ? Math.min(row.time, Date.now()) : 0
@@ -240,12 +251,9 @@ export async function readBackup(blob) {
   }
   try {
     for (let i = 0; i < MAX_ENTRIES && at + BLOCK <= blob.size; i++) {
-      const head = new Uint8Array(await blob.slice(at, at + BLOCK).arrayBuffer())
-      if (head.every((byte) => !byte)) break
-      const size = number(head, 124, 12)
-      const sum = head.reduce((total, byte, place) => total + (place >= 148 && place < 156 ? 32 : byte), 0)
-      if (number(head, 148, 8) !== sum || !Number.isSafeInteger(size)) throw damaged('a header')
-      const name = decoder.decode(head.subarray(0, 100)).replace(/\0.*$/s, '')
+      const entry = await tarEntry(blob, at)
+      if (!entry) break
+      const { name, size, file, next } = entry
       if (at === 0) {
         if (name !== HEAD) throw Error('This file is not a Bloodline backup.')
         const { format, made } = await json(size)
@@ -253,8 +261,7 @@ export async function readBackup(blob) {
         found.made = Number.isFinite(made) ? made : 0
       }
       // Cut off here.
-      if (at + BLOCK + size > blob.size) break
-      const file = blob.slice(at + BLOCK, at + BLOCK + size)
+      if (file.size < size) break
       const [, of, place, part] = name.match(/^songs\/(\d+)\.versions\/(\d+)\.(json|bloodline)$/) ?? []
       const [, id, kind] = name.match(/^songs\/(\d+)\.(json|bloodline)$/) ?? []
       const [, template, piece] = name.match(/^templates\/(\d+)\.(json|bloodline)$/) ?? []
@@ -280,7 +287,7 @@ export async function readBackup(blob) {
         const { songs: all, templates = 0, versions = 0 } = await json(size)
         found.complete = all === found.songs.length && templates === found.templates.length && versions === earlier
       }
-      at += BLOCK + padded(size)
+      at = next
     }
   } catch (error) {
     // Everything before the damage can still be used.

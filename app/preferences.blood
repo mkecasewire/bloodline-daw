@@ -125,6 +125,7 @@ pub fn preferences_h(m: Model) -> f64 {
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 64.0 + extra
     }
+    if m.menu is .Preferences { page: .Files } { return H + 62.0 }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -256,6 +257,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
     folder_copies_text(mut v, p.copies)
+    write(mut v, "Your settings, for another computer", TEXT_X, 294.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
         else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
         else { tr2(lang, "prefs.files.used_of", size_text_in(lang, p.used), size_text_in(lang, p.room)) }
@@ -280,6 +282,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
         }
     }
     folder_copies_buttons(mut v, p.copies)
+    settings_file_buttons(mut v, TEXT_X, 314.0)
 }
 
 // Written before the controls of the page, because text after them is not painted.

@@ -75,6 +75,23 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Take your settings to another computer
+
+Shortcuts, colours and the like belong to one browser. Take them along in a file.
+
+1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
+2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
+3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
+   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+
+The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
+grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
+ones you have.
+
+Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
+sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
 ## Keep copies in a folder
 
 Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is

@@ -4,6 +4,8 @@ import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
 const IDLE_MS = 400
+// In place of the id of a port that came by its name from another computer, until a port of that name is here.
+const BY_NAME = 'name:'
 // What is learned while the knobs are turned one after the other.
 const LEARN_KNOBS = 'knobs'
 
@@ -141,7 +143,8 @@ function parseSaved(raw) {
   const surfaces = Array.isArray(raw?.surfaces)
     ? raw.surfaces.filter((s) => s && typeof s === 'object' && typeof s.input === 'string' && typeof s.output === 'string')
     : []
-  return { assignments, surfaces, knobs: parseKnobs(raw?.knobs) }
+  const names = Object.fromEntries(Object.entries(raw?.names ?? {}).filter(([, name]) => typeof name === 'string'))
+  return { assignments, surfaces, knobs: parseKnobs(raw?.knobs), names }
 }
 
 function resolveTarget(snap, key) {
@@ -247,12 +250,44 @@ export function createControls({
   // Coalesces rapid synchronous begin/set/commit edits (learned knobs) into one undo step.
   let coalescing = null
 
+  /** What is saved, with `inputOf` and `outputOf` in place of the ids of ports. */
+  function renamed(inputOf, outputOf) {
+    const named = (item) => ({ ...item, input: inputOf(item.input) })
+    return {
+      assignments: saved.assignments.map(named),
+      surfaces: saved.surfaces.map((pair) => ({ input: inputOf(pair.input), output: outputOf(pair.output) })),
+      knobs: { ...saved.knobs, list: saved.knobs.list.map(named) },
+    }
+  }
+
   function save() {
-    settings?.set?.(SETTINGS_KEY, {
-      assignments: saved.assignments,
-      surfaces: saved.surfaces,
-      knobs: saved.knobs,
-    })
+    // The names of the ports go with it: only they mean something on another computer.
+    const names = {}
+    const keep = (ports) => (id) => {
+      const name = ports?.get(id)?.name || saved.names[id]
+      if (name) names[id] = name
+      return id
+    }
+    renamed(keep(access?.inputs), keep(access?.outputs))
+    saved = { ...saved, names }
+    settings?.set?.(SETTINGS_KEY, { assignments: saved.assignments, surfaces: saved.surfaces, knobs: saved.knobs, names })
+  }
+
+  /** Finds ports that are only known by name. True if there was one. */
+  function findPorts() {
+    let found = false
+    const byName = (ports) => (id) => {
+      if (!id.startsWith(BY_NAME)) return id
+      const port = [...ports.values()].find((one) => one.state !== 'disconnected' && one.name === id.slice(BY_NAME.length))
+      found ||= !!port
+      return port?.id ?? id
+    }
+    const next = access && renamed(byName(access.inputs), byName(access.outputs))
+    if (!found) return false
+    saved = { ...saved, ...next }
+    knobs.use(saved.knobs.list)
+    save()
+    return true
   }
 
   // Turning one or more of the following knobs is one step, until they rest or move something else.
@@ -532,6 +567,7 @@ export function createControls({
             raw.onstatechange = fn
               ? (event) => {
                   fn(event)
+                  if (connected && !learningKey && findPorts()) return void reconnect()
                   wrapInputReceive()
                   emitState()
                 }
@@ -574,6 +610,8 @@ export function createControls({
         knobs,
         clock,
       })
+      if (findPorts()) return reconnect()
+      if ([...saved.assignments, ...saved.surfaces, ...saved.knobs.list].some(({ input }) => access.inputs.get(input) && !saved.names[input])) save()
       wrapInputReceive()
       error = ''
       if (learningKey && learningKey !== LEARN_KNOBS) connected.learn(learningKey)
@@ -730,5 +768,26 @@ export function createControls({
       subscribers.clear()
     },
     assignments: () => saved.assignments.map((a) => ({ ...a })),
+    /** What a file of settings holds: as it is saved, with the name of a port in place of its id. `unknown` counts what has none yet. */
+    takeAlong() {
+      let unknown = 0
+      const nameOf = (ports) => (id) => ports?.get(id)?.name || saved.names[id] || (id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : '')
+      const all = renamed(nameOf(access?.inputs), nameOf(access?.outputs))
+      const known = (list) => list.filter((item) => (item.input && item.output !== '') || (unknown++, false))
+      return { assignments: known(all.assignments), surfaces: known(all.surfaces), knobs: { ...all.knobs, list: known(all.knobs.list) }, unknown }
+    },
+    /** Takes what `takeAlong` gave on another computer in place of what is here. */
+    bring({ assignments, surfaces, knobs: following }) {
+      flushCoalescing()
+      endTurn()
+      learningKey = null
+      saved = { assignments, surfaces, knobs: following, names: {} }
+      const marked = (name) => BY_NAME + name
+      saved = { ...saved, ...renamed(marked, marked) }
+      knobs.use(saved.knobs.list)
+      save()
+      if (connected) return reconnect()
+      emitState()
+    },
   }
 }
