@@ -28,7 +28,7 @@ pub fn return_problem(m: Model, parts: [session.Part]) -> str {
                 return "Move the audio clips on ${t.name} to another track before recording the synth."
             }
             if t.instrument is .Some(d) {
-                let why = m.outlet_problem(d.to_owned())
+                let why = m.outlet_problem(d)
                 if !why.is_empty() { return "${t.name} — $why" }
             }
         }
