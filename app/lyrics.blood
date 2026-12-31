@@ -162,7 +162,7 @@ pub fn Model.lyric_now(m: Model) -> Option<u64> { m.song.lyric_at(m.lyric_beat()
 
 priv fn lyric_field_id() -> ui.Id { ui.Id.root().child("root").child("lyrics").child("box").child("body").child("words") }
 
-priv fn Model.choose_lyric(mut m: Model, at: Option<u64>) {
+fn Model.choose_lyric(mut m: Model, at: Option<u64>) {
     m.lyrics.chosen = if at is .Some(i) && i < m.song.lyrics().len { .Some(i) } else { .None }
     m.fill_lyric_field()
     m.show_lyric(m.lyrics.chosen ?? m.song.lyrics().len)

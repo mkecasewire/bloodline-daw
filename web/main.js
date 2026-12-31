@@ -459,7 +459,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
-const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
@@ -2198,7 +2198,7 @@ function perform(effect, argument) {
     }
     case EFFECT.chooseMidi:
       if (argument === 2) return vitalPicker.click()
-      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
+      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi,.kar'
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:

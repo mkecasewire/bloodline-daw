@@ -73,7 +73,14 @@ pub struct Song {
     pub signatures: Vec<Signature> = []
     pub keys: Vec<Key> = []
     pub markers: Vec<Text> = []
+    /// The words, syllable by syllable, which `word_lines` turns into lines. A reader takes them from one track, or from
+    /// several that follow each other.
     pub lyrics: Vec<Text> = []
+    /// What a karaoke file calls the song and its language. Not written.
+    pub title: str = ""
+    pub language: str = ""
+    /// How many tracks have other words, which are left out. Not written.
+    pub other_words: u64 = 0
 }
 
 /// A file or song that cannot be converted.
