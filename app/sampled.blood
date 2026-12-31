@@ -220,18 +220,25 @@ priv fn sampled_track(m: Model) -> Option<u32> {
 /// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step; or the sounds for the parts
 /// of a MIDI file on their tracks. `ids` has the sample of each recording, 0 for a missing one, whose zones are left out.
 /// `about` has three numbers for each: the frames per second of its own file, 0 if unknown, and the first and end frame of the
-/// loop in that file, or -1.
+/// loop in that file, or -1. After those can come one more for each: the root key in that file, or -1.
 pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     m.stale = true
     let .Some(x) = std.mem.replace(mut m.sampled.loading, .None) else { return false }
     let count: u64 = 0
     for s in x.sounds { count += s.loaded.instrument.recordings.len() }
-    if !(m.menu is .Sampled) || ids.len() != count || about.len() != 3 * count || about.any({ n => !n.is_finite() }) { return false }
+    if !(m.menu is .Sampled) || ids.len() != count || (about.len() != 3 * count && about.len() != 4 * count) || about.any({ n => !n.is_finite() }) { return false }
     let missing = [id for id in ids if id == 0].len()
     let made: Vec<PlacedSound> = []
     let from: u64 = 0
-    for s in x.sounds {
+    for s in mut x.sounds {
         let to = from + s.loaded.instrument.recordings.len()
+        let known = about.len() == 4 * count
+        for z in mut s.loaded.instrument.zones {
+            if !z.root_guessed || !known { continue }
+            let root = about[3 * count + from + z.recording]
+            if root >= 0.0 && root <= 127.0 { z.root = root; z.root_guessed = false }
+        }
+        if !s.loaded.instrument.zones.view_of().any({ z => z.root_guessed }) { s.loaded.left_out.retain({ l => l.name != multisample.NO_ROOT }) }
         made.push(place_zones(m, s.loaded, ids[from..to], about[3 * from..3 * to]))
         from = to
     }

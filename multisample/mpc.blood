@@ -90,6 +90,9 @@ pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<u64> {
     []
 }
 
+/// How a program that gives no root keys is named among what is left out, unless the files of its recordings have them.
+pub const NO_ROOT: str = "root keys the recordings do not have"
+
 /// A step of strength without a sound.
 pub const NO_ZONE: u64 = 1_000_000_000
 
@@ -123,6 +126,8 @@ priv struct MpcReader {
     // The audio files of the selection by name without ending, in small letters.
     audio: Map<str, Vec<u64>> = Map.new<str, Vec<u64>>()
     lost: Tally = Tally {}
+    // The LFO of a pad or key group without recordings: how the program has it where nobody has set it.
+    resting: [f64; 4] = [0.0; 4]
     estimated: bool = false
 }
 
@@ -200,10 +205,19 @@ priv fn MpcReader.filter(mut r: MpcReader) -> Option<Filter> {
     })
 }
 
+// How far the LFO moves pitch, cutoff, level and pan.
+priv fn mpc_lfo(own: Map<str, str>) -> [f64; 4] {
+    let none = Tally {}
+    let out: [f64; 4] = [0.0; 4]
+    let names = ["LfoPitch", "LfoCutoff", "LfoVolume", "LfoPan"]
+    for i in 0..4u64 { out[i] = mpc_number(own, names[i], 0.0, -1.0e9, 1.0e9, mut none) }
+    out
+}
+
 // What cannot be played, in the words of a person.
 priv fn MpcReader.count_unused(mut r: MpcReader) {
-    let groups: [(str, [str; 5]); 6] = [
-        ("slow movements (LFO)", ["LfoPitch", "LfoCutoff", "LfoVolume", "LfoPan", ""])
+    if mpc_lfo(r.own) != r.resting && mpc_lfo(r.own).any({ x => x != 0.0 }) { r.lost.add("slow movements (LFO)") }
+    let groups: [(str, [str; 5]); 5] = [
         ("strength moving the sound", ["VelocityToStart", "VelocityToFilter", "VelocityToFilterEnvelope", "VelocityToPitch", "VelocityToPan"])
         ("strength moving envelopes", ["VelocityToFilterAttack", "VelocityToVolumeAttack", "", "", ""])
         ("pads that stop named pads", ["MuteTarget1", "MuteTarget2", "MuteTarget3", "MuteTarget4", ""])
@@ -359,10 +373,11 @@ priv fn MpcReader.zone(mut r: MpcReader, layer: Map<str, str>, recording: u64) -
     let fixed = mpc_on(r.own, "IgnoreBaseNote", false)
     z.root = root - 1.0
     if root == 0.0 {
-        // The lowest key of a group stands for a root that was never set. A group over all keys has no such hint.
+        // Next comes the root in the file of the recording. Without that, the lowest key of a group stands for a root that was never set. A group over all keys has no such hint.
         let low = mpc_number(r.own, "LowNote", 0.0, 0.0, 127.0, mut r.lost)
         z.root = if low > 0.0 || mpc_number(r.own, "HighNote", 127.0, 0.0, 127.0, mut r.lost) < 127.0 { low } else { 60.0 }
-        if !fixed { r.lost.add("root keys (${if z.root == low { "lowest key" } else { "middle C" }} used instead)") }
+        z.root_guessed = true
+        if !fixed { r.lost.add(NO_ROOT) }
     }
     // `KeyTrack` is off in groups that nobody has touched, and they follow the keys all the same.
     z.key_track = if fixed { 0.0 } else { 100.0 }
@@ -442,6 +457,11 @@ priv fn mpc_read(path: str, s: str, files: [str]) -> MpcProgram fails { Error } 
     }
     if !stack.is_empty() { fail .Truncated }
     if !seen { fail .Damaged }
+    for part in r.waiting {
+        if part.layers.any({ l => [l.lookup(n) ?? "" for n in ["SampleName", "SampleFile"]].view_of().any({ x => !x.trim().is_empty() }) }) { continue }
+        r.resting = mpc_lfo(part.own)
+        break
+    }
     for part in move std.mem.replace(mut r.waiting, []) {
         let MpcPart { number, own, layers } = move part
         r.number = number

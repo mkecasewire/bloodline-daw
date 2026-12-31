@@ -402,7 +402,8 @@ left out. **Import** puts one sound on the track where you dropped it, or on a n
 The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
-the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
+noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Make an instrument of one note
