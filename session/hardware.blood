@@ -151,7 +151,7 @@ pub fn Session.hardware(s: Session) -> str {
         })
     }
     let around = s.goes_round()
-    let looped = s.p.loop_on && around.1 > around.0
+    let looped = s.loops() && around.1 > around.0
     std.json.encode(HardwareSong {
         loop_start: if looped { beats_to_seconds(around.0, p.bpm) } else { 0.0 }
         loop_end: if looped { beats_to_seconds(around.1, p.bpm) } else { 0.0 }, tracks: rows

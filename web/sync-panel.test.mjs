@@ -312,6 +312,120 @@ test('timecode leads instead of the clock: ports, rate and start as chosen, full
   panel.disable()
 })
 
+// One input that is followed and one output, on a browser without `clear`.
+async function followed(config, { sysexEnabled = true } = {}) {
+  const audio = createFakeAudio()
+  const inp = createFakePort('in-1', 'Recorder', audio.now)
+  const out = createFakePort('out-1', 'Lights', audio.now)
+  delete out.clear
+  const access = { inputs: new Map([[inp.id, inp]]), outputs: new Map([[out.id, out]]), sysexEnabled, onstatechange: null }
+  const { ui, reports, state } = createFakeUi({ audio, config })
+  const asked = []
+  const panel = createSyncPanel({
+    settings: createMemorySettings({ [SYNC_KEY]: config }),
+    audio,
+    getUi: () => ui,
+    requestMidi: async (options) => {
+      asked.push(options)
+      access.sysexEnabled = state.allowed ?? sysexEnabled
+      return access
+    },
+    now: audio.now,
+    setTimer: () => 1,
+    clearTimer: () => {},
+  })
+  await panel.enable()
+  // Timecode at 25 frames from 01:00:00:00 on; a piece takes 10 ms.
+  let piece = 0
+  const run = (pieces) => {
+    for (const end = piece + pieces; piece < end; piece++) {
+      const frame = Math.floor(piece / 8) * 2
+      const values = [frame % 25 & 15, frame % 25 >> 4, Math.floor(frame / 25), 0, 0, 0, 1, 2]
+      audio.time(piece * 10)
+      inp.onmidimessage({ data: [0xf1, ((piece % 8) << 4) | values[piece % 8]], timeStamp: piece * 10 })
+      panel.tick()
+    }
+  }
+  return { panel, audio, access, inp, out, reports, state, asked, run }
+}
+const CODE = { on: true, input: 'in-1', outputs: [], timecode: true, rate: 1, start: '01:00:00:00' }
+
+test('the app hears when timecode leads, through new settings, until it ends, is unplugged or the page goes', async () => {
+  const lost = await followed(CODE)
+  assert.equal(lost.reports.at(-1).leads, false)
+  lost.run(40)
+  assert.equal(lost.audio.isPlaying(), true)
+  assert.equal(lost.reports.at(-1).leads, true)
+  // Another setting makes the follower anew, which is no end.
+  const before = lost.reports.length
+  lost.state.config = { ...CODE, outputs: [{ id: 'out-1', offset: 5 }] }
+  lost.panel.applyConfig()
+  lost.run(40)
+  assert.ok(lost.reports.slice(before).every(({ leads }) => leads))
+  lost.audio.time(5000)
+  lost.panel.tick()
+  assert.equal(lost.audio.isPlaying(), false)
+  assert.equal(lost.reports.at(-1).leads, false)
+
+  for (const end of [
+    ({ panel }) => panel.disable(),
+    ({ panel }) => panel.dispose(),
+    ({ access, inp }) => {
+      inp.state = 'disconnected'
+      access.onstatechange()
+    },
+  ]) {
+    const one = await followed(CODE)
+    one.run(40)
+    assert.equal(one.reports.at(-1).leads, true)
+    end(one)
+    assert.equal(one.reports.at(-1).leads, false)
+  }
+})
+
+test('MIDI clock leads from start to stop, not while its clocks only run', async () => {
+  const { inp, audio, reports, panel } = await followed({ on: true, input: 'in-1', outputs: [] })
+  const send = (at, ...data) => {
+    audio.time(at)
+    inp.onmidimessage({ data, timeStamp: at })
+  }
+  for (let i = 0; i < 30; i++) send(i * 20, 0xf8)
+  panel.tick()
+  assert.equal(reports.at(-1).leads, false)
+  send(600, 0xfa)
+  send(620, 0xf8)
+  assert.equal(reports.at(-1).leads, true)
+  send(630, 0xfc)
+  assert.equal(reports.at(-1).leads, false)
+})
+
+test('a browser that allows no full messages can be asked again', async () => {
+  const { panel, state, asked, reports } = await followed({ ...CODE, input: '', outputs: [{ id: 'out-1', offset: 0 }] }, { sysexEnabled: false })
+  assert.deepEqual([asked.length, reports.at(-1).partial], [1, true])
+  assert.match(reports.at(-1).problem, /only while the song plays/)
+  await panel.enable()
+  assert.match(reports.at(-1).problem, /^Still refused/)
+  state.allowed = true
+  await panel.enable()
+  assert.deepEqual([asked.length, reports.at(-1).partial, reports.at(-1).problem], [3, false, ''])
+})
+
+test('sending the clock to an output without clear works in the panel', async () => {
+  const { panel, audio, out, reports } = await followed({ on: true, input: '', outputs: [{ id: 'out-1', offset: 0 }] })
+  audio.play(0)
+  for (let t = 0; t <= 200; t += 20) {
+    audio.time(t)
+    panel.tick()
+  }
+  audio.stop()
+  panel.tick()
+  panel.dispose()
+  assert.equal(reports.at(-1).problem, '')
+  assert.equal(out.messages[0].data[0], 0xfa)
+  assert.equal(out.messages.at(-1).data[0], 0xfc)
+  assert.ok(out.messages.some(({ data }) => data[0] === 0xf8))
+})
+
 test('web/main.js imports createSyncPanel and wires resume, dispose, and effects 95-97', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8')

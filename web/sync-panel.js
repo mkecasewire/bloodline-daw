@@ -8,6 +8,9 @@ export const SYNC_KEY = 'midi-sync'
 // The numbers of `app_sync`.
 export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
 const NO_FULL = 'Without permission for all MIDI messages, timecode is sent only while the song plays.'
+const STILL_NO = 'Still refused. Allow MIDI for this page in the settings of the browser first.'
+// ms that a follower which was made anew has to find its leader again.
+const REJOIN = 1500
 const MIN_OFFSET = -100
 const MAX_OFFSET = 100
 const MOST_PORTS = 16
@@ -72,6 +75,9 @@ export function createSyncPanel({
   let state = SYNC_STATE.off
   let on = false
   let following = ''
+  // Whether the song runs by the other machine now; its loop rests meanwhile.
+  let leads = false
+  let rejoin = -Infinity
   let problem = ''
   let activeInput
   let activeOutputs = []
@@ -199,9 +205,24 @@ export function createSyncPanel({
         offset: chosen ? chosen.offset : 0,
       }
     })
-    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs, timecode: saved.timecode, rate: saved.rate, start: saved.start }))
+    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs, timecode: saved.timecode, rate: saved.rate, start: saved.start, leads, partial: partial() }))
     lend(ui.exports, [payload], (ptr, len) => ui.exports.app_sync(ui.handle, state, ptr, len))
     ui.wake?.()
+  }
+
+  /** Whether the browser keeps back the messages that timecode needs at rest. */
+  const partial = () => on && saved.timecode && midi?.sysexEnabled === false
+
+  /** Tells the app when the other machine begins or ends to lead. */
+  function follow() {
+    const status = follower.update(now())
+    const next = saved.timecode ? status.leads : status.playing
+    if (next) rejoin = -Infinity
+    if (next !== leads && (next || now() >= rejoin)) {
+      leads = next
+      pushState()
+    }
+    return status
   }
 
   function stopLinks() {
@@ -212,6 +233,8 @@ export function createSyncPanel({
     follower = undefined
     activeOutputs = []
     following = ''
+    leads = false
+    rejoin = -Infinity
     if (timer !== undefined) {
       clearTimer(timer)
       timer = undefined
@@ -219,6 +242,7 @@ export function createSyncPanel({
   }
 
   function rebuild() {
+    const led = leads && activeInput?.id
     stopLinks()
     if (!on || !midi) return
     const inputs = listPorts(midi.inputs)
@@ -227,6 +251,10 @@ export function createSyncPanel({
     if (wantedIn) {
       activeInput = wantedIn
       following = nameOf(wantedIn)
+      if (led === wantedIn.id) {
+        leads = true
+        rejoin = now() + REJOIN
+      }
       follower = (saved.timecode ? createTimecodeFollower : createMidiFollower)({
         player: saved.timecode ? timePlayer : player,
         start: saved.start,
@@ -239,7 +267,10 @@ export function createSyncPanel({
           pushState()
         },
       })
-      wantedIn.onmidimessage = follower.receive
+      wantedIn.onmidimessage = (event) => {
+        follower.receive(event)
+        follow()
+      }
     }
     // Never both send to and follow the same device.
     activeOutputs = saved.outputs
@@ -259,7 +290,7 @@ export function createSyncPanel({
     try {
       sender?.update()
       if (follower) {
-        const status = follower.update(now())
+        const status = follow()
         if (status.locked && activeInput) {
           const name = nameOf(activeInput) + (saved.timecode ? `, ${RATE_NAMES[status.rate]} frames a second` : '')
           if (following !== name || problem) {
@@ -296,8 +327,12 @@ export function createSyncPanel({
       return false
     }
     try {
-      if (!midi || (saved.timecode && !askedFull)) {
-        const access = await askMidi()
+      const again = askedFull && partial()
+      if (!midi || (saved.timecode && (!askedFull || again))) {
+        // Without an answer, what was allowed before goes on.
+        const access = (await askMidi().catch((error) => {
+          if (!midi) throw error
+        })) ?? midi
         if (!access) {
           state = SYNC_STATE.unavailable
           on = false
@@ -315,7 +350,7 @@ export function createSyncPanel({
       }
       state = SYNC_STATE.on
       on = true
-      problem = saved.timecode && midi.sysexEnabled === false ? NO_FULL : ''
+      problem = partial() ? (again ? STILL_NO : NO_FULL) : ''
       saved = { ...saved, on: true }
       save()
       rebuild()
@@ -362,7 +397,7 @@ export function createSyncPanel({
     save()
     if (!saved.on) return disable()
     if (saved.timecode && !askedFull) return enable()
-    problem = ''
+    problem = partial() ? NO_FULL : ''
     rebuild()
     pushState()
   }
@@ -386,7 +421,12 @@ export function createSyncPanel({
     resume,
     pushState,
     tick,
-    dispose: stopLinks,
+    /** The page goes away. It may come back as it was, so the app hears that nobody leads. */
+    dispose() {
+      const led = leads
+      stopLinks()
+      if (led) pushState()
+    },
     isOn: () => on,
     following: () => following,
   }

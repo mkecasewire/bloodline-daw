@@ -317,7 +317,7 @@ pub fn Model.record(mut m: Model) {
     m.rec.still = false
     let (loops, a, b) = {
         let p = m.song.project()
-        if lead is .Some(x) { (p.loop_on, x.from, x.turn) } else { (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end) }
+        if lead is .Some(x) { (m.song.loops(), x.from, x.turn) } else { (m.song.loops() && m.marker < p.loop_end, p.loop_start, p.loop_end) }
     }
     let from = if loops || lead.is_some() { a } else { m.marker }
     if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }

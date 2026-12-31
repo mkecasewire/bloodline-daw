@@ -4,6 +4,11 @@ import { outputTimestamp } from './output-time.js'
 const CLOCK = 0xf8, START = 0xfa, CONTINUE = 0xfb, STOP = 0xfc, POSITION = 0xf2
 const PPQ = 24
 const EPS = 1e-7
+// In ms, for outputs that cannot take back what was sent, as in Chromium: how far beyond the slowest recent update signals
+// go out, and how late a clock may be before the beat starts anew.
+const SPARE = 40, LATE = 100
+// When the last message of a closed sender leaves such an output.
+const leaving = new WeakMap()
 
 function pointer(beat) {
   const n = Math.ceil(beat * 4 - EPS)
@@ -18,15 +23,16 @@ function wrap(beat, loop) {
 /**
  * Call update about every 20 ms, and immediately on transport changes. The player returns position in
  * quarter notes at context.currentTime, tempo in BPM, playing as a boolean, and optionally loop {start, end}.
- * Each {port, offset} owns its MIDIOutput queue. Offset in ms is positive for a later signal.
+ * Each {port, offset} owns its MIDIOutput queue. Offset in ms is positive for a later signal. Without `clear`, less is sent
+ * ahead, and everything new comes behind what is on its way.
  */
 export function createMidiSender({ context, player, outputs, ahead = 100 }) {
   if (!Number.isFinite(ahead) || ahead <= 0) throw RangeError('Use a positive scheduling interval')
   const devices = outputs.map(({ port, offset = 0 }) => {
     if (!Number.isFinite(offset)) throw RangeError('Use a finite MIDI offset')
-    return { port, offset, pending: [] }
+    return { port, offset, pending: [], last: leaving.get(port) ?? -Infinity }
   })
-  let previous
+  let previous, updated, slowest = 0
 
   function update() {
     const time = context.currentTime
@@ -45,49 +51,75 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
       previous.loop?.start !== loop?.start || previous.loop?.end !== loop?.end
     const changed = jump || playing !== previous.playing || previous.bpm !== bpm
     const period = 60000 / bpm
+    slowest = Math.min(ahead, Math.max(now - (updated ?? now), slowest * 0.98))
+    updated = now
     for (const device of devices) {
       const { port, offset } = device
       const at = audible + offset
       device.pending = device.pending.filter((message) => message.at > now)
       function send(data, at) {
         port.send(data, at)
+        device.last = Math.max(device.last, at)
         if (at > now) device.pending.push({ data, at })
       }
+      const behind = (at) => (device.last >= at ? device.last + 1 : at)
       // Discard the old forecast. Preserve clocks still on their way to the speakers before the change.
-      const late = playing && device.next < now - 1
+      const late = playing && device.next < now - (port.clear ? 1 : LATE)
       if (changed || late) {
         const restart = jump || late || playing !== previous.playing
-        const keep = device.pending.filter((message) => message.at < at - (restart ? 3 : EPS))
-        port.clear()
-        device.pending = []
-        for (const message of keep) send(message.data, message.at)
-        if (previous?.playing && restart) send([STOP], playing ? at - 3 : at)
+        if (port.clear) {
+          const keep = device.pending.filter((message) => message.at < at - (restart ? 3 : EPS))
+          port.clear()
+          device.pending = []
+          device.last = Math.min(device.last, now)
+          for (const message of keep) send(message.data, message.at)
+        }
+        let from = at
+        if (previous?.playing && restart) {
+          const stop = behind(playing ? at - 3 : at)
+          send([STOP], stop)
+          if (playing) from = stop + 3
+        } else if (device.last > at - 3) from = device.last + 3
         if (!playing) {
-          if (jump) send(pointer(beat), at + 1)
+          if (jump) send(pointer(beat), behind(at + 1))
           continue
         }
-        // Song Position is only valid while stopped. Enter on the next representable sixteenth.
-        const grid = restart ? 4 : PPQ
-        device.beat = Math.ceil(beat * grid - EPS) / grid
-        device.next = at + (device.beat - beat) * period
-        device.restart = restart
+        if (restart || port.clear) {
+          // Song Position is only valid while stopped. Enter on the next representable sixteenth.
+          const grid = restart ? 4 : PPQ
+          const entry = restart ? beat + (from - at) / period : beat
+          device.beat = Math.ceil(entry * grid - EPS) / grid
+          device.next = at + (device.beat - beat) * period
+          device.restart = restart
+        } else {
+          // The clocks on their way stay, and the first one after them follows the new tempo.
+          let to = device.beat - beat
+          const length = loop ? loop.end - loop.start : Infinity
+          if (to < -length / 2) to += length
+          else if (to > length / 2) to -= length
+          device.next = at + to * period
+        }
       }
       if (!playing) continue
-      while (device.next < audible + ahead + Math.max(0, offset)) {
+      const horizon = port.clear ? audible + ahead + Math.max(0, offset) : Math.max(now + Math.min(ahead, slowest + SPARE), at + slowest)
+      while (true) {
+        // Late clocks catch up at twice the speed instead of all at once.
+        const due = Math.max(device.next, now, device.last + (device.restart ? 3 : period / PPQ / 2))
+        if (due >= horizon) break
         if (loop && device.beat >= loop.end - EPS) {
           const boundary = device.next - (device.beat - loop.end) * period
-          send([STOP], boundary - 3)
+          send([STOP], behind(boundary - 3))
           device.beat = Math.ceil(loop.start * 4 - EPS) / 4
           device.next = boundary + (device.beat - loop.start) * period
           device.restart = true
           continue
         }
         if (device.restart) {
-          if (device.beat > 0) send(pointer(device.beat), device.next - 2)
-          send([device.beat === 0 ? START : CONTINUE], device.next - 1)
+          if (device.beat > 0) send(pointer(device.beat), due - 2)
+          send([device.beat === 0 ? START : CONTINUE], due - 1)
           device.restart = false
         }
-        send([CLOCK], device.next)
+        send([CLOCK], due)
         device.next += period / PPQ
         device.beat += 1 / PPQ
       }
@@ -97,8 +129,10 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
 
   function close() {
     for (const device of devices) {
-      device.port.clear()
-      if (previous?.playing) device.port.send([STOP])
+      const { port } = device
+      port.clear?.()
+      if (previous?.playing) port.send([STOP], port.clear ? undefined : ++device.last)
+      if (!port.clear) leaving.set(port, device.last)
       device.pending = []
     }
     previous = undefined

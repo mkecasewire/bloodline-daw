@@ -46,6 +46,8 @@ const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
   navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
 })()`
+// The same in a browser that keeps some MIDI messages back.
+const partialMidi = midiPorts.replace('onstatechange: null })', 'sysexEnabled: false, onstatechange: null })')
 // A game controller that holds a chord, bends it and moves a setting, which this computer lacks.
 const heldController = `navigator.getGamepads = () => [{
   index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
@@ -182,6 +184,7 @@ export const PANELS = [
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
+  { name: 'preferences Sync without all messages', open: [{ run: partialMidi }, 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },

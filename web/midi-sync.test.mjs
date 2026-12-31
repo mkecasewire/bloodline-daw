@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createMidiFollower, createMidiSender } from './midi-sync.js'
 
-function fixture() {
+function fixture({ clear = true } = {}) {
   let now = 0, start = 0, beat = 0, bpm = 120, running = false, loop
   const context = {
     get currentTime() { return now / 1000 + 0.04 },
@@ -30,13 +30,13 @@ function fixture() {
     return {
       messages: [],
       send(data, at = 1000 + now) { this.messages.push({ data, at }) },
-      clear() { this.messages = this.messages.filter((m) => m.at <= 1000 + now) },
+      clear: !clear ? undefined : function () { this.messages = this.messages.filter((m) => m.at <= 1000 + now) },
     }
   }
   const a = port(), b = port()
   const outputs = [{ port: a, offset: -10 }, { port: b, offset: 15 }]
   const sender = createMidiSender({ context, player, outputs })
-  return { a, b, sender, player, setLoop(value) { loop = value }, time(t) { now = t } }
+  return { a, b, sender, player, again: () => createMidiSender({ context, player, outputs }), setLoop(value) { loop = value }, time(t) { now = t } }
 }
 
 const clocks = (port) => port.messages.filter((m) => m.data[0] === 0xf8).map((m) => m.at)
@@ -183,4 +183,94 @@ test('a MIDI stop holds position until Continue even when the source keeps sendi
   send(1441, 0xf8)
   assert.equal(player.position(), 2)
   assert.equal(player.playing(), true)
+})
+
+// What a device hears of an output that can take nothing back: never out of order, and no clock while it is stopped.
+function heard({ messages }) {
+  let running = false, last = -Infinity, clocks = 0
+  for (const { data, at } of messages) {
+    assert.ok(at > last, `${data} at ${at} is not after ${last}`)
+    last = at
+    if (data[0] === 0xfa || data[0] === 0xfb) running = true
+    if (data[0] === 0xfc) running = false
+    if (data[0] === 0xf8) {
+      assert.ok(running, 'A clock after stop at ' + at)
+      clocks++
+    }
+  }
+  return { running, clocks }
+}
+
+test('an output without clear gets an even clock from a busy page, and a stop soon', () => {
+  const { a, b, sender, player, time } = fixture({ clear: false })
+  player.tempo(127)
+  player.play()
+  // The first long pause of the page comes only after some seconds.
+  let at = 0
+  for (; at < 60000; at += at < 5000 ? 20 : 13 + at % 47) {
+    time(at)
+    sender.update()
+  }
+  time(at)
+  player.stop()
+  sender.update()
+  for (const [port, offset] of [[a, -10], [b, 15]]) {
+    assert.deepEqual(commands(port), [[0xfa], [0xfc]])
+    heard(port)
+    const worst = Math.max(...clocks(port).map((t, i) => Math.abs(t - (1040 + offset + i * 2500 / 127))))
+    assert.ok(worst < 0.1, 'Worst error in ms ' + worst)
+    assert.ok(port.messages.at(-1).at <= 1000 + at + 101)
+  }
+})
+
+test('without clear, clocks missed in a short pause of the page catch up and none is lost', () => {
+  const { a, sender, player, time } = fixture({ clear: false })
+  player.play()
+  for (const at of [0, 20, 40, 60, 180, 200, 220, 240, 260, 280, 300, 320, 340]) {
+    time(at)
+    sender.update()
+  }
+  heard(a)
+  assert.deepEqual(commands(a), [[0xfa]])
+  const times = clocks(a)
+  const last = times.length - 1
+  assert.ok(Math.abs(times[last] - (1030 + last * 2500 / 120)) < 0.1)
+})
+
+test('without clear, a new tempo, jumps, stops, starts, a loop and a new sender repeat no clock', () => {
+  const { a, sender, again, player, time, setLoop } = fixture({ clear: false })
+  let seed = 7, now = 0, live = sender
+  const chance = (n) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n
+  player.play()
+  for (let i = 0; i < 20000; i++) {
+    now += 5 + chance(40)
+    time(now)
+    const what = chance(120)
+    if (what === 0) player.stop()
+    else if (what < 3 && !player.playing()) player.play()
+    else if (what === 4) player.seek(chance(64) / 7)
+    else if (what === 5) player.tempo(40 + chance(300))
+    else if (what === 6) setLoop(chance(2) ? { start: 1, end: 3 } : undefined)
+    else if (what === 7) {
+      live.close()
+      live = again()
+    }
+    live.update()
+  }
+  player.stop()
+  live.update()
+  assert.equal(heard(a).running, false)
+
+  // The number of clocks follows the song through changes of tempo.
+  const steady = fixture({ clear: false })
+  steady.player.play()
+  for (let t = 0; t <= 30000; t += 20) {
+    steady.time(t)
+    if (t % 500 === 0) steady.player.tempo(80 + (t * 7) % 140)
+    steady.sender.update()
+  }
+  // At most what goes out 60 ms ahead.
+  const ahead = heard(steady.a).clocks - steady.player.position() * 24
+  assert.ok(ahead > -1 && ahead < 7, 'Clocks ahead ' + ahead)
+  assert.deepEqual(commands(steady.a), [[0xfa]])
 })

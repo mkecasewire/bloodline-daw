@@ -1,0 +1,40 @@
+/// Tests for the loop while the song follows another machine.
+namespace session
+
+// Whether the engine is told to go round.
+priv fn led_plan_loops(s: Session) -> bool {
+    let none: Vec<f64> = []
+    let plan = Vec.filled(s.plan(-1.0, mut none[0..0]), 0.0f64)
+    let n = plan.len()
+    let _ = s.plan(-1.0, mut plan[0..n])
+    plan[4] == 1.0
+}
+
+test "a led song leaves its loop out without a change to the project, and has it back afterwards" {
+    let s = Session.new()
+    assert s.set_loop(0.0, 4.0) && s.set_loop_on(true)
+    let saved = s.save()
+    let rev = s.revision()
+    assert s.set_led(true) && s.loop_rests() && !led_plan_loops(s) && s.revision() != rev
+    assert s.save() == saved && s.project().loop_on
+    // The last step is still the one from before.
+    assert s.undo() && !s.project().loop_on && s.redo() && s.project().loop_on
+    assert s.set_led(false) && !s.loop_rests() && led_plan_loops(s) && s.save() == saved
+}
+
+test "the loop that somebody chooses in a led song counts" {
+    let s = Session.new()
+    assert s.set_loop(0.0, 4.0) && s.set_loop_on(true) && s.set_led(true)
+    assert s.set_loop_on(true) && led_plan_loops(s) && !s.set_led(true) && led_plan_loops(s)
+    assert s.set_loop_on(false) && !s.set_led(false) && !led_plan_loops(s) && !s.project().loop_on
+    assert s.set_loop_on(true) && s.set_led(true) && s.set_loop(2.0, 6.0) && led_plan_loops(s)
+}
+
+test "a led song that is recorded gets its loop back after the take" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    assert s.set_loop(0.0, 4.0) && s.set_loop_on(true) && s.set_led(true) && s.begin_take(track, 0.0)
+    assert !s.set_led(false) && !led_plan_loops(s)
+    let _ = s.end_take(0, 0.0)
+    assert s.set_led(false) && led_plan_loops(s)
+}
