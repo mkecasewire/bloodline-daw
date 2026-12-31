@@ -539,6 +539,7 @@ const CALLS = {
     app_mix_done: ['h', 'f32'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
+    app_version_compare: ['h', 'id', 'json'],
     app_songs: ['h', 'json'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],

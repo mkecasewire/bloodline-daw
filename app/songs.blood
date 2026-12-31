@@ -176,7 +176,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
             let hint = if state.busy { "Working…" }
                 else if state.list.is_none() { "Reading the songs…" }
                 else if state.asking is .Delete { .. } { "Delete this song with its earlier versions? You cannot undo this." }
-                else { "Saved in this browser. Each song keeps its own earlier versions." }
+                else { "Saved in this browser. Each song keeps its own earlier versions, and a copy takes them along." }
             label(mut v, "hint", hint, false)
             if state.list is .Some(list) && !state.busy {
                 if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }

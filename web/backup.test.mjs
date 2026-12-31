@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { isDue, readBackup, readSong, writeBackup } from './backup.js'
+import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 
@@ -50,7 +50,7 @@ test('all songs come back equal, with own sounds and only the settings that belo
   const { rows, read, whole } = makeSongs(3)
   const { files, open } = shelf()
   const result = await writeBackup({ songs: rows, read, sounds: new Blob(['sounds']), settings, open, now: 1800000000000 })
-  assert.deepEqual(result, { files: 1, saved: 3, missing: 0, failed: [] })
+  assert.deepEqual(result, { files: 1, saved: 3, missing: 0, failed: [], versions: 0, lost: 0 })
   assert.ok(!(await files[0].text()).includes('secret'))
   const found = await readBackup(files[0])
   assert.deepEqual([found.made, found.complete, await found.sounds.text()], [1800000000000, true, 'sounds'])
@@ -153,6 +153,81 @@ test('damaged bytes and hostile files are refused or cost only their song', asyn
   for (const junk of [new Blob([]), new Blob(['x'.repeat(5000)]), new Blob([new Uint8Array(4096)])]) {
     await assert.rejects(readBackup(junk), /not a Bloodline backup/)
   }
+})
+
+/** Two songs. The first has three versions, which share recordings with it and with each other. */
+function makeVersions() {
+  const { rows, whole } = makeSongs(2)
+  const tone = (n) => ({ rate: 48000, channels: [Float32Array.from({ length: 200 }, (_, i) => Math.sin(i * n))] })
+  const sound = new Map([['a', whole.get(1).samples.get(1)], ['b', tone(2)], ['c', tone(3)]])
+  whole.get(1).links = new Map([[1, 'a']])
+  whole.get(2).links = new Map([[2, 'z']])
+  const version = (time, name, links) => ({ time, name, json: encode({ version: 1, name: `at ${time}` }), links: new Map(links), bytes: 900 })
+  // The id 1 is another recording in the last one, and what 4 is there is 3 in the one before.
+  const versions = new Map([[1, [version(3000, '', [[1, 'a'], [3, 'b']]), version(2000, 'Grüße “2”', [[1, 'a']]), version(1000, '', [[1, 'c'], [4, 'b'], [5, 'lost']])]], [2, []]])
+  const asked = []
+  const history = {
+    versions: async (id) => versions.get(id),
+    audio: async (keys) => new Map([...keys].filter((key) => sound.has(key)).map((key) => { asked.push(key); return [key, sound.get(key)] })),
+  }
+  return { rows, read: async (id) => ({ ...whole.get(id) }), history, versions: versions.get(1), sound, asked }
+}
+
+test('earlier versions come back with their names, dates and sound, each recording once in the file', async () => {
+  const { rows, read, history, versions, sound, asked } = makeVersions()
+  const { files, open } = shelf()
+  const result = await writeBackup({ songs: rows, read, history, sounds: null, settings: {}, open })
+  assert.deepEqual(result, { files: 1, saved: 2, missing: 1, failed: [], versions: 3, lost: 0 })
+  assert.deepEqual(asked, ['b', 'c'])
+  const { complete, songs } = await readBackup(files[0])
+  assert.deepEqual([complete, songs.map((song) => song.versions.length)], [true, [3, 0]])
+  const places = [(await readSong(songs[0])).samples]
+  for (const [i, version] of songs[0].versions.entries()) {
+    const { json, samples } = await readSong(version)
+    assert.deepEqual([version.time, version.name, json], [versions[i].time, versions[i].name, versions[i].json])
+    for (const [id, place, other] of version.shared) samples.set(id, places[place].get(other))
+    places.push(samples)
+    for (const [id, key] of versions[i].links) assert.deepEqual(samples.get(id), sound.get(key), `${id} at ${i}`)
+  }
+})
+
+test('without them the file is as before, and a Bloodline from before versions reads the songs of one with them', async () => {
+  const { rows, read, history } = makeVersions()
+  const [plain, full] = [shelf(), shelf()]
+  await writeBackup({ songs: rows, read, sounds: null, settings: {}, open: plain.open, now: 1000 })
+  await writeBackup({ songs: rows, read, history, sounds: null, settings: {}, open: full.open, now: 1000 })
+  assert.ok((await readBackup(plain.files[0])).songs.every(({ versions }) => !versions.length))
+  // What the reader before took: the first entry, its format, and the names of the songs.
+  const text = Buffer.from(await full.files[0].arrayBuffer()).toString('latin1')
+  assert.match(text, /^bloodline-backup\.json\0/)
+  assert.ok(text.includes('{"format":1,'))
+  assert.ok(text.includes('{"songs":2,"templates":0,"versions":3}'))
+  assert.deepEqual(text.match(/songs\/\d+\.(json|bloodline)\0/g), ['songs/1.json\0', 'songs/1.bloodline\0', 'songs/2.json\0', 'songs/2.bloodline\0'])
+})
+
+test('a version that cannot be read costs only itself, and a cut off or damaged file keeps the ones before', async () => {
+  const { rows, read, history } = makeVersions()
+  const broken = { ...history, audio: async (keys) => { const all = [...keys]; if (all.includes('b')) throw Error('damaged'); return history.audio(all) } }
+  const some = shelf()
+  const result = await writeBackup({ songs: rows, read, history: broken, sounds: null, settings: {}, open: some.open })
+  assert.deepEqual([result.saved, result.versions, result.lost], [2, 1, 2])
+  assert.deepEqual((await readBackup(some.files[0])).songs[0].versions.map(({ time }) => time), [2000])
+
+  const made = shelf()
+  await writeBackup({ songs: rows, read, history, sounds: null, settings: {}, open: made.open })
+  const good = new Uint8Array(await made.files[0].arrayBuffer())
+  for (let size = 6000; size < good.length - 1024; size += 97) {
+    const { complete, songs } = await readBackup(new Blob([good.slice(0, size)]))
+    assert.ok(!complete || size > good.length - 2048)
+    for (const { versions } of songs) for (const version of versions) await readSong(version)
+  }
+  for (let at = 0; at < good.length; at += 211) {
+    const bad = good.slice()
+    bad[at] ^= 0x55
+    const found = await readBackup(new Blob([bad])).catch((error) => assert.match(error.message, /backup/))
+    for (const song of found?.songs ?? []) for (const x of [song, ...song.versions]) await readSong(x).catch((error) => assert.ok(error.message.length > 10))
+  }
+  assert.deepEqual([addsLittle(9, 100), addsLittle(10, 100), addsLittle(0, 0)], [true, false, false])
 })
 
 test('a backup is offered two weeks after the last one, only after changes and unless it is switched off', () => {

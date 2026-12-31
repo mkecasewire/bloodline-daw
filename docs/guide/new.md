@@ -115,6 +115,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Copy an instrument, or the whole sound of a track.** Select a track, press Ctrl+C, and paste onto one track or several, in another
   song too. Clips stay where they are. [Copy the sound of the track](app) Read more in [Choose an instrument](instruments.md).
+- **Take earlier versions along.** A copied song now has them, and a backup can. Give one a name to pin it, or click **Compare** to
+  read what has changed since. [Earlier versions…](app) Read more in [Saving and backups](storage.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

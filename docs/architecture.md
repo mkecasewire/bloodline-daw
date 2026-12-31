@@ -1176,6 +1176,7 @@ app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
+app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
@@ -1524,7 +1525,8 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 - One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
   over a reload in `sessionStorage`.
-- A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio.
+- A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio and has
+  all versions, made in one transaction. It goes on counting revisions, because those are the numbers of the versions.
 - A new project, the demo, a project file, a Live set and a REAPER project each get a song of their own, unless the open
   one is empty. `switchSong` in `web/main.js` saves the open song, and stays with it if that or the next one fails.
 - Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
@@ -1536,12 +1538,19 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 `web/backup.js` writes and reads `.bloodbackup`, a tar archive: `bloodline-backup.json` with the format and time,
 `sounds.bloodsounds`, `settings.json`, for each song `songs/N.json` (name, date, length, size) and `songs/N.bloodline`, and
-`templates/N.json` and `templates/N.bloodline` for each own template, and `end.json` with the number of songs and templates. A file without the end was cut off; the songs before that point can still be read.
+`templates/N.json` and `templates/N.bloodline` for each own template, and `end.json` with the number of songs and templates and versions. A file without the end was cut off; the songs before that point can still be read.
 `web/backup-panel.js` is the panel, and `web/main.js` joins both to the store.
 
 - One song at a time is read (`store.wholeSong`) and written, so only the largest song needs memory. With a save dialog the
   file goes straight to its place. Otherwise files of about 1 GB are built in the private storage of the page, or of 400 MB in
   memory, and downloaded. A song is never split, and each file can be read without the others.
+- Earlier versions follow their song, the newest first: `songs/N.versions/K.json` with `{ time, name, shared }` and
+  `songs/N.versions/K.bloodline`, `K` counted from 1 without a gap. That file has only the recordings that neither the song nor a
+  version before it has. `shared` lists the others as `[sample, place, other]`: what `other` is in version `place`, or in the song
+  for 0. The format is still 1: a Bloodline from before them passes over these entries.
+- `store.versionsOf` lists the versions of a song with the bytes that each adds, and `store.audio` reads their recordings, one
+  version at a time. `store.addVersion` stores one in a transaction of its own and never deletes anything to make room. Its `since` is the time
+  it came back, from which its age counts. If one is missing at the end, the song that was to be replaced stays.
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
 - A backup is untrusted. A song passes the same checks as a `.bloodline` file and is stored in one step under a new number.
   To replace one, the new song is stored first and only then the old one deleted.
@@ -1551,7 +1560,9 @@ its audio. Nothing in the app opens it: it is there for a repair.
 ## Earlier versions
 
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
-a version and `53` deletes one after confirmation. Restore and delete take the version id. The host answers
+a version, `53` deletes one after confirmation, `54` compares with one and `58` gives one the name from `app_version_name`, which
+pins it; an empty name lets go of it. All but the first two take the version id. For `54` the host hands the saved bytes to
+`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences. Otherwise it answers
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
