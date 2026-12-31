@@ -101,8 +101,18 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
 Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
 
-**My sounds…**, in the same lists, is where you rename, replace and delete them. They live
-in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
+Open [My sounds…](app) from the same lists or with **Ctrl+K**. Click a star to keep a favourite.
+Choose **Rename** to change the name, group or search words. **Replace** keeps
+these details while updating the sound. Search for several words together, or choose **Favourites**.
+Sort by **Name**, **Date** (most recently added first) or **Group**.
+
+From **Sounds › My sounds** on the left, drag a sound onto a track, between tracks to make a new
+one, or onto a launcher column to change the sound of that track. Motions that followed a track
+start off. To use them, select the sound in [My sounds…](app), click **Follow** until it names the
+source in this song, then click **Use** with the destination instrument or effects open.
+
+Tick several sounds to group or delete them together. Ticks stay when you change pages or search.
+Your sounds live in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
 click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
 into one file. Their recordings are always included.
 

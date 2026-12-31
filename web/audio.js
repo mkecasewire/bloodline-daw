@@ -59,7 +59,7 @@ export function needsConversion(sample, rate) {
 }
 
 /** The sample at another rate and with at most two channels. */
-async function convert(sample, rate) {
+export async function convert(sample, rate) {
   if (!needsConversion(sample, rate)) return sample
   const { channels } = sample
   const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
