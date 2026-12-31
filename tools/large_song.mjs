@@ -1,5 +1,6 @@
 // Makes a large song and measures how quick the app is with it, in headless Chrome or Chromium.
 // Usage, after building: node tools/large_song.mjs [--dist folder] [--seed n] [--only actions] [--save song.bloodline]
+// With --notes it measures the note editor with a clip of 20,000 notes instead, without a browser: only the work of app.wasm.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -135,6 +136,108 @@ export async function largeSong(wasm, seed = 1) {
   const whole = encode(app.save())
   app.close()
   return { json: whole, samples, plan }
+}
+
+/** A song with 20,000 notes, their bend, modulation and pressure in one clip, and 5,000 notes on each of three other tracks. */
+function noteSong({ save }, next) {
+  const song = save(), { project } = song
+  const BEATS = 2000, POINTS = 5000
+  const keys = project.tracks.find((t) => t.name === 'Keys'), clip = project.clips.find((c) => c.track === keys.id)
+  const others = project.tracks.filter((t) => t.instrument && t !== keys).slice(0, 3)
+  const curve = () => Array.from({ length: POINTS }, (_, i) => [i * BEATS / POINTS, next()]).flat()
+  let id = project.next_id
+  song.notes = [], project.clips = []
+  for (const track of [keys, ...others]) {
+    const count = track === keys ? 20000 : 5000
+    const list = { id: id++, notes: Array.from({ length: count }, (_, i) =>
+      [i * BEATS / count, BEATS / count * (4 + 4 * next()), 40 + (i * 7) % 36, 0.3 + 0.6 * next(), 0]).flat() }
+    if (track === keys) Object.assign(list, { bend: curve(), modulation: curve(), pressure: curve() })
+    song.notes.push(list)
+    project.clips.push({ ...clip, id: id++, track: track.id, sample: list.id, start: 0, offset: 0, dur: BEATS })
+  }
+  project.next_id = id
+  return song
+}
+
+/** The time of each action in the note editor, in ms. */
+async function noteEditor(wasm, seed) {
+  const ui = await openWindow(wasm, 1600, 1000, false)
+  const { exports: x, handle } = ui
+  let now = 20
+  const step = (kind = 0, mods = 0, a = 0, b = 0) => ui.step(now += 16, kind, mods, a, b)
+  const [MOVE, DOWN, UP] = [3, 4, 5]
+  const at = (kind, [px, py]) => step(kind, 0, Math.round(px * 16), Math.round(py * 16))
+  const key = (code, mods = 0) => step(7, mods, code)
+  const box = (name) => step().controls.filter((c) => c.name.startsWith(name)).at(-1)?.rect ?? assert.fail(`No control "${name}"`)
+  function press(name) {
+    // Apart, or two are one double-click.
+    now += 1000
+    const [left, top, width, height] = box(name)
+    for (const kind of [MOVE, DOWN, UP]) at(kind, [left + Math.min(20, width / 2), top + Math.min(5, height / 2)])
+  }
+  step()
+  assert(x.app_template(handle, 2))
+  step()
+  const song = noteSong({ save: () => decode(pull(x, Uint8Array, (p, n) => x.app_save(handle, p, n))) }, random(seed))
+  assert(lend(x, [encode(song)], (p, n) => x.app_load(handle, p, n)), 'The app refused the song')
+
+  const rows = []
+  function time(name, count, action) {
+    const times = []
+    for (let i = 0; i < count; i++) {
+      const start = performance.now()
+      action(i)
+      times.push(performance.now() - start)
+    }
+    rows.push({ name, middle: quantile(times, 0.5), slow: quantile(times, 0.95) })
+  }
+  // As `time` for one action, which has to change the song.
+  function change(name, action) {
+    const before = x.app_revision(handle)
+    time(name, 1, action)
+    step()
+    assert.notEqual(x.app_revision(handle), before, `${name} changed nothing`)
+  }
+  press('Chords, note clip on Keys')
+  time('Opening', 1, () => key(13))
+  const [left, top, width, height] = box('Notes'), middle = [left + width / 2, top + height / 2]
+  const wheel = (dx, dy, mods = 0) => { x.app_wheel(handle, ...middle, dx, dy, mods); step() }
+  const there = (i, by) => (i < 10 ? by : -by)
+  time('Whole clip: zooming', 20, (i) => wheel(0, i % 2 ? 30 : -30, 1))
+  for (let i = 0; i < 10; i++) wheel(0, -200, 1)
+  time('Scrolling along', 20, (i) => wheel(there(i, 60), 0))
+  time('Scrolling up and down', 20, (i) => wheel(0, there(i, 20)))
+  time('Zooming', 20, (i) => wheel(0, there(i, 10), 1))
+  function note() {
+    for (let py = top + 8; py < top + height; py += 16) for (let px = left + 20; px < left + width - 200; px += 5) {
+      at(MOVE, [px, py])
+      if (x.app_cursor(handle) === 1) return [px, py]
+    }
+    assert.fail('No note to drag')
+  }
+  const [CTRL_KEY, A, D, V] = [1, 97, 100, 118]
+  for (const many of [false, true]) {
+    if (many) key(A, CTRL_KEY)
+    const [px, py] = note()
+    at(DOWN, [px, py])
+    time(many ? 'Dragging all notes' : 'Dragging a note', 20, (i) => at(MOVE, [px + 4 * i, py + i]))
+    change(many ? 'Dropping all notes' : 'Dropping a note', () => at(UP, [px + 76, py + 19]))
+  }
+  key(D)
+  const columns = box('Velocities')
+  const [sx, sy] = [columns[0] + 40, columns[1] + 10]
+  at(MOVE, [sx, sy])
+  at(DOWN, [sx, sy])
+  time('Painting strength', 20, (i) => at(MOVE, [sx + 20 * i, sy + i]))
+  change('Ending the painting', () => at(UP, [sx + 380, sy + 19]))
+  key(V)
+  time('Quantising', 1, () => press('Quantise'))
+  change('Applying it', () => press('Apply'))
+  press('Other parts')
+  time('Scrolling along with other parts', 20, (i) => wheel(there(i, 60), 0))
+  const { count } = step()
+  ui.close()
+  return { rows, count }
 }
 
 function quantile(values, q) {
@@ -502,7 +605,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { values } = parseArgs({ options: {
     dist: { type: 'string', default: fileURLToPath(new URL('../dist', import.meta.url)) },
     seed: { type: 'string', default: '1' }, only: { type: 'string' }, save: { type: 'string' },
+    notes: { type: 'boolean', default: false },
   } })
+  if (values.notes) {
+    const { rows, count } = await noteEditor(await readFile(join(values.dist, 'app.wasm')), Number(values.seed))
+    console.log('| In the note editor | Median (ms) | 95% (ms) |\n|---|---:|---:|')
+    for (const { name, middle, slow } of rows) console.log(`| ${name} | ${middle.toFixed(1)} | ${slow.toFixed(1)} |`)
+    console.log(`\nRectangles on the page at the end: ${count}`)
+    process.exit()
+  }
   const song = await largeSong(await readFile(join(values.dist, 'app.wasm')), Number(values.seed))
   const file = Buffer.from(await (await packProject(song.json, song.samples)).arrayBuffer())
   if (values.save) await writeFile(values.save, file)
