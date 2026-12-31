@@ -322,7 +322,6 @@ fn draw_glass(mut fb: [u32], c: Canvas) {
 
 /// A soft plastic button.
 fn cap(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, tone: Rgb, k: Look) {
-    let z = skin(c.skin).panel
     let night = skin(c.skin).dark
     let down = k.press * 2.0
     let t = shade(tone, k.hover * 0.12 - k.press * 0.06, night)
@@ -331,7 +330,6 @@ fn cap(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, tone: R
 }
 
 fn draw_disc(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, hover: f32) {
-    let z = skin(c.skin).panel
     let night = skin(c.skin).dark
     let s = c.s
     let face = r * 0.83
@@ -351,7 +349,6 @@ fn draw_disc(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, hove
 
 fn draw_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: Look) {
     let z = skin(c.skin).panel
-    let night = skin(c.skin).dark
     draw_disc(mut fb, c, cx, cy, r, tone, k.hover)
     let a = (k.value * 270.0 - 225.0) * 0.017453293
     let dx = std.f32.cos(a)
@@ -364,7 +361,6 @@ fn draw_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: L
 /// The big drop you push from glass to velvet.
 fn draw_morph(mut fb: [u32], c: Canvas, cx: f32, cy: f32, k: Look) {
     let z = skin(c.skin).panel
-    let night = skin(c.skin).dark
     let r = 29.0
     soft_box(mut fb, c, cx - r + 5.0, cy - r + 10.0, r * 2.0 - 10.0, r * 2.0 - 8.0, r - 5.0, 9.0, Rgb { r: 60.0, g: 0.0, b: 10.0 }, 0.6)
     draw_disc(mut fb, c, cx, cy, r, z.light, k.hover)
