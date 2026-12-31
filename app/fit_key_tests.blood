@@ -141,6 +141,18 @@ test "a file dropped on the lanes or into the launcher fits too, but not a drum 
     assert r.m.song.project().cells.view_of().any({ c => c.clip is .Some(x) && x.sample == id && x.pitch == -5.0 })
 }
 
+test "a dropped file whose key is not sure stays, says its key and moves with a click" {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    let id = give_audio(mut r, "Vocals 5A.wav")
+    assert r.m.import_end(id, -1.0, -1.0)
+    let clip = r.m.picked[0]
+    assert pitch_of(r, clip) == 0.0 && r.m.moved_text(id, 0.0) == "C minor?"
+    r.redraw()
+    r.press_button("Fit key")
+    assert pitch_of(r, clip) == -3.0
+}
+
 test "loops go along to a new key of the song, in one step with the notes" {
     let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))
