@@ -4,7 +4,7 @@ namespace app
 
 /// Asks the host for a song or a kit, at 0; for `app_hydrogen_build`, at 1; for more recordings, at 2, or a folder of them, at 3;
 /// and to forget the open file, below 0.
-pub const HYDROGEN_FILE: u32 = 298
+pub const HYDROGEN_FILE: u32 = 312
 
 // The key that plays a recording as it is, where one instrument has the whole Sampler.
 priv const HYDROGEN_ROOT: i32 = 60

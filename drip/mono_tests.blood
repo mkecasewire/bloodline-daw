@@ -1,0 +1,119 @@
+namespace drip
+
+fn mono_with(number: u32, settings: [(u32, f64)]) -> Instrument fails { NotFound } {
+    let i = Instrument.new(48000.0).get()?
+    let _ = i.set(catalog.DRIP_SOUND, number.to_f64())
+    for (k, v) in settings { let _ = i.set(k, v) }
+    i
+}
+
+// The peak of so many blocks of 480 frames, or -1 if a sample is not a number.
+fn mono_peak(mut i: Instrument, blocks: u64) -> f32 {
+    let peak = 0.0f32
+    for _ in 0..blocks {
+        let l = [0.0f32; 480]
+        let r = [0.0f32; 480]
+        let _ = i.render(mut l, mut r)
+        for k in 0..480u64 {
+            if !l[k].is_finite() || !r[k].is_finite() { return -1.0 }
+            peak = std.num.max(peak, std.num.max(l[k].abs(), r[k].abs()))
+        }
+    }
+    peak
+}
+
+test "every mono sound peaks near -12 dBFS on its home key" {
+    let odd = ""
+    for n in 601..654u32 {
+        let i = mono_with(n, [])?
+        let _ = i.press(home_key(n), home_key(n).to_f64(), 0.8, false)
+        let peak = mono_peak(mut i, 200)
+        if !(peak > 0.178 && peak < 0.355) { odd = "${odd};${n} ${peak}" }
+    }
+    assert odd == ""
+}
+
+test "tone, attack and release reach every mono sound" {
+    let odd = ""
+    for n in 601..654u32 {
+        let was = [0.0f32; 3]
+        let changes: [(u32, f64); 4] = [(catalog.DRIP_TONE, 0.0), (catalog.DRIP_TONE, -0.5), (catalog.DRIP_ATTACK, 0.5), (catalog.DRIP_RELEASE, 0.5)]
+        for t in 0..4u64 {
+            let i = mono_with(n, [changes[t]])?
+            let _ = i.set(catalog.DRIP_EFFECTS, 0.0)
+            let _ = i.press(60, 60.0, 0.8, false)
+            let start = mono_peak(mut i, 2)
+            let held = std.num.max(start, mono_peak(mut i, 8))
+            i.note_off(60)
+            let _ = mono_peak(mut i, 60)
+            let end = mono_peak(mut i, 5)
+            if t == 0 { was = [start, held, end] }
+            let fine = match t { 0 => true, 1 => held < was[1] * 0.9, 2 => start < was[0] * 0.5, _ => end > was[2] * 1.1 }
+            if !fine { odd = "${odd};${n} ${t} ${start} ${held} ${end} was ${was[0]} ${was[1]} ${was[2]}" }
+        }
+    }
+    assert odd == ""
+}
+
+test "a slow mono sound begins slowly on a rested instrument" {
+    let i = mono_with(642, [])?
+    let _ = i.press(60, 60.0, 0.8, false)
+    let start = mono_peak(mut i, 2)
+    assert start * 5.0 < mono_peak(mut i, 200)
+}
+
+test "the mono filter at full resonance stays finite for a minute" {
+    let i = mono_with(605, [(catalog.DRIP_RESONANCE, 1.0), (catalog.DRIP_TONE, 0.3), (catalog.DRIP_SUSTAIN, 1.0)])?
+    let _ = i.press(48, 48.0, 1.0, false)
+    let peak = mono_peak(mut i, 6000)
+    assert peak > 0.01 && peak < 2.0
+}
+
+test "a slurred mono key starts no new attack, unless Playing says so" {
+    for (playing, again) in [(0.0f64, false), (2.0, true)] {
+        // a pluck that has almost died away
+        let i = mono_with(632, [(catalog.DRIP_PLAYING, playing), (catalog.DRIP_EFFECTS, 0.0)])?
+        let _ = i.press(48, 48.0, 0.8, false)
+        let first = mono_peak(mut i, 80)
+        let _ = i.press(60, 60.0, 0.8, false)
+        assert (mono_peak(mut i, 20) > first * 0.5) == again && i.voices() == 1
+    }
+}
+
+test "a mono key that waited sounds again and slides there" {
+    let i = mono_with(618, [])?
+    let _ = i.press(48, 48.0, 0.8, false)
+    let _ = mono_peak(mut i, 100)
+    let _ = i.press(60, 60.0, 0.8, false)
+    let _ = mono_peak(mut i, 100)
+    i.note_off(60)
+    let _ = mono_peak(mut i, 1)
+    assert i.voices() == 1 && i.e.voices[0].pitch > 49.0 && i.e.voices[0].pitch < 59.5
+    assert mono_peak(mut i, 100) > 0.05 && (i.e.voices[0].pitch - 48.0).abs() < 0.1
+}
+
+test "Playing and Chord let the mono sounds play several notes" {
+    let i = mono_with(601, [(catalog.DRIP_PLAYING, 1.0)])?
+    for key in [48u32, 55, 64] { let _ = i.press(key, key.to_f64(), 0.8, false) }
+    assert i.voices() == 3
+    let c = mono_with(601, [(catalog.DRIP_CHORD, 3.0)])?
+    let _ = c.press(48, 48.0, 0.8, false)
+    assert c.voices() == 3
+    // one note at a time stays on the key instead of ending on the highest of the chord
+    let o = mono_with(601, [(catalog.DRIP_CHORD, 3.0), (catalog.DRIP_PLAYING, 3.0)])?
+    let _ = o.press(48, 48.0, 0.8, false)
+    assert o.voices() == 1 && o.e.voices[0].note == 48
+}
+
+test "attack, decay and sustain move the filter of a mono sound too, and release only the end" {
+    let i = mono_with(601, [])?
+    let _ = i.press(48, 48.0, 0.8, false)
+    let _ = mono_peak(mut i, 1)
+    let was = i.e.mono.v
+    for k in [catalog.DRIP_ATTACK, catalog.DRIP_DECAY, catalog.DRIP_SUSTAIN, catalog.DRIP_RELEASE] { let _ = i.set(k, 0.2) }
+    // a setting that makes the engine look the sound up again must not undo it
+    i.e.new_patch = 1
+    let _ = mono_peak(mut i, 1)
+    for k in [X_RISE, X_FALL, X_HOLD] { assert (i.e.mono.v[k] - was[k] - 0.2).abs() < 0.001 }
+    assert (i.e.target[P_REL] - i.sound[P_DEC] - 0.2).abs() < 0.001 && (i.e.target[P_GREL] - was[X_FALL] - 0.2).abs() < 0.001
+}
