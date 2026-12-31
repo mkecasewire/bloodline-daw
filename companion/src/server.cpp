@@ -1,4 +1,5 @@
 #include "server.h"
+#include "driver_page.h"
 #include "files.h"
 #include <algorithm>
 #include <chrono>
@@ -105,14 +106,16 @@ private:
 	}
 };
 
-// ---- Live sets
+// ---- Live sets, and the inputs of drivers
 
-/** Whether pages may find and read Live sets, which is more than a page is paired for. Only the user decides, in the window. */
+/** Whether pages may find and read Live sets or hear inputs, which is more than a page is paired for. Only the user decides, in the window. */
 class Consent {
 public:
 	enum State { UNASKED, ASKING, YES, NO };
+	/** `on_change` hears whether it is a yes now. */
+	Consent (const char* name, void (*on_change) (bool)) : name (name), on_change (on_change) {}
 	void start (const std::string& folder) {
-		file = folder + "/sets.txt";
+		file = folder + "/" + name;
 		if (FILE* from = open_file (file, "rb")) {
 			char word[4] {};
 			auto length = fread (word, 1, 3, from);
@@ -133,9 +136,11 @@ public:
 	}
 
 private:
+	const char* const name;
+	void (*const on_change) (bool);
 	std::atomic<State> state {UNASKED};
 	std::string file;
-	void set (State next) { allow_sets (next == YES); state = next; }
+	void set (State next) { on_change (next == YES); state = next; }
 };
 
 // ---- Folders of sounds
@@ -199,7 +204,8 @@ private:
 
 static Scanner* scanner;
 static Pairing pairing;
-static Consent consent;
+static Consent consent {"sets.txt", allow_sets};
+static Consent inputs {"inputs.txt", [] (bool) {}};
 static Folders folders;
 static std::function<void ()> changed;
 static std::atomic<uint32_t> last_plugin {0};
@@ -211,6 +217,10 @@ public:
 	void text (const std::string& message) { frame (1, message.data (), message.size ()); }
 	void end () { end_socket (socket); }
 	std::atomic<bool> paired {false};
+	/** Sound is always whole, so a page may have both on one connection, but plugins would hold up the sound. */
+	DriverPage driver {{[this] (Pipe::Type type, const Bytes& data) { frame (type == Pipe::BINARY ? 2 : 1, data.data (), data.size ()); },
+		[] { return inputs.get () == Consent::YES ? DriverPage::ALLOWED : inputs.get () == Consent::NO ? DriverPage::REFUSED : DriverPage::UNKNOWN; },
+		[] { inputs.ask (); changed (); }}};
 	int plugins () {
 		std::lock_guard<std::mutex> guard (lock);
 		return static_cast<int> (children.size ());
@@ -368,6 +378,7 @@ void Page::run () {
 			Head head;
 			if (!paired || data.size () < sizeof head) break;
 			memcpy (&head, data.data (), sizeof head);
+			if (head.kind == 8) { driver.play (data); continue; }
 			auto to = child (head.plugin);
 			if (!to) text (failure (std::to_string (head.re), "This plugin is not open"));
 			else if (!to->send (Pipe::BINARY, data)) text (failure (std::to_string (head.re), "The plugin is busy"));
@@ -378,6 +389,7 @@ void Page::run () {
 	{ std::lock_guard<std::mutex> guard (lock); left.swap (children); }
 	for (auto& c : left) c.second->stop ();
 	end ();
+	driver.leave ();
 }
 
 std::weak_ptr<Page> Page::self () {
@@ -516,7 +528,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true," + (HAS_DRIVERS ? "\"drivers\":true," : "") + "\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -525,6 +537,10 @@ void Page::request (const std::string& message) {
 		text (key.empty () ? failure (re, "That code is not right") : ok + ",\"key\":\"" + key + "\"}");
 	} else if (!paired) {
 		text (failure (re, "This page is not paired"));
+	} else if (HAS_DRIVERS && word == "drivers") {
+		driver.list (re);
+	} else if (HAS_DRIVERS && word == "driver") {
+		driver.request (re, rest (message, 2));
 	} else if (word == "list") {
 		text (ok + scanner->list ());
 	} else if (word == "scan") {
@@ -589,6 +605,7 @@ bool start_server (Scanner& the_scanner, const std::string& folder, std::functio
 	changed = std::move (on_change);
 	pairing.start (folder);
 	consent.start (folder);
+	inputs.start (folder);
 	folders.start (folder);
 	Socket door = listen_at (PORT);
 	if (door == NO_SOCKET) return false;
@@ -614,7 +631,8 @@ bool start_server (Scanner& the_scanner, const std::string& folder, std::functio
 }
 
 Status status () {
-	Status now {0, 0, scanner->busy (), pairing.shown (), consent.get () == Consent::YES, consent.get () == Consent::ASKING, folders.count (), false};
+	Status now {0, 0, scanner->busy (), pairing.shown (), consent.get () == Consent::YES, consent.get () == Consent::ASKING, folders.count (), false,
+		inputs.get () == Consent::YES, inputs.get () == Consent::ASKING};
 	{ std::lock_guard<std::mutex> guard (choice_lock); now.asks_for_folder = !choice.empty (); }
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) if (p->paired) { now.pages++; now.plugins += p->plugins (); }
@@ -622,6 +640,13 @@ Status status () {
 }
 
 void answer_sets (bool yes) { consent.answer (yes); }
+
+void answer_inputs (bool yes) {
+	inputs.answer (yes);
+	std::vector<std::shared_ptr<Page>> all;
+	{ std::lock_guard<std::mutex> guard (pages_lock); all.assign (pages.begin (), pages.end ()); }
+	for (auto& p : all) p->driver.inputs_answered ();
+}
 
 bool answer_folder (const std::string& folder) {
 	std::shared_ptr<Page> page;
@@ -644,6 +669,7 @@ void forget_folders () { folders.clear (); }
 void forget_pages () {
 	pairing.forget ();
 	consent.forget ();
+	inputs.forget ();
 	folders.clear ();
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) p->end ();

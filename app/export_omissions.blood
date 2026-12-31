@@ -1,0 +1,53 @@
+/// The reasons for leaving sound out of a mix. The album reads the same lines from a hidden copy of each song.
+namespace app
+
+@derive(std.Json)
+struct ExportOmissions {
+    marked: str = ""
+    others: Vec<str> = []
+}
+
+fn Model.export_omissions(m: Model) -> ExportOmissions {
+    let p = m.song.project()
+    let out = ExportOmissions {}
+    let marked = [t.name.clone() for t in p.tracks if m.is_apart(t)]
+    if !marked.is_empty() { out.marked = short_names("", marked) }
+    let muted: Vec<u32> = []
+    let solo = p.tracks.view_of().any({ t => t.solo }) || p.links.view_of().any({ link => link.solo })
+    let unheard: Vec<str> = []
+    for t in p.tracks {
+        if t.mute || muted.contains(t.group) || p.links.view_of().any({ link => link.mute && link.tracks.contains(t.id) }) {
+            muted.push(t.id)
+        } else if solo && !p.audible(t) { unheard.push(t.name.clone()) }
+    }
+    if !muted.is_empty() { out.others.push(short_names("Muted tracks: ", [t.name.clone() for t in p.tracks if muted.contains(t.id)])) }
+    let clips = [if c.name.is_empty() { spoken_beat(c.start, m.bars()) } else { c.name.clone() } for c in p.clips if c.mute.is_some()]
+    if !clips.is_empty() { out.others.push(short_names("Muted clips: ", clips)) }
+    if !unheard.is_empty() { out.others.push(short_names("Left out by solo: ", unheard)) }
+    out
+}
+
+fn ExportOmissions.height(o: ExportOmissions) -> f64 {
+    o.others.len().to_f64() * 18.0 + if o.marked.is_empty() { 0.0 } else { 28.0 }
+}
+
+fn draw_omissions(mut v: ui.View<Msg>, o: ExportOmissions, include: bool, busy: bool, finish: bool) {
+    if o.height() == 0.0 { return }
+    v.col("omissions", ui.Box { w: .Fill, h: px(o.height()), gap: 2.0 }) { mut v =>
+        if !o.marked.is_empty() {
+            v.row("marked", ui.Box { w: .Fill, h: px(26.0), align: .Center, gap: 4.0 }) { mut v =>
+                let prefix = if include { "Included despite Listen first: " } else { "Left out, because they are marked Listen first: " }
+                let label = "${prefix}${o.marked}"
+                let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+                let room = if finish { 356.0f64 } else { 404.0f64 }
+                let shown = if text_width(label) <= room { label.clone() } else { "${cut_name(label, (room - 14.0) * 10.0 / 11.0)}…" }
+                v.text_box("names", shown, .Fill, px(16.0), style)
+                let msg = if finish { Msg.Finish { action: .IncludeMarked } } else { Msg.ExportAct { act: .IncludeMarked } }
+                export_toggle(mut v, "include", "Include them", include, busy, 98.0, move msg)
+            }
+        }
+        for i in 0..o.others.len() {
+            whole_line(mut v, "why-$i", o.others[i], 11.0, 0, DIM_TEXT)
+        }
+    }
+}

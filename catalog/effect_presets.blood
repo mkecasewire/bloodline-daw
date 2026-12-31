@@ -325,6 +325,14 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
             start("Low C along", [(HOLD_WAY.to_u64(), 2.0)])
             start("Low A along", [(HOLD_WAY.to_u64(), 2.0), (HOLD_BASS.to_u64(), 33.0)])
         ]
+        NOTE_SMOOTH => [
+            start("Calm pad", [(SMOOTH_LOW.to_u64(), 48.0), (SMOOTH_HIGH.to_u64(), 76.0)])
+            start("Bass stays below", [(SMOOTH_ROOT.to_u64(), 1.0)])
+            start("Wide", [(SMOOTH_OPEN.to_u64(), 1.0)])
+            start("Wide with a bass", [(SMOOTH_ROOT.to_u64(), 1.0), (SMOOTH_OPEN.to_u64(), 1.0)])
+            start("Three voices", [(SMOOTH_VOICES.to_u64(), 3.0)])
+            start("High and narrow", [(SMOOTH_LOW.to_u64(), 67.0), (SMOOTH_HIGH.to_u64(), 84.0)])
+        ]
         _ => []
     }
 }
