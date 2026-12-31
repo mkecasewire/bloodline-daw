@@ -103,6 +103,8 @@ fn song_of(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions: [Live
         vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec(), ready
     }
     b.time(set)
+    // A project of REAPER has a number for it.
+    if b.ready.is_none() && take_bar_one(mut b.song.parts) is .Some(beat) { b.song.one = bar_of_song(b.song, beat) }
     let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
     // Groups and tracks in the order of the set, a group above its members.
     let rows = [(set.groups[i].place, true, i) for i in 0..set.groups.len()]

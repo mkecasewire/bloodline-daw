@@ -7,6 +7,8 @@ pub struct OutSong {
     pub bpm: f64 = 120.0
     pub numerator: u32 = 4
     pub denominator: u32 = 4
+    /// The number of the first bar.
+    pub first_bar: i64 = 1
     /// Every change of tempo or meter, from the first at 0. Empty for a song that keeps both.
     pub tempos: Vec<OutTempo> = []
     pub loop_on: bool = false
@@ -135,6 +137,7 @@ pub fn write(song: OutSong) -> str {
         write_line(mut out, 1, ">")
     }
     write_line(mut out, 1, "TEMPO ${digits(song.bpm)} ${song.numerator} ${song.denominator}")
+    if song.first_bar != 1 { write_line(mut out, 1, "PROJOFFS 0 ${song.first_bar - 1} 0") }
     write_line(mut out, 1, "LOOP ${flag(song.loop_on)}")
     write_line(mut out, 1, "SELECTION ${digits(song.loop_start)} ${digits(song.loop_end)}")
     write_line(mut out, 1, "SELECTION2 ${digits(song.loop_start)} ${digits(song.loop_end)}")

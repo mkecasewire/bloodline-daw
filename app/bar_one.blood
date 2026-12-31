@@ -70,3 +70,48 @@ pub fn parse_frames(text: str, hours: u64, rate: u64) -> Option<u64> {
     }
     .Some(frames)
 }
+
+// Files for other programs
+
+// The marker for programs that can only count from the start. A part that begins in the same place follows it: "Bar 1: Verse".
+const BAR_ONE_MARK: str = "Bar 1"
+
+/// The parts of the song with the marker of bar 1 among them, if bar 1 is not the first. Each has the place of its part, none for the marker alone.
+pub fn marked_parts(p: session.Project) -> Vec<(f64, str, Option<u64>)> {
+    let out: Vec<(f64, str, Option<u64>)> = [(p.markers[i].beat, p.markers[i].name.clone(), .Some(i)) for i in 0..p.markers.len()]
+    if p.beats_per_bar.one() == 0 { return out }
+    let beat = p.beats_per_bar.beat_of(p.beats_per_bar.one().to_f64())
+    for x in mut out { if (x.0 - beat).abs() < 0.000001 { x.1 = "$BAR_ONE_MARK: ${x.1}"; return out } }
+    out.push((beat, BAR_ONE_MARK, .None))
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Takes the marker of bar 1 out of the parts that another program had, but leaves the part that begins there. Returns the beat of bar 1.
+/// One on the first beat is a part like any other.
+pub fn take_bar_one(mut parts: Vec<(f64, str)>) -> Option<f64> {
+    for i in 0..parts.len() {
+        let (beat, name) = parts[i].clone()
+        if !(beat > 0.0 && beat <= session.MAX_BEATS) { continue }
+        if name.trim() == BAR_ONE_MARK { let _ = parts.remove(i) catch { NotFound { .. } => return .None }; return .Some(beat) }
+        if name.starts_with("$BAR_ONE_MARK: ") { parts[i].1 = name[BAR_ONE_MARK.len() + 2..].clone(); return .Some(beat) }
+    }
+    .None
+}
+
+/// The bar line nearest to a beat, counted from 0, in a song made elsewhere.
+pub fn bar_of_song(a: session.Arrangement, beat: f64) -> u32 {
+    let meter = if a.signatures.is_empty() { session.Meter.of([a.signature]) } else { session.Meter.of(a.signatures.clone()) }
+    std.f64.round(meter.bars(beat)).to_u32()
+}
+
+/// The number of the bar that sheet music from this beat on begins with. Selected clips are a piece of their own.
+fn Model.first_of_sheet(m: Model, scope: MidiScope, from: f64) -> i64 {
+    if scope is .Clips { 1 } else { m.bars().number(std.f64.round(m.bars().bars(from)).to_u64()) }
+}
+
+/// What to say after an export for a program that counts from the start, or nothing. `what` is that program or file.
+pub fn Model.counts_otherwise(m: Model, what: str) -> str {
+    let one = m.bars().one()
+    if one == 0 { "" } else { "$what counts from the start of the song and has a marker named Bar 1: bar 1 is bar ${one + 1} there." }
+}
