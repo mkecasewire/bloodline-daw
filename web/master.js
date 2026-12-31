@@ -1,5 +1,6 @@
 // Finishing a mix for release: the work in `master-worker.js`, comparing before with after, and the file.
 import { convert } from './audio.js'
+import { toEars } from './to-ears.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
 import { encodeWav } from './wav.js'
 
@@ -115,7 +116,7 @@ function createComparison(context, { before, after, report, rate }) {
       playing ??= buffers.map((buffer) => {
         const source = new AudioBufferSourceNode(context, { buffer, loop: true })
         const gain = new GainNode(context, { gain: 0 })
-        source.connect(gain).connect(context.destination)
+        source.connect(gain).connect(toEars(context))
         source.onended = () => gain.disconnect()
         source.start(0, at < buffer.duration ? at : 0)
         return { source, gain }

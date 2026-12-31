@@ -1,7 +1,7 @@
 // Finding an Ardour session and its files: node --test web/ardour.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isArdour, joined, readArdour } from './ardour.js'
+import { isArdour, joined, readArdour, withMidi } from './ardour.js'
 
 function file(path, bytes = 'x') {
   return Object.defineProperty(new File([bytes], path.split('/').at(-1)), 'webkitRelativePath', { value: path })
@@ -26,4 +26,11 @@ test('the two files of a stereo recording become one', () => {
   const { rate, channels } = joined({ rate: 48000, channels: [Float32Array.of(1, 2, 3)] }, { rate: 48000, channels: [Float32Array.of(4)] })
   assert.equal(rate, 48000)
   assert.deepEqual(channels.map((data) => [...data]), [[1, 2, 3], [4, 0, 0]])
+})
+
+test('MIDI files that lie elsewhere come before those of the session', async () => {
+  const { midi } = await readArdour([file('Song/Song.ardour'), file('Song/k.mid', 'abc')])
+  assert.equal(await withMidi(midi, [file('a.wav')]), midi)
+  const both = await withMidi(midi, [file('Other/l.mid', 'de'), file('a.wav')])
+  assert.deepEqual([both.names, [...both.sizes], new TextDecoder().decode(both.bytes)], [['l.mid', 'k.mid'], [2, 3], 'deabc'])
 })

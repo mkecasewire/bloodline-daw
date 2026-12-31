@@ -1,0 +1,34 @@
+namespace drip
+
+test "silver tongue has no foreign tones below the edge of the sample rate" {
+    for (key, playing) in [(93u32, 0.0f64), (94, 0.0), (96, 0.0), (94, 1.0)] {
+        let i = small_with(618.0, 44100.0, [(catalog.DRIP_EFFECTS, 0.0), (catalog.DRIP_VIBRATO, -1.0), (catalog.DRIP_SUSTAIN, 1.0), (catalog.DRIP_PLAYING, playing)])?
+        // It gets there by a slide, or as one of several notes.
+        let _ = i.press(60, 60.0, 0.8, false)
+        let _ = small_play(mut i, 0.1, 44100.0)
+        let _ = i.press(key, key.to_f64(), 0.8, false)
+        i.note_off(60)
+        let _ = small_play(mut i, 0.9, 44100.0)
+        let x = small_play(mut i, 0.1, 44100.0)
+        let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
+        let own = 0.0f64
+        for k in 1..9 { own = std.num.max(own, small_tone(x, hz * k.to_f64(), 44100.0).0) }
+        // Its first harmonic above 22050 Hz folds back between its last one below and the edge.
+        let foreign = 0.0f64
+        let at = std.f64.floor(22050.0 / hz) * hz + 60.0
+        while at < 22050.0 {
+            foreign = std.num.max(foreign, small_tone(x, at, 44100.0).0)
+            at += 8.0
+        }
+        assert own > 0.001 && foreign < own * 0.01
+    }
+}
+
+test "of the mono sounds only silver tongue has the steeper filter" {
+    for (sound, rate, part) in [(618.0f64, 48000.0f32, 1.0f32), (618.0, 96000.0, 0.0), (617.0, 48000.0, 0.0), (619.0, 48000.0, 0.0)] {
+        let i = small_with(sound, rate, [])?
+        let _ = i.press(60, 60.0, 0.8, false)
+        let _ = small_play(mut i, 0.1, rate)
+        assert i.e.funnel.top.part == part
+    }
+}

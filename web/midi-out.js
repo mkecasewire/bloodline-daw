@@ -119,6 +119,12 @@ export function createMidiOut({
 
   // Sending
 
+  /** Remembers what a device was playing as its cable came out: with power of its own, it goes on. */
+  function lose(track) {
+    const pitches = [...track.sounding].filter(([, { until }]) => until >= now()).map(([pitch]) => pitch)
+    if (pitches.length || track.handPedal || track.songPedal) track.hanging ??= { channel: track.channel, pitches }
+  }
+
   function send(track, data, at) {
     try {
       if (at > now()) track.port?.send(data, at)
@@ -126,6 +132,7 @@ export function createMidiOut({
       track.last = Math.max(track.last, at)
     } catch {
       // It was unplugged a moment ago; `connect` hears about that.
+      lose(track)
       track.port = null
     }
   }
@@ -540,6 +547,7 @@ export function createMidiOut({
       if (port !== track.port) {
         // Nothing can be sent to a device that is gone, and one that comes back knows nothing.
         if (track.port) {
+          lose(track)
           lift(track)
           silence(track)
         }
@@ -547,6 +555,12 @@ export function createMidiOut({
         track.sounding.clear()
         track.floors.clear()
         track.sent.clear()
+        if (port && track.hanging) {
+          const { channel, pitches } = track.hanging
+          track.hanging = null
+          for (const pitch of pitches) send(track, [NOTE_OFF | channel, pitch, 0], now())
+          send(track, [CONTROL | channel, 64, 0], now())
+        }
       }
       if (!port && track.wanted && midi) lost.push(track)
     }
