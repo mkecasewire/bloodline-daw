@@ -40,7 +40,7 @@ pub struct Entry {
 priv enum Line { Entry { at: u64 }, Group { name: str } }
 
 /// The most lines a menu or a group may have.
-pub const MOST_LINES: u64 = 13
+pub const MOST_LINES: u64 = 12
 
 // The order is the order in the menus: what is used most, then Edit, Sound, Time, Notes, Export.
 priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
@@ -134,7 +134,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
     (.Clip, "Sound", "Even out…", "Even out…")
-    (.Clip, "Sound", "Correct pitch…", "Correct pitch…")
     (.Clip, "Sound", "Add backing voices…", "Add backing voices…")
     (.Clip, "Sound", "Web effect…", "Web effect…")
     (.Clip, "Sound", "Cut at hits…", "Cut at hits…")
@@ -175,6 +174,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
     (.Clip, "Stretch", "Tempo and pitch…", "Tempo and pitch…")
+    (.Clip, "Stretch", "Correct pitch…", "Correct pitch…")
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
     (.Clip, "Stretch", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "New note clip", "New note clip")

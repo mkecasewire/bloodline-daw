@@ -908,7 +908,7 @@ the voice sings, without a compressor. [More about movement](automation.md)
 
 ## Bring a sung line in tune
 
-Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
+Right-click a clip with one voice and choose **Stretch › Correct pitch…**. Grey bars show the notes as sung,
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
