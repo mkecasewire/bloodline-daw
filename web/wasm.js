@@ -160,8 +160,8 @@ export function planLanesEnd(plan) {
   return end
 }
 
-/** The words of a plan without the lanes that move cells. */
-function withoutCellLanes(words) {
+/** The words of a plan with `place(what, index)` as what each lane moves, and without the lanes for which that is undefined. */
+export function placeLanes(words, place) {
   const lanes = notesAt(words) + words[16] * NOTE_WORDS
   const points = lanes + words[17] * LANE_WORDS
   const kept = [words.subarray(0, lanes)]
@@ -169,13 +169,13 @@ function withoutCellLanes(words) {
   let at = points
   for (let i = lanes; i < points; i += LANE_WORDS) {
     const next = at + words[i + 3] * POINT_WORDS
-    if (!CELL_LANES.includes(words[i])) {
-      kept.push(words.subarray(i, i + LANE_WORDS))
+    const index = place(words[i], words[i + 1])
+    if (index !== undefined) {
+      kept.push([words[i], index, words[i + 2], words[i + 3]])
       keptPoints.push(words.subarray(at, next))
     }
     at = next
   }
-  if (keptPoints.length === words[17]) return words
   const parts = [...kept, ...keptPoints, words.subarray(at)]
   const out = new Float64Array(parts.reduce((sum, part) => sum + part.length, 0))
   let to = 0
@@ -203,7 +203,7 @@ export function mixPlan(plan) {
   words[19] = 0
   words[3] = 0
   words[4] = 0
-  return withoutCellLanes(words)
+  return placeLanes(words, (what, index) => (CELL_LANES.includes(what) ? undefined : index))
 }
 
 let resting = false
