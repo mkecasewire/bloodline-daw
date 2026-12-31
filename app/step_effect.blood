@@ -111,7 +111,7 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let w = steps_width(m)
     let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
     let moves = x.params[catalog.STEP_MOVES.to_u64()]
-    let playing: Option<u64> = if m.clock.playing {
+    let playing: Option<u64> = if m.clock.playing && !m.prefs.calm {
         let step = catalog.step_at(m.playhead(), catalog.STEP_BEATS[x.params[catalog.STEP_LENGTH.to_u64()].to_u64()], x.params[catalog.STEP_SWING.to_u64()])
         .Some(std.f64.rem_euclid(step, n.to_f64()).to_u64())
     } else { .None }

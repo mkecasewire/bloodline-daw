@@ -50,3 +50,26 @@ test "long plugin settings are whole in a saved song and in tracks for another o
     let new = other.add_tracks(std.bytes.of_str(file), [])?
     assert other.track(new[0]) is .Some(x) && other.whole_plugin(x.effects[0]) is .Some(p) && p.state == long
 }
+
+test "a song saved apart has keys for very long settings only, and opens nowhere until they are back" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = "5A1D0C113B7E4F029C6A2D8471E05B93"
+    let a = s.add_plugin(t, id, "A", "", 0) ?? 0
+    let b = s.add_plugin(t, id, "B", "", 0) ?? 0
+    let (short, long) = ("QUJD".repeat(1000), "REVG".repeat(5000))
+    s.set_plugin_state(b, short)
+    assert s.save_apart(false) == s.save()
+    s.set_plugin_state(a, long)
+    let key = s.texts[0].key.clone()
+    let key = if s.settings(key) == long { key } else { s.texts[1].key.clone() }
+    assert s.settings(key) == long
+    let apart = s.save_apart(false)
+    assert apart.contains(key) && apart.contains(short) && !apart.contains(long)
+    assert apart.replace(key, long).replace("\"version\":${VERSION + APART},", "\"version\":$VERSION,") == s.save()
+    let other = Session.new()
+    assert try { other.load(std.bytes.of_str(apart))?; false } catch { LoadError { .. } => true }
+    // Only an undo step has them now.
+    s.set_plugin_state(a, "")
+    assert s.save_apart(false) == s.save() && s.settings(key) == long
+}

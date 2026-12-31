@@ -53,6 +53,9 @@ pub struct CellClip {
     /// How the cell starts when launched on its own.
     @std.Json(omit_empty)
     pub launch: Option<CellLaunch> = .None
+    /// Automation relative to the beginning of this cell.
+    @std.Json(omit_empty)
+    pub lanes: Vec<Lane> = []
     /// What follows it.
     pub then: Option<Then> = .None
     /// As in `Clip`: one of the track colours, if it has its own.
@@ -215,8 +218,9 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let c = s.p.clips[i].clone()
+    let lanes = lanes_for_cell(s.p, c, track)
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
-        id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
+        id, lanes, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
         fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
@@ -230,7 +234,10 @@ pub fn Session.add_cell_clip(mut s: Session, row: u32, track: u32, to_track: u32
     if kind_of(s.p, to_track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    place(mut s.p, [Clip { id, ..clip_of(x, to_track, start) }])
+    let clip = Clip { id, ..clip_of(x, to_track, start) }
+    let end = clip.end(s.p.bpm)
+    if !place_cell_lanes(mut s.p, x, to_track, start, end, 0.0) { s.p = before; return .None }
+    place(mut s.p, [move clip])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 

@@ -44,6 +44,13 @@ export function clockOf(plan) {
 const secondOf = ({ beat: from, second, bpm, rise }, beat) => second + (rise ? (60 / rise) * Math.log1p((rise * (beat - from)) / bpm) : ((beat - from) * 60) / bpm)
 const beatOf = ({ beat, second, bpm, rise }, now) => beat + (rise ? (bpm / rise) * Math.expm1((rise * (now - second)) / 60) : ((now - second) * bpm) / 60)
 
+/** The first whole beat at or after this many seconds, including across a tempo change. */
+export function nextBeat(paces, seconds) {
+  const here = paces.findLast(pace => pace.second <= seconds)
+  const beat = Math.ceil(beatOf(here, seconds))
+  return secondOf(paces.findLast(pace => pace.beat <= beat), beat)
+}
+
 /** The rows for `frames` from frame `at` of the song on, as moves of a plugin. They go after all others. */
 export function clockIn(clock, at, frames, rate) {
   if (!clock) return []

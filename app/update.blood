@@ -26,6 +26,7 @@ priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
 priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
+priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
@@ -349,6 +350,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(SEEK, at)
         }
         .MarkerHome => {
+            m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {
@@ -591,6 +593,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
+        .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm_along(id)
         .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
@@ -662,6 +665,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseSize { percent } => {
             m.menu = .Preferences { page: .Appearance }
             m.ask(USE_SIZE, percent.to_f64())
+        }
+        .UseMotion { motion } => {
+            m.menu = .Preferences { page: .Appearance }
+            m.ask(USE_MOTION, motion.to_f64())
         }
         .UseLanguage { lang } => {
             m.menu = .Preferences { page: .Appearance }

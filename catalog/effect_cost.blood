@@ -40,6 +40,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DUCKER => 10
         FILTER => 9
         BUS_GLUE => 8
+        LARGE_EQ => 8
         VOWEL => 9
         MULTIBAND => 9
         DELAY => 8

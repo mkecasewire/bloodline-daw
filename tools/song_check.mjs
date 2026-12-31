@@ -504,7 +504,7 @@ async function importSet() {
   await page.drop(folder, 700, 300)
   // It has all its recordings beside it. With one missing, this button has another name.
   await click('Import')
-  const p = await stored('the set', p => p.tracks.length === 29)
+  const p = await stored('the set', p => p.tracks.length === 32)
   assert.deepEqual(p.markers.map(m => m.name), ['Intro', 'Verse', 'Hook'], 'Expected the locators as the parts of the song')
   assert.equal(p.rows.length, 3, 'Expected the scenes as rows of the launcher')
   await click('Close')
@@ -556,7 +556,7 @@ async function changeSet() {
 async function recordOver() {
   await press(LANES_X + SET_BAR * 10 + 2, LANES_Y - 8)
   // A bar of count-in comes first.
-  await record('Track 30', 4000)
+  await record('Track 33', 4000)
 }
 
 /** The imported song sounds the same once it is saved and opened again. Its parts come out one by one. */
@@ -568,7 +568,7 @@ async function sameSet() {
   await startOver()
   await page.drop(path, 700, 300)
   await box('Top Loop menu')
-  await stored('the set again', p => p.tracks.length === 30)
+  await stored('the set again', p => p.tracks.length === 33)
   const after = await exported('After set.wav', ['Whole mix', 'Whole song'])
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
 }

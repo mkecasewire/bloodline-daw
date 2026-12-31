@@ -16,10 +16,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [What is heavy?](app) Read more in [Sound problems](sound.md).
 - **Use VST3 plugins on Linux.** The companion now runs on Ubuntu, Fedora and Arch too, with the plugins that are made for Linux. Read how to start
   it and where plugins must lie in [Plugins](plugins.md).
+- **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
+  [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
   Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
+  [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 
 ## 30 December 2026
 
@@ -54,6 +58,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
   record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
+- **Follow playback with less movement.** Choose **Less motion** or follow your computer with **Auto motion**.
+  Underlines show which track buttons are on, and an exclamation mark warns of overload. [Preferences: Appearance](app)
+  Read more in [First song](README.md).
+- **Play a set on stage.** Order saved songs and cue the next one with Space or a pad. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **See the video along the timeline.** Step through pictures, snap clips to cuts and fit the tempo to two moments.
+  [Video](app) Read more in [Files](files.md).
 - **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
   stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
   [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).

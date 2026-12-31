@@ -1,20 +1,21 @@
 // Plays a plan as fast as it can, away from the page, and returns its sound.
 import { Engine } from './engine.js'
 import { chunks } from './wasm.js'
-import { SILENCE, renderMix } from './wav.js'
+import { SILENCE, renderMix, resampleChannels } from './wav.js'
 
 /**
  * Renders a plan through the export path, from frame `first` to the end of what rings on, but at least to second `end`, where
- * its last clip ends. Tracks that it only follows can go on for longer in the plan. `samples` are `[id, channels]`.
+ * its last clip ends. Tracks that it only follows can go on for longer in the plan. `samples` are `[id, channels, sourceRate?]`.
  * Resolves to two channels.
  */
-export async function renderPart({ wasm, rate, plan, samples, first, end }) {
+export async function renderPart({ wasm, rate, plan, samples, first, end, maxFrames }) {
   const engine = new Engine(await WebAssembly.compile(wasm), rate)
-  for (const [id, channels] of samples) {
+  for (const [id, raw, sourceRate = rate] of samples) {
+    const channels = sourceRate === rate ? raw : resampleChannels(raw, sourceRate, rate)
     if (!engine.begin(id, channels.length, channels[0].length)) throw Error('there is not enough memory')
     for (const { at, parts } of chunks(channels)) engine.write(id, at, parts)
   }
-  const { blocks } = await renderMix(engine, plan, rate)
+  const { blocks } = await renderMix(engine, plan, rate, { maxFrames })
   let frames = Math.round(end * rate)
   let from = 0
   for (const block of blocks) {
