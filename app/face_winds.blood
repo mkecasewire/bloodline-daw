@@ -27,7 +27,7 @@ pub fn draw_winds_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     at_place(mut v, 1, 20.0, 44.0) { mut v => v.stack("pipe", ui.Box { w: px(PIPE_W), h: px(PIPE_H) }) { mut v => picture(mut v, "winds-pipe-15", PIPE_BORES * model + bore, 0.0, 0.0, PIPE_W, PIPE_H) } }
     air_panel(mut v, look, 20.0, 275.0, 540.0, 195.0, "Breath and lips")
     air_knobs(mut v, m, x, look, [(catalog.WINDS_BREATH, "Breath"), (catalog.WINDS_TENSION, "Lips"), (catalog.WINDS_NOISE, "Breath noise"), (catalog.WINDS_VIBRATO, "Vibrato"), (catalog.WINDS_LEVEL, "Level")], 24.0, 306.0, 106.0, 74.0)
-    write(mut v, "The wheel changes", 32.0, 437.0, 120.0, 15.0, look.ink, ui.Font.sized(11.0, 0))
+    air_sheet(mut v, 32.0, 437.0, 120.0, 15.0) { mut v => write(mut v, "The wheel changes", 0.0, 0.0, 120.0, 15.0, look.ink, ui.Font.sized(11.0, 0)) }
     air_choice(mut v, m, x, look, catalog.WINDS_WHEEL, ["Vibrato", "Breath"], 150.0, 432.0, 180.0)
     air_panel(mut v, look, 572.0, 275.0, 388.0, 195.0, "Pipe and playing")
     air_knobs(mut v, m, x, look, [(catalog.WINDS_BORE, "Bore"), (catalog.WINDS_BRIGHTNESS, "Brightness"), (catalog.WINDS_ATTACK, "Attack"), (catalog.WINDS_RELEASE, "Release"), (catalog.WINDS_SLUR, "Slur")], 580.0, 300.0, 74.0, 42.0)

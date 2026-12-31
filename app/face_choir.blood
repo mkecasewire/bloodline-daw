@@ -71,9 +71,11 @@ priv fn choir_field(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirL
             }
         })
         let r: f64 = 9.0
-        air_box(mut v, at.0 - r - 5.0, at.1 - r - 5.0, 2.0 * r + 10.0, 2.0 * r + 10.0, r + 5.0, rgb(look.glow).with_alpha(0.28))
-        air_box(mut v, at.0 - r, at.1 - r, 2.0 * r, 2.0 * r, r, rgb(look.ink))
-        air_box(mut v, at.0 - 4.0, at.1 - 4.0, 8.0, 8.0, 4.0, rgb(look.glow))
+        air_sheet(mut v, 0.0, 0.0, MOUTH_W, MOUTH_H) { mut v =>
+            air_box(mut v, at.0 - r - 5.0, at.1 - r - 5.0, 2.0 * r + 10.0, 2.0 * r + 10.0, r + 5.0, rgb(look.glow).with_alpha(0.28))
+            air_box(mut v, at.0 - r, at.1 - r, 2.0 * r, 2.0 * r, r, rgb(look.ink))
+            air_box(mut v, at.0 - 4.0, at.1 - 4.0, 8.0, 8.0, 4.0, rgb(look.glow))
+        }
         v.on_input(|move e| {
             e.rect.w = VOWEL_WAY.to_f32()
             e.rect.h = high.to_f32()
@@ -133,7 +135,7 @@ priv fn choir_movement(mut v: ui.View<Msg>, m: Model, x: session.Device, look: A
     air_knobs(mut v, m, x, look, [(catalog.VOICES_VIBRATO, "Amount"), (catalog.VOICES_RATE, "Rate"), (catalog.VOICES_DELAY, "Delay"), (catalog.VOICES_DRIFT, "Drift")], 24.0, 386.0, 108.0, 70.0)
     air_panel(mut v, look, 472.0, 356.0, 488.0, 144.0, "Playing")
     air_knobs(mut v, m, x, look, [(catalog.VOICES_VELOCITY, "Velocity"), (catalog.VOICES_VELOCITY_VOWEL, "To vowel"), (catalog.VOICES_WHEEL_VOWEL, "Wheel vowel"), (catalog.VOICES_SLIDE, "Vowel slide"), (catalog.VOICES_GLIDE, "Glide")], 478.0, 396.0, 76.0, 44.0)
-    write(mut v, "One voice", 862.0, 396.0, 92.0, 15.0, look.ink, ui.Font.aligned(11.0, 0, .Center))
+    air_sheet(mut v, 862.0, 396.0, 92.0, 15.0) { mut v => write(mut v, "One voice", 0.0, 0.0, 92.0, 15.0, look.ink, ui.Font.aligned(11.0, 0, .Center)) }
     air_choice(mut v, m, x, look, catalog.VOICES_ONE_VOICE, ["Off", "On"], 866.0, 418.0, 84.0)
 }
 
@@ -167,9 +169,16 @@ priv fn air_box(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, radius: f64
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: colour, radius: radius.to_f32() })
 }
 
+/// A place of its own for what is painted, because a container paints nothing any more once something stands in it. No two begin at one point.
+priv fn air_sheet(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    at_place(mut v, 1000000 + 1000 * x.to_u64() + y.to_u64(), x, y) { mut v => v.stack("sheet", ui.Box { w: px(w), h: px(h) }) { mut v => v.decorative(); body(mut v) } }
+}
+
 priv fn air_panel(mut v: ui.View<Msg>, look: AirLook, x: f64, y: f64, w: f64, h: f64, title: str) {
-    air_box(mut v, x, y, w, h, 8.0, rgb(look.panel))
-    write(mut v, title, x + 12.0, y + 9.0, w - 24.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    air_sheet(mut v, x, y, w, h) { mut v =>
+        air_box(mut v, 0.0, 0.0, w, h, 8.0, rgb(look.panel))
+        write(mut v, title, 12.0, 9.0, w - 24.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    }
 }
 
 /// Knobs side by side, `each` pixels apart.

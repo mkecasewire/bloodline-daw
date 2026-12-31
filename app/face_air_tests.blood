@@ -39,6 +39,8 @@ test "every setting of Voices can be reached in its window" {
         air_found(mut r, [(catalog.VOICES_ONE_VOICE, "Off")], 2, mut found)
     }
     assert found.all({ x => x })
+    let text = painted_text(r)
+    for word in ["Vowel steps", "Playing", "One voice"] { assert text.contains(word) }
 }
 
 test "every setting of Winds and brass can be reached in its window" {
@@ -46,6 +48,8 @@ test "every setting of Winds and brass can be reached in its window" {
     let found = Vec.filled(catalog.param_count(catalog.WINDS).to_u64(), false)
     air_found(mut r, [(catalog.WINDS_MODEL, "Reed"), (catalog.WINDS_WHEEL, "Vibrato")], 1, mut found)
     assert found.all({ x => x })
+    let text = painted_text(r)
+    for word in ["Breath and lips", "Pipe and playing", "The wheel changes"] { assert text.contains(word) }
     r.press_button("Lips")
     assert r.m.song.device(edited(r)) is .Some(x) && x.params[catalog.WINDS_MODEL.to_u64()] == 2.0
     let (x, y, w, h) = r.control("Tension")
