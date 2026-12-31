@@ -32,7 +32,7 @@ from top to bottom, and always before the effects on the sound.
 
 ## Scale: stay in a scale
 
-Open **FX** on the track, press **+ Add** and choose **Notes: Scale**. Choose the **Tonic** and the **Scale**, and every wrong
+Open **FX** on the track, press **+ Add** and choose **Notes › Scale**. Choose the **Tonic** and the **Scale**, and every wrong
 key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a VST3 instrument.
 Clips keep the notes you wrote, so you can change or remove the scale at any time.
 
@@ -43,7 +43,7 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 
 ## Step pattern: rhythms and melodies in steps
 
-Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
+Add **Notes › Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
 and VST3 instruments play the same pattern.
 
 - **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
@@ -68,7 +68,7 @@ a value, and Delete makes a rest. Automation can move the settings on the left, 
 The effect on notes **Rhythm** plays the chords you hold in a rhythm, all their notes together. The notes in your clips stay long and
 easy to change.
 
-1. Open **FX** on the track, press **+ Add** and choose **Notes: Rhythm**.
+1. Open **FX** on the track, press **+ Add** and choose **Notes › Rhythm**.
 2. Choose a **Rhythm**, from **Offbeats** and **Reggae skank** to **Tresillo**, **Bossa nova** and **Two-step garage**. **Waltz** suits
    bars of 3/4, **Six-eight** and **Twelve-beat bell** suit 6/8 and 12/8, and **Seven-eight** suits 7/8.
 3. **Length** makes the hits short or long. **Accents** says how much softer the other hits are, and **Swing** delays every
@@ -88,7 +88,7 @@ exactly in time.
 Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes
 small differences in time, strength and length. The notes in your clips stay as they are.
 
-1. Open **FX** on the track, press **+ Add** and choose **Notes: Human touch**.
+1. Open **FX** on the track, press **+ Add** and choose **Notes › Human touch**.
 2. Set **Strum**, the time from the first to the last note of a chord. At 0 the notes start together.
 3. Choose a **Stroke**: **Upwards** from the lowest note, **Downwards** from the highest, or **In turn**.
 4. **Getting faster** brings the later notes closer together. **Getting louder** lets a strum begin softer, or end softer below 0.
@@ -106,7 +106,7 @@ ended, the notes that still wait play at once, so two chords never mix. All sett
 
 ## Hold: keep a chord while you play on
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes: Hold**. Play a chord and let go: it goes on, and your hands
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Hold**. Play a chord and let go: it goes on, and your hands
 are free to turn knobs or play a melody. It works for clips, the launcher and what you play. **Kind of hold** has three choices:
 
 - **Until next chord** keeps notes until you play new ones after you let go of all keys. While a key is still down, new
@@ -122,7 +122,7 @@ arrangement, held notes go on at most to the end of the track's last clip, and i
 
 ## Which notes: choose what plays
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Which notes**. It works for clips, the launcher and
 what you play, before any instrument. The clips keep all their notes.
 
 - **Lowest key** and **Highest key** let a part of the keyboard through. With two tracks, a bass can have the left hand and a
@@ -140,7 +140,7 @@ Each round of a loop, or of a clip in the launcher, plays the same notes.
 
 ## Canon: let a melody answer itself
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Canon**. Play one line, and other voices come after it with
 the same line, as in a round. It works for clips, the launcher and what you play. The clips keep only the notes you wrote.
 
 Each of the three voices has four settings, and is silent while its **Level** is 0%:

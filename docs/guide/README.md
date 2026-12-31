@@ -76,17 +76,15 @@ your song. You can send this mix to anyone with a WAV player.
 
 ## Words you will meet
 
-| Word | What it is |
-| --- | --- |
-| Project menu | The menu behind the name of the song at the top left. |
-| Track | One row of the song, such as the drums or a voice, with its own volume and effects. |
-| Clip | A coloured block on a track. It plays a recording or a list of notes. |
-| Name strip | The narrow strip along the top of a clip. Click it to select the clip, and drag it to move the clip. |
-| Ruler | The numbered line above the tracks. It counts the bars. |
-| Start marker | The place where **Space** begins to play. Click the ruler to move it. |
-| Playhead | The red line that moves while the song plays. |
-| Lane | A thin row below a track. It draws how one control moves during the song. |
-| Main | The last stop for all tracks, and what you export. |
+- **Project menu.** The menu behind the name of the song at the top left.
+- **Track.** One row of the song, such as the drums or a voice, with its own volume and effects.
+- **Clip.** A coloured block on a track. It plays a recording or a list of notes.
+- **Name strip.** The narrow strip along the top of a clip. Click it to select the clip, and drag it to move the clip.
+- **Ruler.** The numbered line above the tracks. It counts the bars.
+- **Start marker.** The place where **Space** begins to play. Click the ruler to move it.
+- **Playhead.** The red line that moves while the song plays.
+- **Lane.** A thin row below a track. It draws how one control moves during the song.
+- **Main.** The last stop for all tracks, and what you export.
 
 ## Try one thing
 
