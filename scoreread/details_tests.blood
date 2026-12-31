@@ -1,0 +1,90 @@
+/// Chord symbols, growing loudness, ornaments, fermatas and jumps in words.
+namespace scoreread
+
+priv fn chord_mark(root: str, kind: str, more: str) -> str { "<harmony><root><root-step>${root[0..1]}</root-step>${if root.len() > 1 { "<root-alter>${if root[1..] == "#" { 1i32 } else { -1i32 }}</root-alter>" } else { "" }}</root><kind>$kind</kind>$more</harmony>" }
+priv fn degree(value: u64, alter: i64, kind: str) -> str { "<degree><degree-value>$value</degree-value><degree-alter>$alter</degree-alter><degree-type>$kind</degree-type></degree>" }
+priv fn wedge(kind: str) -> str { "<direction><direction-type><wedge type=\"$kind\"/></direction-type></direction>" }
+priv fn in_words(text: str) -> str { "<direction><direction-type><words>$text</words></direction-type></direction>" }
+priv fn sign(name: str) -> str { "<direction><direction-type><$name/></direction-type></direction>" }
+priv fn with_ornament(xs: str) -> str { "<notations><ornaments>$xs</ornaments></notations>" }
+priv fn flute(bars: str) -> str { score(FLUTE, [bars.clone()]) }
+
+priv fn named(m: Music) -> str {
+    let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    std.text.join(["${round2(c.beat)}+${round2(c.length)}:${names[c.root.to_u64()]}${c.kind}${if c.bass == c.root { "" } else { "/${names[c.bass.to_u64()]}" }}" for c in m.chords], " ")
+}
+
+priv fn loudness(m: Music) -> Vec<u8> { [n.velocity for n in m.song.tracks[0].notes] }
+
+test "chord symbols with a bass, extensions, an end and a repeat" {
+    let first = "<measure>$IN_FOUR${chord_mark("Bb", "major-seventh", "<bass><bass-step>D</bass-step></bass>")}${note("C4 4", "")}${chord_mark("F#", "half-diminished", "")}${note("D4 4", "")}</measure>"
+    let second = "<measure>${chord_mark("G", "suspended-fourth", degree(7, 0, "add"))}${note("E4 4", "")}<harmony><kind>none</kind></harmony>${note("F4 4", "")}$AGAIN</measure>"
+    let m = music(flute("$first$second"))?
+    assert named(m) == "0+2:A#maj7/D 2+2:F#m7b5 4+2:G7sus4 8+2:A#maj7/D 10+2:F#m7b5 12+2:G7sus4" && m.left_out.is_empty()
+    // The same in other words, and what we have no name for comes in simpler.
+    let more = "${chord_mark("C", "dominant", "${degree(4, 0, "add")}${degree(3, 0, "subtract")}")}${note("C4 1", "")}${chord_mark("C", "major", degree(9, 0, "add"))}${note("C4 1", "")}${chord_mark("C", "minor-13th", "")}${note("C4 1", "")}${chord_mark("C", "dominant", degree(5, -1, "alter"))}${note("C4 1", "")}${chord_mark("C", "Tristan", "")}"
+    let odd = music(flute("<measure>$IN_FOUR$more</measure>"))?
+    assert named(odd) == "0+0.5:C7sus4 0.5+0.5:Cadd9 1+0.5:Cm9 1.5+0.5:C7" && std.text.join(odd.left_out, "; ") == "1 chord symbol; 2 chord symbols' added notes"
+    // A clarinet's part, and the same chord in two parts counts once.
+    let lower = "<measure><attributes><divisions>2</divisions><transpose><chromatic>-2</chromatic></transpose></attributes>${chord_mark("D", "dominant", "")}${note("D4 8", "")}</measure>"
+    let two = "$FLUTE<score-part id=\"P2\"/>"
+    assert named(music(score(two, [lower.clone(), "<measure>$IN_FOUR${chord_mark("C", "dominant", "")}${note("C4 8", "")}</measure>"]))?) == "0+4:C7"
+}
+
+test "crescendos go from mark to mark, over bars and back" {
+    let up = "<measure>$IN_FOUR${mark("p")}${wedge("crescendo")}${note("C4 4", "")}${note("D4 4", "")}</measure><measure>${note("E4 4", "")}${note("F4 4", "")}${wedge("stop")}</measure>"
+    let down = "<measure>${mark("f")}${note("C4 2", "")}${wedge("diminuendo")}${note("D4 2", "")}${note("E4 2", "")}${wedge("stop")}${note("F4 2", "")}</measure>"
+    assert loudness(music(flute("$up$down"))?) == [42, 55, 67, 80, 92, 92, 83, 74]
+    // A word reaches to the next mark, and without one it is named.
+    let word = "<measure>$IN_FOUR${mark("p")}${in_words("cresc. molto")}${note("C4 4", "")}${note("D4 4", "")}</measure><measure>${mark("f")}${note("E4 8", "")}</measure>"
+    let m = music(flute(word))?
+    assert loudness(m) == [42, 67, 92] && m.left_out.is_empty()
+    assert music(flute("<measure>$IN_FOUR${in_words("dim.")}${note("C4 8", "")}</measure>"))?.left_out == ["1 crescendo or diminuendo without an end"]
+}
+
+test "arpeggios roll over both staves and end together" {
+    let roll = "<notations><arpeggiate/></notations>"
+    let m = music(flute("<measure>$IN_FOUR${note("E4 8", roll)}${note("G4 8", "<chord/>$roll")}<backup><duration>8</duration></backup>${note("C3 8", roll)}</measure>"))?
+    assert shown(m, 0) == "0+4:48 0.1+3.9:64 0.2+3.8:67" && m.left_out.is_empty()
+    let falls = "<notations><arpeggiate direction=\"down\"/></notations>"
+    assert shown(music(flute("<measure>$IN_FOUR${note("E4 8", falls)}${note("G4 8", "<chord/>$falls")}</measure>"))?, 0) == "0+4:67 0.1+3.9:64"
+}
+
+test "trills, mordents and turns become notes of the key" {
+    // In D, the note over E is F sharp, and a sign over the trill can say F.
+    let in_d = "<attributes><divisions>2</divisions><key><fifths>2</fifths></key></attributes><sound tempo=\"125\"/>"
+    let m = music(flute("<measure>$in_d${note("E4 2", with_ornament("<trill-mark/><wavy-line type=\"start\"/>"))}${note("E4 2", with_ornament("<trill-mark/><accidental-mark>natural</accidental-mark>"))}</measure>"))?
+    assert shown(m, 0) == "0+0.2:64 0.2+0.2:66 0.4+0.2:64 0.6+0.2:66 0.8+0.2:64 1+0.2:64 1.2+0.2:65 1.4+0.2:64 1.6+0.2:65 1.8+0.2:64" && m.left_out.is_empty()
+    let brief = music(flute("<measure>$in_d${note("D4 2", with_ornament("<mordent/>"))}${note("D4 2", with_ornament("<inverted-mordent/>"))}${note("D4 2", with_ornament("<turn/>"))}</measure>"))?
+    assert [n.pitch for n in brief.song.tracks[0].notes] == [62, 61, 62, 62, 64, 62, 64, 62, 61, 62]
+}
+
+test "a fermata takes twice the time and leaves the bars where they are" {
+    let held = "<notations><fermata/></notations>"
+    let m = music(flute("<measure>$IN_FOUR<sound tempo=\"100\"/>${note("C4 6", "")}${note("D4 2", held)}</measure>${bar("", "E4 8", "")}"))?
+    assert [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 100.0), (3.0, 50.0), (4.0, 100.0)] && shown(m, 0) == "0+3:60 3+1:62 4+4:64" && m.left_out.is_empty()
+    // One holds a whole bar, the other only its last beat. There is no tempo in the file.
+    let two = "$FLUTE<score-part id=\"P2\"/>"
+    let both = music(score(two, ["<measure>$IN_FOUR${note("C4 8", held)}</measure>", "<measure>$IN_FOUR${note("C4 4", "")}${note("C4 2", "")}${note("D4 2", held)}</measure>"]))?
+    assert [(t.beat, t.bpm) for t in both.song.tempos] == [(0.0, 120.0), (3.0, 60.0)]
+}
+
+test "jumps in English and Italian words, with repeats and a coda together" {
+    for (leave, back) in [("To Coda", "D.S. al Coda"), ("al Coda", "Dal Segno al Coda"), ("to 𝄌", "D. S. al 𝄌")] {
+        let bars = "${bar("$IN_FOUR$BEGIN", "C4 8", AGAIN)}${bar("${sign("segno")}$BEGIN", "D4 8", AGAIN)}${bar("", "E4 8", in_words(leave))}${bar("", "F4 8", in_words(back))}${bar(in_words("Coda"), "G4 8", "")}"
+        let m = music(flute(bars))?
+        assert letters(m) == "CCDDEFDEG" && m.left_out.is_empty()
+    }
+    let fine = "${bar(IN_FOUR, "C4 8", in_words("Fine"))}${bar("", "D4 8", in_words("Da Capo al Fine"))}${bar("", "E4 8", "")}"
+    assert letters(music(flute(fine))?) == "CDC"
+    // The same sign twice, without "to". The Fine is not for this jump, but for the one after the coda.
+    let twice = "${bar(IN_FOUR, "C4 8", in_words("Fine"))}${bar("", "D4 8", sign("coda"))}${bar("", "E4 8", in_words("D.C. al Coda"))}${bar(sign("coda"), "F4 8", in_words("D.C. al Fine"))}"
+    assert letters(music(flute(twice))?) == "CDECDFC"
+}
+
+test "a jump that leads nowhere ends the piece and is named" {
+    let nowhere = music(flute("${bar(IN_FOUR, "C4 8", in_words("To Coda"))}${bar("", "D4 8", in_words("D.C. al Coda"))}${bar("", "E4 8", "")}"))?
+    assert letters(nowhere) == "CDC" && nowhere.left_out == ["1 jump to a sign that is missing"]
+    let unsigned = music(flute("${bar(IN_FOUR, "C4 8", in_words("Dal Segno"))}${bar("", "D4 8", "")}"))?
+    assert letters(unsigned) == "C" && unsigned.left_out == ["1 jump to a sign that is missing"]
+}
