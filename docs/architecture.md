@@ -45,7 +45,9 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
+| `ride/` | Blood package, builds `ride.wasm`, also used by the app | the loudness of a voice over time, its phrases, and the level lines that even them out |
 | `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
+| `voice/` | Blood package, builds `voice.wasm` | finding pops, breaths and mouth clicks in a voice and turning them down |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -259,6 +261,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
   pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
+- Version 82 has more tables for Wavetable, from 21 on; 20 stays the recording. A macro keeps shares of a slider, so those of older
+  songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
 - `Session` keeps the list of an import (`imported`, since version 56, at most 65,536 bytes of text) outside `Project` too. Each
@@ -324,9 +328,11 @@ without new project fields or a new plan version.
 | 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
 | 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
 | 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
+| 45 | Harshness | Strength, sticks out by, widest peak, works from, works up to, hear what goes, mix, lows, mids, highs, attack, release, middle and sides |
 | 43 | Vowels | Vowel, voice, movement, from, to, time, sharpness, head size, drive, mix, path, loud at, attack, release, output |
 | 46 | Width | Amounts by pitch, time, tone and phase, middle below, widen above, turn, narrow if too wide, mix, pitch difference, time difference, widen up to |
 | 39 | Glue | Threshold, ratio, attack, release, makeup, mix, the most it turns down, low cut on what it hears, mid/side, colour |
+| 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -336,10 +342,11 @@ without new project fields or a new plan version.
 | 123 | Accordion | Register, beating, bellows, brightness, shake, per beat, hands open, bend down, wheel, key click, air, attack, release, velocity, level |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
+| 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
 | 117 | Chip | Wave, pulse width, list, smooth edges, attack, decay, sustain, release, level, hold, 60 Hz clock, short noise, one voice, glide, velocity, vibrato, its speed and delay, steps of the own list and where it goes back to, then 16 pitches, 16 levels and 16 pulse widths of the own list, and the 32 places of the drawn wave |
 | 116 | Harmonics | A to B, movement, speed, then brightness, odd to even, spread, comb and noise for A and again for B, damping, attack, release, velocity, level |
 
-Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
+Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
 A chain containing Room allows up to 10.25 seconds of silence before resting, to retain late taps.
 
@@ -353,6 +360,9 @@ Dry and wet levels change without rebuilding the response. Only these two can be
 Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
 as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
 shows no such needle.
+
+Harshness (45) works on windows of about 43 ms (2,048 frames at 44.1 and 48 kHz) and is late by a window and a quarter. It counts as an
+effect that turns down.
 
 Freeze and blur (37) works on windows of 1,024 to 8,192 frames, with the transform of `convolve/`. It is always 10,240 frames
 late, whatever the window, because only a whole plan lines the tracks up. The work for a window is spread over the time until
@@ -390,6 +400,11 @@ its notes each time and written back as notes, so nothing more is saved; a clip 
 The drum synth (114) shares the keys, choke groups and rules for hits with the drum machine: `catalog.is_drums` is true for both.
 Each pad has one voice, worked out by one recipe per model (`synth/drum_synth.blood`), and its presets are kits. What differs between
 two equal hits comes from how often that pad was hit, so exports, frozen tracks and split drums repeat it.
+The acoustic drums (118) are `catalog.is_drums` too, but their settings belong to the whole kit, so `catalog.has_pads` is false for them
+and they cannot be split. `synth/acoustic_kit.blood` gives each hit up to 32 ringing modes, four at a time in SIMD: those of a round
+membrane for skins, evenly spread ones and noise for metal. The microphones above hear the hits through one shared delay, whose cells
+are whole numbers so that the order of adding never matters, and the room is one shared network of eight delays. `silence` fades both.
+They play the General MIDI keys 35 to 59 but 54, 56 and 58.
  The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
@@ -571,6 +586,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
   share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars.
+- `session/part_order.blood`: `song_parts` lists the named parts and `order_parts` puts them in another order, as `ripple` moves time.
+  Parts that stay side by side move as one piece. Everywhere else clips are cut at the border and get a fade of 10 ms. A video stays.
 - `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. A trim takes away what lies
   under the piece that it cuts off, and a split changes nothing. It takes the curve
   under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
@@ -698,7 +715,7 @@ bl_skip_late(h, on: bool) -> bool                whole plans from now on leave o
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
-bl_watch(h, device: u32) -> bool                 measures what one effect does, from nothing, or none for 0
+bl_watch(h, device: u32) -> bool                 measures what one effect does, or where a Sampler or Granular plays, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_view(h, sources: [u32]) -> bool               measures up to two tracks after their level, 0 for Main, and no others; one that stays goes on
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
@@ -1063,6 +1080,8 @@ loudness before and after over three seconds, −120 until those have passed; th
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
+For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
+Nothing is written while it is silent.
 
 `bl_viewed` writes for the Meters panel: the track, 0 for Main; the seconds measured; loudness now, over three seconds and
 since the start of the song, and its range; true peak; correlation; level left and right; the strongest tone in Hz, 0 without
@@ -1126,6 +1145,8 @@ app_effect_arg(h) -> f64                         argument of the effect just ret
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
+app_sample_wanted(h, mut out: [f64]) -> u32      3: the recording, first frame and frames that request 280 asks for
+app_sample_lent(h, sample: u32, from: u32, left: [f32], right: [f32]) -> bool    its audio; right is empty for mono
 app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants measured, for bl_view; empty while it is closed
 app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
 app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
@@ -1133,6 +1154,8 @@ app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 wh
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
 app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
+app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare or make mono as JSON, after request 296; 0 for nothing
+app_tidy_done(h, ids: [u32]) -> bool             ends it: with the files that have two equal sides, or pairs of a file and its mono copy
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
@@ -1162,6 +1185,8 @@ app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inacti
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
+app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open panel
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1323,7 +1348,7 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
-app_export_film(h, seconds: f64, note: [u8])     how long the song's video is; 0 with the reason if it cannot be exported
+app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
@@ -1338,10 +1363,10 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings`,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
-`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files (0) or sheet music (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -1398,6 +1423,14 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 0..1, and `app_align_apply` moves the target clips in one undo step without stretching, or none if one of them does not fit
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
+
+Even out: `276` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
+`277` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
+what it plays, in the same order (`app_ride_levels`). For the song it renders the plan twice, without the devices of the main track:
+the track alone after its fader, and everything else (`app_ride_song`, from the start of the song). `app_ride_progress` reports
+0..1, or −1 for a failure. The phrases and lines are made in the app by `ride.even_out`, again after every change of a setting, and
+drawn over the clips until `app/ride.blood` applies them with `Session.set_level_line`. A clip that needs more points than a line may
+have is split in pauses in the same undo step.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -1762,6 +1795,15 @@ it: then it is switched off. A frozen track keeps its effects. `MixGaps` names w
 gives the song from before. Effect `250` has `web/mixes.js` do the job of `app_mix_job`: it puts each mix into the song with
 `app_mix_show`, renders it as an export does, and answers with `app_mix_done`. `Session.turn_down` lowers the louder one in the plan only.
 
+## Tidying up
+
+`Session.messes` finds what a song has too much of: empty tracks, returns without a send, clips that are never heard, effects that are off
+or leave the sound as it is, and gaps and overlaps under 5 ms. Nothing with automation, nothing that another track follows and nothing on a
+frozen track is among it. `Session.tidy` does everything that was chosen in one step, and first looks again whether it is still so.
+`app/track_kinds.blood` guesses what a track is from names, files, the instrument and the notes; nothing listens to the sound.
+`app/tidy.blood` holds the window. Effect `296` has `web/tidy.js` do the job of `app_tidy_job`: it finds stereo files with the same on both
+sides, and when one is ticked it makes a mono copy, before `app_tidy_done` changes the song.
+
 ## A song from a loop
 
 `patterns/song_plans.blood` has the plans: the parts, how long each is beside the others, and which kinds of tracks play in it. It
@@ -1781,6 +1823,8 @@ written, so that the song stays one undo step.
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
 that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
 `between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
+Effect `279` stops the hi-hat (0), previews a bar (1) or opens the groove library (2). A saved groove holds
+one bar of hits in beats and their strengths. The library lives in the browser, outside the project.
 The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
 
 `Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and
@@ -2189,6 +2233,26 @@ that is steady on both sides, as in a held note, goes on with its own phase, ben
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
 `app_paint_view`. After a job it shows the result.
 
+### Tidy a voice
+
+`app/voice_clean.blood` holds the panel "Tidy a voice…", `web/voice-worker.js` its worker, and `voice/` the work:
+
+```
+voice_new(rate: u32, stereo: bool, frames: u32) -> u64          0 if refused; close every other handle
+voice_feed(handle: u64, left: [f32], right: [f32]) -> bool      the next piece; right is empty for mono
+voice_step(handle: u64, frames: u32) -> f64                     listens on; the part done, 1 at the end, -1 for a bad handle
+voice_marks(handle: u64, mut out: [f64]) -> u32                 1 if unsure, then kind, first frame and end of each mark
+voice_turn(handle: u64, gains: [f64]) -> bool                   one gain for each mark, 0 for gone to 1 for as it was
+voice_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool
+voice_close(handle: u64) -> bool
+```
+
+The kinds are 0 pop, 1 breath and 2 click. A pop is a burst of up to 150 ms below 150 Hz. A breath is noise of at least 140 ms, quieter than the voice,
+with less above 3 kHz than an s, sh or f. A click is over within 8 ms. The settings of the `voice` job hold a gain for each kind, the
+numbers of the marks to leave alone (`leave`), and in `hear` the part in view. The worker finds the marks anew each time; the same clip gives
+the same ones. Its `notes` go to `app_voice_found`, in seconds of the clip. Of a pop only the lowest sounds are turned down, of a
+click only what lies above 800 Hz.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
@@ -2442,6 +2506,9 @@ is imported. `web/video.js` follows each report of the engine, plus the output l
 three files in a database of their own, by name and size, and only if at least as much room is left. Without the file the
 window asks for it by name. A closed window and its place are settings of the browser.
 
+For WebM, `film` is "opus". `web/webm.js` indexes picture blocks by their places in the file, even in open-ended clusters,
+and writes them beside the Opus packets from `web/encode.js`, keeping the encoder delay and trimming the last packet.
+
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before
@@ -2586,9 +2653,17 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
   attack, then falls that are fast at first. Only Granular falls evenly, as its engine does.
 - `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
 - `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
+- `app/synth_view.blood` is the panel of the Synth. It puts the sections on two lines in a tall panel, and its waves repeat the formulas of
+  `add_wave` in `synth/analog.blood`: change both together.
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
+- The Sampler and Granular draw their recording with one function, in `app/sampler_view.blood`: from the kept peaks, or from the audio when at most
+  131,072 frames show. The app has no audio of its own, so it asks the host for a piece with request 280, for a close look and for the zero
+  crossings beside a handle (at most 12,288 frames). `app_sample_wanted` says which; `app_sample_lent` takes it and refuses any other.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- `app/wavetable_view.blood` keeps the place of every control in `wave_spots`, so that a source dragged from the strip (`Area.Source`) finds the one
+  under the pointer. Names, groups and harmonics of the tables come from `catalog/wave_tables.blood`. A new table in `synth/` needs a line and its
+  harmonics there; without them it is listed by its number and has no picture. A test in `engine/` compares picture and sound.
 - `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
   operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.

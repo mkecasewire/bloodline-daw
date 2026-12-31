@@ -180,6 +180,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
     }
@@ -200,6 +201,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
             return
         }
         if grab is .Strip { id } { m.start_edit(.Track { id }); return }
+        if grab is .Setting { id, index, strip: _ } && m.reset_point(id, index) { return }
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Pattern { id, ways } && m.step_under(id, ways, t.x, t) is .Some(index) { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
@@ -626,6 +628,7 @@ priv fn release(mut m: Model, t: Touch) {
     if d.grab is .ChordPad { .. } { m.lift_chord_pad() }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
+        if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
         if !t.alt {
@@ -685,6 +688,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
+        .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
 }

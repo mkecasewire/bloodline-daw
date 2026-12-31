@@ -1,0 +1,381 @@
+/// Turns down narrow bands that stick out of their neighbours, for as long as they do.
+///
+/// Windows of about 43 ms overlap by three quarters. One complex Fourier transform carries both channels. The level of each
+/// bin is compared with the loudest of its neighbours, those further away than half the widest peak; the further away one is,
+/// the less it counts, by 10 dB for each octave. So a tone in noise sticks out, but the tones of a chord do not: each has others
+/// beside it that are about as loud. What sticks out by more than the setting says is turned down by the rest, up to the strength.
+///
+/// The work for a window is spread evenly over the time until the next one, as in `spectral.blood`.
+namespace fx
+
+priv const SOFTEN_TICK: u64 = 32
+/// What a neighbour an octave away counts less, in dB.
+priv const SOFTEN_SLOPE: f64 = 10.0
+/// Bins on either side that a single tone fills with the window used here, and one more as three are added up.
+priv const SOFTEN_LOBE: u64 = 5
+/// Below this level of a tone nothing is compared, in dB.
+priv const SOFTEN_QUIET: f64 = -90.0
+/// dB for one step of the logarithm of a power to base 2.
+priv const SOFTEN_STEP: f32 = 3.0103
+/// Where the lows end and the highs begin.
+priv const SOFTEN_LOW_HZ: f64 = 1500.0
+priv const SOFTEN_HIGH_HZ: f64 = 6000.0
+
+priv const SOFTEN_LOAD: u64 = 0
+priv const SOFTEN_FORWARD: u64 = 1
+priv const SOFTEN_LEVELS: u64 = 2
+priv const SOFTEN_BELOW: u64 = 3
+priv const SOFTEN_ABOVE: u64 = 4
+priv const SOFTEN_CUT: u64 = 5
+priv const SOFTEN_INVERSE: u64 = 6
+priv const SOFTEN_ADD: u64 = 7
+priv const SOFTEN_STAGES: u64 = 8
+/// About what one item of each stage costs: a frame, a butterfly or a bin.
+priv const SOFTEN_COST: [u64; 8] = [2, 3, 10, 14, 8, 14, 3, 3]
+
+/// What is known of each bin of left and right together, of the middle, or of the sides.
+priv struct SoftenSide {
+    /// The logarithm of the power of a bin and the two beside it. That sum is the same wherever a tone lies between them.
+    level: Vec<f32>
+    /// The loudest so far from below, less the slope.
+    below: Vec<f32>
+    /// The loudest so far from above, for the bins from here on.
+    above: Vec<f32>
+    /// First the power of each bin, then how far it sticks out; and how far it is turned down now, in dB.
+    want: Vec<f32>
+    cut: Vec<f32>
+}
+
+/// The settings of the window that is being worked on.
+@derive(Copy)
+priv struct SoftenPlan {
+    /// The frame after its last one.
+    end: u64 = 0
+    apart: bool = false
+    attack: f32 = 1.0
+    release: f32 = 1.0
+}
+
+priv struct Soften {
+    rate: f64
+    size: u64
+    /// The power added to every bin.
+    quiet: f32
+    values: [f64; 13] = [0.0; 13]
+    mix: Glide = Glide {}
+    hear: Glide = Glide {}
+    frame: u64 = 0
+    wait: u64 = 0
+    in_l: Vec<f32>
+    in_r: Vec<f32>
+    out_l: Vec<f32>
+    out_r: Vec<f32>
+    window: Vec<f32>
+    roots: Vec<convolve.Pair>
+    /// The place of each bin in the order of the transform.
+    order: Vec<u64>
+    /// What a neighbour loses on the way from the lowest bin to each bin.
+    slope: Vec<f32>
+    bins: Vec<convolve.Pair>
+    a: SoftenSide
+    b: SoftenSide
+    /// The most each bin may be turned down, and its next neighbour on either side.
+    limit: Vec<f32>
+    low: Vec<u64>
+    high: Vec<u64>
+    /// The settings that `limit`, `low` and `high` were made for.
+    made_for: [f64; 7] = [-1.0; 7]
+    /// They are made anew with this window.
+    fresh: bool = false
+    plan: SoftenPlan = SoftenPlan {}
+    counts: [u64; 8]
+    total: u64
+    done: u64 = 0
+    stage: u64 = SOFTEN_STAGES
+    place: u64 = 0
+    /// The furthest any bin is turned down, in the window being worked on and in the one before.
+    most: f32 = 0.0
+    shown: f32 = 0.0
+}
+
+priv fn soften_side(bins: u64) -> SoftenSide {
+    let none = Vec.filled(bins, 0.0f32)
+    SoftenSide { level: none.clone(), below: none.clone(), above: none.clone(), want: none.clone(), cut: move none }
+}
+
+priv fn new_soften(rate: f64) -> Soften {
+    let bits = std.num.clamp(std.f64.round(std.f64.log2(rate * 0.0427)), 8.0, 13.0).to_u64()
+    let size = 1u64 << bits
+    let bins = size / 2 + 1
+    let ring = Vec.filled(2 * size, 0.0f32)
+    let counts = [size, bits * (size / 2), bins, bins, bins, bins, bits * (size / 2), size]
+    let total = 0u64
+    for i in 0..SOFTEN_STAGES { total += counts[i] * SOFTEN_COST[i] }
+    // A sine at full scale is a quarter of the size high.
+    Soften {
+        rate, size, quiet: std.f64.pow(size.to_f64() / 4.0 * db_to_gain(SOFTEN_QUIET), 2.0).to_f32(), in_l: ring.clone(), in_r: ring.clone(), out_l: ring.clone(), out_r: move ring
+        window: [(0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / size.to_f64())).to_f32() for i in 0..size]
+        roots: convolve.roots_of(size), order: [convolve.reverse_bits(i, bits) for i in 0..size]
+        slope: [(SOFTEN_SLOPE / SOFTEN_STEP.to_f64() * std.f64.log2(std.num.max(k, 1).to_f64())).to_f32() for k in 0..bins]
+        bins: Vec.filled(size, convolve.Pair {}), a: soften_side(bins), b: soften_side(bins)
+        limit: Vec.filled(bins, 0.0f32), low: Vec.filled(bins, 0u64), high: Vec.filled(bins, 0u64), counts, total
+    }
+}
+
+priv fn soften_latency(u: Soften) -> u32 { (u.size + u.size / 4).to_u32() }
+
+/// How far the bin that sticks out most is turned down, in dB.
+priv fn soften_reduction(u: Soften) -> f32 { u.shown }
+
+@budget(max_heap_allocs: 0)
+priv fn soften_set(mut u: Soften, index: u64, value: f64, snap: bool) {
+    u.values[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    if index == catalog.SOFT_MIX { glide_to(mut u.mix, value / 100.0, n) }
+    if index == catalog.SOFT_HEAR { glide_to(mut u.hear, value, n) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn soften_reset(mut u: Soften) {
+    for i in 0..u.in_l.len() {
+        u.in_l[i] = 0.0
+        u.in_r[i] = 0.0
+        u.out_l[i] = 0.0
+        u.out_r[i] = 0.0
+    }
+    for k in 0..u.limit.len() {
+        u.a.cut[k] = 0.0
+        u.b.cut[k] = 0.0
+    }
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.hear, u.hear.target, 0)
+    u.frame = 0
+    u.wait = 0
+    u.stage = SOFTEN_STAGES
+    u.shown = 0.0
+    // The tables may be half made.
+    u.made_for = [-1.0; 7]
+}
+
+@budget(max_heap_allocs: 0)
+priv fn soften_process(mut u: Soften, mut left: [f32], mut right: [f32]) {
+    let mask = u.in_l.len() - 1
+    let delay = u.size + u.size / 4
+    let hop = u.size / 4
+    for i in 0..left.len() {
+        if u.wait == 0 { soften_begin(mut u) }
+        let at = u.frame & mask
+        u.in_l[at] = left[i]
+        u.in_r[at] = right[i]
+        let late = (u.frame + mask + 1 - delay) & mask
+        let mix = glide_next(mut u.mix).to_f32()
+        let hear = glide_next(mut u.hear).to_f32()
+        left[i] = soften_heard(u.in_l[late], u.out_l[late], mix, hear)
+        right[i] = soften_heard(u.in_r[late], u.out_r[late], mix, hear)
+        u.out_l[late] = 0.0
+        u.out_r[late] = 0.0
+        u.frame += 1
+        u.wait -= 1
+        if u.wait % SOFTEN_TICK == 0 && u.stage < SOFTEN_STAGES { soften_work(mut u, u.total * (hop - u.wait) / hop) }
+    }
+}
+
+@inline
+priv fn soften_heard(dry: f32, wet: f32, mix: f32, hear: f32) -> f32 {
+    let out = mixed(dry, wet, mix)
+    if hear == 0.0 { return out }
+    let safe = within(dry, LOUDEST)
+    out * (1.0 - hear) + (safe - within(out, LOUDEST)) * hear
+}
+
+/// Reads the settings for the window that ends here.
+@budget(max_heap_allocs: 0)
+priv fn soften_begin(mut u: Soften) {
+    let v = u.values
+    let hop = u.size / 4
+    let step = 1000.0 * hop.to_f64() / u.rate
+    u.wait = hop
+    u.plan = SoftenPlan {
+        end: u.frame, apart: v[catalog.SOFT_SIDES] != 0.0
+        attack: (1.0 - std.f64.exp(-step / std.num.max(1.0, v[catalog.SOFT_ATTACK]))).to_f32()
+        release: (1.0 - std.f64.exp(-step / std.num.max(1.0, v[catalog.SOFT_RELEASE]))).to_f32()
+    }
+    u.stage = 0
+    u.place = 0
+    u.done = 0
+    u.most = 0.0
+    let now = [v[catalog.SOFT_STRENGTH], v[catalog.SOFT_WIDTH], v[catalog.SOFT_FROM_HZ], v[catalog.SOFT_TO_HZ], v[catalog.SOFT_LOWS], v[catalog.SOFT_MIDS], v[catalog.SOFT_HIGHS]]
+    // Only settings that changed need new tables.
+    u.fresh = now != u.made_for
+    u.made_for = now
+}
+
+/// Goes on until this much of the work is done.
+priv fn soften_work(mut u: Soften, until: u64) {
+    while u.stage < SOFTEN_STAGES {
+        let left = u.counts[u.stage] - u.place
+        if left == 0 {
+            u.stage += 1
+            u.place = 0
+            if u.stage == SOFTEN_INVERSE { u.shown = u.most }
+            continue
+        }
+        if u.done >= until { return }
+        let cost = SOFTEN_COST[u.stage]
+        let n = std.num.min(left, (until - u.done + cost - 1) / cost)
+        let (from, to) = (u.place, u.place + n)
+        match u.stage {
+            SOFTEN_LOAD => soften_load(mut u, from, to)
+            SOFTEN_FORWARD => soften_transform(mut u, from, to, false)
+            SOFTEN_LEVELS => soften_levels(mut u, from, to)
+            SOFTEN_BELOW => {
+                soften_below(mut u.a, u.slope, u.quiet, from, to)
+                if u.plan.apart { soften_below(mut u.b, u.slope, u.quiet, from, to) }
+            }
+            SOFTEN_ABOVE => {
+                soften_above(mut u.a, u.slope, u.low, u.high, u.limit, u.values[catalog.SOFT_OVER].to_f32(), from, to)
+                if u.plan.apart { soften_above(mut u.b, u.slope, u.low, u.high, u.limit, u.values[catalog.SOFT_OVER].to_f32(), from, to) }
+            }
+            SOFTEN_CUT => soften_cut(mut u, from, to)
+            SOFTEN_INVERSE => soften_transform(mut u, from, to, true)
+            _ => soften_add(mut u, from, to)
+        }
+        u.place = to
+        u.done += n * cost
+    }
+}
+
+priv fn soften_load(mut u: Soften, from: u64, to: u64) {
+    let mask = u.in_l.len() - 1
+    let first = u.plan.end + mask + 1 - u.size
+    for i in from..to {
+        let at = (first + i) & mask
+        let w = u.window[i]
+        let (l, r) = (w * within(u.in_l[at], LOUDEST), w * within(u.in_r[at], LOUDEST))
+        u.bins[i] = if u.plan.apart { convolve.Pair { x: 0.5 * (l + r), y: 0.5 * (l - r) } } else { convolve.Pair { x: l, y: r } }
+    }
+}
+
+priv fn soften_transform(mut u: Soften, from: u64, to: u64, inverse: bool) {
+    let half = u.size / 2
+    let at = from
+    while at < to {
+        let stage = at / half
+        let end = std.num.min(to, (stage + 1) * half)
+        convolve.butterflies(mut u.bins, u.roots, if inverse { 1u64 << stage } else { half >> stage }, at - stage * half, end - stage * half, inverse)
+        at = end
+    }
+}
+
+/// The logarithm to base 2 of a normal number above 0, right to 0.0002: the exponent, and a curve for the rest.
+@inline
+priv fn soften_log2(x: f32) -> f32 {
+    let bits = x.to_bits()
+    let m = std.f32.from_bits((bits & 0x7fffff) | 0x3f800000) - 1.0
+    // The curve that is right at 1 and 2 and closest between them.
+    let part = m * (1.441740 + m * (-0.707770 + m * (0.412344 + m * (-0.190319 + m * 0.044005))))
+    (bits >> 23).to_f32() - 127.0 + part
+}
+
+/// The power of each bin, and what the settings mean for it.
+priv fn soften_levels(mut u: Soften, from: u64, to: u64) {
+    for k in from..to {
+        let z = u.bins[u.order[k]]
+        let y = u.bins[u.order[(u.size - k) & (u.size - 1)]]
+        let a = 0.25 * ((z.x + y.x) * (z.x + y.x) + (z.y - y.y) * (z.y - y.y))
+        let b = 0.25 * ((z.y + y.y) * (z.y + y.y) + (y.x - z.x) * (y.x - z.x))
+        u.a.want[k] = if u.plan.apart { a } else { a + b }
+        u.b.want[k] = b
+        if u.fresh { soften_prepare(mut u, k) }
+    }
+}
+
+priv fn soften_prepare(mut u: Soften, k: u64) {
+    let v = u.values
+    let last = u.limit.len() - 1
+    let hz = k.to_f64() * u.rate / u.size.to_f64()
+    let side = std.f64.exp2(0.5 * v[catalog.SOFT_WIDTH])
+    u.low[k] = std.num.min(std.u64.saturating_sub(k, SOFTEN_LOBE), (k.to_f64() / side).to_u64())
+    u.high[k] = std.num.max(k + SOFTEN_LOBE, std.f64.ceil(k.to_f64() * side).to_u64())
+    if k <= SOFTEN_LOBE || k == last {
+        u.limit[k] = 0.0
+        return
+    }
+    let octave = std.f64.log2(hz)
+    // Each part passes to the next within an octave, and the ends fade within a sixth.
+    let high = std.num.clamp(octave - std.f64.log2(SOFTEN_HIGH_HZ) + 0.5, 0.0, 1.0)
+    let low = std.num.clamp(std.f64.log2(SOFTEN_LOW_HZ) - octave + 0.5, 0.0, 1.0)
+    let share = (low * v[catalog.SOFT_LOWS] + high * v[catalog.SOFT_HIGHS] + (1.0 - low - high) * v[catalog.SOFT_MIDS]) / 100.0
+    let inside = std.num.clamp(1.0 + 6.0 * (octave - std.f64.log2(v[catalog.SOFT_FROM_HZ])), 0.0, 1.0) * std.num.clamp(1.0 + 6.0 * (std.f64.log2(v[catalog.SOFT_TO_HZ]) - octave), 0.0, 1.0)
+    u.limit[k] = (v[catalog.SOFT_STRENGTH] * share * inside).to_f32()
+}
+
+priv fn soften_below(mut s: SoftenSide, slope: [f32], quiet: f32, from: u64, to: u64) {
+    let last = s.level.len() - 1
+    for k in from..to {
+        let own = soften_log2(s.want[k] + s.want[if k == 0 { 0 } else { k - 1 }] + s.want[std.num.min(last, k + 1)] + quiet)
+        s.level[k] = own
+        s.below[k] = if k == 0 { own } else { std.num.max(own, s.below[k - 1] - (slope[k] - slope[k - 1])) }
+    }
+}
+
+/// Goes down from the highest bin, and finds how far each bin sticks out.
+priv fn soften_above(mut s: SoftenSide, slope: [f32], low: [u64], high: [u64], limit: [f32], over: f32, from: u64, to: u64) {
+    let last = s.level.len() - 1
+    for i in from..to {
+        let k = last - i
+        let own = s.level[k]
+        s.above[k] = if k == last { own } else { std.num.max(own, s.above[k + 1] - (slope[k + 1] - slope[k])) }
+        s.want[k] = 0.0
+        if limit[k] <= 0.0 { continue }
+        let (l, h) = (low[k], high[k])
+        let rest = s.below[l] - (slope[k] - slope[l])
+        if h <= last { rest = std.num.max(rest, s.above[h] - (slope[h] - slope[k])) }
+        s.want[k] = std.num.clamp(SOFTEN_STEP * (own - rest) - over, 0.0, limit[k])
+    }
+}
+
+/// Turns the bins down. The bins around a peak are the same tone and go down with it.
+priv fn soften_cut(mut u: Soften, from: u64, to: u64) {
+    let p = u.plan
+    for k in from..to {
+        let a = soften_follow(mut u.a, k, p)
+        let b = a
+        if p.apart { b = soften_follow(mut u.b, k, p) } else { u.b.cut[k] = a }
+        let most = std.num.max(a, b)
+        if most == 0.0 { continue }
+        u.most = std.num.max(u.most, most)
+        let (ga, gb) = (audio.fast_exp2(-a / 6.0206), audio.fast_exp2(-b / 6.0206))
+        let (both, apart) = (0.5 * (ga + gb), 0.5 * (ga - gb))
+        let (i, j) = (u.order[k], u.order[(u.size - k) & (u.size - 1)])
+        let (z, y) = (u.bins[i], u.bins[j])
+        u.bins[i] = convolve.Pair { x: both * z.x + apart * y.x, y: both * z.y - apart * y.y }
+        u.bins[j] = convolve.Pair { x: both * y.x + apart * z.x, y: both * y.y - apart * z.y }
+    }
+}
+
+@inline
+priv fn soften_follow(mut s: SoftenSide, k: u64, p: SoftenPlan) -> f32 {
+    let last = s.want.len() - 1
+    let want = 0.0f32
+    for i in std.u64.saturating_sub(k, 2)..std.num.min(last, k + 2) + 1 { want = std.num.max(want, s.want[i]) }
+    let now = s.cut[k]
+    now += (want - now) * if want > now { p.attack } else { p.release }
+    s.cut[k] = if now < 0.001 { 0.0 } else { now }
+    s.cut[k]
+}
+
+priv fn soften_add(mut u: Soften, from: u64, to: u64) {
+    let mask = u.in_l.len() - 1
+    let first = u.plan.end + mask + 1 - u.size
+    // The squares of four windows on top of each other add up to one and a half.
+    let scale = 1.0 / (1.5 * u.size.to_f32())
+    for i in from..to {
+        let at = (first + i) & mask
+        let w = u.window[i] * scale
+        let z = u.bins[i]
+        let (l, r) = if u.plan.apart { (z.x + z.y, z.x - z.y) } else { (z.x, z.y) }
+        u.out_l[at] = audio.denorm_guard(u.out_l[at] + w * l)
+        u.out_r[at] = audio.denorm_guard(u.out_r[at] + w * r)
+    }
+}

@@ -42,7 +42,7 @@ body:has(#guide:not([hidden])) #surface { width: calc((100vw - var(--guide-width
 #guide table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left }
 #guide :is(th, td) { padding: 6px 8px; border: 1px solid var(--soft-rule); vertical-align: top }
 #guide th { background: var(--field) }
-#guide img { display: block; width: 100%; height: auto }
+#guide img { display: block; max-width: 100%; height: auto; margin: 12px auto }
 #guide code { background: var(--field); padding: 1px 3px }
 
 /* The transport needs 830px and the guide needs 360px. */

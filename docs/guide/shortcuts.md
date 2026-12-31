@@ -6,13 +6,15 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 and **Option** for Alt. Finish typing or click outside the file filter first.
 Some keys change with the panel or control you're using.
 
+![The question mark between Mixer and the gear opens the shortcut list.](shortcuts.png)
+
 ## Change the keys
 
 Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" with **Ctrl+K**.
 
 1. Type part of a command's name, or the keys you want to look up.
 2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
-3. If another command has those keys, the page names it. **Use here instead** takes them from it.
+3. If another command has those keys, the page names it. Click **Use … here instead** to move them, or **Leave it** to cancel.
 
 **Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
@@ -227,5 +229,6 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
-| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
+| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
+| Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |
 | Guide search | Enter opens the first match. Esc closes the guide. |
