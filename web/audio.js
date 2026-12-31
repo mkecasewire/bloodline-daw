@@ -246,7 +246,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let newest = null
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
+  let loop = null
   const uploads = createUploads({
+    loop: () => loop,
+    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
+    async info(id) {
+      if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
+      const meta = await store.sampleInfo?.(id)
+      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+    },
+    readRange: (id, from, count) => store.sampleRange(id, from, count),
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
@@ -458,6 +467,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       position = message.position
       made = message.made
       playing = message.playing
+      uploads.advance()
       heardAt = message.time ?? clock().currentTime
       onState(message)
     }
@@ -517,7 +527,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = made = at
+    if (at !== undefined) {
+      position = made = startsAt = at
+      uploads.advance(true)
+    }
     open()
       .then(() => {
         resume()
@@ -539,6 +552,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function sendPlan(plan, serial) {
     // Read before it is sent, because sending may hand its memory over.
+    loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
     const coming = new Set(uploads.arriving())
     if (places && [...places.keys()].some((id) => !uploads.has(id) || coming.has(id))) newest = plan.slice()
@@ -546,7 +560,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const waitForRooms = !!places && plan[11] > 0
     const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
-    if (!places) return
+    if (!places) return uploads.advance(true)
     if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
@@ -596,18 +610,19 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
-     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine. With `until` it stops at that second.
      */
-    async count(at, beats) {
+    async count(at, beats, until) {
       preview.stop()
       const mine = ++seq
-      position = made = at
+      position = made = startsAt = at
+      uploads.advance(true)
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
       return new Promise((resolve) => {
         counts.set(mine, resolve)
-        port.postMessage({ type: 'count', at, beats, seq: mine })
+        port.postMessage({ type: 'count', at, beats, until, seq: mine })
       })
     },
 
@@ -922,6 +937,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      */
     loading(at, whole) {
       startsAt = at
+      uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
       const list = []
       const arriving = uploads.arriving()

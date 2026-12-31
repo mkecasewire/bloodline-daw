@@ -222,7 +222,7 @@ export async function readSound({ file, kind }, decode) {
     throw Error('it is damaged, or the browser cannot read this kind of file')
   }
   if (!sample.channels[0]?.length) throw Error('there is no sound in it')
-  return { sample, silent: isSilent(sample), tags: await readTags(file), print: await fingerprint(sample) }
+  return { sample, silent: isSilent(sample), tags: await readTags(file, { seconds: sample.channels[0].length / sample.rate }), print: await fingerprint(sample) }
 }
 
 /** Equal for equal sound, whatever the file's name, tags or lossless format. */
@@ -239,7 +239,7 @@ async function fingerprint({ rate, channels }) {
  *
  * `decode(file)` returns `{ rate, channels }`, like `decode` in `audio.js`. `each({ index, file, path, kind, tags, sample,
  * silent, sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
- * file with the same sound. An Error from `each` counts as that file's, so its message must suit the user.
+ * file with the same sound and playback tags. An Error from `each` counts as that file's, so its message must suit the user.
  * `progress({ index, path, state, finished, total })` has the state 'reading', 'done' or 'failed'.
  * Stopping lets the decoding under way finish, because browsers cannot interrupt it, but passes on nothing more.
  * @returns {Promise<{ done: number, problems: { path: string, message: string }[], stopped: boolean }>}
@@ -272,8 +272,12 @@ export async function decodeAll(files, { decode, each, progress = () => {}, sign
         try {
           if (failure) throw failure
           const { print, ...result } = sound
-          await each({ index, ...files[index], ...result, sameAs: seen.get(print) })
-          if (!seen.has(print)) seen.set(print, index)
+          // The app keeps tempo and key by sample ID. Distinct IDs can still share the stored audio.
+          const { oneShot, loopBpm, key } = result.tags
+          const playback = oneShot ? 'shot' : loopBpm ? [loopBpm, key?.tonic, key?.minor].join('/') : ''
+          const id = print + ':' + playback
+          await each({ index, ...files[index], ...result, sameAs: seen.get(id) })
+          if (!seen.has(id)) seen.set(id, index)
           done++
         } catch (error) {
           failure = error
