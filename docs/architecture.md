@@ -1519,9 +1519,9 @@ app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was d
 app_import_cancel(h, id: u32) -> bool
 app_steps_add(h, steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> bool    add a Drum machine note clip
 app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
-app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words and 2 for each point of the level line, 0 for a missing clip
+app_clip_source(h, clip: u32, mut out: [f64]) -> u32     for a clip of the song or of a cell: 6 words and 2 for each point of the level line, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
-app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
+app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song. All three take the clip of a cell too
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_beats(h, clip: u32, progress: f64, data: [f64]) -> bool     the search for beats: 0 to 1, −1 on failure, at 1 with what `beats_finish` wrote; false when nobody waits for it
