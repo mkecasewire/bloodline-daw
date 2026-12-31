@@ -128,6 +128,6 @@ test "many templates turn pages inside a small window, and a damaged list change
     r.click_on(0, "More")
     assert !r.controls("Your template G").is_empty() && r.controls("More").is_empty()
     for bad in ["", "{}", own_rows(["X"]).replace("0.75", "7.5"), own_rows(["X"]).replace("\"id\":7", "\"id\":0")] {
-        assert !r.m.show_own_templates(std.bytes.of_str(bad)) && r.m.templates.rows.len() == 4
+        assert !r.m.show_own_templates(std.bytes.of_str(bad)) && r.m.templates.rows.len() == 7
     }
 }

@@ -276,11 +276,11 @@ priv fn own_card(mut v: ui.View<Msg>, m: Model, x: OwnTemplate, card: f64) {
         v.col("change", ui.Box { w: px(w), h: px(OWN_H), gap: 2.0 }) { mut v =>
             v.stack("name", ui.Box { w: px(w), h: px(18.0) }) { mut v => write(mut v, x.name, 4.0, 2.0, w - 8.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
             v.row("buttons", ui.Box { w: px(w), h: px(24.0), gap: 3.0 }) { mut v =>
-                button(mut v, "rename", "Rename", .Plain, 50.0, 24.0, false, own_msg(.Rename { id }))
+                button(mut v, "rename", "Rename", .Plain, 48.0, 24.0, false, own_msg(.Rename { id }))
                 button(mut v, "replace", "Replace…", .Plain, 58.0, 24.0, false, own_msg(.Name { over: id }))
-                button(mut v, "file", "To a file", .Plain, 54.0, 24.0, false, own_msg(.ToFile { id }))
-                button(mut v, "every", "Every new song", if x.every { .On } else { .Plain }, 90.0, 24.0, false, own_msg(.Every { id }))
-                button(mut v, "delete", "Delete…", .Plain, 50.0, 24.0, false, own_msg(.Show { what: .Delete { id } }))
+                button(mut v, "file", "To a file", .Plain, 52.0, 24.0, false, own_msg(.ToFile { id }))
+                button(mut v, "every", "Every new song", if x.every { .On } else { .Plain }, 88.0, 24.0, false, own_msg(.Every { id }))
+                button(mut v, "delete", "Delete…", .Plain, 48.0, 24.0, false, own_msg(.Show { what: .Delete { id } }))
             }
         }
     } else {

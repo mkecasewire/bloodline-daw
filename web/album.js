@@ -273,7 +273,8 @@ export async function openAlbum(host) {
       #album-panel td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
       #album-panel input[type=number] { width:76px }
       #album-panel input[type=file] { width:215px }
-      #album-panel #album-save { background:var(--on); color:var(--white-ink) }
+      #album-panel #album-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
+      #album-panel input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
       #album-panel output { flex:1 }
     </style>
     <header class="row"><h2 id="album-title">Put together an album</h2><button id="close">Close</button></header>

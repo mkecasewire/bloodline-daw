@@ -190,6 +190,7 @@ export const LEFT_OUT = {
   'Split notes…': 'the panel of "Stretch notes…" with other settings',
   'Make the ends of notes meet…': 'the panel of "Stretch notes…" with other settings',
   'Join notes of one pitch…': 'the panel of "Stretch notes…" with other settings',
+  'Less room…': 'the panel of "Clean up the clip…"',
   'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 
