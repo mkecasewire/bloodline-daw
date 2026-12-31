@@ -196,7 +196,7 @@ priv fn transpose_step(mut v: ui.View<Msg>, key: str, step: i32, label: str) {
 
 /// Draws the details of several cells. A button is lit if all of them are like that.
 fn draw_several_cells(mut v: ui.View<Msg>, m: Model) {
-    let lead = m.clip_in(m.lead_place() ?? return) ?? return
+    if m.chosen_clips().is_empty() { return }
     // Volume and stretching are for recordings only.
     let sounds = [y for y in m.chosen_places() if m.clip_in(y) is .Some(x) && !m.song.has_notes(x)]
     let sound = !sounds.is_empty()
