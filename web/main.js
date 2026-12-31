@@ -1825,6 +1825,7 @@ async function startCheck() {
           if (runningCheck === check) worker.postMessage({ sample })
         } else if (data.error) fail(Error(data.error))
         else if (data.result) {
+          const { exports, handle } = ui
           if (data.clashes && exports.app_clashes) {
             const cb = typeof data.clashes === 'string' ? new TextEncoder().encode(data.clashes) : data.clashes
             lend(exports, [cb], (p, n) => exports.app_clashes(handle, p, n))

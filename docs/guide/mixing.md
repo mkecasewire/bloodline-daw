@@ -598,8 +598,10 @@ and another song starts in stereo.
 Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
 lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
 
-For each clash, press **Listen** to solo just the two tracks, or try one-undo-step fixes: **EQ cut**, **Ducker** /
-**Dynamic EQ**, and **Pan apart** / **Up an octave**. After each change, Bloodline measures again and reports whether it helped.
+Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your solos.
+**Ducker** uses the first track to turn down the second. **Dynamic EQ** reduces the band they share.
+You can also try **EQ cut**,
+**Pan apart** or **Up an octave**. Undo takes back one change at a time. After each change, Bloodline measures again and reports whether it helped.
 
 ## Check the mix
 

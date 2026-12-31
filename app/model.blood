@@ -770,6 +770,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.builtin.fit.forget()
     m.render = .None
     clear_check(mut m)
+    m.clashes = Clashes {}
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.desk = EffectDesk {}
