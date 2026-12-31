@@ -210,8 +210,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   readable. Read more in [Lyrics](lyrics.md).
 - **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
   you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
-- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and [synths](words.md#synthesiser) outside the computer
-- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, plugin instruments and synths outside the computer
+- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, plugin instruments and [synths](words.md#synthesiser) outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the
   next part can begin right where the last one ends. See [Recording](recording.md).
@@ -309,8 +308,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-instrument.md).
 - **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound,
   or split the keyboard between two. [Add a layer](app) See [Choose an instrument](instruments.md).
-- **Play a plugin as a layer.** VST3 plugins and [frozen](words.md#freeze) tracks now sound with the keys you play and with launcher
-- **Play a plugin as a layer.** Plugins and frozen tracks now sound with the keys you play and with launcher
+- **Play a plugin as a layer.** Plugins and [frozen](words.md#freeze) tracks now sound with the keys you play and with launcher
   cells, and effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own
   track. [Add a layer](app) See [Choose an instrument](instruments.md).
 - **Build an instrument from your own recordings.** Drop them all at once, and Bloodline puts each on its keys by its
