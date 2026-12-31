@@ -241,6 +241,8 @@ test "changing voice modes does not leave a released note stuck in the stack" {
     on(mut e, 60)
     let _ = hear(mut e, 4800)
     load(mut e, "assign 2")
+    // The new mode counts from the next tick.
+    let _ = hear(mut e, 480)
     e.note_off(60)
     let _ = hear(mut e, 4800)
     load(mut e, "assign 0")
@@ -262,4 +264,48 @@ test "a direct note played before enabling the arpeggio releases cleanly" {
     e.note_off(64)
     let _ = hear(mut e, 48000 * 2 + 4800)
     assert !e.active() && loudest(hear(mut e, 4800)) < 0.001
+}
+
+test "a chord note stops when its key goes up after Voices went back to one" {
+    let e = dry("assign 0;sustain 0.8;decay 0.05")
+    on(mut e, 60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 2")
+    let _ = hear(mut e, 480)
+    on(mut e, 64)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 0")
+    let _ = hear(mut e, 480)
+    e.note_off(64)
+    let _ = hear(mut e, 4800)
+    for i in 0..e.keys.count { assert e.keys.key[i].down == (e.keys.key[i].from == 60 && i == 0) }
+    e.note_off(60)
+    let _ = hear(mut e, 48000 * 5)
+    assert !e.active() && loudest(hear(mut e, 4800)) < 0.001
+}
+
+test "no voice stays down without its key in any order of keys, Voices and arpeggio" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let e = dry("assign 0;arp_rate 20")
+    let arpeggio = false
+    for _ in 0..500u32 {
+        // Few keys, and Voices changes often: that is where a voice can be forgotten.
+        let key = 60 + rng.range_u64(0, 4).to_u32()
+        match rng.range_u64(0, 12) {
+            0 | 1 | 2 => load(mut e, "assign ${rng.range_u64(0, 3)}")
+            3 => load(mut e, "priority ${rng.range_u64(0, 2)}")
+            4 => { arpeggio = rng.range_u64(0, 4) == 0; load(mut e, if arpeggio { "arp_mode 1" } else { "arp_mode 0" }) }
+            5 | 6 | 7 | 8 => on(mut e, key)
+            _ => e.note_off(key)
+        }
+        // Sometimes several things happen before the next tick.
+        if rng.range_u64(0, 3) > 0 { let _ = hear(mut e, rng.range_u64(1, 1300)) }
+        // A step of the arpeggio may outlast its key while other keys are down.
+        if arpeggio && e.keys.held.any({ h => h }) { continue }
+        let _ = hear(mut e, 32)
+        for i in 0..e.keys.count { assert !e.keys.key[i].down || e.keys.held[e.keys.key[i].from.to_u64()] }
+    }
+    for key in 60..64u32 { e.note_off(key) }
+    let _ = hear(mut e, 32)
+    for i in 0..e.keys.count { assert !e.keys.key[i].down }
 }
