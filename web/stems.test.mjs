@@ -422,6 +422,17 @@ test('effects that follow another track add up to the mix, and what they follow 
   assert.deepEqual(found.names, ['01 Pad.wav', '02 Bass.wav', '05 Ghost.wav', '06 Hall.wav'])
   assert.deepEqual(found.uneven, [])
   assert.ok(found.error < 1e-5, `${found.error}`)
+  // A role below 0 lets nobody listen to what an effect follows, and that stays so in the files.
+  const secret = plan.slice()
+  const settings = 20 + 6 * 6 + 8 * 6
+  for (let i = 0, at = settings; i < 8; at += plan[20 + 6 * 6 + 6 * i + 4], i++) {
+    const role = 20 + 6 * 6 + 6 * i + 2
+    if (plan[role] < 2) continue
+    secret[role] = -plan[role]
+    secret[at + EFFECT.compressor[1].length - 1] = 1
+  }
+  const hidden = await apart(secret, names)
+  assert.ok(hidden.error < 1e-5 && difference([hidden.mixed], found.mixed) < 1e-5, `${hidden.error}`)
   // The effects do follow it: without it the song sounds different.
   const still = plan.slice()
   still[20 + 6 * 6 + 2] = 0
