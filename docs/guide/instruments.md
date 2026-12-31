@@ -14,6 +14,7 @@ and Main mix other tracks and can’t play instruments.
 2. Choose a kind of instrument. If one is already there, click its name to switch.
    **Replace instrument** discards the old settings and file assignments.
    **Cancel** keeps them.
+   Or press **Ctrl+K** and type what you look for, such as "choir", "riser" or "accordion".
 3. Click the name of the sound to find another one. **Previous** and **Next** step through the sounds.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
@@ -23,6 +24,7 @@ and Main mix other tracks and can’t play instruments.
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.
+Point at a knob, a button or a slider, and the line at the bottom says what it does.
 
 **Modified** means the settings no longer match a preset. Choose **Replace sound**
 to discard those edits when switching presets. **Undo** takes back a whole
@@ -143,6 +145,7 @@ last until you copy something else or close the page.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files. See below.
+- **Four sounds** puts a sound in each corner of a square and lets a point wander between them. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -262,6 +265,20 @@ the voice under its name in other songs. A voice may sound a little different he
 
 The sound engine comes from Music Synthesizer for Android by Google and the authors of Dexed, by way of Drip Synth. It is used
 under the Apache License 2.0.
+
+## Glide between four sounds
+
+Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
+and in between a mix that stays equally loud. **Sound A** to **Sound D** are the corners. Choose a **Wave** for each, the same as in the Wavetable.
+**Colour** makes a corner dull or bright, **Tune** shifts it in cents, and **Level** makes it softer.
+
+- Record the movement: turn on **Write** and drag the point while the song plays, or draw automation for **Across** and **Up**.
+- Or let the point travel by itself. Set **Path** to **From each note** to begin anew with every note, or to **Runs through** to follow
+  the song. The square then shows the points of the path; drag them. **Points** sets how many there are, up to eight.
+- **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
+- **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
+
+Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
 
 ## Play accordion, harmonica and melodica
 

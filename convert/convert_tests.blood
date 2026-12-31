@@ -101,6 +101,12 @@ test "rounded loops join on the same waveform, even when shorter than the filter
             assert (y[i % y.len()].to_f64() - expected).abs() < 0.000001
         }
     }
+    // One frame more than rounded, and the ends still meet.
+    let longer = Settings { input_rate: 96000, output_rate: 48000, frames: 9270, wrap: true, loop_frames: 4636 }
+    let z = pieces(longer, [std.f64.sin(std.f64.TAU * i.to_f64() / 9270.0).to_f32() for i in 0..9270], [], 512, 128).0
+    assert z.len() == 4636
+    for i in 0..z.len() { assert (z[i].to_f64() - std.f64.sin(std.f64.TAU * i.to_f64() / 4636.0)).abs() < 0.000001 }
+    assert Settings { loop_frames: 4637, ..longer }.out_frames() == .None
     let tiny = Settings { input_rate: 192000, output_rate: 8000, frames: 1, wrap: true }
     assert pieces(tiny, [0.5], [], 1, 1).0 == [0.5]
 }
