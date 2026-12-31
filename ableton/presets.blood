@@ -15,10 +15,12 @@ pub fn read_preset(xml: [u8], name: str) -> Set fails { Refused } {
         list = doc.child(wrapper, "Device")
         if list == 0 { list = doc.find(wrapper, "DeviceChain/Devices") }
     } else if doc.is(wrapper, "Device") { list = wrapper }
-    if list == 0 || doc.first(list) == 0 || doc.next(doc.first(list)) != 0 {
+    let r = Reader { doc: move doc, set: Set {} }
+    // Some presets carry the same typed DeviceChain as a branch of a rack.
+    if list == 0 { list = r.branch_devices(wrapper) }
+    if list == 0 || r.doc.first(list) == 0 || r.doc.next(r.doc.first(list)) != 0 {
         fail refuse("the preset needs one device or rack")
     }
-    let r = Reader { doc: move doc, set: Set {} }
     r.follow_macros(list, 0)
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)

@@ -18,3 +18,13 @@ test "Live preset for My sounds keeps its folder and refuses a whole song" {
     assert read_book(std.bytes.of_str(json)) is .Some(book) && book.sounds[0].name == "Pads/Warm"
     assert live_sound("Set", "<Ableton><LiveSet><Tracks/></LiveSet></Ableton>") == ""
 }
+
+test "Live preset in My sounds keeps the macro of a one-effect rack" {
+    let crush = device_xml("Compressor2", [("Attack", "2", "0.01..1000")], turned_xml("Release", "30", "10", "500"))
+    let xml = "<Ableton><Device>${macro_rack(crush)}</Device></Ableton>"
+    let json = live_sound("Rack", std.bytes.of_str(xml))
+    let .Some(book) = read_book(std.bytes.of_str(json)) else { assert false; return }
+    let sound = book.sounds[0]
+    assert sound.chain && sound.macros.len() == 1 && sound.macros[0].name == "Dirt"
+    assert sound.macros[0].moves.len() == 1 && sound.macros[0].moves[0].target == 1
+}

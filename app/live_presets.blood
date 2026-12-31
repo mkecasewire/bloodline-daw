@@ -57,11 +57,7 @@ fn place_live_preset(mut m: Model, mut x: LiveImport, target: u32, ids: [u32]) -
         if !d.on && !m.song.set_device_on(id, false) { m.song.cancel(); return false }
         added.push(id)
     }
-    let macros: Vec<session.Macro> = []
-    for k in made.macros {
-        let moves = [session.Moved { target: if y.effect is .Some(i) { added[i] } else { player }, param: y.param, low: y.low, high: y.high } for y in k.moves]
-        macros.push(session.Macro { slot: macros.len().to_u32(), name: k.name.clone(), value: k.value, moves })
-    }
+    let macros = preset_macros(made.macros, added, player)
     if !macros.is_empty() && !m.song.add_macros(track, macros) { report.left_out.push("Macros that did not fit on the track.") }
     m.song.commit()
     choose_track(mut m, track)
@@ -69,6 +65,16 @@ fn place_live_preset(mut m: Model, mut x: LiveImport, target: u32, ids: [u32]) -
     report.came.push("The preset “${x.name}” on the selected track.")
     x.report = report
     true
+}
+
+// In a song, targets are device ids. A saved chain uses the place of the effect, starting at one.
+priv fn preset_macros(knobs: [LiveMacro], added: [u32], player: u32) -> Vec<session.Macro> {
+    let macros: Vec<session.Macro> = []
+    for k in knobs {
+        let moves = [session.Moved { target: if y.effect is .Some(i) { added[i] } else { player }, param: y.param, low: y.low, high: y.high } for y in k.moves]
+        macros.push(session.Macro { slot: macros.len().to_u32(), name: k.name.clone(), value: k.value, moves })
+    }
+    macros
 }
 
 // Make one item for the existing My sounds preview. A sound can hold an instrument or a chain of effects.
@@ -84,8 +90,9 @@ priv fn live_sound(name: str, xml: [u8]) -> str {
         devices.push(d.clone())
     }
     if devices.is_empty() || !made.plugins.is_empty() { return "" }
-    let chain = devices.len() > 1
-    let sound = OwnSound { id: 1, name: label, chain, devices }
+    let chain = devices.len() > 1 || (made.instrument.is_none() && !made.macros.is_empty())
+    let macros = if chain { preset_macros(made.macros, [i.to_u32() + 1 for i in 0..devices.len()], 0) } else { [] }
+    let sound = OwnSound { id: 1, name: label, chain, devices, macros }
     std.json.encode(SoundBook { version: BOOK_VERSION, sounds: [sound], samples: [] })
 }
 

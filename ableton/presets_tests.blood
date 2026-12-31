@@ -18,3 +18,30 @@ test "Live preset reader refuses damaged files, empty presets and whole sets" {
         assert false
     }
 }
+
+test "Live preset typed chains keep sampler zones and drum rack file names" {
+    let parts = "${part("low.wav", ("0", "59"), "")}${part("high.wav", ("60", "127"), "")}"
+    let kit = rack("DrumGroupDevice", "${drum("Kick", 36, "0", "1", "")}${drum("Rim", 37, "0", "1", "")}")
+    for (device, first, other) in [(sampler("MultiSampler", parts, ""), "low.wav", "high.wav"), (kit, "Kick.wav", "Rim.wav")] {
+        let xml = "<Ableton><GroupDevicePreset><DeviceChain><MidiToAudioDeviceChain><Devices>$device</Devices></MidiToAudioDeviceChain></DeviceChain></GroupDevicePreset></Ableton>"
+        let s = read_preset(std.bytes.of_str(xml), "Keys")?
+        let zones = s.tracks[0].strip.zones
+        assert zones.len() == 2 && zones[0].file.path == first && zones[1].file.path == other
+    }
+}
+
+test "Live preset single-device files pass each supported type to the set converter" {
+    for kind in [
+        "Operator", "UltraAnalog", "InstrumentVector", "Drift", "InstrumentMeld", "StringStudio", "LoungeLizard",
+        "Collision", "InstrumentImpulse", "DrumSynth", "DrumCell", "OriginalSimpler", "MultiSampler",
+        "Eq8", "Compressor2", "GlueCompressor", "Delay", "PingPongDelay", "Echo", "DrumBuss", "MultibandDynamics",
+        "AutoPan", "Reverb", "Limiter", "Saturator", "AutoFilter", "AutoFilter2", "Gate", "Chorus", "Chorus2",
+        "Phaser", "PhaserNew", "StereoGain", "Redux", "Redux2", "MidiScale", "MidiArpeggiator", "MidiChord",
+        "MidiPitcher", "MidiRandom", "MidiVelocity", "MidiNoteLength",
+    ] {
+        let xml = "<Ableton><AbletonDevicePreset><Device><$kind>${set_to("On", "false")}</$kind></Device></AbletonDevicePreset></Ableton>"
+        let s = read_preset(std.bytes.of_str(xml), kind)?
+        assert s.tracks[0].strip.devices.len() == 1
+        assert s.tracks[0].strip.devices[0].kind == kind && !s.tracks[0].strip.devices[0].on
+    }
+}
