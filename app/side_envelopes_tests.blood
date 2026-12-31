@@ -9,7 +9,7 @@ priv fn side_all_there(kind: u32, w: f64, h: f64) {
     r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
     let found: Vec<u32> = []
     let size = page_size(r.m, kind)
-    for page in 0..rows_of(column_settings(kind).len(), size) { for shape in 0..if kind == catalog.PHASEBEND { 3u32 } else { 1 } {
+    for page in 0..rows_of(column_settings(kind).len(), size) { for shape in 0..if kind == catalog.PHASEBEND { 3u32 } else if kind == catalog.KICK { 2u32 } else { 1 } {
         instrument_command(mut r.m, .Page { page })
         instrument_command(mut r.m, .Layer { layer: shape })
         r.redraw()
@@ -29,7 +29,7 @@ priv fn side_all_there(kind: u32, w: f64, h: f64) {
 }
 
 test "every setting beside an envelope can be reached, in a wide and a small window" {
-    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND] {
+    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND, catalog.KICK] {
         side_all_there(kind, 1600.0, 900.0)
         side_all_there(kind, 1024.0, 640.0)
     }

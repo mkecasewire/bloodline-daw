@@ -1,5 +1,5 @@
 /// The envelopes of the instruments that keep their settings in columns: a picture on the right, on every page, in the place of
-/// its sliders. Chip, Harmonics and Accordion use the shared envelope, and Phase synth has six steps for each of its three.
+/// its sliders. Chip, Harmonics and Accordion use the shared envelope, and Phase synth has six steps for each of its three. The Kick maker has its two curves there.
 namespace app;
 
 priv const SIDE_ENVELOPE_W: f64 = 216.0
@@ -18,13 +18,14 @@ priv fn side_envelope(kind: u32) -> Option<Envelope> {
 
 /// The width that the picture takes from the columns, with the gaps on both sides.
 priv fn side_envelope_w(kind: u32) -> f64 {
-    if kind == catalog.PHASEBEND { PHASE_SHAPE_W + 24.0 } else if side_envelope(kind).is_some() { section_w(SIDE_ENVELOPE_W) + 24.0 } else { 0.0 }
+    if kind == catalog.PHASEBEND { PHASE_SHAPE_W + 24.0 } else if kind == catalog.KICK { KICK_PICTURE_W + 24.0 } else if side_envelope(kind).is_some() { section_w(SIDE_ENVELOPE_W) + 24.0 } else { 0.0 }
 }
 
 /// The settings that stay in the columns, in the order of the pages.
 priv fn column_settings(kind: u32) -> Vec<u32> {
     let all = paged_settings(kind)
     if kind == catalog.PHASEBEND { return [i for i in all if i < catalog.PHASE_VOLUME_ENV] }
+    if kind == catalog.KICK { return [i for i in all if (i < catalog.KICK_LENGTH || i > catalog.KICK_FALL) && (i < catalog.KICK_PITCH || i > catalog.KICK_SHAPE_CURVE)] }
     let .Some(e) = side_envelope(kind) else { return all }
     [i for i in all if e.attack != .Some(i) && e.decay != .Some(i) && e.sustain != .Some(i) && e.release != .Some(i)]
 }
@@ -34,7 +35,7 @@ priv fn draw_side_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     v.stack("side", ui.Box { w: px(side_envelope_w(x.kind) - 12.0), h: .Fill }) { mut v =>
         if side_envelope(x.kind) is .Some(e) {
             section(mut v, 0, "Envelope", section_w(SIDE_ENVELOPE_W), m.section_h()) { mut v => envelope_box(mut v, m, x, e, SIDE_ENVELOPE_W, std.f64.min(240.0, m.section_room())) }
-        } else { draw_phase_shape(mut v, m, x) }
+        } else if x.kind == catalog.KICK { draw_kick(mut v, m, x) } else { draw_phase_shape(mut v, m, x) }
     }
 }
 

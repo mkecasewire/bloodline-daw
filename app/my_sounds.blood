@@ -272,7 +272,7 @@ fn Model.new_sound_id(mut m: Model) -> u32 {
 }
 
 // Copies devices of the song. Recordings get ids of their own, each once.
-priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<session.Device> {
+fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     m.own.fresh.clear()
     for d in from {

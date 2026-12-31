@@ -227,6 +227,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
+| **Kick maker** | A kick drawn as two curves, with a click, in the key of the song |
 | **Granular** | Clouds of sound made from a recording |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |

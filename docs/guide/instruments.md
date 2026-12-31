@@ -119,6 +119,7 @@ last until you copy something else or close the page.
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
+- **Kick maker** draws a kick from two curves and a click. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
@@ -412,6 +413,18 @@ one hit cut off the other, as with a closed and open hi-hat. Pads of a group sho
 **Cut previous** stops an earlier hit on the same pad.
 
 Press **All pads** to set the level and pan of all of them side by side.
+
+## Draw a kick
+
+Choose **Kick maker**. The picture shows the wave of the kick. Drag the two squares of **Pitch curve** to change how it falls to its
+last note, and those of **Level curve** to change how it fades. **Length** and **Fall time** are below the picture.
+
+- **Tail in …** ends the kick on the first note of the key of the song. Without a key you are asked for one.
+- Every key plays the same kick. Turn on **Follow the keys** to play bass lines with it, and **Stop with the key** to end each note
+  when you let go.
+- **Click** is the knock at the beginning, made of noise, a short tone or both. **Drive** makes the kick heard on small speakers.
+- **To Sampler…** makes a recording of the kick and puts it into a Sampler, on the next free pad of a drum machine or into
+  **My sounds**. The Kick maker stays as it is.
 
 ## Make electronic drums
 

@@ -14,6 +14,8 @@ pub struct Rendering {
     parts: Vec<session.Part>
     /// The project when it was asked for. The result is of no use once a part sounds different.
     from: session.Project
+    /// A hit of the Kick maker instead of parts of the song.
+    kick: Option<KickJob> = .None
 }
 
 @derive(std.Json)
@@ -119,6 +121,7 @@ priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.P
 pub fn Model.render_request(m: Model) -> str {
     let .Some(r) = m.render else { return "" }
     let rows: Vec<RenderRow> = []
+    if r.kick is .Some(job) { rows.push(kick_row(job)) }
     for part in r.parts {
         let name = if m.song.track(part.track()) is .Some(t) { t.name.clone() } else { "Track" }
         // A frozen track covers the song from its beginning.
@@ -131,6 +134,7 @@ pub fn Model.render_request(m: Model) -> str {
 /// The plan of one part; the length it needs, or 0 after a notice that says why it cannot be made.
 pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
     let .Some(r) = m.render else { return 0 }
+    if place == 0 && r.kick is .Some(job) { return kick_plan(job, mut out) }
     if place >= r.parts.len() { return 0 }
     m.part_plan(r.parts[place].clone(), mut out)
 }
@@ -162,6 +166,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
     if m.drag.is_some() && !samples.is_empty() { return 2 }
     let held = std.mem.replace(mut m.render, .None)
     let .Some(r) = move held else { return 0 }
+    if r.kick is .Some(job) { return if samples.len() == 1 { m.finish_kick(job, samples[0]) } else { 0 } }
     if samples.is_empty() {
         if r.parts.view_of().any({ part => synth_return(m, part) != 0 }) { m.notice = "No audio was added."; m.stale = true }
         return 0
