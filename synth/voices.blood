@@ -32,7 +32,7 @@ priv const AIR: f32 = 0.05
 priv const HIGHEST: f32 = 0.45
 
 @inline(always)
-priv fn each(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+fn each(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
 
 /// Four singers side by side.
 @derive(Copy)
@@ -96,6 +96,24 @@ struct ChoirVoice {
     vowel: f64 = 0.0
     step: f64 = 0.0
     source: Source = Source {}
+    held: Held = Held {}
+}
+
+/// What the last tick worked out, and from what. A held note asks for the same every tick.
+@derive(Copy)
+struct Held {
+    /// Size, vowel, robot, timbre and width.
+    from: [f64; 5] = [-1.0; 5]
+    bright: f64 = -1.0
+    formants: [f64; 5] = [0.0; 5]
+    widths: [f64; 5] = [0.0; 5]
+    throats: [[f32; 4]; 2] = [[1.0; 4]; 2]
+    /// The gains of each singer to the left and right.
+    apart: [[f32; 2]; 8] = [[1.0; 2]; 8]
+    tone: f64 = 0.0
+    shine: f64 = 0.0
+    hz: f64 = 0.0
+    loudness: f64 = 1.0
 }
 
 /// What all singers of a note share: the open part of a cycle, where the tone of the vocal cords bends and how much of it is
@@ -246,65 +264,70 @@ priv fn ChoirVoice.aim(mut v: ChoirVoice, c: Throat, values: Values, n: Note, ju
     let robot = values.now(catalog.VOICES_ROBOT)
     let human = 1.0 - robot
     let start = values.now(catalog.VOICES_START)
-    let begun = std.f64.exp(-v.time / 0.07)
+    // After three seconds too little is left to change any number.
+    let begun = if start == 0.0 || v.time > 3.0 { 0.0 } else { std.f64.exp(-v.time / 0.07) }
     let (soft, sharp) = (std.f64.max(0.0, -start) * begun, std.f64.max(0.0, start) * begun)
 
     let bright = std.f64.clamp(values.now(catalog.VOICES_BRIGHTNESS) + 0.4 * sharp - 0.4 * soft, 0.0, 1.0)
-    // Loud voices close the vocal cords for longer. A robot has short pulses.
-    v.source.open = ((0.8 - 0.4 * bright) * (1.0 - 0.6 * robot)).to_f32()
-    let tone = 300.0 * std.f64.exp2(2.5 * bright)
-    let shine = 12.0 * bright * bright
-    v.source.shine = shine.to_f32()
-    v.source.tone = (1.0 - std.f64.exp(-std.f64.TAU * tone / c.rate)).to_f32()
+    let from = [values.now(catalog.VOICES_SIZE), v.vowel, robot, values.now(catalog.VOICES_TIMBRE), values.now(catalog.VOICES_WIDTH)]
+    let changed = v.held.from != from
+    if changed { v.hold(c, from) }
+    let shaded = changed || v.held.bright != bright
+    if shaded { v.shade(c.rate, bright, robot) }
     let breath = std.f64.clamp(values.now(catalog.VOICES_BREATH) + 0.6 * soft, 0.0, 1.0)
     v.source.cords.aim((1.0 - breath).to_f32(), TICK.to_f32(), jump)
     v.source.breath.aim((breath * BREATH_GAIN * c.hiss).to_f32(), TICK.to_f32(), jump)
 
     let place = n.place + wheel_pitch_of(if n.live { values.wheels } else { values.written }, values.now(catalog.VOICES_WHEEL_VOWEL)) + n.finger.offset + v.motion.slide - 0.7 * soft
     let hz = 440.0 * std.f64.exp2((place - 69.0) / 12.0)
-    let size = values.now(catalog.VOICES_SIZE)
-    let formants = c.formants(size, v.vowel)
-    formants[0] = std.f64.max(formants[0], hz)
-    let widths = WIDTHS
-    // Longer throats have narrower resonances, and so does a robot. High notes open the mouth, which widens the lowest.
-    for w in mut widths { w *= formants[4] / 4500.0 * (1.0 - 0.5 * robot) }
-    widths[0] += 0.1 * hz
+    if shaded || v.held.hz != hz {
+        v.held.hz = hz
+        v.held.loudness = v.held.loudness_at(hz)
+    }
     let level = CHOIR_GAIN * n.target_gain(values.now(catalog.VOICES_VELOCITY), values.now(catalog.VOICES_LEVEL)) * n.louder(values)
-        / loudness_in(formants, widths, hz, tone, shine) * (1.0 + 0.6 * sharp) / std.f64.sqrt(v.count.to_f64())
+        / v.held.loudness * (1.0 + 0.6 * sharp) / std.f64.sqrt(v.count.to_f64())
     let depth = values.now(catalog.VOICES_VIBRATO) * human
     let wander = values.now(catalog.VOICES_DRIFT) * human
+    let vibrato_pace = values.now(catalog.VOICES_RATE) * seconds
     let rate = c.rate.to_f32()
     for q in 0..(v.count + 3) / 4 {
         let speeds: [u32; 4] = [0; 4]
         let steps: [f32; 4] = [0.1; 4]
-        let throats: [f32; 4] = [1.0; 4]
         let gains: [[f32; 4]; 2] = [[0.0; 4]; 2]
+        // The vibrato and the two slow movements of each singer, from 0 to 1.
+        let turns: [[f32; 4]; 3] = [[0.0; 4]; 3]
         for l in 0..4u64 {
             let k = 4 * q + l
             if k >= v.count { break }
             let s = v.singers[k]
             if !jump {
-                s.vibrato = std.f64.fract(1.0 + s.vibrato + values.now(catalog.VOICES_RATE) * (1.0 + s.hurry) * seconds)
+                s.vibrato = std.f64.fract(1.0 + s.vibrato + vibrato_pace * (1.0 + s.hurry))
                 for d in 0..2 { s.drift[d] = std.f64.fract(s.drift[d] + s.pace[d] * seconds) }
                 v.singers[k] = s
             }
+            turns[0][l] = std.f64.fract(1.0 + s.vibrato).to_f32()
+            for d in 0..2 { turns[d + 1][l] = s.drift[d].to_f32() }
+        }
+        let shake = std.simd.f32x4.to_array(sin_of_four(std.simd.f32x4.from_array(turns[0])))
+        let strays = std.simd.f32x4.to_array(each(0.6) * sin_of_four(std.simd.f32x4.from_array(turns[1])) + each(0.4) * sin_of_four(std.simd.f32x4.from_array(turns[2])))
+        for l in 0..4u64 {
+            let k = 4 * q + l
+            if k >= v.count { break }
+            let s = v.singers[k]
             let late = s.late * values.now(catalog.VOICES_TIMING) * human / 1000.0
             let time = v.time - late
             let cents = s.tune * values.now(catalog.VOICES_DETUNE)
             if depth > 0.0 {
                 let grown = std.f64.clamp((time - values.now(catalog.VOICES_DELAY)) / 0.6, 0.0, 1.0)
-                cents += depth * grown * grown * audio.fast_sin01(std.f64.fract(1.0 + s.vibrato).to_f32()).to_f64()
+                cents += depth * grown * grown * shake[l].to_f64()
             }
-            if wander > 0.0 {
-                cents += wander * (0.6 * audio.fast_sin01(s.drift[0].to_f32()) + 0.4 * audio.fast_sin01(s.drift[1].to_f32())).to_f64()
-            }
+            if wander > 0.0 { cents += wander * strays[l].to_f64() }
             let cycles = std.f64.min(hz * near(cents) / c.rate, HIGHEST.to_f64())
             speeds[l] = (cycles * 4_294_967_296.0).to_u32()
             steps[l] = cycles.to_f32()
-            throats[l] = std.f64.exp2(0.16 * s.throat * values.now(catalog.VOICES_TIMBRE)).to_f32()
             // A late singer comes in over 20 ms. Notes near half the rate fade before they fold back.
             let present = std.f64.clamp(if late == 0.0 { 1.0 } else { time / 0.02 }, 0.0, 1.0) * std.f64.clamp((0.42 - cycles) * 12.0, 0.0, 1.0)
-            let apart = sides(s.pan * values.now(catalog.VOICES_WIDTH))
+            let apart = v.held.apart[k]
             for side in 0..2 { gains[side][l] = (level * present).to_f32() * apart[side] }
         }
         let x = v.quads[q]
@@ -322,9 +345,43 @@ priv fn ChoirVoice.aim(mut v: ChoirVoice, c: Throat, values: Values, n: Note, ju
                 x.slope[side] = (to - x.gain[side]) * each(1.0 / TICK.to_f32())
             }
         }
-        x.shape(formants, std.simd.f32x4.from_array(throats), widths, rate)
+        x.shape(v.held.formants, hz, std.simd.f32x4.from_array(v.held.throats[q]), v.held.widths, rate, changed)
         v.quads[q] = x
     }
+}
+
+/// Works out what follows from `from`, see `Held`.
+priv fn ChoirVoice.hold(mut v: ChoirVoice, c: Throat, from: [f64; 5]) {
+    let (size, vowel, robot, timbre, width) = (from[0], from[1], from[2], from[3], from[4])
+    v.held.from = from
+    v.held.formants = c.formants(size, vowel)
+    // Longer throats have narrower resonances, and so does a robot.
+    v.held.widths = WIDTHS
+    for w in mut v.held.widths { w *= v.held.formants[4] / 4500.0 * (1.0 - 0.5 * robot) }
+    for k in 0..v.count {
+        v.held.throats[k / 4][k % 4] = std.f64.exp2(0.16 * v.singers[k].throat * timbre).to_f32()
+        v.held.apart[k] = sides(v.singers[k].pan * width)
+    }
+}
+
+/// Works out what the vocal cords do at this brightness.
+priv fn ChoirVoice.shade(mut v: ChoirVoice, rate: f64, bright: f64, robot: f64) {
+    v.held.bright = bright
+    // Loud voices close the vocal cords for longer. A robot has short pulses.
+    v.source.open = ((0.8 - 0.4 * bright) * (1.0 - 0.6 * robot)).to_f32()
+    v.held.tone = 300.0 * std.f64.exp2(2.5 * bright)
+    v.held.shine = 12.0 * bright * bright
+    v.source.shine = v.held.shine.to_f32()
+    v.source.tone = (1.0 - std.f64.exp(-std.f64.TAU * v.held.tone / rate)).to_f32()
+}
+
+/// How loud this throat makes a note. High notes open the mouth, which lifts the lowest formant to them and widens it.
+priv fn Held.loudness_at(h: Held, hz: f64) -> f64 {
+    let formants = h.formants
+    let widths = h.widths
+    formants[0] = std.f64.max(formants[0], hz)
+    widths[0] += 0.1 * hz
+    loudness_in(formants, widths, hz, h.tone, h.shine)
 }
 
 /// About how much the throat strengthens a note, most of the way: a harmonic that meets a formant is ten times as strong as one
@@ -349,14 +406,15 @@ priv fn loudness_in(formants: [f64; 5], widths: [f64; 5], hz: f64, tone: f64, sh
     std.f64.pow(std.simd.f32x4.reduce_add(sum).to_f64(), 0.4)
 }
 
-/// Tunes the formants of four throats.
+/// Tunes the formants of four throats for a note of `note` Hz: all of them, or only the lowest, which follows the note.
 @inline(always)
-priv fn Quad.shape(mut x: Quad, hz: [f64; 5], throats: simd<f32, 4>, widths: [f64; 5], rate: f32) {
+priv fn Quad.shape(mut x: Quad, hz: [f64; 5], note: f64, throats: simd<f32, 4>, widths: [f64; 5], rate: f32, all: bool) {
     let pi = std.f32.PI
     // These lie far below 24,000 Hz, where a filter at 48,000 Hz has two zeros. A little over twice the share of one zero stands for both and for the formants above.
     let fine_top = if rate < 72_000.0 { 0.0f32 } else { 2.3 / std.f32.pow(std.f32.tan(pi * 24_000.0 / rate), 2.0) }
-    for f in 0..FORMANTS {
-        let place = each(hz[f].to_f32() / rate) * throats
+    for f in 0..if all { FORMANTS } else { 1 } {
+        let (formant, width) = if f == 0 { (std.f64.max(hz[0], note), widths[0] + 0.1 * note) } else { (hz[f], widths[f]) }
+        let place = each(formant.to_f32() / rate) * throats
         // High notes open the mouth: singers tune the lowest formant to the note that would be above it (Sundberg, 1987).
         if f == 0 { place = std.simd.f32x4.max(place, x.step) }
         place = std.simd.f32x4.min(place, each(HIGHEST))
@@ -365,7 +423,7 @@ priv fn Quad.shape(mut x: Quad, hz: [f64; 5], throats: simd<f32, 4>, widths: [f6
         // The tangent as a fraction, right to 0.01% up to 0.45 of the rate.
         let g = w * (each(945.0) + w2 * (w2 - each(105.0))) / (each(945.0) + w2 * (each(15.0) * w2 - each(420.0)))
         // Width over frequency.
-        let k = each(widths[f].to_f32() / rate) / place
+        let k = each(width.to_f32() / rate) / place
         let a = each(1.0) / (each(1.0) + g * (g + k))
         x.a[f] = a
         x.b[f] = g * a
@@ -409,7 +467,7 @@ priv fn Quad.sing(mut x: Quad, v: Source, deep: f32, at: u64, frames: u64, mut b
         // which is rounded over a frame on each side.
         let t = p * per_open
         let shut = (p - open) * x.per_step
-        let edge = std.simd.f32x4.max(none, one - std.simd.f32x4.abs(shut))
+        let edge = std.simd.f32x4.max(none, one - std.simd.f32x4.max(shut, none - shut))
         let round = each(0.5) * edge * edge
         let bare = std.simd.f32x4.select(t < one, t * (each(2.0) - each(3.0) * t) + round, none - round)
         // The same for its corners, where it opens and where it shuts.

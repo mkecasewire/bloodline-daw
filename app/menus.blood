@@ -14,6 +14,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .WhatChanged => draw_what_changed(mut v, m)
         .FirstSteps => draw_tours(mut v, m)
         .Songs => draw_songs(mut v, m)
         .Space => draw_space(mut v, m)
@@ -104,6 +105,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .ReaperSave => draw_reaper_save(mut v, m)
+        .AafSave => draw_aaf_save(mut v, m)
         .LoopPack => draw_loop_pack(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
