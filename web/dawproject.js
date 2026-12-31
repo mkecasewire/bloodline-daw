@@ -1097,7 +1097,7 @@ export function serializeDawprojectXml(project) {
   function sharing(c) {
     const shared = links.get(c.link)
     if (shared?.others.has(c)) return { end: ` reference="${shared.id}"/>`, id: '', refers: true }
-    return { end: '>', id: shared?.others.size ? ` id="${shared.id}"` : '', refers: false }
+    return { end: '>', id: shared?.first === c && shared.others.size ? ` id="${shared.id}"` : '', refers: false }
   }
 
   lines.push('  <Arrangement id="arr_1">')

@@ -499,7 +499,7 @@ test('a track with a Split goes along as sound beside its muted recording', asyn
 
 test('a stretched clip in a crossfade brings the sound beyond its edges, and linked copies stay so', async () => {
   const module = await loadEngineModule()
-  const samples = new Map([[101, makeSine(RATE, 440)], [104, makeSine(RATE, 220)]])
+  const samples = new Map([[101, makeSine(RATE / 2, 440)], [104, makeSine(RATE / 2, 220)]])
   // Track 40 plays its recording at half speed from 0.4 s, a tenth of a second before the clip starts.
   const plan = Float64Array.from([
     2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
