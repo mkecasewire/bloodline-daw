@@ -228,7 +228,7 @@ pub fn Model.clamp_view(mut m: Model) {
 
 /// Shows the whole song.
 pub fn Model.fit(mut m: Model) {
-    let length = m.song.project().length()
+    let length = std.f64.max(m.song.project().length(), m.video_end())
     if length <= 0.0 || m.timeline_w() <= 0.0 { return }
     m.left = 0.0
     m.zoom = m.timeline_w() / (length * 1.04)
@@ -249,6 +249,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
     if m.stage.on { return true }
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
+    if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }
@@ -258,6 +259,8 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
     if m.menu is .LoopPack { return m.wheel_loop_pack(dy) }
+    if m.menu is .ConvertFiles { return m.wheel_convert(dy) }
+    if m.menu is .Practice { m.scroll_practice(m.wheel_rows(dy, PRACTICE_ROW_H)); return true }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
     if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
     if m.menu is .LiveSets { return m.wheel_live_sets(dy) }

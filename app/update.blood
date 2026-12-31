@@ -40,11 +40,12 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
+    m.note_step(msg)
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -92,7 +93,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .ExportText { detail, change } => if m.menu is .Export { m.type_export(detail, change) }
+        .Convert { msg: asked } => if m.drag.is_none() { m.on_convert(asked) }
+        .ConvertText { change } => if m.menu is .ConvertFiles { m.type_convert(change) }
         .LoopPack { msg: asked } => if m.drag.is_none() { m.on_loop_pack(asked) }
+        .Band { msg: asked } => if m.drag.is_none() { m.on_band(asked) }
         .LoopPackText { field, change } => if m.menu is .LoopPack { m.type_loop_pack(field, change) }
         .EditDone => m.finish_edit()
         .EditEntered => {
@@ -117,6 +121,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
         .TuneDrums { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_tune_drums(asked) }
+        .Blend { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_blend(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
@@ -134,6 +139,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
+        .Pencil { msg: act } => on_pencil(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
@@ -295,7 +301,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open || m.similar.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -311,7 +317,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     m.check_grouped()
     m.forget_explained(explained)
+    m.note_change()
     m.explain_frozen(outdated)
+    m.keep_late()
     check_tool(mut m)
     check_hearing(mut m)
     check_ride(mut m)
@@ -335,6 +343,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_levels()
     m.check_alike()
     m.check_drums()
+    m.check_blend()
     m.check_chords()
     m.check_lyrics()
     m.wake_frozen()
@@ -399,10 +408,12 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
-            if menu is .Track { id } { choose_track(mut m, id) }
+            // The menu is for all selected tracks if this is one of them.
+            if menu is .Track { id } && !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
             if menu is .AddEffect && m.dock is .Some(d) { m.dock = .Some(Dock { into: 0, ..d }) }
             m.menu = menu
         }
+        .PlayStop if m.practice.open => on_practice(mut m, .TogglePlay)
         .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Marker) }
         .Continue => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Here) }
         .Stop => {
@@ -414,7 +425,9 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
-            if m.clock.playing {
+            // While cells play in the launcher, a jump would send every track back to the song.
+            if m.launch.open && m.launched() { m.notice = "The start marker is at the beginning. The cells play on." }
+            else if m.clock.playing {
                 m.end_capture()
                 m.place(0.0, true)
                 m.ask(SEEK, 0.0)
@@ -510,6 +523,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ChooseTake { clip, take } => { let all = m.whole(clip); let _ = m.song.choose_take_together(all, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
+        .CloseGap => {
+            if m.range.is_none() && m.picked_span() is .Some((from, to)) { m.range = .Some(Range { from, to, tracks: [c.track for c in m.song.project().clips if m.picked.contains(c.id)] }) }
+            if m.range.is_some() && !m.asks_first(.Time { edit: .Remove }) { ripple_time(mut m, .Remove) }
+        }
         .Ripple { edit } => if m.range.is_some() && !m.asks_first(.Time { edit }) { ripple_time(mut m, edit) }
         .Repeat { how } => apply_repeat(mut m, how)
         .Layout { msg: asked } => m.on_layout(asked)
@@ -677,7 +694,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Mic { action } => m.mic_action(action)
         .EarRoom { msg: asked } => m.on_ear_room(asked)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
+        .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)
@@ -804,7 +823,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Sync { msg: sync_msg } => {
             m.menu = .Preferences { page: .Sync }
-            on_sync(mut m, sync_msg)
+            on_sync(mut m, move sync_msg)
         }
         _ => ()
     }

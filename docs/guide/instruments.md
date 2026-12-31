@@ -47,6 +47,23 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 part of it, they go through all sounds of the instrument. The sounds of **Sampler** and **Granular** are listed only when that
 instrument is open, because they need a recording.
 
+## Find the sound between two sounds
+
+Two sounds are both nearly right? Open the instrument and choose **Between two sounds…**. In a narrow window, click the name of the
+instrument to find it. You can also press **Ctrl+K** and type its name.
+
+1. Choose a sound on the left and one on the right. Your own sounds are in the list too, unless they have recordings.
+   **As it was** is the sound you came with.
+2. Move the slider. Frequencies and times move in even musical steps, and choices such as a wave switch in the middle.
+   The sound plays when you let go. While the song plays, the track changes at once.
+3. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
+   played out of your hearing first, so none of them is silent, much louder or shrill. Click one to hear it.
+4. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
+   **Cancel** or **Escape** brings back the sound from before.
+
+This works for instruments whose sounds are only settings: not for **Drum machine**, sampled instruments, **Bloodsynth**,
+plugins and hardware.
+
 ## Remove the instrument
 
 **Remove instrument** leaves the notes and effects in place. The notes stay
@@ -126,6 +143,7 @@ last until you copy something else or close the page.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files. See below.
+- **Four sounds** puts a sound in each corner of a square and lets a point wander between them. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -245,6 +263,20 @@ the voice under its name in other songs. A voice may sound a little different he
 
 The sound engine comes from Music Synthesizer for Android by Google and the authors of Dexed, by way of Drip Synth. It is used
 under the Apache License 2.0.
+
+## Glide between four sounds
+
+Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
+and in between a mix that stays equally loud. **Sound A** to **Sound D** are the corners. Choose a **Wave** for each, the same as in the Wavetable.
+**Colour** makes a corner dull or bright, **Tune** shifts it in cents, and **Level** makes it softer.
+
+- Record the movement: turn on **Write** and drag the point while the song plays, or draw automation for **Across** and **Up**.
+- Or let the point travel by itself. Set **Path** to **From each note** to begin anew with every note, or to **Runs through** to follow
+  the song. The square then shows the points of the path; drag them. **Points** sets how many there are, up to eight.
+- **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
+- **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
+
+Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
 
 ## Play accordion, harmonica and melodica
 

@@ -44,7 +44,10 @@ pub const TEXT: u32 = 0x161616
 pub const OFF_TEXT: u32 = 0x6B6D6F
 pub const DIM_TEXT: u32 = 0x3A3B3C
 pub const DARK: u32 = 0x2B2C2D
+/// The waveform of a recording outside the lanes. `DARK` is a ground there, which light text needs dark in every theme.
+pub const WAVE: u32 = 0x2B2C2E
 pub const WHITE: u32 = 0xFFFFFF
+/// Blue text, and the blue lines and bars of a picture. `ON` is only for what has white text or marks on it.
 pub const LINK: u32 = 0x1F4C94
 pub const RULE: u32 = 0x7E8082
 pub const DETAIL_RULE: u32 = 0x55575A
