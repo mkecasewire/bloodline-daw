@@ -219,7 +219,7 @@ status line count them. A file can be up to 32 MB, and 20,000 bars with its repe
 
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
+Choose **Other programs › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
 written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
 along as from a MIDI file, and section names become named parts of the song.
@@ -240,7 +240,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
-1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
+1. Open the project menu and choose **Other programs › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
    drop the project and audio together or drop the folder that holds them.
 2. Check the list of recordings and import notes. Use **Add recordings** or
@@ -272,7 +272,7 @@ choose the project and then its audio folder.
 
 ## Import an Audacity project
 
-Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+Choose **Other programs › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
 you have open stays in **Songs…**.
 
 - **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
@@ -289,9 +289,27 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an Ardour session
+
+Choose **Other programs › Import Ardour session…** in the project menu and select the folder of the session, or drop that folder on the window. It
+needs the `.ardour` file and the `interchange` folder beside it. Sessions of Ardour 3 and newer open. If a folder has snapshots, the one
+with the name of the folder opens. Import makes a new song. The one you have open stays in **Songs…**.
+
+The preview lists the recordings, which of them are missing, and what stays behind. What comes along:
+
+- Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
+  or a return if sends reach it.
+- Regions with their place, their start inside the file, level and fades. Where regions lie in layers, you hear the top one, and the lower
+  ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
+- Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
+
+Muted regions, automation, level lines of regions, VCA faders and more than two channels stay behind. Export those parts from Ardour as
+audio first if you need them.
+
 ## Import an LMMS project
 
-Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+Choose **Other programs › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
 You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
 
 1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
@@ -311,7 +329,7 @@ project file stay behind. A project can be up to 64 MiB when unpacked and hold 2
 
 ## Open a tracker module
 
-Choose **Import › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Choose **Other programs › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
@@ -324,7 +342,7 @@ its length, channels, samples and what cannot come along. Choose **Import** to o
 
 ## Import a DAWproject
 
-Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Other programs › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 The mix comes along too:
 
@@ -340,7 +358,7 @@ Audio is read one file at a time so large projects stay within memory. Damaged f
 
 ## Open a Renoise song
 
-Drop an **.xrns** file on the page or choose **Import › Import Renoise song…** in the project menu.
+Drop an **.xrns** file on the page or choose **Other programs › Import Renoise song…** in the project menu.
 The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
 make a new song. The current song stays in **Songs**.
 
