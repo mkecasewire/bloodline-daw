@@ -20,6 +20,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
+- **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
+  touch or turns the pedal round. [What comes in from MIDI…](app) Read more in [Play an instrument](playing.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).

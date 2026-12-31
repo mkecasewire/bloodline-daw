@@ -151,6 +151,8 @@ export const PANELS = [
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
+  { name: 'what comes in', open: [{ run: midiBox }, 'What comes in from MIDI…', { run: 'turnBox(21)' }], after: [unplugged] },
+  { name: 'what comes in, tested', open: [{ run: midiBox }, 'What comes in from MIDI…', { click: 'Test my keyboard' }, { click: 'Skip' }, { click: 'Skip' }, { click: 'I have no pedal' }, { click: 'I have no wheels' }], after: [unplugged] },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),

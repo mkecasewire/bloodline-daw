@@ -119,6 +119,7 @@ import { openAlbum } from './album.js'
 import { listenForTunes } from './abc.js'
 import { openSongMix } from './song-mix.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
+import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
@@ -273,6 +274,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   hearGrip: 331,
+  midiIn: 332,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -1359,6 +1361,18 @@ const playGrip = createGripSound({
 })
 const grooves = createGrooves(audio, download, status)
 const stageView = createStageView({ settings, go: () => runCommand('Large view for the stage: Start, or go on to the next part') })
+const midiIn = createMidiIn({
+  settings,
+  release: (id) => livePlay.releaseDevice(id),
+  devices(lines) {
+    lend(ui.exports, [new TextEncoder().encode(lines.join('\n'))], (...slice) => ui.exports.app_midi_in(ui.handle, ...slice))
+    ui.wake()
+  },
+  came(words) {
+    lend(ui.exports, [Float64Array.from(words)], (...slice) => ui.exports.app_midi_came(ui.handle, ...slice))
+    ui.wake()
+  },
+})
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
@@ -1424,7 +1438,9 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
-  onDevices(names) {
+  tame: midiIn.hear,
+  onDevices(names, devices) {
+    midiIn.connected(devices)
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
   },
@@ -2127,6 +2143,9 @@ function perform(effect, argument) {
       return livePlay.playPad(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.midiIn:
+      midiIn.perform(argument)
+      return argument === 1 ? settle(useMidi()) : undefined
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])

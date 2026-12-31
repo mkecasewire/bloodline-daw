@@ -277,6 +277,22 @@ effect on the track adds a little more.
 - The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a freeze and an export
   keep only the longer notes.
 
+## See what your keyboard sends
+
+If a pedal works the wrong way round, a knob does nothing or keys are too soft, look at what arrives. Open **Preferences**,
+**Controllers** and click **What comes in…**. The last forty messages appear in plain words, such as "C3, strength 84", "Pedal down"
+or "Knob 21 at 64", and the keys you hold light up. Meanwhile you play and record as always.
+
+**Test my keyboard** asks for your softest and your hardest key, the pedal and the wheels. Then it says what it found, and
+**Use the better settings** takes that over. You can also set the three yourself, for each device:
+
+- **Strength**: **Softer** makes keys that are always loud quieter, and **Harder** helps if you have to hit them. The softest and the
+  hardest key stay what they are.
+- **Pedal**: choose **Other way round** if notes ring until you press it.
+- **Leaves out channel**: for a keyboard that sends every key twice. Notes, pedal and wheels on that channel no longer play.
+
+These settings stay in this browser, for every song. Knobs and pads that you assigned to something work as before.
+
 ## If you hear nothing
 
 Check the track name in the panel. Look for a missing or switched-off instrument,
