@@ -39,6 +39,7 @@ export function withClicks({ rate, channels }, clicks, from) {
  */
 export function connectBeats({ ui, store, jobs, report, preview, select, start = () => new Worker(WORKER, { type: 'module' }) }) {
   jobs.register('Straighten', WORKER)
+  jobs.register('Groove', WORKER)
   let worker
   // The clip that the worker has heard, and the number of the search that the app waits for.
   let known = 0

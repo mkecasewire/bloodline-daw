@@ -394,7 +394,7 @@ priv fn cell_turn(mut g: Grid, track: u32, cell: u32, begin: f64, samples: [Samp
 // A clip of a round that goes on at `by` times the tempo.
 priv fn retimed(c: Clip, begin: f64, end: u64, by: f64) -> Clip {
     let next = c
-    next.speed = (c.speed.to_f64() * by).to_f32()
+    if c.sample < PLUGIN_CYCLE { next.speed = (c.speed.to_f64() * by).to_f32() }
     next.start = (std.f64.max(0.0, begin) + 0.5001).to_u64()
     next.end = end
     if begin < 0.0 { next.offset += (-begin * next.speed.to_f64()).to_u64() }

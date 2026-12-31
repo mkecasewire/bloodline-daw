@@ -148,3 +148,40 @@ test "damaged racks and huge ones never stop the program" {
     let many = unpacked(midi(note_clip(heavy, ""), "", rack("InstrumentGroupDevice", chains)), 256)
     assert many.tracks.len() == 14 && told_of(many.left_out, "the song is full")
 }
+
+priv fn bus_xml(tag: str, inside: str) -> str {
+    "<$tag Id=\"5\"><Name>${v("UserName", "Bus")}</Name>${v("TrackGroupId", "-1")}<DeviceChain>${mixer("0.5", "true", "")}<DeviceChain><Devices>$inside</Devices></DeviceChain></DeviceChain></$tag>"
+}
+
+test "Live parallel rack puts filters before the sum and the bus mixer after it" {
+    let two = rack("AudioEffectGroupDevice", "${effect("Low", "0.5", "<AutoFilter /><Saturator />")}${effect("High", "0.25", "<Eq8 />")}")
+    for tag in ["GroupTrack", "ReturnTrack"] {
+        let set = unpacked(bus_xml(tag, "<Compressor2 />$two<Reverb />"), 256)
+        let first: u64 = if tag == "GroupTrack" { 0 } else { 1 }
+        let input = if first == 0 { set.groups[0].clone() } else { set.returns[0].clone() }
+        assert set.returns.len() == first + 3 && input.gain == 0.0 && input.devices[0].kind == "Compressor2"
+        assert input.sends[first] == 1.0 && input.sends[first + 1] == 1.0
+        let down = set.returns[first].clone()
+        let up = set.returns[first + 1].clone()
+        let sum = set.returns[first + 2].clone()
+        assert [d.kind.clone() for d in down.devices] == ["AutoFilter", "Saturator"] && up.devices[0].kind == "Eq8"
+        assert down.gain == 0.0 && up.gain == 0.0 && down.sends[first + 2] == 0.5 && up.sends[first + 2] == 0.25
+        assert set.sends_before[first] && set.sends_before[first + 1] && set.sends_before[first + 2]
+        assert sum.devices[0].kind == "Reverb" && sum.gain == 0.5 && sum.pan == -0.5 && sum.id == "5"
+    }
+    let full = unpacked(bus_xml("GroupTrack", two), 3)
+    assert full.returns.is_empty() && full.groups[0].devices[0].chains.len() == 2 && told_of(full.left_out, "the song is full")
+}
+
+test "Live parallel rack on Main includes earlier returns and unfolds four deep" {
+    let deep = "<Eq8 />"
+    for _ in 0..4 { deep = rack("AudioEffectGroupDevice", "${effect("Layer", "1", deep)}${effect("Other", "0.5", "<Reverb />")}") }
+    let set = set_of("${midi("", "", "<Operator />")}${bus_xml("ReturnTrack", "<Delay />")}")
+    set.main.devices = set_of(bus_xml("GroupTrack", "$deep<Compressor2 />")).groups[0].devices.clone()
+    set.unpack_racks(256)
+    assert set.groups.len() == 1 && set.tracks[0].strip.group == .Some(0) && set.groups[0].place < set.tracks[0].strip.place
+    assert set.groups[0].sends[1] == 1.0 && set.returns[0].sends[1] == 0.5 && set.returns[0].gain == 0.0
+    assert set.returns.len() == 14 && set.main.devices.len() == 1 && set.main.devices[0].kind == "Compressor2"
+    for x in set.returns { assert !holds_rack(x.devices, "") }
+    assert set.returns[11].devices[0].kind == "Eq8"
+}

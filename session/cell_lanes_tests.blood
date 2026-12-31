@@ -21,3 +21,11 @@ test "cell automation follows tempo, copies both ways and repeats through a capt
     assert s.capture([take]).is_some()
     assert s.lane(pan) is .Some(l) && l.value_at(9.5) == -0.5 && l.value_at(11.5) == -0.5
 }
+
+test "a new lane in a cell reaches the engine with a whole plan" {
+    let s = grid_fixture()
+    let .Some(id) = s.set_cell_sample(4, 1, 1) else { fail NotFound {} }
+    let material = read_words(s, 0.0)[13]
+    assert s.set_cell_lane(id, Control { track: 1, target: 0, param: PAN }, [Point { beat: 0.0, value: -1.0 }, Point { beat: 2.0, value: 1.0 }], 0.0)
+    assert read_words(s, 0.0)[13] != material && s.undo() && read_words(s, 0.0)[13] != material
+}

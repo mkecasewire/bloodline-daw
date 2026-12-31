@@ -47,14 +47,14 @@ test "controllers get names, which their settings and lanes show" {
     assert knob_name(r.m, session.Control { track: r.m.song.project().tracks[0].id, target: id, param: catalog.HARDWARE_VALUES }).contains("Cutoff")
 }
 
-test "an export names the tracks it leaves silent, and a freeze says why it is refused" {
+test "an export names the tracks it leaves silent, and a freeze protects existing audio" {
     let r = outside_rig()
     let track = r.m.song.project().tracks[0].id
     assert r.m.silence_note().is_empty()
     assert r.m.song.add_note_clip(track, "Bass", 40.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]).is_some()
     assert r.m.silence_note() == "Silent until you record it: A"
     r.m.on_render(.Freeze { id: track })
-    assert r.m.render.is_none() && r.m.notice.starts_with("A plays a synth outside the computer.")
+    assert r.m.render.is_none() && r.m.notice.starts_with("Move the audio clips")
     r.m.picked = [c.id for c in r.m.song.project().clips if c.track == track]
     r.m.range = .None
     r.m.on_render(.Bounce)
@@ -65,4 +65,22 @@ test "an export names the tracks it leaves silent, and a freeze says why it is r
     assert y + h < r.m.h
     let _ = r.m.song.set_track_mute(track, true)
     assert r.m.silence_note().is_empty()
+}
+
+test "record synths from export gathers both missing returns and discards both after a change" {
+    let r = Rig.empty()
+    assert r.m.set_midi_outputs(2, std.bytes.of_str("[\"Box\"]"))
+    for name in ["A", "B"] {
+        let track = r.m.song.add_track(name) ?? 0
+        let id = r.m.song.set_instrument(track, catalog.HARDWARE) ?? 0
+        assert r.m.song.set_outlet(id, session.Outlet { port: "Box", names: [] })
+        assert r.m.song.add_note_clip(track, "Note", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]).is_some()
+    }
+    r.m.on_render(.RecordSynths)
+    assert r.m.render is .Some(job) && job.parts.len() == 2
+    let ids = [sample(mut r.m, "A", 4.0), sample(mut r.m, "B", 4.0)]
+    assert r.m.song.set_bpm(85.0) && r.m.finish_render(ids) == 0
+    assert r.m.silent_tracks() == ["A", "B"]
+    r.m.on_render(.RecordSynths)
+    assert r.m.finish_render(ids) == 1 && r.m.silent_tracks().is_empty()
 }

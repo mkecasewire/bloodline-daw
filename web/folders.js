@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importScore, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openTracker, openVideo, importMidi, importScore, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -42,9 +42,11 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (!folder) {
           const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
-          if (ours || live) progress('')
+          const tracker = files.find((f) => f.kind === 'tracker')
+          if (ours || live || tracker) progress('')
           if (ours) return openOurFile(ours.file)
           if (live) return await loading.around(() => openLiveSet(live.file))()
+          if (tracker) return await openTracker(tracker.file)
         }
         if (await openWhole?.()) return
         // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
@@ -71,7 +73,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && kind === 'midi') midi.push(item)
           else if (!folder && kind === 'score') scores.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', tracker: 'a tracker module' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }

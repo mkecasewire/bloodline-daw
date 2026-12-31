@@ -2,6 +2,8 @@
 // known. `tags`: { title, artist, album, year, track, tracks, bpm, key, picture: { data, width, height } }, the key
 // written like "F#m" and the picture a JPEG.
 
+import { chapterTime } from './chapters.js'
+
 const utf8 = (text) => new TextEncoder().encode(text)
 const latin = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0))
 const big = (n) => Uint8Array.of(n >>> 24, n >>> 16, n >>> 8, n)
@@ -22,21 +24,41 @@ export function join(...parts) {
 const decimal = (bpm) => String(Math.round(bpm * 1000) / 1000)
 
 /** An ID3v2.3 tag, which more programs read in a WAV file than any later version. */
-function id3(tags) {
+export function id3(tags) {
   const frame = (name, ...parts) => {
     const body = join(...parts)
     return join(latin(name), big(body.length), Uint8Array.of(0, 0), body)
   }
-  const text = (name, value) => {
+  const text = (name, value, chapter = false) => {
     if (!value) return []
-    const words = Uint16Array.from(String(value), (c) => c.charCodeAt(0))
+    // Each chapter title needs both UTF-16 words of a character outside the basic plane.
+    const words = Uint16Array.from(chapter ? value.split('') : String(value), (c) => c.charCodeAt(0))
     return [frame(name, Uint8Array.of(1, 0xff, 0xfe), ...Array.from(words, (word) => Uint8Array.of(word, word >> 8)))]
   }
-  const { picture } = tags
+  const { picture, chapters = [] } = tags
+  const ids = chapters.map((_, i) => latin('ch' + i + '\0'))
+  // The count of children fits in one byte. Group longer lists under an ordered top-level table.
+  const table = (id, children, top) => frame('CTOC', id, Uint8Array.of(top ? 3 : 1, children.length), ...children)
+  const toc = []
+  if (ids.length) {
+    const groups = []
+    if (ids.length > 255) {
+      for (let i = 0; i < ids.length; i += 255) {
+        const id = latin('part' + i + '\0')
+        groups.push(id)
+        toc.push(table(id, ids.slice(i, i + 255), false))
+      }
+    }
+    toc.unshift(table(latin('toc\0'), groups.length ? groups : ids, true))
+  }
   const frames = join(
     ...text('TIT2', tags.title), ...text('TPE1', tags.artist), ...text('TALB', tags.album), ...text('TYER', tags.year),
-    ...text('TRCK', tags.track && `${tags.track}/${tags.tracks}`), ...text('TBPM', tags.bpm && Math.round(tags.bpm)),
+    ...text('TRCK', tags.track ? `${tags.track}/${tags.tracks}` : tags.episode), ...text('TBPM', tags.bpm && Math.round(tags.bpm)),
     ...text('TKEY', tags.key),
+    ...toc,
+    ...chapters.map(({ start_s, end_s, name }, i) => frame('CHAP', ids[i],
+      big(Math.round(start_s * 1000)), big(Math.round(end_s * 1000)), big(0xffffffff), big(0xffffffff),
+      ...text('TIT2', name, true))),
     ...(picture ? [frame('APIC', Uint8Array.of(0), latin(JPEG), Uint8Array.of(0, FRONT_COVER, 0), picture.data)] : []),
   )
   if (!frames.length) return null
@@ -62,8 +84,12 @@ function comments(tags, more = []) {
   const [, tonic, minor] = PITCHES.exec(tags.key ?? '') ?? []
   const list = [
     ['TITLE', tags.title], ['ARTIST', tags.artist], ['ALBUM', tags.album], ['DATE', tags.year],
-    ['TRACKNUMBER', tags.track], ['TRACKTOTAL', tags.track && tags.tracks], ['BPM', tags.bpm && decimal(tags.bpm)],
+    ['TRACKNUMBER', tags.track || tags.episode], ['TRACKTOTAL', tags.track && tags.tracks], ['BPM', tags.bpm && decimal(tags.bpm)],
     ['KEY', tonic && `${tonic} ${minor ? 'minor' : 'major'}`], ['INITIALKEY', tags.key], ...more,
+    ...(tags.chapters ?? []).flatMap(({ start_s, name }, i) => {
+      const key = 'CHAPTER' + String(i + 1).padStart(3, '0')
+      return [[key, chapterTime(start_s)], [key + 'NAME', name]]
+    }),
   ].filter(([, value]) => value).map(([name, value]) => utf8(`${name}=${value}`))
   const maker = utf8('Bloodline')
   return join(little(maker.length), maker, little(list.length), ...list.flatMap((line) => [little(line.length), line]))
@@ -98,9 +124,21 @@ export function movieTags(tags, box) {
   const bpm = Math.round(tags.bpm || 0)
   return [
     ...text('©nam', tags.title), ...text('©ART', tags.artist), ...text('©alb', tags.album), ...text('©day', tags.year),
-    ...(tags.track ? [item('trkn', 0, pair(tags.track, tags.tracks))] : []),
+    ...(tags.track || tags.episode ? [item('trkn', 0, pair(tags.track || tags.episode, tags.tracks))] : []),
     ...(bpm ? [item('tmpo', 21, Uint8Array.of(bpm >> 8, bpm))] : []),
     ...(tags.key ? [box('----', box('mean', big(0), utf8('com.apple.iTunes')), box('name', big(0), utf8('initialkey')), box('data', big(1), big(0), utf8(tags.key)))] : []),
     ...(tags.picture ? [item('covr', 13, tags.picture.data)] : []),
   ]
+}
+
+/** Nero chpl version 1 stores at most 255 chapters, with times in 100 ns units. */
+export function movieChapters({ chapters }, box) {
+  if (!chapters?.length) return []
+  const items = chapters.slice(0, 255).map(({ start_s, name }) => {
+    const time = Math.round(start_s * 1e7)
+    // A project name uses at most 200 UTF-8 bytes.
+    const bytes = utf8(name)
+    return join(big(Math.floor(time / 2 ** 32)), big(time), Uint8Array.of(bytes.length), bytes)
+  })
+  return [box('chpl', big(1 << 24), big(0), Uint8Array.of(items.length), ...items)]
 }
