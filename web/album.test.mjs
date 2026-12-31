@@ -113,7 +113,7 @@ test('a recording at another rate is brought to that of the album with the bette
   // One device sample, recording 1.
   const plan = new Float64Array(200)
   plan[11] = plan[20] = 1
-  const host = { x, withHiddenApp: () => plan, store: { wholeSong: async () => ({ missing: 0, samples: new Map([[1, { rate: 44100, channels }]]) }) } }
+  const host = { x, withHiddenApp: () => ({ plan }), store: { wholeSong: async () => ({ missing: 0, samples: new Map([[1, { rate: 44100, channels }]]) }) } }
   let written
   // It has enough once it has heard the recording.
   const engine = { x, begin: () => true, write: (id, at, parts) => { written = parts[0].slice(); throw Error('enough') } }
