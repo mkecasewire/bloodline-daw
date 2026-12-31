@@ -85,11 +85,11 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     write(mut v, "CLICK", 542.0, 14.0, 180.0, 16.0, KICK_MINT, ui.Font.sized(12.0, ui.FACE_BOLD))
     at_place(mut v, 1, 18.0, 39.0) { mut v => kick_scope(mut v, m, x) }
     at_place(mut v, 2, 425.0, 56.0) { mut v => kick_buttons(mut v, m, x) }
-    block(mut v, 18.0, 190.0, 505.0, 36.0, rgb(PANEL))
+    block(mut v, 18.0, 190.0, 505.0, 36.0, rgb(KICK_GLASS))
     at_place(mut v, 3, 18.0, 193.0) { mut v =>
         v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>
-            for i in 0..4u32 { readout(mut v, m, x, first + i, ["Place 1", "Height 1", "Place 2", "Height 2"][i.to_u64()], 101.0) }
-            readout(mut v, m, x, bend, "Roundness", 101.0)
+            for i in 0..4u32 { readout_ink(mut v, m, x, first + i, ["Place 1", "Height 1", "Place 2", "Height 2"][i.to_u64()], 101.0, KICK_INK) }
+            readout_ink(mut v, m, x, bend, "Roundness", 101.0, KICK_INK)
         }
     }
     at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
