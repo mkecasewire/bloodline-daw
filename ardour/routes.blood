@@ -1,0 +1,216 @@
+/// Tracks, buses and the master, and how they are wired.
+namespace ardour
+
+
+// A plugin, a send and the levels of the chain of a route.
+struct Chain { gain: f64 = 1.0, effects: Vec<reaper.Effect> = [], sends: Vec<(str, f64, bool)> = [] }
+
+priv fn is_plugin(kind: str) -> bool {
+    match kind { "lv2" | "ladspa" | "vst" | "lxvst" | "windows-vst" | "mac-vst" | "vst3" | "audiounit" | "luaproc" | "lua" => true, _ => false }
+}
+
+priv fn class_id(id: str) -> bool {
+    for i in 0..id.len() { if !"0123456789abcdefABCDEF".contains(id[i..i + 1]) { return false } }
+    id.len() == 32
+}
+
+// A plugin of a kind that only Ardour runs. It needs a number of its own to be kept in the song and replaced everywhere at once.
+priv fn made_id(text: str) -> str {
+    let out = ""
+    for part in 1..5u64 {
+        let h = part * 40503
+        for i in 0..text.len() { h = (h * 31 + text.byte(i).to_u64()) % 4294967291 }
+        for k in 0..8u32 { let digit = ((h >> (28 - 4 * k)) & 15); out = "$out${"0123456789ABCDEF"[digit..digit + 1]}" }
+    }
+    out
+}
+
+priv fn holds(text: str, word: str) -> bool {
+    for x in text.split(",") { if x.trim() == word { return true } }
+    false
+}
+
+fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: MidiFiles) fails { Refused } {
+    let all: Vec<Route> = []
+    let n = d.first(list)
+    let master: u32 = 0
+    let master_name = "Master"
+    while n != 0 {
+        if d.is(n, "Route") {
+            let info = d.child(n, "PresentationInfo")
+            let flags = "${text_at(d, n, "flags")},${text_at(d, info, "flags")}"
+            let name = text_at(d, n, "name")
+            if holds(flags, "MasterOut") { master = n; master_name = name } else if !holds(flags, "Auditioner") && !holds(flags, "MonitorOut") && !holds(flags, "SurroundMaster") {
+                if all.len() >= MAX_ROUTES { fail refuse("It has more than $MAX_ROUTES tracks and buses") }
+                let midi = text_at(d, n, "midi-playlist")
+                let audio = text_at(d, n, "audio-playlist")
+                all.push(Route { node: n, name, order: number(d, info, "order", all.len().to_f64()), playlist: if midi.is_empty() { audio } else { midi.clone() }, midi: !midi.is_empty() || text_at(d, n, "default-type") == "midi" })
+            }
+        }
+        n = d.next(n)
+    }
+    all.sort_by { a, b => if a.order < b.order { .Less } else if a.order > b.order { .Greater } else { .Equal } }
+    if master != 0 {
+        let chain = r.chain(d, master, false)
+        r.out.set.master_gain = chain.gain
+        r.out.set.master_pan = pan_of(d, master)
+        r.out.set.master_mute = mute_of(d, master)
+        r.out.set.master.effects = move chain.effects
+    }
+    let chains = [r.chain(d, x.node, x.midi) for x in all]
+    let ids: Map<str, u64> = Map.new<str, u64>()
+    let names: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..all.len() { ids.insert(text_at(d, all[i].node, "id"), i); names.insert(all[i].name.clone(), i) }
+    let odd = r.wire(d, mut all, chains, ids, names, master_name)
+    if !odd.is_empty() { omit(mut r.out.set, "The way of ${std.text.join(odd, ", ")} through other tracks. They go straight to the master.") }
+    // Each bus stands before the tracks that go through it.
+    let order: Vec<u64> = []
+    let waiting: Vec<u64> = []
+    for i in 0..all.len() { let k = all.len() - 1 - i; if all[k].parent.is_none() { waiting.push(k) } }
+    while !waiting.is_empty() {
+        let i = waiting[waiting.len() - 1]
+        waiting.truncate(waiting.len() - 1)
+        order.push(i)
+        for k in 0..all.len() { let j = all.len() - 1 - k; if all[j].parent == .Some(i) { waiting.push(j) } }
+    }
+    let place = [0u64 for _ in all]
+    for k in 0..order.len() { place[order[k]] = k }
+    for i in order {
+        let x: view Route = all[i]
+        let t = reaper.empty_track()
+        t.name = x.name.clone()
+        t.colour = native(number(d, d.child(x.node, "PresentationInfo"), "color", 0.0))
+        t.gain = chains[i].gain
+        t.pan = pan_of(d, x.node)
+        let active = text_at(d, x.node, "active")
+        t.mute = mute_of(d, x.node) || is_off(active)
+        t.solo = solo_of(d, x.node)
+        t.parent = if x.parent is .Some(p) { .Some(place[p]) } else { .None }
+        t.folder = all.view_of().any({ y => y.parent == .Some(i) })
+        t.to_main = x.main
+        t.effects = [e.clone_effect() for e in chains[i].effects]
+        for (to, gain, before) in chains[i].sends { if ids.lookup(to) is .Some(k) && k != i { t.sends.push(reaper.Send { to: place[k], gain, pan: 0.0, before, moves: reaper.Moves {} }) } }
+        for k in x.outs { t.sends.push(reaper.Send { to: place[k], gain: 1.0, pan: 0.0, before: false, moves: reaper.Moves {} }) }
+        if x.playlist.is_empty() { r.out.set.tracks.push(move t); continue }
+        let .Some(own) = r.playlists.lookup(x.playlist) else { r.out.set.tracks.push(move t); continue }
+        if x.midi { t.parts = r.midi_regions(d, own, midi_files)? } else { t.clips = r.audio_regions(d, own)? }
+        r.out.set.tracks.push(move t)
+    }
+}
+
+priv fn reaper.Effect.clone_effect(e: reaper.Effect) -> reaper.Effect {
+    reaper.Effect { name: e.name.clone(), on: e.on, kind: if e.kind is .Plugin { plugin } { .Plugin { plugin: plugin.clone() } } else { .Other { what: "" } } }
+}
+
+// Gives each route its way to the master. One that only goes through a bus becomes part of it, as in a folder, unless sends reach that
+// bus as well: then it is a return. Says which ways are not possible here.
+fn Reader.wire(r: Reader, d: dawproject.Doc, mut all: Vec<Route>, chains: Vec<Chain>, ids: Map<str, u64>, names: Map<str, u64>, master: str) -> Vec<str> {
+    let fed = [false for _ in all]
+    for x in chains { for (to, _, _) in x.sends { if ids.lookup(to) is .Some(k) { fed[k] = true } } }
+    let odd: Vec<str> = []
+    for i in 0..all.len() {
+        let (to_master, count) = (false, 0u64)
+        for io in d.all(all[i].node, "IO") {
+            if text_at(d, io, "direction") != "Output" { continue }
+            for port in d.all(io, "Port") { for wire in d.all(port, "Connection") {
+                let to = text_at(d, wire, "other")
+                let bytes = std.bytes.of_str(to)
+                let slash = bytes.len()
+                while slash > 0 && bytes[slash - 1] != '/' { slash -= 1 }
+                if slash == 0 { continue }
+                count += 1
+                let name = to[0..slash - 1]
+                if name == master { to_master = true; continue }
+                let .Some(k) = names.lookup(name) else { continue }
+                if k == i || all[i].outs.contains(k) { continue }
+                if all[k].playlist.is_empty() { all[i].outs.push(k) } else { odd.push(all[i].name.clone()) }
+            } }
+        }
+        all[i].main = to_master || all[i].outs.is_empty()
+        if all[i].main || all[i].outs.len() > 1 { for k in all[i].outs { fed[k] = true } }
+    }
+    for i in 0..all.len() {
+        if all[i].outs.is_empty() { continue }
+        let to = all[i].outs[0]
+        // One that is fed by sends has to go to the master itself.
+        if fed[i] { all[i].outs = []; if !all[i].main { odd.push(all[i].name.clone()) }; all[i].main = true; continue }
+        if all[i].main || all[i].outs.len() > 1 || fed[to] { continue }
+        let above = Option.Some(to)
+        let round = false
+        for _ in 0..all.len() { if above is .Some(k) { if k == i { round = true; break }; above = all[k].parent } else { break } }
+        all[i].outs = []
+        all[i].main = true
+        if round { odd.push(all[i].name.clone()) } else { all[i].parent = .Some(to) }
+    }
+    let told: Vec<str> = []
+    for name in odd { if !told.contains(name) && told.len() < 10 { told.push(name.clone()) } }
+    told
+}
+
+// Ardour has red first and the opacity last. REAPER marks a chosen colour in front.
+priv fn native(raw: f64) -> u32 {
+    if !(raw >= 1.0 && raw <= 4294967295.0) { return 0 }
+    let x = raw.to_u32()
+    0x1000000 | (x >> 24) | (((x >> 16) & 255) << 8) | (((x >> 8) & 255) << 16)
+}
+
+priv fn pan_of(d: dawproject.Doc, n: u32) -> f64 {
+    let x = control(d, d.child(n, "Pannable"), "pan-azimuth") ?? 0.5
+    std.f64.clamp(2.0 * x - 1.0, -1.0, 1.0)
+}
+
+priv fn mute_of(d: dawproject.Doc, n: u32) -> bool { (control(d, n, "mute") ?? 0.0) > 0.5 || is_on(text_at(d, d.child(n, "MuteMaster"), "muted")) }
+
+priv fn solo_of(d: dawproject.Doc, n: u32) -> bool { (control(d, n, "solo") ?? 0.0) > 0.5 || is_on(text_at(d, d.child(n, "Solo"), "self-solo")) }
+
+// The level of an amplifier, also of one inside a send.
+priv fn level_of(d: dawproject.Doc, n: u32, depth: u64) -> Option<f64> {
+    let c = d.first(n)
+    while c != 0 {
+        if d.is(c, "Controllable") && (holds(text_at(d, c, "flags"), "GainLike") || text_at(d, c, "name").contains("gain") || text_at(d, c, "name").contains("trim")) {
+            if parsed(text_at(d, c, "value")) is .Some(x) { return .Some(std.f64.clamp(x, 0.0, 1000.0)) }
+        }
+        if depth > 0 && d.is(c, "Processor") && level_of(d, c, depth - 1) is .Some(x) { return .Some(x) }
+        c = d.next(c)
+    }
+    .None
+}
+
+priv fn moves(d: dawproject.Doc, n: u32) -> bool {
+    for list in d.all(d.child(n, "Automation"), "AutomationList") { if d.child(list, "events") != 0 { return true } }
+    false
+}
+
+fn Reader.chain(mut r: Reader, d: dawproject.Doc, n: u32, midi: bool) -> Chain {
+    let out = Chain {}
+    let (faded, alone) = (false, midi)
+    if text_at(d, n, "phase-invert").contains("1") { r.flipped = true }
+    let moving = moves(d, d.child(n, "Pannable")) || moves(d, n)
+    for x in d.all(n, "Processor") {
+        let kind = text_at(d, x, "type")
+        let on = !is_off(text_at(d, x, "active"))
+        if moves(d, x) { moving = true }
+        if kind == "amp" || kind == "trim" {
+            out.gain = std.f64.min(out.gain * (level_of(d, x, 0) ?? 1.0), 1000.0)
+            if kind == "amp" { faded = true }
+        } else if kind == "intsend" || kind == "send" || kind == "port" {
+            let to = text_at(d, x, "target")
+            if kind == "intsend" && !to.is_empty() {
+                // A send to the monitor is no part of the song.
+                if on && text_at(d, x, "role") != "Listen" && out.sends.len() < MAX_CHAIN && !out.sends.view_of().any({ s => s.0 == to }) { out.sends.push((to, level_of(d, x, 2) ?? 1.0, !faded)) }
+            } else { omit(mut r.out.set, "Sends and inserts to other programs and devices.") }
+        } else if is_plugin(kind) {
+            if out.effects.len() >= MAX_CHAIN { omit(mut r.out.set, "Plugins after the first $MAX_CHAIN of a track."); continue }
+            let name = text_at(d, x, "name")
+            let named = if name.trim().is_empty() { "Unknown plugin" } else { name.trim().clone() }
+            let old = kind == "vst" || kind.contains("-vst") || kind == "lxvst"
+            let own = text_at(d, x, "unique-id")
+            let id = if old { "" } else if kind == "vst3" && class_id(own) { own.clone() } else { made_id("$kind $own $named") }
+            out.effects.push(reaper.Effect { name: named, on, kind: .Plugin { plugin: reaper.Plugin { vst2: old, id, vendor: "", state: "", instrument: alone, damaged: false } } })
+            omit(mut r.out.set, "The settings of plugins. Each begins with its usual ones.")
+            alone = false
+        }
+    }
+    if moving { omit(mut r.out.set, "Automation. Faders and settings stay where they were saved.") }
+    out
+}

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Session version="7003" name="Made up" sample-rate="48000">
+  <Sources>
+    <Source name="Voice-1.wav" type="audio" id="101" channel="0"/>
+    <Source name="Voice-2.wav" type="audio" id="102" channel="0"/>
+    <Source name="Piano-1%L.wav" type="audio" id="103" channel="0"/>
+    <Source name="Piano-1%R.wav" type="audio" id="104" channel="0"/>
+    <Source name="Keys-1.mid" type="midi" id="105"/>
+  </Sources>
+  <Locations>
+    <Location id="1" name="session" start="a0" end="a2257920000" flags="IsSessionRange"/>
+    <Location id="2" name="Chorus" start="a1128960000" end="a1128960000" flags="IsMark"/>
+    <Location id="3" name="Loop" start="b0" end="b7680" flags="IsAutoLoop,IsHidden"/>
+    <Location id="4" name="Solo" start="b7680" end="b15360" flags="IsRangeMarker"/>
+  </Locations>
+  <Routes>
+    <Route id="10" name="Master" active="1">
+      <PresentationInfo order="0" flags="MasterOut" color="0"/>
+      <Processor name="Amp" type="amp" active="1"><Controllable name="gaincontrol" id="11" flags="GainLike" value="0.5"/></Processor>
+    </Route>
+    <Route id="20" name="Voice" active="1" audio-playlist="201">
+      <PresentationInfo order="1" flags="AudioTrack" color="3422552319"/>
+      <Controllable name="mute" id="21" value="0"/>
+      <IO name="Voice" direction="Output"><Port type="audio" name="Voice/audio_out 1"><Connection other="Choir/audio_in 1"/></Port></IO>
+      <Pannable><Controllable name="pan-azimuth" id="22" value="0.25"/></Pannable>
+      <Processor name="Made-up Echo" type="lv2" active="1" unique-id="urn:made-up:echo"/>
+      <Processor name="Amp" type="amp" active="1"><Controllable name="gaincontrol" id="23" flags="GainLike" value="0.8"/></Processor>
+      <Processor name="Hall" type="intsend" role="Aux" target="50" active="1"><Processor name="Amp" type="amp" active="1"><Controllable name="gaincontrol" id="24" value="0.3"/></Processor></Processor>
+    </Route>
+    <Route id="30" name="Piano" active="1" audio-playlist="202">
+      <PresentationInfo order="2" flags="AudioTrack" color="0"/>
+      <IO name="Piano" direction="Output"><Port type="audio" name="Piano/audio_out 1"><Connection other="Master/audio_in 1"/></Port></IO>
+    </Route>
+    <Route id="40" name="Choir" active="1">
+      <PresentationInfo order="3" flags="AudioBus" color="0"/>
+      <Processor name="Amp" type="amp" active="1"><Controllable name="gaincontrol" id="41" flags="GainLike" value="0.7"/></Processor>
+      <IO name="Choir" direction="Output"><Port type="audio" name="Choir/audio_out 1"><Connection other="Master/audio_in 1"/></Port></IO>
+    </Route>
+    <Route id="50" name="Hall" active="1"><PresentationInfo order="4" flags="AudioBus" color="0"/></Route>
+    <Route id="60" name="Keys" active="1" midi-playlist="203">
+      <PresentationInfo order="5" flags="MidiTrack" color="0"/>
+      <Processor name="Made-up Organ" type="vst3" active="1"/>
+    </Route>
+  </Routes>
+  <Playlists>
+    <Playlist id="201" name="Voice.1" type="audio" orig-track-id="20">
+      <Region name="Voice-1.1" muted="0" opaque="1" id="301" type="audio" start="a0" length="a1128960000@a0" layering-index="0" channels="1" source-0="101" scale-amplitude="1" fade-in-active="1" fade-out-active="1"/>
+      <Region name="Voice-2.1" muted="0" opaque="1" id="302" type="audio" start="a28224000" length="a564480000@a282240000" layering-index="1" channels="1" source-0="102" scale-amplitude="0.5" fade-in-active="1" fade-out-active="1">
+        <FadeIn><AutomationList id="1" interpolation-style="Curved"><events>a0 0
+a14112000 0.5
+a28224000 1
+</events></AutomationList></FadeIn>
+        <Envelope default="yes"/>
+      </Region>
+    </Playlist>
+    <Playlist id="202" name="Piano.1" type="audio" orig-track-id="30">
+      <Region name="Piano-1.1" muted="0" opaque="1" id="303" type="audio" start="a0" length="a564480000@b3840" layering-index="0" channels="2" source-0="103" source-1="104" scale-amplitude="1"/>
+      <Region name="Piano-1.2" muted="1" opaque="1" id="304" type="audio" start="a0" length="a564480000@b7680" layering-index="1" channels="2" source-0="103" source-1="104" scale-amplitude="1"/>
+    </Playlist>
+    <Playlist id="203" name="Keys.1" type="midi" orig-track-id="60">
+      <Region name="Keys-1.1" muted="0" opaque="1" id="305" type="midi" start="b0" length="b1920@b1920" layering-index="0" channels="1" source-0="105"/>
+    </Playlist>
+  </Playlists>
+  <TempoMap superclocks-per-second="282240000">
+    <Tempos>
+      <Tempo npm="120" enpm="120" note-type="4" sclock="0" quarters="0:0" bbt="1|1|0"/>
+      <Tempo npm="60" enpm="60" note-type="4" sclock="1128960000" quarters="8:0" bbt="3|1|0"/>
+    </Tempos>
+    <Meters><Meter note-value="4" divisions-per-bar="3" sclock="0" quarters="0:0" bbt="1|1|0"/></Meters>
+  </TempoMap>
+</Session>

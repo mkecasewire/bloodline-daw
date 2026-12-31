@@ -242,6 +242,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   device. The sustain pedal works there too. See [Instruments](instruments.md).
 - **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5`, `.gpx` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
+- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the folder of a
+  session. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
   older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).
 - **Bend level lines, pitch bends and pressure too.** Drag the round handle in the middle of a line, as in an automation lane.

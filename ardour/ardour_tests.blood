@@ -1,0 +1,118 @@
+/// Invented sessions of both forms.
+namespace ardour
+
+priv fn ardour_text(version: str, sources: str, routes: str, playlists: str, more: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Session version=\"$version\" name=\"Made up\" sample-rate=\"48000\"><Sources>$sources</Sources><Routes>$routes</Routes><Playlists>$playlists</Playlists>$more</Session>"
+}
+
+priv fn ardour_read(text: str) -> Session fails { Refused } { read(std.bytes.of_str(text), MidiFiles { paths: [], sizes: [], bytes: [] })? }
+
+priv fn ardour_near(a: f64, b: f64) -> bool { (a - b).abs() < 0.0001 }
+
+// A track with one playlist of two layers: the upper region begins after a second with a fade of a tenth, and lasts two seconds.
+priv const ARDOUR_SOURCES: str = "<Source name=\"Low.wav\" type=\"audio\" id=\"1\"/><Source name=\"High.wav\" type=\"audio\" id=\"2\"/>"
+priv const ARDOUR_TRACK: str = "<Route id=\"20\" name=\"Voice\" default-type=\"audio\" audio-playlist=\"5\"><Controllable name=\"gaincontrol\" value=\"1\"/></Route>"
+
+priv fn ardour_layers(s: Session) {
+    let clips: view Vec<reaper.Clip> = s.set.tracks[0].clips
+    assert clips.len() == 3
+    // The upper one is whole. The lower one goes on under its fade, and again after it.
+    assert ardour_near(clips[0].start, 2.0) && ardour_near(clips[0].dur, 2.0) && ardour_near(clips[0].offset, 0.25) && ardour_near(clips[0].fade_in, 0.1)
+    assert ardour_near(clips[0].gain, 0.5) && s.set.files[clips[0].file].path == "audiofiles/High.wav"
+    assert clips[1].start == 0.0 && ardour_near(clips[1].dur, 1.1) && s.set.files[clips[1].file].path == "audiofiles/Low.wav"
+    assert ardour_near(clips[2].start, 6.0) && ardour_near(clips[2].dur, 1.0) && ardour_near(clips[2].offset, 3.0)
+}
+
+test "two layers with a fade, in the times of version 7" {
+    let s = ardour_read(ardour_text("7003", ARDOUR_SOURCES, ARDOUR_TRACK, """
+        <Playlist id="5" name="Voice.1"><Region name="Low" layering-index="0" start="a0" length="a1128960000@a0" channels="1" source-0="1"/>
+        <Region name="High" layering-index="1" start="a70560000" length="a564480000@a282240000" channels="1" source-0="2" scale-amplitude="0.5">
+        <FadeIn><AutomationList><events>a0 0
+        a28224000 1</events></AutomationList></FadeIn></Region></Playlist>
+""", ""))?
+    ardour_layers(s)
+}
+
+test "the same session in the samples of version 6" {
+    let s = ardour_read(ardour_text("6000", ARDOUR_SOURCES, ARDOUR_TRACK, """
+        <Playlist id="5" name="Voice.1"><Region name="High" layer="1" start="12000" position="48000" length="96000" channels="1" source-0="2" scale-amplitude="0.5">
+        <FadeIn><AutomationList><events>0 0
+        4800 1</events></AutomationList></FadeIn></Region>
+        <Region name="Low" layer="0" start="0" position="0" length="192000" channels="1" source-0="1"/></Playlist>
+""", ""))?
+    ardour_layers(s)
+}
+
+test "beats of version 7 follow the tempo map" {
+    let s = ardour_read(ardour_text("7003", ARDOUR_SOURCES, ARDOUR_TRACK, """
+        <Playlist id="5" name="Voice.1"><Region name="Low" start="b0" length="b3840@b3840" channels="1" source-0="1"/></Playlist>
+""", """
+        <Locations><Location name="Here" start="a564480000" end="a564480000" flags="IsMark"/></Locations>
+        <TempoMap><Tempos><Tempo npm="120" enpm="120" note-type="4" sclock="0"/><Tempo npm="60" enpm="60" note-type="4" sclock="282240000"/></Tempos>
+        <Meters><Meter note-value="8" divisions-per-bar="6" quarters="0:0"/></Meters></TempoMap>
+"""))?
+    let c: view reaper.Clip = s.set.tracks[0].clips[0]
+    assert ardour_near(c.start, 2.0) && ardour_near(c.dur, 2.0)
+    assert ardour_near(s.set.markers[0].start, 3.0) && s.set.markers[0].name == "Here"
+    assert s.set.numerator == 6 && s.set.denominator == 8 && s.set.tempos.len() == 3
+}
+
+test "a ramp takes as long as its beats at each tempo" {
+    // From 60 to 120 in 4 beats: 60 · ln 2 / 15 seconds.
+    let long = 60.0 * std.f64.ln(2.0) / 15.0
+    let t = Timing { rate: 48000.0, clocks: CLOCKS, all: [Stretch { at: 0.0, beat: 0.0, bpm: 60.0, to: 120.0, beats: 4.0 }, Stretch { at: long, beat: 4.0, bpm: 120.0, to: 120.0 }] }
+    assert ardour_near(t.beat(long - 0.000001), 4.0) && ardour_near(t.second(4.0), long) && ardour_near(t.second(t.beat(1.0)), 1.0) && ardour_near(t.beat(long + 1.0), 6.0)
+}
+
+priv fn ardour_out(to: str) -> str { "<IO direction=\"Output\"><Port><Connection other=\"$to/audio_in 1\"/></Port></IO>" }
+
+test "a bus holds its track, and one with sends is a return" {
+    let s = ardour_read(ardour_text("6000", ARDOUR_SOURCES, """
+        <Route id="1" name="Master" flags="MasterOut"><Processor type="amp"><Controllable name="gaincontrol" value="0.5"/></Processor></Route>
+        <Route id="2" name="Voice" audio-playlist="5">${ardour_out("Choir")}<Pannable><Controllable name="pan-azimuth" value="0.25"/></Pannable>
+        <Processor type="lv2" name="Echo" active="0"/><Processor type="amp"><Controllable name="gaincontrol" value="0.8"/></Processor>
+        <Processor type="intsend" role="Aux" target="4" active="1"><Processor type="amp"><Controllable name="gaincontrol" value="0.3"/></Processor></Processor></Route>
+        <Route id="3" name="Choir">${ardour_out("Master")}<Controllable name="mute" value="1"/></Route>
+        <Route id="4" name="Hall">${ardour_out("Master")}</Route>
+""", "", ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert s.set.master_gain == 0.5 && t.len() == 3
+    assert t[0].name == "Choir" && t[0].folder && t[0].mute && t[1].name == "Voice" && t[1].parent == .Some(0) && t[2].name == "Hall"
+    assert ardour_near(t[1].gain, 0.8) && ardour_near(t[1].pan, -0.5)
+    assert t[1].sends.len() == 1 && t[1].sends[0].to == 2 && ardour_near(t[1].sends[0].gain, 0.3) && !t[1].sends[0].before
+    assert t[1].effects.len() == 1 && t[1].effects[0].name == "Echo" && !t[1].effects[0].on && t[1].effects[0].kind is .Plugin { plugin } && plugin.id.len() == 32
+}
+
+test "two buses that feed each other go to the master" {
+    let s = ardour_read(ardour_text("6000", "", """
+        <Route id="2" name="A"><IO direction="Output"><Port><Connection other="B/audio_in 1"/></Port></IO></Route>
+        <Route id="3" name="B"><IO direction="Output"><Port><Connection other="A/audio_in 1"/></Port></IO></Route>
+""", "", ""))?
+    assert s.set.tracks.len() == 2 && s.set.left_out.len() == 1 && s.set.tracks[0].folder && s.set.tracks[1].parent == .Some(0)
+}
+
+test "a stereo recording of two files, and MIDI with its notes or without" {
+    let text = ardour_text("6000", "<Source name=\"P%L.wav\" id=\"1\"/><Source name=\"P%R.wav\" id=\"2\"/><Source name=\"K.mid\" type=\"midi\" id=\"3\"/>",
+        "<Route id=\"2\" name=\"P\" audio-playlist=\"5\"/><Route id=\"3\" name=\"K\" midi-playlist=\"6\"><Processor type=\"vst3\" name=\"Organ\" unique-id=\"0123456789abcdef0123456789ABCDEF\"/></Route>", """
+        <Playlist id="5"><Region name="P" start="0" position="0" length="48000" channels="2" source-0="1" source-1="2"/></Playlist>
+        <Playlist id="6"><Region name="K" start="0" position="48000" length="48000" start-beats="0" length-beats="2" channels="1" source-0="3"/></Playlist>
+""", "")
+    let bytes: Vec<u8> = []
+    // One track, 96 ticks in a quarter: middle C for one of them.
+    for x in [77u8, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0, 12, 0, 144, 60, 100, 96, 128, 60, 0, 0, 255, 47, 0] { bytes.push(x) }
+    let s = read(std.bytes.of_str(text), MidiFiles { paths: ["K.mid"], sizes: [bytes.len()], bytes })?
+    assert s.set.files.len() == 1 && s.set.files[0].path == "audiofiles/P%L.wav" && s.rights[0] == "audiofiles/P%R.wav"
+    let part: view reaper.Part = s.set.tracks[1].parts[0]
+    assert ardour_near(part.start, 2.0) && ardour_near(part.length, 2.0)
+    assert s.set.scores[part.score].notes.len() == 1 && s.set.scores[part.score].notes[0].key == 60 && ardour_near(s.set.scores[part.score].notes[0].length, 1.0)
+    assert s.set.tracks[1].effects[0].kind is .Plugin { plugin } && plugin.instrument && plugin.id == "0123456789abcdef0123456789ABCDEF"
+    let without = ardour_read(text)?
+    assert without.set.tracks[1].parts.is_empty() && without.set.left_out.view_of().any({ x => x.starts_with("The notes in K.mid") })
+}
+
+test "what is not a session is refused" {
+    for text in ["", "<Session", "<LMMS/>", "<Session version=\"7003\"/>", ardour_text("2.0.0", "", "", "", ""), ardour_text("7003", "", "", "", "<TempoMap><Tempo npm=\"0\"/></TempoMap>")] {
+        let refused = try { let _ = ardour_read(text)?; false } catch { Refused { reason } => !reason.is_empty() }
+        assert refused
+    }
+}

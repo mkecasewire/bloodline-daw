@@ -285,6 +285,24 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an Ardour session
+
+Choose **Import › Import Ardour session…** in the project menu and select the folder of the session, or drop that folder on the window. It
+needs the `.ardour` file and the `interchange` folder beside it. Sessions of Ardour 3 and newer open. If a folder has snapshots, the one
+with the name of the folder opens. Import makes a new song. The one you have open stays in **Songs…**.
+
+The preview lists the recordings, which of them are missing, and what stays behind. What comes along:
+
+- Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
+  or a return if sends reach it.
+- Regions with their place, their start inside the file, level and fades. Where regions lie in layers, you hear the top one, and the lower
+  ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
+- Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
+
+Muted regions, automation, level lines of regions, VCA faders and more than two channels stay behind. Export those parts from Ardour as
+audio first if you need them.
+
 ## Import an LMMS project
 
 Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.

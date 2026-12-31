@@ -1,0 +1,6 @@
+/// Reads Ardour sessions into plain data.
+Package {
+    name: "ardour"
+    caps: []
+    deps: [Dep { name: "dawproject", caps: [] }, Dep { name: "reaper", caps: [] }, Dep { name: "midi", caps: [] }]
+}
