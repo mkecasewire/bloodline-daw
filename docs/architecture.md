@@ -1712,6 +1712,12 @@ Request `272` opens the set list. The browser stores the order, transitions and 
 arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
 It schedules switches on the audio clock and leaves the song in the editor alone.
 
+Request `360` opens the mix of songs into a set (`web/song-mix.js`). Each song is rendered to one sample, as for an album, and a
+hidden app lays the samples out with `app_song_mix(h, json) -> bool` (`app/song_mix.blood`): one clip for each song on two tracks in
+turn, the tempo of the first song through a join and then a ramp to that of the next, a jump of a low shelf on both tracks in the
+middle, and a limiter on Main. The page then either stores that project as a new song, whose stretched audio is made as in any
+other, or renders its plan with no more songs in the engine than sound together.
+
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
 versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
 nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was

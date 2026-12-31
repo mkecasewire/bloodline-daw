@@ -18,12 +18,12 @@ const { signal } = new AbortController()
 // In place of the worker.
 const options = { stretch: () => stretchModule, signal, work: (question) => { const step = openStretch(question); return { step, stop() {} } } }
 
-// An invented song: a drum on each beat, higher on the first of a bar.
+// An invented song: a drum on each beat, louder and with a bass on the first of a bar.
 function song(bpm, bars, first = 0, tail = 0.5) {
   const out = new Float32Array(Math.round((first + bars * 240 / bpm + tail) * RATE))
   for (let k = 0; k < bars * 4; k++) {
     const from = Math.round((first + k * 60 / bpm) * RATE)
-    for (let i = 0; i < 0.05 * RATE; i++) out[from + i] += (k % 4 ? 0.3 : 0.6) * Math.exp(-i / (0.01 * RATE)) * Math.sin(2 * Math.PI * (k % 4 ? 1000 : 2000) * i / RATE)
+    for (let i = 0; i < 0.05 * RATE; i++) out[from + i] += Math.exp(-i / (0.01 * RATE)) * ((k % 4 ? 0.3 : 0.5) * Math.sin(2 * Math.PI * 1000 * i / RATE) + (k % 4 ? 0 : 0.4) * Math.sin(2 * Math.PI * 80 * i / RATE))
   }
   return out
 }
@@ -64,14 +64,14 @@ test('bars of 120 and 126 beats a minute lie on each other within 5 ms through t
   } })
   const [from, to] = [31, 76]
   const [a, b] = [await render(alone(first), from, to), await render(alone(second), from, to)]
-  // The first song fades out in the last two bars of the join.
-  const together = Array.from({ length: 30 }, (_, k) => 32 + k * 0.5)
+  // The first song fades out in the last two bars of the join, and the first drum of the second begins at silence.
+  const together = Array.from({ length: 30 }, (_, k) => 32.5 + k * 0.5)
   const [one, two] = [hits(a, together, from), hits(b, together, from)]
   const apart = one.map((second, k) => Math.abs(second - two[k]))
   const worst = Math.max(...apart)
   assert.ok(worst < 0.005, `${worst * 1000} ms apart`)
   // Eight bars of sliding, and some at its own tempo.
-  const later = Array.from({ length: 48 }, (_, k) => beatSeconds(96 + k, project.bpm))
+  const later = Array.from({ length: 56 }, (_, k) => beatSeconds(96 + k, project.bpm))
   const off = Math.max(...hits(b, later, from).map((second, k) => Math.abs(second - later[k])))
   assert.ok(off < 0.005, `${off * 1000} ms off the bars`)
   const steps = later.slice(1).map((second, k) => second - later[k])
