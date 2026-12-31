@@ -314,6 +314,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   saved songs, which must fit exactly. `load_steps` takes them only right after `load`. It takes each step on a copy of the song, asks of
   the result what `load` asks of a file, and ends the list before the first step that fails or needs audio that is gone.
   Settings that wait behind devices are in no saved song, so they are not in the steps either.
+  `made` beside the steps names the recordings that the app made itself (`note_made`), so that a riser whose sketch was undone stays out of the list of audio.
   In `ProjectDelta` and `TrackPatch`, a field that can be nothing is a `FieldPatch`: an `Option` in an `Option` would not come back.
 - A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is; a new
   sound-affecting field on `Clip` or `CellClip` needs a line in `same_clip_sound` or `same_cell_sound`, or the engine does not hear the change.

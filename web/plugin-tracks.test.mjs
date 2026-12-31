@@ -1379,6 +1379,26 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   assert.equal(log.reports.length, 2)
 })
 
+test('a new engine gets the plugins of the main track again, also when the old one stopped while a cell played', async () => {
+  const { tracks, log } = rig({ rows: mastered })
+  tracks.sync()
+  tracks.use({ ...fakeCompanion(), stream: () => 'port' }, list)
+  await tracks.settled()
+  tracks.launcher(true)
+  const play = async () => {
+    tracks.mix(true)
+    tracks.playCells([70])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return log.buses.splice(0).map(([what]) => what)
+  }
+  assert.equal((await play()).at(-1), 'open')
+  // As the page hears of an engine that stopped.
+  tracks.mix(undefined)
+  tracks.playCells([])
+  assert.deepEqual(log.buses.splice(0), [['close', 9]])
+  assert.deepEqual(await play(), ['open'])
+})
+
 test('an export waits until the plugins of what plays live have caught up', async () => {
   const { tracks, log, heard } = rig({ rows: mastered })
   tracks.sync()

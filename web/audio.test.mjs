@@ -260,3 +260,47 @@ test('one worker decodes file after file, and by a new one after a failure', asy
     Object.assign(globalThis, saved)
   }
 })
+
+test('after a crash the streams of plugins wait for the new engine, and none starts one by itself', async () => {
+  const saved = { document: globalThis.document, AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, fetch: globalThis.fetch }
+  const nodes = []
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })
+  globalThis.AudioContext = class {
+    sampleRate = 48000
+    state = 'running'
+    destination = {}
+    audioWorklet = { addModule: async () => {} }
+    addEventListener() {}
+    async resume() {}
+  }
+  globalThis.AudioWorkletNode = class {
+    sent = []
+    port = { postMessage: ({ type }) => this.sent.push(type) }
+    constructor() { nodes.push(this) }
+    connect() {}
+    disconnect() {}
+  }
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 20))
+  try {
+    const ended = []
+    const audio = createAudio({ store: {}, readPlan: () => new Float64Array(20), report: (text) => { throw Error(text) }, onState() {}, onSound() {}, onEngineError() {}, onPlayed: (track) => ended.push(track) })
+    const stream = () => {
+      audio.playStream({ track: 1, port: {} })
+      audio.openBus({ device: 9, port: {} })
+    }
+    audio.gesture()
+    await wait()
+    nodes[0].port.onmessage({ data: { type: 'failed', message: 'broken' } })
+    stream()
+    await wait()
+    assert.deepEqual([nodes.length, ended], [1, [1]])
+    // The next gesture starts a new engine, and a key is played before it is there.
+    audio.gesture()
+    stream()
+    await wait()
+    assert.deepEqual([nodes.length, ended, nodes[1].sent.filter((type) => type === 'played' || type === 'openBus')], [2, [1], ['played', 'openBus']])
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})
