@@ -193,3 +193,11 @@ test "Bloodsynth keys play in the player" {
     let r = l
     assert play_render(h, mut l, mut r) && audible(l) && play_close(h)
 }
+
+test "Drip Synth keys play in the player" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.DRIP, 0) && play_set(h, catalog.DRIP_SOUND, 654.0) && play_note(h, 60, 0.8)
+    let l = [0.0f32; 2048]
+    let r = l
+    assert play_render(h, mut l, mut r) && audible(l) && play_close(h)
+}

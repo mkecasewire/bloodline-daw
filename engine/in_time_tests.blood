@@ -151,3 +151,22 @@ test "what is played live comes no later than through the same effects without a
         for i in 0..heard.len() { assert (heard[i] > 0.001) == (i == 256 + 5 + LATE) }
     }
 }
+
+test "the volume of a branch moves with the sound where the branches are added up" {
+    // Two copies of the dots, one of them behind ten limiters. The branch in `branch` is drawn silent from 640 on.
+    for branch in 0..2u64 {
+        let e = open()
+        add_dots(mut e, [560, 700, 1200])
+        let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 4000.0)]), [(10.0 + i.to_f64(), 0.0, if i == 0 { catalog.SPLIT } else { catalog.LIMITER }) for i in 0..11u64])
+        for i in 1..11u64 { words[26 + 6 * i + 2] = 2.0 * 65_536.0 }
+        words[settings_at(11) + catalog.SPLIT_BY] = catalog.BY_COPY
+        words[17] = 1.0
+        words[18] = 4.0
+        words.append_copy([1.0, 0.0, catalog.split_param_of(branch, catalog.SPLIT_VOLUME).to_f64(), 4.0])
+        for (frame, value) in [(0.0f64, 0.0f64), (640.0, 0.0), (640.0, catalog.SPLIT_SILENT), (4000.0, catalog.SPLIT_SILENT)] { words.append_copy([frame / RATE, value]) }
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0) && e.latency() == LATE
+        let (l, _) = render(mut e, 1500, 128)
+        // Without the shift the branch is silent 160 frames too early, when the dot from 560 comes out.
+        assert near(l[560 + LATE], 0.02) && near(l[1200 + LATE], 0.01)
+    }
+}
