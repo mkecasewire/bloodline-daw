@@ -1,0 +1,48 @@
+# A podcast with music
+
+[First song and guide index](README.md) · [Recording](recording.md) · [Song templates](templates.md) · [Export](export.md)
+
+You have the voices of two people, each in its own file and from the same start. By the end you have an episode with music, chapters
+and a picture. To record here instead, see **Record a podcast** in [Song templates](templates.md).
+
+## Lay out the episode
+
+1. Open [New from template…](app) and choose **Podcast**. It has a track for each voice and four bars of opening music.
+2. Drop the file of the host on the row **Host**, where **Welcome** begins. Drop the one of the guest on the row **Guest** at the
+   same place. Drop them one by one: two files together would come one after the other.
+3. Press **Home**, then **Space**.
+
+You should hear the music alone, and then how it goes down as soon as somebody speaks.
+
+## Cut it
+
+1. Click the name strip of the first clip, then the other one with **Shift**. Open [Cut out pauses…](app).
+2. Click **Close the gaps**. Leave **Cut at the same places** on, so that the two stay in step. Click **+** beside **Before** and
+   **After** a few times to keep some air between the sentences.
+3. Click **Cut out pauses**.
+4. To take out an answer, click its clip and press **Shift+Delete**. That time goes from every track, also from the music and the
+   names on the ruler.
+
+![Cut out pauses with both voices selected. Close the gaps and Cut at the same places are on.](podcast-pauses.png)
+
+You should hear question and answer follow each other without long waits. If a cut is wrong, press **Ctrl+Z**.
+
+## Add an ending and chapters
+
+1. Drop a jingle on the row **Music**, behind the last words. It gets a track of its own in that group.
+2. Click the ruler where a new subject begins and press **Shift+M**. Type its name and press **Enter**. Do this last, because
+   cutting moves everything behind it.
+
+You should hear the jingle after the last sentence.
+
+## Save the episode
+
+1. Click **Export…** at the top and choose **MP3**.
+2. Click **For speech…**. Enter **Title** and **Artist**, click **Podcast −16**, and choose a picture with **Choose picture…**.
+   Click **Done**.
+3. Click **Export**. Below the settings you should read **Podcast goal met.**
+4. Keep the project with [Save a copy](app), so that you can change the episode later.
+
+![Details of the files, with Podcast −16 for the level that podcasts want.](podcast-export.png)
+
+You should hear the episode at about the level of other podcasts. Players that know chapters show the names from the ruler.

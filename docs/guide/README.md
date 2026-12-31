@@ -135,6 +135,9 @@ A striped edge marks a missing recording.
 | I want to… | Read |
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
+| Make a song from the recordings of a band, in one evening | [From recordings to a finished song](evening-band.md) |
+| Play loops in the launcher and make a song of them, in one evening | [An evening with the launcher](evening-launcher.md) |
+| Make a podcast with music and chapters, in one evening | [A podcast with music](evening-podcast.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Try a pattern or build a beat | [Ideas, drummer and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
