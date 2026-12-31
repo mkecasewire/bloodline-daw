@@ -311,7 +311,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue |
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
 | **Movement** | Chorus, Flanger, Phaser, Step effect |
 | **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width |

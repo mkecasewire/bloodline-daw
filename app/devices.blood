@@ -423,6 +423,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_KIND { [x.clone() for x in catalog.RESON_KINDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_CHORD { [x.clone() for x in catalog.RESON_CHORDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
+        else if kind == catalog.BUS_GLUE { catalog.bus_glue_choices(index) }
         else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }

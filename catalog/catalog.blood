@@ -62,6 +62,8 @@ pub const SHIFTER: u32 = 26
 pub const TREMOLO: u32 = 28
 /// Rotating speaker cabinet with horn, drum and tube drive.
 pub const ROTARY: u32 = 36
+/// A slow and gentle compressor for groups and the whole mix.
+pub const BUS_GLUE: u32 = 39
 /// Compressor, drive, sharper beginnings and a tuned low ring for drums.
 pub const DRUM_BUS: u32 = 32
 /// Plays a cloud of short grains from the last seconds of the sound.
@@ -81,13 +83,13 @@ pub const SPECTRAL: u32 = 37
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = 46
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 39] = [
+pub const EFFECTS: [u32; 40] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO, SPACE,
-    PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
-    GRAINS, DISTORTION, ROTARY, SPECTRAL,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
+    SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
+    WARMTH, DRUM_BUS, GRAINS, DISTORTION, ROTARY, SPECTRAL, BUS_GLUE,
     VOWEL, CLIPPER, SURROUND_WIDTH,
 ]
 
@@ -185,6 +187,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         SHIFTER => .Some("Shifter")
         TREMOLO => .Some("Tremolo and pan")
         ROTARY => .Some("Rotating speaker")
+        BUS_GLUE => .Some("Glue")
         DRUM_BUS => .Some("Drum bus")
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
@@ -262,6 +265,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SHIFTER => shifter_param(index)
         TREMOLO => tremolo_param(index)
         ROTARY => rotary_param(index)
+        BUS_GLUE => bus_glue_param(index)
         DRUM_BUS => drum_bus_param(index)
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
@@ -314,14 +318,14 @@ pub fn is_effect(kind: u32) -> bool {
 
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
-    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
 pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {
