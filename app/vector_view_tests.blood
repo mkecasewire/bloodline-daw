@@ -1,4 +1,4 @@
-/// The square of Four sounds.
+/// The panel of Four sounds and its square.
 namespace app;
 
 test "the point of Four sounds is dragged in its square in one undo step, and the corners say their waves" {
@@ -31,4 +31,13 @@ test "with a path the square has its points in place of the one moved by hand" {
     r.drag(0, at, (at.0 + 40.0, at.1 + 20.0))
     assert turned_to(r, catalog.VECTOR_PLACES) > x.params[catalog.VECTOR_PLACES.to_u64()] && turned_to(r, catalog.VECTOR_PLACES + 1) < x.params[catalog.VECTOR_PLACES.to_u64() + 1]
     one_step(mut r, before)
+}
+
+test "every setting of Four sounds is on its panel, with and without a path" {
+    newer_everywhere(catalog.VECTOR)
+    let r = instrument_rig(catalog.VECTOR)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VECTOR_PATH, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VECTOR_POINTS, 8.0)
+    newer_all_there(mut r, 960.0, 600.0)
 }

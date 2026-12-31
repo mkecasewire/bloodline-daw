@@ -1,12 +1,53 @@
-/// The square of Four sounds, beside its settings: the wave of each corner, the point between them and the path it can take.
+/// The panel of Four sounds. Its square shows the wave of each corner, the point between them and the path it can take.
 namespace app;
 
 priv const VECTOR_W: f64 = 348.0
 // The point keeps this far from the edge, so that its square stays whole.
 priv const VECTOR_EDGE: f64 = 10.0
 
-/// The settings of the square: the point, and the points of its path. The columns have the others.
-priv fn in_square(index: u32) -> bool { index <= catalog.VECTOR_UP || index >= catalog.VECTOR_PLACES }
+priv fn vector_sections() -> Vec<(str, f64)> {
+    let two = section_w(2.0 * NEWER_KNOB_W)
+    let curve = section_w(NEWER_ENVELOPE_W)
+    [("Square", section_w(VECTOR_W)), ("Sound A", two), ("Sound B", two), ("Sound C", two), ("Sound D", two), ("Path", two), ("Filter", two), ("Filter envelope", curve), ("Envelope", curve), ("Chorus and output", section_w(3.0 * NEWER_KNOB_W))]
+}
+
+priv fn vector_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    let w = NEWER_KNOB_W
+    let tall = std.f64.min(NEWER_TALLEST, m.section_room())
+    match i {
+        0 => draw_vector_square(mut v, m, x)
+        1 | 2 | 3 | 4 => {
+            let k = i.to_u32() - 1
+            v.row("wave", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.VECTOR_WAVE + k, "Wave", i, 0.0, w)
+                knob(mut v, m, x, catalog.VECTOR_COLOUR + k, "Colour", w)
+            }
+            knob_row(mut v, m, x, [(catalog.VECTOR_TUNE + k, "Tune"), (catalog.VECTOR_CORNER + k, "Level")], w)
+        }
+        5 => {
+            v.row("travel", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.VECTOR_PATH, "Path", i, 0.0, w)
+                newer_named_list(mut v, m, x, catalog.VECTOR_LENGTH, "Length", i, w, w)
+            }
+            knob_row(mut v, m, x, [(catalog.VECTOR_POINTS, "Points"), (catalog.VECTOR_SECONDS, "Seconds")], w)
+        }
+        6 => {
+            knob_row(mut v, m, x, [(catalog.VECTOR_CUTOFF, "Cutoff"), (catalog.VECTOR_RESONANCE, "Resonance")], w)
+            knob_row(mut v, m, x, [(catalog.VECTOR_AMOUNT, "Envelope")], w)
+        }
+        7 => envelope_box(mut v, m, x, vector_envelope(catalog.VECTOR_FILTER_ATTACK), NEWER_ENVELOPE_W, tall)
+        8 => envelope_box(mut v, m, x, vector_envelope(catalog.VECTOR_ATTACK), NEWER_ENVELOPE_W, tall)
+        _ => {
+            knob_row(mut v, m, x, [(catalog.VECTOR_CHORUS, "Chorus"), (catalog.VECTOR_CHORUS_SPEED, "Speed"), (catalog.VECTOR_VELOCITY, "Velocity")], w)
+            v.row("output", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.VECTOR_LEVEL, "Level", w)
+                newer_named_list(mut v, m, x, catalog.VECTOR_PRESSURE, "Pressure", i, w, w)
+            }
+        }
+    }
+}
+
+priv fn vector_envelope(first: u32) -> Envelope { Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) } }
 
 /// Whether a setting of Four sounds changes nothing now.
 priv fn vector_idle(index: u32, p: [f64]) -> bool {
@@ -33,7 +74,7 @@ fn vector_points(x: session.Device) -> Vec<u32> {
 }
 
 // The height of the square above its two rows of numbers.
-fn Model.vector_field_h(m: Model) -> f64 { std.f64.min(240.0, m.section_h() - 2.0 * NUMBERED_H - 12.0) }
+fn Model.vector_field_h(m: Model) -> f64 { std.f64.min(NEWER_TALLEST, m.section_room() - 2.0 * NUMBERED_H - 8.0) }
 
 // Where the point of two settings lies in the square.
 fn Model.vector_spot(m: Model, x: session.Device, first: u32, h: f64) -> (f64, f64) {

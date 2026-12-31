@@ -1,4 +1,4 @@
-/// The envelopes beside the columns of Chip, Harmonics, Accordion and Phase synth.
+/// The envelopes of Chip, Harmonics, Accordion and Phase synth.
 namespace app;
 
 // Every setting is on a page or in a picture once, inside the window.
@@ -8,8 +8,8 @@ priv fn side_all_there(kind: u32, w: f64, h: f64) {
     r.m.h = h
     r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
     let found: Vec<u32> = []
-    let size = page_size(r.m, kind)
-    for page in 0..rows_of(column_settings(kind).len(), size) { for shape in 0..if kind == catalog.PHASEBEND { 3u32 } else { 1 } {
+    let .Some(sections) = r.m.song.device(edited(r)).map({ move x => newer_sections(x) }) else { assert false; return }
+    for page in 0..r.m.section_count(sections) { for shape in 0..if kind == catalog.PHASEBEND { 3u32 } else { 1 } {
         instrument_command(mut r.m, .Page { page })
         instrument_command(mut r.m, .Layer { layer: shape })
         r.redraw()
@@ -29,7 +29,7 @@ priv fn side_all_there(kind: u32, w: f64, h: f64) {
 }
 
 test "every setting beside an envelope can be reached, in a wide and a small window" {
-    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND, catalog.VECTOR] {
+    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND] {
         side_all_there(kind, 1600.0, 900.0)
         side_all_there(kind, 1024.0, 640.0)
     }
@@ -40,9 +40,9 @@ test "the envelope of Chip replaces its four sliders, and its square moves decay
     let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
     let x = d.to_owned()
     for name in ["Attack", "Decay", "Sustain", "Release"] { assert r.controls(name).len() == 1 }
-    let .Some(e) = side_envelope(catalog.CHIP) else { assert false; return }
+    let e = chip_envelope()
     let tall = std.f64.min(240.0, r.m.section_room()) - NUMBERED_H - 2.0
-    let (line, _) = r.m.envelope_line(x, e, SIDE_ENVELOPE_W, tall)
+    let (line, _) = r.m.envelope_line(x, e, NEWER_ENVELOPE_W, tall)
     let (ax, ay, _, _) = r.control("Attack")
     let at = (ax + line[2].0, ay - 2.0 - tall + line[2].1)
     let before = r.m.song.save()

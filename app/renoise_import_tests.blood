@@ -1,0 +1,53 @@
+namespace app
+
+priv fn renoise_loops_hit(instrument: str, line: str) -> str {
+    "<Line index=\"$line\"><NoteColumns><NoteColumn><Note>C-4</Note><Instrument>$instrument</Instrument></NoteColumn></NoteColumns></Line>"
+}
+
+// Two instruments: one sample with a loop back and forth, and two samples, the first of which repeats forward.
+priv fn renoise_loops_song() -> str {
+    let long = "<LoopStart>200</LoopStart><LoopEnd>800</LoopEnd>"
+    std.text.join([
+        "<RenoiseSong><GlobalSongData><BeatsPerMin>120</BeatsPerMin><LinesPerBeat>4</LinesPerBeat></GlobalSongData>"
+        "<Tracks><SequencerTrack><Name>Pad</Name></SequencerTrack></Tracks><Instruments>"
+        "<Instrument><SampleGenerator><Samples><Sample><LoopMode>PingPong</LoopMode>$long</Sample></Samples></SampleGenerator></Instrument>"
+        "<Instrument><SampleGenerator><Samples><Sample><LoopMode>Forward</LoopMode>$long</Sample><Sample><LoopMode>Off</LoopMode>$long</Sample></Samples></SampleGenerator></Instrument>"
+        "</Instruments><PatternPool><Patterns><Pattern><NumberOfLines>8</NumberOfLines><Tracks><PatternTrack><Lines>"
+        renoise_loops_hit("00", "0"), renoise_loops_hit("01", "4")
+        "</Lines></PatternTrack></Tracks></Pattern></Patterns></PatternPool>"
+        "<PatternSequence><SequenceEntries><SequenceEntry><Pattern>0</Pattern></SequenceEntry></SequenceEntries></PatternSequence></RenoiseSong>"
+    ], "")
+}
+
+test "a Renoise song whose name ends in capitals is not taken for a DAWproject" {
+    let r = Rig.empty()
+    assert r.m.open_dawproject("BEAT.XRNS", std.bytes.of_str(renoise_loops_song())) && r.m.menu is .Dawproject
+}
+
+test "loops in Renoise samples reach the sampler, and the preview says that a way back is left out" {
+    let r = Rig.empty()
+    assert r.m.open_dawproject("beat.xrns", std.bytes.of_str(renoise_loops_song()))
+    let .Some(x) = r.m.dawproject else { assert false; return }
+    assert x.project.left_out.clone() == ["Left out: the way back of 1 loop, which plays forward instead."]
+    let ids: Vec<u32> = []
+    for i in 0..3 {
+        let id = r.m.song.begin_sample("sound $i", 48000.0, 1, 1000) ?? 0
+        let audio = Vec.filled(1000, 0.0f32)
+        assert r.m.song.feed_sample(id, audio, audio)
+        ids.push(id)
+    }
+    r.redraw()
+    r.press_button("Import")
+    // The first recording had twice as many frames in the file.
+    assert !r.m.renoise_rates([1.0]) && r.m.renoise_rates([96000.0, 0.0, 48000.0])
+    assert r.m.build_dawproject(ids)
+    let p = r.m.song.project()
+    let .Some(one) = p.tracks[0].instrument else { assert false; return }
+    assert one.kind == catalog.SAMPLER
+    let set = [one.params[k.to_u64()] for k in [catalog.SAMPLER_LOOP, catalog.SAMPLER_LOOP_START, catalog.SAMPLER_END]]
+    assert set == [1.0, 0.1, 0.4]
+    let .Some(many) = p.tracks[1].instrument else { assert false; return }
+    let .Some((zones, _)) = multisample.read_zones(many.zones()) else { assert false; return }
+    assert zones[0].zone.loop_kind == .Always && zones[1].zone.loop_kind == .Off
+    assert std.f64.abs(zones[0].loop_start - 200.0 / 48000.0) < 1e-9 && std.f64.abs(zones[0].loop_end - 800.0 / 48000.0) < 1e-9
+}
