@@ -196,8 +196,8 @@ export function openCredits(ui, download, storage = localStorage) {
     <header class="row"><h2 id="credits-title">Credits</h2><button id="close">Close</button></header>
     <div class="fields">
       <label>Artist<input id="artist" maxlength="100" list="credit-names" autocomplete="off"></label>
-      <label>ISRC, the code of the recording<input id="isrc" maxlength="100" autocomplete="off"></label>
-      <label>ISWC, the code of the composition<input id="iswc" maxlength="100" autocomplete="off"></label>
+      <label>ISRC (recording)<input id="isrc" maxlength="100" autocomplete="off"></label>
+      <label>ISWC (composition)<input id="iswc" maxlength="100" autocomplete="off"></label>
       <label>Copyright line<input id="copyright" maxlength="100" autocomplete="off"></label>
     </div>
     <section><div class="row"><h3>People</h3><button id="from-tracks">Add the tracks</button><button id="add-person">Add a person</button></div>
