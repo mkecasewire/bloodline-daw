@@ -13,6 +13,8 @@ pub struct Grouped {
     line: Option<u64> = .None
     /// Whether that line is in the open group.
     inside: bool = false
+    /// What is typed in the menu of effects. With text its lines are what `effects_found` finds, and `line` is the chosen one.
+    pub find: ui.TextField = ui.TextField {}
 }
 
 /// What the pointer and the keys do in a menu.
@@ -24,6 +26,10 @@ pub enum GroupedMsg {
     Back
     /// Says why an entry cannot be used now.
     Why { text: str }
+    /// Text in the field of the menu of effects.
+    Typed { change: ui.FieldChange }
+    /// Enter in that field adds the chosen effect.
+    Choose
 }
 
 /// One entry as it shows now. Without a group it is in the menu itself.
@@ -123,9 +129,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "", "Duplicate", "Duplicate the selection")
     (.Clip, "", "Delete", "Delete the selection")
     (.Clip, "Edit", "Rename", "Rename clip")
+    (.Clip, "Edit", "Mute", "Mute clips, or let them sound again")
     (.Clip, "Edit", "Duplicate linked", "Duplicate linked")
     (.Clip, "Edit", "Make independent", "Make linked clips independent")
-    (.Clip, "Edit", "Repeat…", "Repeat the selection…")
     (.Clip, "Edit", "Join", "Join clips")
     (.Clip, "Edit", "Crossfade", "Crossfade, or remove the crossfade")
     (.Clip, "Edit", "Bounce in place", "Bounce in place")
@@ -159,7 +165,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Turn upside down…", "Turn upside down…")
     (.Clip, "Edit audio", "Turn into drums…", "Turn into drums…")
     (.Clip, "Time", "Loop selection", "Loop selection")
-    (.Clip, "Time", "Beats…", "Beats…")
     (.Clip, "Time", "Groove…", "Groove…")
     (.Clip, "Time", "Line up", "Line up")
     (.Clip, "Time", "Split", "Split clips")
@@ -170,12 +175,14 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
+    (.Clip, "Time", "Repeat…", "Repeat the selection…")
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Stretch", "Full", "Stretch: Full")
     (.Clip, "Stretch", "Drums", "Stretch: Drums")
     (.Clip, "Stretch", "Voice", "Stretch: Voice")
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
+    (.Clip, "Stretch", "Beats…", "Beats…")
     (.Clip, "Stretch", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Stretch", "Correct pitch…", "Correct pitch…")
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
@@ -263,6 +270,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
     (.Cell, "Row and track", "Next and tempo…", "Launcher: Row: next and tempo…")
     (.Cell, "Row and track", "Add row", "Launcher: Add row")
+    (.Cell, "Row and track", "Rename row", "Launcher: Rename row")
     (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
@@ -273,12 +281,12 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
     (.Cell, "Edit", "Rename", "Launcher: Rename the cell")
-    (.Cell, "Edit", "Rename row", "Launcher: Rename row")
     (.Cell, "Edit", "Duplicate row", "Launcher: Duplicate row")
     (.Cell, "Edit", "Move row up", "Launcher: Move row up")
     (.Cell, "Edit", "Move row down", "Launcher: Move row down")
     (.Cell, "Edit", "Listen first", "Launcher: Listen first to the cell")
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
+    (.Cell, "Edit", "Mute", "Launcher: Mute the cell, or let it sound again")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
     (.Cell, "Edit", "Assign to a controller…", "Launcher: Assign to a controller…")
@@ -375,6 +383,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Rename" => if count != 1 && m.picked_box().is_none() { e.why = "Select one clip first." }
         "Put into a box" => if m.picked_box().is_some() { e.label = "Take the box away" } else if count < 2 { e.why = "Select two or more clips first." }
         "Make independent" => if e.why.is_empty() && !m.has_link(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() }) { e.why = "Select a clip with linked copies first." }
+        "Mute" => if m.clips_muted() { e.label = "Unmute" }
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
@@ -448,8 +457,9 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     let noted = if clip is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
     if place.is_none() { if e.label != "Add row" { e.why = "Add a row and a track first." }; return }
     if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
+    if e.label == "Mute" && m.clips_muted() { e.label = "Unmute" }
     match e.label {
-        "Launch" | "Details…" | "What follows…" | "Rename" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Launch" | "Details…" | "What follows…" | "Rename" | "Mute" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
         "Paste onto the track" => if m.desk.held.is_empty() { e.why = NOTHING_HELD }
         "Make independent" => if !(clip is .Some(id) && m.has_link([id])) { e.why = "This cell has no linked copies." }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
@@ -539,6 +549,9 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     let (x, y, w, tail) = menu_place(m, kind)
     let h = lines.len().to_f64() * ITEM_H + tail
     let inner = members(all, m.grouped.open)
+    if m.finds_effects() { draw_effects_found(mut v, m); return }
+    let field_h = if kind is .Effects { FIND_EFFECT_H } else { 0.0 }
+    h += field_h
     // Where the box really is, to put the group beside its line.
     let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
     let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
@@ -550,6 +563,7 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
         v.key(.Right, ui.Mods {}, Msg.Grouped { msg: .Into })
         v.key(.Left, ui.Mods {}, Msg.Grouped { msg: .Back })
         box_at(mut v, m, "place", x, y, w, h) { mut v =>
+            if kind is .Effects { find_effect_field(mut v, m, w) }
             for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => match lines[i] {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
                 .Group { name } => draw_group_line(mut v, m, name, w, after)
@@ -559,7 +573,7 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
         if !inner.is_empty() {
             let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0
             let side = if after { left + w + 1.0 } else { left - SIDE_MENU_W - 1.0 }
-            box_at(mut v, m, "side", side, top + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
+            box_at(mut v, m, "side", side, top + field_h + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
                 for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], SIDE_MENU_W) } }
             }
         }
@@ -643,13 +657,29 @@ priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
 pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     // Smaller menus have lines of this kind too.
     if msg is .Why { text } { m.notice = text.clone(); return }
+    if msg is .Typed { change } {
+        if !(m.menu is .AddEffect) { return }
+        let _ = m.grouped.find.apply_change(change)
+        m.grouped.open = ""
+        m.grouped.inside = false
+        m.grouped.line = if m.finds_effects() { .Some(0) } else { .None }
+        return
+    }
+    // The field keeps the keyboard, and the arrows only move the mark.
+    if m.finds_effects() {
+        if msg is .Step { by } {
+            let last = std.num.max(1, m.effects_found().len()).to_i64() - 1
+            m.grouped.line = .Some(std.num.clamp((m.grouped.line ?? 0).to_i64() + by, 0, last).to_u64())
+        }
+        return
+    }
     let all = entries(m)
     if all.is_empty() { return }
     let lines = menu_lines(all)
     let inner = members(all, m.grouped.open)
     match msg {
         .Open { name } => { m.grouped.open = name.clone(); m.grouped.inside = false; m.grouped.line = lines.find_index({ l => l is .Group { name: x } && x == name }) }
-        .Why { .. } => ()
+        .Why { .. } | .Typed { .. } | .Choose => ()
         .Step { by } => {
             let count = if m.grouped.inside { inner.len() } else { lines.len() }
             let to = if m.grouped.line is .Some(at) { (at.to_i64() + by + count.to_i64()) % count.to_i64() } else if by > 0 { 0 } else { count.to_i64() - 1 }
@@ -674,5 +704,13 @@ pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     }
 }
 
-/// Forgets the open group when another menu opens.
-pub fn Model.check_grouped(mut m: Model) { if m.grouped.of != m.menu { m.grouped = Grouped { of: m.menu } } }
+/// Forgets the open group when another menu opens. The menu of effects opens with the keyboard in its field.
+pub fn Model.check_grouped(mut m: Model) {
+    if m.grouped.of == m.menu { return }
+    m.grouped = Grouped { of: m.menu }
+    if !(m.menu is .AddEffect) { return }
+    // What the list of plugins was replacing before.
+    m.vst.browser.replacing = 0
+    // On a touch screen that would cover the menu with the keys of the screen.
+    if !m.fingers.now { m.access.focus = .Some(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text")) }
+}

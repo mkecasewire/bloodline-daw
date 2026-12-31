@@ -22,7 +22,8 @@ The short slider pans the sound between speakers. **C** is centre.
 
 Press **M** on the keyboard or choose **Mixer** from the project menu to see
 the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
-or down, or click the number below it to type a level. **Main** controls the
+or down, or click the number below it to type a level. You need not hit the handle: the level moves
+from where it is, and a click alone changes nothing. Double-click for 0 dB. **Main** controls the
 combined mix. Click **Arrangement** to go back.
 
 The line in a meter stays at the highest peak, and the number above the fader

@@ -9,7 +9,11 @@ test "every ready chain has two to six effects with settings in range" {
         seen.push(c.name.clone())
         // The groups come in their order, each in one piece.
         while CHAIN_GROUPS[place] != c.group { place += 1 }
+        let branches = 0u32
         for e in c.effects {
+            // Branches follow their Split in order, and it has as many as they need.
+            if e.kind == SPLIT { branches = split_branches(e.values).to_u32() }
+            assert e.branch <= branches && (e.branch == 0 || e.kind != SPLIT)
             let all = params(e.kind)
             // Nothing that needs a recording or another track.
             assert is_effect(e.kind) && sample_count(e.kind) == 0 && e.kind != VOCODER && e.values.len() == all.len()

@@ -129,10 +129,6 @@ fn Reader.held_place(r: Reader, clip: u32) -> Option<Place> {
 fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
     let audio = r.doc.is(clip, "AudioClip")
     if !audio && !r.doc.is(clip, "MidiClip") { return .Nothing }
-    if audio && r.doc.on(clip, "Disabled") {
-        r.muted += 1
-        return .Nothing
-    }
     let .Some(place) = r.held_place(clip) else {
         r.broken += 1
         return .Nothing
@@ -188,7 +184,7 @@ fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target
     r.clips += 1
     if early { r.early += 1 }
     .Audio {
-        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip) }
+        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, off: r.doc.on(clip, "Disabled"), warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip) }
         once: !place.loop_on, moves: r.envelopes(clip, place, targets)
     }
 }
