@@ -2,9 +2,6 @@
 /// loads a copy into a session of its own first.
 namespace session
 
-/// Seconds of a recording that stay on both sides of a clip, for fades.
-pub const GIVE_ROOM_S: f64 = 0.5
-
 /// What was left out.
 @derive(Eq, Show, std.Json)
 pub struct LeftBehind {
@@ -18,7 +15,7 @@ pub struct LeftBehind {
     pub unused: u64 = 0
     /// Notes to oneself, with the notepad as one.
     pub notes: u64 = 0
-    /// Recordings that stay whole although clips play only a part, because they sound at another tempo or pitch, or an instrument has them.
+    /// Whole recordings also used by a frozen track or a device with no fixed window.
     pub whole: u64 = 0
 }
 
@@ -30,6 +27,7 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
     s.notepad = ""
     s.p.imports = []
     s.p.take_books = []
+    s.p.others = []
     out.takes = other_takes(s.p)
     leave_takes(mut s)
 
@@ -38,9 +36,17 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
         if s.is_covered(x.id) { out.covered += 1 } else { out.unused += 1 }
     }
     let kept = [x.id for x in s.samples if uses(s.p, x.id)]
+    // A track can still have the name of a recording that goes.
+    let gone = [(x.name.clone(), "Audio") for x in s.samples if !has(kept, x.id)]
     s.samples.retain { x => has(kept, x.id) }
     s.stretches = []
-    let parts = [heard_parts(s, k) for k in 0..s.samples.len()]
+    let fades = heard_clips(s.samples, s.p)
+    let devices = all_devices(s.p)
+    for d in s.p.mix_devices { devices.push(d.clone()) }
+    let parts = if has_macros(s.p) {
+        let expanded = without_macros(s.p)
+        [heard_parts(s, k, fades, devices, expanded) for k in 0..s.samples.len()]
+    } else { [heard_parts(s, k, fades, devices, s.p) for k in 0..s.samples.len()] }
     s.given = []
     for k in 0..parts.len() {
         s.samples[k].covers = .None
@@ -50,14 +56,14 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
         out.beyond += silence_rest(mut s.samples[k], heard)
         s.given.push((s.samples[k].id, move heard))
     }
-    leave_names(mut s)
+    leave_names(mut s, move gone)
     clear_history(mut s)
     s.rev += 1
     out
 }
 
 /// After `leave_unheard`, the parts of a recording that stay, as the first frame and the one after the last of each, in order. All
-/// frames between them are silent, and the recording ends with the last. `.None` if all of it stays.
+/// frames between them are silent, and a final empty part can hold the length with silence. `.None` if all of it stays.
 pub fn Session.given_parts(s: Session, id: u32) -> Option<Vec<(u64, u64)>> {
     if s.given.find_index({ x => x.0 == id }) is .Some(k) { .Some(s.given[k].1.clone()) } else { .None }
 }
@@ -95,26 +101,188 @@ priv fn leave_takes(mut s: Session) {
     }
 }
 
-// The frames of a recording that clips and cells play, with some room, in order and apart, and whether all of it has to stay: an
-// instrument may play any part, and a sound at another tempo or pitch is made from more than the clip shows.
-priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
+// Same frame rounding as the engine. Fades lie inside clips. Only the actual overlap of a crossfade reaches beyond them.
+priv fn given_frame(x: Sample, seconds: f64) -> u64 {
+    (std.f64.clamp(seconds, 0.0, x.seconds()) * x.rate + 0.5001).to_u64()
+}
+
+// A setting as the engine sees it. A cell takes over its own lanes only. Zero period means song time.
+priv struct GivenLane {
+    points: Vec<Point>
+    period: f64 = 0.0
+    depth: f64 = 0.0
+    low: f64
+    high: f64
+    whole: bool
+}
+
+priv fn given_lane(d: Device, param: u32, song: [Lane], cell: [Lane], beats: f64) -> GivenLane {
+    let period = 0.0
+    let points: Vec<Point> = if cell.find_index({ l => l.target == d.id && l.param == param }) is .Some(i) {
+        period = cell[i].period ?? beats
+        head(straightened(cell[i].points), period)
+    } else if song.find_index({ l => l.target == d.id && l.param == param }) is .Some(i) {
+        straightened(song[i].points)
+    } else { [Point { beat: 0.0, value: d.params[param.to_u64()] }] }
+    let (low, high) = (points[0].value, points[0].value)
+    for pt in points { low = std.f64.min(low, pt.value); high = std.f64.max(high, pt.value) }
+    let depth = 0.0
+    let whole = false
+    if catalog.param(d.kind, param) is .Some(knob) {
+        whole = knob.whole
+        for m in d.motions { if m.param == param { depth = (knob.max - knob.min) * m.depth.abs() } }
+    }
+    GivenLane { points: move points, period, depth, low, high, whole }
+}
+
+// The two ends of a straight section. Independent clocks can put any value of the other lane here.
+priv fn GivenLane.ends(l: GivenLane, period: f64, from: f64, to: f64) -> (f64, f64) {
+    if l.period != period { return (l.low, l.high) }
+    let a = leaving(l.points, from)
+    if from == to { return (a, a) }
+    if l.whole {
+        let value = std.f64.round(leaving(l.points, (from + to) * 0.5))
+        return (value, value)
+    }
+    (a, arriving(l.points, to))
+}
+
+// Split where a switch changes too, so a pad that plays a built-in drum cannot expose its assigned recording.
+priv fn GivenLane.cuts(l: GivenLane, mut beats: Vec<f64>) {
+    for i in 0..l.points.len() {
+        let a = l.points[i]
+        beats.push(a.beat)
+        if !l.whole || i + 1 == l.points.len() { continue }
+        let b = l.points[i + 1]
+        if b.beat == a.beat || a.value == b.value { continue }
+        let step = std.f64.floor(std.f64.min(a.value, b.value)) + 0.5
+        while step < std.f64.max(a.value, b.value) {
+            if step > std.f64.min(a.value, b.value) { beats.push(a.beat + (b.beat - a.beat) * (step - a.value) / (b.value - a.value)) }
+            step += 1.0
+        }
+    }
+}
+
+priv fn GivenLane.bound(l: GivenLane, period: f64, from: f64, to: f64, low: bool) -> f64 {
+    let (a, b) = l.ends(period, from, to)
+    let value = if low { std.f64.min(a, b) - l.depth } else { std.f64.max(a, b) + l.depth }
+    if l.whole { std.f64.round(value) } else { std.f64.max(0.0, value) }
+}
+
+// A hit takes Start and Length (or End) together. At a jump the incoming section ends before the
+// outgoing one starts. Within a straight section their sum also reaches its maximum at one end.
+priv fn window_parts(mut parts: Vec<(u64, u64)>, x: Sample, lanes: [GivenLane], layer: Option<u32>) {
+    let period = if lanes[0].points.len() == 1 { lanes[1].period } else { lanes[0].period }
+    let beats: Vec<f64> = [0.0]
+    for l in lanes { if l.period == period { l.cuts(mut beats) } }
+    beats.sort()
+    beats.dedup()
+    let frames = x.frames.to_f64()
+    for i in 0..beats.len() {
+        let at = beats[i]
+        let until = if i + 1 < beats.len() { beats[i + 1] } else { at }
+        let from = std.f64.min(1.0, lanes[0].bound(period, at, until, true))
+        if layer is .Some(n) {
+            if lanes[2].bound(period, at, until, false) < catalog.PAD_SAMPLE.to_f64() || lanes[3].bound(period, at, until, false) <= n.to_f64() { continue }
+            let (a, b) = lanes[0].ends(period, at, until)
+            let (c, e) = lanes[1].ends(period, at, until)
+            let length = std.f64.min(1.0, lanes[1].bound(period, at, until, false))
+            if length <= 0.0 { continue }
+            let end = if lanes[1].period == period {
+                std.f64.max(a + c, b + e) + lanes[0].depth + lanes[1].depth
+            } else { std.f64.max(a, b) + lanes[0].depth + length }
+            let first = (from * frames).to_u64()
+            let last = std.f64.ceil(std.f64.min(1.0, end) * frames).to_u64()
+            if first < last { parts.push((first, last)) }
+            continue
+        }
+        let a = (from * frames + 0.5).to_u64()
+        let b = (std.f64.min(1.0, lanes[1].bound(period, at, until, false)) * frames + 0.5).to_u64()
+        if lanes[2].bound(period, at, until, false) >= 0.5 && lanes[6].bound(period, at, until, true) < 0.5 {
+            let loop_at = (lanes[3].bound(period, at, until, true) * frames + 0.5).to_u64()
+            if loop_at < b {
+                let seam = std.num.min(b - loop_at, given_frame(x, lanes[4].bound(period, at, until, false)))
+                if lanes[5].bound(period, at, until, true) < 0.5 { a = std.num.min(a, loop_at - std.num.min(seam, loop_at)) }
+                if lanes[5].bound(period, at, until, false) >= 0.5 { b = std.num.min(x.frames, std.num.max(b, a + b - loop_at + seam)) }
+            }
+        }
+        if a < b { parts.push((a, b)) }
+    }
+}
+
+priv fn instrument_parts(mut parts: Vec<(u64, u64)>, d: Device, x: Sample, p: Project) {
+    if d.kind == catalog.SAMPLED {
+        let .Some((zones, _)) = multisample.read_zones(d.zones()) else { return }
+        for z in zones {
+            if d.samples[z.zone.recording] != x.id { continue }
+            let a = given_frame(x, z.start)
+            let b = if z.end == 0.0 { x.frames } else { given_frame(x, z.end) }
+            if z.zone.loop_kind == .Always || z.zone.loop_kind == .UntilRelease {
+                let stop = if z.loop_end == 0.0 { b } else { std.num.min(b, given_frame(x, z.loop_end)) }
+                let start = given_frame(x, z.loop_start)
+                if start < stop {
+                    let seam = std.num.min((stop - start) / 2, given_frame(x, z.zone.loop_fade))
+                    a = std.num.min(a, start - std.num.min(start, seam))
+                    if z.zone.loop_kind == .Always { b = stop }
+                }
+            }
+            if a < b { parts.push(if z.zone.reversed { (x.frames - b, x.frames - a) } else { (a, b) }) }
+        }
+        return
+    }
+    let song: Vec<Lane> = []
+    for t in p.tracks { for l in t.lanes { if l.target == d.id { song.push(l.clone()) } } }
+    for slot in 0..d.samples.len() {
+        if d.samples[slot] != x.id { continue }
+        let base = slot.to_u32() / catalog.PAD_LAYERS * catalog.PAD_PARAMS
+        let layer: Option<u32> = if d.kind == catalog.DRUMS { .Some(slot.to_u32() % catalog.PAD_LAYERS) } else { .None }
+        let params: Vec<u32> = if layer.is_some() { [base + 2, base + 3, base, base + 11] } else {
+            [catalog.SAMPLER_START, catalog.SAMPLER_END, catalog.SAMPLER_LOOP, catalog.SAMPLER_LOOP_START,
+                catalog.SAMPLER_CROSSFADE, catalog.SAMPLER_REVERSE, catalog.SAMPLER_ONE_SHOT]
+        }
+        window_parts(mut parts, x, [given_lane(d, param, song, [], 0.0) for param in params], layer)
+        for c in p.cells {
+            let .Some(cell) = c.clip else { continue }
+            if !cell.lanes.view_of().any({ l => l.target == d.id && params.contains(l.param) }) { continue }
+            window_parts(mut parts, x, [given_lane(d, param, song, cell.lanes, cell.beats(p.bpm)) for param in params], layer)
+        }
+    }
+}
+
+priv fn heard_parts(s: Session, k: u64, fades: [Heard], devices: [Device], automated: Project) -> (Vec<(u64, u64)>, bool) {
     let x = s.samples[k]
     let id = x.id
-    let stays = all_devices(s.p).view_of().any({ d => has(d.samples, id) }) || s.p.mix_devices.view_of().any({ d => has(d.samples, id) })
-        || s.p.tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
-    let clips = [c.clone() for c in s.p.clips if c.sample == id]
-    for c in s.p.cells { if c.clip is .Some(y) && y.sample == id { clips.push(clip_of(y, 0, 0.0)) } }
     let parts: Vec<(u64, u64)> = []
-    for c in clips {
-        if c.stretch_mode != STRETCH_TAPE && (c.tempo != 0.0 || c.pitch != 0.0) { stays = true }
-        // Crossfades are in seconds of the song.
-        let fast = if c.tempo == 0.0 { 1.0 } else { MAX_SPEED }
-        let from = std.f64.max(0.0, c.offset - c.cross_in * fast - GIVE_ROOM_S)
-        let to = c.offset + c.dur + c.cross_out * fast + GIVE_ROOM_S
-        // Whole peaks, so that none tells of what is gone.
-        let a = std.f64.floor(from * x.rate / PEAK_FRAMES.to_f64()).to_u64() * PEAK_FRAMES
-        let b = if to >= x.seconds() { x.frames } else { std.num.min(x.frames, std.f64.ceil(to * x.rate / PEAK_FRAMES.to_f64()).to_u64() * PEAK_FRAMES) }
+    let stays = s.p.tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
+    let length = false
+    for d in devices {
+        if !has(d.samples, id) { continue }
+        if d.kind != catalog.SAMPLED && d.kind != catalog.DRUMS && d.kind != catalog.SAMPLER { stays = true; continue }
+        length = true
+        instrument_parts(mut parts, d, x, automated)
+    }
+    for i in 0..s.p.clips.len() {
+        let c: view Clip = s.p.clips[i]
+        if c.sample != id { continue }
+        let fade = if fades.is_empty() { Heard {} } else { fades[i] }
+        let a = given_frame(x, c.offset - c.played_in(0.0, fade.before, true, s.p.bpm))
+        let b = if c.tempo == 0.0 && c.pitch == 0.0 {
+            // The plan rounds both timeline edges separately from the offset in the recording.
+            let start = std.f64.max(0.0, beats_to_seconds(c.start, s.p.bpm) - fade.before)
+            let first = (start * x.rate + 0.5001).to_u64()
+            let until = ((start + c.dur + fade.before + fade.after) * x.rate + 0.5001).to_u64()
+            std.num.min(x.frames, a + (until - first))
+        } else { given_frame(x, c.offset + c.dur + c.played_in(c.dur, fade.after, false, s.p.bpm)) }
         if a < b { parts.push((a, b)) }
+        if c.tempo != 0.0 || c.pitch != 0.0 { length = true }
+    }
+    for cell in s.p.cells {
+        let .Some(c) = cell.clip else { continue }
+        if c.sample != id { continue }
+        let a = given_frame(x, c.offset)
+        let b = given_frame(x, c.offset + c.dur)
+        if a < b { parts.push((a, b)) }
+        length = true
     }
     parts.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<(u64, u64)> = []
@@ -122,7 +290,12 @@ priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
         let last = out.len()
         if last > 0 && a <= out[last - 1].1 { out[last - 1].1 = std.num.max(out[last - 1].1, b) } else { out.push((a, b)) }
     }
-    (move out, stays || out.is_empty())
+    // Keep positions relative to the recording, including the stretch renderer's window. It sees silence at cuts.
+    // For ordinary clips two silent frames still let the engine recognise a cut and soften it.
+    let last = if out.is_empty() { 0 } else { out[out.len() - 1].1 }
+    let end = if length || last == 0 { x.frames } else { std.num.min(x.frames, last + 2) }
+    if last < end { out.push((end, end)) }
+    (move out, stays)
 }
 
 // Ends a recording with its last part and makes the waveform between the parts flat. Returns how many seconds went.
@@ -132,9 +305,13 @@ priv fn silence_rest(mut x: Sample, parts: [(u64, u64)]) -> f64 {
     for (a, b) in parts { stays += b - a }
     let gone = (x.frames - stays).to_f64() / x.rate
     let fine: Vec<u8> = []
+    let part = 0u64
     for i in 0..(end + PEAK_FRAMES - 1) / PEAK_FRAMES {
         let at = i * PEAK_FRAMES
-        let on = parts.any({ p => at >= p.0 && at < p.1 })
+        // A peak that straddles a cut might describe the removed sound. Discard it at every zoom.
+        let until = std.num.min(x.frames, at + PEAK_FRAMES)
+        while part < parts.len && parts[part].1 <= at { part += 1 }
+        let on = part < parts.len && at >= parts[part].0 && until <= parts[part].1
         fine.push(if on { x.levels[0][2 * i] } else { 0 })
         fine.push(if on { x.levels[0][2 * i + 1] } else { 0 })
     }
@@ -148,7 +325,7 @@ priv fn silence_rest(mut x: Sample, parts: [(u64, u64)]) -> f64 {
 }
 
 // Recordings get numbers for names, and so do clips and tracks that are called after them.
-priv fn leave_names(mut s: Session) {
+priv fn leave_names(mut s: Session, move gone: Vec<(str, str)>) {
     let names: Vec<(str, str)> = []
     for i in 0..s.samples.len() {
         let old = s.samples[i].name.clone()
@@ -157,6 +334,11 @@ priv fn leave_names(mut s: Session) {
         if dot > 0 { names.push((old[0..dot].clone(), new.clone())) }
         names.push((move old, new.clone()))
         s.samples[i].name = new
+    }
+    for (old, new) in gone {
+        let dot = old.rfind(".") ?? 0
+        if dot > 0 { names.push((old[0..dot].clone(), new.clone())) }
+        names.push((old.clone(), new.clone()))
     }
     for c in mut s.p.clips { c.name = called(names, c.name) }
     for c in mut s.p.cells { if c.clip.clone() is .Some(x) { c.clip = .Some(CellClip { name: called(names, x.name), ..x }) } }

@@ -34,7 +34,8 @@ int main (int argc, char** argv) {
 		for (int i = 4; i < argc; i++) arguments.emplace_back (argv[i]);
 		result = run_helper (pipe, arguments);
 	} else {
-		result = run_companion (is (1, "--log"));
+		if (is (1, "--app") && (argc < 3 || !*argv[2])) return 1;
+		result = run_companion (is (1, "--log"), is (1, "--app") ? argv[2] : nullptr, argc > 3 ? atoi (argv[3]) : 0);
 	}
 	fflush (stdout);
 	// Some plugins crash while Linux unloads them. Everything is saved by now, so skip destructors.

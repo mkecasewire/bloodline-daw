@@ -69,13 +69,17 @@ priv fn clean_curve(xs: [Point], low: f64, high: f64) -> Option<Vec<Point>> {
     .Some(out)
 }
 
-/// Keeps the curves for a note, which names them with the number this returns in its field `curve`; 0 for empty ones. `.None` for points
-/// out of order or range. Nothing changes until a clip has such a note.
-pub fn Session.keep_curves(mut s: Session, c: NoteCurves) -> Option<u32> {
+priv fn clean_curves(c: NoteCurves) -> Option<NoteCurves> {
     let bend = clean_curve(c.bend, -MAX_NOTE_BEND, MAX_NOTE_BEND) ?? return .None
     let brightness = clean_curve(c.brightness, -1.0, 1.0) ?? return .None
     let pressure = clean_curve(c.pressure, 0.0, 1.0) ?? return .None
-    let clean = NoteCurves { bend, brightness, pressure }
+    .Some(NoteCurves { bend, brightness, pressure })
+}
+
+/// Keeps the curves for a note, which names them with the number this returns in its field `curve`; 0 for empty ones. `.None` for points
+/// out of order or range. Nothing changes until a clip has such a note.
+pub fn Session.keep_curves(mut s: Session, c: NoteCurves) -> Option<u32> {
+    let clean = clean_curves(c) ?? return .None
     if clean.is_empty() || s.next_curve == std.u32.MAX { return .Some(0) }
     let id = s.next_curve
     s.next_curve += 1
@@ -168,7 +172,7 @@ priv fn held_points(table: Vec<KeptCurves>) -> u64 {
 
 // The lanes of the plan for notes in rows of `note_rows`, in seconds from the beginning of each note, or for those of cells in beats.
 // `place` is that of the first row.
-priv fn curve_lanes(table: Vec<KeptCurves>, rows: [[f64; 6]], place: u64, bpm: Option<Tempo>, mut out: Vec<(u64, u64, Vec<(f64, f64)>)>) {
+priv fn curve_lanes(table: Vec<KeptCurves>, rows: [[f64; 7]], place: u64, bpm: Option<Tempo>, mut out: Vec<(u64, u64, Vec<(f64, f64)>)>) {
     if table.is_empty() { return }
     for i in 0..rows.len {
         let (start, end, id, beat) = (rows[i][0], rows[i][1], rows[i][4], rows[i][5])

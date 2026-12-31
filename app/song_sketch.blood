@@ -126,6 +126,13 @@ priv fn retry_song(mut m: Model) {
     if at != was || beat >= at + song_beats(m.loop_song) { play(mut m, session.beats_to_seconds(at, m.bpm())) }
 }
 
+/// The risers and crashes of songs that were taken back, for as long as Redo can bring them again. After that they are removed.
+pub fn Model.undone_sounds(mut m: Model) -> Vec<u32> {
+    let out = m.song.made_undone()
+    for id in out { m.forget_unused(id) }
+    out
+}
+
 // Drawing
 
 // The proposals and the button to hear them.

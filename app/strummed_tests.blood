@@ -1,0 +1,43 @@
+/// The panel of the strummed guitar.
+namespace app
+
+test "every setting of the strummed guitar is on its panel, and the choices have words" {
+    newer_everywhere(catalog.STRUMMED)
+    assert choice_text(NoteNames {}, catalog.STRUMMED, catalog.STRUM_PATTERN, 1.0) == "Campfire" && choice_text(NoteNames {}, catalog.STRUMMED, catalog.STRUM_NECK, 2.0) == "Ukulele"
+}
+
+test "a setting of the strummed guitar that changes nothing is dim" {
+    let p = [x.default for x in catalog.params(catalog.STRUMMED)]
+    assert synth_idle(catalog.STRUMMED, catalog.STRUM_SWING, p) && !synth_idle(catalog.STRUMMED, catalog.STRUM_AT_ONCE, p)
+    p[catalog.STRUM_PATTERN.to_u64()] = 3.0
+    assert !synth_idle(catalog.STRUMMED, catalog.STRUM_SWING, p) && synth_idle(catalog.STRUMMED, catalog.STRUM_AT_ONCE, p)
+}
+
+test "the note editor names the keys that strum" {
+    let r = instrument_rig(catalog.STRUMMED)
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let named = with_strokes(x.to_owned())
+    assert named.len() == 12 && named[0].key == 36 && named[0].name == "Down" && !named[0].is_switch
+    let own = session.Device { key_names: [session.KeyName { key: 36, name: "Mine" }], ..x.to_owned() }
+    assert with_strokes(own).len() == 12 && with_strokes(own)[0].name == "Mine"
+}
+
+test "a clipless guitar pattern plays and starts a song export" {
+    let m = Model.new(1280.0, 800.0)
+    let track = m.song.add_track("Guitar") ?? 0
+    let id = m.song.set_instrument(track, catalog.STRUMMED) ?? 0
+    assert m.song.fill_chords(4.0, 12.0, [
+        session.SongChord { beat: 4.0, length: 4.0, root: 9, kind: 0, bass: 9 }
+        session.SongChord { beat: 8.0, length: 4.0, root: 2, kind: 0, bass: 4 }
+    ])
+    assert m.song.project().clips.is_empty() && m.silent_song(0.0) == NO_CLIPS
+    assert m.song.set_device_param(id, catalog.STRUM_PATTERN, 1.0)
+    assert m.silent_song(0.0).is_empty() && m.silent_song(100.0) == PAST_CLIPS
+    assert m.song.set_track_mute(track, true) && m.silent_song(0.0) == ALL_MUTED
+    assert m.song.set_track_mute(track, false)
+    m.open_export()
+    assert m.menu is .Export && m.export_bounds_s().1 == session.beats_to_seconds(12.0, m.song.project().bpm)
+    m.effects.clear()
+    m.on_export(.Start)
+    assert m.export_ui.is_running() && m.effects == [(EXPORT_WAV, 0.0)]
+}

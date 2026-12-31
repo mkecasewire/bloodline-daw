@@ -145,7 +145,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     const news = { roots: roots.map(({ id, name, state }) => ({ id, name, state })), ...out }
     out = { again: [], folders: [], files: [] }
     names = 0
-    if (!app.news(news)) report('The list of your sample folders could not be shown. Reload the page.')
+    if (!app.news(news)) report('The list of your sample folders could not be shown. Restart Bloodline.')
   }
   const tell = () => (timer ??= setTimeout(send, NEWS_MS))
 
@@ -183,7 +183,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
 
   const keep = ({ id, name, kind, handle, key, listing }) =>
     storage.put(`folder ${id}`, { id, name, kind, handle, key, listing }).catch((error) =>
-      report(`“${name}” is there until you close the page. It could not be kept: ${whyNotStored(error)}.`))
+      report(`“${name}” is there until you close Bloodline. It could not be kept: ${whyNotStored(error)}.`))
 
   /** Reads the names again. Those that are known stay visible until then, and stay if nothing changed. */
   async function read(root, top) {
@@ -276,7 +276,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     if (answer !== 'granted' && asked) answer = await root.handle.requestPermission(wanted)
     if (answer === 'granted') return read(root, root.handle)
     root.state = STATE.ask
-    if (asked) report(`The browser does not let Bloodline read “${root.name}”. Click “Allow” to be asked again.`)
+    if (asked) report(`Bloodline has no permission to read “${root.name}”. Click “Allow” to be asked again.`)
     tell()
   }
 
@@ -374,7 +374,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
           file = await fileOf(place)
         } catch (error) {
           if (error.name === 'NotFoundError') throw Error('it is not there any more. Look for new files in the menu of its folder')
-          if (error.name === 'NotAllowedError') throw Error('the browser does not let Bloodline read it')
+          if (error.name === 'NotAllowedError') throw Error('Bloodline has no permission to read it')
           throw error
         }
         return readSound({ file, kind: 'audio' }, decode)
@@ -389,8 +389,15 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
 
   /** Tells the app the key in the tags of a file, or finds it in the sound. `wanted()` is false once it is of no use. */
   function tellKey(number, sample, tags, seconds, wanted) {
-    // The app reads the name by itself, and knows drums.
-    if (tags.key && !factsFromName(files[number][2]).key) app.key(number, tags.key.tonic, tags.key.minor, 1, 0)
+    // The app already read the name. A conflicting loop tag takes priority even over a confident filename.
+    if (tags.key) {
+      const { tonic, minor } = tags.key
+      const name = factsFromName(files[number][2]).key
+      if (!name || (tags.loopBpm && (tonic !== name.tonic || minor !== name.minor))) {
+        // Negative runner-up scores mark a root alone (-1) or a loop with a mode (-2). See Model.take_key.
+        app.key(number, tonic, minor, 1, minor == null ? -1 : tags.loopBpm ? -2 : 0)
+      }
+    }
     search = search.then(async () => {
       if (!wanted() || !app.unkeyed(number, seconds)) return
       const { key, runnerUp } = await findKey(sample)
@@ -470,10 +477,10 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     async make({ file, place }) {
       const { sample, tags } = await sound(file)
       const seconds = sample.channels[0].length / sample.rate
-      const own = tags.bpm ?? 0
+      const own = tags.oneShot ? 0 : tags.bpm ?? 0
       await tellKey(file, sample, tags, seconds, () => place || last.number === file)
       const bpm = app.heard(file, own, seconds)
-      if (place) return { ...sample, bpm: own || (await findTempo(sample)) }
+      if (place) return { ...sample, bpm: tags.oneShot ? 0 : own || (await findTempo(sample)) }
       if (seconds > LONGEST_LOOP_S) return sample
       const semitones = app.shift(file)
       const ratio = bpm ? own / bpm : 1

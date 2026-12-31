@@ -9,6 +9,7 @@
 #include <crt_externs.h>
 #include <csignal>
 #include <deque>
+#include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fenv.h>
@@ -194,7 +195,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static int plug (Socket socket) { return static_cast<int> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	int door = socket (AF_INET, SOCK_STREAM, 0);
 	if (door < 0) return NO_SOCKET;
 	sockaddr_in address {};
@@ -208,6 +209,9 @@ Socket listen_at (int port) {
 		close (door);
 		return NO_SOCKET;
 	}
+	socklen_t size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { ::close (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return door;
 }
 Socket accept_from (Socket door) {
@@ -298,6 +302,13 @@ void stop_main () {
 		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
 	});
 }
+
+struct MacBell : Bell {
+	dispatch_semaphore_t signal {dispatch_semaphore_create (0)};
+	void ring () override { dispatch_semaphore_signal (signal); }
+	void wait (int milliseconds) override { dispatch_semaphore_wait (signal, dispatch_time (DISPATCH_TIME_NOW, milliseconds * static_cast<int64_t> (NSEC_PER_MSEC))); }
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<MacBell> (); }
 
 void prepare_sound_thread () {
 #if defined(__arm64__)

@@ -42,7 +42,7 @@ priv fn Model.shows_follow(m: Model) -> bool { m.shows_extras() || (m.bar_w() >=
 priv fn companion_w(m: Model) -> f64 {
     // A narrow window has no room for both, and what the room may not hear matters more.
     let from = if m.marked_text().is_empty() { BAR_COMPANION } else { BAR_COMPANION + 180.0 }
-    if m.w < from || (!m.companion_here() && !m.companion_ready()) { 0.0 }
+    if m.prefs.installed_plugins || m.w < from || (!m.companion_here() && !m.companion_ready()) { 0.0 }
     else if m.companion_here() || m.w < BAR_COMPANION_NAME { 100.0 }
     else { 200.0 }
 }
@@ -87,7 +87,7 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
             write(mut v, session.position_text(m.playhead(), m.bars()), 0.0, if marked.is_empty() { 11.0 } else { 4.0 }, 64.0, 16.0, TEXT, ui.Font.aligned(12.0, FACE_DIGITS, .Right))
             write(mut v, marked, 0.0, 21.0, 64.0, 12.0, TEXT, ui.Font.aligned(9.0, 0, .Right))
         }
-        menu_button(mut v, "name", tr(lang, "bar.project_menu"), m.song.project().name, std.f64.clamp(m.w - 280.0, 60.0, 180.0), .Project, m.menu, lang)
+        menu_button(mut v, m, "name", tr(lang, "bar.project_menu"), m.song.project().name, std.f64.clamp(m.w - 280.0, 60.0, 180.0), .Project, m.menu, lang)
     }
 }
 
@@ -97,12 +97,15 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
     let lang = m.prefs.lang
     v.row("project", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-        if m.bar_w() >= BAR_FULL { button(mut v, "variants", "Variants", .Plain, 58.0, 24.0, false, Msg.Version { action: .Variants }) }
+        if m.bar_w() >= BAR_FULL {
+            button(mut v, "variants", "Variants", .Plain, 58.0, 24.0, false, Msg.Version { action: .Variants })
+            teach(mut v, m, .Bar { button: .Variants }, 0, "")
+        }
         let w = name_w(mut v, m)
         if m.edit is .Some(e) && e.what is .Name {
             edit_field(mut v, e, tr(lang, "bar.project_name"), w, 24.0)
         } else {
-            menu_button(mut v, "name", tr(lang, "bar.project_menu"), p.name, w, .Project, m.menu, lang)
+            menu_button(mut v, m, "name", tr(lang, "bar.project_menu"), p.name, w, .Project, m.menu, lang)
         }
         let (tick, saved) = match m.host.save { 0 => (true, tr(lang, "bar.saved")), 1 => (false, tr(lang, "bar.saving")), _ => (false, tr(lang, "bar.not_saved")) }
         if shows_saved(m) { v.row("saved", ui.Box { w: px(52.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
@@ -125,8 +128,9 @@ priv fn history_button(mut v: ui.View<Msg>, m: Model, undo: bool) {
         let look: Look = if can { .Plain } else { .Off }
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", if undo { m.with_key(tr(lang, "bar.undo"), "Ctrl+Z") } else { m.with_key(tr(lang, "bar.redo"), "Ctrl+Shift+Z") }, .Fill, .Fill, style, if undo { Msg.Undo } else { Msg.Redo })
-        v.describe(if can { 0 } else { ui.DISABLED }, "")
-        if can { v.on_input { move e => hint_step(m, e, undo) } }
+        let topic = Topic.Bar { button: if undo { .Undo } else { .Redo } }
+        v.describe(if can { 0 } else { ui.DISABLED }, m.taught(topic, ""))
+        if can { v.on_input { move e => if e.kind is .Focus | .Blur { heed(m, e, topic) } else { hint_step(m, e, undo) } } }
         icon_at(mut v, if undo { .Undo } else { .Redo }, 25.0, 22.0, colours(look).2)
     }
 }
@@ -144,7 +148,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                     // The button that takes the press must also handle the drag.
                     let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
                     v.button_box("press", tr(lang, "bar.tempo_label"), .Fill, .Fill, style, Msg.Edit { what: .Tempo })
-                    v.describe(0, text)
+                    v.describe(0, m.taught(.Bar { button: .Tempo }, text))
                     if !m.openings.space_plays { v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Tempo }) }
                     v.on_input(|move e| { pointer(m, e, .Tempo) })
                     let ink = v.style(ui.Style { color: .Some(rgb(TEXT)), font: mono(13.0, ui.FACE_MONO), pad: ui.Insets.zero() })
@@ -155,21 +159,23 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             if !m.tight() {
                 button(mut v, "tap", tr(lang, "bar.tap"), .Plain, 34.0, 24.0, true, Msg.Tap)
                 // The press counts, not the release. The button itself is for the keyboard and screen readers.
-                v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
-                v.describe(0, tr(lang, "bar.tap_hint"))
+                v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { heed(m, e, .Bar { button: .Tap }) } })
+                v.describe(0, m.taught(.Bar { button: .Tap }, tr(lang, "bar.tap_hint")))
             }
-            value_button(mut v, "signature", tr(lang, "bar.beats_per_bar"), m.bars().change(m.marker).text(), .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
-            metronome_button(mut v, p.metronome)
+            value_button_with(mut v, "signature", tr(lang, "bar.beats_per_bar"), m.bars().change(m.marker).text(), .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature }) { mut v =>
+                teach(mut v, m, .Bar { button: .Signature }, 0, m.bars().change(m.marker).text())
+            }
+            metronome_button(mut v, m, p.metronome)
         }
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing
             v.stack("start", ui.Box { w: px(34.0), h: px(24.0) }) { mut v =>
-                transport_button(mut v, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
+                transport_button(mut v, m, .Play, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
                 draw_loaded(mut v, m, 34.0, 24.0)
             }
-            transport_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
-            transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
-            record_button(mut v, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
+            transport_button(mut v, m, .Stop, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
+            transport_button(mut v, m, .Loop, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            record_button(mut v, m, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
         }
         if m.edit is .Some(e) && e.what is .Position {
             edit_field(mut v, e, "Go to time or bar", position_w(m), 26.0)
@@ -179,7 +185,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 let bar_text = session.position_text(m.playhead(), p.beats_per_bar)
                 let sec_text = clock_text(m.position(), 1)
                 v.button_box("press", "Go to position", .Fill, .Fill, style, Msg.Edit { what: .Position })
-                v.describe(0, "${bar_text}, ${sec_text}. ${position_length_desc(m)}. ${if m.shows_loading() { "${m.loading_text()}. " } else { "" }}Click to jump.")
+                teach(mut v, m, .Bar { button: .Position }, 0, "${bar_text}, ${sec_text}. ${position_length_desc(m)}. ${if m.shows_loading() { "${m.loading_text()}. " } else { "" }}Click to jump.")
                 if !m.openings.space_plays { v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Position }) }
                 v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
@@ -192,8 +198,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             }
         }
         if m.shows_follow() {
-            icon_button(mut v, "follow", tr(lang, "bar.follow"), .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.Open { menu: .Follow })
-            v.describe(if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { tr(lang, "bar.follow_off") } else if m.centres_playhead() { tr(lang, "bar.follow_centred") } else { tr(lang, "bar.follow_pages") })
+            bar_icon(mut v, m, .Follow, "follow", tr(lang, "bar.follow"), .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, Msg.Open { menu: .Follow }, if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { tr(lang, "bar.follow_off") } else if m.centres_playhead() { tr(lang, "bar.follow_centred") } else { tr(lang, "bar.follow_pages") })
         }
     }
 }
@@ -204,38 +209,47 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
         let marked = m.marked_text()
         if !marked.is_empty() {
             button(mut v, "marked", marked, .On, 94.0, 24.0, false, Msg.Preferences { page: .Second })
-            v.describe(0, "Only the second output has these tracks and cells. Opens its page.")
+            teach(mut v, m, .Bar { button: .Marked }, 0, "Only the second output has these tracks and cells. Opens its page.")
         }
         if companion_w(m) > 0.0 {
             let (w, here) = (companion_w(m) - 10.0, m.companion_here())
             let text = if here { tr(lang, "bar.companion_on") } else if w < 100.0 { tr(lang, "bar.companion") } else { tr(lang, "bar.companion_launch") }
             let msg = if here { Msg.Preferences { page: .Plugins } } else { Msg.StartCompanion }
             button(mut v, "companion", text, if here { .Plain } else { .On }, w, 24.0, false, msg)
-            v.describe(0, if here { tr(lang, "bar.companion_connected") } else { tr(lang, "bar.companion_hint") })
+            teach(mut v, m, .Bar { button: .Companion }, 0, if here { tr(lang, "bar.companion_connected") } else { tr(lang, "bar.companion_hint") })
         }
         if m.launch.open { draw_start(mut v, m) } else { group(mut v, "grid") { mut v =>
             v.stack("size", ui.Box { w: px(98.0), h: px(22.0) }) { mut v =>
-                menu_button(mut v, "menu", tr(lang, "bar.grid"), if m.seconds_snap_on() { "1 s" } else { grid_name_in(lang, m.grid) }, 98.0, .Grid, m.menu, lang)
+                menu_button(mut v, m, "menu", tr(lang, "bar.grid"), if m.seconds_snap_on() { "1 s" } else { grid_name_in(lang, m.grid) }, 98.0, .Grid, m.menu, lang)
             }
             button(mut v, "snap", tr(lang, "bar.snap"), if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
-            if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+            teach(mut v, m, .Bar { button: .Snap }, if m.snapping { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         } }
-        if m.bar_w() >= BAR_IMPORT { button(mut v, "import", tr(lang, "bar.import_audio"), .Plain, 85.0, 24.0, false, Msg.Import) }
-        if m.w >= BAR_EXPORT { button(mut v, "export", tr(lang, "bar.export"), .Plain, 80.0, 24.0, false, Msg.Export) }
+        if m.bar_w() >= BAR_IMPORT {
+            button(mut v, "import", tr(lang, "bar.import_audio"), .Plain, 85.0, 24.0, false, Msg.Import)
+            teach(mut v, m, .Bar { button: .Import }, 0, "")
+        }
+        if m.w >= BAR_EXPORT {
+            button(mut v, "export", tr(lang, "bar.export"), .Plain, 80.0, 24.0, false, Msg.Export)
+            teach(mut v, m, .Bar { button: .Export }, 0, "")
+        }
         if m.bar_w() >= BAR_LAUNCH {
             button(mut v, "launcher", tr(lang, "bar.launcher"), if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
-            v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            teach(mut v, m, .Bar { button: .Launcher }, if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.bar_w() >= BAR_PREFERENCES {
-            icon_button(mut v, "live", tr(lang, "bar.live_play"), .Keyboard, if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, false, Msg.Live { msg: .Toggle })
+            bar_icon(mut v, m, .Live, "live", tr(lang, "bar.live_play"), .Keyboard, if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, Msg.Live { msg: .Toggle }, if m.live_play.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.bar_w() >= BAR_MIXER {
             button(mut v, "mixer", tr(lang, "bar.mixer"), if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
-            v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            teach(mut v, m, .Bar { button: .Mixer }, if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
-        if !m.tight() { button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys }) }
+        if !m.tight() {
+            button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
+            teach(mut v, m, .Bar { button: .Keys }, 0, "")
+        }
         if m.bar_w() >= BAR_PREFERENCES {
-            icon_button(mut v, "preferences", tr(lang, "bar.preferences"), .Gear, .Plain, 24.0, 24.0, false, Msg.Preferences { page: .Audio })
+            bar_icon(mut v, m, .Preferences, "preferences", tr(lang, "bar.preferences"), .Gear, .Plain, 24.0, 24.0, Msg.Preferences { page: .Audio }, 0, "")
         }
     }
 }
@@ -264,11 +278,11 @@ pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
 }
 
 // A button with a small arrow that opens a menu, or closes it when it is open.
-priv fn menu_button(mut v: ui.View<Msg>, key: str, label: str, text: str, w: f64, menu: Menu, open: Menu, lang: Language) {
+priv fn menu_button(mut v: ui.View<Msg>, m: Model, key: str, label: str, text: str, w: f64, menu: Menu, open: Menu, lang: Language) {
     v.stack(key, ui.Box { w: px(w), h: px(if menu is .Grid { 22.0 } else { 24.0 }) }) { mut v =>
         let style = button_style(mut v, .Plain, menu is .Grid, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, Msg.Open { menu: if open == menu { .None } else { menu } })
-        v.describe(if open == menu { ui.EXPANDED } else { 0 }, text)
+        teach(mut v, m, .Bar { button: if menu is .Grid { .Grid } else { .Project } }, if open == menu { ui.EXPANDED } else { 0 }, text)
         v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             let x = if menu is .Grid { 34.0 } else { 8.0 }
@@ -304,4 +318,14 @@ pub fn clock_text(seconds: f64, decimals: u64) -> str {
     let pad = if s < 10 { "0" } else { "" }
     let head = "${tenths / 600}:${pad}${s}"
     if decimals == 0 { head } else { "${head}.${tenths % 10}" }
+}
+
+
+priv fn bar_icon(mut v: ui.View<Msg>, m: Model, which: BarButton, key: str, label: str, icon: Icon, look: Look, w: f64, h: f64, move msg: Msg, flags: u8, value: str) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        teach(mut v, m, .Bar { button: which }, flags, value)
+        icon_at(mut v, icon, w, h, colours(look).2)
+    }
 }

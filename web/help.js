@@ -75,13 +75,14 @@ export function markNews(article, scroll, news) {
   }
   const see = () => news.see([...new Set(items.map(titleOf))])
   // The marks stay until the page is opened again, so that nothing moves under the reader.
+  // Of the short list one may only have wanted a look: it counts once it was scrolled to its end.
   function atEnd() {
+    if (article.classList.contains('only-unseen') && scroll.scrollTop <= 0) return
     if (!article.hidden && !bar.hidden && scroll.clientHeight && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) see()
   }
   only.addEventListener('click', () => {
     showOnly(!article.classList.contains('only-unseen'))
     scroll.scrollTop = 0
-    atEnd()
   })
   all.addEventListener('click', () => {
     see()
@@ -166,6 +167,7 @@ export function createGuide(guide, surface, run, news) {
     const link = event.target.closest('a')
     if (!link || !link.getAttribute('href').startsWith('#guide-')) return
     event.preventDefault()
+    if (link.dataset.heading) return openGuide('words', Number(link.dataset.heading))
     read(articles.find(article => '#' + article.id === link.hash), link.dataset.match)
   })
   guide.querySelector('#guide-home').addEventListener('click', () => read(articles[0]))
@@ -186,7 +188,7 @@ export function createGuide(guide, surface, run, news) {
   })
 
   /** Opens the guide where it was, or at the page with this name and there at one of its headings, counted from 1. */
-  return function openGuide(page, heading) {
+  function openGuide(page, heading) {
     guide.hidden = false
     if (page) {
       const article = articles.find(article => article.id === 'guide-' + page)
@@ -200,4 +202,5 @@ export function createGuide(guide, surface, run, news) {
     index.open = false
     search.focus({ preventScroll: true })
   }
+  return openGuide
 }

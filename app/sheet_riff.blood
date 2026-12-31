@@ -1,0 +1,164 @@
+/// A working copy of tablature made from a single recording. Close to discard it, or print or save it first.
+namespace app
+
+/// Frets, their source notes and any strings fixed by the player.
+pub struct RiffSheet {
+    notes: Vec<engrave.RiffNote> = []
+    frets: Vec<engrave.Fingering> = []
+    open: Vec<u8> = []
+    capo: u8 = 0
+    first: u64 = 0
+    message: str = ""
+}
+
+/// Controls in Write as tablature.
+@derive(Copy)
+pub enum RiffMsg {
+    Tuning { which: u64 }
+    String { at: u64, by: i32 }
+    Capo { by: i32 }
+    Move { at: u64 }
+    Reset
+    Back
+    Next
+    Print
+    Save
+}
+
+priv const RIFF_PAGE: u64 = 12
+
+priv fn place_riff(mut m: Model, c: session.Clip, data: [f64]) -> bool {
+    let bad = "Could not read all the notes of this riff."
+    if data.len % 5 != 0 || data.len / 5 > session.MAX_NOTES { end_hearing(mut m, bad); return false }
+    let rows: Vec<f64> = []
+    for i in 0..data.len / 5 {
+        let sign = data[5 * i + 4]
+        if !(sign >= 0.0 && sign <= 3.0 && sign == std.f64.floor(sign)) { end_hearing(mut m, bad); return false }
+        for word in data[5 * i..5 * i + 4] { rows.push(word) }
+    }
+    let lines = m.fine_lines()
+    lines.grid = .Off
+    let .Some(xs) = heard_rows(rows, c, m.bpm(), lines) else { end_hearing(mut m, bad); return false }
+    if xs.len() != data.len / 5 { end_hearing(mut m, bad); return false }
+    if xs.is_empty() { end_hearing(mut m, "No notes found in this part of the recording."); return false }
+    let notes = [engrave.RiffNote {
+        start: xs[i].start, length: xs[i].length, pitch: xs[i].pitch.to_u8()
+        velocity: data[i * 5 + 3].to_u8(), sign: data[i * 5 + 4].to_u8()
+    } for i in 0..xs.len()]
+    let open = sheet_part(m, c.track).open
+    let frets = engrave.finger_riff(notes, open, 0)
+    m.riff_sheet = RiffSheet { notes: move notes, frets: move frets, open: move open }
+    m.hearing.mode = 0
+    m.stale = true
+    true
+}
+
+priv fn print_riff(mut m: Model, save: bool) {
+    let .Some(c) = m.song.clip(m.hearing.clip) else { return }
+    let r = m.riff_sheet
+    let title = if r.capo == 0 { c.name.clone() } else { "${c.name} · Capo ${r.capo}" }
+    let track = midi.Track {
+        name: title.clone(), channel: 0, program: .Some(midi.Program { beat: 0.0, number: if r.open.len() < 6 { 33 } else { 25 } })
+        notes: [midi.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in r.notes]
+    }
+    let song = midi.Song { tracks: [move track] }
+    write_time(m.song.project(), c.start, mut song)
+    let built = match score.build(song, score.Options { title }) {
+        .Ok(s) => move s
+        .Err(e) => { m.riff_sheet.message = score.Error.reason(e); return }
+    }
+    if built.parts.is_empty() || !engrave.riff_staff(mut built.parts[0], r.notes, r.frets, r.open, r.capo) {
+        m.riff_sheet.message = "Some notes merge on paper. Try a shorter or clearer recording."
+        return
+    }
+    if save {
+        m.sheet_file = score.musicxml(built)
+        m.ask(SAVE_SHEET, 2.0)
+    } else {
+        let times = [session.beats_to_seconds(c.start + b.start.to_f64() / score.TICKS.to_f64(), m.bpm()) for b in built.bars]
+        m.sheet_file = engrave.pages(built, times, std.text.join(built.report.lines(), " "), m.song.project().sheet_choices().letter)
+        m.ask(SHOW_SHEET, 0.0)
+    }
+}
+
+priv fn on_riff(mut m: Model, msg: RiffMsg) {
+    if m.riff_sheet.notes.is_empty() { return }
+    if msg is .Print | .Save { print_riff(mut m, msg is .Save); return }
+    edit_riff(mut m.riff_sheet, msg)
+}
+
+priv fn edit_riff(mut r: RiffSheet, msg: RiffMsg) {
+    r.message = ""
+    match msg {
+        .Back => { if r.first >= RIFF_PAGE { r.first -= RIFF_PAGE }; return }
+        .Next => { if r.first + RIFF_PAGE < r.notes.len() { r.first += RIFF_PAGE }; return }
+        .Tuning { which } => r.open = score.tuning(which)
+        .String { at, by } => if at < r.open.len() { r.open[at] = std.num.clamp(r.open[at].to_i32() + by, 12, 103).to_u8() }
+        .Capo { by } => r.capo = std.num.clamp(r.capo.to_i32() + by, 0, 11).to_u8()
+        .Move { at } => {
+            if !engrave.move_fret(mut r.notes[..], mut r.frets[..], at, r.open, r.capo) { r.message = "No other string fits this note." }
+            return
+        }
+        .Reset => ()
+        .Print | .Save => return
+    }
+    for n in mut r.notes { n.pin = 0 }
+    r.frets = engrave.finger_riff(r.notes, r.open, r.capo)
+}
+
+priv fn riff_msg(msg: RiffMsg) -> Msg { .Hear { action: .Riff { msg } } }
+
+priv fn draw_riff(mut v: ui.View<Msg>, m: Model) {
+    let r = m.riff_sheet
+    let end = std.num.min(r.notes.len(), r.first + RIFF_PAGE)
+    let w = 604.0
+    let h = 244.0 + 30.0 * r.open.len().to_f64()
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("riff", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            whole_line(mut v, "title", "Write as tablature · notes ${r.first + 1}–$end of ${r.notes.len()}", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("presets", ui.Box { h: px(25.0), gap: 4.0, align: .Center }) { mut v =>
+                for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
+                    button(mut v, "tuning", SHEET_TUNINGS[i], if r.open == score.tuning(i) { .On } else { .Plain }, 79.0, 24.0, false, riff_msg(.Tuning { which: i }))
+                } }
+                v.space()
+                letter_button(mut v, "less", "Lower capo", "−", .Plain, 26.0, 24.0, riff_msg(.Capo { by: -1 }))
+                line(mut v, "capo", "Capo ${r.capo}", 12.0, 0, TEXT)
+                letter_button(mut v, "more", "Raise capo", "+", .Plain, 26.0, 24.0, riff_msg(.Capo { by: 1 }))
+            }
+            whole_line(mut v, "help", "Click a fret to change its string. The other notes adapt. Changing tuning or capo clears fixed strings.", 11.0, 0, DIM_TEXT)
+            for row in 0..r.open.len() { v.row_ix(row, ui.Box { h: px(25.0), gap: 2.0, align: .Center }) { mut v =>
+                let k = r.open.len() - 1 - row
+                let name = m.pitch_text(r.open[k].to_i32())
+                letter_button(mut v, "lower", "Lower string ${row + 1} from $name", "−", .Plain, 24.0, 24.0, riff_msg(.String { at: k, by: -1 }))
+                v.col("name", ui.Box { w: px(34.0) }) { mut v => whole_line(mut v, "text", name, 11.0, 0, TEXT) }
+                letter_button(mut v, "raise", "Raise string ${row + 1} from $name", "+", .Plain, 24.0, 24.0, riff_msg(.String { at: k, by: 1 }))
+                for i in r.first..end { v.col_ix(i, ui.Box { w: px(38.0) }) { mut v =>
+                    let f = r.frets[i]
+                    if f.string.to_u64() == row + 1 {
+                        let sign = engrave.riff_sign(r.notes, r.frets, i)
+                        let look: Look = if r.notes[i].pin > 0 { .On } else { .Plain }
+                        letter_button(mut v, "fret", "Move note ${i + 1} from string ${row + 1}", "${f.fret}$sign", look, 38.0, 24.0, riff_msg(.Move { at: i }))
+                    } else if row == 0 && f.string == 0 {
+                        whole_line(mut v, "miss", "×${m.pitch_text(r.notes[i].pitch.to_i32())}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+                    } else {
+                        whole_line(mut v, "wire", "────", 12.0, 0, DIM_TEXT)
+                    }
+                } }
+            } }
+            whole_line(mut v, "signs", "b  bend      /  slide up      \\  slide down      p  pull-off      ×  no playable string", 12.0, 0, TEXT)
+            let missing = r.frets.count({ f => f.string == 0 })
+            let info = if missing > 0 { "$missing notes do not fit. They stay on the written staff." } else { "Print or export before closing. The recording stays as it is." }
+            whole_line(mut v, "info", if r.message.is_empty() { info } else { r.message.clone() }, 11.0, 0, TEXT)
+            v.space()
+            v.row("actions", ui.Box { h: px(26.0), gap: 4.0 }) { mut v =>
+                button(mut v, "back", "Previous", .Plain, 74.0, 26.0, false, riff_msg(.Back))
+                button(mut v, "next", "Next", .Plain, 60.0, 26.0, false, riff_msg(.Next))
+                button(mut v, "reset", "Free strings", .Plain, 98.0, 26.0, false, riff_msg(.Reset))
+                v.space()
+                button(mut v, "done", "Close", .Plain, 62.0, 26.0, false, Msg.Escape)
+                button(mut v, "save", "Save MusicXML", .Plain, 118.0, 26.0, false, riff_msg(.Save))
+                button(mut v, "print", "View and print", .On, 108.0, 26.0, false, riff_msg(.Print))
+            }
+        }
+    }
+}

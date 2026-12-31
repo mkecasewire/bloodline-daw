@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { putInFolder, setState } from './song-folders.js'
 import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -520,6 +521,29 @@ test('a project file becomes a song of its own with the same ids, whole or not a
   assert.ok(outcomes.startsWith('old old '))
 })
 
+test('the player gets the part of a long recording that it needs first, from the file or from storage, and never that of another song', async () => {
+  const env = browser()
+  const s = await env.open()
+  const long = (sign) => ({ rate: 48000, channels: [Float32Array.from({ length: 2 ** 21 + 5 }, (_, i) => sign * i)] })
+  await s.putSample(1, long(-1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  assert.equal(await s.openProject(song('file', [{ id: 1 }, { id: 2 }]), new Map([[1, long(1)], [2, audio(6)]])), true)
+  const block = 16384
+  // The first time from memory, then from storage.
+  for (let i = 0; i < 2; i++) {
+    const { rate, frames, at, channels: [data] } = await s.samplePart(1, 12, 20, block)
+    assert.deepEqual([rate, frames, at, data.length % block, data[0], data.at(-1)], [48000, 2 ** 21 + 5, 35 * block, 0, at, at + data.length - 1])
+    assert(at + data.length >= 20 * 48000)
+  }
+  // Short ones, and those of which most is needed, come whole.
+  assert.deepEqual(await s.samplePart(2, 0, 1, block), { at: 0, frames: audio(6).channels[0].length, ...audio(6) })
+  assert.equal((await s.samplePart(1, 5, 40, block)).channels[0].length, 2 ** 21 + 5)
+  assert.equal(await s.openProject(song('other', [{ id: 1 }]), new Map([[1, long(1)]])), true)
+  await s.openSong(1)
+  assert.equal((await s.samplePart(1, 12, 20, block)).channels[0][1], -(35 * block + 1))
+  assert.equal(await s.samplePart(9, 0, 1, block), undefined)
+})
+
 test('what is changed while a project file is being stored stays in the song before', async () => {
   const env = browser()
   let s = await env.open()
@@ -600,11 +624,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   const piece = (from) => [Float32Array.of(from, from + 1, from + 2)]
   await s.rescue.begin({ rate: 48000, played: 7 })
   // The end of a gap in the middle stays silent, and frames sort as numbers.
-  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at))
+  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at), ...(at === 1000 ? [{ at: 15, frames: 985 }] : []))
   await s.putSample(5, audio(5))
   await s.saveProject(song('two'))
   s = await env.open()
-  const { from, end, channels, rate, played } = await s.rescue.read()
+  const { from, end, channels, rate, played, gaps } = await s.rescue.read()
+  assert.deepEqual(gaps, [{ at: 6, frames: 985 }])
   const sound = await s.rescue.sound(0)
   assert.deepEqual([from, end, rate, played, channels, sound.length], [9, 1003, 48000, 7, 1, 994])
   assert.deepEqual([...sound.subarray(0, 7), sound[993]], [9, 10, 11, 12, 13, 14, 0, 1002])
@@ -1990,6 +2015,20 @@ test('a long recording is whole when the disk was full at its first, a middle or
     s = await env.open()
     assert.deepEqual(await s.sample(2), long, `full after ${room}`)
   }
+})
+
+test('a song keeps its folder and its mark when it is saved, renamed and copied', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('one'))
+  const id = s.song()
+  assert.deepEqual([await s.arrange((list) => putInFolder(list, id, 'Album')), await s.arrange((list) => setState(list, id, 2)), await s.arrange((list) => putInFolder(list, 99, 'Film'))], [true, true, false])
+  await s.saveProject(song('one more'))
+  await s.copySong(id)
+  await s.newSong()
+  await s.saveProject(song('two'))
+  await s.renameSong(id, 'first')
+  assert.deepEqual((await s.songs()).map((x) => [x.name, x.folder, x.state]).sort(), [['first', 'Album', 2], ['one more copy', 'Album', 2], ['two', undefined, undefined]])
+  assert.deepEqual(await s.folders(), ['Album'])
 })
 
 test('a recording is put together from others of the song, one at a time', async () => {

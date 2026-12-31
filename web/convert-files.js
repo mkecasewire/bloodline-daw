@@ -266,7 +266,7 @@ function why(error) {
   if (notEnough(error)) return 'there is not enough memory for it'
   if (['NotReadableError', 'NotFoundError'].includes(error?.name)) return 'it can no longer be opened'
   if (error?.name === 'QuotaExceededError') return 'the disk is full'
-  if (error?.name === 'NotAllowedError') return 'the browser may not write into this folder'
+  if (error?.name === 'NotAllowedError') return 'Bloodline may not write into this folder'
   return error?.message || 'it could not be converted'
 }
 

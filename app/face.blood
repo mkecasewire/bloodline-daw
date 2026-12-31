@@ -1,0 +1,361 @@
+/// The window of an instrument: its own face, drawn on a second surface over the same song. The page shows it in `web/face.html`,
+/// floating over the song or as a window of the system.
+///
+/// Every knob there writes the same settings as the panel below the song, so undo, automation, macros and saving come along.
+namespace app;
+
+/// Opens the window. The argument is the instrument.
+pub const FACE_HOST: u32 = 470
+
+/// What each surface has of its own. `in_front` puts the one that is stepped into the model.
+struct Face {
+    surface: ui.web.Surface<Msg>
+    w: f64
+    h: f64
+    dock: Option<Dock> = .None
+    menu: Menu = .None
+    hover: Grab = .None
+    drag: Option<Drag> = .None
+    edit: Option<Edit> = .None
+    openings: Openings = Openings {}
+    /// The picture of Drip Synth.
+    drip: drip.Front = drip.Front {}
+    /// The song changed through the other surface, so this one has to be drawn again.
+    waits: bool = true
+}
+
+/// What the model knows of the window.
+@derive(Copy)
+pub struct FaceNow {
+    /// The instrument in the window, or 0.
+    pub device: u32 = 0
+    /// The window is what is being stepped and drawn now, not the page.
+    pub front: bool = false
+    /// Counts what was done, except for moves of the pointer.
+    pub done: u64 = 0
+    pub waits: bool = false
+    /// Track of a held face key, even if the song selection has moved elsewhere.
+    pub playing: u32 = 0
+    pub last_head: u32 = 0
+    pub last_press: u64 = 0
+}
+
+/// Whether an instrument has a face of its own. Others show their settings as knobs.
+pub fn has_face(kind: u32) -> bool { kind != catalog.HARDWARE && kind != session.PLUGIN }
+
+/// The size that the face of an instrument is drawn for. The page scales the whole of it.
+pub fn face_size(kind: u32) -> (f64, f64) {
+    match kind {
+        catalog.KICK => KICK_FACE
+        catalog.DRIP => DRIP_FACE
+        catalog.BLOODSYNTH => BLOODSYNTH_FACE
+        catalog.SYNTH => SYNTH_FACE
+        catalog.WAVETABLE => WAVETABLE_FACE
+        catalog.FM => FM_FACE
+        catalog.SIX => SIX_FACE
+        catalog.SAMPLER => SAMPLER_FACE
+        catalog.GRANULAR => GRANULAR_FACE
+        catalog.SAMPLED => SAMPLED_FACE
+        catalog.DRUMS => DRUMS_FACE
+        catalog.DRUM_SYNTH => DRUM_SYNTH_FACE
+        catalog.ACID => BASS_FACE
+        catalog.ORGAN => ORGAN_FACE
+        catalog.PIANO => ELECTRIC_FACE
+        catalog.REEDBOX => REED_FACE
+        catalog.PIANOFORTE => PIANO_FACE
+        catalog.STRINGS => STRINGS_FACE
+        catalog.STRUCK => STRUCK_FACE
+        catalog.CHOIR => CHOIR_FACE
+        catalog.WINDS => WINDS_FACE
+        catalog.CHIP => CHIP_FACE
+        catalog.PHASEBEND => PHASE_FACE
+        catalog.ADDITIVE => HARMONICS_FACE
+        catalog.VECTOR => VECTOR_FACE
+        catalog.DRONE => DRONE_FACE
+        catalog.TRANSITIONS => TRANSITIONS_FACE
+        catalog.ACOUSTIC_KIT => KIT_FACE
+        _ => (760.0, 440.0)
+    }
+}
+
+/// Opens the window of the instrument of the open panel, or else of the chosen track.
+pub fn Model.open_face(mut m: Model) {
+    let id = if m.dock is .Some(d) && d.instrument { d.device } else if m.track is .Some(track) && m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.id } else { 0 }
+    if m.song.device(id) is .Some(x) && has_face(x.kind) { m.ask(FACE_HOST, id.to_f64()) }
+    else { m.notice = "Choose a track with a built-in instrument first." }
+}
+
+/// The face, or a word if its instrument is gone.
+pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, Msg.Escape)
+    hear_keys(mut v, m)
+    // The front of Drip Synth is painted below this surface.
+    let base = if m.drip_front() { invisible(mut v) } else { fill(mut v, BASE) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+        if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
+            let x = m.heard(dev.to_owned())
+            // One line for each face, in a file of its own.
+            match x.kind {
+                catalog.KICK => draw_kick_face(mut v, m, x)
+                catalog.DRIP => draw_drip_face(mut v, m, x)
+                catalog.BLOODSYNTH => draw_bloodsynth_face(mut v, m, x)
+                catalog.SYNTH => draw_synth_face(mut v, m, x)
+                catalog.WAVETABLE => draw_wavetable_face(mut v, m, x)
+                catalog.FM => draw_fm_face(mut v, m, x)
+                catalog.SIX => draw_six_face(mut v, m, x)
+                catalog.SAMPLER => draw_sampler_face(mut v, m, x)
+                catalog.GRANULAR => draw_granular_face(mut v, m, x)
+                catalog.SAMPLED => draw_sampled_face(mut v, m, x)
+                catalog.DRUMS => draw_drums_face(mut v, m, x)
+                catalog.DRUM_SYNTH => draw_drum_synth_face(mut v, m, x)
+                catalog.ACID => draw_bass_face(mut v, m, x)
+                catalog.ORGAN => draw_organ_face(mut v, m, x)
+                catalog.PIANO => draw_electric_face(mut v, m, x)
+                catalog.REEDBOX => draw_reed_face(mut v, m, x)
+                catalog.PIANOFORTE => draw_piano_face(mut v, m, x)
+                catalog.STRINGS => draw_strings_face(mut v, m, x)
+                catalog.STRUCK => draw_struck_face(mut v, m, x)
+                catalog.CHOIR => draw_choir_face(mut v, m, x)
+                catalog.WINDS => draw_winds_face(mut v, m, x)
+                catalog.CHIP => draw_chip_face(mut v, m, x)
+                catalog.PHASEBEND => draw_phase_face(mut v, m, x)
+                catalog.ADDITIVE => draw_harmonics_face(mut v, m, x)
+                catalog.VECTOR => draw_vector_face(mut v, m, x)
+                catalog.DRONE => draw_drone_face(mut v, m, x)
+                catalog.TRANSITIONS => draw_transitions_face(mut v, m, x)
+                catalog.ACOUSTIC_KIT => draw_kit_face(mut v, m, x)
+                _ => draw_plain_face(mut v, m, x)
+            }
+        } else {
+            write(mut v, "This instrument is no longer in the song.", 20.0, 20.0, m.w - 40.0, 18.0, TEXT, ui.Font.sized(13.0, 0))
+        }
+        draw_menu(mut v, m)
+        draw_held(mut v, m)
+    }
+}
+
+// All settings as knobs, for an instrument without a face of its own.
+priv fn draw_plain_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let across = std.f64.max(1.0, std.f64.floor((m.w - 24.0) / 84.0)).to_u64()
+    let rows = std.f64.max(1.0, std.f64.floor((m.h - 24.0) / (KNOB_H + 8.0))).to_u64()
+    let count = std.num.min(x.params.len(), across * rows)
+    for i in 0..count {
+        let name = if m.setting(x.id, i.to_u32()) is .Some((p, _)) { p.name.clone() } else { continue }
+        at_place(mut v, i, 12.0 + 84.0 * (i % across).to_f64(), 12.0 + (KNOB_H + 8.0) * (i / across).to_f64()) { mut v => knob(mut v, m, x, i.to_u32(), name, 80.0) }
+    }
+}
+
+/// Puts what `body` draws at a place of the face. `key` is a number that nothing else on it has.
+pub fn at_place(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+    v.stack_at("place", key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }, body)
+}
+
+/// How many pictures a strip of a knob has, from the lowest value to the highest.
+pub const STRIP_FRAMES: u32 = 64
+
+/// Paints a picture of `web/art/` on the container just opened, `frame` counted from 0. The number at the end of
+/// a name says how many lie below each other in the file. Call before the container's first child. Like other texts, pictures paint above rectangles and lines.
+pub fn picture(mut v: ui.View<Msg>, name: str, frame: u32, x: f64, y: f64, w: f64, h: f64) {
+    write(mut v, "\u{3}$name $frame", x, y, w, h, TEXT, ui.Font.sized(1.0, 0))
+}
+
+/// A knob from a strip of pictures, `size` high and wide, with its name above and its number below, `size + 36` high. It turns,
+/// types, moves with automation and is read aloud as `knob` is. `ink` is for its texts on the ground of the face.
+pub fn picture_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, strip: str, size: f64, w: f64, ink: u32) {
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let of = m.setting_control(x.id, index)
+    let now = m.value_now(x, index)
+    let low = size + 19.0
+    v.stack_at("picture-knob", index.to_u64(), ui.Box { w: px(w), h: px(size + 36.0) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        let frame = std.f64.round(std.f64.clamp(travel_of(p, now), 0.0, 1.0) * (STRIP_FRAMES - 1).to_f64()).to_u32()
+        if !setting_idle(x, index) { picture(mut v, strip, frame, (w - size) / 2.0, 17.0, size, size) }
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if setting_idle(x, index) { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        if m.swing(of, now) is .Some(way) {
+            v.canvas_static("swing", ui.Size { w: w.to_f32(), h: (size + 20.0).to_f32() }, |mut c| {
+                sweep(mut c, ui.canvas.Pt.new((w / 2.0).to_f32(), (17.0 + size / 2.0).to_f32()), (size / 2.0 + 2.0).to_f32(), travel_of(p, way.low), travel_of(p, way.high), 2.0, ink)
+            })
+        }
+        if setting_idle(x, index) { return }
+        turning(mut v, m, x, p, index, low)
+        typing_field(mut v, m, x, p, index, low - 2.0, w)
+    }
+}
+
+// The exports of the window. The page calls `app_face_front` around every other call that is meant for it, and then uses the same
+// functions as for the page: `step_surface`, `edit_surface`, `read_surface_*`, `app_cursor`, `app_pointer` and `app_held`.
+
+fn State.in_front(mut s: State, on: bool) -> bool {
+    if s.model.face.front == on { return true }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return false }
+    let f = std.Box.into_inner(move kept)
+    std.mem.swap(mut s.model.face.waits, mut f.waits)
+    std.mem.swap(mut s.surface, mut f.surface)
+    std.mem.swap(mut s.model.w, mut f.w)
+    std.mem.swap(mut s.model.h, mut f.h)
+    std.mem.swap(mut s.model.dock, mut f.dock)
+    std.mem.swap(mut s.model.menu, mut f.menu)
+    std.mem.swap(mut s.model.hover, mut f.hover)
+    std.mem.swap(mut s.model.drag, mut f.drag)
+    std.mem.swap(mut s.model.edit, mut f.edit)
+    std.mem.swap(mut s.model.openings, mut f.openings)
+    s.face = .Some(std.Box.new(move f))
+    s.model.face.front = on
+    true
+}
+
+// A surface with room for the keys of all knobs of a face. `Surface.open` has room for 256 keys, and the shortcuts of the app alone are
+// about 135, so with more than a dozen knobs the last ones did not hear the keyboard. A menu opened with too few left is drawn but takes no click.
+fn face_surface(width: f32, height: f32, reduced: bool) -> ui.web.Surface<Msg> { ui.web.Surface.open_with_capacity<Msg>(1024, width, height, reduced) }
+
+/// Opens the window of an instrument, or turns the open one to another instrument. False if it has no face.
+@export("app_face_open")
+pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(x) = s.model.song.device(device) else { return false }
+    if !has_face(x.kind) { return false }
+    let track = 0u32
+    for t in s.model.song.project().tracks { if t.instrument is .Some(own) && own.id == device { track = t.id } }
+    if track == 0 { return false }
+    s.in_front(false)
+    let dock = Dock { track, device, instrument: true }
+    s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
+    s.model.face.playing = 0
+    s.model.face.device = device
+    true
+}
+
+/// Closes it.
+@export("app_face_close")
+pub fn app_face_close(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.in_front(true) {
+        if s.model.menu is .SoundBrowser { s.model.close_sounds() }
+        if s.model.drag.is_some() { s.model.song.commit() }
+    }
+    s.in_front(false)
+    s.model.face.playing = 0
+    s.model.face.device = 0
+    std.mem.replace(mut s.face, .None).is_some()
+}
+
+/// Puts the window (1) or the page (0) in front for the calls that follow. False without a window.
+@export("app_face_front")
+pub fn app_face_front(handle: u64, on: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.in_front(on == 1)
+}
+
+/// The width and height that a face is drawn for, as 65536 * width + height, or 0.
+@export("app_face_size")
+pub fn app_face_size(handle: u64, device: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(x) = s.model.song.device(device) else { return 0 }
+    if !has_face(x.kind) { return 0 }
+    let (w, h) = face_size(x.kind)
+    w.to_u32() * 65536 + h.to_u32()
+}
+
+/// Whether the surface that is not in front has to be stepped, because something changed through this one.
+@export("app_face_waits")
+pub fn app_face_waits(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return false }
+    let f = std.Box.into_inner(move kept)
+    let needed = std.mem.replace(mut f.waits, false)
+    s.face = .Some(std.Box.new(move f))
+    needed
+}
+
+/// Says that the surface behind has to be drawn again.
+fn State.tell_other(mut s: State) {
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return }
+    let f = std.Box.into_inner(move kept)
+    f.waits = true
+    f.surface.win.invalidate()
+    s.face = .Some(std.Box.new(move f))
+}
+
+/// A second press on the instrument button in a track head opens the larger window.
+pub fn Model.face_press(mut m: Model, track: u32) {
+    if track == m.face.last_head && std.u64.saturating_sub(m.clock.now, m.face.last_press) <= 450000000 {
+        m.face.last_head = 0
+        if m.song.track(track) is .Some(t) && t.instrument is .Some(x) && has_face(x.kind) { m.ask(FACE_HOST, x.id.to_f64()) }
+    } else {
+        m.face.last_head = track
+        m.face.last_press = m.clock.now
+    }
+}
+
+/// The selected track's built-in instrument, for a window that follows the selection.
+@export("app_face_selected")
+pub fn app_face_selected(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if chosen_track(s.model) is .Some(track) && s.model.song.track(track) is .Some(t) && t.instrument is .Some(x) && has_face(x.kind) { x.id } else { 0 }
+}
+
+/// Device, kind, track and names, while the instrument window is in front.
+@export("app_face_info")
+pub fn app_face_info(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return 0 }
+    let .Some(d) = s.model.dock else { return 0 }
+    let .Some(x) = s.model.song.device(d.device) else { return 0 }
+    let dev = x.to_owned()
+    give("${d.device} ${dev.kind} ${d.track}\n${device_name(dev)}\n${s.model.sound_label(dev)}", mut out)
+}
+
+/// The same sound controls as in the panel. Escape reports false if it is the window itself that should close.
+@export("app_face_action")
+pub fn app_face_action(handle: u64, action: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return false }
+    let msg: Msg = match action {
+        0 => .Browse { msg: .Open }
+        1 | 2 => .Browse { msg: .Skip { down: action == 2 } }
+        3 if !(s.model.menu is .None) || s.model.edit.is_some() || s.model.drag.is_some() => .Escape
+        _ => return false
+    }
+    if action != 3 && s.model.menu is .SoundBrowser { s.model.close_sounds() }
+    let _ = on(mut s.model, move msg, ui.Cmds.new())
+    s.model.stale = true
+    s.tell_other()
+    true
+}
+
+/// Keys C2 through C6 of the open instrument, including notes in the arrangement. The low bit is C2.
+@export("app_face_keys")
+pub fn app_face_keys(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return 0 }
+    let keys = s.model.sounding_keys()
+    let bits = 0u64
+    for i in 0..49u64 { bits = bits * 2 + if keys[84 - i] { 1 } else { 0 } }
+    bits
+}
+
+/// Route live notes, layers, effects and finger mode together until the face key is released.
+@export("app_face_key")
+pub fn app_face_key(handle: u64, down: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if down == 0 { s.model.face.playing = 0; return true }
+    if down != 1 || s.model.face.front { return false }
+    let .Some(f) = s.face else { return false }
+    let .Some(d) = f.view().dock else { return false }
+    let .Some(t) = s.model.song.track(d.track) else { return false }
+    if t.frozen.is_some() || !(t.instrument is .Some(x) && x.id == d.device) { return false }
+    s.model.face.playing = d.track
+    true
+}
