@@ -24,6 +24,7 @@ test "a key with a mode, signs of its own and accidentals that hold for a bar" {
     assert pitches(one("X:1\nK:Amix\nF G c\n")?) == [66, 67, 73]
     assert pitches(one("X:1\nK:Bb\nB E A\n")?) == [70, 63, 69] && pitches(one("X:1\nK:F#m\nF G c d\n")?) == [66, 68, 73, 74]
     assert pitches(one("X:1\nK:D Phr ^f\nF B E\n")?) == [66, 70, 63] && pitches(one("X:1\nK:D exp _b\nF B\n")?) == [65, 70]
+    assert pitches(one("X:1\nK:G^c_b\nF B c\n")?) == [66, 70, 73] && pitches(one("X:1\nK:Dmix=f\nF c\n")?) == [65, 72]
     // The sign holds in every octave until the bar line, and a tie takes it along.
     assert pitches(one("X:1\nK:C\n^F f =F F|F _B-|B B\n")?) == [66, 78, 65, 65, 65, 70, 71]
     assert pitches(one("X:1\nK:C\nC, C c c' c''\n")?) == [48, 60, 72, 84, 96]
@@ -102,4 +103,11 @@ test "channel 10 is for drums" {
     let t = one("X:1\nL:1/4\nM:2/4\nV:1\nV:2 name=\"Kit\"\n%%MIDI channel 10\nK:C\nV:1\ncd|\nV:2\nC,,D,,|\n")?
     assert [(x.name.clone(), x.channel) for x in t.song.tracks] == [("Voice 1", 0), ("Kit", 9)] && t.song.tracks[1].notes[0].pitch == 36 && t.left_out.is_empty()
     assert one("X:1\nK:C\n%%MIDI channel 10\nC,,|\n")?.song.tracks[0].channel == 9 && one("X:1\n%%MIDI program 5\nK:C\nC|\n")?.song.tracks[0].channel == 0
+}
+
+test "the orders of abc2midi that change the notes" {
+    // Without bar lines a sign holds for its own note.
+    let t = one("X:1\n%%MIDI nobarlines\n%%MIDI transpose -24\nK:C\n^F F\n%%MIDI transpose 0\nF\n")?
+    assert pitches(t) == [42, 41, 65] && t.left_out.is_empty()
+    assert one("X:1\n%%MIDI transpose x\nK:C\nC\n")?.left_out.len() == 1
 }

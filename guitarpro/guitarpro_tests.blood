@@ -425,3 +425,83 @@ test "strums, rasgueado and turns in a newer file are played" {
     let got = read(std.bytes.of_str(turn))?
     assert show(got.song.tracks[0]).starts_with("69:0+13 67:13+13 66:25+13 67:38+113") && got.left_out.is_empty()
 }
+
+/// Four quarters on each of the open strings that are named by the bars, one after the other: `bars` are the contents of `<Bar>`.
+priv fn open_strings(track: str, bars: [str], places: [str], master: str) -> Vec<u8> {
+    let out = "<GPIF><MasterTrack><Tracks>0</Tracks>$master</MasterTrack><Tracks>$track</Tracks><MasterBars>"
+    for p in places { out.push("<MasterBar><Time>4/4</Time><Bars>$p</Bars></MasterBar>") }
+    out.push("</MasterBars><Bars>")
+    for i in 0..bars.len() { out.push("<Bar id=\"$i\">${bars[i]}</Bar>") }
+    out.push("</Bars><Voices><Voice id=\"0\"><Beats>0 0 0 0</Beats></Voice><Voice id=\"1\"><Beats>1 1</Beats></Voice><Voice id=\"2\"><Beats>0 0 0 0 1</Beats></Voice></Voices>")
+    out.push("<Beats><Beat id=\"0\"><Rhythm ref=\"0\"/><Notes>0</Notes></Beat><Beat id=\"1\"><Rhythm ref=\"0\"/><Notes>1</Notes></Beat></Beats><Notes>")
+    for s in 0..2u64 { out.push("<Note id=\"$s\"><Properties><Property name=\"Fret\"><Fret>0</Fret></Property><Property name=\"String\"><String>$s</String></Property></Properties></Note>") }
+    out.push("</Notes><Rhythms><Rhythm id=\"0\"><NoteValue>Quarter</NoteValue></Rhythm></Rhythms></GPIF>")
+    std.bytes.of_str(out)
+}
+
+priv const LUTE: str = "<Track id=\"0\"><Properties><Property name=\"Tuning\"><Pitches>40 50</Pitches></Property></Properties></Track>"
+
+priv fn places_of(t: midi.Track) -> str { std.text.join([ "${n.pitch}:${n.start}" for n in t.notes], " ") }
+
+test "a sign that repeats one or two bars brings their notes" {
+    let bars = ["<Voices>1</Voices>", "<SimileMark>Simple</SimileMark><Voices>-1</Voices>", "<Voices>-1</Voices>"
+        "<SimileMark>FirstOfDouble</SimileMark><Voices>-1</Voices>", "<SimileMark>SecondOfDouble</SimileMark><Voices>-1</Voices>"]
+    let got = read(open_strings(LUTE, bars, ["0", "1", "2", "3", "4", "3", "4"], ""))?
+    // Notes, the same again, a rest, and twice these two bars.
+    assert places_of(got.song.tracks[0]) == "50:0.0 50:1.0 50:4.0 50:5.0 50:12.0 50:13.0 50:20.0 50:21.0"
+}
+
+test "a song that begins with a pickup starts with a short bar" {
+    let bars = ["<Voices>1</Voices>", "<Voices>0</Voices>"]
+    let got = read(open_strings(LUTE, bars, ["0", "1"], "<Anacrusis/>"))?
+    assert places_of(got.song.tracks[0]) == "50:0.0 50:1.0 40:2.0 40:3.0 40:4.0 40:5.0"
+    assert [(s.beat, s.numerator, s.denominator) for s in got.song.signatures] == [(0.0, 2, 4), (2.0, 4, 4)]
+}
+
+test "the lower staff of a piano in version 6 is played, and too many notes in a bar are named" {
+    let piano = LUTE.replace("<Properties><Property name=\"T", "<Instrument ref=\"grand-gs\"/><Properties><Property name=\"T")
+    let bars = ["<Voices>1</Voices>", "<Voices>2</Voices>"]
+    let got = read(open_strings(piano, bars, ["0 1"], ""))?
+    assert places_of(got.song.tracks[0]) == "50:0.0 40:0.0 50:1.0 40:1.0 40:2.0 40:3.0"
+    assert got.left_out == ["notes in bars that hold more than their time"]
+}
+
+test "harmonics sound where the string is touched" {
+    let text = std.text.from_utf8(gpif())?
+    // On fret 2 of the highest string, which with its capo is 65. Only newer files have a property for all kinds together.
+    for (kind, touched, key) in [("Natural", "2.4", 101u8), ("Natural", "12", 77), ("Artificial", "12", 79), ("Pinch", "7", 86)] {
+        let more = "<Property name=\"HarmonicType\"><HType>$kind</HType></Property><Property name=\"HarmonicFret\"><HFret>$touched</HFret></Property>"
+        let song = std.text.replace(text, "<Note id=\"0\"><Properties>", "<Note id=\"0\"><Properties>$more")
+        assert read(std.bytes.of_str(song))?.song.tracks[0].notes[0].pitch == key
+    }
+    // Version 3 has them for a whole beat, and version 4 a number for each way.
+    let old = begin(300, 1, 1)
+    old.bars([Head {}])
+    old.track(0, "Lead", 1, GUITAR, 0)
+    old.int(2)
+    for kind in [4u8, 8] { for b in [8u8, 0, kind, 64, 32, 1, 5] { old.out.push(b) } }
+    assert show(read(old.out)?.song.tracks[0]) == "88:0+100 81:100+100"
+    let f = begin(406, 1, 1)
+    f.bars([Head {}])
+    f.track(0, "Lead", 1, GUITAR, 0)
+    f.measure([Strum { value: 0, plucks: [Pluck { string: 0, fret: 5, two: 16, rest: [kind] }] } for kind in [1u8, 15, 17, 22]])
+    assert show(read(f.out)?.song.tracks[0]) == "88:0+100 93:100+100 88:200+100 81:300+100"
+}
+
+test "notes left in an empty place of an old file do not sound" {
+    let f = begin(300, 1, 1)
+    f.bars([Head {}])
+    f.track(0, "Lead", 1, GUITAR, 0)
+    f.int(2)
+    for b in [64u8, 0, 0, 64, 32, 1, 9] { f.out.push(b) }
+    for b in [0u8, 0, 64, 32, 1, 5] { f.out.push(b) }
+    assert show(read(f.out)?.song.tracks[0]) == "69:0+100"
+}
+
+test "a repeat ends in a bar that its round leaves out, and an ending without a repeat is played" {
+    // The bar with the repeat sign is for rounds 2 and 3.
+    assert played([plain(true, 0, 0), plain(false, 0, 1), plain(false, 3, 6), plain(false, 0, 0)]) == [0, 1, 0, 2, 0, 2, 3]
+    assert played([plain(false, 0, 0), plain(false, 0, 8), plain(false, 0, 0)]) == [0, 1, 2]
+    // Three rounds with an ending only for the first: the bar before it is not played once more.
+    assert played([plain(true, 0, 0), plain(false, 3, 1), plain(false, 0, 0)]) == [0, 1, 0, 2]
+}

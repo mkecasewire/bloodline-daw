@@ -105,7 +105,7 @@ priv fn mode_of(word: str) -> Option<(Mode, i32)> {
 
 // The signs of a key such as "Dmix", "F# minor", "Hp" or "D exp _b _e ^f". An unknown one has none.
 priv fn signs_of(text: str) -> Signs {
-    let words = [x.clone() for x in text.split(" ") if !x.is_empty()]
+    let words = [x.clone() for x in apart(text).split(" ") if !x.is_empty()]
     let out = Signs {}
     if words.is_empty() { return out }
     let first: view str = words[0]
@@ -131,6 +131,18 @@ priv fn signs_of(text: str) -> Signs {
         if used > 0 && used < w.len() && letter_of(w.byte(used)) is .Some(letter) { out.alters[letter] = by }
     }
     out
+}
+
+// Some write the single signs right after the key, as in "C^f^c": each becomes a word of its own.
+priv fn apart(text: str) -> str {
+    let own = text.find(" ") catch { std.NotFound => text.len() }
+    if own == 0 || !(text.byte(0) >= 'A' && text.byte(0) <= 'G') { return text.clone() }
+    let out = ""
+    let from: u64 = 0
+    for i in 1..own {
+        if text.byte(i) is '^' | '_' | '=' && !(text.byte(i - 1) is '^' | '_' | '=') { out.push("${text[from..i]} "); from = i }
+    }
+    "$out${text[from..]}"
 }
 
 // The accidental at a place, in semitones, and how many characters it takes.

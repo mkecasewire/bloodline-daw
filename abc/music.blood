@@ -39,6 +39,10 @@ struct Voice {
     name: str = ""
     shift: i32 = 0
     drums: bool = false
+    // The same from `%%MIDI transpose`.
+    moved: i32 = 0
+    // An accidental holds for its own note only, as music without bar lines has it.
+    loose: bool = false
     alters: [i32; 7] = [0; 7]
     // The accidentals of this bar.
     held: [Option<i32>; 7] = [.None; 7]
@@ -93,7 +97,7 @@ struct Reader {
 
 fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
     if raw.starts_with("%") {
-        if raw.starts_with("%%") && !raw.starts_with("%%%") && !r.drum_order(raw) { r.lost.orders += 1 }
+        if raw.starts_with("%%") && !raw.starts_with("%%%") && !r.midi_order(raw) { r.lost.orders += 1 }
         return
     }
     if is_field(raw) { r.field(raw)?; return }
@@ -104,12 +108,27 @@ fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
     r.music(line)?
 }
 
-// Whether a line is the order for a channel of the player abc2midi, where 10 has the drums. Others play as they would without it.
-fn Reader.drum_order(mut r: Reader, line: str) -> bool {
+// The orders for the player abc2midi that change which notes are meant, and channel 10, which has the drums. False for any other.
+fn Reader.midi_order(mut r: Reader, line: str) -> bool {
     let words = [x.clone() for x in line.replace("\t", " ").split(" ") if !x.is_empty()]
-    if words.len() < 3 || words[0] != "%%MIDI" || words[1] != "channel" { return false }
-    let drums = words[2] == "10"
-    if r.in_body { let v = r.voice(); r.voices[v].drums = drums } else if r.voices.is_empty() { r.head.drums = drums } else { r.voices[r.named].drums = drums }
+    if words.len() < 2 || words[0] != "%%MIDI" { return false }
+    if words[1] == "nobarlines" {
+        r.head.loose = true
+        for i in 0..r.voices.len() { r.voices[i].loose = true }
+        return true
+    }
+    if words[1] == "channel" && words.len() > 2 {
+        let drums = words[2] == "10"
+        if r.in_body { let v = r.voice(); r.voices[v].drums = drums } else if r.voices.is_empty() { r.head.drums = drums } else { r.voices[r.named].drums = drums }
+        return true
+    }
+    if words[1] != "transpose" || words.len() < 3 { return false }
+    let n = std.text.parse_i64(words[2]) catch { std.Malformed | std.Overflow => return false }
+    if n.abs() > 60 { return false }
+    let by = n.to_i32()
+    if r.in_body { let v = r.voice(); r.voices[v].moved = by; return true }
+    r.head.moved = by
+    for i in 0..r.voices.len() { r.voices[i].moved = by }
     true
 }
 
@@ -306,8 +325,8 @@ priv fn note_at(line: str, from: u64) -> Option<Named> {
 
 // An accidental holds for its letter in every octave until the bar ends.
 fn Voice.pitch_of(mut v: Voice, n: Named) -> i32 {
-    let base = n.octave * 12 + STEPS[n.step] + v.shift
-    if n.sign is .Some(by) { v.held[n.step] = .Some(by); return base + by }
+    let base = n.octave * 12 + STEPS[n.step] + v.shift + v.moved
+    if n.sign is .Some(by) { if !v.loose { v.held[n.step] = .Some(by) }; return base + by }
     for (step, octave, pitch) in v.ties { if step == n.step && octave == n.octave { return pitch } }
     base + (v.held[n.step] ?? v.alters[n.step])
 }
