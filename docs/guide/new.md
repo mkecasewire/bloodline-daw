@@ -11,10 +11,24 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Choose an instrument](instruments.md).
+- **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
+  take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
+- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
+  bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
+- **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
+  the whole clip, and the editor stays on it when you repeat it. [Show the whole clip](app) Read more in [Notes](notes.md).
+- **Make a drum kit from a folder.** Drop a folder of drum sounds on the drum machine or choose [Kit from a folder…](app). Lock the pads you
+  like and press **Another kit** for the rest. See [Instruments](instruments.md).
+- **Undo still works the next day.** Close the page or open another song, come back, and take back what you did before. The newest
+  fifty steps stay with each song in this browser. [Undo steps…](app) Read more in [Saving and backups](storage.md).
+- **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
+  at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
+- **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
+  **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
@@ -44,6 +58,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
 - **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or a
   murmuring crowd, forty in all. See [Files](files.md).
+- **Find the verse and chorus in a finished song.** Select the clip of a whole song and get names over the ruler, then cut it there.
+  [Find its parts…](app) Read more in [The arrangement](arrangement.md).
+- **Tune your drums to the song.** See which note each drum rings on and move it to the key, with the bass playing along. Open the menu
+  of a drum track and choose **Sound and layers › Tune to the song…**. Read more in [Choose an instrument](instruments.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
