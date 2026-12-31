@@ -26,3 +26,14 @@ test "a clip, a cell and a frozen track have the same trill, in the key of the s
     let words = cell_words(s, cell, plugin)
     assert words[words.len() - 8..] == [1.5, 1.75, 60.0, 0.5, 1.75, 2.0, 61.0, 0.5]
 }
+
+test "a free trill in the plan keeps time across a tempo change inside a block" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 1.0, tune([(0.0, 0.5, 60)]))
+    assert s.set_bpm(120.0) && s.set_tempo(0.25, 60.0, false)
+    assert s.add_effect(1, catalog.NOTE_ORNAMENTS, 9).is_some()
+    let w = read_words(s, 0.0)
+    assert w[16] == 5.0
+    for i in 0..5u64 { assert (w[w.len() - 20 + 4 * i] - 0.08 * i.to_f64()).abs() < 0.0002 }
+}

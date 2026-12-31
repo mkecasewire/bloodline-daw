@@ -24,9 +24,12 @@ struct Decoration {
     /// The neighbour that comes first, and the other one.
     first: u32 = 0
     second: u32 = 0
-    /// Beats of a quick note in time with the song, or 0, and otherwise beats in a second of the ornament.
+    /// Beats of a quick note in time with the song, or 0 for free speed.
     step: f64 = 0.0
-    pace: f64 = 0.0
+    /// Milliseconds for each second of a printed ornament at free speed.
+    free_ms: f64 = 0.0
+    /// A long note waits in beats, even when the ornament itself runs free.
+    long_note: bool = false
     /// How much longer the first note of a trill is.
     slow: f64 = 0.0
 }
@@ -71,13 +74,24 @@ priv fn next_in(bits: u32, key: i64, by: i64) -> i64 {
     at
 }
 
+// Keep the remaining milliseconds of a free note when the clock changes speed.
+fn Effect.retime_ornaments(mut e: Effect, previous: f64) {
+    for v in mut e.voices {
+        if !v.used || !v.end.is_finite() { continue }
+        let d = e.decorations[v.key.to_u64()]
+        if d.step == 0.0 && !(d.long_note && d.piece == 0) {
+            v.end = e.clock + (v.end - e.clock) * e.ms / previous
+        }
+    }
+}
+
 // How long the present note of an ornament is, in beats.
 priv fn Effect.piece_length(e: Effect, d: Decoration) -> f64 {
     let xs = e.shapes[d.shape].view_of()
     let long = xs[d.piece % xs.len()].1
     if long == std.f64.INFINITY { return long }
     let slower = 1.0 + d.slow * std.f64.max(0.0, 1.0 - d.piece.to_f64() / SLOW_NOTES)
-    if d.step == 0.0 { return long * d.pace * slower }
+    if d.step == 0.0 { return long * d.free_ms * e.ms * slower }
     // The shortest note is one step, and the others are whole numbers of them.
     let quick = long
     for x in xs { quick = std.f64.min(quick, x.1) }
@@ -97,22 +111,20 @@ fn Effect.ornament_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
     e.refresh(e.clock + frame.to_f64() * e.speed)
     let switches = e.value(catalog.ORNAMENT_WHEN) == 3.0
     let switch = e.value(catalog.ORNAMENT_KEY).to_u32()
-    let down = e.down[switch.to_u64()]
     let pressed = false
     let last = next
     while last < input.len && input[last].frame == frame {
-        if switches && input[last].pitch == switch {
-            down = input[last].on
-            if down { pressed = true }
-        }
+        // The switch can move to another key between a press and its release.
+        let x = input[last]
+        e.down[x.pitch.to_u64()] = x.on
+        if x.pitch == switch && x.on { pressed = true }
         last += 1
     }
-    e.decorates = down || pressed
+    e.decorates = e.down[switch.to_u64()] || pressed
     for i in next..last {
         let x = input[i]
         if x.on && !(switches && x.pitch == switch) { e.press(x) } else { e.release(x.pitch, frame) }
     }
-    e.down[switch.to_u64()] = switches && down
     last
 }
 
@@ -136,7 +148,8 @@ fn Effect.press_ornament(mut e: Effect, v: Voice, frame: u64) {
         shape: 3 * kind + if when == 1.0 { 1 } else { e.value(catalog.ORNAMENT_FIRST).to_u64() }
         first: first.to_u32(), second: second.to_u32()
         step: if speed == 0 { 0.0 } else { catalog.ORNAMENT_STEPS[speed - 1] }
-        pace: e.ms * 1000.0 * 100.0 / e.value(catalog.ORNAMENT_FREE)
+        free_ms: 1000.0 * 100.0 / e.value(catalog.ORNAMENT_FREE)
+        long_note: when == 1.0
         slow: if kind == TRILL { SLOWEST * e.value(catalog.ORNAMENT_FASTER) / 100.0 } else { 0.0 }
     }
     e.decorations[v.pitch.to_u64()] = d

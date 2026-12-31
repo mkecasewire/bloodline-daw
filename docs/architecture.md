@@ -642,7 +642,9 @@ Ornaments (216, `notefx/ornaments.blood`) plays what the package `ornaments` cal
 in `Effect.new`, because playing allocates nothing. How long a key will be down is unknown under a hand, so nothing depends on it in a clip
 either: an ornament begins with its key, or `ORNAMENT_LONG` beats later, and its last note or its trill goes on until the key goes up. All
 notes of one key are one voice with that key, one after the other, so its release ends whatever sounds. The key of the song comes
-as for Follow the chords.
+as for Follow the chords. Free speed keeps the remaining milliseconds of a note as the tempo changes. For this effect the plan
+ends a block at each change of tempo and follows ramps in steps of at most 128 frames at 9,600 frames per beat. The wait for
+a long note and synchronized steps always count beats.
 
 ## Tracks edited as one in `session`
 

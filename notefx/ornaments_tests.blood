@@ -117,3 +117,26 @@ test "at the ends of the keyboard a note stays plain" {
         assert play(mut e, [on(0, key), off(9000, key)], 12_000, 128, true, 0, 0) == [on(0, key), off(9000, key)]
     }
 }
+
+test "a free trill keeps its remaining milliseconds when the tempo halves, a timed one keeps its beats" {
+    for speed in [0.0f64, 5.0] {
+        let e = make(.Ornaments, [(catalog.ORNAMENT_SPEED, speed)])
+        // Halfway through the first free note, 40 ms into an 80 ms step.
+        assert e.process([on(0, 60)], Time { bpm: 120.0, playing: true }, 1920)
+        assert e.process([], Time { bpm: 60.0, beat: 0.08, playing: true }, 4096)
+        let at = if speed == 0.0 { 1920u64 } else { 2160 }
+        assert e.events().len == 2 && e.events()[1] == on(at, 62)
+        if speed == 0.0 {
+            assert e.process([], Time { bpm: 60.0, beat: 0.08 + 4096.0 / RATE, playing: true }, 4096)
+            assert e.events().len == 2 && e.events()[1] == on(1664, 60)
+        }
+    }
+}
+
+test "the switch key of an ornament can move away and back while the old key goes up" {
+    let e = make(.Ornaments, [(catalog.ORNAMENT_WHEN, 3.0), (catalog.ORNAMENT_KIND, 0.0)])
+    assert e.process([on(0, 36)], Time {}, 128)
+    assert e.set(catalog.ORNAMENT_KEY, 37.0) && e.process([off(0, 36)], Time {}, 128)
+    assert e.set(catalog.ORNAMENT_KEY, 36.0) && e.process([on(0, 60), off(99, 60)], Time {}, 128)
+    assert e.events().len == 2 && e.events()[0] == on(0, 60) && !e.is_busy()
+}

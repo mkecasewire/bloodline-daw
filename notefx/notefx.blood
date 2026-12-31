@@ -112,8 +112,9 @@ pub struct Effect {
     /// The arpeggiator's last part of `ARP_EVERY`, and the clock when its fade began. NaN waits for the next step.
     priv part: f64 = std.f64.NAN
     priv faded: f64 = std.f64.NAN
-    /// For Human touch: beats in a millisecond, whether the song stands still, and the notes before.
+    /// Beats in a millisecond for Human touch and Ornaments.
     priv ms: f64 = 0.0
+    /// For Human touch: whether the song stands still, and the notes before.
     priv still: bool = false
     priv at: f64 = std.f64.NAN
     priv touch: Touch
@@ -255,7 +256,9 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
 
     e.speed = time.bpm / 60.0 / e.rate
     e.origin = time.beat - e.clock
+    let previous = e.ms
     e.ms = (if time.pace > 0.0 { time.pace } else { time.bpm }) / 60_000.0
+    if e.kind == .Ornaments && previous > 0.0 && previous != e.ms { e.retime_ornaments(previous) }
     e.still = time.beat == e.at
     e.at = time.beat
     let jumped = false
