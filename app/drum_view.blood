@@ -208,6 +208,12 @@ priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
     let .Some(d) = m.dock else { return }
     if pad >= catalog.DRUM_PADS { return }
     if d.pad != pad { select_pad(mut m, pad) }
+    m.sound_pad(pad, velocity)
+}
+
+// Plays a pad on the track of the panel, or a key above those of the pads.
+fn Model.sound_pad(mut m: Model, pad: u32, velocity: f64) {
+    let .Some(d) = m.dock else { return }
     if m.taking() || m.cell_taking() { return }
     if m.live_track() != d.track {
         choose_track(mut m, d.track)
@@ -220,15 +226,23 @@ priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
 
 /// The pads that sound begins on right now: by a note of the song or a cell, a key, or the pointer.
 pub fn Model.lit_pads(m: Model, track: u32) -> [bool; 16] {
+    let keys = m.lit_keys(track)
     let lit: [bool; 16] = [false; 16]
-    if m.drums.down is .Some(pad) { lit[pad.to_u64()] = true }
+    for pad in 0..16u64 { lit[pad] = keys[catalog.DRUM_FIRST.to_u64() + pad] }
+    lit
+}
+
+/// The same for all MIDI keys.
+pub fn Model.lit_keys(m: Model, track: u32) -> [bool; 128] {
+    let lit: [bool; 128] = [false; 128]
+    if m.drums.down is .Some(pad) { light_key(mut lit, (catalog.DRUM_FIRST + pad).to_i32()) }
     m.light_from(session.Layer { of: track }, mut lit)
     if m.song.track(track) is .Some(t) && t.layer is .Some(l) { m.light_from(l, mut lit) }
     lit
 }
 
 // Lights what a track plays by itself or takes from another one.
-priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 16]) {
+priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
     if m.live_track() == by.of {
         for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut lit, key.to_i32() + by.transpose) } }
     }
@@ -251,15 +265,14 @@ priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 16]) {
     }
 }
 
-priv fn light_note(mut lit: [bool; 16], n: notes.Note, by: session.Layer, since: f64, long: f64) {
+priv fn light_note(mut lit: [bool; 128], n: notes.Note, by: session.Layer, since: f64, long: f64) {
     let strength = std.f64.round(n.velocity * 127.0)
     if n.mute || since < 0.0 || since >= long || n.pitch < by.low.to_i32() || n.pitch > by.high.to_i32() { return }
     if strength >= by.soft.to_f64() && strength <= by.loud.to_f64() || by == (session.Layer { of: by.of }) { light_key(mut lit, n.pitch + by.transpose) }
 }
 
-priv fn light_key(mut lit: [bool; 16], key: i32) {
-    let pad = key - catalog.DRUM_FIRST.to_i32()
-    if pad >= 0 && pad < 16 { lit[pad.to_u64()] = true }
+priv fn light_key(mut lit: [bool; 128], key: i32) {
+    if key >= 0 && key < 128 { lit[key.to_u64()] = true }
 }
 
 // The pads

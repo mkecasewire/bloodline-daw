@@ -32,6 +32,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
 - **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
   [Play on a surface](app) Read more in [Play an instrument](playing.md).
+- **Click the drums themselves.** Acoustic drums shows its kit from above: click a drum or a cymbal to hear and tune it, and
+  watch the pieces light up. Three faders mix the microphones beside a drawing of the room. Read more in [Instruments](instruments.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
