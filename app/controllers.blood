@@ -166,7 +166,7 @@ pub fn controllers_page_h(m: Model) -> f64 {
 pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64, pages_w: f64) {
     let c = m.controllers
     let content_w = w - text_x - 16.0
-    write(mut v, "MIDI controllers", text_x, 12.0, content_w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, "MIDI controllers", text_x, 12.0, content_w - 130.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     match c.state {
         .Disconnected => {
             write(mut v, "Connect a MIDI knob box or Mackie Control desk to move the mix.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -233,6 +233,7 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, y) }
         }
     }
+    placed(mut v, "came", w - 146.0, 8.0) { mut v => button(mut v, "press", "What comes in…", .Plain, 130.0, 24.0, false, Msg.MidiIn { msg: .Open }) }
 }
 
 priv fn draw_assigned(mut v: ui.View<Msg>, c: Controllers, text_x: f64, pages_w: f64, w: f64, start_y: f64) {
@@ -395,8 +396,8 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
     if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
-    // A change from a controller ends a tuning that is only being tried, or it would be kept with it. Pads and the transport may play it.
-    if op != 4 && !(op == 3 && (kind == 4 || kind == 5 || kind >= 8)) { m.close_drums() }
+    // A change from a controller ends a tuning or a sound that is only being tried, or it would be kept with it. Pads and the transport may play it.
+    if op != 4 && !(op == 3 && (kind == 4 || kind == 5 || kind >= 8)) { m.close_drums(); m.end_similar_by_hand() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {

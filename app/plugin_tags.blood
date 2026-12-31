@@ -67,7 +67,7 @@ priv fn Vst.index_marks(mut x: Vst) {
     let text: Vec<str> = []
     for k in x.known {
         let tags = if x.browser.marked.lookup_str(k.id) is .Some(i) { x.browser.marks.entries[i].tags.clone() } else { "" }
-        text.push(std.text.lower("${k.name} ${k.vendor} ${k.kind} ${k.version} $tags"))
+        text.push(std.text.lower("${k.name} ${k.vendor} ${k.kind} ${k.version} ${plugin_format(k.id)} $tags"))
     }
     x.browser.text = move text
 }
@@ -193,7 +193,11 @@ priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser) {
 priv fn plugin_row(mut v: ui.View<Msg>, b: PluginBrowser, x: Known, selected: bool) {
     let entry = if b.marked.lookup_str(x.id) is .Some(i) { b.marks.entries[i].clone() } else { PluginMark { id: x.id.clone() } }
     let label = x.plugin_label(b.order)
-    item(mut v, "plugin", label, PICK_W - 202.0, selected, Msg.Plugin { msg: .Add { id: x.id.clone() } })
+    item(mut v, "plugin", label, PICK_W - 242.0, selected, Msg.Plugin { msg: .Add { id: x.id.clone() } })
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { 0 }, plugin_format(x.id))
+    let small = v.style(ui.Style { font: ui.Font.sized(10.0, 0), color: .Some(rgb(DIM_TEXT)) })
+    v.text_box("format", plugin_format(x.id), px(36.0), px(ITEM_H), small)
+    v.decorative()
     button(mut v, "star", if entry.star { "Starred" } else { "Star" }, if entry.star { .On } else { .Plain }, 62.0, 24.0, false, browse_action(.Star { id: x.id.clone() }))
     v.describe(if entry.star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Favourite, ${x.name}")
     button(mut v, "tags", "Tags…", if entry.tags.is_empty() { .Plain } else { .On }, 54.0, 24.0, false, browse_action(.Edit { id: x.id.clone() }))

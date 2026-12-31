@@ -9,6 +9,8 @@ import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
 const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
+// `session.FIRST_RENDER`: from here on, samples are the sounds of plugin tracks.
+const FIRST_RENDER = 2 ** 30
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -161,13 +163,14 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of a `playStream` has ended,
+ * `onLayerKey(track, pitch, velocity, on)` gets what the effects on notes of a layer made for an instrument that is not in the engine,
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
  * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -186,14 +189,19 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // What the Meters panel shows, and how the person listens.
   let views = []
   let ears = 0
+  // The bands that even out the room, or null.
+  let room = null
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
+  // The node that gets the second output, and what is in that.
+  let secondTo = null
+  let second = null
   // The list of `reach`.
   let reach = []
   let cells = false
-  // The stream of `playStream`, and how many blocks after a key its sound came last time.
-  let played = null
+  // The track of each `playStream` to the number of its stream, and how many blocks after a key the sound came last time.
+  const played = new Map()
   let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
@@ -260,6 +268,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     letGo()
     input = null
     songTo = null
+    secondTo = null
     lead = 0
     context = null
     if (old.state !== 'closed') old.close().catch(() => {})
@@ -309,8 +318,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       channelCountMode: 'clamped-max',
       channelInterpretation: 'discrete',
       // The second output has what is recorded of the song, a pair of channels for each source.
-      numberOfOutputs: 2,
-      outputChannelCount: [2, SONG_CHANNELS],
+      // The third has what only the player hears. It is connected while there is a second output.
+      numberOfOutputs: 3,
+      outputChannelCount: [2, SONG_CHANNELS, 2],
       processorOptions: { wasm },
     })
     node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
@@ -323,12 +333,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
     if (outlets) port.postMessage(outlets)
+    if (secondTo) node.connect(secondTo, 2)
+    if (second) port.postMessage(second)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
     if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
+    if (room) port.postMessage({ type: 'evenOut', sides: room })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -350,9 +363,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function receive(node, message) {
     if (message.type === 'midiKey') {
       if (message.midi === midi) onMidiKey(message.track, message.pitch, message.velocity, message.on)
-    } else if (message.type === 'played') {
+    } else if (message.type === 'layerKey') onLayerKey(message.track, message.pitch, message.velocity, message.on)
+    else if (message.type === 'played') {
       lead = message.lead - 1
-      if (message.id === played?.id) endPlayed()
+      for (const [track, id] of played) if (message.id === id) endPlayed(track)
     } else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
@@ -413,10 +427,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     launches.clear()
   }
 
-  function endPlayed() {
-    const { track } = played ?? {}
-    played = null
-    if (track) onPlayed(track)
+  function endPlayed(track) {
+    for (const one of track ? [track] : [...played.keys()]) if (played.delete(one)) onPlayed(one)
   }
 
   // Send keys and wheels in order, including those played while the worklet starts.
@@ -473,7 +485,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       queueMicrotask(() => onCells(cells))
     }
     used = new Set(places.keys())
-    const soon = uploads.want(places, (error) => report(`An audio file could not be loaded: ${error.message}`))
+    const soon = uploads.want(places, (error, id) => {
+      // The sound of a plugin track was made anew before this one was read. A plan with the new one follows.
+      if (error.missing && id >= FIRST_RENDER) return
+      report(`An audio file could not be loaded: ${error.message}`)
+    })
     if (uploads.arriving().length) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
@@ -548,6 +564,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
     },
 
+    /** Says that a synth outside the computer plays a note, for the effects that take their notes from its track. */
+    lead(track, pitch, velocity, on) {
+      port?.postMessage({ type: 'lead', track, pitch, velocity, on })
+    },
+
     /** Forget pending hardware keys, including the notes held by an arpeggiator. */
     clearMidi(track) {
       midi++
@@ -579,9 +600,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
-    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
-    layers(track, words) {
-      layering = { type: 'layers', track, words }
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them, and some through effects of their own, from `layerChains`. */
+    layers(track, words, chains = []) {
+      layering = { type: 'layers', track, words, chains }
       port?.postMessage(layering)
     },
 
@@ -602,13 +623,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
-     * as in `PlayedStream`. There is one at a time.
+     * as in `PlayedStream`. There is one at a time for each track.
      */
     playStream(stream) {
-      endPlayed()
-      played = { id: ++streams, track: stream.track }
+      played.set(stream.track, ++streams)
       lead = Math.max(lead, this.blocks())
-      sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+      sendLive({ type: 'played', id: streams, lead, ...stream }, [stream.port])
       if (pedal?.track === stream.track && pedal.value) sendLive({ ...pedal, streamOnly: true })
     },
 
@@ -676,6 +696,20 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       open().catch((error) => report(error.message))
     },
 
+    /** Gives a node the second output, and no other node any more. */
+    connectSecond(node) {
+      if (engineNode && secondTo) engineNode.disconnect(secondTo, 2)
+      secondTo = node
+      if (engineNode && node) engineNode.connect(node, 2)
+    },
+
+    /** What the second output has: `what` as in `bl_second`, and the ids of the tracks and cells that only it has. */
+    second({ what, marks }) {
+      if (!what && !second) return
+      second = what ? { type: 'second', what, marks } : null
+      port?.postMessage(second ?? { type: 'second', what, marks: [] })
+    },
+
     /** Leaves out the effects that look ahead, from the next whole plan on. */
     skipLate(on) {
       skipping = on
@@ -726,6 +760,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     listenAs(way) {
       ears = way
       port?.postMessage({ type: 'ears', way })
+    },
+
+    /** Evens out the room for the ears, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
+    evenOut(sides) {
+      room = sides
+      port?.postMessage({ type: 'evenOut', sides })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */

@@ -12,12 +12,12 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 ## Play a set
 
-Open **Finish and share › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+Open **Finish and share › Set list…** from the project menu, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
 2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
 3. To use a MIDI pad or a pedal, choose **Assign Next to a pad or pedal** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
-4. Press **Space**, your pad or your pedal to start. The top shows the time played and left. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
+4. Press **Space**, your pad or your pedal to start. The view fills the window. It shows the song with its part, the bars left, the chord now and next, the words and the beat, and at the side the songs that come next. Before a song starts you see its name, tempo and key. Parts, chords and words show if the song has them, and their places stay the same in every song. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
 5. Use **Lock** to disable editing, closing and skipping during a show. You can still cue the next song. If a song fails to load, press **Retry** or **Skip**. The current song plays on. Use **Tab** and **Enter** for the buttons. Unlock before choosing **Stop and edit**.
 
 The stage plays each saved arrangement once. If you have only cells, capture your performance in the arrangement first. Freeze tracks with plugins, record hardware instruments or use a saved stereo mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
@@ -76,8 +76,8 @@ track. When it stops or changes, held notes are let go.
 ## Shape the level of a loop
 
 Right-click a recorded cell and choose **Details…**, then turn on **Level line**. The blue line works as
-[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. **Ctrl+Up** and
-**Ctrl+Down** bend the line after the selected point. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
+[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. Drag the round handle in the
+middle of a line, or press **Ctrl+Up** and **Ctrl+Down** on its point, to bend it. Double-click the handle to make it straight. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
 into the song takes its line along.
 
 ## Swing a cell
@@ -133,6 +133,23 @@ cell and choose **Insert stop**.
 
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
+
+## Listen before the audience does
+
+Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
+such as 3 and 4, or in Chrome and Edge another device. The metronome then plays only there.
+
+Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
+You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
+**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+of the marked one end at once, so that nobody else hears them.
+
+With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
+Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
+the click and the marked sounds.
+
+The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
+song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 

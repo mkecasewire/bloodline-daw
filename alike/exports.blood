@@ -1,0 +1,20 @@
+/// The `alike_*` WebAssembly exports, called by `web/similar-worker.js`.
+namespace alike
+
+/// Writes what a sound is like, `FEATURES` numbers, and returns how many. An empty right channel is mono. 0 for a silent sound,
+/// one that cannot be read, or too short an output.
+@export("alike_describe")
+pub fn alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32 {
+    if out.len() < FEATURES { return 0 }
+    let .Some(found) = describe(rate.to_f64(), left, right) else { return 0 }
+    for i in 0..FEATURES { out[i] = found[i] }
+    FEATURES.to_u32()
+}
+
+/// Writes the numbers of the rows of `all` that are nearest to `want`, the nearest first, as many as fit. Returns how many.
+@export("alike_nearest")
+pub fn alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32 {
+    let found = nearest(want, all, std.num.min(out.len(), 1000))
+    for i in 0..found.len() { out[i] = found[i].0.to_f64() }
+    found.len().to_u32()
+}

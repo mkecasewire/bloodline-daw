@@ -78,6 +78,7 @@ pub enum PadsMsg {
 /// Opens or closes the panel. The keys of the computer play one thing at a time.
 pub fn Model.use_pads(mut m: Model, on: bool) {
     if on && m.live_play.on { m.use_keys(false) }
+    if on { m.use_gamepad(false) }
     if on { m.chord_pads.guess = m.song.chord_key() }
     m.chord_pads.on = on
     m.chord_pads.pressed = false
@@ -237,7 +238,7 @@ priv fn Model.write_pad(mut m: Model, index: u64, track: Option<u32>, beat: f64)
     if on is .Some(id) && (track.is_some() || m.song.set_instrument(id, catalog.SYNTH).is_some())
         && m.song.add_note_clip(id, name, beat, beats, xs) is .Some(clip) {
         m.song.commit()
-        if track.is_none() { m.heights.remove(id) }
+        if track.is_none() { m.row_added(id) }
         choose_track(mut m, id)
         m.picked = [clip]
         m.on_track = false

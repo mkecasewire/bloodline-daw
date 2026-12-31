@@ -300,8 +300,8 @@ fn step_classics(mut v: Voice, c: Classic, slow: Slow, b: Block, octave: f32, be
     loudest
 }
 
-/// Fills `out` with one block of a classic voice, and returns how loud it is.
-fn render_classic(mut v: Voice, c: Classic, slow: Slow, b: Block, octave: f32, bend: f32, mut out: [f32; 16]) -> f32 {
+/// Fills `out` with one block of a classic voice, `b.n` frames, and returns how loud it is.
+fn render_classic(mut v: Voice, c: Classic, slow: Slow, b: Block, octave: f32, bend: f32, mut out: [f32]) -> f32 {
     let incs: [f32; 6] = [0.0; 6]
     let to: [f32; 6] = [0.0; 6]
     let loudest = step_classics(mut v, c, slow, b, octave, bend, mut incs, mut to)

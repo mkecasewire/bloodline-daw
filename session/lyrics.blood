@@ -8,6 +8,14 @@ pub const MAX_LYRIC: u64 = 1000
 // How long the last line shows, in seconds.
 priv const LAST_LYRIC_S: f64 = 5.0
 
+/// The most chords that somebody can put above one line, and the longest name of one, in bytes.
+pub const MAX_LINE_CHORDS: u64 = 64
+pub const MAX_CHORD_NAME: u64 = 24
+
+/// A chord above a line, before letter `at` of it, counted from 0. The name is kept as written, such as "F#m7" or "C7(b9)".
+@derive(Eq, std.Json)
+pub struct LineChord { pub at: u32, pub name: str }
+
 /// One line of the words. Lines that have a time are in order of it. An empty line with a time ends the line before it, and
 /// one without is a gap between verses.
 @derive(Eq, std.Json)
@@ -16,6 +24,9 @@ pub struct LyricLine {
     /// The beat where it begins, once somebody has set it.
     @std.Json(omit_empty)
     pub beat: Option<f64> = .None
+    /// The chords that somebody placed above it, in order, or that came with a file. Empty where those of the song count.
+    @std.Json(omit_empty)
+    pub chords: Vec<LineChord> = []
 }
 
 /// Every line in order.
@@ -52,7 +63,38 @@ pub fn lyric_lines(text: str) -> Vec<str> {
 pub fn Session.set_lyrics(mut s: Session, lines: [LyricLine]) -> bool {
     if !lyrics_fit(lines) { return false }
     let before = s.p.clone()
-    s.p.lyrics = [LyricLine { text: lyric_words(x.text), beat: x.beat } for x in lines]
+    s.p.lyrics = [lyric_kept(x) for x in lines]
+    finish(mut s, move before)
+}
+
+priv fn letters(text: str) -> u32 {
+    let n: u32 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+// A line as it is kept, with its chords inside of it.
+priv fn lyric_kept(x: LyricLine) -> LyricLine {
+    let text = lyric_words(x.text)
+    let end = letters(text)
+    let chords = [LineChord { at: std.num.min(c.at, end), name: c.name.clone() } for c in x.chords]
+    LyricLine { text, beat: x.beat, chords }
+}
+
+/// Puts chords above a line instead of those of the song, or with none lets it follow the song again. False for names that
+/// cannot be, or too many.
+pub fn Session.place_line_chords(mut s: Session, i: u64, chords: [LineChord]) -> bool {
+    if i >= s.p.lyrics.len() || !line_chords_fit(chords) { return false }
+    let before = s.p.clone()
+    s.p.lyrics[i].chords = chords.to_vec()
+    s.p.lyrics[i] = lyric_kept(s.p.lyrics[i])
+    finish(mut s, move before)
+}
+
+/// Lets every line with a time follow the chords of the song again. Those without one keep theirs, as nothing else says them.
+pub fn Session.clear_line_chords(mut s: Session) -> bool {
+    let before = s.p.clone()
+    for x in mut s.p.lyrics { if x.beat.is_some() { x.chords.clear() } }
     finish(mut s, move before)
 }
 
@@ -71,6 +113,7 @@ pub fn Session.set_lyric_text(mut s: Session, i: u64, text: str) -> bool {
     if i >= s.p.lyrics.len() { return false }
     let before = s.p.clone()
     s.p.lyrics[i].text = lyric_words(text)
+    s.p.lyrics[i] = lyric_kept(s.p.lyrics[i])
     finish(mut s, move before)
 }
 
@@ -155,9 +198,20 @@ priv fn lyrics_fit(lines: [LyricLine]) -> bool {
     if lines.len > MAX_LYRICS { return false }
     let last = 0.0f64
     for x in lines {
+        if !line_chords_fit(x.chords) { return false }
         let .Some(b) = x.beat else { continue }
         if !within(b, last, MAX_BEATS) { return false }
         last = b
+    }
+    true
+}
+
+priv fn line_chords_fit(xs: [LineChord]) -> bool {
+    if xs.len > MAX_LINE_CHORDS { return false }
+    let last: u32 = 0
+    for c in xs {
+        if c.at < last || c.name.is_empty() || c.name.len() > MAX_CHORD_NAME || lyric_words(c.name) != c.name { return false }
+        last = c.at
     }
     true
 }
@@ -174,9 +228,9 @@ priv fn ripple_lyrics(mut p: Project, old: Project, edit: Ripple, from: f64, to:
     for i in 0..old.lyrics.len() {
         let x: view LyricLine = old.lyrics[i]
         let inside = begins_within(x, from, to)
-        if edit != .Remove || !inside { p.lyrics.push(LyricLine { text: x.text.clone(), beat: if x.beat is .Some(b) { .Some(edit.map_beat(b, from, to)) } else { .None } }) }
+        if edit != .Remove || !inside { p.lyrics.push(LyricLine { beat: if x.beat is .Some(b) { .Some(edit.map_beat(b, from, to)) } else { .None }, ..old.lyrics[i].clone() }) }
         if edit == .Repeat && inside {
-            copies.push(LyricLine { text: x.text.clone(), beat: .Some(to + ((x.beat ?? from) - from)) })
+            copies.push(LyricLine { beat: .Some(to + ((x.beat ?? from) - from)), ..old.lyrics[i].clone() })
             if i == last { p.lyrics.append_move(std.mem.replace(mut copies, [])) }
         }
     }
@@ -185,7 +239,7 @@ priv fn ripple_lyrics(mut p: Project, old: Project, edit: Ripple, from: f64, to:
 
 priv fn check_lyrics(p: Project) fails { LoadError } {
     check(p.lyrics.len() <= MAX_LYRICS, "too many lines of lyrics")?
-    check(lyrics_fit(p.lyrics) && p.lyrics.view_of().all({ x => x.text.len() <= MAX_LYRIC && lyric_words(x.text) == x.text }), "invalid lyrics")?
+    check(lyrics_fit(p.lyrics) && p.lyrics.view_of().all({ x => x.text.len() <= MAX_LYRIC && lyric_kept(x) == x }), "invalid lyrics")?
 }
 
 priv fn compare_lyrics(a: [LyricLine], b: [LyricLine]) -> Step {
@@ -193,6 +247,7 @@ priv fn compare_lyrics(a: [LyricLine], b: [LyricLine]) -> Step {
     if b.len > a.len { return step(if a.is_empty() { "Add lyrics" } else { "Add ${some(b.len - a.len, "a line of lyrics", "lines of lyrics")}" }) }
     if b.len < a.len { return step("Delete ${some(a.len - b.len, "a line of lyrics", "lines of lyrics")}") }
     for i in 0..a.len { if a[i].text != b[i].text { return step("Change the lyrics") } }
+    for i in 0..a.len { if a[i].chords != b[i].chords { return step("Move chords above the lyrics") } }
     for i in 0..a.len {
         if b[i].beat is .Some(x) && a[i].beat != b[i].beat { return Step { name: if a[i].beat.is_none() { "Set the time of a line" } else { "Move a line of the lyrics" }, place: .Some((x, x)) } }
     }

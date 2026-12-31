@@ -1,4 +1,4 @@
-/// VST3 plugins in the panels of effects and instruments: choosing one, what its processing is doing, and the functions the host uses.
+/// VST3 and CLAP plugins in the panels of effects and instruments: choosing one, what its processing is doing, and the functions the host uses.
 namespace app;
 
 priv const PICK_W: f64 = 580.0
@@ -16,6 +16,9 @@ pub struct Known {
     pub kind: str = ""
     pub order: u64 = 0
 }
+
+/// What a plugin is made as. The companion begins the ids of CLAP plugins with those four letters, so songs need no other mark.
+pub fn plugin_format(id: str) -> str { if id.len() == 32 && id.starts_with("434C4150") { "CLAP" } else { "VST3" } }
 
 /// What the host said about plugins. None of it is in the project.
 pub struct Vst {
@@ -141,10 +144,13 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
                 } else { m.notice = "No room for another instrument. Remove a device first." }
                 return
             }
-            let at = if d.device == 0 { 0 } else { d.row + 1 }
+            let at = m.place_after(d)
+            let inside = m.branch_goal(d).is_some()
+            m.dock = .Some(Dock { into: 0, ..d })
             if m.song.add_plugin(d.track, x.id, x.name, x.vendor, at) is .Some(device) {
                 m.used_plugin(id)
                 m.pick_device(device)
+                if inside { m.notice = stays_out(m, [device]) }
                 m.ask(PLUGIN_WINDOW, device.to_f64())
                 focus_row(m, mut cmds)
             } else { m.notice = "A track holds up to ${session.MAX_EFFECTS} effects. Remove one first." }
@@ -202,7 +208,7 @@ pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
         let page = std.num.min(m.vst.page, pages - 1)
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
-                write(mut v, if m.vst.browser.replacing != 0 { "Choose a VST3 stand-in" } else if m.wants_instrument() { "Choose a VST3 instrument for $name" } else { "Add a VST3 plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, if m.vst.browser.replacing != 0 { "Choose a plugin as stand-in" } else if m.wants_instrument() { "Choose an instrument plugin for $name" } else { "Add a plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
@@ -262,7 +268,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else if p.id.is_empty() && !p.vst2 { "Missing class ID. This plugin cannot run." }
         else if !x.on { "This plugin is off. Turn it on to use it with the companion." }
         else { plugin_status(status) }
-    let kind = if p.vst2 { "VST2" } else { "VST3" }
+    let kind = if p.vst2 { "VST2" } else { plugin_format(p.id) }
     let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
     if !frozen && !unsupported && !p.vst2 && !p.id.is_empty() { draw_plugin_presets(mut v, m, x) }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>

@@ -222,11 +222,13 @@ priv fn put_voices(mut m: Model, c: session.Clip) -> Vec<u32> {
     let around = m.song.project().tracks[row].group
     let group = m.song.add_group("Backing voices") ?? return []
     if around != 0 && !m.song.set_track_group(group, around) { return [] }
+    m.row_added(group)
     if !m.song.reorder_track(group, row + 1) || !m.song.set_track_gain(group, x.2) { return [] }
     let out: Vec<u32> = []
     for i in 0..x.0.len() {
         let name = VOICE_PARTS[x.0[i]].0
         let track = m.song.add_track(name) ?? return []
+        m.row_added(track)
         if !m.song.set_track_group(track, group) { return [] }
         // From left to right, with a single voice in the middle.
         let place = if x.0.len() == 1 { 0.0 } else { 2.0 * i.to_f64() / (x.0.len() - 1).to_f64() - 1.0 }

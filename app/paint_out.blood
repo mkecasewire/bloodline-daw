@@ -449,7 +449,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 block(mut v, 0.0, 0.0, pw, ph, rgb(FIELD))
                 let clear = invisible(mut v)
                 v.button_box("press", "Spectrum of the clip", .Fill, .Fill, clear, paint_ask(.Ignore))
-                v.describe(0, paint_hint(m))
+                describe_drawn(mut v, 0, paint_hint(m))
                 for (key, right, up) in [(ui.KeyIn.Left, -0.2f64, 0.0f64), (.Right, 0.2, 0.0), (.Up, 0.0, 0.2), (.Down, 0.0, -0.2)] { v.on_key(key, ui.Mods {}, paint_ask(.Go { right, up })) }
                 let drawing = p.drawing
                 v.on_input(|move e| {
