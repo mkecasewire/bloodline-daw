@@ -97,6 +97,24 @@ test "only the drums and the bass are heard while a tuning is tried" {
     assert !r.m.song.project().tracks.view_of().any({ t => t.solo })
 }
 
+test "a fader of a controller ends the trial, and only its own change stays in the song" {
+    let r = instrument_rig(catalog.DRUMS)
+    f_minor(mut r)
+    let (id, bass) = (id_of(r, "A"), id_of(r, "B"))
+    assert r.m.song.rename_track(bass, "Bass")
+    let before = r.m.song.save()
+    let old = machine(r).params
+    send_tune(mut r, .Open { track: id })
+    answer_drums(mut r, 58.0)
+    assert r.m.control_gesture(3, 4, 0, 1.0) && r.m.trying_drums()
+    assert r.m.control_gesture(0, 1, bass, 0.0) && r.m.control_gesture(1, 1, bass, 0.3) && r.m.control_gesture(2, 1, bass, 0.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && machine(r).params == old
+    assert !r.m.song.project().tracks.view_of().any({ t => t.solo }) && r.m.song.save() != before
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
 priv fn hz_at(pitch: f64) -> f64 { 440.0 * std.f64.exp2((pitch - 69.0) / 12.0) }
 
 test "a kick goes to the first or the fifth, others to any note of the key, and none too far" {
@@ -147,8 +165,12 @@ test "of a loop the panel only says what the kick rings on" {
     let (says, more) = r.m.kick_words()
     assert says.starts_with("The kick rings on A#1, ") && says.contains("cents low, 58 Hz.") && more.contains("not the first or the fifth of F ")
     assert !r.m.trying_drums() && r.m.song.save() == before
+    // Two that differ leave it open.
+    send_tune(mut r, .OpenLoop)
+    for hz in [58.0f64, 90.0] { assert r.m.ring_heard(0, RUNG_RATE, rung_kick(hz), []) }
+    assert r.m.ring_done("") && r.m.kick_words().0 == "The kick has no clear pitch."
     // Closing the panel stops the host.
     send_tune(mut r, .OpenLoop)
     r.key(0, 27.0)
-    assert asked(mut r) == "370:1 370:0"
+    assert asked(mut r).ends_with("370:1 370:0")
 }

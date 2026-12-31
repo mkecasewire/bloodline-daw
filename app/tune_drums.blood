@@ -81,7 +81,8 @@ pub fn Model.end_drums(mut m: Model, msg: Msg) -> bool {
     msg is .Escape | .Undo
 }
 
-priv fn Model.close_drums(mut m: Model) {
+/// Takes the tuning that is being tried out of the song and closes the panel.
+pub fn Model.close_drums(mut m: Model) {
     if !m.tune_drums.trial { return }
     m.tune_drums.trial = false
     if m.song.in_gesture() { m.song.cancel() }
@@ -352,8 +353,8 @@ fn Model.kick_words(m: Model) -> (str, str) {
     let unclear = ("The kick has no clear pitch.", "It is short or noisy, or other sounds cover it.")
     if hits.is_empty() { return unclear }
     let hz = hits[hits.len() / 2]
-    // Most kicks have to agree, or something else was heard.
-    if 2 * [0u8 for x in hits if (12.0 * std.f64.log2(x / hz)).abs() < 0.7].len() < m.tune_drums.hits.len() { return unclear }
+    // More than half of the kicks have to agree, or something else was heard.
+    if 2 * [0u8 for x in hits if (12.0 * std.f64.log2(x / hz)).abs() < 0.7].len() <= m.tune_drums.hits.len() { return unclear }
     let .Some(c) = m.song.clip(m.tune_drums.clip) else { return ("", "") }
     hz *= if c.stretch_mode == session.STRETCH_TAPE { c.speed(m.song.project().bpm) } else { std.f64.exp2(c.pitch / 12.0) }
     let says = "The kick rings on ${ring_text(hz)}."
