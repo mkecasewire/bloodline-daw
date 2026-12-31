@@ -2026,7 +2026,7 @@ function useCompanion(companion, list = []) {
 function loadingParts(from, going) {
   // Another song is on its way.
   if (!ui || appFailed || restoring) return []
-  const parts = [...pluginTracks.loading(), ...audio.loading(from, going)]
+  const parts = [...pluginTracks.loading(from), ...audio.loading(from, going)]
   if (!liveCompanion && performance.now() < companionBy && pluginTracks.used()) parts.push({ key: 'companion' })
   // What has just become ready is heard with the next plan, which a hidden page does not make.
   if (going && !document.hidden && (planFrame || ui.exports.app_revision(ui.handle) !== revision)) parts.push({ key: 'plan' })

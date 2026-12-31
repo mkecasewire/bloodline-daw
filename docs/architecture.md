@@ -2569,8 +2569,9 @@ part of the song do not wait.
 
 `web/song-loading.js` looks every 100 ms while something loads, and gives up what has not moved for 40 seconds. What counts:
 
-- `pluginTracks.loading()`: the plugins of tracks that have no sound with them yet. A change of a track that has one does not count, nor
-  do plugins that are missing, refused or crashed. Without a companion there are none.
+- `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
+  (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a
+  companion there are none.
 - `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
   sent first.
 - The search for the companion of a page that was paired before, for two seconds at most.
@@ -2588,6 +2589,10 @@ app](design/companion.md) and gives the engine the result as a sample.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
    `session` plans one clip of it in place of what reaches the track and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
+   A track longer than about 20 s is announced after its first 10 s, counted from where the song starts. Once all tracks have
+   theirs, the rest of all is processed together, first what is heard next, and `have` of a sound lists what is there. The song
+   may start with 5 s ready, or with more if the rest is made too slowly to stay ahead. Elsewhere such a track is silent, or as it was before,
+   until its turn comes. While another plugin is slow to open, finished first pieces go on by themselves.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
 4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
