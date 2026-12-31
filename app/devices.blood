@@ -462,6 +462,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DRONE && index == catalog.DRONE_WHEEL { ["Vibrato", "Brightness", "Threat"] }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
+        else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 9 { ["None"] }
         else if kind == catalog.DRUM_SYNTH && index % catalog.SYNTH_PAD_PARAMS == catalog.PAD_MODEL { [x.clone() for x in catalog.DRUM_MODELS] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
@@ -689,7 +690,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                         // A narrow window has no room for it. The command search still has it.
-                        if d.instrument && m.w >= 1010.0 { copy_sound_button(mut v, m, d) }
+                        if d.instrument && m.w - m.column_w() >= 802.0 { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
