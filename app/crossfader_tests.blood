@@ -99,6 +99,28 @@ test "a button takes the chosen beats, and the way is one undo step" {
     assert fade_place(r) < now && fade_place(r) > 0.0
 }
 
+test "a hand that takes the crossfader on its way keeps it where it is, also with Write" {
+    for writes in [false, true] {
+        let r = faded_desk()
+        if writes { r.write_from(1.0) }
+        r.m.set_knob(.Crossfader, 0.0)
+        if writes { r.wait(60) }
+        fade(mut r, .Beats { beats: 4.0 })
+        fade(mut r, .Go { to: 1.0 })
+        r.wait(60)
+        let (x, y, w, h) = r.control("Crossfader")
+        let was = r.m.knob(.Crossfader)
+        assert was > 0.3 && was < 0.7
+        r.press(0, x + w * was, y + h / 2.0)
+        for i in 1..=10 {
+            r.move_to(0, x + w * was + 3.0 * i.to_f64(), y + h / 2.0)
+            assert std.f64.abs(r.m.knob(.Crossfader) - was - 3.0 * i.to_f64() / w) < 0.03
+        }
+        r.lift(0, x + w * was + 30.0, y + h / 2.0)
+        assert !r.m.fades()
+    }
+}
+
 test "a way that ends during a drag is kept, and so is the drag" {
     let r = faded_desk()
     fade(mut r, .Beats { beats: 1.0 })
