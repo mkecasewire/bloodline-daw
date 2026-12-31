@@ -266,8 +266,9 @@ by itself when you select a track with a kit, and off on the others. If you chan
   choose **Assign to a controller**. Then press the button. Click it in the picture and choose **Forget this** to have its note back.
 - **Teach a stick.** Push it instead of pressing a button. For something like **Play**, each way you can push it learns its own. A volume
   moves for as long as you push. To forget it, click the stick in the picture.
-- **Play with two.** A second controller plays the next track below that has an instrument. **Another track** in the panel chooses a
-  different one. You hear it, but only the first controller is recorded. Both do what you taught either of them.
+- **Play with two.** A second controller plays the next track below that has an instrument. **Tracks…** in the panel chooses a
+  different one, for either of them. Both do what you taught either of them. The picture
+  shows the one you touched last. To record both, see **Play with several people** below.
 - **Play with this panel closed** goes on while the selected track has an instrument. Otherwise Bloodline reads the controller only while
   the panel is open.
 - **A note starts a little late.** A browser reads a controller only once for each picture: up to 16 ms late on most screens, plus the
@@ -277,6 +278,26 @@ by itself when you select a track with a kit, and off on the others. If you chan
 
 Playing records like a MIDI keyboard. What the buttons and sticks have learned is remembered in this browser, not in the
 song. So are the three switches, for each kind of controller.
+
+## Play with several people
+
+Each MIDI keyboard and game controller can have a track of its own, so that two people play two instruments at once.
+
+1. Connect everything. Open the piano panel and click **Tracks…**, or press **Ctrl+K** and choose **Who plays which track…**.
+2. Click the box beside a keyboard or controller and choose its track. All others, and the computer keys, play the selected track.
+3. To record together, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each of the tracks. Then press **Record**.
+
+Each track gets a clip with what its own player played, and one undo takes back all of them. A track on which nobody played stays as it was.
+**Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. Only whoever plays
+the first armed track can erase with **Erase the keys I hold**.
+
+- **Keep what I just played** brings a clip for each person who played, on their own tracks, also as one undo.
+- The choice is remembered in this browser by the name of the device. In another song, it counts for a track of the same name.
+- Two devices of one name appear as "Keys" and "Keys (2)". Play one and see which track sounds. After a reload they can change places.
+- Two people can share one track. A note that both hold ends when the last one lets go.
+- If you unplug a keyboard, only its own notes end. Plug it in again, and it has its track back.
+- **Repeat**, chord pads and effects on notes work for the selected track.
+- A recording into the launcher gets only the notes of the first armed track. **Keep what I just played** has the others.
 
 ## Play a VST3 instrument
 

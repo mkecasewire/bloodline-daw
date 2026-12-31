@@ -41,7 +41,7 @@ fn draw_fingers(mut v: ui.View<Msg>, m: Model, y: f64) {
             let on = m.live_play.fingers.to_u64() == i
             button(mut v, "mode$i", FINGER_MODES[i], if on { .On } else { .Plain }, 66.0, 22.0, false, Msg.Live { msg: .Fingers { mode: i.to_u32() } })
         }
-        players_button(mut v)
+        players_button(mut v, 22.0)
     }
 }
 

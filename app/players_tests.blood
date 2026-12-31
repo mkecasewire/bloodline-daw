@@ -120,6 +120,10 @@ test "the list gives a keyboard a track, which in another song is found by its n
     assert take_players(mut r.m, "0\t0\t\tKeys") && r.m.player_track(0).is_none()
     on_players(mut r.m, .Open)
     r.redraw()
+    // Asking for the keyboards leaves the list open.
+    r.click_on(0, "Use a MIDI keyboard")
+    assert r.m.menu is .Players
+    r.redraw()
     r.click_on(0, "Track of Keys")
     r.redraw()
     r.click_on(0, "Bass")

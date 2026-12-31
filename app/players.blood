@@ -121,7 +121,7 @@ priv fn players_panel(mut v: ui.View<Msg>, m: Model) {
             for i in 0..shown {
                 v.row_ix(i, ui.Box { h: px(PLAYER_ROW - 6.0), gap: 8.0, align: .Center }) { mut v =>
                     v.text_box("name", m.players[i].name, px(PLAYERS_W - 36.0 - PLAYER_CHOICE_W), px(16.0), caption)
-                    value_button(mut v, "track", "Track of ${m.players[i].name}", m.player_words(i), .Field, PLAYER_CHOICE_W, 22.0, ui.Font.sized(11.0, 0), Msg.Players { msg: .Choose { player: i } })
+                    value_button(mut v, "track", "Track of ${m.players[i].name}", m.player_words(i), .Plain, PLAYER_CHOICE_W, 22.0, ui.Font.sized(11.0, 0), Msg.Players { msg: .Choose { player: i } })
                 }
             }
             whole_line(mut v, "record", "To record them together, hold Ctrl and click R on each of their tracks.", 11.0, 0, DIM_TEXT)
@@ -136,8 +136,8 @@ priv fn players_panel(mut v: ui.View<Msg>, m: Model) {
 }
 
 /// Opens the panel, from those for playing.
-fn players_button(mut v: ui.View<Msg>) {
-    button(mut v, "players", "Tracks…", .Plain, 62.0, 24.0, false, Msg.Players { msg: .Open })
+fn players_button(mut v: ui.View<Msg>, h: f64 = 24.0) {
+    button(mut v, "players", "Tracks…", .Plain, 62.0, h, false, Msg.Players { msg: .Open })
     v.describe(0, "Choose which track each keyboard and controller plays")
 }
 
