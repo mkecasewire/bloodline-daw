@@ -35,7 +35,13 @@ fn Model.armed_at(m: Model, track: u32) -> Option<u64> { m.rec.armed.view_of().f
 /// Whether a track is armed, for sound or for notes.
 pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.rec.keys == .Some(track) }
 
-fn Model.pick_name(m: Model, p: Pick) -> str { if p.song is .Some(s) { m.source_name(s) } else { p.name() } }
+fn Model.pick_name(m: Model, p: Pick) -> str {
+    if p.song is .Some(s) { return m.source_name(s) }
+    if p.first == 0 || p.last().to_u64() > m.rec.driver_inputs.len() { return p.name() }
+    let i = p.first.to_u64() - 1
+    let first = m.rec.driver_inputs[i]
+    if p.pair { "$first + ${m.rec.driver_inputs[i + 1]}" } else { first.clone() }
+}
 
 // Whether the open input has what a track wants to record. Until one is open nobody knows.
 priv fn Model.offers(m: Model, p: Pick) -> bool {
@@ -274,7 +280,7 @@ pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
                     let from = if c < columns { c * PICKS } else { count.to_u64() + (c - columns) * PICKS }
                     let to = std.num.min(from + PICKS, if c < columns { count.to_u64() } else { all.len() })
                     v.col_ix(c, ui.Box { w: px(CHOICE_W) }) { mut v =>
-                        for i in from..to { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "pick", all[i].name(), CHOICE_W, all[i] == now, Msg.PickInput { track, pick: all[i] }) } }
+                        for i in from..to { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "pick", m.pick_name(all[i]), CHOICE_W, all[i] == now, Msg.PickInput { track, pick: all[i] }) } }
                     }
                 }
                 for c in 0..songs {

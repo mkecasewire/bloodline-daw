@@ -205,6 +205,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Record several inputs through a sound driver.** On Windows, choose each input by name and record them together.
+  The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).
