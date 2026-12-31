@@ -106,6 +106,45 @@ test "a lane that repeats goes round for as long as the song plays" {
     assert e.set_plan(words) == PLAN_AUTOMATION
 }
 
+// Loud for the first half of a stretch, then quiet.
+priv fn swing_once(mut xs: Vec<(f64, f64)>, at: f64, length: f64) {
+    for x in [(at, 1.0f64), (at + length / 2.0, 1.0), (at + length / 2.0, 0.5), (at + length, 0.5)] { xs.push(x) }
+}
+
+test "a lane can go round in parts before its end, and a seek finds each of them" {
+    // Loud and quiet every 512 frames until 2048, then every 256 until 3072, then every 1024.
+    let short: Vec<(f64, f64)> = []
+    for (at, length) in [(0.0f64, 512.0f64), (2048.0, 256.0), (3072.0, 1024.0)] { swing_once(mut short, at, length) }
+    let long: Vec<(f64, f64)> = []
+    for i in 0..4 { swing_once(mut long, 512.0 * i.to_f64(), 512.0) }
+    for i in 0..4 { swing_once(mut long, 2048.0 + 256.0 * i.to_f64(), 256.0) }
+    for i in 0..4 { swing_once(mut long, 3072.0 + 1024.0 * i.to_f64(), 1024.0) }
+    let words = volume_curve(short)
+    words[18] = 17.0
+    let lane = words.len() - 28
+    words[lane + 2] = 3.0 * 4294967296.0
+    words[lane + 3] = 17.0
+    let parts = [3072.0f64, 1024.0, 0.0, 512.0, 2048.0, 0.0, 2048.0, 256.0, 3072.0, 0.0]
+    for i in 0..parts.len() { words.insert(lane + 4 + i, parts[i] / RATE)? }
+    let e = play_automated(words)
+    let other = play_automated(volume_curve(long))
+    for at in [0.0f64, 700.0, 2100.0] {
+        assert e.seek(at / RATE) && other.seek(at / RATE)
+        let (l, _) = render(mut e, 4500, 128)
+        let (a, _) = render(mut other, 4500, 128)
+        assert !silent(l)
+        for i in 0..l.len() { assert near(l[i], a[i]) }
+    }
+    // A part may not begin before the end of the one before, or end behind the last.
+    for (at, bad) in [(10u64, 1000.0f64), (12, 9000.0), (11, 0.0), (6, -1.0)] {
+        let wrong = words.clone()
+        wrong[lane + at] = bad / RATE
+        assert e.set_plan(wrong) == PLAN_AUTOMATION
+    }
+    words[lane + 2] = 1e300
+    assert e.set_plan(words) == PLAN_AUTOMATION
+}
+
 test "a seek in either direction lands inside the volume ramp at the new frame" {
     let e = play_automated(volume_curve([(256.0, 0.125), (4352.0, 0.875)]))
     let _ = render(mut e, 173, 64)
@@ -417,9 +456,9 @@ test "a motion around the volume cannot be heard on the silent side" {
     assert silent(l) && silent(r)
 }
 
-test "a fade louder than the track, below silence or on the main track is refused" {
+test "a fade beyond the most a gain can be, below silence or on the main track is refused" {
     let e = open()
-    for x in [1.01f64, -0.01] { assert e.set_plan(faded_track([(3.0, [(0.0, x)])])) != PLAN_OK }
+    for x in [100.01f64, -0.01] { assert e.set_plan(faded_track([(3.0, [(0.0, x)])])) != PLAN_OK }
     let main = faded_track([(3.0, [(0.0, 1.0)])])
     let at = main.len() - 6
     main[at + 1] = 1.0

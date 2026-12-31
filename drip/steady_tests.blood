@@ -1,0 +1,166 @@
+namespace drip
+
+fn steady_open(sound: u32, effects: bool) -> Instrument {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return steady_open(sound, effects) }
+    let _ = i.set(catalog.DRIP_SOUND, sound.to_f64()) && i.set(catalog.DRIP_EFFECTS, if effects { 1.0 } else { 0.0 })
+    move i
+}
+
+// Renders `frames` in blocks of `size`, adding both sides up.
+fn steady_run(mut i: Instrument, frames: u64, size: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    while out.len() < frames {
+        let n = std.num.min(size, frames - out.len())
+        let l = Vec.filled(n, 0.0f32)
+        let r = Vec.filled(n, 0.0f32)
+        let _ = i.render(mut l, mut r)
+        for k in 0..n { out.push(l[k] + r[k]) }
+    }
+    move out
+}
+
+fn steady_peak(xs: [f32]) -> f32 {
+    let peak = 0.0f32
+    for x in xs { peak = std.num.max(peak, x.abs()) }
+    peak
+}
+
+test "Drip Synth sounds the same in blocks of every size" {
+    // Glass with effects, an arpeggio, a mono sound, waves and drums.
+    for sound in [14u32, 354, 602, 655, 438] {
+        let last: Vec<f32> = []
+        for size in [64u64, 100, 128, 4096] {
+            let i = steady_open(sound, true)
+            let heard: Vec<f32> = []
+            // Notes begin and end between two pieces of 16.
+            for (key, vel, frames) in [(48u32, 0.8f64, 1003u64), (55, 0.5, 2501), (48, 0.0, 1777), (55, 0.0, 3000)] {
+                let _ = i.press(key, key.to_f64(), vel, false)
+                let end = heard.len() + frames
+                while heard.len() < end {
+                    // The song plays on at 120 beats per minute.
+                    i.follow(120.0, true, heard.len().to_f64() / 24000.0)
+                    heard.append_copy(steady_run(mut i, std.num.min(size, end - heard.len()), size))
+                }
+            }
+            assert steady_peak(heard) > 0.01 && (last.is_empty() || heard == last)
+            last = move heard
+        }
+    }
+}
+
+test "playing Drip Synth allocates nothing" {
+    let i = steady_open(0, true)
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    let before = std.perf.heap_allocs()
+    for at in 0..catalog.DRIP_SOUNDS.len() {
+        if at % 7 != 0 { continue }
+        let _ = i.set(catalog.DRIP_SOUND, catalog.DRIP_SOUNDS[at].number.to_f64())
+        for key in 36..50u32 { let _ = i.press(key, key.to_f64(), 0.8, false) }
+        for _ in 0..8 { let _ = i.render(mut l, mut r) }
+        i.fade_voice(0)
+        i.release_all()
+        for _ in 0..8 { let _ = i.render(mut l, mut r) }
+        i.silence()
+        let _ = i.render(mut l, mut r)
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "a stolen Drip Synth note, a faded one and a stop take 5 ms" {
+    // A soft pad, so that every jump shows.
+    let i = steady_open(2, false)
+    let _ = i.set(catalog.DRIP_PLAYING, 1.0) && i.set(catalog.DRIP_CHORD, 1.0)
+    for key in 0..12u32 { let _ = i.press(48 + key, (48 + key).to_f64(), 0.8, false) }
+    let _ = steady_run(mut i, 4800, 128)
+    assert i.voices() == 12
+    let _ = i.press(70, 70.0, 0.8, false)
+    assert i.voices() == 12 && !i.e.leaving.empty()
+    let _ = steady_run(mut i, 256, 128)
+    assert i.voices() == 12 && i.e.leaving.empty()
+    for voice in 0..12u64 { i.fade_voice(voice) }
+    assert i.voices() == 0 && i.quietest() is .None
+    let tail = steady_run(mut i, 512, 128)
+    // The filter against a push to one side needs longer to come to rest.
+    assert steady_peak(tail[..100]) > 0.1 && steady_peak(tail[260..]) < 0.01
+
+    // With echo and space: silent and asleep after 5 ms, and then nothing of the past comes back.
+    let i = steady_open(14, true)
+    let _ = i.set(catalog.DRIP_ECHO, 0.5)
+    let plays: Vec<Vec<f32>> = []
+    for _ in 0..3 {
+        let _ = i.press(60, 60.0, 0.8, false)
+        plays.push(steady_run(mut i, 30000, 128))
+        i.silence()
+        let end = steady_run(mut i, 300, 64)
+        assert steady_peak(end[..60]) > 0.001 && steady_peak(end[240..]) == 0.0 && !i.active()
+        for k in 1..300u64 { assert (end[k] - end[k - 1]).abs() < 0.1 }
+    }
+    assert plays[1] == plays[2]
+}
+
+test "the quietest Drip Synth voice is the one that is heard least" {
+    let i = steady_open(2, false)
+    let _ = i.set(catalog.DRIP_PLAYING, 1.0) && i.set(catalog.DRIP_CHORD, 1.0) && i.press(60, 60.0, 0.9, false) && i.press(64, 64.0, 0.2, false)
+    let _ = steady_run(mut i, 9600, 128)
+    let .Some((soft, low)) = i.quietest() else { assert false; return }
+    i.fade_voice(soft)
+    let .Some((loud, high)) = i.quietest() else { assert false; return }
+    let peak = steady_peak(steady_run(mut i, 2400, 128)).to_f64() * 0.5
+    assert soft != loud && low < high && high > peak * 0.5 && high < peak * 2.0
+}
+
+test "Drip Synth falls asleep after the last echo, also with a key still down" {
+    // Pinball bells, a kit, a mono sound, a pad with space, and a pluck.
+    for (sound, seconds) in [(4u32, 20u64), (438, 5), (602, 8), (654, 20), (400, 12)] {
+        let i = steady_open(sound, true)
+        let _ = i.press(48, 48.0, 0.8, false)
+        let _ = steady_run(mut i, 9600, 4096)
+        i.note_off(48)
+        let blocks = 0u64
+        while i.active() && blocks * 4096 < seconds * 48000 {
+            let _ = steady_run(mut i, 4096, 4096)
+            blocks += 1
+        }
+        assert !i.active()
+    }
+    let i = steady_open(438, false)
+    let _ = i.press(36, 36.0, 0.8, false)
+    let _ = steady_run(mut i, 96000, 4096)
+    assert !i.active()
+    // Stop also forgets a key that was held while it slept, so an arpeggio does not bring it back.
+    i.silence()
+    i.note_off(36)
+    let _ = i.set(catalog.DRIP_ARPEGGIO, 2.0) && i.press(38, 38.0, 0.8, false)
+    let _ = steady_run(mut i, 4800, 4096)
+    i.note_off(38)
+    let _ = steady_run(mut i, 96000, 4096)
+    assert !i.active()
+}
+
+test "Drip Synth calculates only the wave tables that are played" {
+    let i = steady_open(655, true)
+    let _ = i.press(60, 60.0, 0.8, false)
+    let _ = steady_run(mut i, 128, 128)
+    let count = 0u64
+    for wave in i.e.tables.holds { if wave >= 0 { count += 1 } }
+    // Near the border of two tables a note reads both.
+    assert count > 0 && count <= LAYERS * 2
+}
+
+test "a driven Drip Synth sound makes no thump, and a note struck again does not jump aside" {
+    let e = Engine {}
+    e.init(48000.0)
+    let _ = preset(398, mut e.target)
+    let l = [0.0f32; 4096]
+    let r = [0.0f32; 4096]
+    e.render(mut l, mut r)
+    assert e.now[P_DRIVE] > 0.1 && steady_peak(l) < 0.00001
+
+    let i = steady_open(296, false)
+    let _ = i.press(48, 48.0, 0.8, false)
+    let _ = steady_run(mut i, 9600, 128)
+    let pan = i.e.voices[0].pan
+    let _ = i.press(48, 48.0, 0.8, false)
+    assert i.voices() == 1 && i.e.voices[0].pan == pan
+}
