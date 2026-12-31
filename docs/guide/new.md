@@ -11,6 +11,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
+  Read more in [Files](files.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
