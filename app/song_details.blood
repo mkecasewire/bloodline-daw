@@ -17,7 +17,7 @@ priv const LANGUAGES: [(str, str, str); 41] = [
 ]
 
 /// The code of three letters for a language that was typed as its English name or a code, or nothing.
-priv fn language_code(text: str) -> str {
+fn language_code(text: str) -> str {
     let low = std.text.lower(text.trim())
     for (name, two, three) in LANGUAGES { if low == std.text.lower(name) || low == two { return three.clone() } }
     if low.len() != 3 { return "" }
@@ -26,7 +26,7 @@ priv fn language_code(text: str) -> str {
 }
 
 /// The number in the album, or 0.
-priv fn song_number(e: ExportState) -> u32 {
+fn song_number(e: ExportState) -> u32 {
     let n = std.num.parse_u32(e.number.value.trim()) catch { std.Malformed | std.Overflow => return 0 }
     if n <= session.MAX_SONG_NUMBER { n } else { 0 }
 }
@@ -137,7 +137,10 @@ pub fn Model.keep_details(mut m: Model) {
     // Only what the person typed is remembered for other songs, not what an opened song came with.
     if next.artist != old.artist { m.export_ui.last_artist = next.artist.clone() }
     if next.album != old.album { m.export_ui.last_album = next.album.clone() }
+    // They change no sound, so a finished mix still belongs to the song.
+    let finished = m.finish.revision == m.song.revision()
     let _ = m.song.set_song_details(next)
+    if finished { m.finish.revision = m.song.revision() }
     m.fill_details()
 }
 
@@ -178,22 +181,25 @@ pub fn Model.details_text(m: Model) -> str {
     std.text.join(["${x.0}: ${x.1}" for x in rows if !x.1.is_empty()], "\n")
 }
 
-priv fn explicit_word(explicit: Option<bool>) -> str { match explicit { .None => "", .Some(yes) => if yes { "Yes" } else { "No" } } }
+fn explicit_word(explicit: Option<bool>) -> str { match explicit { .None => "", .Some(yes) => if yes { "Yes" } else { "No" } } }
+
+priv fn Model.details_go_to(m: Model, format: ExportFormat) -> bool { if m.export_ui.for_finish { m.finish_format() == format } else { m.export_writes(format) } }
 
 /// What the chosen files cannot keep of the details, one sentence for each reason.
 pub fn Model.details_left_out(m: Model) -> Vec<str> {
     let e = m.export_ui
     let out: Vec<str> = []
     let isrc = !m.detail_isrc().is_empty()
-    if m.export_is_film() {
+    let whole = m.whole_song()
+    if m.export_is_film() && !e.for_finish {
         if e.webm { out.push("A WebM video keeps only the title.") }
         else if e.words || isrc { out.push("A video keeps no ISRC and no words.") }
         return out
     }
-    if isrc && !(m.export_effective_range() is .Song) { out.push("The ISRC goes only into a file of the whole song.") }
-    if m.export_writes(.Wav) && (isrc || e.explicit.is_some()) { out.push("WAV: older programs do not show the ISRC and Explicit.") }
-    if e.words && !(m.export_effective_range() is .Song) { out.push("The words go only into a file of the whole song.") }
-    else if e.words && (m.export_writes(.Wav) || m.export_writes(.Aiff) || m.export_writes(.Opus) || m.export_writes(.Aac)) {
+    if isrc && !whole { out.push("The ISRC goes only into a file of the whole song.") }
+    if m.details_go_to(.Wav) && (isrc || e.explicit.is_some()) { out.push("WAV: older programs do not show the ISRC and Explicit.") }
+    if e.words && !whole { out.push("The words go only into a file of the whole song.") }
+    else if e.words && (m.details_go_to(.Wav) || m.details_go_to(.Aiff) || m.details_go_to(.Opus) || m.details_go_to(.Aac)) {
         out.push("The words go into MP3 and FLAC only.")
     }
     out
@@ -218,7 +224,7 @@ priv fn detail_field(mut v: ui.View<Msg>, e: ExportState, name: str, detail: Exp
 /// Draws the panel.
 pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
-    let speech = m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
+    let speech = !e.for_finish && m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
     let lost = m.details_left_out()
     let has_words = !m.song.lyrics().is_empty()
     let credited = m.from_credits()

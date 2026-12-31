@@ -8,7 +8,13 @@ priv const FINISH_FILE: u32 = 150
 
 /// What the buttons of the panel ask for.
 @derive(Copy)
-pub enum FinishAction { Ignore, Open, Target { index: u32 }, Amount { percent: u32 }, Start, Stop, Before, After, Quiet, Save, Again }
+pub enum FinishAction {
+    Ignore, Open, Target { index: u32 }, Amount { percent: u32 }, Start, Stop, Before, After, Quiet
+    Format { format: ExportFormat }, Bitrate { bitrate: u32 }
+    /// Shows what the file says about the song, in the panel of the export.
+    Details
+    Save, Again
+}
 
 /// How far the work has come. `Mixing` renders the song, `Working` is the part that cannot tell its progress.
 @derive(Copy, Eq)
@@ -28,6 +34,10 @@ priv const REPORT: u64 = 10
 pub struct Finish {
     pub target: u32 = 0
     pub percent: u32 = 100
+    pub format: ExportFormat = .Wav
+    pub bitrate: u32 = 256000
+    /// Whether this song was finished before, also when its result is gone.
+    pub ever: bool = false
     pub stage: FinishStage = .Settings
     pub progress: f64 = 0.0
     pub report: Vec<f64> = []
@@ -37,7 +47,22 @@ pub struct Finish {
     pub revision: u64 = 0
     /// Why there is no result.
     pub problem: str = ""
+    /// What became of the last file, on one or two lines.
+    pub saved: str = ""
+    /// Whether its peaks are over the limit.
+    pub over: bool = false
 }
+
+// The settings without a result.
+priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, ever: f.ever } }
+
+// A format that this browser cannot write falls back to WAV.
+fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.format, m.export_ui.formats_mask) { m.finish.format } else { .Wav } }
+
+priv fn is_lossy(format: ExportFormat) -> bool { format is .Mp3 | .Opus | .Aac }
+
+// Only MP3 files have 320 kbit/s.
+priv fn Model.finish_bitrate(m: Model) -> u32 { if m.finish_format() is .Mp3 { m.finish.bitrate } else { std.num.min(256000, m.finish.bitrate) } }
 
 /// Names of the targets, and what each is for.
 priv const TARGETS: [(str, str); 4] = [
@@ -55,12 +80,12 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
         .Open => if m.song.project().clips.is_empty() && stage is .Settings {
             m.menu = .None
             m.notice = "There is nothing to finish yet."
-        }
+        } else { m.begin_details() }
         .Target { index } => if stage is .Settings && index.to_u64() < TARGETS.len() { m.finish.target = index }
         .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 { m.finish.percent = percent }
         .Start if stage is .Settings => {
             if m.taking() { m.finish.problem = stop_first("finish the mix"); return }
-            m.finish = Finish { target: m.finish.target, percent: m.finish.percent, stage: .Mixing, revision: m.song.revision() }
+            m.finish = Finish { stage: .Mixing, revision: m.song.revision(), ..m.finish.fresh() }
             m.ask(START_FINISH, (m.finish.target * 1000 + m.finish.percent).to_f64())
         }
         .Stop if stage is .Mixing | .Working => m.drop_finish()
@@ -76,6 +101,19 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
             m.finish.heard = 0
             m.ask(LISTEN_FINISH, 0.0)
         }
+        .Format { format } if format_supported(format, m.export_ui.formats_mask) => {
+            m.finish.format = format
+            m.finish.saved = ""
+        }
+        .Bitrate { bitrate } if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 || bitrate == 320000 => {
+            m.finish.bitrate = bitrate
+            m.finish.saved = ""
+        }
+        .Details if !m.export_ui.is_running() => {
+            m.menu = .Export
+            m.export_ui.details = true
+            m.export_ui.for_finish = true
+        }
         .Save if stage is .Ready => m.ask(FINISH_FILE, 1.0)
         _ => ()
     }
@@ -84,7 +122,7 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
 /// Stops the work or gives up the result, and goes back to the settings.
 pub fn Model.drop_finish(mut m: Model) {
     if m.finish.stage is .Settings { return }
-    m.finish = Finish { target: m.finish.target, percent: m.finish.percent }
+    m.finish = m.finish.fresh()
     m.ask(FINISH_FILE, 0.0)
 }
 
@@ -97,9 +135,9 @@ pub fn Model.hush_finish(mut m: Model) {
 
 /// Takes the host's report on the work; see `app_finish`.
 pub fn Model.finishing(mut m: Model, state: u32, values: [f64], text: str) -> bool {
-    if !(m.finish.stage is .Mixing | .Working) || values.any({ x => !std.f64.is_finite(x) }) { return false }
+    if (state == 4) != (m.finish.stage is .Ready) || m.finish.stage is .Settings || values.any({ x => !std.f64.is_finite(x) }) { return false }
     match state {
-        0 => m.finish = Finish { target: m.finish.target, percent: m.finish.percent, problem: text.clone() }
+        0 => m.finish = Finish { problem: text.clone(), ..m.finish.fresh() }
         1 | 2 => {
             if values.len() != 1 { return false }
             m.finish.stage = if state == 1 { .Mixing } else { .Working }
@@ -109,6 +147,12 @@ pub fn Model.finishing(mut m: Model, state: u32, values: [f64], text: str) -> bo
             if values.len() != REPORT { return false }
             m.finish.stage = .Ready
             m.finish.report = [x for x in values]
+            m.finish.ever = true
+        }
+        4 => {
+            if values.len() != 1 { return false }
+            m.finish.saved = text.clone()
+            m.finish.over = values[0] != 0.0
         }
         _ => return false
     }
@@ -117,7 +161,8 @@ pub fn Model.finishing(mut m: Model, state: u32, values: [f64], text: str) -> bo
 }
 
 /// Reports on finishing a mix. State 0 ended without a result, and `text` says why; 1 the mix is rendered, 2 it is worked
-/// on, both with the part done from 0 to 1; 3 done, with the ten numbers of `master_report`. False if nothing was started.
+/// on, both with the part done from 0 to 1; 3 done, with the ten numbers of `master_report`; 4 what became of the file, with 1 if its
+/// peaks are over the limit, or 0. False if nothing was started.
 @export("app_finish")
 pub fn app_finish(handle: u64, state: u32, values: [f64], text: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -126,13 +171,67 @@ pub fn app_finish(handle: u64, state: u32, values: [f64], text: [u8]) -> bool {
     s.model.finishing(state, values, words)
 }
 
+/// How the finished song is written and what the file says about it, as the host reads it.
+@derive(std.Json)
+priv struct FinishedFile {
+    format: str
+    bitrate: u32
+    name: str
+    parts: Vec<ExportPart>
+    title: str
+    artist: str
+    album: str
+    year: str
+    key: str
+    episode: u32
+    number: u32
+    composer: str
+    lyricist: str
+    genre: str
+    language: str
+    copyright: str
+    isrc: str
+    explicit: str
+    lyrics: str
+    bpm: f64
+}
+
+/// What the finished song is written as, in JSON. Parts and tempo are left out if the song has changed since.
+pub fn Model.finished_file_json(m: Model) -> str {
+    let e = m.export_ui
+    let same = m.finish.revision == m.song.revision()
+    std.json.encode(FinishedFile {
+        format: format_name(m.finish_format()), bitrate: m.finish_bitrate(), name: m.song.project().name.clone()
+        parts: if same { m.timed_parts() } else { [] }
+        title: e.title.value.clone(), artist: m.detail_artist(), album: e.album.value.clone(), year: export_year(e), key: export_key(e)
+        episode: episode_number(e), number: song_number(e), composer: m.detail_composer(), lyricist: session.detail_words(e.lyricist.value)
+        genre: session.detail_words(e.genre.value), language: language_code(e.language.value), copyright: session.detail_words(e.copyright.value)
+        isrc: m.detail_isrc(), explicit: explicit_word(e.explicit).lower(), lyrics: m.export_words()
+        bpm: if same { steady_bpm(m, 0.0, m.song.project().length()) } else { 0.0 }
+    })
+}
+
+/// Writes what the finished song is saved as, as JSON, if `out` is long enough; returns the bytes needed.
+@export("app_finish_file")
+pub fn app_finish_file(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.finished_file_json()
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}
+
 priv const FINISH_W: f64 = 500.0
 priv const FINISH_H: f64 = 264.0
+// The result with the choices for the file.
+priv const RESULT_H: f64 = 404.0
 priv const INNER_W: f64 = FINISH_W - 32.0
 
 /// Draws the panel.
 pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
-    panel(mut v, m, (m.w - FINISH_W) / 2.0, (m.h - FINISH_H) / 2.0, FINISH_W, FINISH_H) { mut v =>
+    let h = if m.finish.stage is .Ready { RESULT_H } else { FINISH_H }
+    panel(mut v, m, (m.w - FINISH_W) / 2.0, (m.h - h) / 2.0, FINISH_W, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Clicks inside the panel must not close it.
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
@@ -149,7 +248,7 @@ pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
             }
             v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
                 v.space()
-                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => finish_buttons(mut v, m.finish.stage) }
+                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => finish_buttons(mut v, m) }
             }
         }
     }
@@ -160,14 +259,15 @@ priv fn does(mut v: ui.View<Msg>, label: str, look: Look, w: f64, action: Finish
     if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
 }
 
-priv fn finish_buttons(mut v: ui.View<Msg>, stage: FinishStage) {
+priv fn finish_buttons(mut v: ui.View<Msg>, m: Model) {
+    let stage = m.finish.stage
     if stage is .Ready { does(mut v, "Change settings", .Plain, 110.0, .Again) }
     v.space()
     button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
     let (label, action): (str, FinishAction) = match stage {
         .Settings => ("Start", .Start)
         .Mixing | .Working => ("Stop", .Stop)
-        .Ready => ("Save WAV", .Save)
+        .Ready => ("Save ${format_label(m.finish_format())}", .Save)
     }
     button(mut v, "main", label, if stage is .Settings | .Ready { .On } else { .Plain }, 84.0, 26.0, false, Msg.Finish { action })
 }
@@ -239,10 +339,35 @@ priv fn finish_result(mut v: ui.View<Msg>, m: Model) {
     write(mut v, second, 16.0, 138.0, INNER_W, 15.0, DIM_TEXT, small)
     write(mut v, "Both play equally loud, so you hear the change in sound.", 16.0, 192.0, INNER_W, 15.0, DIM_TEXT, small)
     if f.revision != m.song.revision() { write(mut v, "The song has changed since this was made.", 16.0, 208.0, INNER_W, 15.0, RED, small) }
+    // Everything that is written comes before the controls, or it is not painted.
+    let format = m.finish_format()
+    write(mut v, "Format", 16.0, 239.0, 70.0, 15.0, TEXT, small)
+    if is_lossy(format) { write(mut v, "Bit rate", 16.0, 271.0, 70.0, 15.0, TEXT, small) }
+    else { write(mut v, "24-bit, without loss", 86.0, 271.0, INNER_W - 70.0, 15.0, DIM_TEXT, small) }
+    write(mut v, "Details", 16.0, 303.0, 70.0, 15.0, TEXT, small)
+    write(mut v, m.export_ui.said(), 238.0, 303.0, FINISH_W - 254.0, 15.0, DIM_TEXT, small)
+    let lines = f.saved.split("\n")
+    for i in 0..std.num.min(2, lines.len()) { write(mut v, lines[i], 16.0, 326.0 + i.to_f64() * 15.0, INNER_W, 15.0, if f.over { RED } else { TEXT }, small) }
     placed(mut v, "listen", 16.0, 160.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
         does(mut v, "Hear before", if f.heard == 1 { .On } else { .Plain }, 90.0, .Before)
         does(mut v, "Hear after", if f.heard == 2 { .On } else { .Plain }, 90.0, .After)
         does(mut v, "Stop listening", if f.heard == 0 { .Off } else { .Plain }, 100.0, .Quiet)
         if f.heard == 0 { v.describe(ui.DISABLED, "") }
     } }
+    placed(mut v, "formats", 86.0, 233.0) { mut v => group(mut v, "choices") { mut v =>
+        for x in EXPORT_FORMATS { if format_supported(x, m.export_ui.formats_mask) {
+            export_choice(mut v, format_name(x), format_label(x), x == format, false, 54.0, Msg.Finish { action: .Format { format: x } })
+        } }
+    } }
+    if is_lossy(format) {
+        placed(mut v, "bitrates", 86.0, 265.0) { mut v => group(mut v, "choices") { mut v =>
+            for k in [128u32, 192, 256, 320] { if k < 320 || format is .Mp3 {
+                export_choice(mut v, "$k", "$k kbps", m.finish_bitrate() == k * 1000, false, 72.0, Msg.Finish { action: .Bitrate { bitrate: k * 1000 } })
+            } }
+        } }
+    }
+    placed(mut v, "details", 86.0, 298.0) { mut v =>
+        button(mut v, "open", "Title, artist, picture\u{2026}", if m.export_ui.is_running() { .Off } else { .Plain }, 142.0, 24.0, false, Msg.Finish { action: .Details })
+        if m.export_ui.is_running() { v.describe(ui.DISABLED, "") }
+    }
 }

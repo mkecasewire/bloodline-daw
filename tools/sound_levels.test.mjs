@@ -41,6 +41,11 @@ test('a sound is told what is wrong with it, and its trim stops at full level an
   assert.equal(trimOf({ group: 'Keys', sound, found: near }), 1)
   assert.equal(trimOf({ group: 'Keys', sound: { ...sound, trim: 0 }, found: near }), 0.3)
   assert.equal(trimOf({ group: 'Keys', sound, found: { ...near, peak: 0.2 } }), 0.7)
+  // A chord of Four sounds has a limit of its own, so these keep any level that is allowed.
+  const four = { ...sound, instrument: 'Four sounds' }
+  const low = { ...found, lufs: -19.6 }
+  assert.deepEqual([sound, four].map((sound) => trimOf({ group: 'Pad', sound, found: low })), [2.6, 1])
+  assert.equal(trimOf({ group: 'Pad', sound: four, found }), 7)
 })
 
 test('an accepted sound may only be too quiet, and only by as much as is known', () => {

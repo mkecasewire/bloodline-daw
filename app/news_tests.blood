@@ -58,5 +58,5 @@ test "the guide runs a command by its name, and says what it needs first" {
     assert found && r.m.mixer
     r.m.picked.clear()
     let (known, _) = run_command(mut r.m, "Correct pitch…", ui.Cmds.new<Msg>())
-    assert known && r.m.notice == "Select one audio clip first." && r.m.mixer
+    assert known && r.m.notice == "Select audio clips first." && r.m.mixer
 }

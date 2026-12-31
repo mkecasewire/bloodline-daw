@@ -55,6 +55,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Link { id } => link_menu(mut v, m, id)
         .TrackViews => draw_views_menu(mut v, m)
         .HiddenToo => draw_hidden_too(mut v, m)
+        .UseTempo { bpm } => draw_use_tempo(mut v, m, bpm)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => {
             let (w, h) = m.choice_size(index)
@@ -313,8 +314,11 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
     let frozen = frozen_count(m)
     let long = m.bpm().between(r.from, r.to)
+    let music = if edit is .Remove { m.find_run_on(r.from, r.to) } else { Option<RunOn>.None }
+    m.run_on = .None
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if music is .Some(x) { m.run_on = .Some(RunOn { steps: m.song.step_counts(), ..x }) }
         if edit is .Remove { m.notice = "Removed ${short_number(long, 1)} seconds from every track." }
         if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {

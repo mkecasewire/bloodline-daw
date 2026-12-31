@@ -10,7 +10,11 @@ The part lasts until the next name. The song map at the top shows where each one
 
 - Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
 - Double-click the ruler beside a name to loop that part.
-- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+- Drag a name to move where the part begins. It goes from bar line to bar line, or to the lines of the grid that you chose. With **Alt** it goes
+  to the start of the nearest sentence: where sound begins after a short pause in a recording. Without one within five seconds it goes anywhere.
+- If the ruler shows only the time, parts go to sentences without **Alt** too, and so does a new one. With bars in the ruler, find
+  [Name a part at the nearest sentence](app) with **Ctrl+K**. The level that counts as sound is the **Threshold** of **Cut out pauses…**.
+- Double-click a name to rename it, or right-click it for a colour or **Delete**.
 
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
@@ -47,6 +51,10 @@ boundaries with the music.
   the gap.
 - **Shift+Delete** does the same and also works with clips selected. Use it to take an
   answer out of a conversation: every voice stays in step.
+- If music lies under what was cut, the status bar then offers **Close the gap only on the voices**. The music runs on as it was, and the
+  voices, names of parts and lyrics move up. Bloodline takes a track for music if a **Compressor** or **Make room** on it follows a recording
+  under **Sidechain**, as in the podcast template. For any other, right-click its name and choose **Tracks together › Runs on when time is
+  removed**. There is no offer if the tempo changes behind the cut. This browser keeps the mark, not the saved file.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 
