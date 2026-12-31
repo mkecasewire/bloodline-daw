@@ -1,0 +1,88 @@
+/// Tests for the notes to oneself, driven through the keys, the flags and the panel.
+namespace app
+
+priv fn to_do_words_of(r: Rig) -> str { std.text.join(["${if x.done { "+" } else { "" }}${x.text}@${x.beat}" for x in r.m.song.to_dos()], "|") }
+
+// Shift+Enter, the words and Enter.
+priv fn Rig.note(mut r: Rig, text: str) {
+    r.key(SHIFT, 13.0)
+    assert r.m.to_do.open
+    let _ = on(mut r.m, .ToDo { msg: .Type { change: ui.FieldChange { operation: .Paste, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: text.clone(), time_ns: r.t, basis: .Some(r.m.to_do.field.rev) } } }, ui.Cmds.new())
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "a note to oneself goes to the start marker, the clip, the time or what sounds" {
+    let r = Rig.new()
+    r.m.marker = 40.0
+    r.note("breath")
+    r.m.picked = [r.m.song.project().clips[1].id]
+    let clip = r.m.song.project().clips[1].start
+    r.note("second voice")
+    r.m.range = .Some(Range { from: 21.0, to: 24.0, tracks: [] })
+    r.note("dull")
+    let steps = r.m.song.step_counts().0
+    r.m.transport(15.0, true)
+    r.note("louder")
+    assert r.m.song.to_dos().len == 4 && r.m.song.step_counts().0 == steps + 1
+    for (beat, text) in [(40.0f64, "breath"), (clip, "second voice"), (21.0, "dull"), (30.0, "louder")] {
+        assert r.m.song.to_dos().any({ x => x.text == text && std.f64.abs(x.beat - beat) < 0.1 })
+    }
+}
+
+test "Enter on a note to oneself plays from two bars before it" {
+    let r = Rig.new()
+    r.m.marker = 40.0
+    r.note("breath")
+    assert !r.m.clock.playing
+    // The note has the focus now.
+    r.key(0, 13.0)
+    assert r.m.clock.playing && r.m.marker == 32.0 && r.m.song.to_dos().len == 1
+    r.key(0, 127.0)
+    assert r.m.song.to_dos().is_empty() && r.m.song.undo() && to_do_words_of(r) == "breath@40.0"
+}
+
+test "a flag opens its note, and one that is done has none and stands last" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.note("<b>first</b>")
+    r.m.marker = 8.0
+    r.note("second")
+    r.key(0, 27.0)
+    assert !r.m.to_do.open
+    r.click(0, TIMELINE_X + 4.0 * 24.0 + 5.0, RULER_Y + 5.0)
+    assert r.m.to_do.open && r.m.to_do.field.value == "<b>first</b>"
+    r.press_button("Done: <b>first</b>")
+    assert to_do_words_of(r) == "+<b>first</b>@4.0|second@8.0"
+    assert r.control("Done: second").1 < r.control("Done: <b>first</b>").1
+    r.key(0, 27.0)
+    let was = r.m.song.revision()
+    r.click(0, TIMELINE_X + 4.0 * 24.0 + 5.0, RULER_Y + 5.0)
+    assert !r.m.to_do.open && r.m.song.revision() == was
+    assert r.m.song.undo() && to_do_words_of(r) == "<b>first</b>@4.0|second@8.0"
+}
+
+test "words typed for a note stay in the field during a take" {
+    let (r, voice) = sung()
+    select(mut r, 8.0, 12.0, voice)
+    r.m.record()
+    assert r.m.taking()
+    r.note("later")
+    r.key(SHIFT, 13.0)
+    assert r.m.song.to_dos().is_empty() && r.m.to_do.field.value == "later" && r.m.notice.starts_with("Stop recording")
+    r.m.record()
+    assert !r.m.take([], 0.0, 0.0, 1, 0) && !r.m.taking()
+    r.key(0, 13.0)
+    assert r.m.song.to_dos().len == 1
+}
+
+test "replies of listeners come in once and in one step, and blank or damaged ones change nothing" {
+    let r = Rig.new()
+    r.note("  ")
+    assert r.m.song.to_dos().is_empty()
+    let bad = r.m.add_replies(std.bytes.of_str("[{\"seconds\":-1.0,\"text\":\"a\"}]"))
+    assert !bad && !r.m.add_replies(std.bytes.of_str("[1]")) && r.m.song.to_dos().is_empty()
+    let two = "[{\"seconds\":2.5,\"text\":\"Jo: less\"},{\"seconds\":1.0,\"text\":\"Jo: <i>more</i>\"}]"
+    assert r.m.add_replies(std.bytes.of_str(two)) && r.m.add_replies(std.bytes.of_str(two))
+    assert to_do_words_of(r) == "Jo: <i>more</i>@2.0|Jo: less@5.0" && r.m.song.undo() && r.m.song.to_dos().is_empty()
+}

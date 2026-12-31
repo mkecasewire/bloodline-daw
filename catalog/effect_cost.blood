@@ -5,6 +5,7 @@ namespace catalog
 /// the middle one of its starting sounds. Only the order matters.
 pub fn effect_cost(kind: u32) -> u32 {
     match kind {
+        AMPCAP => 355
         SPECTRAL => 62
         MAKE_ROOM => 45
         SOFTEN => 44
@@ -45,6 +46,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DYNAMIC_EQ => 6
         TREMOLO => 5
         LEVELLER => 5
+        PHASEFIT => 5
         LARGE_EQ => 4
         GATE => 4
         STEP_FX => 4
@@ -56,6 +58,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DELAY => 3
         VOLUME_SHAPE => 2
         LIMITER => 2
+        LOOPER => 1
         _ => 1
     }
 }

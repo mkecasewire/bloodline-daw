@@ -23,7 +23,8 @@ const RATE = 48000
 const BLOCK = 128
 
 const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist' }, slower: { type: 'string', default: '6' } } })
-const names = ['Beat', 'Song', 'Voice', 'Loops', 'House', 'Techno', 'Trap', 'Drum and bass', 'Lo-fi', 'Ambient', 'Band', 'Podcast']
+const names = ['Beat', 'Song', 'Voice', 'Loops', 'House', 'Techno', 'Trap', 'Drum and bass', 'Lo-fi', 'Ambient', 'Band', 'Podcast',
+  'Film', 'Synth pop', 'Band session', 'Rainy lo-fi', 'Live techno', 'Interview']
 const silent = ['Voice', 'Loops']
 
 /** The busiest second of a template in the engine, in percent of real time. */

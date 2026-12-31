@@ -591,3 +591,56 @@ test "a saved song brings the channel strip back with its settings and its lane"
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project() && copy.lane(lane).is_some()
 }
+
+test "a looper reaches the plan after reopening, and undo and redo do not press its pedals" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.LOOPER, 0) ?? 0
+    let steps = s.steps().len()
+    assert s.set_device_param(id, catalog.LOOP_LEVEL, 60.0)
+    assert s.set_device_param(id, catalog.LOOP_PEDAL, 1.0) && s.set_device_param(id, catalog.LOOP_PEDAL, 2.0)
+    assert s.steps().len() == steps + 1
+    let lane = Control { track: 1, target: id, param: catalog.LOOP_LEVEL }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && plan_kinds(part_plan(copy, Part.Track { id: 1 })) == [54.0]
+    assert s.undo() && s.undo()
+    assert s.device(id) is .Some(d) && d.params[0] == 2.0 && d.params[catalog.LOOP_LEVEL.to_u64()] == 100.0
+    assert s.redo()
+    assert s.device(id) is .Some(d) && d.params[0] == 2.0 && d.params[catalog.LOOP_LEVEL.to_u64()] == 60.0
+}
+
+test "a saved song brings an amp capture back with its recording, settings and lane, and another one takes a whole plan" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.AMPCAP, 99) ?? 0
+    let kept = add_sample(mut s, 4096)
+    assert s.set_device_sample(id, 0, kept) && s.set_device_param(id, catalog.AMPCAP_INPUT.to_u32(), 6.0)
+    let lane = Control { track: 1, target: id, param: catalog.AMPCAP_MIX.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+    assert copy.device(id) is .Some(d) && d.samples == [kept]
+    let other = add_sample(mut copy, 4096)
+    assert copy.set_device_sample(id, 0, other)
+    assert !same_chain(s.project().tracks[0].effects, copy.project().tracks[0].effects)
+}
+
+test "phase fit, the track it follows and its automation reach the export after reopening a song" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(2, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.PHASEFIT, 99) ?? 0
+    let lane = Control { track: 1, target: id, param: catalog.FIT_DELAY.to_u32() }
+    assert s.set_device_param(id, catalog.FIT_TURN.to_u32(), catalog.FIT_FULL) && s.set_device_key(id, 2, true)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 8.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane) is .Some(l) && l.value_at(2.0) == 4.0
+    assert copy.device(id) is .Some(d) && d.kind == 53 && d.params == [0.0, 0.0, 2.0, 120.0, 0.7, 100.0] && d.key == 2 && d.key_before
+    let plan = planned(copy)
+    let first = planned(s)
+    // The number of the recordings' state counts the changes of each session.
+    plan[13] = first[13]
+    assert plan_kinds(plan) == [53.0] && plan == first
+}

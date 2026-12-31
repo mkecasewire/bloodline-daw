@@ -278,11 +278,12 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
         v.col("other_key", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             line(mut v, "title", "Change the key of the song", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let moved = if ok.semitones > 0 { "+${ok.semitones} semitones" } else { "${ok.semitones} semitones" }
             v.row("shift", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 ok_label(mut v, "cur", if ok.from.is_some() { "From $cur_name to $tgt_name" } else { "No key chosen" }, 130.0, TEXT)
-                button(mut v, "down", "−", if ok.semitones > -12 { .Plain } else { .Off }, 30.0, 24.0, false, Msg.OtherKey { action: .Step { by: -1 } })
+                change_button(mut v, "down", "Semitone down", "−", moved, if ok.semitones > -12 { .Plain } else { .Off }, 30.0, 24.0, Msg.OtherKey { action: .Step { by: -1 } })
                 ok_label(mut v, "semi", if ok.semitones > 0 { "+${ok.semitones} st" } else { "${ok.semitones} st" }, 58.0, TEXT)
-                button(mut v, "up", "+", if ok.semitones < 12 { .Plain } else { .Off }, 30.0, 24.0, false, Msg.OtherKey { action: .Step { by: 1 } })
+                change_button(mut v, "up", "Semitone up", "+", moved, if ok.semitones < 12 { .Plain } else { .Off }, 30.0, 24.0, Msg.OtherKey { action: .Step { by: 1 } })
                 v.space()
             }
             v.row("keys", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
@@ -290,6 +291,7 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
                     let name = PITCH_NAMES[i.to_u64()]
                     let on = i == tgt_tonic && ok.from.is_some()
                     button(mut v, "k", name, if ok.from.is_none() { .Off } else if on { .On } else { .Plain }, 38.0, 22.0, false, Msg.OtherKey { action: .SetKey { tonic: i } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 } }
             }
             if ok.audio_secs > 0.05 {
@@ -304,14 +306,14 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
                 let on = ok.tracks.contains(tid)
                 let is_voice = ok.voices.contains(tid)
                 v.row("tr", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    button(mut v, "pick", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, false, Msg.OtherKey { action: .ToggleTrack { id: tid } })
+                    named_switch(mut v, "pick", "Move $tname", if on { "On" } else { "Off" }, on, 44.0, 22.0, Msg.OtherKey { action: .ToggleTrack { id: tid } })
                     ok_label(mut v, "name", tname, TRACK_NAME_W, TEXT)
                     v.space()
                     if ok.unpitched.view_of().any({ x => x.0 == tid }) {
                         let moves = ok.whole.contains(tid)
-                        button(mut v, "unpitched", if moves { "Unpitched move" } else { "Unpitched stay" }, if moves { .On } else { .Plain }, 104.0, 22.0, false, Msg.OtherKey { action: .ToggleUnpitched { id: tid } })
+                        named_switch(mut v, "unpitched", "Move the unpitched sounds of $tname", if moves { "Unpitched move" } else { "Unpitched stay" }, moves, 104.0, 22.0, Msg.OtherKey { action: .ToggleUnpitched { id: tid } })
                     }
-                    if held.view_of().any({ x => x.0 == tid }) { button(mut v, "vox", if is_voice { "Voice" } else { "Normal" }, if is_voice { .On } else { .Plain }, 68.0, 22.0, false, Msg.OtherKey { action: .ToggleVoice { id: tid } }) }
+                    if held.view_of().any({ x => x.0 == tid }) { named_switch(mut v, "vox", "Treat $tname as a voice", if is_voice { "Voice" } else { "Normal" }, is_voice, 68.0, 22.0, Msg.OtherKey { action: .ToggleVoice { id: tid } }) }
                 }
             } }
             if pages { v.row("turn", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>

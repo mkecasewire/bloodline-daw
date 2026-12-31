@@ -1,0 +1,18 @@
+/// The Kick maker in a song.
+namespace engine
+
+test "a song with kicks is the same in every block size, so its freeze and its export are what was heard" {
+    let hits = [note(3, 300, 36), note(3, 300, 43), note(3, 300, 48), note(9000, 9100, 36), note(12_000, 12_100, 36)]
+    let words = with_devices(with_notes(plan([1.0], []), hits), [(9.0, 0.0, catalog.KICK)])
+    let once: (Vec<f32>, Vec<f32>) = ([], [])
+    for block in [128u64, 501, 4096] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let heard = render(mut e, 40_000, block)
+        if block == 128 {
+            // The chord rings on after its short notes, and everything ends.
+            assert loudest(heard.0[2000..6000]) > 0.05 && loudest(heard.0[12_100..16_000]) > 0.05 && silent(heard.0[37_000..])
+            once = move heard
+        } else { assert heard == once }
+    }
+}

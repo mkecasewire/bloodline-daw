@@ -155,6 +155,7 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
         if !d.instrument || m.players[d.owner] == NO_UNIT { continue }
         let slot = m.players[d.owner]
         players[slot].instrument.tune_keys(m.plan.tuning)
+        let _ = players[slot].instrument.bend_range(m.plan.bend_ranges.get(d.owner) ?? synth.USUAL_BEND)
         players[slot].instrument.swap_moves(mut m.plan.note_moves[row], m.plan.bpm)
         // Without its curves the song plays in tune.
         if players[slot].led && !m.plan.lanes.any({ l => l.what >= WHEELS }) {
@@ -166,6 +167,10 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
             if players[slot].values[i] == value { continue }
             players[slot].values[i] = value
             let _ = players[slot].instrument.set(i.to_u32(), value)
+        }
+        if d.kind == catalog.DRUMS {
+            let own = m.plan.pad_borders.find_index({ x => x.0 == row })
+            if own is .Some(k) { players[slot].instrument.set_pad_borders(m.plan.pad_borders[k].1) } else { players[slot].instrument.set_pad_borders([]) }
         }
         let samples = slots_of(m.plan, d)
         if players[slot].samples[..] == samples { continue }

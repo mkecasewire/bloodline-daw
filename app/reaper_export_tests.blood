@@ -239,3 +239,48 @@ test "REAPER renders an instrument layer that plays only the source track's note
     let set = reaper.read(std.bytes.of_str(m.reaper_save_text()))?
     assert set.tracks.view_of().any({ t => t.name == "Instrument 2" && !t.mute && t.clips.len() == 1 && t.clips[0].dur == 2.0 })
 }
+
+// Keys with three instruments beside it: the high keys an octave up, the hard notes, and a muted one.
+fn layered_part(mut m: Model) -> [u32; 4] {
+    let keys = m.song.add_track("Keys") ?? 0
+    assert m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    assert m.song.add_note_clip(keys, "Source", 4.0, 4.0, [
+        .{ start: 0.0, length: 1.0, pitch: 48, velocity: 1.0 }, .{ start: 1.0, length: 1.0, pitch: 72, velocity: 0.25 }, .{ start: 2.0, length: 2.0, pitch: 74, velocity: 1.0 }
+    ]).is_some()
+    let out = [keys, 0u32, 0u32, 0u32]
+    for (i, name) in [(1u64, "High"), (2, "Hard"), (3, "Quiet")] {
+        let id = m.song.add_track(name) ?? 0
+        assert m.song.set_instrument(id, catalog.SYNTH).is_some()
+        let plain = session.Layer { of: keys }
+        assert m.song.set_layer(id, .Some(match i { 1 => session.Layer { low: 60, transpose: 12, ..plain }, 2 => session.Layer { soft: 100, ..plain }, _ => plain }))
+        out[i] = id
+    }
+    m.song.set_track_mute(out[3], true)
+    out
+}
+
+test "a part with three layers becomes tracks in a REAPER folder" {
+    let m = Model.new(1280.0, 800.0)
+    let ids = layered_part(mut m)
+    assert m.parts_apart() == ["Keys: 4 tracks, one for each instrument"]
+    m.reaper_save.instruments = false
+    let (_, text) = saved(mut m)
+    let set = reaper.read(std.bytes.of_str(text))?
+    assert [t.name.clone() for t in set.tracks] == ["Keys", "Keys", "High", "Hard", "Quiet"]
+    assert set.tracks[4].mute && !set.tracks[1].mute
+    let back = Model.new(1280.0, 800.0)
+    assert back.open_reaper("Song", std.bytes.of_str(text))
+    back.on_import()
+    assert back.build_reaper([])
+    let p = back.song.project()
+    assert p.tracks[0].kind == session.GROUP && p.tracks.view_of().all({ t => t.id == p.tracks[0].id || t.group == p.tracks[0].id })
+    for (row, id) in [(2u64, ids[1]), (3, ids[2]), (4, ids[3])] {
+        let heard = m.song.layer_notes(id)
+        let clips = [c.clone() for c in p.clips if c.track == p.tracks[row].id]
+        assert clips.len() == 1 && !heard.is_empty()
+        let got = back.song.placed_notes(clips[0])
+        assert got.len() == heard.len()
+        for i in 0..got.len() { assert got[i].pitch == heard[i].pitch && matches(got[i].start, heard[i].start) && matches(got[i].length, heard[i].length) && (got[i].velocity - heard[i].velocity).abs() < 0.01 }
+    }
+    assert m.song.layer_notes(ids[1]).len() == 2 && m.song.layer_notes(ids[1])[0].pitch == 84 && m.song.layer_notes(ids[2]).len() == 2
+}
