@@ -2,6 +2,16 @@
 
 [First song and guide index](README.md) · [Files and formats](files.md) · [From Ableton Live](ableton.md) · [Export](export.md)
 
+## Drop a loop
+
+Drop a WAV loop with an ACID tag or an Apple Loop in AIFF or a CAF file the browser can play.
+It follows the song tempo straight away. A one-shot plays at its own speed. The line at the bottom
+shows the tempo from the file and its key when known. Some loops give only the root note.
+
+If the tempo measured from the sound differs by more than 3%, select the clip and choose **Use measured**
+to try that tempo, or close the offer to keep the file tempo. WAV loops and loop packs exported from
+Bloodline carry the ACID tempo too.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid`, `.midi` or `.kar` file on the arrangement. Each part

@@ -1,0 +1,350 @@
+/// The order of the list of songs, its folders, the mark for how far a song is, and hearing one without opening it.
+namespace app;
+
+/// The song with this number goes into the folder that `app_song_folder` names, or out of any if that is empty.
+priv const FILE_SONG: u32 = 983
+/// Four times the number of a song plus its mark.
+priv const MARK_SONG: u32 = 984
+/// 0 makes the folder of `app_song_folder`, 1 gives it the name in the second line, 2 takes it away.
+priv const SONG_FOLDER: u32 = 985
+/// Plays a song by its number, 0 for silence.
+priv const HEAR_SONG: u32 = 986
+
+priv const MOST_FOLDER_NAME: u64 = 80
+priv const MOST_FOLDERS: u64 = 200
+priv const FOLDER_H: f64 = 27.0
+priv const FOLDERS_W: f64 = 168.0
+const FOLDERS_GAP: f64 = 10.0
+/// The height of a song in the list with the space below it.
+const SONG_STEP: f64 = 55.0
+priv const FOLDERS_SHOWN: u64 = 7
+/// "All songs" and "In no folder" stand above the folders.
+priv const FIXED_LINES: u64 = 2
+priv const SONG_MARKS: [str; 4] = ["No mark", "Sketch", "In work", "Finished"]
+
+@derive(Copy, Eq)
+pub enum SongSort { Changed, Name, Length, Tempo }
+
+/// What of the list is shown: all of it, or one folder, where "" is what lies in none.
+@derive(Eq)
+priv enum InFolder { All, Only { name: str } }
+
+/// What the line below the folders asks for.
+@derive(Eq)
+priv enum FolderAsk {
+    Nothing
+    /// The name of a new folder, for this song or 0.
+    Make { song: u64 }
+    Rename
+    Remove
+    /// The folder for this song.
+    Place { song: u64 }
+}
+
+/// How the list is ordered and what of it is shown. It stays while the page is open.
+pub struct SongView {
+    sort: SongSort = .Changed
+    /// Only songs with this mark, 0 for all.
+    mark: u64 = 0
+    inside: InFolder = .All
+    /// The first folder in view.
+    top: u64 = 0
+    asking: FolderAsk = .Nothing
+    pub name: ui.TextField = ui.TextField {}
+    /// The song being dragged and the line of the folders below the pointer.
+    held: Option<(u64, Option<u64>)> = .None
+    /// What the host is to do, for `app_song_folder`.
+    request: str = ""
+    /// The song that is heard, or 0.
+    hears: u64 = 0
+}
+
+pub enum FolderAction {
+    Sort { by: SongSort }, OnlyMark { mark: u64 }, Pick { line: u64 }, Scroll { down: bool }
+    Make, Rename, Remove, Type { change: ui.FieldChange }, Save, Cancel
+    Place { id: u64 }, Mark { id: u64 }, Hear { id: u64 }
+    /// A song at a place in pixels from the left edge of the songs and the top of the list.
+    Drag { id: u64, x: f64, y: f64, phase: Phase }
+}
+
+priv fn SongRow.in_folder(r: SongRow, x: InFolder) -> bool { match x { .All => true, .Only { name } => r.folder == name } }
+
+// The rows of the list in the order that is chosen. They come with the last change first, which decides between equal ones.
+fn SongView.arrange(x: SongView, rows: Vec<SongRow>, move shown: Vec<u64>) -> Vec<u64> {
+    let out = [i for i in shown if (x.mark == 0 || rows[i].state == x.mark) && rows[i].in_folder(x.inside)]
+    match x.sort {
+        .Changed => ()
+        .Name => {
+            let names = [std.text.lower(r.name) for r in rows]
+            out.sort_by { a, b => names[a].cmp(names[b]) }
+        }
+        .Length => out.sort_by { a, b => rows[b].seconds.cmp(rows[a].seconds) }
+        // Those of an unknown tempo last.
+        .Tempo => out.sort_by { a, b => song_tempo(rows[a]).cmp(song_tempo(rows[b])) }
+    }
+    out
+}
+
+priv fn song_tempo(r: SongRow) -> f64 { if r.search.bpm > 0.0 { r.search.bpm } else { session.MAX_BPM + 1.0 } }
+
+/// Whether what the host says about folders can be shown.
+fn fair_folders(list: SongList) -> bool {
+    list.folders.len() <= 2 * MOST_FOLDERS && list.folders.view_of().all({ f => folder_name(f) }) && list.rows.view_of().all({ r => r.state < SONG_MARKS.len && r.folder.len() <= MOST_FOLDER_NAME })
+}
+
+priv fn folder_name(text: str) -> bool { !text.trim().is_empty() && text.trim().len() <= MOST_FOLDER_NAME && !text.contains("\n") }
+
+// The folder of a line: `.None` for the first, "" for the second.
+priv fn Songs.folder_at(state: Songs, line: u64) -> Option<str> {
+    let .Some(list) = state.list else { return .None }
+    if line == 1 { return .Some("") }
+    if line < FIXED_LINES || line >= FIXED_LINES + FOLDERS_SHOWN || line - FIXED_LINES + state.view.top >= list.folders.len() { return .None }
+    .Some(list.folders[line - FIXED_LINES + state.view.top].clone())
+}
+
+/// Keeps the list as it was chosen when the folder in view is gone.
+fn Songs.fit_folders(mut state: Songs) {
+    let .Some(list) = state.list else { return }
+    if state.view.inside is .Only { name } && !name.is_empty() && !list.folders.contains(name) { state.view.inside = .All }
+    if state.view.top >= list.folders.len() { state.view.top = 0 }
+    state.view.asking = .Nothing
+    state.view.held = .None
+}
+
+priv fn Model.put_song(mut m: Model, id: u64, move folder: str) {
+    m.songs.view.asking = .Nothing
+    let held = std.mem.replace(mut m.songs.list, .None)
+    let .Some(list) = move held else { return }
+    let changed = false
+    if list.rows.find_index({ r => r.id == id }) is .Some(i) && list.rows[i].folder != folder {
+        list.rows[i].folder = folder.clone()
+        if !folder.is_empty() && !list.folders.contains(folder) { list.folders.push(folder.clone()) }
+        changed = true
+    }
+    m.songs.list = .Some(move list)
+    if !changed { return }
+    m.songs.view.request = move folder
+    m.ask(FILE_SONG, id.to_f64())
+    m.songs.find(m.prefs.notes)
+}
+
+/// Handles what concerns the order, the folders and the marks.
+fn Model.on_song_folders(mut m: Model, move action: FolderAction, mut cmds: ui.Cmds<Msg>) {
+    let folders = if m.songs.list is .Some(list) { list.folders.len() } else { return }
+    let refresh = false
+    match move action {
+        .Sort { by } => { m.songs.view.sort = by; m.songs.first = 0; refresh = true }
+        .OnlyMark { mark } => { m.songs.view.mark = mark; m.songs.first = 0; refresh = true }
+        .Pick { line } => {
+            let folder = m.songs.folder_at(line)
+            if m.songs.view.asking is .Place { song } {
+                if folder is .Some(f) { m.put_song(song, f.clone()) }
+                return
+            }
+            if folder.is_none() && line > 0 { return }
+            m.songs.view.inside = if folder is .Some(name) { .Only { name: name.clone() } } else { .All }
+            m.songs.view.asking = .Nothing
+            m.songs.first = 0
+            refresh = true
+        }
+        .Scroll { down } => {
+            let top = m.songs.view.top
+            if down && top + FOLDERS_SHOWN < folders { m.songs.view.top = top + FOLDERS_SHOWN } else if !down { m.songs.view.top = top - std.num.min(top, FOLDERS_SHOWN) }
+        }
+        .Make => {
+            let song = if m.songs.view.asking is .Place { song } { song } else { 0 }
+            if folders >= MOST_FOLDERS { m.notice = "There are $MOST_FOLDERS folders already."; return }
+            m.songs.view.name.set("")
+            m.songs.view.asking = .Make { song }
+            focus_folder(mut cmds)
+        }
+        .Rename => if m.songs.view.inside is .Only { name } && !name.is_empty() {
+            m.songs.view.name.set(name.clone())
+            m.songs.view.name.select_all()
+            m.songs.view.asking = .Rename
+            focus_folder(mut cmds)
+        }
+        .Type { change } => { let _ = m.songs.view.name.apply_change(change) }
+        .Save => {
+            let name = m.songs.view.name.value.trim().clone()
+            if !folder_name(name) { return }
+            if m.songs.view.asking is .Make { song } {
+                if song != 0 { m.put_song(song, name); return }
+                m.ask_folder(0, name.clone())
+            } else if m.songs.view.asking is .Rename && m.songs.view.inside is .Only { name: old } {
+                m.ask_folder(1, "$old\n$name")
+            } else { return }
+            m.songs.view.inside = .Only { name }
+        }
+        .Remove => if m.songs.view.inside is .Only { name } && !name.is_empty() {
+            // The first press asks.
+            if m.songs.view.asking is .Remove { m.ask_folder(2, name.clone()) } else { m.songs.view.asking = .Remove }
+        }
+        .Cancel => m.songs.view.asking = .Nothing
+        .Place { id } => m.songs.view.asking = .Place { song: id }
+        .Mark { id } => {
+            let held = std.mem.replace(mut m.songs.list, .None)
+            let .Some(all) = move held else { return }
+            if all.rows.find_index({ r => r.id == id }) is .Some(i) {
+                all.rows[i].state = (all.rows[i].state + 1) % SONG_MARKS.len
+                m.ask(MARK_SONG, (id * SONG_MARKS.len + all.rows[i].state).to_f64())
+            }
+            m.songs.list = .Some(move all)
+        }
+        .Hear { id } => {
+            if m.songs.view.hears == id { m.songs.view.hears = 0; m.ask(HEAR_SONG, 0.0); return }
+            if m.taking() { m.notice = stop_first("listen to a song"); return }
+            if m.preview.playing { m.preview_play(false) }
+            if m.clock.playing { m.place(m.position(), false); m.ask(STOP, 0.0) }
+            m.songs.view.hears = id
+            m.ask(HEAR_SONG, id.to_f64())
+        }
+        .Drag { id, x, y, phase } => {
+            if phase is .Down { m.songs.view.held = .Some((id, .None)); return }
+            if m.songs.view.held is .None { return }
+            let line: Option<u64> = if x >= -FOLDERS_GAP - FOLDERS_W && x < -FOLDERS_GAP && y >= 0.0 { .Some((y / FOLDER_H).to_u64()) } else { .None }
+            let over: Option<u64> = if line is .Some(k) && m.songs.folder_at(k).is_some() { line } else { .None }
+            m.songs.view.held = if phase is .Move { .Some((id, over)) } else { .None }
+            if phase is .Up && over is .Some(k) && m.songs.folder_at(k) is .Some(folder) { m.put_song(id, folder.clone()) }
+        }
+    }
+    if refresh { m.songs.find(m.prefs.notes) }
+}
+
+priv fn Model.ask_folder(mut m: Model, what: u64, move request: str) {
+    m.songs.view.request = move request
+    m.ask_song(SONG_FOLDER, what)
+}
+
+priv fn focus_folder(mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("songs").child("body").child("folders").child("folder-name"))
+}
+
+/// Writes the folder for effect 983 or 985 in UTF-8, for 1 of the latter the old and the new name in two lines. Returns the bytes needed.
+@export("app_song_folder")
+pub fn app_song_folder(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = s.model.songs.view.request
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+/// Says that a song is heard in the list, or no more. False if nobody wants to hear it, so that the host stops.
+@export("app_song_heard")
+pub fn app_song_heard(handle: u64, id: f64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let hears = s.model.songs.view.hears
+    if hears == 0 || hears.to_f64() != id { return false }
+    let goes_on = on && s.model.menu is .Songs && !s.model.taking() && !s.model.clock.playing
+    if !goes_on { s.model.songs.view.hears = 0; s.model.stale = true }
+    goes_on
+}
+
+// Drawing
+
+fn folders_msg(move action: FolderAction) -> Msg { Msg.Song { action: .Folders { action } } }
+
+/// The order and the marks, above the list. A phone has one button for each.
+fn song_order(mut v: ui.View<Msg>, state: Songs, small: bool) {
+    let x = state.view
+    let sorts: [(SongSort, str); 4] = [(.Changed, "Last change"), (.Name, "Name"), (.Length, "Length"), (.Tempo, "Tempo")]
+    v.row("order", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        if small {
+            for i in 0..4u64 { if sorts[i].0 == x.sort { button(mut v, "sort", "By ${std.text.lower(sorts[i].1)}", .Plain, 110.0, 24.0, false, folders_msg(.Sort { by: sorts[(i + 1) % 4].0 })) } }
+            button(mut v, "marks", if x.mark == 0 { "All marks" } else { SONG_MARKS[x.mark] }, .Plain, 90.0, 24.0, false, folders_msg(.OnlyMark { mark: (x.mark + 1) % SONG_MARKS.len }))
+            return
+        }
+        line(mut v, "sort-by", "Sort by", 11.0, 0, DIM_TEXT)
+        for (by, name) in sorts { order_choice(mut v, name, 82.0, x.sort == by, folders_msg(.Sort { by })) }
+        v.space()
+        v.text_box("show", "Show", px(34.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+        for mark in 0..SONG_MARKS.len { order_choice(mut v, if mark == 0 { "All marks" } else { SONG_MARKS[mark] }, 74.0, x.mark == mark, folders_msg(.OnlyMark { mark })) }
+    }
+}
+
+priv fn order_choice(mut v: ui.View<Msg>, name: str, w: f64, on: bool, move msg: Msg) {
+    button(mut v, name, name, if on { .On } else { .Plain }, w, 24.0, false, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// The folders beside the list. A song is dropped on one, or put there by a click after "Move…".
+fn song_folders(mut v: ui.View<Msg>, state: Songs, list: SongList) {
+    let x = state.view
+    let target: Option<u64> = if x.held is .Some((_, over)) { over } else { .None }
+    v.col("folders", ui.Box { w: px(FOLDERS_W), h: .Fill }) { mut v =>
+        folder_line(mut v, 0, "All songs", list.rows.len(), x.inside == InFolder.All, target)
+        folder_line(mut v, 1, "In no folder", list.rows.count({ r => r.folder.is_empty() }), x.inside == (InFolder.Only { name: "" }), target)
+        for i in x.top..std.num.min(list.folders.len(), x.top + FOLDERS_SHOWN) {
+            let name = list.folders[i].clone()
+            folder_line(mut v, i - x.top + FIXED_LINES, name, list.rows.count({ r => r.folder == name }), x.inside == (InFolder.Only { name: name.clone() }), target)
+        }
+        v.space()
+        if x.asking is .Make { .. } | .Rename {
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+            v.text_field("folder-name", "Name of the folder", x.name, spec, |move change| folders_msg(.Type { change }))
+            v.on_key(.Enter, ui.Mods {}, folders_msg(.Save))
+            folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("Save folder", if folder_name(x.name.value) { .On } else { .Plain }, .Save))
+            return
+        }
+        if x.asking is .Remove {
+            folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("Take away", .On, .Remove))
+            return
+        }
+        if list.folders.len() > FOLDERS_SHOWN { folder_pair(mut v, ("Folders up", .Plain, .Scroll { down: false }), ("Down", .Plain, .Scroll { down: true })) }
+        if x.asking is .Place { .. } { folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("New folder…", .Plain, .Make)); return }
+        if x.inside is .Only { name } && !name.is_empty() { folder_pair(mut v, ("New name…", .Plain, .Rename), ("Take away…", .Plain, .Remove)) }
+        button(mut v, "make", "New folder…", .Plain, FOLDERS_W, 24.0, false, folders_msg(.Make))
+    }
+}
+
+priv fn folder_pair(mut v: ui.View<Msg>, move a: (str, Look, FolderAction), move b: (str, Look, FolderAction)) {
+    v.row(a.0, ui.Box { w: .Fill, h: px(27.0), gap: 4.0 }) { mut v =>
+        button(mut v, "a", a.0, a.1, FOLDERS_W / 2.0 - 2.0, 24.0, false, folders_msg(move a.2))
+        button(mut v, "b", b.0, b.1, FOLDERS_W / 2.0 - 2.0, 24.0, false, folders_msg(move b.2))
+    }
+}
+
+priv fn folder_line(mut v: ui.View<Msg>, at: u64, name: str, count: u64, on: bool, target: Option<u64>) {
+    let look: Look = if on || target == .Some(at) { .On } else { .Bare }
+    v.stack_ix(at, ui.Box { w: .Fill, h: px(FOLDER_H) }) { mut v =>
+        // What is painted lies below the controls of its box, so the button on top is clear.
+        let (paper, _, ink) = colours(look)
+        if look == .On { block(mut v, 0.0, 0.0, FOLDERS_W, FOLDER_H - 2.0, rgb(paper)) }
+        write(mut v, name, 8.0, 5.0, FOLDERS_W - 46.0, 16.0, ink, ui.Font.sized(12.0, 0))
+        write(mut v, "$count", FOLDERS_W - 38.0, 5.0, 30.0, 16.0, ink, ui.Font.aligned(11.0, 0, .Right))
+        let clear = invisible(mut v)
+        v.button_box("press", "$name, ${counted(count, "song")}", .Fill, px(FOLDER_H - 2.0), clear, folders_msg(.Pick { line: at }))
+        describe_drawn(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// What a person takes a song by to drag it, over its picture and its name.
+fn song_grip(mut v: ui.View<Msg>, id: u64, row: u64, left: f64, held: bool) {
+    v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+    v.decorative()
+    v.on_input(|move e| {
+        let x = left + e.x.to_f64()
+        let y = row.to_f64() * SONG_STEP + e.y.to_f64()
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(folders_msg(.Drag { id, x, y, phase: .Down }))
+            .Move if held => .Send(folders_msg(.Drag { id, x, y, phase: .Move }))
+            .Up { .. } if held => .Send(folders_msg(.Drag { id, x, y, phase: .Up }))
+            .Cancel if held => .Send(folders_msg(.Drag { id, x, y, phase: .Cancel }))
+            _ => .Pass
+        }
+    })
+}
+
+/// Plays the song of a row, or ends that.
+fn listen_button(mut v: ui.View<Msg>, x: SongRow, on: bool) {
+    icon_button(mut v, "hear", if on { "Stop ${x.name}" } else { "Listen to ${x.name}" }, if on { .Stop } else { .Play }, if on { .On } else { .Plain }, 28.0, 28.0, false, folders_msg(.Hear { id: x.id }))
+}
+
+/// The mark of a song. A click gives it the next one.
+fn mark_button(mut v: ui.View<Msg>, x: SongRow) {
+    let mark = SONG_MARKS[x.state % SONG_MARKS.len]
+    value_button(mut v, "mark", "Mark of ${x.name}: $mark", mark, if x.state == 0 { .Off } else { .Plain }, 70.0, 24.0, ui.Font.aligned(11.0, 0, .Center), folders_msg(.Mark { id: x.id }))
+}
