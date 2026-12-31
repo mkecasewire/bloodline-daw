@@ -6,7 +6,8 @@
 //   node tools/sound_levels.mjs --save out/x.json  keeps the numbers; --table prints them all
 //
 // A new sound or instrument: build, run with --write, build, run again. The level of a sound is that of a phrase that suits it, at
-// strength 100, on a track at 0 dB. A sound that has to be quieter goes in ACCEPTED with its reason.
+// strength 100, on a track at 0 dB. A sound that has to be quieter goes in ACCEPTED with its reason. The sounds of Drip Synth get their
+// level in the engine, because its own Sound control chooses them too: always build between --write and the next run.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,6 +27,7 @@ const STRENGTH = 100 / 127
 
 const DRUMS = 103
 const GRANULAR = 109
+const DRIP = 125
 /** What a sound may be, in LUFS, dBFS and dB. Drums have the level of the kits, whose settings are in many songs. */
 export const LIMITS = { level: -18, around: 2, drums: -24.8, aroundDrums: 1.5, chain: 2, peak: 0, offset: -40, click: 12 }
 
@@ -46,6 +48,11 @@ export const ACCEPTED = {
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
   'Bass guitar: Muted pick': { least: -21.8, why: DAMPED },
   'Bass guitar: Short palm mute': { least: -23.9, why: DAMPED },
+  'Drip Synth: Sequence a': { least: -20.9, why: 'its short hard steps reach full level long before the whole is loud' },
+  'Drip Synth: Bent spring': { least: -21.7, why: CHORDS },
+  'Drip Synth: Bamboo rain': { least: -21.9, why: CHORDS },
+  'Drip Synth: Data rain': { least: -21.9, why: CHORDS },
+  'Drip Synth: Vinyl noise': { least: -26.1, why: CHORDS },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
@@ -62,12 +69,18 @@ const PHRASES = {
   Keys: [...[60, 63, 67].map((pitch) => [0, 0.7, pitch]), [0.8, 0.4, 72], ...[58, 62, 65].map((pitch) => [1.2, 1.2, pitch])],
 }
 const LIKE = { Voice: 'Lead', Winds: 'Lead', Strings: 'Pad', Moving: 'Pad' }
-/** The phrase, one long note and a chord. */
-function parts(group) {
+/**
+ * The phrase, one long note and a chord. A sound with a `home` plays them by octaves nearer to that key, as in the sound browser
+ * (`drip_phrase` in app/drip_panel.blood). The note is that key, and a single drum has no other.
+ */
+export function parts(group, home = 0) {
   const phrase = PHRASES[group] ?? PHRASES[LIKE[group]] ?? PHRASES.Keys
   const chord = { Bass: [36, 43, 48], Drums: [36, 38, 42, 49] }[group] ?? [48, 60, 64, 67]
-  const single = { Bass: 36, Drums: 38, Bells: 72, Lead: 67, Winds: 67 }[group] ?? 60
-  return { phrase, note: [[0, 2, single]], chord: chord.map((pitch) => [0, 2, pitch]) }
+  const single = home || ({ Bass: 36, Drums: 38, Bells: 72, Lead: 67, Winds: 67 }[group] ?? 60)
+  const note = [[0, 2, single]]
+  if (home && group === 'Drums') return { phrase: phrase.map(([start, length], i) => [start, Math.min(length, (phrase[i + 1]?.[0] ?? Infinity) - start), home]), note, chord: note }
+  const by = home && 12 * Math.round((home - phrase[0][2]) / 12)
+  return { phrase: phrase.map(([start, length, pitch]) => [start, length, pitch + by]), note, chord: chord.map((pitch) => [0, 2, pitch + by]) }
 }
 
 // What a ready chain is made for, and a sound that stands for it.
@@ -75,7 +88,7 @@ const SOURCES = { Voice: 'Voices', Drums: 'Drum machine', Bass: 'Synth: Bass', G
 
 /** Builds tools/sound_levels/list.blood in a copy of the workspace, and returns what it lists. */
 function list() {
-  const files = readdirSync(join(root, 'catalog')).filter((name) => name.endsWith('.blood')).map((name) => `catalog/${name}`)
+  const files = ['catalog', 'drip'].flatMap((folder) => readdirSync(join(root, folder)).filter((name) => name.endsWith('.blood')).map((name) => `${folder}/${name}`))
   const hash = createHash('sha256')
   for (const file of [...files, 'tools/sound_levels/list.blood']) hash.update(readFileSync(join(root, file)))
   const made = join(root, `out/sound-levels/list-${hash.digest('hex').slice(0, 12)}.wasm`)
@@ -83,11 +96,11 @@ function list() {
     const folder = mkdtempSync(join(tmpdir(), 'bloodline-sounds-'))
     try {
       const toolchain = /toolchain: "(.*?)"/.exec(readFileSync(join(root, 'workspace.blood'), 'utf8'))[1]
-      writeFileSync(join(folder, 'workspace.blood'), `Workspace { members: ["catalog", "listing"], toolchain: "${toolchain}" }`)
-      cpSync(join(root, 'catalog'), join(folder, 'catalog'), { recursive: true })
+      writeFileSync(join(folder, 'workspace.blood'), `Workspace { members: ["catalog", "drip", "listing"], toolchain: "${toolchain}" }`)
+      for (const name of ['catalog', 'drip']) cpSync(join(root, name), join(folder, name), { recursive: true })
       mkdirSync(join(folder, 'listing'))
       cpSync(join(root, 'tools/sound_levels/list.blood'), join(folder, 'listing/list.blood'))
-      writeFileSync(join(folder, 'listing/package.blood'), 'Package { name: "listing", caps: [], deps: [Dep { name: "catalog", caps: [] }], ffi: Ffi { symbols: ["list_*"] } }')
+      writeFileSync(join(folder, 'listing/package.blood'), 'Package { name: "listing", caps: [.Fs], deps: [Dep { name: "catalog", caps: [] }, Dep { name: "drip", caps: [.Fs] }], ffi: Ffi { symbols: ["list_*"] } }')
       const env = { ...process.env, BLOOD_CC: process.env.BLOOD_CC ?? 'clang', BLOOD_WASM_LD: process.env.BLOOD_WASM_LD ?? 'wasm-ld' }
       const { error, status, stdout, stderr } = spawnSync('blood', ['build', 'listing', '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', 'out.wasm'], { cwd: folder, env, encoding: 'utf8' })
       if (error || status !== 0) throw Error(`Building the list failed: ${error?.message ?? stdout + stderr}`)
@@ -153,7 +166,7 @@ function openPlayer() {
       player.begin(100 + i, sides.length, sides[0].length)
       for (let at = 0; at < sides[0].length; at += 16384) player.write(100 + i, at, sides.map((side) => side.subarray(at, at + 16384)))
     })
-    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE })
+    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE, ...(kind === DRIP && { endSec: end + DRIP_REST, leastSec: end, ringOut: true }) })
     return [0, 1].map((side) => {
       const all = new Float32Array(mix.blocks.reduce((sum, block) => sum + block[side].length, 0))
       let at = 0
@@ -167,6 +180,11 @@ function openPlayer() {
 const PEAK_FRAMES = 256
 /** Silence before the first note, in seconds. */
 const LEAD = 0.1
+/**
+ * How long the song goes on after a note of Drip Synth, in seconds. This instrument falls silent within 5 ms when the song stops, so its
+ * release would not be heard, and an echo on that beat would look like a click.
+ */
+const DRIP_REST = 6
 const db = (x) => 20 * Math.log10(Math.max(x, 1e-6))
 const frame = (seconds) => Math.round(seconds * RATE)
 
@@ -228,7 +246,7 @@ export async function measure(play, { sound, chain, source }) {
       offset: Math.max(offsetOf(single), offsetOf(together)), ...clicksOf(single, LEAD, LEAD + 2), ring: ringOf(single, LEAD + 2),
     }
   }
-  const { phrase, note, chord } = parts(sound.group)
+  const { phrase, note, chord } = parts(sound.group, sound.home)
   const [melody, single, together] = [await play(sound, phrase), await play(sound, note), await play(sound, chord)]
   return {
     lufs: loudness(melody), alone: loudness(single), chord: loudness(together), peak: Math.max(...[melody, single, together].map(peakOf)),
@@ -236,7 +254,7 @@ export async function measure(play, { sound, chain, source }) {
   }
 }
 
-export { openPlayer, list, parts }
+export { openPlayer, list }
 if (!isMainThread) {
   const play = openPlayer()
   parentPort.on('message', async (job) => parentPort.postMessage(await measure(play, job).catch((error) => ({ error: error.message }))))
@@ -265,14 +283,14 @@ export function missing(sounds) {
   })
 }
 
-async function measureAll(only = '') {
+async function measureAll(only = '', without) {
   const { sounds, chains } = list()
   const gaps = missing(sounds)
   if (gaps.length) throw Error(`The list leaves out ${gaps.join(', ')}`)
   const jobs = [
     ...sounds.map((sound) => ({ title: `${sound.instrument}: ${sound.name}`, group: sound.group, sound })),
     ...chains.map((chain) => ({ title: `Chain: ${chain.name}`, group: chain.group, chain, source: sounds.find(({ instrument, name }) => `${instrument}: ${name}`.includes(SOURCES[chain.group])) })),
-  ].filter(({ title }) => title.toLowerCase().includes(only.toLowerCase()))
+  ].filter(({ title, sound }) => title.toLowerCase().includes(only.toLowerCase()) && !(sound && sound.kind === without))
   let next = 0
   await Promise.all(Array.from({ length: Math.min(jobs.length, availableParallelism()) }, async () => {
     const worker = new Worker(new URL(import.meta.url))
@@ -307,6 +325,14 @@ export function trimOf(job) {
   return Math.round((sound.trim + by) * 10) / 10
 }
 
+/** What a sound will measure with the trim that it gets. */
+export function louder(job) {
+  const trim = trimOf(job)
+  const by = trim - job.sound.trim
+  const { lufs, alone, chord, peak, offset } = job.found
+  return { ...job, sound: { ...job.sound, trim }, found: { ...job.found, lufs: lufs + by, alone: alone + by, chord: chord + by, peak: peak + by, offset: offset + by } }
+}
+
 /** Writes the trims of all instruments that have a level of their own. */
 function writeTrims(jobs) {
   const lists = new Map()
@@ -332,7 +358,9 @@ async function main() {
   // Some instruments get louder by less than their level.
   for (let i = 0; options.write && i < 1; i++) {
     writeTrims(jobs)
-    jobs = await measureAll()
+    // The engine holds the trims of Drip Synth, so a new one is heard only after the next build. It moves everything by as much.
+    const moved = jobs.filter(({ sound }) => sound?.kind === DRIP).map(louder)
+    jobs = [...await measureAll('', DRIP), ...moved]
   }
   if (options.save) {
     mkdirSync(dirname(options.save), { recursive: true })

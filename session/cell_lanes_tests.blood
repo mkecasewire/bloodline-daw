@@ -46,3 +46,30 @@ test "a copied track keeps the moves of its cells on effects and sends" {
     let .Some(x) = c.clip else { fail NotFound {} }
     assert [l.target for l in x.lanes] == [t.effects[0].id, t.sends[0].id] && t.effects[0].id != effect
 }
+
+test "a clip that ends at a jump goes into a cell, and the song opens again" {
+    let s = grid_fixture()
+    let clip = s.add_clip(1, 1, 1.0) ?? 0
+    let pan = Control { track: 1, target: 0, param: PAN }
+    // As far beside the end as rounding may put it.
+    let end = (s.clip(clip) ?? fail NotFound {}).end(s.project().bpm) - 0.000000000001
+    assert s.set_lane_points(pan, [Point { beat: 0.0, value: -1.0 }, Point { beat: end, value: -1.0 }, Point { beat: end, value: 1.0 }])
+    let .Some(id) = s.set_cell_clip(4, 1, clip) else { fail NotFound {} }
+    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.lanes[0].points.len() == 3
+    let other = fixture()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project() == s.project()
+}
+
+test "a song with three points on a beat in a cell opens" {
+    let s = grid_fixture()
+    let .Some(id) = s.set_cell_sample(4, 1, 1) else { fail NotFound {} }
+    let pan = Control { track: 1, target: 0, param: PAN }
+    assert s.set_cell_lane(id, pan, [Point { beat: 0.0, value: -1.0 }, Point { beat: 2.0, value: 0.0 }, Point { beat: 2.0, value: 1.0 }], 0.0)
+    let one = "{\"beat\":2.0,\"value\":0.0}"
+    let text = std.text.replace(s.save(), one, "$one,{\"beat\":2.0,\"value\":0.5}")
+    assert text != s.save()
+    let other = fixture()
+    other.load(std.bytes.of_str(text))?
+    assert other.project() == s.project()
+}

@@ -621,9 +621,13 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
         let (one, glide) = i.leading(.None)
-        if one && glide > 0.0 && i.lead.slide_back(mut i.notes, pitch) is .Some(way) {
-            i.slide_by(way)
-            return
+        if one && glide > 0.0 {
+            if i.lead.slide_back(mut i.notes, pitch) is .Some(way) {
+                i.slide_by(way)
+                return
+            }
+        } else {
+            i.lead.forget(pitch)
         }
         for s in mut i.samplers { s.let_ring(mut i.notes, pitch) }
         i.notes.release(pitch)

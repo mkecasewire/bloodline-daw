@@ -168,6 +168,12 @@ priv const LINES: [Line; 170] = [
     Line { kind: NOTE_HUMAN, settings: "Getting faster", other: "Strum", need: .Not(0.0) }
     Line { kind: NOTE_FOLLOW_CHORDS, settings: "Other notes", other: "Notes go to", need: .Is(2.0) }
     Line { kind: NOTE_CANON, settings: "Delay #, Steps #, Line #", other: "Level #", need: .Not(0.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "On the beat", other: "Decorate", need: .Not(1.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "Long from", other: "Decorate", need: .Is(1.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "Hard from", other: "Decorate", need: .Is(2.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "Switch key", other: "Decorate", need: .Is(3.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "Free speed", other: "Quick notes", need: .Is(0.0) }
+    Line { kind: NOTE_ORNAMENTS, settings: "Slow start", other: "Ornament", need: .Is(3.0) }
     Line { kind: ORGAN, settings: "Rotor speed, Spin time", other: "Rotor depth", need: .Not(0.0) }
     Line { kind: PIANO, settings: "Tremolo rate", other: "Tremolo depth", need: .Not(0.0) }
     Line { kind: STRINGS, settings: "Pluck position", other: "Model", need: .Is(0.0) }

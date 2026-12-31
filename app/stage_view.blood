@@ -170,11 +170,11 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
         if words {
             let all = m.song.lyrics()
             let line = m.lyric_now()
-            let text = if line is .Some(i) { all[i].text.clone() } else { "" }
-            let after = if m.song.lyric_after(line) is .Some(k) { all[k].text.clone() } else { "" }
+            let sung = if line is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
+            let text = if line is .Some(i) { if sung.is_some() { all[i].text.clone() } else { m.lyric_text(i) } } else { "" }
+            let after = if m.song.lyric_after(line) is .Some(k) { m.lyric_text(k) } else { "" }
             let below = y + chord_h + h * 0.01
             if !text.is_empty() {
-                let sung = if line is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
                 let size = stage_size(text, w, h * 0.16)
                 write_sung(mut v, text, x, below + (h * 0.16 - size * 1.25) / 2.0, w, size, mut sung)
             }
