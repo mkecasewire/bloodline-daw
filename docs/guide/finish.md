@@ -3,20 +3,20 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Export](export.md)
 
 Finish a mix to even out its tone and adjust its loudness. You get a separate
-stereo file as WAV, AIFF, FLAC or MP3, and as Opus or AAC if your browser can make them. The tracks in your project stay as they were.
+[stereo](words.md#stereo) file as [WAV](words.md#wav), AIFF, FLAC or MP3, and as Opus or AAC if your browser can make them. The [tracks](words.md#track) in your project stay as they were.
 
 ![Finish for release in the Finish and share menu, below Match a song.](finish.png)
 
 ## Speech goals
 
 In [Export](export.md), choose the whole song and click **For speech…**. The speech goal sets the
-level of the exported mix. It leaves the project alone. **Podcast** aims for −16 LUFS in stereo and **Mono**
+level of the exported mix. It leaves the project alone. **Podcast** aims for −16 [LUFS](words.md#lufs) in stereo and [**Mono**](words.md#mono)
 combines the two sides and aims for −19 LUFS. Within half a LU counts as a match.
 
-**Audiobook** aims for −20.5 dB RMS. The average must be between −23 and −18 dB RMS, sample peaks below
+**Audiobook** aims for −20.5 [dB](words.md#db) RMS. The average must be between −23 and −18 dB RMS, [sample](words.md#sample) [peaks](words.md#peak) below
 −3 dBFS and noise below −60 dB. The quietest 0.4 seconds with sound is an estimate of the noise.
 Leave a pause with room tone. Bloodline checks the mix before encoding and reports whether it met the goal.
-If peaks prevent enough gain, turn down the loudest words or try a compressor.
+If peaks prevent enough [gain](words.md#gain), turn down the loudest words or try a [compressor](words.md#compressor).
 
 ## Choose a goal
 
@@ -44,7 +44,7 @@ changes the tone less and goes part of the way towards the loudness goal.
    command again to see the result.
 2. Compare the loudness and true peak under **Before** and **After**.
    Click **Hear before** and **Hear after** to switch at the same point in the
-   song. They start at the playback position and loop. Bloodline turns down
+   song. They start at the playback position and [loop](words.md#loop). Bloodline turns down
    the louder version for this comparison only.
 3. Click **Stop listening** and choose a **Format**. **Title, artist, picture…** opens the same details as in
    [Export](export.md), and every format carries them.
@@ -78,7 +78,7 @@ Space…** counts them under **Kept for all songs**. An export of the loop, of p
    better one five times. A and B are mixed up again each time, and only at the end you read which was which.
    Five times the same is a clear answer. Three or four times can be chance.
 
-If you change the tempo or move the start of the song, the places no longer match. The list marks an export that
+If you change the [tempo](words.md#tempo) or move the start of the song, the places no longer match. The list marks an export that
 was made **at another tempo**. **Remove** deletes an export
 from the browser, not from your downloads.
 

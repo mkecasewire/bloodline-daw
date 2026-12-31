@@ -18,7 +18,7 @@ priv const MAX_BEATS: u64 = 200_000
 priv const MAX_SYMBOLS: u64 = 500_000
 
 /// Choices the song does not hold. `sounding` writes every instrument at the pitch that is heard.
-pub struct Options { pub title: str = "", pub sounding: bool = false }
+pub struct Options { pub title: str = "", pub sounding: bool = false, pub first: i64 = 1 }
 
 /// A song that cannot be written as a score.
 @derive(Copy, Eq, Show)
@@ -180,6 +180,8 @@ pub struct Report {
 @derive(Eq)
 pub struct Score {
     pub title: str = ""
+    /// The number of the first bar.
+    pub first: i64 = 1
     /// Eighths are written straight and played long, short.
     pub swing: bool = false
     pub bars: Vec<Bar> = []

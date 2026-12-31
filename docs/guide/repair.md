@@ -4,32 +4,32 @@
 
 ## Commands for one audio clip
 
-Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time**, **Stretch** or **Notes** for these. Each leaves the original recording in the project.
+Right-click the [clip](words.md#clip) and look under **Sound**, **Edit audio**, **Takes**, **Time**, **Stretch** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
-| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. The panel stays open after **Apply**, so you can go on with the next fault. |
+| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped [**Peaks**](words.md#peak). Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. The panel stays open after **Apply**, so you can go on with the next fault. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
-| **Draw the wave…** | Repairs one click by hand, sample by sample. See **Repair a click by drawing** below. |
+| **Draw the wave…** | Repairs one click by hand, [sample](words.md#sample) by sample. See **Repair a click by drawing** below. |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Cover a word…** | Puts silence, a tone or something else over words that must not be heard. See **Cover a word** below. |
 | **Correct pitch…** | Brings a sung line in tune. See below. |
 | **Add backing voices…** | Sings along with a voice. See below. |
 | **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
-| **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
+| **Effect…** | Puts one [effect](words.md#effect), such as a [reverb](words.md#reverb) or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
-| **Find key and chords** | Lists the most likely keys and the chords with their times. |
-| **Find its parts…** | Names the intro, verse and chorus of a finished song. See [Build the whole song](song-parts.md). |
-| **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
-| **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+| **Find key and chords** | Lists the most likely keys and the [chords](words.md#chord) with their times. |
+| **Find its parts…** | Names the intro, verse and [chorus](words.md#chorus) of a finished song. See [Build the whole song](song-parts.md). |
+| **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a [stereo](words.md#stereo) mix. |
+| **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a [beat](words.md#beat). |
 | **Turn into drums…** | Makes a drum clip from beatboxing or taps on a table. See [Beatbox a rhythm](ideas.md). |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sounds.md). |
 
 ## Edit one audio clip
 
-Right-click one audio clip. **Edit audio › Turn upside down…** flips the waveform above
+Right-click one audio clip. **Edit audio › Turn upside down…** flips the [waveform](words.md#waveform) above
 and below its centre line on both channels. This changes polarity. To play
 backwards, open **Edit audio** and choose **Reverse**.
 
@@ -37,7 +37,7 @@ backwards, open **Edit audio** and choose **Reverse**.
 | --- | --- |
 | **Reverse** | Plays the selected clip from end to beginning. |
 | **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
-| **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in LUFS. Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 dB. |
+| **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in [LUFS](words.md#lufs). Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 [dB](words.md#db). |
 | **Remove silence at the ends** | Trims quiet ends. The part you keep stays in time. Pauses in the middle stay too. |
 | **Make mono** | Combines left and right into one channel. |
 | **Swap left and right** | Exchanges the two sides of a stereo clip. |
@@ -57,10 +57,10 @@ as they were. Use **Undo** to go back.
 
 Select one or more audio clips, right-click and choose **Time › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
 
-- Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
+- Adjust [**Threshold**](words.md#threshold) and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
 - Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
 - With several clips selected, **Cut at the same places** cuts them together, and only where all are silent. It turns on by itself for
-  clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
+  clips on different [tracks](words.md#track) that sound at the same time, so that two voices stay in step when you close the gaps.
 - To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
 - To take out breaths too, raise **Threshold** until they are dimmed.
 - **+** and **−** under the picture zoom it, and the arrows move along the clip.
@@ -88,7 +88,7 @@ Recordings at 8 kHz hold too little to tell an f from a breath.
 
 ## Cover a word
 
-For a version that radio can play, some words must not be heard. Drag across the word in the arrangement, or select the clip, then
+For a version that radio can play, some words must not be heard. Drag across the word in the [arrangement](words.md#arrangement), or select the clip, then
 right-click and choose **Takes › Cover a word…**. [Cover a word…](app)
 
 1. Zoom in with **+** and drag over the word in the picture. Its borders move to the quietest place within 30 ms and get short fades,
@@ -102,7 +102,12 @@ right-click and choose **Takes › Cover a word…**. [Cover a word…](app)
 
 Open the panel again on the same clip, even after you saved and closed the song, and the places are still there to change or take back. The
 original recording stays in the project, and in a copy of the song that you save. Send an export if nobody may hear the words.
-If you change the clip with another audio edit afterwards, the list starts again from the result.
+**Clean up…** keeps the list too: it also cleans the original, so a word that you take back is as clean as the rest. After any other audio
+edit the list starts again from the result.
+
+If the clip has several takes, the others wait while a word is covered. They come back with their names when you take back the last covered
+place. A copy for somebody else, and tracks that you send, hold neither the word nor the waiting takes. If another clip still plays the same
+recording, it does go along, and Bloodline tells you when you send tracks.
 
 **Music alone** is an estimate. It needs a stereo mix with the voice in the middle, and some of the voice can stay audible. Listen to
 every place before you give the song away.
@@ -113,7 +118,7 @@ every place before you give the song away.
 darker. [Remove a sound…](app)
 
 1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
-   does the same for the pitch.
+   does the same for the [pitch](words.md#pitch).
 2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
    Its overtones go with it.
 3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
@@ -143,7 +148,7 @@ choose **Takes › Draw the wave…**. [Draw the wave…](app)
 
 The original recording stays in the project, and other clips that use it stay as they are. If the clip has linked copies, **Apply**
 makes it independent of them in the same step. The picture shows the recording
-without the level, fades, tempo and pitch of the clip.
+without the level, fades, [tempo](words.md#tempo) and pitch of the clip.
 
 ## Bring a sung line in tune
 
@@ -151,7 +156,7 @@ Right-click a clip with one voice and choose **Stretch › Correct pitch…**. G
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
-- **Scale** starts with all notes, so each goes to the nearest one. If you know the key, choose
+- [**Scale**](words.md#scale) starts with all notes, so each goes to the nearest one. If you know the key, choose
   it, and notes outside it are corrected too.
 - Lower **Strength** and a slower **Speed** sound more natural. **Instant** is the robot effect.
 - Click a bar and press **↑** or **↓** to move that note. **Leave alone** keeps it as sung.
@@ -161,7 +166,7 @@ Chords, drums and several voices at once cannot be corrected. Bloodline says so 
 ## Keep a voice at one level
 
 A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
-sounds less squeezed than a hard compressor.
+sounds less squeezed than a hard [compressor](words.md#compressor).
 
 1. Select the clips of the voice and choose **Sound › Even out…** in the right-click menu. For all clips of a track use
    the same entry under **Sound and layers** in the track menu.
@@ -188,11 +193,11 @@ Put compressors and other effects after it as usual: they get an even voice and 
   set how far it may go.
 - What is quieter than **Pauses below** leaves the volume where it is, so breath and the room do not come up. If they do, raise it.
 - **Speed** is how fast it follows. A word that is suddenly loud is always caught faster than a quiet one is raised.
-- To keep the voice over the music, choose the track or group with the music under **Sidechain**. The voice then goes above its goal
+- To keep the voice over the music, choose the track or group with the music under [**Sidechain**](words.md#sidechain). The voice then goes above its goal
   where it must, and stays **Keep above** louder than the music. A group that the voice itself is in cannot be chosen.
 
 The meter at the right shows the sound before and after, and **Cut** how far it is turned down. The first word after a start plays at
-its own level, because the effect does not look ahead. Peaks come up too, so put a **Limiter** last.
+its own level, because the effect does not look ahead. Peaks come up too, so put a [**Limiter**](words.md#limiter) last.
 
 ## Make two recordings of a voice sound like one
 
@@ -206,7 +211,7 @@ A verse from today and a chorus from last week rarely match: the singer stood cl
 5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
 It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
-and fader of the good one's track, behind an **Equaliser 8** with six broad bands. Each clip gets the level that it needs by itself, with its gain. You can
+and [fader](words.md#fader) of the good one's track, behind an **Equaliser 8** with six broad bands. Each clip gets the level that it needs by itself, with its [gain](words.md#gain). You can
 change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
 
 If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
@@ -232,7 +237,7 @@ clips that sing along on other tracks, up to eight. If the lead is cut into seve
 The points of a level line move with their words. The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.
 
-It compares how the sound of the two develops, so it works best when both sing the same words. For a part an octave or two higher it goes by the melody. A part an octave lower, much
+It compares how the sound of the two develops, so it works best when both sing the same words. For a part an [octave](words.md#octave) or two higher it goes by the melody. A part an octave lower, much
 echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
 **Time › Line up** first or drag it.
 
@@ -259,8 +264,8 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 ## Listen to the four parts
 
 Right-click an audio clip, choose **Sound › Split into parts…**, then **Drums, bass, voice, rest**.
-Bloodline looks for short attacks, one low line and a changing sound in the middle. A lead instrument
-can come through as a voice, especially in mono. Some of a kick can come through in the bass.
+Bloodline looks for short [attacks](words.md#attack), one low line and a changing sound in the middle. A lead instrument
+can come through as a voice, especially in [mono](words.md#mono). Some of a kick can come through in the bass.
 
 Click a part to hear it, **Stop** to stop listening or **Cancel** to leave the song alone.
 **Use four tracks** puts the parts in a group below the clip and turns the original clip down to zero.
@@ -282,7 +287,7 @@ Choose **Import › Voice over other music…** in the project menu. You can als
    are split into their parts first, and Bloodline looks for their beats and keys. If a clip or a file names its
    tempo, such as `Song 112 BPM.wav`, that one counts.
 2. The voice gets the tempo of the music, and moves up or down by the fewest steps that make the keys agree.
-3. Up to three bars are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
+3. Up to three [bars](words.md#bar) are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
    listen, and again to stop.
 4. Press **Add to the song**. The voice and the music become two groups behind what is there, and **Undo** takes both away.
 

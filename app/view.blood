@@ -216,6 +216,7 @@ priv fn status_words(m: Model) -> str {
     if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
+    if !m.ring_text().is_empty() { return m.ring_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) {
         if m.shows_steps() { return STEPS_HINT.clone() }
@@ -321,6 +322,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
         .Signature { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("other")
+        .FilmClock => ui.Id.root().child("root").child("menu").child("place").child("box").child("clock")
         .Row { .. } => page.child("middle").child("launcher").child("title")
         .RowTempo { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("following").child("settings").child("tempo").child("field")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")

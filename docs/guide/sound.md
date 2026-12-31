@@ -20,13 +20,13 @@ computer's default output. It goes back when the device returns.” Until then y
 
 At the bottom left, about the song, when you press **Play**:
 
-- The song is empty. Add a clip to hear something.
+- The song is empty. Add a [clip](words.md#clip) to hear something.
 - Nothing plays after this place. Click the ruler above a clip, then press Play.
-- The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
-- The tracks that play from here are on the silent side of the crossfader. Move it in the mixer to hear them.
-- The tracks that play from here are muted. Click a highlighted M to hear one.
+- The [loop](words.md#loop) has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
+- The [tracks](words.md#track) that play from here are on the silent side of the crossfader. Move it in the [mixer](words.md#mixer) to hear them.
+- The tracks that play from here are [muted](words.md#mute). Click a highlighted M to hear one.
 - The clips that play from here are muted. Select them and press Alt+M to hear them.
-- Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
+- Only [soloed](words.md#solo) tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
 - The Main slider is at Off. Raise it to hear the song.
 
 If you export and it says "All clips are muted, so there is nothing to export. Select them and press Alt+M to hear them.", do that
@@ -47,7 +47,7 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 | Track meters move but **Main** stays dark | Raise the **Main** slider from **Off**. Check the level of any group the track plays through. |
 | A track says **Muted** | Click its highlighted **M**. Soloing a muted track leaves it muted. |
 | A track says **Silent** | Click **Clear solo** above the tracks. Check the **M** button on the group too. |
-| Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
+| Just one clip is quiet | Click its name strip. If [**Gain**](words.md#gain) reads **Off**, enter `0` and press **Enter**. |
 | A note clip is quiet | Check the track's [instrument](instruments.md). For drums, use notes from C2 to D♯3. |
 
 ## When the sound breaks up
@@ -59,7 +59,7 @@ and keep the page in view while recording.
 
 If it breaks up in many places, the computer may have too much to do.
 Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
-You can also click the message about fewer voices or effects being turned off.
+You can also click the message about fewer voices or [effects](words.md#effect) being turned off.
 
 - **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
 - **Gaps** counts the times the browser ran out of sound since Play, if the browser reports them. The last three
@@ -69,11 +69,21 @@ You can also click the message about fewer voices or effects being turned off.
   effect with your settings. The panel shows the total time for a block of 128 frames and each effect’s share of that
   time. **Tracks** adds the shares for each track. A group shows only its own effects.
 - You see **estimated shares** until the comparison finishes, or if the browser cannot run it. The live **Engine** reading
-  includes other work too. The comparison leaves out frozen tracks, instruments, plugins and effects on notes. What
-  each effect costs during the song can change with the sound, sidechains, automation and automatic overload protection.
+  includes other work too. The comparison leaves out [frozen](words.md#freeze) tracks, instruments, [plugins](words.md#plugin) and effects on notes. What
+  each effect costs during the song can change with the sound, [sidechains](words.md#sidechain), [automation](words.md#automation) and automatic overload protection.
 
 **Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
 asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.
+
+## When a sudden loud noise is faded out
+
+A delay that feeds itself, a filter turned to its end or a broken plugin can suddenly get far louder than the song. If the
+sound for your speakers stays over +12 dB for more than a hundredth of a second, Bloodline fades it out. A line at the top
+names the loudest track, or Main if only the sum is too loud. Turn that track down or look at its effects, then click
+**Go on** in the line. If it is still too loud, the sound goes away again.
+
+The song keeps running meanwhile, so the meters still move. Recordings and exports are never faded out this way.
+To let everything through, open **Preferences**, choose **Audio** and click **Loud noise fades out**.
 
 ## Choose where sound goes
 
@@ -89,9 +99,31 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
+## Play through an ASIO driver on Windows
+
+If you have an audio interface, its ASIO driver can shorten the time between a key and the sound. Bloodline reaches it through the
+[companion](plugins.md), so connect that first. Then open [Preferences: Audio](app) and click the name of the driver.
+
+- **Rate** and **Buffer** belong to the driver. A smaller buffer means less delay and more work for the computer.
+- **Outputs** is the pair that the song plays through. **Driver’s window…** opens the settings of the maker, if there are any.
+- Below them you see about how long the sound takes, from a key and from an input to your ear. Bloodline works this out from what the
+  driver says.
+- **Play a test tone** plays one second through whatever is chosen.
+
+The first time, the companion asks in its own window whether pages may hear the inputs. If you say no, the driver only plays.
+
+If blocks of sound come late, you hear short gaps. The page then says how many there were, and Bloodline waits a little longer for each block. Choose a
+larger buffer, or freeze heavy tracks. A change of the driver or its settings stops the song.
+
+The choice stays in this browser and is not part of the song. If the driver is missing the next time, the sound comes from the browser and a line at
+the top says so. A driver may be free for one program only: if it does not open, close other music programs and other pages of Bloodline, then click its
+name again.
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.
+
 ## A recording is missing
 
-A waveform can still be visible when the recording is missing. If you have a
+A [waveform](words.md#waveform) can still be visible when the recording is missing. If you have a
 [project copy](storage.md) with the audio, save your current work before opening it.
 Otherwise, [import](files.md) the original recording again and rebuild the affected
 clips. Check the result before exporting.
