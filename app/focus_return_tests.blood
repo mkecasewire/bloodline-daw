@@ -1,0 +1,80 @@
+/// Where the focus is after a panel or menu has closed.
+namespace app
+
+priv fn focused_name(r: Rig) -> str {
+    let id = r.s.win.focused().bits
+    let bytes = Vec.filled<u8>(30000, 0)
+    let _ = r.s.copy_names(mut bytes)
+    for n in r.s.controls { if n.id == id { return spoken_part(bytes, n.label_at, n.label_len) } }
+    ""
+}
+
+test "after Escape the focus is on the button of the menu that a panel was opened from" {
+    let r = Rig.new()
+    r.tab_to("A menu")
+    r.key(0, 13.0)
+    r.tab_to("Instrument")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && focused_name(r) == "A menu"
+    r.key(0, 13.0)
+    r.tab_to("Instrument")
+    r.key(0, 13.0)
+    r.tab_to("Synth")
+    r.key(0, 13.0)
+    assert r.m.dock.is_some()
+    r.tab_to("Remove instrument")
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && focused_name(r) == "A menu"
+}
+
+test "after Escape the focus is where it was when a key opened a panel" {
+    let r = Rig.new()
+    r.tab_to("Solo B")
+    r.key(0, 109.0)
+    assert r.m.mixer
+    r.tab_to("A level")
+    r.key(0, 27.0)
+    assert !r.m.mixer && focused_name(r) == "Solo B"
+}
+
+test "after Escape the focus is where it was before the search opened a panel" {
+    let r = Rig.new()
+    r.tab_to("Mute A")
+    r.run("Undo steps")
+    assert r.m.menu is .UndoSteps
+    r.tab_to("Close")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && focused_name(r) == "Mute A"
+}
+
+test "a button that closes gives the focus back too, also to a neighbour of what is gone" {
+    let r = effects_rig()
+    assert focused_name(r) == "Effects of A"
+    r.tab_to("Close the effects")
+    r.key(0, 13.0)
+    assert r.m.dock.is_none() && focused_name(r) == "Effects of A"
+    // With the pointer.
+    r.click_on(0, "Effects of B")
+    r.click_on(0, "Close the effects")
+    assert focused_name(r) == "Effects of B"
+    r.click_on(0, "Effects of B")
+    r.tab_to("Close the effects")
+    assert r.m.song.delete_track(r.m.song.project().tracks[1].id)
+    r.redraw()
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && !focused_name(r).is_empty()
+}
+
+test "Escape leaves the focus on a control that stays" {
+    let r = effects_rig()
+    r.tab_to("Mute B")
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && focused_name(r) == "Mute B"
+}
+
+test "two panels beside each other say what their buttons close" {
+    let r = effects_rig()
+    on(mut r.m, .Drummer { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    assert r.controls("Close the effects").len() == 1 && r.controls("Close the drummer").len() == 1 && r.controls("Close").is_empty()
+}

@@ -965,6 +965,8 @@ pub struct Model {
     pub tours: FirstSteps = FirstSteps {}
     pub faults: FaultLog = FaultLog {}
     pub access: Access = Access {}
+    /// What opened the panels and menus.
+    pub openings: Openings = Openings {}
     pub shortcuts: Shortcuts = Shortcuts {}
     pub grouped: Grouped = Grouped {}
     pub point_keys: LineKeys = LineKeys {}

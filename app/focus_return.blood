@@ -1,0 +1,110 @@
+/// Where the focus goes when a panel or menu closes: to what opened it, or to its nearest neighbour if that is gone.
+namespace app
+
+/// A control that opened something, and those that lay closest to it then.
+priv struct Opener { id: u64, near: Vec<u64> }
+
+/// The controls that came with one press or key, and what led there, the last step first: a line of a menu, then the button of that menu.
+priv struct Opening { path: Vec<Opener>, shown: Vec<u64> }
+
+/// The panels and menus that opened last. It belongs to the window.
+pub struct Openings { priv list: Vec<Opening> = [] }
+
+priv const OPENINGS_KEPT: u64 = 16
+priv const PATH_KEPT: u64 = 8
+priv const NEIGHBOURS: u64 = 8
+
+/// One step of the interface: an event or a frame. After Escape or a button that closes, the focus returns.
+pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
+    let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
+    // Moves and frames, which come all the time, cost nothing here.
+    if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw, on) }
+    let before = s.controls.clone()
+    // A press through the page names its control, which may not have the focus yet.
+    let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
+        else if kind == ui.engine.EV_DOWN { under_pointer(s.controls, a.to_f32() / 16.0, b.to_f32() / 16.0) } else { s.win.focused().bits }
+    let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
+    let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw, on)
+    if h.quit { return h }
+    let to = s.win.focused().bits
+    if !closes { m.openings.note(before, s.controls, from); return h }
+    if to != 0 && (is_there(s.controls, to) || h.has_focus_value) { return h }
+    let .Some(id) = m.openings.way_back(before, s.controls, from) else { return h }
+    s.step_with(mut m, now_ns, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw, on)
+}
+
+priv const ESCAPE_KEY: i32 = 27
+
+priv fn closes_by_name(s: ui.web.Surface<Msg>, id: u64) -> bool {
+    let .Some(i) = s.controls.view_of().find_index({ n => n.id == id }) else { return false }
+    let n = s.controls[i]
+    let no_bytes: Vec<u8> = []
+    let bytes = Vec.filled<u8>(s.copy_names(mut no_bytes).to_u64(), 0)
+    let _ = s.copy_names(mut bytes)
+    let (at, end) = (n.label_at.to_u64(), n.label_at.to_u64() + n.label_len.to_u64())
+    if end > bytes.len() { return false }
+    let name = std.text.from_utf8_slice(bytes[at..end]) ?? ""
+    name.starts_with("Close") || name == "Cancel" || name == "Done"
+}
+
+// The upper control at a place, which a press reaches before it has the focus, or 0.
+priv fn under_pointer(all: [ui.engine.A11yNode], x: f32, y: f32) -> u64 {
+    let id: u64 = 0
+    for n in all { if x >= n.x && x < n.x + n.w && y >= n.y && y < n.y + n.h { id = n.id } }
+    id
+}
+
+// Whether a control is on the screen and can take the focus.
+priv fn is_there(all: [ui.engine.A11yNode], id: u64) -> bool { all.any({ n => n.id == id && n.flags & ui.DISABLED == 0 }) }
+
+// The closest controls around one, by their middles.
+priv fn neighbours(all: [ui.engine.A11yNode], id: u64) -> Vec<u64> {
+    let .Some(at) = all.find_index({ n => n.id == id }) else { return [] }
+    let (x, y) = (all[at].x.to_f64() + all[at].w.to_f64() / 2.0, all[at].y.to_f64() + all[at].h.to_f64() / 2.0)
+    let rest = [(std.f64.hypot(n.x.to_f64() + n.w.to_f64() / 2.0 - x, n.y.to_f64() + n.h.to_f64() / 2.0 - y), n.id) for n in all if n.id != id && n.label_len > 0]
+    rest.sort_by { a, b => a.0.cmp(b.0) }
+    [n.1 for n in rest[0..std.num.min(NEIGHBOURS, rest.len())]]
+}
+
+// Remembers what a press or key brought.
+priv fn Openings.note(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) {
+    let shown = [n.id for n in after if !before.any({ x => x.id == n.id })]
+    if shown.is_empty() { return }
+    let path: Vec<Opener> = []
+    if from != 0 { path.push(Opener { id: from, near: neighbours(before, from) }) }
+    if o.opening_of(before, after, from) is .Some(i) {
+        for x in o.list[i].path { if x.id != from && path.len() < PATH_KEPT { path.push(Opener { id: x.id, near: x.near.clone() }) } }
+    }
+    if o.list.len() >= OPENINGS_KEPT { o.list = [x.clone() for x in o.list[1..]] }
+    o.list.push(Opening { path, shown })
+}
+
+// What brought the control with the focus. Without one, it is what went away just now.
+priv fn Openings.opening_of(o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) -> Option<u64> {
+    let i = o.list.len()
+    while i > 0 {
+        i -= 1
+        if from != 0 && o.list[i].shown.contains(from) { return .Some(i) }
+    }
+    if from != 0 && after.any({ n => n.id == from }) { return .None }
+    i = o.list.len()
+    while i > 0 {
+        i -= 1
+        let were = [id for id in o.list[i].shown if before.any({ n => n.id == id })]
+        let left = [id for id in were if after.any({ n => n.id == id })]
+        if !were.is_empty() && left.len() * 2 < were.len() { return .Some(i) }
+    }
+    .None
+}
+
+// The control that gets the focus back.
+priv fn Openings.way_back(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) -> Option<u64> {
+    let .Some(i) = o.opening_of(before, after, from) else { return .None }
+    let path = o.list[i].path.clone()
+    o.list = [x.clone() for x in o.list[..i]]
+    for x in path {
+        if is_there(after, x.id) { return .Some(x.id) }
+        for id in x.near { if is_there(after, id) { return .Some(id) } }
+    }
+    .None
+}
