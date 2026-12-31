@@ -57,6 +57,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action)
         .Song { action } => m.on_songs(move action, mut cmds)
+        .Space { msg: asked } => m.on_space(asked)
         .Filter { change } => {
             let _ = m.filter.apply_change(change)
             m.files_of = .None

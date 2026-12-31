@@ -246,7 +246,12 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
             placed(mut v, "keep", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.files.keep_button"), .On, 230.0, 26.0, false, Msg.KeepStorage) }
         }
     }
-    placed(mut v, "backup", TEXT_X, 150.0) { mut v => button(mut v, "press", "Back up all songs…", .Plain, 150.0, 26.0, false, Msg.Song { action: .BackUp }) }
+    placed(mut v, "backup", TEXT_X, 150.0) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            button(mut v, "press", "Back up all songs…", .Plain, 150.0, 26.0, false, Msg.Song { action: .BackUp })
+            button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
+        }
+    }
 }
 
 // The text of a page comes before its controls: what is written after a control is not painted.

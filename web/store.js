@@ -5,6 +5,7 @@
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
+import { bytesOf, readAudio, remakeable, tally } from './song-space.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
@@ -39,6 +40,27 @@ async function claimSong(id) {
         new Promise((release) => resolve({ mine: true, release })))
       // Where locks are refused, so is the database, and that gets its own message.
       .catch((error) => resolve({ mine: error.name === 'SecurityError', release() {} }))
+  })
+}
+
+const readerLock = (id) => `bloodline-reader:${id}`
+
+/** Tells the other tabs that this one shows a song that it may not write. Returns a function that ends it. */
+async function claimReading(id) {
+  if (!navigator.locks) return () => {}
+  return new Promise((resolve) => {
+    navigator.locks.request(readerLock(id), { mode: 'shared' }, () => new Promise((release) => resolve(release))).catch(() => resolve(() => {}))
+  })
+}
+
+const IN_USE = 'This song is open in another tab, which may still need it. Close that tab first.'
+
+/** Does `work` while no other tab reads a song. Fails if one does: it may still need audio that this one would delete. */
+async function alone(id, work) {
+  if (!navigator.locks) return work()
+  return navigator.locks.request(readerLock(id), { ifAvailable: true }, (lock) => {
+    if (lock === null) throw Error(IN_USE)
+    return work()
   })
 }
 
@@ -444,7 +466,7 @@ function takeCutImport(song) {
  * Opens storage with the song `wanted`, or else the one used last. The optional clock returns milliseconds since the
  * epoch.
  */
-export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
+export async function openStore(report, now = Date.now, wanted, { flac, askToKeep = async () => navigator.storage?.persist?.() } = {}) {
   let db
   // The open song: its number, last saved JSON and history, and whether this tab may write it.
   let song = FIRST
@@ -481,12 +503,18 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
   /** Makes a song the open one, without letting go of the one before. */
   async function load(id) {
     let json, found, done
-    await transaction(db, 'readonly', (projects) => {
+    const read = () => transaction(db, 'readonly', (projects) => {
       projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
       projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => (found = target.result)
       projects.get(songKey(FLAC_KEY, id)).onsuccess = ({ target }) => (done = target.result)
     })
-    const { mine, release: free } = await claimSong(id)
+    await read()
+    let { mine, release: free } = await claimSong(id)
+    if (!mine) {
+      free = await claimReading(id)
+      // Until then the other tab could delete what was read before.
+      await read().catch((error) => { free(); throw error })
+    }
     song = id
     current = json
     history = found ?? blankHistory()
@@ -720,6 +748,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
                 if (!head || head.format === 'flac') return
                 putFlac(samples, key, encoded, head, () => {
                   projects.put([...nextChecked], songKey(FLAC_KEY, song))
+                  weighed.delete(key)
                   swapped = true
                 })
               }
@@ -763,8 +792,9 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
 
   async function save(json) {
     if (!writable) return false
-    if (!asked) navigator.storage?.persist?.().catch((error) => console.warn('Storage may be cleared by the browser', error))
-    asked = true
+    const ask = !asked && !isBlank(json)
+    if (ask) askToKeep().catch((error) => console.warn('Storage may be cleared by the browser', error))
+    asked ||= ask
     try {
       const listed = savedAudioIds(json)
       if (!listed) throw Error('Invalid sample list')
@@ -926,22 +956,135 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     })
   }
 
-  /** Changes a song that is not open here, in one transaction. False if another tab has it open. */
-  async function changeOther(id, work) {
+  /** Changes a song that is not open here, in one transaction, after `prepare`. False if another tab has it open. */
+  async function changeOther(id, work, prepare = () => {}) {
     const { mine, release: free } = await claimSong(id)
     if (!mine) return false
     try {
-      await transaction(db, 'readwrite', (projects, samples, versions) => {
-        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
-          const list = target.result
-          const row = list?.songs.find((x) => x.id === id)
-          if (row) work(row, list, projects, samples, versions)
-        }
+      await alone(id, async () => {
+        await prepare()
+        await transaction(db, 'readwrite', (projects, samples, versions) => {
+          projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+            const list = target.result
+            const row = list?.songs.find((x) => x.id === id)
+            if (row) work(row, list, projects, samples, versions)
+          }
+        })
       })
       return true
+    } catch (error) {
+      if (error.message === IN_USE) return false
+      throw error
     } finally {
       free()
     }
+  }
+
+  // The size of each sound with a head of its own, and whether all its pieces are there. Reading it once is enough, because
+  // a stored sound only ever changes when it is compressed.
+  const weighed = new Map()
+  const readSample = (key) => transaction(db, 'readonly', (_, samples) => samples.get(key))
+
+  /** The size of every sound in the database, `{ bytes, whole }` by the key that a song knows. Reads one value at a time. */
+  async function weigh() {
+    const keys = await transaction(db, 'readonly', (_, samples) => samples.getAllKeys())
+    const parts = new Map()
+    for (const key of keys) {
+      const whole = Array.isArray(key) ? key[0] : key
+      if (!parts.has(whole)) parts.set(whole, [])
+      if (Array.isArray(key)) parts.get(whole).push(key)
+    }
+    const heads = new Set(keys.filter((key) => !Array.isArray(key)))
+    const sizes = new Map()
+    for (const [key, pieces] of parts) {
+      let size = weighed.get(key)
+      if (!size) {
+        const head = heads.has(key) ? await readSample(key) : undefined
+        size = { bytes: bytesOf(head), whole: !!head }
+        const flac = head?.format === 'flac'
+        // Both kinds of long sounds lie in pieces of a known size.
+        const [length, step, unit] = String(key).startsWith(RESCUE_KEY) ? [0] : flac ? [head.bytes ?? 0, head.piece, 1] : [head?.frames ?? 0, PIECE, 4 * head?.count]
+        if (length) {
+          for (const piece of pieces) size.bytes += Math.max(0, Math.min(step, length - piece.at(-1))) * unit
+          size.whole = pieces.length === Math.ceil(length / step)
+        } else for (const piece of pieces) size.bytes += bytesOf(await readSample(piece))
+        // One that is being recorded still grows.
+        if (size.whole && !String(key).startsWith(RESCUE_KEY)) weighed.set(key, size)
+      }
+      sizes.set(key, size)
+    }
+    return sizes
+  }
+
+  // What `readAudio` said about versions, which never change.
+  const versionAudio = new Map()
+  async function audioOfVersions(id, history) {
+    const all = new Map()
+    for (const version of history.versions) {
+      const key = versionKey(version.id, id)
+      if (!versionAudio.has(key)) versionAudio.set(key, readAudio(await transaction(db, 'readonly', (_, samples, versions) => versions.get(key))))
+      all.set(version.id, versionAudio.get(key))
+    }
+    return all
+  }
+
+  const readProject = (key) => transaction(db, 'readonly', (projects) => projects.get(key))
+
+  /** Deletes the versions without a name, or the stretched audio that can be made again, of any song. See `makeRoom` below. */
+  async function clear(id, what) {
+    const own = id === song
+    if (own && !writable) throw Error(IN_USE)
+    // Only locks tell whether another tab has a song.
+    if (!navigator.locks) throw Error('This browser does not say what other tabs need, so nothing was deleted.')
+    if (!own && readLeft(id)) throw Error('This song was not closed properly. Open it once, and try again.')
+    let old
+    let drop
+    // By version, the ids of audio that can go; that of the song itself is under `undefined`.
+    const spare = new Map()
+    async function prepare() {
+      old = own ? history : await readProject(songKey(HISTORY_KEY, id))
+      if (!old) throw Error('This song was saved by an old Bloodline. Open it once, and try again.')
+      if (what === 'versions') {
+        const ids = old.versions.filter((v) => !v.name && !v.variant).map((v) => v.id)
+        if (ids.length) drop = (next, versions) => remove(next, versions, ids, id)
+        return
+      }
+      const sizes = await weigh()
+      const whole = (key) => !!sizes.get(key)?.whole
+      // What the open song plays would only be made again at once.
+      const playing = new Set(own ? [...old.links.values(), ...old.staged.values()] : [])
+      for (const [version, audio] of await audioOfVersions(id, old)) {
+        const { links, variant } = old.versions.find((v) => v.id === version)
+        // People switch to a variant while they listen.
+        if (variant) continue
+        spare.set(version, remakeable(links, audio, whole).filter((x) => !playing.has(links.get(x))))
+      }
+      if (!own) spare.set(undefined, remakeable(old.links, readAudio(await readProject(songKey(PROJECT_KEY, id))), whole))
+      if (![...spare.values()].some((ids) => ids.length)) return
+      // Copies, because a version and the song may have the same map.
+      const without = (links, ids = []) => new Map([...links].filter(([x]) => !ids.includes(x)))
+      drop = (next) => {
+        next.links = without(next.links, spare.get(undefined))
+        for (const v of next.versions) v.links = without(v.links, spare.get(v.id))
+      }
+    }
+    if (own) {
+      return alone(id, async () => {
+        await prepare()
+        if (drop) await commit(drop)
+      })
+    }
+    const done = await changeOther(id, (row, list, projects, samples, versions) => {
+      projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+        const next = target.result
+        if (!drop || next?.revision !== old.revision) return
+        drop(next, versions)
+        next.revision++
+        projects.put(next, songKey(HISTORY_KEY, id))
+        collect(projects, samples, otherSongs(list, id), usedKeys(next))
+      }
+    }, prepare)
+    if (!done) throw Error(IN_USE)
   }
 
   function readVersion(id) {
@@ -1374,6 +1517,33 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         return false
       }
     }),
+
+    /** What takes space in this browser, as `tally` in `web/song-space.js` has it, with the number of the `open` song. */
+    async space() {
+      if (!db) return { open: song, ...tally([], new Map()) }
+      const list = await readList()
+      const sizes = await weigh()
+      const songs = []
+      for (const { id, name } of [...list.songs].sort((a, b) => a.id - b.id)) {
+        const json = await readProject(songKey(PROJECT_KEY, id))
+        const audio = json ? readAudio(json) : null
+        const old = await readProject(songKey(HISTORY_KEY, id))
+        // From before versions: the ids are the keys.
+        const history = old ?? { ...blankHistory(), links: new Map([...((audio && savedAudioIds(json)) ?? [])].map((x) => [x, x])) }
+        songs.push({ id, name, history, audio, versions: await audioOfVersions(id, history) })
+      }
+      return { open: song, ...tally(songs, new Map([...sizes].map(([key, { bytes }]) => [key, bytes]))) }
+    },
+
+    /**
+     * Makes room in any song. `what` is `versions`, those without a name with the recordings that nothing else uses, or
+     * `stretched`, the audio that can be made again from recordings that are there. The open song keeps what it plays. Fails
+     * with a sentence for the user, changing nothing, if another tab has the song.
+     */
+    makeRoom: (id, what) => enqueue(() => clear(id, what)),
+
+    /** Does `work` while no other tab shows the open song, or fails with a sentence for the user. */
+    alone: (work) => (writable && navigator.locks ? alone(song, work) : Promise.reject(Error(IN_USE))),
 
     // Inactive variants are named versions. They share the same recording links and cannot be pruned.
     variants: () => enqueue(() => ({
