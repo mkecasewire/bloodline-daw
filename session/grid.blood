@@ -315,6 +315,21 @@ pub fn Session.move_cell(mut s: Session, row: u32, track: u32, to_row: u32, to_t
     finish(mut s, move before)
 }
 
+/// Moves several cells in one step, each from a row and a track to others, in place of what is there. They keep their ids. A cell may
+/// go where another one of them was. False, changing nothing, if one is empty, and for a group, a return, and an unknown row or track.
+pub fn Session.move_cells(mut s: Session, all: [(u32, u32, u32, u32)]) -> bool {
+    let made: Vec<Cell> = []
+    for (row, track, to_row, to_track) in all {
+        if !is_place(s.p, to_row, to_track) { return false }
+        let i = cell_index(s.p, row, track) ?? return false
+        made.push(Cell { row: to_row, track: to_track, clip: s.p.cells[i].clip.clone() })
+    }
+    let before = s.p.clone()
+    s.p.cells.retain { c => !all.any({ x => x.0 == c.row && x.1 == c.track }) }
+    for c in made { put_cell(mut s.p, c.clone()) }
+    finish(mut s, move before)
+}
+
 /// Copies a cell to another row and track, in place of what is there. False if it is empty, for a group, a return, and
 /// an unknown row or track, and in a full project.
 pub fn Session.copy_cell(mut s: Session, row: u32, track: u32, to_row: u32, to_track: u32) -> bool {
