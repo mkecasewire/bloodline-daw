@@ -3,7 +3,7 @@ namespace app;
 
 // Sound indices below this are reserved for SOUNDS and the person's files (at most MAX_FILES).
 priv const PLAYED_FIRST: u64 = 1000000
-priv const PLAYED_GROUP: u64 = 19
+priv const PLAYED_GROUP: u64 = 21
 
 priv fn played_index(index: u64) -> Option<u64> {
     if index >= PLAYED_FIRST && index - PLAYED_FIRST < sounds.PLAYED_LOOPS.len() { .Some(index - PLAYED_FIRST) } else { .None }
