@@ -79,7 +79,7 @@ test "details go into the files, and only artist and album are remembered" {
     assert r.m.menu is .Export && r.m.export_ui.details
     // Typing goes into the field and leaves the dialog open.
     let change = ui.FieldChange {
-        operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 0 }, text: "Ada", time_ns: r.t
+        operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "Ada", time_ns: r.t
         basis: .Some(r.m.export_ui.artist.rev)
     }
     let _ = on(mut r.m, Msg.ExportText { detail: .Artist, change }, ui.Cmds.new())
