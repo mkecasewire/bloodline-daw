@@ -1,0 +1,20 @@
+namespace engine
+
+test "a string section exports a chord as it plays, and a low key in the song counts from the middle too" {
+    let chord = [note(0, 400, 14), note(800, 7600, 48), note(800, 7600, 55), note(800, 7600, 64)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.STRINGS_SECTION)])
+    words[settings_at(1) + catalog.SECTION_CHOOSE.to_u64()] = 1.0
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 9000, 128)
+    assert silent(song.0[0..800]) && loudest(song.0) > 0.01 && song == render(mut b, 9000, 4096)
+    // Plucked notes have nearly gone after a second, and long ones have not.
+    assert loudest(song.0[7000..8000]) < 0.2 * loudest(song.0[800..1600])
+    // The song starts after the low key.
+    let c = open()
+    assert c.set_plan(words) == PLAN_OK && c.play(600.0 / RATE)
+    let late = render(mut c, 7400, 128)
+    assert loudest(late.0[6400..]) < 0.2 * loudest(late.0[200..1000])
+}

@@ -221,6 +221,13 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
         for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, ""); let _ = m.song.set_pad_borders(id, pad, [], false); let _ = m.song.set_layer_mixes(id, pad, []) }
         m.fill_kit(id, index)
     }
+    // Keep Room outside the organ so a player can move it or turn it off.
+    if kind == catalog.PIPES && m.song.track(d.track) is .Some(track) && !track.effects.any({ effect => effect.kind == catalog.ROOM }) {
+        let end = track.effects.len()
+        if m.song.add_effect(d.track, catalog.ROOM, end) is .Some(room) {
+            let _ = m.song.set_device_param(room, catalog.ROOM_WET, 12.0)
+        }
+    }
     // Every sound of the wavetable has built-in tables.
     if kind == catalog.WAVETABLE { for slot in 0..catalog.sample_count(kind) { let _ = m.song.set_device_sample(id, slot, 0) } }
     if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
@@ -329,6 +336,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 fm_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.SIX {
                 six_strip(mut v, m, m.heard(x.to_owned()))
+            } else if x.kind == catalog.BASSGUITAR {
+                bass_guitar_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.ACID {
                 bass_strip(mut v, m, d)
             } else if x.kind == catalog.BLOODSYNTH {

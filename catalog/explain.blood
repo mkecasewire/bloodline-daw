@@ -27,6 +27,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LOOPER => pick(LOOPER_TEXTS, i)
         STOPPER => pick(STOPPER_TEXTS, i)
         ENDLESS => pick(ENDLESS_TEXTS, i)
+        CROWD => pick(CROWD_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -88,6 +89,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_HOLD => pick(HOLD_TEXTS, i)
         NOTE_ORNAMENTS => pick(ORNAMENT_TEXTS, i)
         NOTE_SMOOTH => pick(SMOOTH_TEXTS, i)
+        NOTE_BASSPLAYER => pick(BASSPLAYER_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -107,6 +109,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         KICK => pick(KICK_TEXTS, i)
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
+        STRINGS_SECTION => pick(SECTION_TEXTS, i)
         DRIP => pick(DRIP_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
@@ -114,6 +117,8 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         EKEYS => pick(EKEYS_TEXTS, i)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         STRUMMED => pick(STRUMMED_TEXTS, i)
+        BASSGUITAR => pick(BASSGUITAR_TEXTS, i)
+        PIPES => pick(PIPES_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -137,6 +142,7 @@ pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
         KICK if up == across + 1 && (across == KICK_PITCH || across == KICK_PITCH + 2) => KICK_FALL_PAIR
         KICK if up == across + 1 && (across == KICK_SHAPE || across == KICK_SHAPE + 2) => KICK_LEVEL_PAIR
         EKEYS if (across, up) == (EK_GAP, EK_HEIGHT) => PICKUP_PAIR
+        PIANOFORTE if (across, up) == (PF_DISTANCE, PF_WIDTH) => MICROPHONES_PAIR
         CHIP if (across, up) == (CHIP_DECAY, CHIP_SUSTAIN) => NOTE_PAIR
         _ => ""
     }
@@ -169,6 +175,7 @@ priv const BRIGHT_STEP_PAIR: str = "Sideways, how long this step takes; up, how 
 priv const PITCH_STEP_PAIR: str = "Sideways, how long this step takes; up, how far the note is above its pitch at its end, and down, below it. Start on the line, where it is in tune."
 priv const KICK_FALL_PAIR: str = "One point of the falling pitch. Sideways, when it comes; up, how high the pitch still is. Start left and low for a snappy kick."
 priv const PICKUP_PAIR: str = "Sideways, how far the pickup is from the tip: left is close, for a stronger bark. Up and down, from its centre, for more of the octave. Start left of the middle, a little high."
+priv const MICROPHONES_PAIR: str = "One of the two microphones. Sideways, how far they are from the strings: further takes in more of the room; up and down, how far apart they are, for a wider sound. Start close, a little apart."
 priv const KICK_LEVEL_PAIR: str = "One point of the fading level. Sideways, when it comes; up, how loud the kick still is. Keep the first one high for a solid body."
 
 /// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
@@ -248,6 +255,7 @@ pub fn search_words(kind: u32) -> str {
         NOTE_HOLD => "latch sustain pedal drone keep"
         NOTE_ORNAMENTS => "trill grace note turn mordent roll appoggiatura decorate"
         NOTE_SMOOTH => "voice leading voicing inversion chords nearest octave"
+        NOTE_BASSPLAYER => "bassline walking roots fifth octaves kick chords"
         SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
         SAMPLER => "sample recording own sound audio file"
         DRUMS => "beat kit kick snare hi-hat 808 percussion"
@@ -270,6 +278,7 @@ pub fn search_words(kind: u32) -> str {
         STRUCK => "bells marimba vibraphone xylophone kalimba bowl glass metal mallets"
         DRONE => "ambient film dark horror cinematic atmosphere pad"
         PHASEBEND => "cz casio 80s digital retro bass"
+        STRINGS_SECTION => "orchestra violin viola cello double bass ensemble pizzicato tremolo legato staccato"
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
@@ -277,8 +286,11 @@ pub fn search_words(kind: u32) -> str {
         EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         STRUMMED => "acoustic strum chords ukulele twelve string folk picking"
+        BASSGUITAR => "electric bass guitar fingers pick slap pop flatwound roundwound funk rock"
+        PIPES => "church cathedral organ stops ranks reeds flute trumpet pedal swell"
         VECTOR => "vector morph joystick square corners blend pad"
         ENDLESS => "shepard risset barberpole barber pole riser tension climb build up infinite illusion"
+        CROWD => "choir gang vocals unison stadium football chant many voices people group clap audience shout backing"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
         LOOPER => "loop pedal record overdub layers live repeat"
@@ -489,6 +501,17 @@ priv const ENDLESS_TEXTS: [str; 10] = [
     "The height around which the filter or phaser is the strongest. Copies come in below it and go out above it.",
     "Narrow filters whistle and are easy to follow. Wide ones are softer and leave more of the sound.",
     "How strongly the effect is heard. At zero the sound passes as it is, at full only the effect is left.",
+]
+
+priv const CROWD_TEXTS: [str; 8] = [
+    "How many people there are. The loudness stays the same: more of them sound denser and wider.",
+    "How well they keep together. At 100 they are a trained choir; at zero everybody comes in when they like, as late at night in a pub.",
+    "Men have longer throats, which make a voice darker, and women shorter ones. The notes stay as they are sung.",
+    "How far away the middle of the group stands. Further away they are duller, closer together from side to side, and spread more in time.",
+    "How much each person changes all the time in pitch, time and loudness. At zero nobody moves, which suits claps.",
+    "How far to the left and right they stand. At zero all are in the middle.",
+    "Takes the bass off the people, so that many low voices do not blur the song.",
+    "How much of the crowd there is against the one voice. At zero the sound passes as it is, at full only the crowd is left.",
 ]
 
 priv const STOPPER_TEXTS: [str; 12] = [
@@ -1009,6 +1032,21 @@ priv const STRUCK_TEXTS: [str; 16] = [
     LEVEL_TEXT,
 ]
 
+priv const BASSGUITAR_TEXTS: [str; 12] = [
+    "Four strings reach down to E, five add a low B below it. Start with 4 strings.",
+    "How the bass is played: Fingers are round, Pick is crisp, Slap and Pop bite, Auto slap slaps hard notes, and Key switches lets C0 to D#0 choose.",
+    "Where the pickup sits along the string. Low values are closer to the bridge and growl; high values are warmer and rounder. Start at 18%.",
+    "The passive knob on the bass. Down rolls off the top for a warm sound, up opens it up; start at 65%.",
+    "Smooth flatwound strings are dark and warm; ribbed roundwound strings are brighter and bite more.",
+    "How worn the strings are. New ones ring bright and crisp; old ones lose their edge and sound mellow. Start at 20%.",
+    "Rests the hand lightly near the bridge to shorten the notes and give them a thud. Leave it at 0% for open playing.",
+    "What happens when a new note overlaps one already ringing on the same string: Hammer-on pulls cleanly to the next note, Slide glides there.",
+    "How long the note takes to move to the next pitch when Overlap is set to Slide. Short is quick, long is slow; start at 65 ms.",
+    "The small scrape and click of fingers and frets. Down to 0% removes it completely; start at 25%.",
+    "How long an open note rings before it fades away. Short suits tight parts, long holds slow lines; start at 3.8 s.",
+    LEVEL_TEXT,
+]
+
 priv const EKEYS_TEXTS: [str; 16] = [
     "A struck metal tine, a flat reed, or a plucked string that damps quickly when you lift the key."
     "Harder strikes bring out more of the high ringing tones, especially on loud notes."
@@ -1438,6 +1476,17 @@ priv const HOLD_TEXTS: [str; 3] = [
     "What keeps sounding after you let go: a chord until you play the next one, each key until you press it again, or only a low note along with your keys.",
     "Only keys below this one hold, so the other hand plays freely above it. At the top, G9, every key holds.",
     "The low note that sounds along while you hold keys down. It counts only when Kind of hold is Fixed bass note.",
+]
+
+priv const BASSPLAYER_TEXTS: [str; 8] = [
+    "Which kind of bass line plays: Roots, Root and fifth, Octaves, Walking, Off the beat, With the kick, or Held.",
+    "Lowest MIDI key the bass line plays.",
+    "Highest MIDI key the bass line plays.",
+    "On lets the held chord notes pass through too; off leaves only the bass line.",
+    "How busy the bass line is: lower leaves more space, higher plays more beats.",
+    "How strictly the line sticks to chord roots and tones instead of passing steps.",
+    "Song chords when available follows the song's harmony; Held keys follows only what you hold.",
+    "How hard the bass notes play relative to your held chord.",
 ]
 
 priv const ORNAMENT_TEXTS: [str; 11] = [
@@ -1945,6 +1994,33 @@ priv const STRUMMED_TEXTS: [str; 20] = [
     LEVEL_TEXT,
 ]
 
+priv const SECTION_TEXTS: [str; 24] = [
+    "How they play: long strokes, short ones, plucked with a finger, or trembling with quick small strokes.",
+    "How many people play each note. One is a soloist; from 5 on it sounds like a group. More costs hardly more time.",
+    "Which instruments play. All, by key gives each note to the group that suits its height.",
+    "Shares a chord out among the groups, as an orchestra does, so that it does not get louder with each note.",
+    "How strongly they bow. Up is louder and brighter. The wheel and pressure on the keys go on from here to the strongest.",
+    "How much of the bright upper tones is heard. Down is soft and veiled, up cuts through a mix; start at 0.5.",
+    "How far the pitch swings to and fro. At 0 they play straight; start near 14 cents.",
+    "How quickly the vibrato swings. Slow is calm, fast is nervous; start near 5.4 Hz.",
+    "How long a note is held before its vibrato begins. Short notes then stay straight.",
+    "How far apart the players are in pitch. A little sounds like many people, a lot like an old tape; start near 9 cents.",
+    "How far apart the players begin. Up gives softer, wider starts; start near 22 ms.",
+    "How long a note that overlaps the one before slides up or down to its own pitch. Start near 0.05 s.",
+    "Plays one note at a time. Notes that overlap are then one long stroke that slides from key to key.",
+    "What chooses the way of playing: the setting Playing, the four low keys from C0 to D#0, or strength. Then soft notes are plucked, the hardest are short, and the others follow Playing.",
+    "How long a short stroke lasts. It ends by itself, however long you hold the key.",
+    "How long a plucked string rings. Low strings ring longer, high ones shorter; start near 0.9 s.",
+    "How many small strokes the bow makes in a second when they tremble. Start near 12 Hz.",
+    "The rough sound of the bow hair on the string, most at the start of a stroke. A little sounds real; start at 0.25.",
+    "How much of the wooden body is heard: the warm and the nasal parts of the sound. Down is closer to a synthesizer.",
+    "How far apart the players and the groups sit, from violins on the left to basses on the right. At 0 all are in the middle.",
+    "How long a long or trembling note takes to reach its full level. Up swells gently; start near 0.09 s.",
+    "How long a long or trembling note takes to die away after you let go of the key. Start near 0.25 s.",
+    VELOCITY_TEXT,
+    LEVEL_TEXT,
+]
+
 priv const REEDBOX_TEXTS: [str; 15] = [
     "Chooses which set of reeds speaks together, from a single clarinet reed to accordion, harmonica and melodica.",
     "How far apart the two middle reeds are tuned. Higher gives a livelier shimmer; start at 12 cents.",
@@ -1961,5 +2037,31 @@ priv const REEDBOX_TEXTS: [str; 15] = [
     "How long a note takes to die away after you let go of the key. Up rings on longer; start near 0.12 s.",
     "How much harder key strikes push the bellows for louder, brighter notes. Start near 0.62.",
     LEVEL_TEXT,
+]
+
+priv const PIPES_TEXTS: [str; 23] = [
+    "Deep stopped flute pipes one octave below the key you press.",
+    "The main foundation pipes at the pitch of the key you press.",
+    "Warm, hollow flute pipes at the pitch of the key you press.",
+    "Bright principal pipes one octave above the key you press.",
+    "Clear open flute pipes one octave above the key you press.",
+    "Pipes sounding an octave and a fifth above the key, adding brightness.",
+    "Crisp high principal pipes two octaves above the key.",
+    "Pipes sounding two octaves and a major third above the key for reedy colour.",
+    "Four high chorus ranks that add sparkle and lift to full chords.",
+    "Bold brassy reed pipes at the pitch of the key.",
+    "Dark reed pipes one octave below the key, strong in the bass.",
+    "Soft, singing reed pipes with a gentle nasal voice.",
+    "Level of the brief breathy puff heard just as a pipe begins to speak.",
+    "How much the pitch dips slightly when heavy chords pull a lot of wind.",
+    "How deeply the wind pressure gently waves up and down.",
+    "How fast the wind pressure waves up and down each second.",
+    "How wide the shutters of the swell box stand open. Move the wheel to sweep them live.",
+    "Joins the bass pedal pipes and the upper stops across the whole keyboard.",
+    "When Coupled is off, keys below this one play only the deep 16-foot pipes.",
+    "How long a pipe takes to reach full volume after you press a key.",
+    "How long a pipe takes to fade out after you let go of a key.",
+    LEVEL_TEXT,
+    "With Coupled off, keys from here up play the flutes, Twelfth, Tierce and Vox humana. The lower manual plays Principal, Octave, Super, Mixture and Trumpet.",
 ]
 

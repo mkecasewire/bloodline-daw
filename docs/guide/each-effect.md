@@ -435,6 +435,27 @@ strongly it is heard: raise it slowly before a drop.
 
 Each start from the same place in the song sounds the same, and so does an export.
 
+## Crowd: one voice becomes many people
+
+Add **Crowd**, under **Split, buses and more**, to a voice, a clap or a stamp. It makes 4 to 32 people of it. Each one has a throat, a
+place and a distance of their own, comes in a little late, and changes slightly all the time.
+
+- **How many** sets their number. The loudness stays the same.
+- **How together** goes from a pub at 0 to a trained choir at 100.
+- **Men or women** makes the throats longer or shorter. The notes stay as they are sung.
+- **How far away** moves the whole group, up to 60 metres. Further away it is duller and narrower.
+- **Mix** at a third puts a choir behind a voice. At 100 only the crowd is left.
+
+To make a stadium clap from one clap:
+
+1. Put one dry clap on a track and add **Crowd**.
+2. Choose the sound **One clap becomes a hundred**.
+3. Lower **How together** until it is as loose as you want it, and raise **How far away** for a larger place.
+4. Add **Space** or **Reverb** after it, and let the clap repeat in time with the song.
+
+Record or copy the clap two or three times with small differences, and the crowd sounds larger still. The same place in the song always
+sounds the same, and so does an export.
+
 ## Room: put a track in a real room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**

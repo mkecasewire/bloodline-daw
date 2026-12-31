@@ -1,0 +1,15 @@
+namespace catalog
+
+test "bass guitar params, choices, help text, groups and presets are valid" {
+    assert BASSGUITAR == 132 && is_instrument(BASSGUITAR)
+    assert kind_name(BASSGUITAR) == .Some("Bass guitar")
+    assert sample_count(BASSGUITAR) == 0
+    assert param_count(BASSGUITAR) == BG_PARAMS && BG_PARAMS == 12
+    assert param(BASSGUITAR, BG_PARAMS) is .None && param(BASSGUITAR, std.u32.MAX) is .None
+    assert BG_STRINGS_LIST.len() == 2 && BG_PLAYS.len() == 6 && BG_WINDINGS.len() == 2 && BG_OVERLAPS.len() == 2
+    assert preset_count(BASSGUITAR) >= 16
+    check_patches(BASSGUITAR)
+    for p in params(BASSGUITAR) { assert !p.name.is_empty() && p.accepts(p.default) }
+    for i in 0..BG_PARAMS { assert explain(BASSGUITAR, i).is_some() }
+    for i in 0..preset_count(BASSGUITAR) { assert sound_group(BASSGUITAR, i) == "Bass" }
+}

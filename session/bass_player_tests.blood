@@ -1,0 +1,47 @@
+namespace session
+
+test "bass player follows a real kick in the plan, hand and matching launcher row" {
+    let s = fixture()
+    assert s.set_bpm(120.0)
+    assert s.set_instrument(1, catalog.DRUMS).is_some()
+    assert s.set_instrument(2, catalog.SYNTH).is_some()
+    assert s.add_effect(1, catalog.NOTE_LENGTH, 0).is_some()
+    let bass = s.add_effect(2, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert s.set_device_param(bass, catalog.BASS_STYLE, 5.0)
+    let hit = tune([(0.75, 0.25, 36), (1.25, 0.25, 38)])
+    let chord = tune([(0.0, 4.0, 60)])
+    assert s.add_note_clip(1, "", 0.0, 4.0, hit).is_some()
+    assert s.add_note_clip(2, "", 0.0, 4.0, chord).is_some()
+    let row = s.add_row("A") ?? 0
+    let other = s.add_row("B") ?? 0
+    assert s.set_cell_notes(row, 2, "Bass", 4.0, chord).is_some()
+    assert s.set_cell_notes(other, 1, "Other", 4.0, hit).is_some()
+    assert s.set_cell_notes(row, 1, "Kit", 4.0, tune([(1.5, 0.25, 35)])).is_some()
+    let words = s.note_effect_words(2)
+    assert words[words.len() - 4..words.len()].to_vec() == [notefx.SONG_KICK.to_f64(), 1.0, 0.75, 1.0]
+    let rows = note_rows(s.lists, s.project(), Take {}, s.project().heard_ends())
+    assert [r[0] for r in rows[1]] == [0.375]
+    let cells = cell_rows(s.lists, s.project(), Take {})
+    assert [r[0] for r in cells[0]] == [1.5]
+    assert s.set_track_mute(1, true)
+    assert !s.note_effect_words(2).contains(notefx.SONG_KICK.to_f64())
+    assert note_rows(s.lists, s.project(), Take {}, s.project().heard_ends())[1].is_empty()
+    assert cell_rows(s.lists, s.project(), Take {})[0].is_empty()
+}
+
+test "a bass freeze keeps kick timing without mixing in the kit" {
+    let s = fixture()
+    assert s.set_instrument(1, catalog.DRUM_SYNTH).is_some()
+    assert s.set_instrument(2, catalog.SYNTH).is_some()
+    let bass = s.add_effect(2, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert s.set_device_param(bass, catalog.BASS_STYLE, 5.0)
+    assert s.add_note_clip(1, "", 0.0, 4.0, tune([(0.75, 0.25, 36)])).is_some()
+    assert s.add_note_clip(2, "", 0.0, 4.0, tune([(0.0, 4.0, 60)])).is_some()
+    let w = part_plan(s, Part.Track { id: 2 })
+    assert w[8] == 3.0 && w[16] == 2.0
+    let start = w.len() - 8
+    assert w[start] == 0.75 && w[start + 2] < 60.0
+    let id = tone(mut s, 5.0)
+    assert s.freeze([(2, id)]) && s.outdated() == 0
+    assert s.set_track_mute(1, true) && s.outdated() == 1
+}

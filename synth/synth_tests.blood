@@ -112,6 +112,7 @@ priv fn pure(kind: u32) -> Instrument {
         set_all(mut i, [(catalog.STRUM_BODY, 0.0), (catalog.STRUM_FINGERS, 0.0), (catalog.STRUM_WIDTH, 0.0), (catalog.STRUM_DETUNE, 0.0), (catalog.STRUM_PICK, 0.0), (catalog.STRUM_BRIGHT, 0.0)])
         return i
     }
+    if kind == STRINGS_SECTION { return still_section(48_000.0, []) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == REEDBOX {
         let i = make(REEDBOX, 48_000.0)
@@ -152,6 +153,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
+    if kind == STRINGS_SECTION { return catalog.SECTION_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
     if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }
