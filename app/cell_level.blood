@@ -36,7 +36,7 @@ pub fn Model.press_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64,
     let (left, span) = m.strip_view(x)
     let rate = x.rate(m.bpm())
     let found: Option<u64> = .None
-    let least = m.reach(DOT_PX, 18.0)
+    let least = m.reach(DOT_PX, FINGER_PX)
     for k in shown_points(c) {
         let far = std.f64.max(std.f64.abs((c.line[k].at * rate - left) / span - at) * WINDOW_W, std.f64.abs(y * WINDOW_H - level_y(c.line[k].level, WINDOW_H)))
         if far <= least { least = far; found = .Some(k) }

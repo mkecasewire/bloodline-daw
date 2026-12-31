@@ -70,7 +70,7 @@ pub fn Model.grab_detail(m: Model, x: f64, y: f64) -> Grab {
     let .Some(id) = m.detail_clip() else { return .None }
     let .Some(c) = m.song.clip(id) else { return .None }
     let top = m.h - m.status_h() - DETAIL_H + 1.0 + DETAIL_RULER_H
-    let reach = m.reach(GRIP, 20.0)
+    let reach = m.reach(GRIP, FINGER_PX)
     if !m.beat_marks && y >= top && y < top + 2.0 * reach && !m.has_notes(c) {
         let (a, b) = detail_handles(m, c)
         if std.f64.abs(x - DETAIL_X - a) <= reach { return .DetailFade { clip: id, right: false } }

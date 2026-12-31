@@ -377,7 +377,8 @@ const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 // Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
-// after U+0001 (app/access.blood): `slider`, percent, text and what it does, or `clip`.
+// after U+0001 (app/access.blood): `slider`, percent, text and what it does, `clip`,
+// or `drawn`, a picture to draw on.
 export function controlRole(value) {
   if (!value?.startsWith('\u0001')) return { value }
   const [, kind, now, text, about] = value.split('\u0001')
@@ -1389,6 +1390,8 @@ export async function start(opts = {}) {
     let using = 'mouse', holding = 0
     // Whether a finger or a pen holds something. Until it lets go, nothing else moves the pointer of the app.
     let held = false
+    // Whether a finger was held still: what it was on stays under the pointer, and so its hint, until the next touch.
+    let resting = false
     const at = e => {
       const pt = readPoint(e)
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
@@ -1399,9 +1402,13 @@ export async function start(opts = {}) {
     }
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
-      if (zone === ZONE.press) return zone
-      const slider = controlsAt({ x, y }).find(c => c.value?.startsWith('\u0001slider'))
-      return !slider ? zone : slider.rect[2] >= slider.rect[3] ? ZONE.sideways : ZONE.upright
+      if (zone === ZONE.press || zone === ZONE.pad) return zone
+      const controls = controlsAt({ x, y })
+      const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
+      if (!slider) return controls.some(c => c.value?.startsWith('\u0001drawn')) ? ZONE.hold : zone
+      const [, , wide, high] = slider.rect
+      // A knob with its name may be wider than high, and turns up and down all the same.
+      return wide < high ? ZONE.upright : wide < 2 * high ? ZONE.hold : ZONE.sideways
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1442,6 +1449,10 @@ export async function start(opts = {}) {
         } else if (name === 'up') send(ev.up, mods | (e.button === 2 ? 1 << 16 : 0), px, py)
         else if (name === 'cancel') send(ev.cancel)
         else if (name === 'menu') {
+          if (e.pointerType === 'touch') {
+            resting = true
+            send(ev.move, mods, px, py)
+          }
           send(ev.down, mods | 1 << 16, px, py)
           send(ev.up, mods | 1 << 16, px, py)
         } else if (name === 'scroll') turn(x, y, a, b)
@@ -1460,16 +1471,18 @@ export async function start(opts = {}) {
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {
         stopGlide()
+        if (resting) send(ev.move, 0, -16, -16)
+        resting = false
         event.zone = pen ? tell('pen', pt.x, pt.y) : zoneAt(pt.x, pt.y)
         clearTimeout(holding)
         holding = setTimeout(() => act(gesture({ type: 'time', t: e.timeStamp + HOLD_MS + 1 }), e), HOLD_MS)
         try { surface.setPointerCapture(e.pointerId) } catch {}
       }
       act(gesture(event), e)
-      // Nothing stays lit where the finger was.
+      // Nothing stays lit where the finger was, unless it rested there to read the hint.
       if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown && !ui.dead) {
         tell('lifted', pt.x, pt.y)
-        send(ev.move, 0, -16, -16)
+        if (!resting) send(ev.move, 0, -16, -16)
       }
       return true
     }

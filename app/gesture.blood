@@ -38,7 +38,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
         return grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
     }
-    .Lane
+    if m.fingers.now && y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) < 26.0 { grab_beside(m, track, x - m.timeline_x()) } else { .Lane }
 }
 
 /// What is under a point of a track's header.
@@ -47,13 +47,27 @@ pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
     if y >= m.lanes_y() + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
 }
 
+// The end of a clip that a finger beside it, at the height of its name strip, is near enough to.
+priv fn grab_beside(m: Model, track: u32, x: f64) -> Grab {
+    let near = FINGER_PX
+    let best: Grab = .Lane
+    for c in m.song.project().clips {
+        if c.track != track { continue }
+        for right in [false, true] {
+            let off = if right { x - m.x_of(c.end(m.bpm())) } else { m.x_of(c.start) - x }
+            if off >= 0.0 && off <= near { near = off; best = .Edge { clip: c.id, right } }
+        }
+    }
+    best
+}
+
 // `x` counts from the timeline's left edge, `y` from the clip's top. All of a folded clip is its name strip.
 priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Grab {
     let from = m.x_of(c.start)
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
     // A finger reaches further than the name strip and the handles, which stay as small as they are.
-    let corner = std.f64.min(m.reach(CORNER_PX, 20.0), wide / 4.0)
+    let corner = std.f64.min(m.reach(CORNER_PX, FINGER_PX), wide / 4.0)
     if !folded && !m.has_notes(c) && wide >= FADES_W && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
         let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
         let (a, b) = fade_ends(m, c, blends)
@@ -62,7 +76,7 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     }
     if grab_level(m, c, x, y, false) is .Some(g) { return g }
     let head = folded || y < m.reach(CLIP_HEAD_H, 26.0)
-    let edge = std.f64.min(if head { m.reach(EDGE_PX, 18.0) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
+    let edge = std.f64.min(if head { m.reach(EDGE_PX, FINGER_PX) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
     if !head && grab_fade_line(m, c, x, y) is .Some(g) { return g }
@@ -122,7 +136,7 @@ pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
     let from = m.x_of(p.loop_start) + m.timeline_x()
     let to = m.x_of(p.loop_end) + m.timeline_x()
-    let reach = m.reach(EDGE_PX, 16.0)
+    let reach = m.reach(EDGE_PX, FINGER_PX)
     if x < from - reach || x > to + reach { return .Ruler }
     let edge = std.f64.min(reach, (to - from) / 4.0)
     if x < from + edge { return .LoopEnd { right: false } }

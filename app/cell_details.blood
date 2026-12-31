@@ -296,7 +296,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         if lined { draw_cell_line(mut v, m, x, left, zoom, from, to) }
         let clear = invisible(mut v)
         v.button_box("press", "Part that plays", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        v.describe(0, "From ${session.position_text(offset, m.bars())}, ${short_number(dur, 2)} beats")
+        describe_drawn(mut v, 0, "From ${session.position_text(offset, m.bars())}, ${short_number(dur, 2)} beats")
         for end in [false, true] { for (key, later) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: end }, part_msg(.Step { later, end }))
         } }

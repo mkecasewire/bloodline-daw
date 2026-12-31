@@ -137,7 +137,7 @@ priv fn level_row(mut v: ui.View<Msg>, c: Clicks) {
             block(mut v, (SLIDE_W - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", "Metronome level", .Fill, .Fill, clear, Msg.Click { msg: .LetGo })
-            v.describe(0, text)
+            describe_slider(mut v, at, text)
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Click { msg: .Nudge { up } }) }
             v.on_input(|move x| {
                 let slide = Msg.Click { msg: .Slide { at: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() } }

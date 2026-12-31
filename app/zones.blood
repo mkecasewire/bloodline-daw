@@ -875,7 +875,7 @@ priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
         } }
         let clear = invisible(mut v)
         v.button_box("press", "Map of the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
-        v.describe(0, map_words(m))
+        describe_drawn(mut v, 0, map_words(m))
         for (key, keys, velocity) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, 1), (.Down, 0, -1)] {
             v.on_key(key, ui.Mods {}, Msg.Zones { msg: .Shift { keys, velocity } })
             v.on_key(key, ui.Mods { shift: true }, Msg.Zones { msg: .Shift { keys: 12 * keys, velocity: 10 * velocity } })
@@ -930,6 +930,7 @@ priv fn draw_zone_keys(mut v: ui.View<Msg>, m: Model) {
         }
         let clear = invisible(mut v)
         v.button_box("press", "Keys to hear the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
+        describe_drawn(mut v, 0, "")
         v.on_input(|move e| { zones_pointer(m, e, 1) })
     }
 }
@@ -975,7 +976,7 @@ priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
             }
             let clear = invisible(mut v)
             v.button_box("press", "Recording of the zone", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
-            v.describe(0, "From ${field_text(m, .Start)} to ${field_text(m, .End)}")
+            describe_drawn(mut v, 0, "From ${field_text(m, .Start)} to ${field_text(m, .End)}")
             v.on_input(|move e| { zones_pointer(m, e, 2) })
         }
         v.row("loop", ui.Box { h: px(FIELD_H), gap: 6.0, align: .Center }) { mut v =>
