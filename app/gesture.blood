@@ -276,8 +276,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     }
 }
 
-// Selects the clip that was pressed. Shift takes all up to it and Ctrl only adds it. Its twins on joined tracks come along unless
-// it is taken alone.
+// Selects the clip that was pressed. Shift takes all up to it and Ctrl only adds it. With Alt it goes without its twins.
 priv fn pick_more(mut m: Model, clip: u32, shift: bool, cmd: bool, alone: bool, was_picked: bool) {
     let from = if shift && !was_picked { m.lead_clip() ?? 0 } else { 0 }
     pick_clip(mut m, clip, shift || cmd, was_picked)
