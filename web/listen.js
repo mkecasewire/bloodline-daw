@@ -1,5 +1,6 @@
 // One disposable worker per job. It asks for a range only after processing the
 // previous one. The caller can keep using its original audio, even after abort.
+import { workerFault } from './late.js'
 let busy = false
 
 async function run(kind, { channels, rate }, progress = () => {}, signal, method) {
@@ -21,7 +22,7 @@ async function run(kind, { channels, rate }, progress = () => {}, signal, method
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason)
       signal?.addEventListener('abort', abort, { once: true })
-      worker.onerror = (event) => reject(Error(event.message || 'Could not run the analysis worker'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessageerror = () => reject(Error('Could not read the analysis result'))
       worker.onmessage = ({ data }) => {
         try {

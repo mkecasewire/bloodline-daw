@@ -1,7 +1,13 @@
+// Run after `node tools/build.mjs engine`: node --test web/my-sounds.test.mjs
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { packSounds } from './sound-file.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
+import { instantiate } from './wasm.js'
+import { convertChannels } from './wav.js'
+
+const engine = instantiate(await WebAssembly.compile(await readFile(new URL('../dist/engine.wasm', import.meta.url))))
 
 const bytes = (value) => new TextEncoder().encode(JSON.stringify(value))
 const parse = (json) => JSON.parse(new TextDecoder().decode(json))
@@ -120,6 +126,7 @@ function page(recordings = new Map()) {
     download: (blob, name) => at.files.push(Object.assign(blob, { name })),
     make: async (job) => at.made.push(job) && { channels: [new Float32Array(9), new Float32Array(9)] },
     rate: () => 24000,
+    engine: async () => engine,
     preview: () => ({ select: (id) => at.played.push(id), play: () => at.played.push('play'), stop: () => at.played.push('stop') }),
     select: () => at.played.push('back'),
   })
@@ -282,6 +289,7 @@ test('a sound of an open file is played at the rate of the output, and one that 
   const late = at.sounds.hear()
   await Promise.all([late, at.sounds.hear()])
   assert.deepEqual(at.made.map(({ rate, samples }) => [rate, samples[0][0], samples[0][1][0].length]), [[24000, 1, 200], [24000, 1, 200]])
+  assert.deepEqual(at.made[0].samples[0][1], await convertChannels(engine, tone(0.5).channels, 48000, 24000))
   assert.deepEqual(at.played, [-(2 ** 31) - 1, 'play'])
   const id = at.sounds.playing()
   assert.equal(at.sounds.sample(id).channels.length, 2)

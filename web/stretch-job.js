@@ -2,6 +2,7 @@
 import { DRUMS, VOICE, TAPE, openStretch, join } from './stretch-loop.js'
 import { loadEngine } from './audio.js'
 import { instantiate, warp } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** Render just the selected range, keeping the recording's sample rate and channel count. */
 export function stretchClip(engine, { settings: { ratio, semitones, mode = 0 }, rate, channels, offset, dur }, module) {
@@ -41,7 +42,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
     try {
       const { mode } = data.settings
       const special = mode === DRUMS || mode === VOICE
-      const module = special ? await WebAssembly.compile(await (await fetch(new URL('./stretch.wasm', import.meta.url))).arrayBuffer()) : null
+      const module = special ? await WebAssembly.compile(await (await fetchPart(new URL('./stretch.wasm', import.meta.url))).arrayBuffer()) : null
       const engine = special ? null : instantiate(await WebAssembly.compile(await loadEngine()))
       postMessage({ progress: 0.1 })
       const result = stretchClip(engine, data, module)

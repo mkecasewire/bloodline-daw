@@ -84,6 +84,7 @@ import { library } from './references.js'
 import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
+import { zipSamples } from './save-files.js'
 import { openSettings } from './settings.js'
 import { createWayBack, timeOf } from './settings-before.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
@@ -105,8 +106,8 @@ import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pul
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
-import { late, tool } from './late.js'
-import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
+import { arrive, fetchPart, late, tool, workerFault } from './late.js'
+import { createKeptExports, LONGEST_S, shrink, tempoOf } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
@@ -328,6 +329,8 @@ const EFFECT = {
   exportPicture: 226,
   keepStandIns: 220,
   keepViews: 251,
+  saveFiles: 430,
+  keepFolded: 431,
   launch: 154,
   setList: 272,
   stageView: 330,
@@ -408,6 +411,10 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings(undefined, () => show('Your last change to the settings was not stored, because the browser has no storage space left for them. It lasts until you close this page.'))
 const trackViews = openTrackViews(settings)
+// Which tracks are folded, and the gaps in the recordings: three numbers each, as `app_use_gaps` takes them.
+const foldedTracks = openTrackViews(settings, 'foldedTracks')
+const recordingGaps = openTrackViews(settings, 'recordingGaps')
+const keptWithSong = [trackViews, foldedTracks, recordingGaps]
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
@@ -417,7 +424,7 @@ let guideReady
 /** Shows the text about a fault. The guide tells which words of a message are no names. */
 async function tellFault() {
   const [{ faultText, guideWords, openFault, textsOf }, html] = await Promise.all([
-    import('./fault-report.js'),
+    arrive(() => import('./fault-report.js')),
     fetch('./guide.html').then((response) => (response.ok ? response.text() : ''), () => ''),
   ])
   const project = await Promise.resolve(ui && !appFailed ? projectJson(ui.handle) : store.project()).catch(() => null)
@@ -754,7 +761,7 @@ const findPitch = tool(show, async () => (await import('./clip-pitch.js')).creat
 const findLoop = tool(show, async () => (await import('./find-loop.js')).createFindLoop({ ui: () => ui, store }))
 const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store }))
 const lendSound = tool(show, async () => (await import('./sample-lend.js')).createSampleLend({ ui: () => ui, store }))
-const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store }), 'stop')
+const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store, report: show }), 'stop')
 // Not loaded late: what is dropped on the panel is gone after the event.
 const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
 const ownTables = createOwnTables({
@@ -959,7 +966,7 @@ const stretches = createStretches({
 /** Compiled once, for all workers. */
 async function loadStretch() {
   try {
-    const response = await fetch(new URL('./stretch.wasm', import.meta.url))
+    const response = await fetchPart(new URL('./stretch.wasm', import.meta.url))
     if (!response.ok) throw Error(`stretch.wasm could not be loaded (${response.status})`)
     return await WebAssembly.compile(await response.arrayBuffer())
   } catch (error) {
@@ -1170,7 +1177,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
     lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
     ui.wake()
   },
-  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove },
+  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove, tempo: () => tempoOf(readPlan()) },
   position: () => songPosition,
   pickFile: (multiple = false) => new Promise((resolve) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
@@ -1237,6 +1244,7 @@ const mySounds = createMySounds({
   download,
   make: renderPart,
   rate: () => audio.sampleRate(),
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
@@ -1823,7 +1831,9 @@ try {
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
-  startOffline(offerUpdate, updateNotice)
+  // The first visit stores all files for use without a network. Play needs the engine before the others.
+  if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
+  else startOffline(offerUpdate, updateNotice)
   tellNews(!!saved)
   settle(resumeMidi())
   settle(controls.resume().then(ok => {
@@ -1856,7 +1866,9 @@ try {
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   document.getElementById('opening')?.remove()
-  show(`Bloodline could not start: ${error.message}`)
+  const text = `Bloodline could not start: ${error.message}`
+  offers.set(text, ['Reload', () => location.reload()])
+  show(text)
 }
 
 if (openingError) storageProblem(openingError)
@@ -2089,7 +2101,7 @@ function perform(effect, argument) {
     case EFFECT.songVideo: {
       const { exports, handle } = ui
       const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
-      return settle(import('./song-video.js').then(({ openSongVideo }) => openSongVideo({
+      return settle(arrive(() => import('./song-video.js')).then(({ openSongVideo }) => openSongVideo({
         info, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
         fileName: (name) => exportFilename(name, 'wav').slice(0, -4),
       })))
@@ -2248,7 +2260,7 @@ function perform(effect, argument) {
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await exportPlan()))
     case EFFECT.mixJob:
-      return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
+      return enqueue(async () => (await arrive(() => import('./mixes.js'))).runMixJob(mixHost))
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
         'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
@@ -2297,7 +2309,7 @@ function perform(effect, argument) {
     case EFFECT.showSheet: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
-      return bytes.length && settle(import('./sheet-view.js').then((script) => {
+      return bytes.length && settle(arrive(() => import('./sheet-view.js')).then((script) => {
         sheetView = script
         script.showSheet(JSON.parse(new TextDecoder().decode(bytes)), (letter) => {
           exports.app_sheet_paper(handle, letter)
@@ -2319,12 +2331,12 @@ function perform(effect, argument) {
       return hold.replace('Making a new song…', (wanted) => newSong(argument, wanted))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
-    case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
+    case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
-    case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
+    case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
-    case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
+    case EFFECT.tuner: return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
@@ -2385,12 +2397,14 @@ function perform(effect, argument) {
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.keepViews:
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
+    case EFFECT.keepFolded: return foldedTracks.keep(store.song(), [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_folded(ui.handle, ptr, length))])
+    case EFFECT.saveFiles: return enqueue(savePickedFiles)
     case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.stageView:
       return settle(stageView.show(argument === 1))
     case EFFECT.setList:
-      return settle(import('./setlist.js').then((script) => {
+      return settle(arrive(() => import('./setlist.js')).then((script) => {
         setList = script
         return script.openSetList({
           settings, store, context: audio.context, loadEngine,
@@ -3295,14 +3309,19 @@ function showMeasured(kind, values) {
 
 /** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
 async function importSample(name, { rate, channels }, begun = () => {}) {
+  return importParts(name, { rate, sides: channels.length, frames: channels[0].length, parts: chunks(channels) }, begun)
+}
+
+/** The same from `parts`, which gives `{ parts }` one after the other, each with the next frames of all sides. */
+async function importParts(name, { rate, sides, frames, parts: all }, begun = () => {}) {
   const { exports, handle } = ui
   const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
-    exports.app_import_begin(handle, ptr, length, rate, channels.length, channels[0].length),
+    exports.app_import_begin(handle, ptr, length, rate, sides, frames),
   )
   if (!id) throw Error('it is empty or too short, or the project is full')
   begun(id)
   try {
-    for (const { parts } of chunks(channels)) {
+    for await (const { parts } of all) {
       // Mono goes in twice, so both slices always have the same length.
       const fed = lend(exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) =>
         exports.app_import_feed(handle, id, left, n, right, m),
@@ -3713,6 +3732,7 @@ async function keepTake() {
   try {
     await importTake(mine, rate, channels, made)
     if (!endTake(made.map(([id]) => id), recording)) show('Not every recording fitted on its track. You find them under Project audio.')
+    keepGaps(made.map(([id]) => id), recording)
     await keepRecordings(made)
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -3722,6 +3742,16 @@ async function keepTake() {
     }
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
   }
+}
+
+/** Remembers where sound is missing in new recordings, and has their clips show it. */
+function keepGaps(ids, { rate, gaps }) {
+  if (!gaps.length) return
+  const rows = ids.flatMap((id) => gaps.flatMap(({ at, frames }) => [id, at / rate, frames / rate]))
+  if (!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))) return
+  recordingGaps.keep(store.song(), [...recordingGaps.of(store.song()), ...rows])
+  status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Takes, goes from one to the next.')
+  ui.wake()
 }
 
 /** Imports the sound of each track of a take, and adds `[id, sample]` of it to `made`. */
@@ -3771,13 +3801,20 @@ async function stackPieces() {
   const made = []
   try {
     const all = []
-    for (const id of ids) all.push(await store.sample(id))
-    const { rate } = all[0]
+    for (const id of ids) {
+      const info = await store.sampleInfo(id)
+      if (!info) throw Error('a piece is missing from storage')
+      all.push({ ...info, id })
+    }
     let pass = 0
     for (let i = 0; i < tracks; i++) {
-      const { channels, frames } = stackTakes(all.filter((_, k) => k % tracks === i).map((one) => one.channels))
-      pass = frames / rate
-      made.push([await importSample(`Takes ${new Date().toLocaleTimeString()}`, { rate, channels }), { rate, channels }])
+      const takes = stackTakes(all.filter((_, k) => k % tracks === i))
+      const { rate, sides, frames, chunkFrames } = takes
+      pass = takes.pass / rate
+      const parts = async function* () {
+        for (let at = 0; at * chunkFrames < frames; at++) yield { parts: (await takes.readChunk(at, store.sample)).map((data) => data.subarray(0, frames - at * chunkFrames)) }
+      }
+      made.push([await importParts(`Takes ${new Date().toLocaleTimeString()}`, { rate, sides, frames, parts: parts() }), takes])
     }
     if (!lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) => ui.exports.app_wait_stack(ui.handle, ptr, length, pass))) throw Error('there is no room for them')
     ui.wake()
@@ -3789,12 +3826,12 @@ async function stackPieces() {
   await keepRecordings(made, false)
 }
 
-/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed, which `ends` forgets. Resolves to whether the song was saved. */
+/** Stores recordings, `[id, sample]` each, with their project. A sample is whole or has a `readChunk`, as `stackTakes` makes it. Only then is the copy for a crash no longer needed, which `ends` forgets. Resolves to whether the song was saved. */
 async function keepRecordings(made, ends = true) {
   storing++
   try {
     // Asked for all at once, so that the engine and the preview, which read them now, find every one. They are written in turn.
-    await Promise.all(made.map(([id, sample]) => store.putSample(id, sample)))
+    await Promise.all(made.map(([id, sample]) => sample.readChunk ? store.putSampleChunks(id, sample) : store.putSample(id, sample)))
   } finally {
     storing--
   }
@@ -3919,7 +3956,7 @@ async function openVital(found, [x, y], signal) {
   const { exports, handle } = ui
   status(found.length === 1 ? `Reading ${found[0].path}…` : `Reading ${found.length} sounds…`)
   try {
-    const { MAX_SOUNDS } = await import('./vital.js')
+    const { MAX_SOUNDS } = await arrive(() => import('./vital.js'))
     const { sounds, waves } = await ask(new URL('./vital-worker.js', import.meta.url), { files: found.slice(0, MAX_SOUNDS).map(({ file }) => file) })
     if (signal.aborted || handle !== ui.handle) return
     lend(exports, [new TextEncoder().encode(JSON.stringify(sounds)), waves], (...slices) => exports.app_vital_open(handle, ...slices, x, y))
@@ -4018,7 +4055,7 @@ async function loadDemo(turn = demoTurn) {
   let importError = null
   try {
     const rate = audio.sampleRate()
-    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), import('./demo-worker.js')])
+    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), arrive(() => import('./demo-worker.js'))])
     if (!isCurrent()) return
     const url = new URL('./demo-worker.js', import.meta.url)
     const pool = startDemoPool({
@@ -4501,6 +4538,20 @@ const hydrogen = tool(show, async () => (await import('./hydrogen.js')).connectH
 // The controller of the REAPER project that is being saved.
 let reaperSave = null
 
+/** Saves the files selected in Project audio, as WAV files in one ZIP. */
+async function savePickedFiles() {
+  const files = JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_files_to_save(ui.handle, ptr, length))) || '[]')
+  status('Saving the files…')
+  try {
+    const { file, missing } = await zipSamples(files, (id) => store.sample(id))
+    download(file, `${fileTitle(songTitle(ui.handle)) || 'Bloodline'} audio.zip`)
+    status(missing.length ? `Saved ${files.length - missing.length} of ${files.length} files. Their audio is missing: ${missing.join(', ')}.` : `Saved ${files.length} files.`)
+  } catch (error) {
+    status('')
+    show(`The files were not saved: ${error.message}`)
+  }
+}
+
 async function saveReaperProject() {
   const { exports, handle } = ui
   const abort = new AbortController()
@@ -4516,7 +4567,7 @@ async function saveReaperProject() {
   stopped.catch(() => {})
   let heard
   try {
-    const { savedNote, saveReaper } = await import('./reaper-export.js')
+    const { savedNote, saveReaper } = await arrive(() => import('./reaper-export.js'))
     await Promise.race([stopped, songReady(true)])
     // From here to the first render nothing may wait, so that the file is the song at one moment.
     const rate = audio.sampleRate()
@@ -4562,7 +4613,7 @@ async function saveAafSession() {
   stopped.catch(() => {})
   let heard
   try {
-    const [{ saveAaf }, { savedNote }] = await Promise.all([import('./aaf-export.js'), import('./reaper-export.js')])
+    const [{ saveAaf }, { savedNote }] = await arrive(() => Promise.all([import('./aaf-export.js'), import('./reaper-export.js')]))
     await Promise.race([stopped, songReady(true)])
     // From here to the first render nothing may wait, so that the file is the song at one moment.
     const rate = audio.sampleRate()
@@ -4604,14 +4655,14 @@ function chooseDawprojectFile(renoise) {
 const isRenoise = (file) => /\.xrns$/i.test(file.name)
 
 async function openDawproject(blob) {
-  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await import('./dawproject-import.js')
+  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await arrive(() => import('./dawproject-import.js'))
   if (!isDawprojectFile(blob) && !isRenoise(blob)) return
   dawprojectSet?.abort?.abort()
   const abort = new AbortController()
   status(isRenoise(blob) ? 'Reading Renoise song…' : 'Reading DAWproject…')
   const { exports, handle } = ui
   try {
-    const { name, projectBytes, entries } = await (isRenoise(blob) ? (await import('./renoise.js')).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
+    const { name, projectBytes, entries } = await (isRenoise(blob) ? (await arrive(() => import('./renoise.js'))).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
     await sayFirst(`Reading ${blob.name}…`)
     abort.signal.throwIfAborted()
     status('')
@@ -4633,7 +4684,7 @@ async function openDawproject(blob) {
 }
 
 async function buildDawproject(pending) {
-  const { streamDawprojectAudio, matchDawprojectPaths } = await import('./dawproject-import.js')
+  const { streamDawprojectAudio, matchDawprojectPaths } = await arrive(() => import('./dawproject-import.js'))
   if (!pending || pending !== dawprojectSet) return
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
@@ -4641,7 +4692,7 @@ async function buildDawproject(pending) {
   const rates = new Float64Array(paths.length)
   const samples = new Map()
   try {
-    const renoise = isRenoise(blob) && (await import('./renoise.js'))
+    const renoise = isRenoise(blob) && (await arrive(() => import('./renoise.js')))
     const turns = renoise && pull(exports, Float64Array, (p, n) => exports.app_renoise_turns(handle, p, n))
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
@@ -4790,9 +4841,9 @@ async function exportDawproject(soundMode) {
     const { xmlBytes, exportPlan } = song
     const plan = needsRender ? planNow(true) : null
     heard = songAudio()
-    const [{ parseProjectXml }, { exportDawprojectArchive }] = await Promise.all([
+    const [{ parseProjectXml }, { exportDawprojectArchive }] = await arrive(() => Promise.all([
       import('./dawproject.js'), import('./dawproject-export.js'),
-    ])
+    ]))
     controller.signal.throwIfAborted()
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
@@ -5262,7 +5313,7 @@ async function ask(url, question, transfer = []) {
     return await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.postMessage(question, transfer)
     })
   } finally {
@@ -5304,7 +5355,7 @@ function setExportPicture(picture, name = '') {
 // What the export knows of a video, by its file.
 const filmsRead = new WeakMap()
 function readFilmOnce(file) {
-  if (!filmsRead.has(file)) filmsRead.set(file, import('./film-export.js').then(({ readFilm }) => readFilm(file)))
+  if (!filmsRead.has(file)) filmsRead.set(file, arrive(() => import('./film-export.js')).then(({ readFilm }) => readFilm(file)))
   return filmsRead.get(file)
 }
 
@@ -5723,7 +5774,7 @@ async function renderExport(job, { plan, saved, picture, audio: heard }, setting
     }
     worker.onerror = (event) => {
       if (job.controller.signal.aborted) stop()
-      else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
+      else reject(Error(workerFault(event)))
     }
     worker.postMessage({ wasm, plan, samples, saved: stems ? saved : null, projectRate, settings, picture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
   })
@@ -5760,7 +5811,7 @@ async function startVersions(settings) {
   const tell = (p, stage) => { if (!signal.aborted) sendExportState(1, p, -200, -200, 0, stage) }
   let song
   try {
-    const { exportVersions } = await import('./song-versions.js')
+    const { exportVersions } = await arrive(() => import('./song-versions.js'))
     await exportVersions({
       job: () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_versions_job(handle, ptr, length))),
       show: (place) => { const shown = exports.app_versions_show(handle, place); ui.wake(); return !!shown },
@@ -5779,7 +5830,7 @@ async function startVersions(settings) {
         return { ...answer, files, peak: answer.loudest, frames: answer.longest, seconds: answer.longest / audio.sampleRate() }
       },
       async film({ sound, words, title, seconds }, report) {
-        const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
+        const [{ singAlong }, { filmFile }] = await arrive(() => Promise.all([import('./sing-along.js'), import('./film-export.js')]))
         const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
         return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [], isrc: '', lyrics: '' }, song.picture), signal })
       },
@@ -5812,10 +5863,10 @@ function settingsNow(chosen) {
 const forgetExports = (id) => keptExports.forget(id).catch((error) => console.warn('The exports of a deleted song were not removed', error))
 
 /** Keeps a finished export of the whole song to compare with later. It is a help only, so nobody is told when it fails. */
-async function keepExport(id, name, file) {
+async function keepExport(id, name, file, tempo) {
   try {
     if (file.frames / file.rate > LONGEST_S) return
-    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }))
+    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }), tempo)
   } catch (error) {
     console.warn('The export was not kept to compare with', error)
   }
@@ -5885,7 +5936,7 @@ async function startExport(settings, progress = null) {
     if (shot) {
       sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
       if (!shot.file) throw Error('The file of the video is not in this browser.')
-      const { filmFile } = await import('./film-export.js')
+      const { filmFile } = await arrive(() => import('./film-export.js'))
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, song.picture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
@@ -5897,7 +5948,7 @@ async function startExport(settings, progress = null) {
     const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(song.clicks)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
-    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0])
+    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0], tempoOf(song.plan))
   } catch (error) {
     if (apart) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
@@ -6024,7 +6075,7 @@ picturePicker.addEventListener('change', async () => {
   picturePicker.value = ''
   if (!file) return
   try {
-    const { readCover } = await import('./cover.js')
+    const { readCover } = await arrive(() => import('./cover.js'))
     setExportPicture(await readCover(file), file.name)
   } catch (error) {
     show(error.message)
@@ -6085,12 +6136,12 @@ function surfacePoint(event) {
 async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
-  const [{ holdsInstrument }, { isArdour }, { isAudacity }, { isAaf }, { findHydrogen }, { isLmms }] = await Promise.all([
+  const [{ holdsInstrument }, { isArdour }, { isAudacity }, { isAaf }, { findHydrogen }, { isLmms }] = await arrive(() => Promise.all([
     import('./sampled.js'), import('./ardour.js'), import('./audacity.js'), import('./aaf.js'), import('./hydrogen.js'), import('./lmms.js'),
-  ])
+  ]))
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
   const project = selection.some(file => /\.dawproject$/i.test(file.name))
-    && (await import('./dawproject-import.js')).findDawproject(selection)
+    && (await arrive(() => import('./dawproject-import.js'))).findDawproject(selection)
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
@@ -6278,15 +6329,17 @@ function replaceSong(json = withHiddenApp(projectJson)) {
   return loadInto(ui.handle, withHiddenApp(projectJson)) && loadInto(ui.handle, json)
 }
 
-/** Gives the app the kept views of the open song. */
+/** Gives the app the kept views of the open song, its folded tracks and the gaps in its recordings. */
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+  lend(ui.exports, [Uint32Array.from(foldedTracks.of(store.song()))], (ptr, length) => ui.exports.app_use_folded(ui.handle, ptr, length))
+  lend(ui.exports, [Float64Array.from(recordingGaps.of(store.song()))], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))
 }
 
 /** What this browser kept beside a song that was deleted. */
 function forgetPlaces(song) {
-  trackViews.keep(song, [])
+  for (const kept of keptWithSong) kept.keep(song, [])
   listenFirst.remove(song)
 }
 
@@ -6452,7 +6505,7 @@ async function songs(effect, id, wanted) {
       if (id === store.song() && store.writable()) await saveCurrent()
       const before = new Set((await store.songs()).map((x) => x.id))
       await store.copySong(id)
-      for (const x of await store.songs()) if (!before.has(x.id)) { trackViews.copy(id, x.id); listenFirst.copy(id, x.id) }
+      for (const x of await store.songs()) if (!before.has(x.id)) for (const kept of [...keptWithSong, listenFirst]) kept.copy(id, x.id)
     }
     const inUse = 'That song is open in another tab. Close it there first.'
     if (effect === SONGS.rename) {

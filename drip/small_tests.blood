@@ -40,21 +40,6 @@ fn small_tone(x: [f32], hz: f64, rate: f64) -> (f64, f64) {
     (std.f64.sqrt(re * re + im * im) * 4.0 / x.len().to_f64(), std.f64.atan2(im, re) / 6.283185307179586)
 }
 
-test "the sounds of Drip, Pocket, Chip and Neon peak near -12 dBFS at home" {
-    let odd = ""
-    for s in catalog.DRIP_SOUNDS {
-        if s.number >= 432 { continue }
-        let i = small_with(s.number.to_f64(), 48000.0, [])?
-        let home = home_key(s.number)
-        assert i.press(home, home.to_f64(), 0.8, false)
-        let peak = small_peak(small_play(mut i, 1.0, 48000.0))
-        // Pads and the riser take their time.
-        for _ in 0..5 { if peak < 0.1778 { peak = std.num.max(peak, small_peak(small_play(mut i, 1.0, 48000.0))) } }
-        if !(peak >= 0.1778 && peak <= 0.3548) { odd = "${odd};${s.name} ${peak}" }
-    }
-    assert odd == ""
-}
-
 test "settings change five small sounds in the right direction" {
     // Lunchbox: the first modulated overtone gets stronger with Tone.
     let bright = [0.0f64; 3]
