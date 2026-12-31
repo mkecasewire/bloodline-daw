@@ -1,0 +1,57 @@
+namespace session
+
+test "names of keys stay with their instrument through saving, undo and another instrument" {
+    let s = Session.new()
+    let track = s.add_track("Drums") ?? 0
+    let id = s.set_instrument(track, catalog.SYNTH) ?? 0
+    let names: Vec<KeyName> = [KeyName { key: 38, name: " Snare " }, KeyName { key: 36, name: "Kick" }, KeyName { key: 24, name: "", is_switch: true }, KeyName { key: 40, name: " " }]
+    assert s.name_keys(id, names)
+    let kept = [KeyName { key: 24, name: "Key switch", is_switch: true }, KeyName { key: 36, name: "Kick" }, KeyName { key: 38, name: "Snare" }]
+    assert s.device(id) is .Some(d) && d.key_names == kept
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && copy.device(id) is .Some(d) && d.key_names == kept
+    // Another instrument has keys of its own.
+    let other = s.set_instrument(track, catalog.FM) ?? 0
+    assert s.device(other) is .Some(d) && d.key_names.is_empty()
+    let _ = s.undo()
+    assert s.device(id) is .Some(d) && d.key_names == kept
+    let _ = s.undo()
+    assert s.device(id) is .Some(d) && d.key_names.is_empty()
+    let _ = s.redo()
+    assert s.device(id) is .Some(d) && d.key_names == kept
+    assert !s.name_keys(id, [KeyName { key: 1, name: "a" }, KeyName { key: 1, name: "b" }]) && !s.name_keys(id, [KeyName { key: 128, name: "a" }]) && !s.name_keys(999, [])
+}
+
+test "a song with impossible names of keys is refused" {
+    let s = Session.new()
+    let track = s.add_track("A") ?? 0
+    assert s.name_keys(s.set_instrument(track, catalog.SYNTH) ?? 0, [KeyName { key: 36, name: "Kick" }, KeyName { key: 38, name: "Snare" }])
+    for (from, to) in [("\"key\":36", "\"key\":38"), ("\"key\":38", "\"key\":128"), ("\"name\":\"Kick\"", "\"name\":\"\"")] {
+        let bad = Session.new()
+        assert load_reason(mut bad, s.save().replace(from, to)) == "an instrument has invalid names of keys"
+    }
+}
+
+test "a list of names is read as far as it makes sense" {
+    let text = "\u{FEFF}# My kit\r\n36 Kick\r\n38\tSnare\n\n40: Rim = loud\n36 Deep kick\nKick\n200 High\n41\n24 Legato [Key switch]\n25 [key switch]\n// end"
+    let (names, bad) = read_key_list(text)
+    assert bad == 3 && names == [
+        KeyName { key: 24, name: "Legato", is_switch: true }, KeyName { key: 25, name: "Key switch", is_switch: true }
+        KeyName { key: 36, name: "Deep kick" }, KeyName { key: 38, name: "Snare" }, KeyName { key: 40, name: "Rim = loud" }
+    ]
+    let long: Vec<u8> = Vec.filled(70000, 65)
+    assert read_key_list(std.text.from_utf8_lossy(long)).0.is_empty()
+}
+
+test "key switches keep their keys when the song goes to another key" {
+    let s = Session.new()
+    let track = s.add_track("Violins") ?? 0
+    let id = s.set_instrument(track, catalog.SYNTH) ?? 0
+    assert s.name_keys(id, [KeyName { key: 24, name: "Legato", is_switch: true }])
+    let tune = [notes.Note { start: 0.0, length: 0.1, pitch: 24 }, notes.Note { start: 0.0, length: 1.0, pitch: 60 }]
+    let clip = s.add_note_clip(track, "Tune", 0.0, 4.0, tune) ?? 0
+    let (from, to) = (SongKey { tonic: 0, scale: 0 }, SongKey { tonic: 2, scale: 0 })
+    assert s.notes_to_move(from, to) == (1, 1) && s.move_to_key(from, to)
+    assert [n.pitch for n in s.clip_notes(clip) ?? []] == [24, 62]
+}

@@ -74,6 +74,14 @@ pub struct Tuner {
     /// The frames of the voiced parts that change, and how many of them are done.
     priv spans: Vec<(i64, i64)>
     priv next: u64
+    /// Of the voiced part being worked on: where its periods begin and how far they were looked for, where the new pieces go
+    /// and how many are there, the period nearest to the last of them, and the first frame that still has its old sound.
+    priv marks: Vec<f64>
+    priv seek: f64
+    priv places: Vec<f64>
+    priv placed: u64
+    priv near: u64
+    priv cleared: i64
     priv kernel: Vec<f32>
     priv source: Track
     priv out: Track
@@ -116,6 +124,12 @@ pub fn Tuner.with_changes(voice: Voice, move shift: Vec<f64>, formant: f64) -> O
         shift: move shift
         spans: move spans
         next: 0
+        marks: []
+        seek: 0.0
+        places: []
+        placed: 0
+        near: 0
+        cleared: 0
         kernel: Vec.from_fn(TAPS * FINE + 2) { i => sinc(i.to_f64() / FINE.to_f64()) }
         source: Track.new(0)
         out: Track.new(0)
@@ -174,12 +188,16 @@ pub fn Tuner.feed(mut t: Tuner, left: [f32], right: [f32]) -> u64 {
     }
     while t.next < t.spans.len() {
         let (from, to) = t.spans[t.next]
-        if Track.end(t.source) < std.num.min(t.frames, to + t.margin()) { break }
-        t.retune(from, to)
+        if !t.retune(from, to) { break }
         t.next += 1
+        t.marks.truncate(0)
+        t.places.truncate(0)
+        t.placed = 0
+        t.near = 0
     }
     if t.next < t.spans.len() {
-        Track.drop_before(mut t.source, t.spans[t.next].0 - 2 * t.margin())
+        let needed = if t.marks.is_empty() { t.spans[t.next].0 } else { t.marks[t.near].to_i64() }
+        Track.drop_before(mut t.source, needed - 2 * t.margin())
     } else {
         Track.drop_before(mut t.source, Track.end(t.source) - 1)
     }
@@ -194,13 +212,16 @@ priv fn Tuner.clean(t: Tuner, x: f32) -> f32 {
 /// Frames around a voiced part that it may change or read: over two of the longest periods.
 priv fn Tuner.margin(t: Tuner) -> i64 { (0.05 * t.rate).to_i64() + 64 }
 
-/// Writes the next frames and returns how many: fewer than asked for if more must be fed first or at the end. A voiced
-/// part is held back until all of it has been fed. For mono, `right` may be empty.
+/// Writes the next frames and returns how many: fewer than asked for if more must be fed first or at the end. Of a voiced
+/// part, some periods are held back until more has been fed. For mono, `right` may be empty.
 pub fn Tuner.read(mut t: Tuner, mut left: [f32], mut right: [f32]) -> u64 {
     let mono = right.len() == 0
     if !mono && right.len() != left.len() { return 0 }
     let ready = Track.end(t.out)
-    if t.next < t.spans.len() { ready = std.num.min(ready, t.spans[t.next].0 - t.margin()) }
+    if t.next < t.spans.len() {
+        let open = if t.placed < t.places.len() { t.places[t.placed].to_i64() } else { t.spans[t.next].0 }
+        ready = std.num.min(ready, open - t.margin())
+    }
     let n = std.num.min(left.len(), std.num.max(0, ready - t.sent).to_u64())
     let at = Track.at(t.out, t.sent)
     for i in 0..n {
@@ -235,29 +256,34 @@ priv fn Tuner.between(t: Tuner, values: [f64], frame: f64) -> f64 {
     values[i] + (values[j] - values[i]) * (x - i.to_f64())
 }
 
-/// Replaces the voiced part `from..to` in the output.
-priv fn Tuner.retune(mut t: Tuner, from: i64, to: i64) {
-    let marks = t.marks(from, to)
-    if marks.len() < 3 { return }
-    let start = marks[0]
-    let stop = marks[marks.len() - 1]
-    let first_period = marks[1] - start
-    let last_period = stop - marks[marks.len() - 2]
-
-    // Where the new pieces go.
-    let places: Vec<f64> = []
-    let at = start
-    while at <= stop {
-        places.push(at)
-        at += t.rate / (t.between(t.hz, at) * std.f64.exp2(t.between(t.shift, at) / 12.0))
-    }
-    let end = places[places.len() - 1]
+/// Replaces the voiced part `from..to` in the output as far as the source has arrived. True once all of it is done.
+/// The pieces are the same, and added in the same order, however little arrives at a time.
+priv fn Tuner.retune(mut t: Tuner, from: i64, to: i64) -> bool {
+    let whole = Track.end(t.source) >= std.num.min(t.frames, to + t.margin())
+    if !whole && Track.end(t.source) < from + t.margin() { return false }
+    t.find_marks(from, to, whole)
+    let count = t.marks.len()
+    if count < 3 { return whole }
+    let start = t.marks[0]
+    let first_period = t.marks[1] - start
+    let last_period = t.marks[count - 1] - t.marks[count - 2]
     // The original fades out under the first piece and in under the last.
     let fade_in = first_period / t.formant
     let fade_out = last_period / t.formant
-    let begin = std.num.max(t.out.base, std.f64.ceil(start - fade_in).to_i64())
-    let finish = std.num.min(Track.end(t.out), std.f64.ceil(end + fade_out).to_i64())
-    for i in begin..finish {
+    if t.places.is_empty() {
+        t.places.push(start)
+        t.cleared = std.num.max(t.out.base, std.f64.ceil(start - fade_in).to_i64())
+    }
+    // The part goes on at least to the last mark, so every place up to there is certain.
+    let end = t.places[t.places.len() - 1]
+    loop {
+        let next = end + t.rate / (t.between(t.hz, end) * std.f64.exp2(t.between(t.shift, end) / 12.0))
+        if next > t.marks[count - 1] { break }
+        t.places.push(next)
+        end = next
+    }
+    let finish = if whole { std.num.min(Track.end(t.out), std.f64.ceil(end + fade_out).to_i64()) } else { std.f64.floor(end).to_i64() + 1 }
+    for i in t.cleared..finish {
         let x = i.to_f64()
         let keep = if x < start { 1.0 - bell((start - x) / fade_in) }
             else if x > end { 1.0 - bell((x - end) / fade_out) } else { 0.0 }
@@ -265,15 +291,23 @@ priv fn Tuner.retune(mut t: Tuner, from: i64, to: i64) {
         t.out.left[k] *= keep.to_f32()
         t.out.right[k] *= keep.to_f32()
     }
-    let k: u64 = 0
-    for place in places {
-        while k + 1 < marks.len() && (marks[k + 1] - place).abs() <= (marks[k] - place).abs() { k += 1 }
-        let before = if k > 0 { marks[k] - marks[k - 1] } else { first_period }
-        let after = if k + 1 < marks.len() { marks[k + 1] - marks[k] } else { last_period }
+    t.cleared = std.num.max(t.cleared, finish)
+    while t.placed < t.places.len() {
+        let place = t.places[t.placed]
+        let k = t.near
+        while k + 1 < count && (t.marks[k + 1] - place).abs() <= (t.marks[k] - place).abs() { k += 1 }
+        if !whole && k + 1 == count { break }
+        let before = if k > 0 { t.marks[k] - t.marks[k - 1] } else { first_period }
+        let after = if k + 1 < count { t.marks[k + 1] - t.marks[k] } else { last_period }
+        // A piece may only fall where the old sound is gone.
+        if !whole && std.f64.ceil(place + after / t.formant).to_i64() > t.cleared { break }
+        t.near = k
         // Closer pieces add up to more, wider ones to less. This keeps the power.
         let gain = std.f64.sqrt(t.formant * std.f64.exp2(-t.between(t.shift, place) / 12.0))
-        t.add_piece(marks[k], before, after, place, gain)
+        t.add_piece(t.marks[k], before, after, place, gain)
+        t.placed += 1
     }
+    whole
 }
 
 /// 1 at 0, falling smoothly to 0 at 1.
@@ -348,9 +382,18 @@ priv fn sinc(x: f64) -> f32 {
     (std.f64.sin(turn) / turn * bell(x / TAPS.to_f64())).to_f32()
 }
 
-/// One mark for each period of the voiced part, always at the same point of the wave.
-priv fn Tuner.marks(t: Tuner, from: i64, to: i64) -> Vec<f64> {
-    let marks: Vec<f64> = []
+/// One mark for each period of the voiced part, always at the same point of the wave, as far as the source has arrived.
+priv fn Tuner.find_marks(mut t: Tuner, from: i64, to: i64, whole: bool) {
+    if t.marks.is_empty() { t.seek = t.first_mark(from, to) }
+    let mark = t.seek
+    while mark < to.to_f64() && (whole || std.f64.ceil(mark).to_i64() + t.margin() <= Track.end(t.source)) {
+        t.marks.push(mark)
+        mark += t.period_at(mark)
+    }
+    t.seek = mark
+}
+
+priv fn Tuner.first_mark(t: Tuner, from: i64, to: i64) -> f64 {
     let period = t.rate / t.between(t.hz, from.to_f64())
     // The first is where the wave is strongest, which is where cutting does the least harm to the formants.
     let first = from
@@ -363,34 +406,28 @@ priv fn Tuner.marks(t: Tuner, from: i64, to: i64) -> Vec<f64> {
             first = i
         }
     }
-    let mark = first.to_f64()
-    while mark < to.to_f64() {
-        marks.push(mark)
-        period = t.rate / t.between(t.hz, mark)
-        let here = std.f64.round(mark).to_i64()
-        let half = std.f64.ceil(0.5 * period).to_i64()
-        let near = std.f64.round(period).to_i64()
-        let around = std.num.max(2, std.f64.round(0.12 * period).to_i64())
-        if here - half < t.source.base || here + near + around + 1 + half > Track.end(t.source) {
-            mark += period
-            continue
-        }
-        let a = Track.at(t.source, here - half)
-        let n = 2 * half.to_u64()
-        // How well the next period fits at each distance. The ends of the range are only neighbours.
-        let fit: Vec<f32> = Vec.from_fn((2 * around + 3).to_u64()) { i =>
-            likeness(t.source, a, (a.to_i64() + near - around - 1 + i.to_i64()).to_u64(), n, 1)
-        }
-        let best: u64 = 1
-        for i in 1..fit.len() - 1 { if fit[i] > fit[best] { best = i } }
-        let step = period
-        if fit[best] > 0.5 && fit[best] >= fit[best - 1] && fit[best] >= fit[best + 1] {
-            let (x, y, z) = (fit[best - 1].to_f64(), fit[best].to_f64(), fit[best + 1].to_f64())
-            let curve = 2.0 * y - x - z
-            let part = if curve > 1.0e-9 { std.f64.clamp(0.5 * (z - x) / curve, -0.5, 0.5) } else { 0.0 }
-            step = (near - around - 1 + best.to_i64()).to_f64() + part
-        }
-        mark += step
+    first.to_f64()
+}
+
+/// How far it is from a mark to the next.
+priv fn Tuner.period_at(t: Tuner, mark: f64) -> f64 {
+    let period = t.rate / t.between(t.hz, mark)
+    let here = std.f64.round(mark).to_i64()
+    let half = std.f64.ceil(0.5 * period).to_i64()
+    let near = std.f64.round(period).to_i64()
+    let around = std.num.max(2, std.f64.round(0.12 * period).to_i64())
+    if here - half < t.source.base || here + near + around + 1 + half > Track.end(t.source) { return period }
+    let a = Track.at(t.source, here - half)
+    let n = 2 * half.to_u64()
+    // How well the next period fits at each distance. The ends of the range are only neighbours.
+    let fit: Vec<f32> = Vec.from_fn((2 * around + 3).to_u64()) { i =>
+        likeness(t.source, a, (a.to_i64() + near - around - 1 + i.to_i64()).to_u64(), n, 1)
     }
-    marks
+    let best: u64 = 1
+    for i in 1..fit.len() - 1 { if fit[i] > fit[best] { best = i } }
+    if !(fit[best] > 0.5 && fit[best] >= fit[best - 1] && fit[best] >= fit[best + 1]) { return period }
+    let (x, y, z) = (fit[best - 1].to_f64(), fit[best].to_f64(), fit[best + 1].to_f64())
+    let curve = 2.0 * y - x - z
+    let part = if curve > 1.0e-9 { std.f64.clamp(0.5 * (z - x) / curve, -0.5, 0.5) } else { 0.0 }
+    (near - around - 1 + best.to_i64()).to_f64() + part
 }

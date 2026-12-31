@@ -130,10 +130,11 @@ function changes(before, after, changed = []) {
   return found
 }
 
-/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had. */
+/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had, and empty places for recordings. */
 function lost(before, after, at = '') {
   if (Array.isArray(before) && Array.isArray(after)) {
-    const grown = at.endsWith('.params') && after.length > before.length
+    // An instrument without recordings may have got empty places for them.
+    const grown = (at.endsWith('.params') && after.length > before.length) || (at.endsWith('.instrument.samples') && !before.length && after.every((id) => !id))
     if (before.length !== after.length && !grown) return [`${at} has ${after.length} entries instead of ${before.length}`]
     return before.flatMap((x, i) => lost(x, after[i], `${at}[${i}]`))
   }
