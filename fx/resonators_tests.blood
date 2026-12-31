@@ -243,3 +243,56 @@ test "each starting point is complete, rings and leaves room" {
         assert peak(l[5000..6000]) > 0.002 && peak(l) < 1.0 && peak(r) < 1.0
     }
 }
+
+priv fn reson_key(key: u32, strength: f64) -> PlayedKey { PlayedKey { key, pitch: key.to_f64(), strength } }
+
+test "notes tune the resonators within a cent from their frame on, and set their levels" {
+    let hiss = resonators_hiss(48_000)
+    // Struck in the middle of a step, after a chord that the settings make.
+    let d = ringer(RATE, 6, [(catalog.RESON_BRIGHT, 0.0), (catalog.RESON_DECAY, 3.0), (catalog.RESON_ROOT, 40.0)])
+    let (l, r) = (hiss.clone(), hiss.clone())
+    d.process(mut l[0..1003], mut r[0..1003])
+    d.play_keys([reson_key(62, 1.0), reson_key(69, 0.25)])
+    // One hit, which gives every note as much. Little is left of what rang before.
+    std.slice.fill(mut l[1003..], 0.0)
+    std.slice.fill(mut r[1003..], 0.0)
+    l[1003] = 1.0
+    r[1003] = 1.0
+    for at in 0..11u64 { d.process(mut l[1003 + 4096 * at..1003 + 4096 * (at + 1)], mut r[1003 + 4096 * at..1003 + 4096 * (at + 1)]) }
+    let (quiet_l, quiet_r) = both(mut d, Vec.filled(24_000, 0.0f32))
+    let sum = [quiet_l[i] + quiet_r[i] for i in 0..quiet_l.len()]
+    for note in [62.0f64, 69.0] { assert cents_from(sum, hz_of(note), 48_000.0).abs() < 1.0 }
+    let (high, _) = seen(sum[0..9600], hz_of(69.0), 48_000.0)
+    let (low, _) = seen(sum[0..9600], hz_of(62.0), 48_000.0)
+    assert low > 3.0 * high && low < 6.0 * high
+    // The chord of the settings is gone.
+    for note in [40.0f64, 44.0, 47.0] { assert seen(sum[0..9600], hz_of(note), 48_000.0).0 < 0.02 * low }
+    // Without notes it does as before.
+    d.play_keys([])
+    let (back, _) = both(mut d, resonators_hiss(48_000))
+    assert seen(back[24_000..], hz_of(40.0), 48_000.0).0 > 10.0 * seen(back[24_000..], hz_of(62.0), 48_000.0).0
+}
+
+test "a hit on the frame of a note rings at once, at every place in a step" {
+    for before in [0u64, 1, 31, 32, 500] {
+        let d = ringer(RATE, 6, [(catalog.RESON_BRIGHT, 0.0)])
+        let (l, r) = (Vec.filled(before + 9600, 0.0f32), Vec.filled(before + 9600, 0.0f32))
+        l[before] = 1.0
+        r[before] = 1.0
+        if before > 0 { d.process(mut l[0..before], mut r[0..before]) }
+        d.play_keys([reson_key(81, 1.0)])
+        for from in [before, before + 4096] { d.process(mut l[from..from + 4096], mut r[from..from + 4096]) }
+        assert seen(l[before..before + 8192], hz_of(81.0), 48_000.0).0 > 0.0001
+        assert cents_from(resonators_long(l[before..before + 8192]), hz_of(81.0), 48_000.0).abs() < 5.0
+    }
+}
+
+priv fn resonators_long(xs: [f32]) -> Vec<f32> { Vec.from_fn(14_400) { i => if i < xs.len { xs[i] } else { 0.0 } } }
+
+priv fn resonators_hiss(n: u64) -> Vec<f32> {
+    let x = 1u32
+    Vec.from_fn(n) { _ =>
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+        ((x >> 16).to_f32() / 32_768.0 - 1.0) * 0.2
+    }
+}

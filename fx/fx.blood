@@ -776,6 +776,23 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
     }
 }
 
+/// A key that plays an effect: its number, where it sounds as a key of the usual tuning, and how hard it was struck, up to 1.
+@derive(Copy, Eq)
+pub struct PlayedKey { pub key: u32, pub pitch: f64, pub strength: f64 }
+
+/// The notes that play an effect from the next frame on, the newest last. Without any it does what its settings say.
+/// Kinds without `catalog.takes_notes` ignore them.
+pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
+    let snap = d.fresh
+    match move d.unit {
+        .Resonators(u) => {
+            resonators_play(mut u, keys, snap)
+            d.unit = .Resonators(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
 /// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
 /// the shape of the key, and Make room turns down what the key has. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.

@@ -244,6 +244,8 @@ priv struct Mix {
     /// How long after the timeline the sound of each strip has been through its effects, and last that of the main track.
     done: Vec<u64> = []
     keys: Vec<Key> = []
+    /// The effects that notes play.
+    leads: Vec<Led> = []
     /// The player of each strip.
     players: Vec<u64> = []
     main: Chain = Chain {}
@@ -437,7 +439,9 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
+    prepare_leads(mut e.next, mut e.units)
     prepare_delays(mut e.next, e.current)
+    time_leads(mut e.next, e.units)
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
     e.pending = true
@@ -488,6 +492,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.lanes, mut b.lanes)
     std.mem.swap(mut a.cell_lanes, mut b.cell_lanes)
     std.mem.swap(mut a.points, mut b.points)
+    std.mem.swap(mut a.harmony, mut b.harmony)
     std.mem.swap(mut a.curves, mut b.curves)
     std.mem.swap(mut a.bends, mut b.bends)
     std.mem.swap(mut a.paces, mut b.paces)
@@ -548,6 +553,7 @@ priv fn Engine.activate(mut e: Engine) {
     read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
+    apply_leads(e.current, mut e.units)
     apply_players(mut e.current, mut e.players, e.samples)
     e.moved = true
     e.install_grid()
@@ -845,6 +851,7 @@ priv fn Engine.settle(mut e: Engine) {
     for u in mut e.units { settle_unit(mut u) }
     e.rest_fronts()
     e.clear_lines()
+    e.settle_leads()
 }
 
 // Playing from the beginning measures the song anew. A loop or a seek elsewhere does not.
@@ -1077,6 +1084,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
     e.turn_stand_ins()
     e.begin_outlet_run()
+    e.feed_leads(n)
     for i in e.current.order {
         if e.skip(i) {
             e.rest_strip(i, n)
@@ -1194,6 +1202,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                       e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
+    e.pass_leads(n)
     if !e.outlets.is_empty() {
         let bus = e.current.buses[0]
         e.fill_main_outlets(BEFORE_LEVEL, bus.left[0..n], bus.right[0..n])

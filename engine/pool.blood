@@ -31,6 +31,8 @@ priv struct Unit {
     line: Line = Line {}
     device: fx.Device
     room: Vec<fx.RoomJob> = []
+    /// The notes that play it, at most one.
+    lead: Vec<Lead> = []
 }
 
 /// Part of the devices of a plan, run in order, and whether anything in them still sounds.
@@ -251,6 +253,8 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
+            } else if !units[slot].lead.is_empty() {
+                run_led(mut units[slot], clock, late[i], paces, at, to, mut left, mut right)
             } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER {
                 let from = at
                 while from < to {

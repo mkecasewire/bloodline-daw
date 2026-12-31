@@ -87,6 +87,8 @@ priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64]) -
     let before = 0u64
     for i in c.first..c.limit {
         if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.num.max(0, m.keys[m.key_of[i]].comes(begins, done) - before.to_i64()).to_u64()) }
+        // Notes leave with the timeline, so an effect that they play waits only if their track is to be heard earlier.
+        start = std.num.max(start, std.num.max(0, lead_comes(m, i) - before.to_i64()).to_u64())
         before += m.lags[i]
     }
     start = std.num.min(start, at + MAX_DELAY)

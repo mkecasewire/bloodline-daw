@@ -12,6 +12,9 @@
 ///
 /// Every 32 frames the settings move on, and each tone goes in a straight line to where they put it.
 /// Both channels together make all six ring, and each has its place between the speakers. A limiter keeps the sum below 1.
+///
+/// Notes can play it: each takes a resonator, which is at its pitch from that very frame on and as loud as the note is strong. The
+/// others are silent until no note is left.
 namespace fx
 
 priv const RESON_GROUPS: u64 = 8
@@ -20,6 +23,8 @@ priv const RESON_TONES: u64 = 32
 priv const RESON_STEP: u64 = 32
 /// How long a setting takes to arrive, in seconds. A faster bend would sound like a pluck.
 priv const RESON_GLIDE_S: f64 = 0.05
+/// How long the level of a note takes to rise, in seconds.
+priv const RESON_RISE_S: f64 = 0.004
 /// Below this level the limiter does nothing, and it adds at most `RESON_ROOM` to it.
 priv const RESON_KNEE: f32 = 0.5
 priv const RESON_ROOM: f32 = 0.45
@@ -70,8 +75,17 @@ priv struct Resonators {
     /// How much of each kind there is. Between two kinds the tones are on their way.
     kinds: [Glide; 4]
     pitch: [Glide; 6]
+    /// The levels as set, and as they are with the strength of a note.
+    levels: [f64; 6]
     level: [Glide; 6]
     pan: [Glide; 6]
+    /// The note that each has now or had last, if notes play it.
+    keys: [PlayedKey; 6]
+    held: [bool; 6]
+    played: bool = false
+    /// Those that got a note since the last frame. The next step begins at once then.
+    began: [bool; 6]
+    turned: bool = false
     decay: Glide
     bright: Glide
     struck: Glide
@@ -138,8 +152,12 @@ priv fn new_resonators(rate: f64) -> Resonators {
         fine: [0.0; 6]
         kinds: [Glide { now: 1.0, target: 1.0 }, rest, rest, rest]
         pitch: [Glide { now: 48.0, target: 48.0 }; 6]
+        levels: [0.0; 6]
         level: [rest; 6]
         pan: [rest; 6]
+        keys: [PlayedKey { key: 0, pitch: 0.0, strength: 0.0 }; 6]
+        held: [false; 6]
+        began: [false; 6]
         decay: Glide { now: 1.0, target: 1.0, step: 1.0 }
         bright: rest
         struck: Glide { now: 0.2, target: 0.2 }
@@ -169,15 +187,57 @@ priv fn resonators_set(mut u: Resonators, index: u64, value: f64, snap: bool) {
             match (index - catalog.RESON_FIRST) % catalog.RESON_EACH {
                 catalog.RESON_NOTE => u.notes[i] = value
                 catalog.RESON_FINE => u.fine[i] = value
-                catalog.RESON_LEVEL => glide_to(mut u.level[i], value / 100.0, n)
+                catalog.RESON_LEVEL => u.levels[i] = value / 100.0
                 _ => glide_to(mut u.pan[i], value / 100.0, n)
             }
         }
     }
+    reson_tune(mut u, n)
+}
+
+/// Sends each resonator to the note and the level that it should have, in `n` steps.
+priv fn reson_tune(mut u: Resonators, n: u64) {
+    let rise: u64 = if n == 0 { 0 } else { std.num.max(1, frames_in(RESON_RISE_S, u.rate) / RESON_STEP) }
     for i in 0..catalog.RESON_COUNT {
-        let note = if u.chord == 0 { u.notes[i] } else { catalog.resonator_note(u.root, u.chord, u.spread, i) }
-        glide_to(mut u.pitch[i], note + u.fine[i] / 100.0, n)
+        let note = if u.held[i] { u.keys[i].pitch } else if u.played { u.pitch[i].target - u.fine[i] / 100.0 }
+            else if u.chord == 0 { u.notes[i] } else { catalog.resonator_note(u.root, u.chord, u.spread, i) }
+        glide_to(mut u.pitch[i], note + u.fine[i] / 100.0, if u.began[i] { 0 } else { n })
+        let level = if u.held[i] { u.levels[i] * u.keys[i].strength } else if u.played { 0.0 } else { u.levels[i] }
+        glide_to(mut u.level[i], level, if u.began[i] { rise } else { n })
     }
+}
+
+/// Gives the notes that play it to the resonators, the lowest of the new ones first. More than six leave out the oldest.
+@budget(max_heap_allocs: 0)
+priv fn resonators_play(mut u: Resonators, all: [PlayedKey], snap: bool) {
+    let keys = all[std.u64.saturating_sub(all.len(), catalog.RESON_COUNT)..]
+    u.played = !keys.is_empty()
+    for v in 0..catalog.RESON_COUNT {
+        if keys.find_index({ k => k.key == u.keys[v].key }) is .Some(k) && u.held[v] { u.keys[v] = keys[k] } else { u.held[v] = false }
+    }
+    while true {
+        let next: Option<PlayedKey> = .None
+        for k in keys {
+            let has = false
+            for v in 0..catalog.RESON_COUNT { if u.held[v] && u.keys[v].key == k.key { has = true } }
+            if !has && !(next is .Some(x) && x.pitch <= k.pitch) { next = .Some(k) }
+        }
+        let .Some(k) = next else { break }
+        // The one that had this note last, or else the softest.
+        let best: Option<u64> = .None
+        for v in 0..catalog.RESON_COUNT {
+            if u.held[v] { continue }
+            if u.keys[v].key == k.key && u.level[v].now > 0.0 { best = .Some(v); break }
+            if !(best is .Some(b) && u.level[b].now <= u.level[v].now) { best = .Some(v) }
+        }
+        let .Some(v) = best else { break }
+        u.keys[v] = k
+        u.held[v] = true
+        u.began[v] = true
+    }
+    if snap { u.stale = true }
+    u.turned = true
+    reson_tune(mut u, if snap { 0 } else { std.num.max(1, frames_in(RESON_GLIDE_S, u.rate) / RESON_STEP) })
 }
 
 @budget(max_heap_allocs: 0)
@@ -194,6 +254,8 @@ priv fn resonators_reset(mut u: Resonators) {
     glide_to(mut u.struck, u.struck.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     u.stale = true
+    u.turned = false
+    u.began = [false; 6]
     u.moving = false
     u.frame = 0
     u.loudest = 0.0
@@ -274,11 +336,13 @@ priv fn reson_aim(mut u: Resonators) {
 /// Takes the settings one step further.
 @budget(max_heap_allocs: 0)
 priv fn reson_tick(mut u: Resonators) {
-    if u.moving { for v in 0..catalog.RESON_COUNT { u.all[v].now = u.all[v].next.clone() } }
+    // After a note it begins in the middle of a step, from where everything is.
+    let turned = std.mem.replace(mut u.turned, false)
+    if u.moving && !turned { for v in 0..catalog.RESON_COUNT { u.all[v].now = u.all[v].next.clone() } }
     let left = u.decay.left + u.bright.left + u.struck.left
     for k in 0..4u64 { left += u.kinds[k].left }
     for v in 0..catalog.RESON_COUNT { left += u.pitch[v].left + u.level[v].left + u.pan[v].left }
-    if left == 0 {
+    if left == 0 && !turned {
         // Arrived: once more, to find the tones that are not heard any longer.
         if u.moving {
             u.moving = false
@@ -297,6 +361,14 @@ priv fn reson_tick(mut u: Resonators) {
     let _ = glide_next(mut u.struck)
     u.moving = true
     reson_aim(mut u)
+    for v in 0..catalog.RESON_COUNT {
+        if !turned || !u.began[v] { continue }
+        u.began[v] = false
+        u.all[v].now.re = u.all[v].next.re
+        u.all[v].now.im = u.all[v].next.im
+        u.all[v].now.hit = u.all[v].next.hit
+        u.all[v].now.heard = u.all[v].next.heard
+    }
     let share = 1.0 / RESON_STEP.to_f32()
     for v in 0..catalog.RESON_COUNT {
         for g in 0..RESON_GROUPS {
@@ -343,11 +415,14 @@ priv fn reson_ring(mut r: Resonator, moving: bool, input: [f32], mut left: [f32]
 priv fn resonators_process(mut u: Resonators, mut left: [f32], mut right: [f32]) {
     if u.stale {
         u.stale = false
+        u.turned = false
+        u.began = [false; 6]
         reson_aim(mut u)
         for v in 0..catalog.RESON_COUNT { u.all[v].now = u.all[v].next.clone() }
         // Now it is known which of them are silent.
         reson_aim(mut u)
     }
+    if u.turned { u.frame = 0 }
     let at: u64 = 0
     while at < left.len() {
         if u.frame % RESON_STEP == 0 {

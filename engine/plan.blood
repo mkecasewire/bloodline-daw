@@ -107,6 +107,9 @@ priv struct DeviceSpec {
     slots: u64
     /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
     key: u64
+    /// The track whose notes play it, `CHORDS` or `NO_UNIT`, and whether the last ones stay.
+    notes: u64 = NO_UNIT
+    keeps: bool = false
 }
 
 /// Fastest a clip can play its sample; the slowest is one over it. A clip at a quarter to four times its own tempo can
@@ -186,6 +189,8 @@ priv struct Plan {
     lanes: Vec<Lane> = []
     cell_lanes: Vec<Lane> = []
     points: Vec<Point> = []
+    /// The chords of the song: from which frame on, and what sounds there; see `HARMONY`.
+    harmony: Vec<(u64, u64)> = []
     /// The curves of single notes, made of `points` in frames, and those of the cells' notes, in beats.
     curves: Vec<NoteCurve> = []
     cell_curves: Vec<NoteCurve> = []
@@ -350,11 +355,13 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let d = words[devices_at + i * DEVICE_WORDS..]
         let .Some(id) = whole(d[0], 9_007_199_254_740_991) else { return .Err(PLAN_DEVICE) }
         let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
-        let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
-        let instrument = role == 1
-        let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
         let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
         let kind = code.to_u32()
+        let .Some(role) = whole(d[2], 1 + 2 * track_count + if catalog.takes_notes(kind) { KEEPS + 2 } else { 0 }) else { return .Err(PLAN_DEVICE) }
+        let instrument = role == 1
+        // An effect that takes no sound to follow may take notes.
+        let (notes, keeps) = if catalog.takes_notes(kind) { read_led(role, tracks) ?? return .Err(PLAN_DEVICE) } else { (NO_UNIT, false) }
+        let key = if role > 1 && notes == NO_UNIT { (role - 2) / 2 } else { NO_UNIT }
         if kind == catalog.GLITCH && !in_range(words[1], 20.0, 400.0) { return .Err(PLAN_DEVICE) }
         if id == 0 || !ids.insert(id) { return .Err(PLAN_DEVICE) }
         let first = i == 0 || devices[i - 1].owner != owner
@@ -392,7 +399,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
-        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
+        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: key != NO_UNIT && role % 2 == 1, notes, keeps })
         param_at += count
         taken += total
         sample_at += slots
@@ -470,6 +477,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let cell_lines = take_curves(mut lanes, mut points, CELL_LINES, 1.0)
     let cell_curves = take_curves(mut lanes, mut points, CELL_CURVES, 1.0)
     let curves = take_curves(mut lanes, mut points, NOTE_CURVES, rate)
+    let harmony: Vec<(u64, u64)> = []
     if !lanes.is_empty() {
         // The lines over clips come before them. From here on their points count in frames.
         while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
@@ -480,8 +488,12 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             for k in row.first..row.first + row.count { points[k].at *= rate }
         }
         // Nor are the delays of tracks lanes.
+        for row in lanes {
+            if row.what != 0 || row.param != HARMONY { continue }
+            for x in points[row.first..row.first + row.count] { harmony.push((to_frame(x.at, rate), x.value.to_u64())) }
+        }
         for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
-        lanes.retain { l => l.what != 0 || l.param != DELAY }
+        lanes.retain { l => l.what != 0 || (l.param != DELAY && l.param != HARMONY) }
         if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     }
     if clip_count > 1 && !clips_sorted {
@@ -522,6 +534,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         lanes: move lanes
         cell_lanes: move cell_lanes
         points: move points
+        harmony: move harmony
         bends: !curves.is_empty() || !cell_curves.is_empty()
         curves: move curves
         cell_curves: move cell_curves
