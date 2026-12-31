@@ -2,6 +2,7 @@
 #pragma once
 #include "common.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -24,13 +25,16 @@ public:
 	std::string request;
 
 private:
+	using Limit = std::chrono::seconds;
+	/** Opening and showing a plugin can ask for a licence, and settings can load a whole library. */
+	static constexpr Limit PATIENT {600};
 	struct Item { Pipe::Type type; Bytes data; };
 	Pipe pipe;
 	std::unique_ptr<Process> process;
 	std::mutex lock;
 	std::condition_variable more, progress;
-	// What has no answer yet, in order, and whether it is audio. The first opens the plugin. Events never count as answers.
-	std::deque<bool> asked {false};
+	// How long each request without an answer may take, in order. The first opens the plugin. Events never count as answers.
+	std::deque<Limit> asked {PATIENT};
 	uint64_t answers {0};
 	void watch ();
 	std::deque<Item> waiting;
