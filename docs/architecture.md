@@ -266,9 +266,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 86, and versions 1 to 83 still open. The number must rise with every new stored field, because
+- Saved files have version 86, and versions 1 to 85 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
+- Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,
+  the usual beats in a bar, and for each beat its second and what is known of it; see `BeatPart`. They belong to the audio, so undo leaves them alone.
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
   pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
@@ -1347,6 +1349,11 @@ app_tracker_open(h, name: [u8], data: [u8]) -> bool  preview a tracker module wi
 app_tracker_needs(h, mut out: [u8]) -> u32       its samples as JSON: name, rate, channels and frames
 app_tracker_sound(h, index: u32, mut out: [f32]) -> u32  the audio of one of them, all of the left channel first; numbers needed
 app_tracker_build(h, ids: [u32]) -> bool         after Import only, one sample id for each of them
+app_reaper_save_plan(h, mut out: [u8]) -> u32    takes down the song for "Save as REAPER project" and gives its recordings and the tracks to render as JSON; 0 unless saving
+app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those tracks; 0 after a notice if it cannot be made
+app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
+app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
+app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
@@ -1447,6 +1454,9 @@ are ready, and `song_of` in `app/live_song.blood` makes the song from it, as for
 automation, limits and the report. A folder with items gets a separate child for them. Like Live import, replacement clears the
 previous project's undo history. A path that is played both ways is asked for twice; the page reverses the samples of the second.
 
+"Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
+renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
@@ -1498,8 +1508,13 @@ main track, and the settings of one effect in it. Which track and effect it show
 ranges come from `catalog`, so a new kind of effect appears without new code; a few have a drawing of their
 own, which repeats the formula of `fx/equaliser.blood`.
 
+The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
+a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
+Handles go through `write_setting`, like the sliders.
+
 `app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
-the settings must leave it `moving_meter_w()`. `app/effect_meters.blood` draws what the open effect does and matches its level. The difference in loudness counts only once three
+the settings must leave it `moving_meter_w()`. A picture comes first, and the meter stands beside it where there is room.
+`app/effect_meters.blood` shows the levels of the open effect and matches its level. The difference in loudness counts only once three
 seconds were heard with the settings as they are, so that an old sound never sets a new level.
 
 The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting
@@ -2052,7 +2067,14 @@ beat that moved, up to the next one that a person set or that both agree on, as 
 not know the beat, only that beat moves. The host drops all answers but the last.
 
 For **Hear clicks**, `web/beats.js` mixes the clip from the left edge of the view on with a click on each beat of
-`app_beats_clicks`, two minutes at most, for the preview player.
+`app_beats_clicks`, to its end, for the preview player.
+
+Every correction goes to `Session.set_sample_beats` at once, for the part of the recording that the clip plays; `app/beat_song.blood` joins it
+with what is known of the rest. If the recording's kept beats reach over the whole clip, opening the panel shows them, and `112` with a negative
+id only tells the host which clip it is. Otherwise they replace what the search finds in their part. **Tempo from this recording** takes the
+fewest steps of tempo that keep every beat within 10 ms (`beats.tempo_curve`), or up to 40 ms if the song has no room for so many.
+`Draft.counted` in `beats/song.blood` says where the bars change. Beats closer than 0.29 seconds or slower than 55 a minute are beyond the
+search, so `beats/reach.blood` has it look for some of them together, or for parts of one.
 
 **Use this tempo** gives the song the average tempo, to two decimals, and moves the clip to the nearest place where its first
 bar line falls on a bar. If a person chose the bars and all have one length, the song gets that too. The clip then plays as recorded, also if it followed the tempo before.
@@ -2138,6 +2160,18 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   the drum machine, whose sounds differ from those in the loop.
 - Where the song has chords at the start marker, `app/ideas_over_chords.blood` moves the notes of `patterns` to them. The app
   then sends each part but the drums as `notes` with the values of its `sound`, and the host has `lab_notes` play them.
+
+## Drummer
+
+`patterns/drummer.blood` writes the drums of one part: `drum_part` takes the bars with their time signatures and tempos, how busy and
+loud it is, which drums play, and the starts of the bass notes that the kick follows. A bar becomes pulses of up to six sixteenths, from
+the accents of its signature, and each style says what kick, snare and lead hand do on the first pulse, on one with the backbeat
+and in between. At the end, `playable` leaves out what two hands and two feet cannot do at that tempo, the least important first. It
+keeps one hand and the kick free for whatever comes next, so parts can be written on their own.
+
+`app/drummer.blood` is the panel. It takes the parts from the markers, each from the bar line nearest to it, and writes a clip for each
+in one gesture. There is no request to the host and no export. The choices belong to the window and are not saved. Parts of
+the same name have the same seed (`drum_seed`), so they are played alike until another try is asked for one of them.
 
 ## Built-in sounds
 
@@ -2575,8 +2609,9 @@ part of the song do not wait.
 
 `web/song-loading.js` looks every 100 ms while something loads, and gives up what has not moved for 40 seconds. What counts:
 
-- `pluginTracks.loading()`: the plugins of tracks that have no sound with them yet. A change of a track that has one does not count, nor
-  do plugins that are missing, refused or crashed. Without a companion there are none.
+- `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
+  (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a
+  companion there are none.
 - `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
   sent first.
 - The search for the companion of a page that was paired before, for two seconds at most.
@@ -2594,6 +2629,10 @@ app](design/companion.md) and gives the engine the result as a sample.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
    `session` plans one clip of it in place of what reaches the track and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
+   A track longer than about 20 s is announced after its first 10 s, counted from where the song starts. Once all tracks have
+   theirs, the rest of all is processed together, first what is heard next, and `have` of a sound lists what is there. The song
+   may start with 5 s ready, or with more if the rest is made too slowly to stay ahead. Elsewhere such a track is silent, or as it was before,
+   until its turn comes. While another plugin is slow to open, finished first pieces go on by themselves.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
 4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed

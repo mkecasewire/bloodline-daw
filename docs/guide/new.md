@@ -18,6 +18,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Sing from the screen.** Paste the words of your song, play it and press **T** when each line begins. A large view then shows the
   present line and the next one, also while you record. Lyrics open from and save to LRC and SRT files. [Lyrics](app) Read more in
   [Lyrics](lyrics.md).
+- **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
+  **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
+  bars. [Beats…](app) Read more in [Time and tempo](time.md).
+- **Let a drummer play through your song.** It plays along the named parts, quieter in the verse and open in the chorus, with fills in
+  between. Choose from 14 styles, let the kick follow the bass, and ask for another try of one part or all of it. Everything is
+  ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
+- **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
+  saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+  [Mixing](mixing.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -109,6 +118,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
+- **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
+  recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
+- **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected
+  device. The sustain pedal works there too. See [Instruments](instruments.md).
 - **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
@@ -517,7 +530,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 ## 29 December 2026
 
 - **Get drums, chords, a bass and a melody with a button.** Listen, try another and add what you like as notes or audio.
-  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
+  [Ideas](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Try loops against the song.** Start and stop loops and notes in a grid, and record the result into the song.
   [Clip launcher or arrangement](app) Read more in [Launching loops](launcher.md).
 - **Open a song from Ableton Live.** Bloodline rebuilds its clips, notes, effects and automation.
@@ -532,7 +545,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Use the built-in sounds.** Drums, loops and single sounds are ready to drag into the song.
   [Built-in sounds](app) Read more in [Files and formats](files.md).
-- **Build a beat in steps.** Click squares to place hits. [Drum steps](app) Read more in [Ideas and drum steps](ideas.md).
+- **Build a beat in steps.** Click squares to place hits. [Drum steps](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Play a clip as an instrument.** Any recording can be played from the keys.
   [Play as instrument](app) Read more in [Sound problems](sound.md).
 - **Cut a loop at its hits.** Then mute, move or repeat each piece.

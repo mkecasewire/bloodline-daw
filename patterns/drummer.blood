@@ -1,0 +1,388 @@
+/// A drummer for a whole song: writes the drums of one named part, in bars of any time signature, as two hands and two feet can
+/// play them. What it writes is a list of notes; the caller owns the project.
+namespace patterns
+
+/// The groups of drums that a part can use, in the order of `DrumPart.plays`.
+pub const DRUM_GROUPS: [str; 5] = ["Kick", "Snare", "Hats", "Toms", "Cymbals"]
+
+/// Number of styles of the drummer, indexed from zero.
+pub const DRUMMER_COUNT: u32 = 14
+
+/// One bar to write, with its time signature. Beats are quarter notes.
+@derive(Copy, Eq)
+pub struct DrumBar {
+    pub start: f64
+    /// 7 and 8 for 7/8.
+    pub beats: u32
+    pub value: u32
+    /// The notes of the bar that begin a group: 1 for the first, 2 for the second, 4 for the third and so on, added up.
+    pub strong: u32
+    /// The fastest tempo in the bar, which decides what hands and feet can do.
+    pub bpm: f64
+}
+
+/// What leads from a part into the next one.
+@derive(Copy, Eq, Show)
+pub enum Fill { None, Short, Long }
+
+/// One part of the song. `busy` and `loud` are percentages.
+pub struct DrumPart {
+    pub seed: u64
+    pub busy: u32
+    pub loud: u32
+    pub plays: [bool; 5]
+    /// Whether it begins with a crash, if cymbals play.
+    pub crash: bool
+    pub fill: Fill
+    pub bars: Vec<DrumBar>
+}
+
+/// How a part with some name is usually played.
+@derive(Copy, Eq)
+pub struct DrumManner {
+    pub busy: u32
+    pub loud: u32
+    pub plays: [bool; 5]
+    pub chorus: bool = false
+}
+
+/// The least seconds between two hits of one hand, of the foot on the kick and of the foot on the hats.
+pub const HAND_S: f64 = 0.09
+pub const KICK_S: f64 = 0.1
+pub const PEDAL_S: f64 = 0.18
+
+// The strings hold a symbol for each sixteenth of a pulse: X always, x likely, o in busier playing, + a soft ghost note, - none.
+// On the lead hand O is an open hat and r a roll of two. The three of a drum are for the first pulse of a bar, for one
+// with the backbeat and for the others.
+priv struct Drumming {
+    name: str
+    // How many of the 64 ticks of a sixteenth every second one is late.
+    swing: u64
+    // Three even notes in a quarter instead of four.
+    thirds: bool = false
+    // One backbeat in the middle of the bar.
+    half: bool = false
+    // The kick keeps its own rhythm beside a bass.
+    steady: bool = false
+    // The lead hand plays the floor tom.
+    toms: bool = false
+    // Softer than this the snare is a cross-stick, and from this on the lead hand is on the ride. 101 is never or always.
+    stick: u32 = 0
+    ride: u32 = 80
+    kick: [str; 3]
+    snare: [str; 3]
+    lead: [str; 3]
+}
+
+priv const DRUMMING: [Drumming; 14] = [
+    Drumming { name: "Straight rock", swing: 0, ride: 75, kick: ["X-o+", "--o+", "X-x-"], snare: ["---+", "X--+", "-+--"], lead: ["X-x-", "X-x-", "X-x-"] }
+    Drumming { name: "Pop", swing: 2, stick: 30, kick: ["X--o", "--x+", "+-X-"], snare: ["----", "X---", "---+"], lead: ["X-xo", "X-x-", "X-xo"] }
+    Drumming { name: "Dance floor", swing: 4, steady: true, ride: 101, kick: ["X---", "X--+", "X---"], snare: ["---+", "X---", "--+-"], lead: ["--Oo", "-oO-", "--Oo"] }
+    Drumming { name: "Disco", swing: 0, steady: true, ride: 101, kick: ["X---", "X-+-", "X---"], snare: ["----", "X--+", "-+--"], lead: ["XoOo", "XoOo", "XoOo"] }
+    Drumming { name: "Funk", swing: 8, ride: 85, kick: ["X-xo", "-+-x", "--xo"], snare: ["-+-+", "X-++", "-+o-"], lead: ["Xoxo", "Xoxo", "XoxO"] }
+    Drumming { name: "Shuffle", swing: 0, thirds: true, ride: 70, kick: ["X-o-", "--x-", "X-o-"], snare: ["-+--", "X+--", "-+--"], lead: ["X-X-", "X-X-", "X-X-"] }
+    Drumming { name: "Swing on the ride", swing: 0, thirds: true, ride: 0, stick: 45, kick: ["x-+-", "+---", "+-o-"], snare: ["--+-", "+-o-", "-+o-"], lead: ["X-+-", "X-x-", "X-+-"] }
+    Drumming { name: "Dusty hip-hop", swing: 15, ride: 90, kick: ["X--o", "-+-x", "-ox-"], snare: ["---+", "X--+", "--+-"], lead: ["X-xo", "X-x-", "X-xo"] }
+    Drumming { name: "Trap", swing: 0, half: true, ride: 101, kick: ["X--x", "--o-", "-+x-"], snare: ["----", "X---", "---+"], lead: ["X-xo", "Xoxr", "Xrxo"] }
+    Drumming { name: "One drop", swing: 9, half: true, stick: 65, ride: 101, kick: ["+---", "X---", "--+-"], snare: ["--+-", "X---", "-+-o"], lead: ["X-x-", "X-xO", "Xox-"] }
+    Drumming { name: "Drum and bass", swing: 3, ride: 80, kick: ["X-o-", "---+", "--X-"], snare: ["---+", "X--+", "-+--"], lead: ["X-xo", "X-x-", "X-xo"] }
+    Drumming { name: "Slow ballad", swing: 0, stick: 55, ride: 65, kick: ["X--+", "---+", "+-x-"], snare: ["----", "X---", "----"], lead: ["X-x-", "X-x-", "X-x-"] }
+    Drumming { name: "Latin lounge", swing: 0, stick: 101, ride: 75, kick: ["X--x", "X--x", "X--x"], snare: ["---x", "--X-", "--xo"], lead: ["Xoxo", "Xoxo", "Xoxo"] }
+    Drumming { name: "Rolling toms", swing: 5, toms: true, ride: 101, kick: ["X--o", "--x-", "X--+"], snare: ["----", "X---", "---+"], lead: ["X-xx", "x-xo", "Xoxx"] }
+]
+
+/// The name of a style of the drummer.
+pub fn drummer_name(style: u32) -> str { if style < DRUMMER_COUNT { DRUMMING[style.to_u64()].name.clone() } else { "" } }
+
+priv const KICK: u64 = 0
+priv const SNARE: u64 = 1
+priv const HATS: u64 = 2
+priv const TOMS: u64 = 3
+priv const CYMBALS: u64 = 4
+
+/// How to begin with a part of this name: quiet in a verse, open in a chorus.
+pub fn drum_manner(name: str) -> DrumManner {
+    let known: [(str, DrumManner); 6] = [
+        ("pre build rise opbouw", DrumManner { busy: 50, loud: 50, plays: [true, true, true, true, false] })
+        ("chorus drop hook refrain refrein", DrumManner { busy: 75, loud: 100, plays: [true, true, true, true, true], chorus: true })
+        ("verse couplet strophe", DrumManner { busy: 50, loud: 50, plays: [true, true, true, true, true] })
+        ("intro start", DrumManner { busy: 25, loud: 25, plays: [true, false, true, true, false] })
+        ("break bridge brug middle", DrumManner { busy: 25, loud: 25, plays: [true, true, true, true, false] })
+        ("outro end einde coda", DrumManner { busy: 25, loud: 50, plays: [true, true, true, false, true] })
+    ]
+    for word in words_of(name) { for (list, manner) in known { for k in list.split(" ") { if word.starts_with(k) { return manner } } } }
+    DrumManner { busy: 50, loud: 75, plays: [true, true, true, true, true] }
+}
+
+/// The seed of a part. Parts of the same name are played the same way until another try is asked for one of them.
+pub fn drum_seed(song: u32, name: str, attempt: u32) -> u64 {
+    let out = song.to_u64()
+    for b in std.bytes.of_str(std.text.lower(name)) { out = draw(out, b.to_u64(), std.u64.MAX) }
+    draw(out, 1000 + attempt.to_u64(), std.u64.MAX)
+}
+
+// What a pulse is to the bar.
+@derive(Copy, Eq)
+priv enum Pulse { First, Back, Between }
+
+// The pulses of a bar as a number of sixteenths, 1 to 6, with what each is.
+priv fn pulses(bar: DrumBar, index: u64, half: bool) -> Vec<(u64, Pulse)> {
+    let each = 16 / bar.value.to_u64()
+    let lengths: Vec<u64> = []
+    // How many pulses each accented group has.
+    let cells: Vec<u64> = []
+    let long: u64 = 0
+    for i in 0..bar.beats.to_u64() {
+        long += each
+        if i + 1 < bar.beats.to_u64() && bar.strong >> (i + 1).to_u32() & 1 == 0 { continue }
+        let count: u64 = 1
+        while long > 6 { lengths.push(4); long -= 4; count += 1 }
+        lengths.push(long)
+        cells.push(count)
+        long = 0
+    }
+    let n = lengths.len()
+    let kinds: Vec<Pulse> = []
+    if n == 1 { kinds.push(if index % 2 == 1 { .Back } else { .First }) }
+    else if half { for i in 0..n { kinds.push(if i == 0 { .First } else if i == (n + 1) / 2 { .Back } else { .Between }) } }
+    else if cells.view_of().all({ c => c == 1 }) { lay_backbeats(mut kinds, n) }
+    else { for c in cells { lay_backbeats(mut kinds, c) } }
+    if n > 1 && !kinds.contains(Pulse.Back) { kinds[n - 1] = .Back }
+    [(lengths[i], kinds[i]) for i in 0..n]
+}
+
+// Every second pulse has the backbeat; of an odd number, one group has three. 5 is 3+2 and 7 is 2+2+3.
+priv fn lay_backbeats(mut kinds: Vec<Pulse>, n: u64) {
+    let left = n
+    while left > 0 {
+        let take = std.num.min(left, if left == 3 || n == 5 && left == 5 { 3 } else { 2 })
+        for i in 0..take { kinds.push(if kinds.is_empty() { .First } else if i > 0 && i + 1 == take { .Back } else { .Between }) }
+        left -= take
+    }
+}
+
+// Which symbol of a string of four stands on a step of a pulse. In a pulse of three eighths, kick and snare play around the
+// first and the last one, and what has to go on takes the second half twice.
+priv fn symbol(text: str, long: u64, step: u64, goes_on: bool) -> u8 {
+    if long <= 4 || step < 2 { return text.byte(step) }
+    let last = long - step
+    if goes_on { return text.byte(2 + step % 2) }
+    if last <= 2 && step > 2 { text.byte(4 - last) } else { '-' }
+}
+
+@derive(Copy, Eq)
+priv enum Limb { Hand, Kick, Pedal }
+
+@derive(Copy)
+priv struct Hit { limb: Limb, rank: u32, bpm: f64, n: Note }
+
+// A part on its way.
+priv struct Drumset { g: Drumming, human: u32, level: i32, hits: Vec<Hit> }
+
+/// The notes of one part in order, in beats of the song. `bass` holds the starts of the notes that the kick follows, in order.
+/// The same choices give the same notes, and a part does not depend on the others. Empty for an unknown style.
+pub fn drum_part(style: u32, human: u32, bass: [f64], part: DrumPart) -> Vec<Note> {
+    if style >= DRUMMER_COUNT { return [] }
+    let bars = [b for b in part.bars if (b.value is 2 | 4 | 8 | 16) && b.beats >= 1 && b.beats <= 16 && b.bpm > 0.0 && b.start >= 0.0 && b.start <= 1000000.0]
+    if bars.is_empty() { return [] }
+    let p = DrumPart { busy: std.num.min(part.busy, 100), loud: std.num.min(part.loud, 100), bars: move bars, ..part.clone() }
+    let set = Drumset { g: DRUMMING[style.to_u64()].clone(), human: std.num.min(human, 100), level: 40 + p.loud.to_i32() * 60 / 100, hits: [] }
+    let next: u64 = 0
+    for i in 0..p.bars.len() { set.bar(p, i, bass, mut next) }
+    let last = p.bars[p.bars.len() - 1]
+    playable(move set.hits, p.bars[0].start, last.start + last.beats.to_f64() * 4.0 / last.value.to_f64())
+}
+
+priv fn Drumset.add(mut s: Drumset, limb: Limb, rank: u32, bar: DrumBar, drum: i32, tick: u64, strength: i32, seed: u64, i: u64) {
+    let n = note(drum, tick, 20, std.num.max(4, strength * s.level / 100), seed, i, s.human)
+    s.hits.push(Hit { limb, rank, bpm: bar.bpm, n: Note { start: bar.start + n.start, ..n } })
+}
+
+priv fn Drumset.bar(mut s: Drumset, p: DrumPart, index: u64, bass: [f64], mut next: u64) {
+    let bar = p.bars[index]
+    let list = pulses(bar, index, s.g.half)
+    let steps: u64 = 0
+    for (long, _) in list { steps += long }
+    let final_bar = index + 1 == p.bars.len()
+    let fill = if final_bar { p.fill } else if index % 8 == 7 && p.busy >= 50 { Fill.Short } else { Fill.None }
+    if !p.plays[SNARE] && !p.plays[TOMS] && !p.plays[HATS] { fill = .None }
+    let from = steps - fill_steps(list, fill, p.busy)
+    let crash = index == 0 && p.crash && p.plays[CYMBALS]
+    // Bars repeat in fours as A B A C, so that a part keeps its rhythm.
+    let phrase: [u64; 4] = [0, 1, 0, 3]
+    let same = phrase[index % 4] << 16
+    let own = (index + 16) << 16
+    // The kicks of the style as step and symbol, for the end of the bar.
+    let kicks: Vec<(u64, u64, u8)> = []
+    let at: u64 = 0
+    for k in 0..list.len() {
+        let (long, kind) = list[k]
+        let row: u64 = match kind { .First => 0, .Back => 1, .Between => 2 }
+        for step in 0..long {
+            let place = at + step
+            let i = same + place * 64
+            let live = own + place * 64
+            let tick = onset(s.tick(at, step, long), 0, p.seed, live, s.human)
+            let filling = place >= from
+            // Three to a quarter leave its fourth place empty.
+            let there = !(s.g.thirds && long == 4 && step == 3)
+            if !there { continue }
+            let kick = if filling { if step == 0 { 'X' } else { '-' } } else { symbol(s.g.kick[row], long, step, false) }
+            if p.plays[KICK] {
+                let on = if place == 0 && crash { 'X' } else { chosen(kick, p, i) }
+                if on != '-' { kicks.push((tick, place, on)) }
+            }
+            if filling { s.fill_step(p, bar, index, (at, step, long), (from, steps), tick); continue }
+            if place == 0 && crash { s.add(.Hand, 0, bar, 49, tick, 118, p.seed, live + 1); continue }
+            if p.plays[SNARE] {
+                let on = chosen(symbol(s.g.snare[row], long, step, false), p, i + 1)
+                // Ghost notes are for the drum, not for its rim.
+                let rim = p.loud < s.g.stick
+                if on != '-' && !(rim && on == '+') { s.add(.Hand, rank_of(on), bar, if rim { 37 } else { 38 }, tick, power(on), p.seed, live + 2) }
+            }
+            s.lead(p, bar, symbol(s.g.lead[row], long, step, true), (place, step, k + 1 == list.len() && index % 4 == 3), tick, i + 2, live + 3)
+            // The left foot keeps the backbeat while the lead hand is away from the hats.
+            if step == 0 && kind == .Back && p.plays[HATS] && lead_drum(s.g, p) != 42 { s.add(.Pedal, 3, bar, 44, tick, 70, p.seed, live + 6) }
+        }
+        at += long
+    }
+    s.place_kicks(p, bar, kicks, (index, steps), bass, mut next, same)
+}
+
+// Where a step of a pulse lies in ticks from the start of the bar.
+priv fn Drumset.tick(s: Drumset, at: u64, step: u64, long: u64) -> u64 {
+    if s.g.thirds && long == 4 { return at * 64 + step * 256 / 3 }
+    (at + step) * 64 + if step % 2 == 1 { s.g.swing } else { 0 }
+}
+
+// The kicks of the style, or those on the notes of a bass that plays in this bar.
+priv fn Drumset.place_kicks(mut s: Drumset, p: DrumPart, bar: DrumBar, own: [(u64, u64, u8)], where: (u64, u64), bass: [f64], mut next: u64, same: u64) {
+    let (index, steps) = where
+    let end = bar.start + steps.to_f64() / 4.0
+    let first = p.bars[0].start
+    // A note that comes a little early belongs to the bar that it leads into.
+    let played: Vec<f64> = []
+    while next < bass.len() && bass[next] < end - EARLY {
+        let b = bass[next]
+        next += 1
+        if b < bar.start - EARLY || !p.plays[KICK] { continue }
+        if !played.is_empty() && b - played[played.len() - 1] < 2.0 * EARLY { continue }
+        played.push(std.f64.max(first, b))
+    }
+    let seed = (index + 16) << 16
+    for (tick, place, on) in own {
+        let start = bar.start + tick.to_f64() / 256.0
+        if !played.is_empty() {
+            if played.view_of().any({ b => std.f64.abs(b - start) < 2.0 * EARLY }) { continue }
+            if !s.g.steady && !(place == 0 && on == 'X') { continue }
+        }
+        s.add(.Kick, rank_of(on), bar, 36, tick, power(on), p.seed, seed + place * 64 + 7)
+    }
+    for b in played {
+        let place = std.f64.max(0.0, std.f64.round((b - bar.start) * 4.0)).to_u64()
+        let start = own.any({ x => std.f64.abs(bar.start + x.0.to_f64() / 256.0 - b) < 2.0 * EARLY })
+        let beat = std.f64.abs(b - std.f64.round(b)) < EARLY
+        let chance = if start || beat && !s.g.steady { 100 } else if s.g.steady { p.busy / 2 } else { 40 + p.busy * 6 / 10 }
+        if draw(p.seed, same + place * 64 + 8, 100) >= chance.to_u64() { continue }
+        s.add(.Kick, if start || beat { 0 } else { 1 }, bar, 36, 0, if beat { 108 } else { 94 }, p.seed, seed + place * 64 + 9)
+        s.hits[s.hits.len() - 1].n.start = b
+    }
+}
+
+// Half of how near a kick may come to a note of the bass without being on it, in beats.
+priv const EARLY: f64 = 0.0625
+
+// Whether an optional note is played. More of them are as a part gets busier, and none goes.
+priv fn chosen(symbol: u8, p: DrumPart, i: u64) -> u8 {
+    let chance: u32 = match symbol { 'X' => 100, 'x' => 40 + p.busy * 6 / 10, 'o' => p.busy * 7 / 10, '+' => std.num.max(p.busy, 30) - 30, _ => 0 }
+    if draw(p.seed, i, 100) < chance.to_u64() { symbol } else { '-' }
+}
+
+priv fn power(symbol: u8) -> i32 { match symbol { 'X' => 114, 'x' => 98, 'o' => 84, _ => 44 } }
+priv fn rank_of(symbol: u8) -> u32 { match symbol { 'X' => 0, 'x' => 1, 'o' => 2, _ => 5 } }
+
+// The drum under the lead hand, 0 if it has none.
+priv fn lead_drum(g: Drumming, p: DrumPart) -> i32 {
+    if g.toms && p.plays[TOMS] { return 43 }
+    if p.plays[CYMBALS] && (p.loud >= g.ride || !p.plays[HATS]) { return 51 }
+    if p.plays[HATS] { 42 } else if p.plays[TOMS] { 43 } else { 0 }
+}
+
+// The lead hand keeps going evenly: how busy the part is decides which steps it plays, not chance.
+priv fn Drumset.lead(mut s: Drumset, p: DrumPart, bar: DrumBar, symbol: u8, where: (u64, u64, bool), tick: u64, i: u64, live: u64) {
+    let (place, step, turning) = where
+    let on = match symbol { 'X' | 'O' => true, 'x' | 'r' => p.busy >= 20, 'o' => p.busy >= 60, '+' => chosen('+', p, i) != '-', _ => false }
+    let drum = lead_drum(s.g, p)
+    if !on || drum == 0 { return }
+    if drum == 42 && (symbol == 'O' || turning && step == 2 && p.loud >= 50 && draw(p.seed, i + 1, 100) < 60) { drum = 46 }
+    if drum == 43 && step % 2 == 1 { drum = 45 }
+    let strength = if step == 0 { 92 } else if step % 2 == 0 { 78 } else { 58 }
+    s.add(.Hand, if step % 2 == 0 { 3 } else { 4 }, bar, drum, tick, if place == 0 { strength + 8 } else { strength }, p.seed, live)
+    if symbol == 'r' && p.busy >= 60 { s.add(.Hand, 4, bar, drum, tick + 32, strength - 8, p.seed, live + 1) }
+}
+
+// How many steps at the end of a bar are a fill. It begins with a pulse.
+priv fn fill_steps(list: [(u64, Pulse)], fill: Fill, busy: u32) -> u64 {
+    let least: u64 = match fill { .None => 0, .Short => 4, .Long => if busy >= 70 { 12 } else { 8 } }
+    let out: u64 = 0
+    for k in 0..list.len() { if out < least { out += list[list.len() - 1 - k].0 } }
+    out
+}
+
+// Four rhythms of a pulse for calm and for busy fills, and ways around the drums as snare and toms from the first to the last quarter of the fill.
+priv const FILL_RHYTHMS: [[str; 4]; 2] = [["X-x-", "X-xx", "X--x", "x-X-"], ["Xxxx", "X-xx", "Xx-x", "Xxx-"]]
+priv const FILL_WAYS: [[i32; 4]; 5] = [[38, 50, 47, 41], [38, 38, 45, 41], [50, 47, 45, 41], [38, 47, 38, 41], [38, 38, 38, 38]]
+
+priv fn Drumset.fill_step(mut s: Drumset, p: DrumPart, bar: DrumBar, index: u64, where: (u64, u64, u64), span: (u64, u64), tick: u64) {
+    let (at, step, long) = where
+    let (from, steps) = span
+    let i = ((index + 16) << 16) + (1 << 14)
+    let kind = if p.busy >= 40 { 1u64 } else { 0 }
+    let text: str = if s.g.thirds && long == 4 { if kind == 1 { "Xxx-" } else { "X-x-" } } else { FILL_RHYTHMS[kind][draw(p.seed, i + at, 4)] }
+    let on = symbol(text, long, step, true)
+    if on == '-' { return }
+    let done = at + step - from
+    let whole = steps - from
+    let way = FILL_WAYS[draw(p.seed, i + 100, 5)]
+    let drum = way[std.num.min(3, done * 4 / whole)]
+    if !p.plays[SNARE] && drum == 38 { drum = 50 }
+    if !p.plays[TOMS] && drum != 38 { drum = 38 }
+    if !p.plays[SNARE] && !p.plays[TOMS] { drum = if done + 2 >= whole && done % 2 == 0 { 46 } else { 42 } }
+    let strength = 84 + 34 * done.to_i32() / whole.to_i32() - if step % 2 == 1 { 14 } else { 0 }
+    s.add(.Hand, if step == 0 { 0 } else { 1 }, bar, drum, tick, strength, p.seed, i + 200 + (at + step))
+}
+
+// Leaves out what two hands and two feet cannot do, the least important first. Whatever the next part begins with, one hand and
+// the kick are free for it, and this part begins with one hand, so that every part can follow every other.
+priv fn playable(move hits: Vec<Hit>, from: f64, to: f64) -> Vec<Note> {
+    hits.sort_by { a, b => a.n.start.cmp(b.n.start) }
+    let keep = [false for _ in hits]
+    for rank in 0..6u32 { for i in 0..hits.len() { if hits[i].rank == rank && fits(hits, keep, i, from, to) { keep[i] = true } } }
+    [hits[i].n for i in 0..hits.len() if keep[i]]
+}
+
+priv fn fits(hits: [Hit], keep: [bool], i: u64, from: f64, to: f64) -> bool {
+    let x = hits[i]
+    let seconds = match x.limb { .Hand => HAND_S, .Kick => KICK_S, .Pedal => PEDAL_S }
+    // The nearest two before and after that the same limb plays, as start, tempo and drum.
+    let (before, after): (Vec<(f64, f64, i32)>, Vec<(f64, f64, i32)>) = ([], [])
+    let j = i
+    while j > 0 && before.len() < 2 && x.n.start - hits[j - 1].n.start < 4.0 {
+        j -= 1
+        if keep[j] && hits[j].limb == x.limb { before.push((hits[j].n.start, hits[j].bpm, hits[j].n.pitch)) }
+    }
+    j = i + 1
+    while j < hits.len() && after.len() < 2 && hits[j].n.start - x.n.start < 4.0 {
+        if keep[j] && hits[j].limb == x.limb { after.push((hits[j].n.start, hits[j].bpm, hits[j].n.pitch)) }
+        j += 1
+    }
+    let me = (x.n.start, x.bpm, x.n.pitch)
+    for b in before { if b.0 == me.0 && b.2 == me.2 { return false } }
+    for b in after { if b.0 == me.0 && b.2 == me.2 { return false } }
+    if before.len() < 2 && x.limb == .Hand { before.push((from, x.bpm, 0)) }
+    if after.len() < 2 { after.push((to, x.bpm, 0)) }
+    if x.limb != .Hand { return (before.is_empty() || far(before[0], me, seconds)) && far(me, after[0], seconds) }
+    (before.len() < 2 || far(before[1], me, seconds)) && (before.is_empty() || far(before[0], after[0], seconds)) && (after.len() < 2 || far(me, after[1], seconds))
+}
+
+priv fn far(a: (f64, f64, i32), b: (f64, f64, i32), seconds: f64) -> bool { (b.0 - a.0) * 60.0 / std.f64.max(a.1, b.1) >= seconds }
