@@ -46,7 +46,7 @@ test "a synth outside says how it is exported also when its output is there" {
 
 test "the piano panel names the effects that add delay also with a MIDI keyboard" {
     let (r, track) = keyed(120.0)
-    assert r.m.song.add_effect(track, catalog.LIMITER, 0).is_some()
+    assert r.m.song.add_effect(track, catalog.PITCHER, 0).is_some()
     r.m.live_play.midi = true
     r.redraw()
     assert painted_text(r).contains("Delay from ") && painted_text(r).contains("Bend each note on its own")
