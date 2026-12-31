@@ -221,7 +221,9 @@ A motion moves one control along its slider by `depth` times its shape, around t
 in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `values` are
 the steps of shape 5, attack and release in seconds of shape 7, and pairs of place and value for the points of shape 8. Shape 7
 follows the sound of a track, before its fader: `seed` is twice its row, and one more to take it after its effects. `what` 3 is
-a setting of an instrument, as 1, whose rounds start with each note. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
+a setting of an instrument, as 1, whose rounds start with each note. Shapes 9 to 15
+go with what is played on the instrument of the control's own track, from there or from the wheels and notes of the song: wheel,
+pressure, pedal, pitch wheel, and the strength, key or a random value of the last note, or of each with `what` 3. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
 place in a round is that of the song, and in a stopped song it runs on from the playhead. A level or pan turns a jump into a
 slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for the app too. A plan without material may have
 other motions than the one before. [The design](design/modulators.md) has the reasons.

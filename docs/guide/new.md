@@ -15,6 +15,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
+  pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
+  Read more in [Automation](automation.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
