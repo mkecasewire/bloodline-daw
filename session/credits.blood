@@ -1,0 +1,117 @@
+/// Who wrote, played and sang the song, its codes and the samples in it. They change no sound.
+namespace session
+
+/// Most people, and most samples, in the credits.
+pub const MAX_CREDITS: u64 = 200
+/// The longest text of the credits, in bytes of UTF-8.
+pub const MAX_CREDIT: u64 = 300
+
+/// One person and what they did. The name is empty until somebody fills it in.
+@derive(Eq, std.Json)
+pub struct Credit {
+    pub name: str = ""
+    pub wrote: bool = false
+    pub produced: bool = false
+    pub sang: bool = false
+    pub mixed: bool = false
+    /// What they played, such as "Bass, guitar".
+    pub played: str = ""
+    /// Their part of the writing in percent.
+    @std.Json(omit_empty)
+    pub share: Option<f64> = .None
+}
+
+/// A sample that the song uses, and the licence it came with.
+@derive(Eq, std.Json)
+pub struct SampleCredit {
+    pub name: str = ""
+    pub licence: str = ""
+}
+
+/// Everything is optional, and codes stay as they were typed.
+@derive(Eq, std.Json)
+pub struct Credits {
+    pub artist: str = ""
+    pub people: Vec<Credit> = []
+    pub isrc: str = ""
+    pub iswc: str = ""
+    pub copyright: str = ""
+    pub samples: Vec<SampleCredit> = []
+    /// Whether they stay in a copy of the song that is saved as a file.
+    pub in_copies: bool = true
+}
+
+/// Nothing written yet.
+pub fn Credits.is_empty(c: Credits) -> bool {
+    c.artist.is_empty() && c.people.is_empty() && c.isrc.is_empty() && c.iswc.is_empty() && c.copyright.is_empty() && c.samples.is_empty()
+}
+
+/// Those who wrote the song, each once, with commas between them.
+pub fn Credits.composer(c: Credits) -> str {
+    let out: Vec<str> = []
+    for x in c.people { if x.wrote && !x.name.is_empty() && !out.contains(x.name) { out.push(x.name.clone()) } }
+    std.text.join(out, ", ")
+}
+
+/// The ISRC as files hold it, twelve characters without hyphens, or nothing if it is not one.
+pub fn Credits.isrc_code(c: Credits) -> str {
+    let code = c.isrc.replace("-", "").replace(" ", "").upper()
+    if code.len() != 12 { return "" }
+    for i in 0..12 {
+        let b = code.byte(i)
+        let (digit, letter) = (b >= 48 && b <= 57, b >= 65 && b <= 90)
+        if !(if i < 2 { letter } else if i < 5 { letter || digit } else { digit }) { return "" }
+    }
+    code
+}
+
+/// The credits of the song, empty if there are none.
+pub fn Session.credits(s: Session) -> Credits { s.p.credits.clone() ?? Credits {} }
+
+/// Replaces the credits, in one undo step. Texts go on one line and are cut to `MAX_CREDIT`, and rows without any text are left out.
+/// False for too many rows or an impossible share.
+pub fn Session.set_credits(mut s: Session, c: Credits) -> bool {
+    let new = Credits {
+        artist: credit_text(c.artist), isrc: credit_text(c.isrc), iswc: credit_text(c.iswc), copyright: credit_text(c.copyright), in_copies: c.in_copies
+        people: [Credit { name: credit_text(x.name), played: credit_text(x.played), ..x.clone() } for x in c.people if !x.name.trim().is_empty() || !x.played.trim().is_empty()]
+        samples: [SampleCredit { name: credit_text(x.name), licence: credit_text(x.licence) } for x in c.samples if !x.name.trim().is_empty() || !x.licence.trim().is_empty()]
+    }
+    if !credits_fit(new) { return false }
+    let next: Option<Credits> = if new.is_empty() { .None } else { .Some(new) }
+    if s.p.credits == next { return true }
+    let before = s.p.clone()
+    s.p.credits = next
+    finish(mut s, move before)
+}
+
+/// Takes the credits out of a song that is on its way to somebody else, unless they may stay. Not an undo step. True if there were any.
+pub fn Session.leave_credits(mut s: Session) -> bool {
+    if s.p.credits is .Some(c) && !c.in_copies {
+        s.p.credits = .None
+        s.rev += 1
+        return true
+    }
+    false
+}
+
+priv fn credit_text(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in text[0..text.floor_char_boundary(std.num.min(text.len(), MAX_CREDIT))].chars() {
+        if c < ' ' || c == '\u{7f}' { out.push_str(" ") } else { out.push_char(c) }
+    }
+    out.to_str().trim().clone()
+}
+
+// A text that is left as it is has a fitting length and lies on one line.
+priv fn tidy_credit(text: str) -> bool { credit_text(text) == text }
+
+priv fn credits_fit(c: Credits) -> bool {
+    c.people.len() <= MAX_CREDITS && c.samples.len() <= MAX_CREDITS
+        && tidy_credit(c.artist) && tidy_credit(c.isrc) && tidy_credit(c.iswc) && tidy_credit(c.copyright)
+        && c.people.view_of().all({ x => tidy_credit(x.name) && tidy_credit(x.played) && (x.share is .None || x.share is .Some(n) && within(n, 0.0, 100.0)) })
+        && c.samples.view_of().all({ x => tidy_credit(x.name) && tidy_credit(x.licence) })
+}
+
+priv fn check_credits(p: Project) fails { LoadError } {
+    if p.credits is .Some(c) { check(credits_fit(c), "invalid credits")? }
+}

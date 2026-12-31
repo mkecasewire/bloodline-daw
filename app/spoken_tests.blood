@@ -17,3 +17,12 @@ test "spoken export sends chapter times for the whole song and the selected goal
     r.m.on_export(.Range { range: .Parts })
     assert r.m.spoken_goal() is .Off
 }
+
+test "the export shows the way to the levels for speech" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "For speech\u{2026}")
+    r.click_on(0, "Podcast −16")
+    r.click_on(0, "Done")
+    assert r.m.spoken_goal() is .Podcast && r.controls("For speech\u{2026}").is_empty()
+}
