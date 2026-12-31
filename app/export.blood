@@ -63,7 +63,7 @@ pub enum ExportAct {
     WithFilm
     /// Puts the sound under the picture of the song's video.
     Film { on: bool }
-    /// Sound without compression beside the picture, or AAC.
+    /// Sound without compression beside the picture, or AAC, or MP3 where the browser cannot make AAC.
     FilmSound { plain: bool }
     Bits { bits: u32 }
     Bitrate { bitrate: u32 }
@@ -313,9 +313,6 @@ pub fn Model.open_export(mut m: Model) {
     m.release.open = m.release.running
     m.export_ui.details = false
     m.export_ui.for_finish = false
-    m.export_ui.film_s = 0.0
-    m.export_ui.film_note = ""
-    m.export_ui.webm = false
     m.menu = .Export
     m.stale = true
     try_finer(mut m)
@@ -783,7 +780,7 @@ pub fn Model.export_effective_range(m: Model) -> ExportRange {
 /// Effective format: WAV if the remembered compressed format is unavailable.
 pub fn Model.export_effective_format(m: Model) -> ExportFormat {
     if m.export_is_film() && m.export_ui.webm { return .Opus }
-    if m.export_is_film() { return if m.export_ui.film_plain || !format_supported(.Aac, m.export_ui.formats_mask) { .Wav } else { .Aac } }
+    if m.export_is_film() { return if m.export_ui.film_plain { .Wav } else if format_supported(.Aac, m.export_ui.formats_mask) { .Aac } else { .Mp3 } }
     if format_supported(m.export_ui.format, m.export_ui.formats_mask) { m.export_ui.format } else { .Wav }
 }
 
@@ -1090,7 +1087,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("label", "Video", px(LABEL_W), px(16.0), label_style)
                     let no_opus = e.webm && !format_supported(.Opus, e.formats_mask)
                     export_toggle(mut v, "with", "With the video", is_film, running || no_opus || e.film_s <= 0.0, 104.0, Msg.ExportAct { act: .Film { on: !is_film } })
-                    let about = if no_opus { "WebM needs Opus in this browser" } else if !is_film { "" } else if e.webm { "One WebM file, the picture as it is" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
+                    let about = if no_opus { "WebM needs Opus in this browser" } else if !is_film { "" } else if e.webm { "One WebM file, the picture as it is" } else if eff_fmt is .Wav { "One MOV file, the picture as it is" } else { "One MP4 file, the picture as it is" }
                     v.text_box("about", about, .Fill, px(16.0), note_style)
                 }
                 if !e.film_note.is_empty() { v.text_box("why", e.film_note, .Fill, px(16.0), note_style) }
@@ -1147,7 +1144,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     } else if is_film {
                         let aac = format_supported(.Aac, e.formats_mask)
                         group(mut v, "choices") { mut v =>
-                            if aac { export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } }) }
+                            export_choice(mut v, "small", if aac { "AAC" } else { "MP3" }, !(eff_fmt is .Wav), running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } })
                             export_choice(mut v, "plain", "Uncompressed", eff_fmt is .Wav, running, 98.0, Msg.ExportAct { act: .FilmSound { plain: true } })
                         }
                         if !aac { v.text("no_aac", "This browser cannot make AAC", note_style) }
