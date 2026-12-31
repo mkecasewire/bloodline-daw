@@ -137,6 +137,29 @@ holds up to 4 GB.
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
 project, [save a copy](storage.md).
 
+## Give loops away as a pack
+
+Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
+
+1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
+   only those are in. A clip that repeats an earlier one on its track is listed once.
+3. Choose how the loops sound and what the files are called. The example shows the first name while you type.
+4. Fill in **Made by** and **Others may**. Both go into a text file in the ZIP.
+5. Click **Make the pack**.
+
+- Every file is exactly as long as its bars. A clip that ends early is filled with silence up to the end of the bar, or of the beat if it is
+  shorter than a bar. A launcher clip that repeats keeps its own length.
+- **Tails into the beginning** lets an echo or a reverb go on where the loop starts again. **Cut tails** ends it with the bar.
+- **Dry** leaves out the effects. The instrument stays. Clips and launcher clips come at full level, and named parts as in the mix.
+- `{name}`, `{tempo}`, `{key}` and `{number}` in the file names are filled in for each loop. The key is the one you gave
+  [the song](chords.md); drums have none. Equal names get a number.
+- **By kind** makes the folders Drums, Instruments, Recordings and Parts.
+- **MIDI too** puts the notes of a loop beside it.
+- The files also hold the tempo, the key and the ends of the loop, which many samplers read.
+
+A loop that is too loud for its file is turned down. A track with a VST3 plugin cannot be used directly: bounce the clip first.
+
 ## Take notes to another program
 
 Choose **Export MIDI** in the group for what you want to keep.
