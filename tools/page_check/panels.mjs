@@ -205,6 +205,7 @@ export const PANELS = [
   { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
   { name: 'effect Follow the chords', open: [notes, 'Add effect on notes: Follow the chords'], after: [undo] },
+  { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   morePages('FM synth'),
   morePages('Chip'),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { click: 'Pitch shape' }] },

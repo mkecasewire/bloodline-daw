@@ -1,0 +1,18 @@
+/// Hold: the effect on notes that keeps notes after their keys went up. `notefx/hold.blood` plays it.
+namespace catalog
+
+/// Keeps notes after their keys went up.
+pub const NOTE_HOLD: u32 = 215
+
+/// 0 holds until the next chord, 1 until the same key is pressed again, 2 holds nothing but has a bass note sound along.
+pub const HOLD_WAY: u32 = 0
+/// Keys from this one up play freely. 127 has every key hold.
+pub const HOLD_BELOW: u32 = 1
+/// The bass note of choice 2.
+pub const HOLD_BASS: u32 = 2
+
+priv const HOLD_PARAMS: [Param; 3] = [
+    Param { name: "Kind of hold", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Only below", unit: "key", min: 0.0, max: 127.0, default: 127.0, whole: true }
+    Param { name: "Bass note", unit: "key", min: 0.0, max: 127.0, default: 36.0, whole: true }
+]
