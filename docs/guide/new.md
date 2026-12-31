@@ -17,6 +17,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 
+## 31 December 2026
+
+- **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own fader and effects. Read more in [Plugins](plugins.md).
+
 ## 30 December 2026
 
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved

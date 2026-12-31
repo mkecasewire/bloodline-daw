@@ -600,3 +600,34 @@ test "a compressor between a VST3 instrument and a plugin follows its sidechain 
         assert plan_clips(words) == [(2.0, 1.0), (0.0, FIRST_RENDER.to_f64())]
     }
 }
+
+test "plugin outputs survive a save and a deleted pair can be undone" {
+    let s = Session.new()
+    let drums = s.add_track("Drums") ?? 0
+    let device = s.set_plugin_instrument(drums, ID, "Eight pairs", "") ?? 0
+    assert s.add_note_clip(drums, "Hit", 0.0, 1.0, [notes.Note { start: 0.0, length: 0.25, pitch: 36, velocity: 0.5 }]).is_some()
+    let out = s.add_plugin_output(device, 1, "Snare") ?? 0
+    assert out != 0 && s.track(out) is .Some(t) && t.group != 0 && t.output == .Some(OutputPair { id: device, pair: 1 })
+    assert s.add_plugin_output(device, 1, "Again").is_none() && s.add_plugin_output(device, 8, "Ninth").is_none()
+    let saved = s.save()
+    let opened = Session.new()
+    opened.load(std.bytes.of_str(saved))?
+    assert opened.plugin_list().contains("outputs") && opened.set_render(out, FIRST_RENDER + 8, 1.0)
+    assert plan_clips(planned(opened)) == [(2.0, (FIRST_RENDER + 8).to_f64())]
+    assert opened.delete_track(out) && !opened.plugin_list().contains("outputs")
+    assert opened.undo() && opened.plugin_list().contains("outputs")
+    assert opened.delete_track(drums) && opened.track(out) is .Some(t) && t.output.is_none()
+}
+
+test "making a separate output can be undone and redone, also when only its route changes" {
+    let s = Session.new()
+    let drums = s.add_track("Drums") ?? 0
+    let device = s.set_plugin_instrument(drums, ID, "Eight pairs", "") ?? 0
+    let out = s.add_plugin_output(device, 1, "Snare") ?? 0
+    let route: Option<OutputPair> = .Some(OutputPair { id: device, pair: 1 })
+    assert s.undo() && s.track(out).is_none() && !s.plugin_list().contains("outputs")
+    assert s.redo() && s.track(out) is .Some(t) && t.output == route
+    assert s.delete_track(drums) && s.track(out) is .Some(t) && t.output.is_none()
+    assert s.undo() && s.track(out) is .Some(t) && t.output == route
+    assert s.redo() && s.track(out) is .Some(t) && t.output.is_none()
+}

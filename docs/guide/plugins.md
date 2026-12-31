@@ -110,6 +110,18 @@ pedal noise you hear while playing is missing from the recording, freeze and exp
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
+## Mix separate outputs
+
+1. In the instrument's own window, assign sounds to stereo outputs. For example, send the snare to the second pair.
+2. Click **Outputs…** on the instrument and choose the pairs you want to mix separately. Click **Done**.
+   The first pair stays on the instrument track. Up to seven other pairs get tracks with the names the plugin gives them.
+3. Mix those tracks in the instrument's group. Its own effects apply to the first pair only.
+   Put effects on the group to hear them on all pairs. To remove one route, delete its track. **Undo** brings it back.
+
+The separate tracks play with the arrangement and feed freezes and exports. Freeze the group to keep all the
+pairs together when moving the song to a computer without the plugin. An older companion sends just the first
+pair. Update it to hear separate outputs. Notes played by hand and launcher cells still use the first pair only.
+
 ## Keep and share plugin sounds
 
 1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.

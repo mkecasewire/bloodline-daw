@@ -54,7 +54,7 @@ bool Child::send (Pipe::Type type, Bytes data) {
 	if (stopping || waiting.size () >= 32) return false;
 	Head head {};
 	if (type == Pipe::BINARY && data.size () >= sizeof head) memcpy (&head, data.data (), sizeof head);
-	asked.push_back (head.kind == AUDIO || head.kind == SIDE_AUDIO);
+	asked.push_back (head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO);
 	waiting.push_back ({type, std::move (data)});
 	progress.notify_one ();
 	more.notify_one ();
