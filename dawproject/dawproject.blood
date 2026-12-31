@@ -602,7 +602,7 @@ priv fn read_markers(mut r: Reader, node: u32) fails { Refused } {
         if r.project.markers.len() >= MAX_MARKERS {
             fail refuse("This DAWproject file has too many markers (limit is 1000).")
         }
-        let t_raw = parse_num(r.doc.attr(m, "time")?) ?? 0.0
+        let t_raw = number(r, m, "time")? ?? 0.0
         let beat = std.f64.max(0.0, song_beat(r, t_raw, tu))
         let name = r.doc.attr(m, "name")?
         let colour = r.doc.attr(m, "color")?
@@ -622,7 +622,7 @@ priv fn read_tempos(mut r: Reader, node: u32) fails { Refused } {
     let (beat, second, last) = (0.0f64, 0.0f64, r.project.bpm)
     for pt in r.doc.all(node, "RealPoint") {
         if r.project.tempos.len() >= MAX_CHANGES { break }
-        if parse_num(r.doc.attr(pt, "time")?) is .Some(t) && parse_num(r.doc.attr(pt, "value")?) is .Some(value) {
+        if number(r, pt, "time")? is .Some(t) && parse_num(r.doc.attr(pt, "value")?) is .Some(value) {
             let bpm = clamp_bpm(value)
             if seconds { beat += (t - second) / beat_seconds(last, if ramp { bpm } else { last }) } else { beat = t }
             r.project.tempos.push(TempoChange { beat: std.f64.max(0.0, beat), bpm, ramp })
@@ -729,7 +729,7 @@ pub fn read_project(xml: [u8]) -> Project fails { Refused } {
             let times = r.doc.attr(tsa, "timeUnit")?
             for pt in r.doc.all(tsa, "TimeSignaturePoint") {
                 if r.project.signatures.len() >= MAX_CHANGES { break }
-                let b_opt = parse_num(r.doc.attr(pt, "time")?)
+                let b_opt = number(r, pt, "time")?
                 let n_opt = parse_u32_val(r.doc.attr(pt, "numerator")?)
                 let d_opt = parse_u32_val(r.doc.attr(pt, "denominator")?)
                 if b_opt is .Some(beat) && n_opt is .Some(num) && d_opt is .Some(den) && num >= 1 && num <= 16 && den >= 1 && den <= 16 {

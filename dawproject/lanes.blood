@@ -217,7 +217,7 @@ priv fn read_lane(mut r: Reader, node: u32, inherited_unit: str) fails { Refused
         let n = c
         c = r.doc.next(c)
         if n == target { continue }
-        let .Some(t) = parse_num(r.doc.attr(n, "time")?) else { continue }
+        let .Some(t) = number(r, n, "time")? else { continue }
         let text = r.doc.attr(n, "value")?
         let number: Option<f64> = if text == "true" { .Some(1.0) } else if text == "false" { .Some(0.0) } else { parse_num(text) }
         let .Some(v) = number else { continue }

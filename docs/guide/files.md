@@ -448,7 +448,9 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
 - A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
 - Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
   four times as fast or as slow as it was made keeps its own speed.
-- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
+- Clips lie right also in songs that change tempo, and where the file gives their places in seconds.
+- Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
+- If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
