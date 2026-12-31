@@ -369,3 +369,20 @@ test "clipper handles 10 seconds of full-level noise at extreme settings across 
         }
     }
 }
+
+test "clipper keeps peaks between samples below the ceiling in each channel when they are apart" {
+    // A quarter of the rate, an eighth of a turn off: the wave peaks 3 dB above its samples.
+    let (l, r): (Vec<f32>, Vec<f32>) = ([], [])
+    for i in 0..4800u64 {
+        l.push((0.6 * std.f64.sin(TAU_F64 * (i.to_f64() / 4.0 + 0.125))).to_f32())
+        r.push(0.1 * l[i])
+    }
+    let input = r.clone()
+    let d = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0), (catalog.CLIP_KNEE.to_u64(), 0.0), (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0), (catalog.CLIP_LINK.to_u64(), 0.0), (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    play(mut d, mut l, mut r, 512)
+    assert clip_test_true_peak(l[200..]) <= std.f64.pow(10.0, -6.0 / 20.0) + 1.0e-3
+    for i in 200..4800u64 { assert (r[i] - input[i - 27]).abs() < 1.0e-3 }
+}
