@@ -7,7 +7,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 31 December 2026
 
-- **See when the audio engine is struggling.** Compare the estimated cost of effects and freeze a track or turn off an effect.
+- **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
 
 ## 30 December 2026

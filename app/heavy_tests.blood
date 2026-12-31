@@ -16,9 +16,16 @@ test "heavy effects are ranked once on their own track, with frozen tracks left 
     assert r.m.heavy.total == r.m.heavy.rows[0].weight + r.m.heavy.rows[1].weight
     assert r.m.measured_load([0.5, 3.0, 2.0, -1.0, -1.0]) && r.m.heavy.load == 0.5
     assert !r.m.measured_load([]) && !r.m.measured_load([0.5, -2.0, 0.0, 0.0, 0.0])
+    // On another computer the actual ordering can be different. An incomplete report leaves the estimate alone.
+    assert !r.m.measured_effects([soft.to_f32(), 0.0, 17.0])
+    assert r.m.measured_effects([soft.to_f32(), 0.0, 17.0, loud.to_f32(), 0.0, 8.0])
+    assert r.m.heavy.rows[0].device == soft && r.m.heavy.total == 25
+    r.m.on_heavy(.Tracks { yes: true })
+    assert r.m.heavy.rows[0].track == group && r.m.heavy.total == 25
+    r.m.on_heavy(.Tracks { yes: false })
     r.m.on_heavy(.Off { id: loud })
     r.m.check_heavy()
-    assert r.m.heavy.rows.len() == 1 && r.m.song.undo()
+    assert r.m.heavy.timed.is_empty() && r.m.heavy.rows.len() == 1 && r.m.song.undo()
     assert r.m.song.freeze([(track, sound)])
     r.m.on_heavy(.Tracks { yes: true })
     assert r.m.heavy.rows.len() == 1 && r.m.heavy.rows[0].track == group

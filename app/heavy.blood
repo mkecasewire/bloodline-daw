@@ -1,4 +1,4 @@
-/// The engine's measured load and, separately, the cost ranking it uses to shed effects.
+/// The engine's load and a separate comparison of built-in effects at the song's settings.
 namespace app
 
 priv const HEAVY_ROWS: u64 = 8
@@ -26,6 +26,8 @@ pub struct Heavy {
     priv first: u64 = 0
     priv revision: u64 = 0
     priv total: u32 = 0
+    priv devices: u64 = 0
+    priv timed: Map<u32, u32> = Map.new()
     priv load: f64 = -1.0
     priv gaps: str = ""
 }
@@ -34,7 +36,8 @@ priv fn Heavy.chain(mut h: Heavy, name: str, track: u32, devices: [session.Devic
     let weight = 0u32
     for d in devices {
         if !d.on || d.plugin.is_some() || catalog.is_note_effect(d.kind) { continue }
-        let cost = catalog.effect_cost(d.kind)
+        h.devices += 1
+        let cost = h.timed.get(d.id) ?? catalog.effect_cost(d.kind)
         weight += cost
         if !h.tracks {
             let label = catalog.kind_name(d.kind) ?? "Effect"
@@ -49,7 +52,7 @@ priv fn Heavy.chain(mut h: Heavy, name: str, track: u32, devices: [session.Devic
 }
 
 priv fn Model.rank_effects(mut m: Model) {
-    let h = Heavy { tracks: m.heavy.tracks }
+    let h = Heavy { tracks: m.heavy.tracks, timed: std.mem.replace(mut m.heavy.timed, Map.new()) }
     let p = m.song.project()
     for t in p.tracks {
         if t.plays_frozen(p.bpm) { continue }
@@ -58,6 +61,8 @@ priv fn Model.rank_effects(mut m: Model) {
     }
     h.chain("Main", 0, p.main_effects.view_of(), false)
     h.rows.sort_by { a, b => b.weight.cmp(a.weight) }
+    m.heavy.devices = h.devices
+    m.heavy.timed = move h.timed
     m.heavy.total = h.total
     m.heavy.rows = move h.rows
     m.heavy.revision = m.song.revision()
@@ -70,9 +75,13 @@ pub fn Model.check_heavy(mut m: Model) {
     if open != m.heavy.watching {
         m.heavy.watching = open
         m.ask(293, if open { 1.0 } else { 0.0 })
-        if !open { m.heavy.rows.clear() }
+        if !open { m.heavy.rows.clear(); m.heavy.timed = Map.new() }
     }
-    if open && m.song.revision() != m.heavy.revision { m.rank_effects() }
+    if open && m.song.revision() != m.heavy.revision {
+        m.heavy.timed = Map.new()
+        m.rank_effects()
+        m.ask(293, 1.0)
+    }
 }
 
 /// Receives the fraction of a second spent rendering, the gap count and recent song positions.
@@ -90,6 +99,28 @@ pub fn Model.measured_load(mut m: Model, values: [f32]) -> bool {
     true
 }
 
+/// Takes one worker comparison in microseconds per 128 frames. Use only a full set, as
+/// the old weights come from another computer. Two halves keep a device id exact in f32.
+pub fn Model.measured_effects(mut m: Model, values: [f32]) -> bool {
+    if !(m.menu is .Heavy) || m.heavy.revision != m.song.revision() || values.is_empty() || values.len() != 3 * m.heavy.devices { return false }
+    let timed: Map<u32, u32> = Map.new()
+    for i in 0..m.heavy.devices {
+        let lo = values[3 * i]
+        let hi = values[3 * i + 1]
+        let us = values[3 * i + 2]
+        if !(lo >= 0.0 && lo <= 65535.0 && hi >= 0.0 && hi <= 65535.0 && us > 0.0 && us <= 1000000.0) { return false }
+        let id = lo.to_u32() + hi.to_u32() * 65536
+        if timed.get(id).is_some() { return false }
+        let .Some(d) = m.song.device(id) else { return false }
+        if !d.on || d.plugin.is_some() || !catalog.is_effect(d.kind) { return false }
+        timed.insert(id, std.num.max(1u32, std.f64.round(us.to_f64()).to_u32()))
+    }
+    m.heavy.timed = move timed
+    m.rank_effects()
+    m.stale = true
+    true
+}
+
 /// Handles the view and the undoable changes of a row.
 pub fn Model.on_heavy(mut m: Model, msg: HeavyMsg) {
     if !(msg is .Open) && !(m.menu is .Heavy) { return }
@@ -98,6 +129,7 @@ pub fn Model.on_heavy(mut m: Model, msg: HeavyMsg) {
         .Open => {
             m.finish_edit()
             m.heavy.first = 0
+            m.heavy.timed = Map.new()
             m.heavy.load = -1.0
             m.heavy.gaps = ""
             m.menu = .Heavy
@@ -122,7 +154,7 @@ priv fn heavy_bar(mut v: ui.View<Msg>, y: f64, part: f64) {
     write(mut v, text, 324.0, y, 62.0, 22.0, TEXT, ui.Font.sized(11.0, 0))
 }
 
-/// Shows the whole engine above the ranked list. Only the whole is timed on this computer.
+/// The whole is measured live. The shares below compare effects on the same test sound.
 fn draw_heavy(mut v: ui.View<Msg>, m: Model) {
     let h = m.heavy
     let end = std.num.min(h.rows.len(), h.first + HEAVY_ROWS)
@@ -133,7 +165,9 @@ fn draw_heavy(mut v: ui.View<Msg>, m: Model) {
             write(mut v, if h.load < 0.0 { "Play to measure the engine" } else { "Engine · last second" }, 14.0, 36.0, 195.0, 22.0, TEXT, small)
             heavy_bar(mut v, 36.0, h.load)
             write(mut v, h.gaps, 14.0, 57.0, 560.0, 18.0, DIM_TEXT, small)
-            write(mut v, "Estimated shares of built-in effects only. Actual times depend on the sound.", 14.0, 82.0, 570.0, 18.0, DIM_TEXT, small)
+            let comparison = if h.timed.is_empty() { "Estimated shares of built-in effects only. Actual times depend on the sound." }
+                else { "Built-in effects on this computer · same test sound, current settings · ${h.total} µs per block" }
+            write(mut v, comparison, 14.0, 82.0, 570.0, 18.0, DIM_TEXT, small)
             if h.rows.is_empty() { write(mut v, "No active effects to compare.", 14.0, 108.0, 450.0, 18.0, TEXT, small) }
             for i in h.first..end {
                 let r = h.rows[i]

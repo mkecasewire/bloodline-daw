@@ -54,8 +54,12 @@ You can also click the message about fewer voices or effects being turned off.
 - **Gaps** counts the times the browser ran out of sound since Play, if the browser reports them. The last three
   times are in seconds of the song, near where the panel noticed a change. Several gaps can arrive in one report.
   Gaps while the panel was closed count too, but their times are unknown.
-- **Effects** ranks the built-in effects by their usual cost. **Tracks** adds them up for each track. These are estimates
-  from one computer. They leave out frozen tracks, instruments, plugins and effects on notes. A group shows only its own effects.
+- **Effects** compares built-in effects on your computer. A background worker runs the same test sound through each
+  effect with your settings. The panel shows the total time for a block of 128 frames and each effect’s share of that
+  time. **Tracks** adds the shares for each track. A group shows only its own effects.
+- You see **estimated shares** until the comparison finishes, or if the browser cannot run it. The live **Engine** reading
+  includes other work too. The comparison leaves out frozen tracks, instruments, plugins and effects on notes. What
+  each effect costs during the song can change with the sound, sidechains, automation and automatic overload protection.
 
 **Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
 asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.

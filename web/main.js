@@ -1,6 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
 import { createGapLog } from './load.js'
+import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
 import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
@@ -1390,6 +1391,7 @@ function perform(effect, argument) {
       return audio.measure(argument)
     case EFFECT.showLoad:
       audio.showLoad(!!argument)
+      compareEffects(!!argument)
       if (argument) showMeasured(2, songPlaying ? gaps.read(audio.opened(), null, -1) : gaps.current)
       return
     case EFFECT.watch:
@@ -1953,6 +1955,7 @@ async function saveNow(force = false) {
 // Whether the song played at the last report.
 let heardPlaying = false
 const gaps = createGapLog()
+const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
@@ -1994,7 +1997,7 @@ function onState(state) {
   ui.wake()
 }
 
-/** `kind` is 0 for what plays, 1 for the exported file and 2 for engine load and gaps. */
+/** `kind` is 0 for what plays, 1 for the exported file, 2 for engine load and gaps, 3 for effect timings. */
 function showMeasured(kind, values) {
   lend(ui.exports, [values], (ptr, length) => ui.exports.app_measured(ui.handle, kind, ptr, length))
   ui.wake()
