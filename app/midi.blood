@@ -307,10 +307,9 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
             }
         }
         // A layer has what it plays, from the plan. Sheet music has the source only.
-        let taken = if whole_bars || scope is .Clips { [] } else { m.song.layer_notes(t.id) }
-        if !taken.is_empty() {
+        if t.layer.is_some() && !whole_bars && !(scope is .Clips) {
             out.clear()
-            for n in taken { out.push(midi_note(n, 0.0)) }
+            for n in m.song.layer_notes(t.id) { out.push(midi_note(n, 0.0)) }
             let sources = m.song.taken_from(t.id)
             while !sources.is_empty() && !shown.any({ c => !m.song.placed_wheels(c).is_empty() }) {
                 let id = sources[0]
