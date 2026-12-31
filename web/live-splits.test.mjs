@@ -41,7 +41,7 @@ function heard(devices) {
     e.x.bl_render(e.handle, ptr, 4096, ptr + 4096 * 4, 4096)
     out.set(new Float32Array(e.x.memory.buffer, ptr, 4096), at)
   }
-  return { out, tracks: project.tracks }
+  return { out, late: e.x.bl_latency(e.handle), tracks: project.tracks }
 }
 
 test('a clean and a distorted chain of a Live rack sound together at their levels, without a delay between them', () => {
@@ -52,12 +52,13 @@ test('a clean and a distorted chain of a Live rack sound together at their level
   const both = heard(`<AudioEffectGroupDevice>${on}<Branches>${chain(0.5, '')}${chain(0.25, dirt)}</Branches></AudioEffectGroupDevice>`)
   assert.equal(both.tracks.length, 1)
   assert.deepEqual(both.tracks[0].effects.map(({ branch }) => branch ?? 0), [0, 2, 2])
-  // The limiter comes late. The clean chain has none, so it has to wait as if it had one.
-  const [clean, dirty] = [heard(limiter).out, heard(dirt).out]
+  // The distorted chain comes late, and the clean one has to wait for it.
+  const dirty = heard(dirt)
+  assert.ok(both.late > 0 && both.late === dirty.late)
   let [apart, difference] = [0, 0]
   for (let i = 8192; i < both.out.length; i++) {
-    apart = Math.max(apart, Math.abs(both.out[i] - 0.5 * clean[i] - 0.25 * dirty[i]))
-    difference = Math.max(difference, Math.abs(clean[i] - dirty[i]))
+    apart = Math.max(apart, Math.abs(both.out[i] - 0.5 * noise[i - both.late] - 0.25 * dirty.out[i]))
+    difference = Math.max(difference, Math.abs(noise[i - both.late] - dirty.out[i]))
   }
   assert.ok(difference > 0.005, 'the distortion does nothing')
   assert.ok(apart < 1e-5, `${apart} apart`)
