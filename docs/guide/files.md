@@ -77,9 +77,12 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 
 - Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Alt+Shift+.** and **Alt+Shift+,** go to the next and the previous cut. **W** shows the whole film, and then every cut is looked for.
+- To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
 - **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
+  Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music

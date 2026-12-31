@@ -228,14 +228,14 @@ priv fn draw_ops(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32, 
         v.canvas_static("lines", ui.Size { w: wide.to_f32(), h: room.to_f32() }, |mut c| {
             draw_links(mut c, order, at, w, h, { op =>
                 let strength = fm_strength(order, op, x.params)
-                (1.0 + 7.0 * std.f64.sqrt(std.f64.clamp(strength, 0.0, 1.0)), if strength > 0.0 && x.on { ON } else { RULE })
+                (1.0 + 7.0 * std.f64.sqrt(std.f64.clamp(strength, 0.0, 1.0)), if strength > 0.0 && x.on { LINK } else { RULE })
             })
             // The feedback of the last one. The voice has none in "Additive".
             let back = x.params[catalog.FM_FEEDBACK.to_u64()]
             if order != 3 && back > 0.0 {
                 let (left, top) = (at[3].0 + w, at[3].1)
                 let points = [(left, top + h * 0.7), (left + 9.0, top + h * 0.7), (left + 9.0, top + h * 0.3), (left, top + h * 0.3)]
-                for i in 1..4 { stretch(mut c, points[i - 1], points[i], 1.0 + 4.0 * std.f64.sqrt(back / 0.5), if x.on { ON } else { RULE }) }
+                for i in 1..4 { stretch(mut c, points[i - 1], points[i], 1.0 + 4.0 * std.f64.sqrt(back / 0.5), if x.on { LINK } else { RULE }) }
             }
         })
         v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -269,7 +269,7 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
         let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
         let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in envelope_curve(line, false)]
         v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { ON } else { RULE }) }
+            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { LINK } else { RULE }) }
         })
     }
 }
