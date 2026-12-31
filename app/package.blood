@@ -25,6 +25,8 @@ Package {
         Dep { name: "beats", caps: [.Fs] }, Dep { name: "advice", caps: [.Fs] },
         Dep { name: "score", caps: [] }, Dep { name: "engrave", caps: [] }, Dep { name: "scoreread", caps: [] },
         Dep { name: "sounds", caps: [.Fs] },
+        // Which of its sounds are built.
+        Dep { name: "bloodsynth", caps: [.Fs] },
         // The voice of the FM synth, for the picture of its wave.
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"], caps: [] },

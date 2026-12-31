@@ -10,6 +10,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
+  Read more in [Files](files.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

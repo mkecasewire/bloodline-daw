@@ -1,0 +1,321 @@
+/// Forty sung notes and twenty phrases without words, made by code like all other sounds.
+///
+/// The voice is that of the instrument Voices in `synth/voices.blood`, for one singer at a time: a pulse of the vocal
+/// cords (the flow of Klatt and Klatt, 1990) with breath, through five resonances in a row, as in Fant's source and filter
+/// model of speech. The formants are averages of men, women and children (Peterson and Barney, 1952).
+namespace sounds
+
+// For A, E, I, O and U, in Hz.
+priv const SUNG_FORMANTS: [[[f64; 3]; 5]; 3] = [
+    [[730.0, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [270.0, 2290.0, 3010.0], [570.0, 840.0, 2410.0], [300.0, 870.0, 2240.0]]
+    [[850.0, 1220.0, 2810.0], [610.0, 2330.0, 2990.0], [310.0, 2790.0, 3310.0], [590.0, 920.0, 2710.0], [370.0, 950.0, 2670.0]]
+    [[1030.0, 1370.0, 3170.0], [690.0, 2610.0, 3570.0], [370.0, 3200.0, 3730.0], [680.0, 1060.0, 3180.0], [430.0, 1170.0, 3260.0]]
+]
+priv const SUNG_SHORTER: [f64; 3] = [1.0, 1.17, 1.33]
+priv const SUNG_WIDTHS: [f64; 5] = [70.0, 90.0, 130.0, 220.0, 320.0]
+/// Frames between two looks at pitch and mouth.
+priv const SUNG_TICK: u64 = 32
+
+/// Who sings, and how.
+@derive(Copy)
+struct Throat {
+    // 0 for a man, 1 for a woman, 2 for a child.
+    size: u64 = 1
+    // Semitones the whole voice is moved up by, as when a recording is played faster.
+    lift: f64 = 0.0
+    breath: f64 = 0.1
+    bright: f64 = 0.6
+    // Cents to each side; it grows once the note has lasted for 0.35 s.
+    vibrato: f64 = 14.0
+    attack_ms: f64 = 14.0
+    release_ms: f64 = 140.0
+    // Semitones away from the note at its start, and how long it takes to get there.
+    glide: f64 = 0.0
+    glide_ms: f64 = 90.0
+    // Semitones the second half of the note falls by.
+    fall: f64 = 0.0
+    // An "h" before the note.
+    puff: f64 = 0.0
+    // How long the mouth takes from its first vowel to its second.
+    mouth_ms: f64 = 130.0
+    singers: u64 = 1
+}
+
+/// What happens to the voice afterwards.
+struct SungAfter {
+    // Seconds and strength of a room.
+    room: f32 = 0.0
+    wet: f32 = 0.0
+    // Sixteenths between echoes, and how much of each is left.
+    echo: f64 = 0.0
+    again: f32 = 0.35
+    // Sixteenths that are heard, as in `Bus.lane`; empty for all.
+    chop: str = ""
+}
+
+priv struct SungHit { throat: Throat, note: f32, mouth: str, seconds: f64, chord: [f32; 2] = [0.0, 0.0], after: SungAfter = SungAfter {} }
+
+priv struct SungPhrase { throat: Throat, swing: f64 = 0.5, after: SungAfter = SungAfter {} }
+
+priv const LOW: Throat = Throat { size: 0 }
+priv const HIGH: Throat = Throat { size: 1 }
+priv const AIRY: Throat = Throat { breath: 0.5, bright: 0.35, attack_ms: 60.0, release_ms: 260.0 }
+priv const SHORT: Throat = Throat { bright: 0.75, vibrato: 0.0, attack_ms: 5.0, release_ms: 90.0 }
+priv const SMALL_ROOM: SungAfter = SungAfter { room: 0.8, wet: 0.2 }
+priv const HALL: SungAfter = SungAfter { room: 2.2, wet: 0.4 }
+
+/// The single notes, in the order of the catalogue.
+priv const SUNG_HITS: [SungHit; 40] = [
+    // Held notes
+    SungHit { throat: LOW, note: 48.0, mouth: "AA", seconds: 1.1 }
+    SungHit { throat: HIGH, note: 60.0, mouth: "AA", seconds: 1.1 }
+    SungHit { throat: HIGH, note: 72.0, mouth: "AA", seconds: 1.1 }
+    SungHit { throat: Throat { size: 0, mouth_ms: 700.0 }, note: 48.0, mouth: "OU", seconds: 1.1 }
+    SungHit { throat: Throat { mouth_ms: 700.0 }, note: 60.0, mouth: "OU", seconds: 1.1 }
+    SungHit { throat: Throat { mouth_ms: 700.0 }, note: 72.0, mouth: "OU", seconds: 1.1 }
+    SungHit { throat: Throat { size: 0, mouth_ms: 500.0 }, note: 48.0, mouth: "EI", seconds: 1.1 }
+    SungHit { throat: Throat { mouth_ms: 500.0 }, note: 60.0, mouth: "EI", seconds: 1.1 }
+    SungHit { throat: Throat { mouth_ms: 500.0 }, note: 72.0, mouth: "EI", seconds: 1.1 }
+    SungHit { throat: LOW, note: 48.0, mouth: "UU", seconds: 1.1 }
+    SungHit { throat: HIGH, note: 60.0, mouth: "UU", seconds: 1.1 }
+    SungHit { throat: HIGH, note: 72.0, mouth: "UU", seconds: 1.1 }
+    // Breathy
+    SungHit { throat: AIRY, note: 60.0, mouth: "AA", seconds: 1.2 }
+    SungHit { throat: AIRY, note: 60.0, mouth: "OO", seconds: 1.2 }
+    SungHit { throat: AIRY, note: 67.0, mouth: "UU", seconds: 1.2 }
+    SungHit { throat: Throat { breath: 0.5, bright: 0.35, attack_ms: 60.0, release_ms: 260.0, mouth_ms: 500.0 }, note: 60.0, mouth: "EI", seconds: 1.2 }
+    SungHit { throat: Throat { size: 0, breath: 0.6, bright: 0.3, attack_ms: 70.0, release_ms: 300.0 }, note: 48.0, mouth: "AA", seconds: 1.2 }
+    SungHit { throat: Throat { breath: 0.6, bright: 0.3, attack_ms: 60.0, release_ms: 350.0, fall: -5.0 }, note: 67.0, mouth: "AO", seconds: 0.9, after: SMALL_ROOM }
+    // Short
+    SungHit { throat: Throat { size: 0, bright: 0.8, vibrato: 0.0, attack_ms: 4.0, release_ms: 90.0, puff: 0.6 }, note: 48.0, mouth: "EI", seconds: 0.26 }
+    SungHit { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 4.0, release_ms: 90.0, puff: 0.6 }, note: 67.0, mouth: "EI", seconds: 0.26 }
+    SungHit { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 6.0, release_ms: 110.0, mouth_ms: 90.0 }, note: 62.0, mouth: "IA", seconds: 0.3 }
+    SungHit { throat: Throat { size: 0, bright: 0.7, vibrato: 0.0, attack_ms: 4.0, release_ms: 70.0 }, note: 45.0, mouth: "OA", seconds: 0.2 }
+    SungHit { throat: Throat { bright: 0.75, vibrato: 0.0, attack_ms: 4.0, release_ms: 80.0, puff: 0.9 }, note: 64.0, mouth: "AA", seconds: 0.2 }
+    SungHit { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 5.0, release_ms: 100.0, mouth_ms: 110.0 }, note: 60.0, mouth: "UA", seconds: 0.28 }
+    SungHit { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 2.0, release_ms: 80.0, mouth_ms: 28.0 }, note: 64.0, mouth: "UA", seconds: 0.2 }
+    SungHit { throat: SHORT, note: 69.0, mouth: "OO", seconds: 0.18 }
+    SungHit { throat: Throat { bright: 0.75, vibrato: 0.0, attack_ms: 6.0, release_ms: 120.0, singers: 3 }, note: 57.0, mouth: "AA", seconds: 0.28, chord: [3.0, 7.0], after: SMALL_ROOM }
+    SungHit { throat: Throat { bright: 0.75, vibrato: 0.0, attack_ms: 6.0, release_ms: 120.0, singers: 3 }, note: 60.0, mouth: "AA", seconds: 0.28, chord: [4.0, 7.0], after: SMALL_ROOM }
+    // Falls and slides
+    SungHit { throat: Throat { bright: 0.7, vibrato: 0.0, release_ms: 160.0, fall: -7.0 }, note: 67.0, mouth: "AA", seconds: 0.7 }
+    SungHit { throat: Throat { bright: 0.65, vibrato: 0.0, release_ms: 160.0, fall: -7.0, mouth_ms: 600.0 }, note: 64.0, mouth: "OU", seconds: 0.7 }
+    SungHit { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 6.0, release_ms: 160.0, fall: -9.0, mouth_ms: 100.0 }, note: 69.0, mouth: "IA", seconds: 0.7 }
+    SungHit { throat: Throat { size: 0, bright: 0.8, vibrato: 0.0, attack_ms: 5.0, release_ms: 160.0, fall: -12.0, puff: 0.6 }, note: 55.0, mouth: "EA", seconds: 0.8 }
+    SungHit { throat: Throat { glide: -5.0, glide_ms: 260.0, vibrato: 18.0 }, note: 67.0, mouth: "UU", seconds: 0.9 }
+    SungHit { throat: Throat { glide: -7.0, glide_ms: 300.0, vibrato: 18.0 }, note: 67.0, mouth: "AA", seconds: 0.9 }
+    SungHit { throat: Throat { size: 0, glide: -4.0, glide_ms: 180.0, mouth_ms: 220.0 }, note: 52.0, mouth: "UA", seconds: 0.7 }
+    SungHit { throat: Throat { glide: 12.0, glide_ms: 280.0, vibrato: 0.0 }, note: 60.0, mouth: "IO", seconds: 0.7 }
+    // Already worked on
+    SungHit { throat: Throat { lift: 7.0, bright: 0.7, vibrato: 0.0, release_ms: 100.0 }, note: 72.0, mouth: "AA", seconds: 0.35 }
+    SungHit { throat: Throat { lift: 8.0, bright: 0.8, vibrato: 0.0, attack_ms: 5.0, release_ms: 90.0, mouth_ms: 80.0 }, note: 71.0, mouth: "IE", seconds: 0.3 }
+    SungHit { throat: Throat { breath: 0.3, attack_ms: 40.0, release_ms: 300.0, singers: 3 }, note: 67.0, mouth: "UU", seconds: 0.8, after: HALL }
+    SungHit { throat: Throat { lift: 4.0, bright: 0.75, vibrato: 0.0 }, note: 69.0, mouth: "AA", seconds: 1.0, after: SungAfter { chop: "9.9.9999" } }
+]
+
+// Five sets of four phrases: a hook, chops, an answer of one bar and voices behind.
+priv const SUNG_PHRASES: [SungPhrase; 20] = [
+    // House, A minor
+    SungPhrase { throat: Throat { bright: 0.7, glide: -1.0, glide_ms: 60.0 }, after: SungAfter { room: 1.2, wet: 0.2 } }
+    SungPhrase { throat: Throat { lift: 5.0, bright: 0.75, vibrato: 0.0, attack_ms: 5.0, release_ms: 70.0 }, after: SungAfter { room: 0.8, wet: 0.12, echo: 3.0 } }
+    SungPhrase { throat: Throat { bright: 0.75, puff: 0.4 }, after: SungAfter { room: 1.0, wet: 0.2 } }
+    SungPhrase { throat: Throat { breath: 0.2, singers: 2, attack_ms: 30.0 }, after: SungAfter { room: 1.4, wet: 0.25, chop: "..8...8...8...8." } }
+    // Lo-fi, D minor
+    SungPhrase { throat: Throat { breath: 0.35, bright: 0.45, attack_ms: 30.0 }, swing: 0.57, after: SungAfter { room: 1.0, wet: 0.25 } }
+    SungPhrase { throat: Throat { lift: 3.0, breath: 0.2, bright: 0.5, vibrato: 0.0, attack_ms: 6.0 }, swing: 0.57, after: SungAfter { room: 0.8, wet: 0.15 } }
+    SungPhrase { throat: Throat { size: 0, breath: 0.3, bright: 0.5, fall: -2.0 }, swing: 0.57, after: SungAfter { room: 0.9, wet: 0.2 } }
+    SungPhrase { throat: Throat { breath: 0.45, bright: 0.35, attack_ms: 90.0, release_ms: 350.0, singers: 2 }, after: SungAfter { room: 1.8, wet: 0.3 } }
+    // Garage, F minor
+    SungPhrase { throat: Throat { lift: 4.0, bright: 0.75, glide: -2.0, glide_ms: 45.0, vibrato: 0.0 }, swing: 0.58, after: SungAfter { room: 1.0, wet: 0.2 } }
+    SungPhrase { throat: Throat { lift: 7.0, bright: 0.75, vibrato: 0.0, attack_ms: 4.0, release_ms: 60.0 }, swing: 0.58, after: SungAfter { room: 1.0, wet: 0.15, chop: "9.99.9.99.9.99.9" } }
+    SungPhrase { throat: Throat { bright: 0.8, vibrato: 0.0, attack_ms: 5.0, puff: 0.5 }, swing: 0.58, after: SungAfter { room: 0.8, wet: 0.15, echo: 3.0 } }
+    SungPhrase { throat: Throat { size: 0, breath: 0.25, singers: 2, attack_ms: 40.0 }, swing: 0.58, after: SungAfter { room: 1.6, wet: 0.3 } }
+    // Pop, C major
+    SungPhrase { throat: Throat { bright: 0.7, mouth_ms: 90.0 }, after: SungAfter { room: 1.0, wet: 0.18 } }
+    SungPhrase { throat: Throat { lift: 6.0, bright: 0.75, vibrato: 0.0, attack_ms: 5.0, release_ms: 70.0, mouth_ms: 70.0 }, after: SungAfter { room: 0.7, wet: 0.12 } }
+    SungPhrase { throat: Throat { bright: 0.75, singers: 3, puff: 0.4, vibrato: 0.0 }, after: SungAfter { room: 1.0, wet: 0.2 } }
+    SungPhrase { throat: Throat { breath: 0.15, singers: 2, mouth_ms: 300.0 }, after: SungAfter { room: 1.3, wet: 0.22 } }
+    // Slow, E minor
+    SungPhrase { throat: Throat { breath: 0.3, bright: 0.5, attack_ms: 60.0, release_ms: 300.0, glide: -2.0, glide_ms: 140.0, vibrato: 20.0 }, after: SungAfter { room: 2.2, wet: 0.35 } }
+    SungPhrase { throat: Throat { lift: 4.0, breath: 0.2, vibrato: 0.0 }, after: SungAfter { room: 1.8, wet: 0.25, chop: "9.9.9.9.99999999" } }
+    SungPhrase { throat: Throat { breath: 0.4, bright: 0.4, attack_ms: 50.0, release_ms: 300.0, fall: -2.0 }, after: SungAfter { room: 2.0, wet: 0.35, echo: 4.0 } }
+    SungPhrase { throat: Throat { size: 0, breath: 0.3, bright: 0.4, attack_ms: 150.0, release_ms: 500.0, singers: 2 }, after: SungAfter { room: 2.4, wet: 0.35 } }
+]
+
+/// What a phrase sings in its written key, as (step, length in steps, MIDI note, first and second vowel, level).
+priv fn sung_line(index: u64) -> Vec<(f64, f64, f32, str, f32)> {
+    match index {
+        0 => [(0.0, 5.0, 69.0, "OO", 0.9), (6.0, 1.7, 72.0, "AA", 0.8), (8.0, 3.0, 71.0, "AA", 0.8), (12.0, 3.0, 67.0, "EI", 0.8), (16.0, 5.0, 69.0, "OO", 0.9), (22.0, 1.7, 64.0, "AA", 0.7), (24.0, 6.5, 67.0, "AA", 0.8)]
+        1 => [(0.0, 1.0, 69.0, "AA", 0.9), (3.0, 1.0, 69.0, "AA", 0.7), (6.0, 1.0, 72.0, "EE", 0.8), (10.0, 1.0, 69.0, "AA", 0.8), (12.0, 1.5, 64.0, "OO", 0.7), (16.0, 1.0, 69.0, "AA", 0.9), (19.0, 1.0, 72.0, "EE", 0.7), (22.0, 1.0, 74.0, "EE", 0.8), (26.0, 1.0, 72.0, "AA", 0.8), (28.0, 0.8, 71.0, "AA", 0.7), (30.0, 0.8, 67.0, "OO", 0.7)]
+        2 => [(2.0, 2.5, 72.0, "EI", 0.9), (6.0, 1.6, 71.0, "AA", 0.7), (8.0, 5.0, 69.0, "AA", 0.8)]
+        3 => [(0.0, 15.5, 57.0, "AA", 0.8), (0.0, 15.5, 64.0, "AA", 0.7), (0.0, 15.5, 72.0, "AA", 0.6), (16.0, 15.5, 57.0, "OO", 0.8), (16.0, 15.5, 65.0, "OO", 0.7), (16.0, 15.5, 69.0, "OO", 0.6)]
+        4 => [(0.0, 3.0, 65.0, "UU", 0.8), (4.0, 1.7, 64.0, "UU", 0.6), (6.0, 5.0, 62.0, "UU", 0.8), (14.0, 1.7, 60.0, "OO", 0.6), (16.0, 3.0, 65.0, "UU", 0.8), (20.0, 1.7, 67.0, "AA", 0.7), (22.0, 7.0, 69.0, "AO", 0.8)]
+        5 => [(0.0, 1.6, 69.0, "AA", 0.9), (2.0, 0.9, 69.0, "AA", 0.6), (5.0, 1.8, 72.0, "OO", 0.8), (8.0, 1.6, 69.0, "AA", 0.8), (11.0, 0.9, 67.0, "EE", 0.6), (12.0, 2.5, 65.0, "AA", 0.8), (16.0, 1.6, 69.0, "AA", 0.9), (18.0, 0.9, 72.0, "AA", 0.6), (21.0, 1.8, 74.0, "OO", 0.8), (24.0, 4.0, 69.0, "AA", 0.8)]
+        6 => [(0.0, 2.7, 53.0, "OO", 0.8), (4.0, 2.7, 57.0, "AA", 0.9), (8.0, 6.0, 50.0, "OU", 0.8)]
+        7 => [(0.0, 15.0, 62.0, "UU", 0.8), (0.0, 15.0, 65.0, "UU", 0.7), (0.0, 15.0, 69.0, "UU", 0.6), (16.0, 15.0, 58.0, "OO", 0.8), (16.0, 15.0, 65.0, "OO", 0.7), (16.0, 15.0, 67.0, "OO", 0.6)]
+        8 => [(0.0, 1.8, 72.0, "AA", 0.9), (3.0, 1.8, 68.0, "OO", 0.7), (6.0, 3.5, 65.0, "AA", 0.8), (11.0, 1.0, 68.0, "EE", 0.6), (13.0, 2.0, 70.0, "AA", 0.8), (16.0, 1.8, 72.0, "AA", 0.9), (19.0, 1.8, 75.0, "EE", 0.8), (22.0, 6.0, 72.0, "AA", 0.8)]
+        9 => [(0.0, 7.6, 77.0, "AA", 0.8), (8.0, 7.6, 75.0, "EE", 0.8), (16.0, 7.6, 72.0, "OO", 0.8), (24.0, 3.7, 68.0, "AA", 0.8), (28.0, 3.7, 70.0, "EE", 0.8)]
+        10 => [(0.0, 1.5, 68.0, "EI", 0.9), (3.0, 0.9, 65.0, "AA", 0.7), (7.0, 1.5, 72.0, "EI", 0.9), (10.0, 2.0, 68.0, "AA", 0.8)]
+        11 => [(0.0, 14.0, 53.0, "OO", 0.8), (0.0, 14.0, 60.0, "OO", 0.7), (0.0, 14.0, 63.0, "OO", 0.6), (16.0, 14.0, 49.0, "AA", 0.8), (16.0, 14.0, 56.0, "AA", 0.7), (16.0, 14.0, 60.0, "AA", 0.6)]
+        12 => [(0.0, 1.6, 67.0, "UA", 0.8), (2.0, 1.6, 67.0, "UA", 0.8), (4.0, 3.2, 72.0, "OO", 0.9), (8.0, 1.6, 71.0, "UA", 0.8), (10.0, 1.6, 69.0, "UA", 0.7), (12.0, 3.2, 67.0, "OO", 0.8), (16.0, 1.6, 65.0, "UA", 0.8), (18.0, 1.6, 65.0, "UA", 0.8), (20.0, 3.2, 69.0, "OO", 0.9), (24.0, 6.0, 67.0, "AA", 0.9)]
+        13 => [(0.0, 1.0, 72.0, "IA", 0.9), (2.0, 0.8, 72.0, "AA", 0.6), (3.0, 1.0, 76.0, "EE", 0.8), (6.0, 1.0, 79.0, "AA", 0.8), (8.0, 1.0, 76.0, "IA", 0.8), (11.0, 1.0, 74.0, "OO", 0.7), (14.0, 1.5, 72.0, "AA", 0.8), (16.0, 1.0, 72.0, "IA", 0.9), (18.0, 0.8, 72.0, "AA", 0.6), (19.0, 1.0, 76.0, "EE", 0.8), (22.0, 1.0, 74.0, "AA", 0.8), (24.0, 3.0, 72.0, "OO", 0.8), (28.0, 0.6, 72.0, "AA", 0.7), (29.0, 0.6, 72.0, "AA", 0.7), (30.0, 0.6, 72.0, "AA", 0.8), (31.0, 0.6, 72.0, "AA", 0.9)]
+        14 => [(0.0, 2.0, 67.0, "EI", 0.9), (4.0, 2.0, 67.0, "EI", 0.9), (8.0, 1.6, 69.0, "OO", 0.8), (10.0, 4.0, 72.0, "OU", 0.9)]
+        15 => [(0.0, 7.5, 60.0, "UA", 0.8), (0.0, 7.5, 64.0, "UA", 0.7), (0.0, 7.5, 67.0, "UA", 0.7), (8.0, 7.5, 59.0, "UA", 0.8), (8.0, 7.5, 62.0, "UA", 0.7), (8.0, 7.5, 67.0, "UA", 0.7), (16.0, 7.5, 57.0, "UA", 0.8), (16.0, 7.5, 60.0, "UA", 0.7), (16.0, 7.5, 65.0, "UA", 0.7), (24.0, 7.5, 59.0, "UA", 0.8), (24.0, 7.5, 62.0, "UA", 0.7), (24.0, 7.5, 67.0, "UA", 0.7)]
+        16 => [(0.0, 6.0, 71.0, "UU", 0.8), (8.0, 3.5, 67.0, "OO", 0.7), (12.0, 3.5, 69.0, "OO", 0.7), (16.0, 11.0, 64.0, "AA", 0.8)]
+        17 => [(0.0, 7.7, 71.0, "AA", 0.8), (8.0, 7.7, 74.0, "OO", 0.8), (16.0, 7.7, 76.0, "AA", 0.8), (24.0, 7.7, 69.0, "EE", 0.8)]
+        18 => [(0.0, 3.5, 76.0, "UU", 0.8), (4.0, 7.0, 71.0, "UU", 0.8)]
+        _ => [(0.0, 15.0, 52.0, "UU", 0.8), (0.0, 15.0, 59.0, "UU", 0.7), (0.0, 15.0, 67.0, "UU", 0.6), (16.0, 15.0, 48.0, "OO", 0.8), (16.0, 15.0, 59.0, "OO", 0.7), (16.0, 15.0, 64.0, "OO", 0.6)]
+    }
+}
+
+/// A smooth way from 0 to 1.
+priv fn sung_ease(x: f64) -> f64 {
+    let t = std.f64.clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Sings one note for `held` frames, as one channel that is as loud as any other note.
+priv fn sung_voice(t: Throat, held: u64, note: f64, mouth: str, seed: u64) -> Vec<f32> {
+    let rng = seed
+    let release = (t.release_ms * RATE / 1000.0).to_u64()
+    let total = held + release
+    let out: Vec<f32> = Vec.with_capacity(total)
+    let from = "AEIOU".find(mouth[0..1]) ?? 0
+    let to = "AEIOU".find(mouth[1..2]) ?? 0
+    // Loud voices close the vocal cords for longer.
+    let open = 0.8 - 0.4 * t.bright
+    let tone = 1.0 - std.f64.exp(-std.f64.TAU * 300.0 * std.f64.exp2(2.5 * t.bright) / RATE)
+    let shine = 12.0 * t.bright * t.bright
+    let deep_c = 1.0 - std.f64.exp(-std.f64.TAU * 500.0 / RATE)
+    let fade = std.f64.exp(-6.9 / release.to_f64())
+    let lifted = std.f64.exp2(t.lift / 12.0)
+    let wander = audio.rng_u01(mut rng).to_f64()
+    let phase = audio.rng_u01(mut rng).to_f64()
+    let (dull, deep, level, puff, step): (f64, f64, f64, f64, f64) = (0.0, 0.0, 1.0, 0.0, 0.0)
+    let s1: [f64; 5] = [0.0; 5]
+    let s2: [f64; 5] = [0.0; 5]
+    let a: [f64; 5] = [0.0; 5]
+    let b: [f64; 5] = [0.0; 5]
+    let c: [f64; 5] = [0.0; 5]
+    let sum: f64 = 0.0
+    for i in 0..total {
+        if i % SUNG_TICK == 0 {
+            let time = i.to_f64() / RATE
+            let shaken = t.vibrato * sung_ease((time - 0.35) / 0.5) * std.f64.sin(std.f64.TAU * 5.3 * time)
+            let drift = 3.0 * std.f64.sin(std.f64.TAU * (wander + 0.9 * time))
+            let away = t.glide * (1.0 - sung_ease(time * 1000.0 / t.glide_ms)) + t.fall * sung_ease(2.0 * i.to_f64() / held.to_f64() - 1.0)
+            let hz = 440.0 * std.f64.exp2((note + away - 69.0 + (shaken + drift) / 100.0) / 12.0)
+            step = hz / RATE
+            puff = t.puff * std.f64.exp(-time / 0.035)
+            let at = sung_ease(time * 1000.0 / t.mouth_ms)
+            for f in 0..5u64 {
+                let first = if f < 3 { SUNG_FORMANTS[t.size][from][f] } else { [3500.0f64, 4500.0][f - 3] * SUNG_SHORTER[t.size] }
+                let last = if f < 3 { SUNG_FORMANTS[t.size][to][f] } else { first }
+                let place = first * std.f64.pow(last / first, at) * lifted
+                let width = SUNG_WIDTHS[f] * SUNG_SHORTER[t.size] * lifted
+                if f == 0 {
+                    // High notes open the mouth, which also widens the lowest resonance.
+                    place = std.f64.max(place, hz)
+                    width += 0.1 * hz
+                }
+                let g = std.f64.tan(std.f64.PI * std.f64.min(place / RATE, 0.45))
+                a[f] = 1.0 / (1.0 + g * (g + width / place))
+                b[f] = g * a[f]
+                c[f] = g * b[f]
+            }
+        }
+        phase += step
+        if phase >= 1.0 { phase -= 1.0 }
+        // The change of the flow through the vocal cords: 2x - 3x² while they are open. They shut with a jump, and that and
+        // the corners are rounded over the frame on each side.
+        let shut = (phase - open) / step
+        let edge = std.f64.max(0.0, 1.0 - shut.abs())
+        let x = phase / open
+        let flow = if x < 1.0 { x * (2.0 - 3.0 * x) + 0.5 * edge * edge } else { -0.5 * edge * edge }
+        let begun = std.f64.max(0.0, 1.0 - std.f64.min(phase, 1.0 - phase) / step)
+        flow += step / open * (begun * begun * begun / 3.0 + edge * edge * edge * 2.0 / 3.0)
+        dull += tone * (flow - dull)
+        let white = audio.rng_bipolar(mut rng).to_f64()
+        deep += deep_c * (white - deep)
+        let breath = std.f64.min(1.0, t.breath + puff)
+        let air = (white - deep) * breath * 1.7 * if x < 1.0 { 1.0 } else { 0.4 }
+        let y = (dull + shine * (flow - dull)) * (1.0 - breath) + air
+        for f in 0..5u64 {
+            let d = y - s2[f]
+            let band = a[f] * s1[f] + b[f] * d
+            let low = s2[f] + b[f] * s1[f] + c[f] * d
+            s1[f] = 2.0 * band - s1[f]
+            s2[f] = 2.0 * low - s2[f]
+            y = if f == 0 { low } else if f == 1 { low + 0.35 * band } else { y + band }
+        }
+        y = (y + air * 0.05) * sung_ease(i.to_f64() * 1000.0 / RATE / t.attack_ms)
+        if i >= held {
+            level *= fade
+            y *= level * std.f64.min(1.0, (total - i).to_f64() / 240.0)
+        } else { sum += y * y }
+        out.push(y.to_f32())
+    }
+    let gain = (0.2 / std.f64.sqrt(std.f64.max(sum / held.to_f64(), 1.0e-12))).to_f32()
+    for v in mut out { v *= gain }
+    out
+}
+
+/// Sings one note at `at` with all singers of `t`, a little apart in time, pitch and place.
+fn Bus.sung(mut b: Bus, at: u64, held: u64, t: Throat, written: f32, mouth: str, vel: f32, seed: u64) {
+    for k in 0..t.singers {
+        // From -1 to 1 for the singers, 0 for one alone.
+        let place: f64 = if t.singers == 1 { 0.0 } else { 2.0 * k.to_f64() / (t.singers - 1).to_f64() - 1.0 }
+        let voice = sung_voice(t, held, (written + b.shift).to_f64() + 0.05 * place, mouth, audio.hash_event_seed(0x5A46, seed.to_u32(), k.to_u32()))
+        let (l, r) = audio.equal_power_pan(0.7 * place.to_f32())
+        let start = at + k * 430
+        for i in 0..voice.len() { b.add(start + i, voice[i] * l * vel, voice[i] * r * vel) }
+    }
+}
+
+/// Lets through the steps that the pattern names, with soft edges.
+fn Bus.chop(mut b: Bus, g: Grid, pattern: str) {
+    let gains: Vec<f32> = Vec.filled(b.frames, 0.0)
+    let soft: f32 = 200.0
+    for s in 0..g.steps {
+        let cell = pattern.byte(s % pattern.len())
+        if cell == '.' { continue }
+        let (from, to) = (g.at(s.to_f64()), std.num.min(b.frames, g.at(s.to_f64()) + g.frames(0.85)))
+        for i in from..to {
+            gains[i] = (cell - '0').to_f32() / 9.0 * std.num.min(1.0, std.num.min((i - from).to_f32(), (to - i).to_f32()) / soft)
+        }
+    }
+    for i in 0..b.frames { b.data[2 * i] *= gains[i]; b.data[2 * i + 1] *= gains[i] }
+}
+
+priv fn Bus.sung_after(mut b: Bus, g: Grid, x: SungAfter) {
+    if !x.chop.is_empty() { b.chop(g, x.chop) }
+    if x.echo > 0.0 { b.echo(g.frames(x.echo), x.again) }
+    if x.wet > 0.0 { b.reverb(x.room, 0.4, x.wet) }
+}
+
+/// Makes one of `SUNG_HITS`.
+priv fn build_sung_hit(index: u64) -> Bus {
+    let h = SUNG_HITS[index].clone()
+    let b = Bus.shot(h.seconds + h.throat.release_ms / 1000.0 + h.after.room.to_f64() + 0.1)
+    let held = (h.seconds * RATE).to_u64()
+    b.sung(0, held, h.throat, h.note, h.mouth, 0.8, 100 * index)
+    for k in 0..2u64 { if h.chord[k] > 0.0 { b.sung(0, held, h.throat, h.note + h.chord[k], h.mouth, 0.7, 100 * index + k + 1) } }
+    b.sung_after(Grid { step: 6_000.0, swing: 0.5, steps: b.frames / 6_000 }, h.after)
+    b
+}
+
+/// Makes one of `SUNG_PHRASES` for a loop of `frames`.
+priv fn build_sung_phrase(index: u64, beats: u32, frames: u64, shift: f32) -> Bus {
+    let p = SUNG_PHRASES[index].clone()
+    let b = Bus.new(frames, true)
+    b.shift = shift
+    let steps = beats.to_u64() * 4
+    let g = Grid { step: frames.to_f64() / steps.to_f64(), swing: p.swing, steps }
+    let line = sung_line(index)
+    for i in 0..line.len() {
+        let (step, len, note, mouth, vel) = line[i]
+        b.sung(g.at(step), g.frames(len), p.throat, note, mouth, vel, 5_000 + 100 * index + i)
+    }
+    b.sung_after(g, p.after)
+    b
+}
