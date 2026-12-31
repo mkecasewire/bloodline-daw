@@ -33,6 +33,8 @@ test "a steady tone shows what the compressor's curve says, and the sound stays 
     // 0.5 is 11.98 dB over the threshold of -18 dB. At a ratio of 4 to 1, three quarters of that go.
     assert about(got[0], 8.98) && about(got[1], -6.02)
     assert about(got[2], -6.02) && about(got[3], -15.0) && about(got[5] - got[4], -8.98)
+    // A square wave is as loud as its peaks.
+    assert about(got[WATCHED - 2], -6.02) && about(got[WATCHED - 1], -15.0)
     // The loudest band is the one around 1000 Hz, on both sides of the effect.
     for side in 0..2u64 {
         let bands = got[6 + side * 31..6 + (side + 1) * 31]
@@ -76,4 +78,20 @@ test "watching allocates nothing while it renders" {
     assert render_without_heap(mut e, 40) == 5120
     e.stop()
     assert render_without_heap(mut e, 40) == 5120
+}
+
+test "every effect that turns down says how much, and nothing after a stop" {
+    let e = watched_song()
+    assert e.play(0.0)
+    let _ = render(mut e, 32_000, 128)
+    let small = [9.0f64]
+    // Only the compressor is of that kind. A slice too short changes nothing.
+    assert e.read_cuts(mut small) == 2 && small[0] == 9.0
+    let out: [f64; 2] = [0.0, 0.0]
+    assert e.read_cuts(mut out) == 2 && out[0] == 5.0 && out[1] > 8.0
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    let _ = e.read_cuts(mut out)
+    assert render_without_heap(mut e, 40) == 5120
+    assert e.read_cuts(mut out) == 2 && out[1] == 0.0
 }

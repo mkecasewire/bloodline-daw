@@ -1,0 +1,182 @@
+/// Copies of a clip that change together. Clips with the same `link` share their contents: the notes with everything on them, or
+/// the sound with its gain, level line, pitch and tempo. Place, length, name, colour and which part is shown stay each clip's own.
+///
+/// No edit knows of this. `finish` compares the song with the one before the edit and gives the other copies what is new.
+namespace session
+
+// The linked clips of the song and of cells, those of cells last. A cell counts as the clip that plays it once.
+priv fn linked_clips(p: Project) -> Vec<Clip> {
+    let out = [c.clone() for c in p.clips if c.link.is_some()]
+    for c in p.cells { if c.clip is .Some(x) && x.link.is_some() { out.push(Clip { id: x.id, link: x.link, ..clip_of(x, 0, 0.0) }) } }
+    out
+}
+
+// Cells have no level line.
+priv fn same_contents(a: Clip, b: Clip) -> bool {
+    a.sample == b.sample && a.tempo == b.tempo && a.pitch == b.pitch && a.gain == b.gain && (a.line == b.line || a.track == 0 || b.track == 0)
+}
+
+priv fn same_part(a: Clip, b: Clip) -> bool { (a.offset - b.offset).abs() < TOUCH && (a.dur - b.dur).abs() < TOUCH }
+
+// A fade that went because of a crossfade is not one that was changed.
+priv fn new_fades(was: Clip, now: Clip) -> (bool, bool) {
+    if !same_part(was, now) { return (false, false) }
+    ((was.fade_in != now.fade_in || was.curve_in != now.curve_in) && (now.fade_in > 0.0 || was.cross_in == now.cross_in), (was.fade_out != now.fade_out || was.curve_out != now.curve_out) && (now.fade_out > 0.0 || was.cross_out == now.cross_out))
+}
+
+// Another copy after an edit made `now` out of `was`. A new sound, made from the part that one shows, fits only copies that
+// show the same part: `.None` for the others.
+priv fn follow_edit(c: Clip, was: Clip, now: Clip, notes: bool) -> Option<Clip> {
+    let x = Clip { gain: now.gain, tempo: now.tempo, pitch: now.pitch, ..c.clone() }
+    if now.track != 0 { x.line = now.line.clone() }
+    let (fade_in, fade_out) = new_fades(was, now)
+    if notes {
+        x.sample = now.sample
+    } else if was.sample != now.sample && c.sample != now.sample {
+        if !same_part(c, was) { return .None }
+        x.sample = now.sample
+        x.offset = now.offset
+        x.dur = now.dur
+        x.takes = now.takes
+        fit_fades(mut x)
+    }
+    if same_part(x, now) {
+        if fade_in { x.fade_in = now.fade_in; x.curve_in = now.curve_in }
+        if fade_out { x.fade_out = now.fade_out; x.curve_out = now.curve_out }
+        fit_fades(mut x)
+    }
+    .Some(x)
+}
+
+// Writes a clip of `linked_clips` back to where it came from.
+priv fn put_linked(mut p: Project, c: Clip) {
+    if c.track != 0 {
+        if clip_index(p, c.id) is .Some(i) { p.clips[i] = c.clone() }
+    } else if cell_of(p, c.id) is .Some(i) && p.cells[i].clip is .Some(x) {
+        p.cells[i].clip = .Some(CellClip {
+            sample: c.sample, offset: c.offset, dur: c.dur, gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch: c.pitch, link: c.link, ..x.clone()
+        })
+    }
+}
+
+// Gives what an edit did to one copy to the others. If it changed several of them, the first wins.
+priv fn share_edits(mut s: Session, before: Project) {
+    let all = linked_clips(s.p)
+    if all.is_empty() { return }
+    let old: Map<u32, Clip> = Map.new()
+    for c in linked_clips(before) { let _ = old.insert(c.id, c.clone()) }
+    let edits: Map<u32, (Clip, Clip)> = Map.new()
+    for c in all {
+        let link = c.link ?? 0
+        if edits.get_cloned(link).is_some() { continue }
+        let .Some(was) = old.get_cloned(c.id) else { continue }
+        if was.link != c.link { continue }
+        let (a, b) = new_fades(was, c)
+        if !same_contents(was, c) || a || b { let _ = edits.insert(link, (was, c.clone())) }
+    }
+    for c in all {
+        let .Some((was, now)) = edits.get_cloned(c.link ?? 0) else { continue }
+        if c.id == now.id { continue }
+        let next = follow_edit(c, was, now, list_index(s.lists, now.sample).is_some()) ?? Clip { link: .None, ..c.clone() }
+        if next != c { put_linked(mut s.p, next) }
+    }
+    loosen(mut s.p)
+}
+
+/// Makes clips independent whose contents are not those of the first with their link, and those with an impossible link.
+priv fn loosen(mut p: Project) {
+    let first: Map<u32, Clip> = Map.new()
+    for c in linked_clips(p) {
+        let link = c.link ?? 0
+        let ok = valid_item_id(link) && link < p.next_id
+        if ok && first.get_view(link) is .Some(x) { ok = same_contents(x, c) } else if ok { let _ = first.insert(link, c.clone()) }
+        if !ok { put_linked(mut p, Clip { link: .None, ..c.clone() }) }
+    }
+}
+
+/// Lets each second clip change together with the first from now on. Both may be clips of the song or of cells, and the second
+/// must be a copy of the first, else it stays independent. False if one is unknown.
+pub fn Session.link_copies(mut s: Session, pairs: [(u32, u32)]) -> bool {
+    let before = s.p.clone()
+    for (of, copy) in pairs {
+        let .Some(link) = s.link_of(of) else { s.p = before; return false }
+        let to = link ?? new_id(mut s.p)
+        if !set_link(mut s.p, of, .Some(to)) || !set_link(mut s.p, copy, .Some(to)) { s.p = before; return false }
+    }
+    !pairs.is_empty() && finish(mut s, move before)
+}
+
+/// The link of a clip of the song or of a cell, if it has one. `.None` for an unknown clip.
+pub fn Session.link_of(s: Session, id: u32) -> Option<Option<u32>> {
+    if s.clip(id) is .Some(c) { return .Some(c.link) }
+    if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { .Some(x.link) } else { .None }
+}
+
+priv fn set_link(mut p: Project, id: u32, link: Option<u32>) -> bool {
+    if clip_index(p, id) is .Some(i) { p.clips[i].link = link; return true }
+    if cell_of(p, id) is .Some(i) && p.cells[i].clip is .Some(x) { p.cells[i].clip = .Some(CellClip { link, ..x.clone() }); return true }
+    false
+}
+
+/// Like `duplicate_clips`, but the copies change together with their originals.
+pub fn Session.duplicate_linked(mut s: Session, ids: [u32]) -> Vec<u32> {
+    let old = [c.id for c in picked(s.p, ids)]
+    s.begin()
+    let made = s.duplicate_clips(ids)
+    end_linked(mut s, old, move made)
+}
+
+/// Like `duplicate_range`, but the copies change together with their originals.
+pub fn Session.duplicate_range_linked(mut s: Session, tracks: [u32], from: f64, to: f64) -> Vec<u32> {
+    let old = if is_range(from, to) { [c.id for c in pieces(s.p, tracks, from, to)] } else { [] }
+    s.begin()
+    let made = s.duplicate_range(tracks, from, to)
+    end_linked(mut s, old, move made)
+}
+
+priv fn end_linked(mut s: Session, old: Vec<u32>, move made: Vec<u32>) -> Vec<u32> {
+    if made.is_empty() || made.len() != old.len() || !s.link_copies([(old[i], made[i]) for i in 0..old.len()]) {
+        s.cancel()
+        return []
+    }
+    s.commit()
+    made
+}
+
+/// Lets clips of the song and of cells change on their own again, as one undo step. False if none of them is linked.
+pub fn Session.unlink_clips(mut s: Session, ids: [u32]) -> bool {
+    let before = s.p.clone()
+    let any = false
+    for id in ids { if s.link_of(id) is .Some(x) && x.is_some() { any = set_link(mut s.p, id, .None) || any } }
+    any && finish(mut s, move before)
+}
+
+/// The links that two or more clips of the song and of cells share.
+pub fn Project.links(p: Project) -> Set<u32> {
+    let once = Set.new<u32>()
+    let out = Set.new<u32>()
+    for c in p.clips { if c.link is .Some(x) && !once.insert(x) { let _ = out.insert(x) } }
+    for c in p.cells { if c.clip is .Some(y) && y.link is .Some(x) && !once.insert(x) { let _ = out.insert(x) } }
+    out
+}
+
+// Nothing lies before the first beat of a list, so sliding notes later makes room there. Linked clips share the list, so all of
+// them get the same room and go on showing what they show.
+priv fn make_room(mut s: Session, ids: [u32], beats: f64) {
+    let needs: Vec<(u32, f64)> = []
+    for c in s.p.clips {
+        let .Some(link) = c.link else { continue }
+        if !has(ids, c.id) || !is_notes(s, c) || beats <= c.offset + TOUCH { continue }
+        let need = beats - c.offset
+        if needs.find_index({ x => x.0 == link }) is .Some(k) { needs[k].1 = std.f64.max(needs[k].1, need) } else { needs.push((link, need)) }
+    }
+    for (link, need) in needs {
+        let group = [c.clone() for c in linked_clips(s.p) if c.link == .Some(link)]
+        // Takes lie at fixed places of the list.
+        if group.view_of().any({ c => c.takes.is_some() || c.offset + need + c.dur > MAX_BEATS }) { continue }
+        let .Some(k) = list_index(s.lists, group[0].sample) else { continue }
+        let .Some(xs) = tidy([notes.Note { start: n.start + need, ..n } for n in s.lists[k].notes]) else { continue }
+        let list = add_list(mut s, move xs, s.lists[k].wheels.later(need))
+        for c in group { put_linked(mut s.p, Clip { sample: list, offset: c.offset + need, ..c.clone() }) }
+    }
+}

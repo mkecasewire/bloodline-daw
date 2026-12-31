@@ -1,0 +1,95 @@
+/// The later organs, electric pianos, strings and grains, played with the real instruments.
+namespace synth
+
+/// Where the later sounds begin, and the loudness of a held chord in LUFS. Strings and Granular lie where the old
+/// sounds do. Four notes of an old organ or piano pass full scale, so these are three to five decibels quieter.
+priv const MORE: [(u32, u32, f64, f64); 4] = [(ORGAN, 4, -11.0, -8.0), (PIANO, 4, -16.0, -12.5), (STRINGS, 10, -23.5, -17.5), (GRANULAR, 8, -22.5, -14.5)]
+
+/// Two seconds of a steady C4 with twelve harmonics, for Granular.
+priv fn twelve_harmonics() -> Vec<f32> {
+    Vec.from_fn(96_000) { j =>
+        let y = 0.0f64
+        for h in 1u64..=12 {
+            let n = h.to_f64()
+            y += std.f64.sin(std.f64.TAU * 261.6256 * n * j.to_f64() / 48_000.0 + n * n) / n
+        }
+        (0.35 * y).to_f32()
+    }
+}
+
+priv fn with_sound(kind: u32, index: u32) -> Instrument {
+    let i = make(kind, 48_000.0)
+    let sound = catalog.preset(kind, index) ?? catalog.Preset { name: "", values: [] }
+    for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+    i
+}
+
+/// Left and right by turns.
+priv fn listen_to(mut i: Instrument, sample: [f32], frames: u64) -> Vec<f32> {
+    let (left, right) = play_stereo(mut i, sample, frames)
+    let both: Vec<f32> = Vec.with_capacity(2 * frames)
+    for k in 0..frames { both.push(left[k]); both.push(right[k]) }
+    both
+}
+
+// Seconds from the end of a key to silence. Dampers of the keyboards are fixed. The release of Strings is for 60 of 113 dB.
+priv fn tail_of(kind: u32, index: u32) -> f64 {
+    let .Some(p) = catalog.preset(kind, index) else { return 0.0 }
+    if kind == ORGAN { 0.05 } else if kind == PIANO { 0.26 } else if kind == STRINGS { 2.0 * p.values[6] } else { p.values[19] }
+}
+
+@timeout(ms: 120000)
+test "a held chord of every later sound is about as loud as the others, stays below full scale and ends within its release" {
+    let sample = twelve_harmonics()
+    for (kind, first, quiet, loud) in MORE {
+        for index in first..catalog.preset_count(kind) {
+            let name = (catalog.preset(kind, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
+            let keys: Vec<u32> = if name.contains("bass") { [36, 43, 48] } else { [57, 60, 64, 69] }
+            let i = with_sound(kind, index)
+            for key in keys { assert i.note_on(key, 0.8) }
+            let lufs = audio.measure_lufs(listen_to(mut i, sample, 96_000), 48_000).integrated_lufs
+            let _ = dbg("$name $lufs LUFS")
+            assert lufs.to_f64() > quiet && lufs.to_f64() < loud
+            i.release_all()
+            let _ = play_stereo(mut i, sample, (48_000.0 * tail_of(kind, index)).to_u64() + 480)
+            assert !i.active()
+            let hard = with_sound(kind, index)
+            for key in keys { assert hard.note_on(key, 1.0) }
+            assert peak(listen_to(mut hard, sample, 96_000)) < 1.0
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "every later sound plays at three pitches and answers to velocity" {
+    let sample = twelve_harmonics()
+    for (kind, first, _, _) in MORE {
+        for index in first..catalog.preset_count(kind) {
+            for key in [36u32, 60, 84] {
+                let soft = with_sound(kind, index)
+                let hard = with_sound(kind, index)
+                assert soft.note_on(key, 0.3) && hard.note_on(key, 1.0)
+                let a = listen_to(mut soft, sample, 24_000)
+                let b = listen_to(mut hard, sample, 24_000)
+                assert a.all({ x => x.is_finite() }) && b.all({ x => x.is_finite() })
+                assert peak(a) > 0.01 && peak(b) < 1.0
+                // The keys of an organ know no velocity.
+                if kind == ORGAN { assert a == b } else { assert peak(b) > 1.5 * peak(a) }
+            }
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "a held string of every later sound rings out, and a chord of six stays below full scale" {
+    for index in 10..catalog.preset_count(STRINGS) {
+        let .Some(sound) = catalog.preset(STRINGS, index) else { assert false; return }
+        let i = with_sound(STRINGS, index)
+        assert i.note_on(60, 1.0)
+        // The setting is for 60 dB; a string goes to rest after 113 at most.
+        let _ = play_stereo(mut i, [], (sound.values[5] * 48_000.0 * 1.9).to_u64() + 480)
+        assert !i.active()
+        for key in [48u32, 52, 55, 60, 64, 67] { assert i.note_on(key, 1.0) }
+        assert peak(listen_to(mut i, [], 96_000)) < 1.0
+    }
+}

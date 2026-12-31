@@ -1,0 +1,238 @@
+/// The chords of the song, on one line for all tracks. They change no sound by themselves: they tell the places
+/// that write notes what suits, and the effect Follow the chords where notes go.
+namespace session
+
+/// Most chords in a project.
+pub const MAX_CHORDS: u64 = 4000
+/// The shortest chord, in beats.
+pub const MIN_CHORD: f64 = 0.25
+
+/// The kinds of chords as they are written after the root. Their place here is the number in saved files, so new ones go at
+/// the end.
+pub const CHORD_KINDS: [str; 20] = [
+    "", "m", "dim", "aug", "sus2", "sus4", "maj7", "m7", "7", "dim7", "m7b5", "mMaj7"
+    "5", "6", "m6", "9", "m9", "maj9", "add9", "7sus4",
+]
+// Their notes above the root, as bits. A ninth counts as the second above the root.
+priv const CHORD_BITS: [u32; 20] = [
+    0b10010001, 0b10001001, 0b1001001, 0b100010001, 0b10000101, 0b10100001, 0b100010010001, 0b10010001001, 0b10010010001, 0b1001001001, 0b10001001001, 0b100010001001
+    0b10000001, 0b1010010001, 0b1010001001, 0b10010010101, 0b10010001101, 0b100010010101, 0b10010101, 0b10010100001,
+]
+// Other ways to write them.
+priv const CHORD_WORDS: [(str, u32); 17] = [
+    ("maj", 0), ("M", 0), ("min", 1), ("-", 1), ("o", 2), ("+", 3), ("sus", 5), ("M7", 6), ("Maj7", 6), ("min7", 7), ("-7", 7), ("o7", 9)
+    ("m7-5", 10), ("mM7", 11), ("M9", 17), ("2", 18), ("7sus", 19),
+]
+priv const CHORD_ROOTS: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+/// One chord of the song. Chords are in order and never overlap. Root and bass are pitch classes, C = 0; `kind` is a place in
+/// `CHORD_KINDS`.
+@derive(Copy, Eq, std.Json)
+pub struct SongChord { pub beat: f64, pub length: f64, pub root: u32, pub kind: u32, pub bass: u32 }
+
+/// The beat where it ends.
+pub fn SongChord.end(c: SongChord) -> f64 { c.beat + c.length }
+
+/// Its name, such as "F#m7" or "C/E".
+pub fn SongChord.text(c: SongChord) -> str {
+    if !c.is_named() { return "?" }
+    let name = "${CHORD_ROOTS[c.root.to_u64()]}${CHORD_KINDS[c.kind.to_u64()]}"
+    if c.bass == c.root { name } else { "$name/${CHORD_ROOTS[c.bass.to_u64()]}" }
+}
+
+priv fn SongChord.is_named(c: SongChord) -> bool { c.root < 12 && c.bass < 12 && c.kind.to_u64() < CHORD_KINDS.len }
+
+/// Reads the name of a chord as `text` writes it, with flats and a few other common ways too. The result lies on beat 0.
+pub fn parse_chord(text: str) -> Option<SongChord> {
+    let parts = text.trim().split("/")
+    if parts.len() > 2 { return .None }
+    let .Some((root, used)) = parse_root(parts[0]) else { return .None }
+    let rest = parts[0][used..]
+    let kind = CHORD_KINDS.find_index({ k => k == rest })
+    if kind.is_none() { for (word, at) in CHORD_WORDS { if word == rest { kind = .Some(at.to_u64()) } } }
+    let .Some(k) = kind else { return .None }
+    let bass = root
+    if parts.len() == 2 {
+        let .Some((b, n)) = parse_root(parts[1]) else { return .None }
+        if n != parts[1].len() { return .None }
+        bass = b
+    }
+    .Some(SongChord { beat: 0.0, length: 1.0, root, kind: k.to_u32(), bass })
+}
+
+// The pitch class that a name begins with, and how many bytes name it.
+priv fn parse_root(text: str) -> Option<(u32, u64)> {
+    let class: Option<u32> = .None
+    let used: u64 = 0
+    for c in text.chars() {
+        if used == 0 {
+            class = match c { 'C' | 'c' => .Some(0), 'D' | 'd' => .Some(2), 'E' | 'e' => .Some(4), 'F' | 'f' => .Some(5), 'G' | 'g' => .Some(7), 'A' | 'a' => .Some(9), 'B' | 'b' => .Some(11), _ => .None }
+            if class.is_none() { return .None }
+            used = 1
+            continue
+        }
+        if class is .Some(x) && (c == '#' || c == 'b') { used = 2; class = .Some((x + if c == '#' { 1 } else { 11 }) % 12) }
+        break
+    }
+    if class is .Some(x) { .Some((x, used)) } else { .None }
+}
+
+// Its notes and its bass as bits, C = 1.
+priv fn chord_bits(c: SongChord) -> u32 {
+    if !c.is_named() { return 0 }
+    let bits = CHORD_BITS[c.kind.to_u64()] << c.root
+    (bits | bits >> 12 | 1u32 << c.bass) & 0xfff
+}
+
+/// Whether a pitch is one of its notes, in any octave.
+pub fn SongChord.has(c: SongChord, pitch: i32) -> bool { pitch >= 0 && (chord_bits(c) >> (pitch % 12).to_u32()) & 1 == 1 }
+
+/// How the chord is played: the bass below middle C, then the other notes close together around it, from low to high. Chords
+/// that follow each other so move little.
+pub fn SongChord.pitches(c: SongChord) -> Vec<i32> {
+    if !c.is_named() { return [] }
+    let all: Vec<i32> = [36 + c.bass.to_i32()]
+    let tones = CHORD_BITS[c.kind.to_u64()]
+    for pitch in 55..67i32 {
+        if (tones >> ((pitch - c.root.to_i32()) % 12).to_u32()) & 1 == 1 { all.push(pitch) }
+    }
+    all
+}
+
+/// Every chord in order.
+pub fn Session.chords(s: Session) -> [SongChord] { s.p.chords.view_of() }
+
+/// The chord that sounds at a beat.
+pub fn Session.chord_at(s: Session, beat: f64) -> Option<SongChord> { chord_in(s.p.chords, beat) }
+
+priv fn chord_in(xs: [SongChord], beat: f64) -> Option<SongChord> {
+    let (lo, hi) = (0u64, xs.len)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].beat <= beat + TOUCH { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 && beat < xs[lo - 1].end() - TOUCH { .Some(xs[lo - 1]) } else { .None }
+}
+
+/// Puts a chord on the line. What it covers of others goes, as with clips. False for one that cannot be.
+pub fn Session.put_chord(mut s: Session, c: SongChord) -> bool { s.fill_chords(c.beat, c.end(), [c]) }
+
+/// Replaces what lies between two beats with other chords, in one undo step. False if one of them cannot be.
+pub fn Session.fill_chords(mut s: Session, from: f64, to: f64, xs: [SongChord]) -> bool {
+    if xs.any({ c => !valid_chord(c) }) { return false }
+    let before = s.p.clone()
+    if to > from { clear_chords(mut s.p, from, to) }
+    for c in xs {
+        clear_chords(mut s.p, c.beat, c.end())
+        s.p.chords.push(c)
+    }
+    sort_chords(mut s.p)
+    finish(mut s, move before)
+}
+
+/// Gives the chord at a beat another name. False if there is none.
+pub fn Session.rename_chord(mut s: Session, beat: f64, root: u32, kind: u32, bass: u32) -> bool {
+    let .Some(c) = s.chord_at(beat) else { return false }
+    s.put_chord(SongChord { root, kind, bass, ..c })
+}
+
+/// Lets the chord at a beat begin and end elsewhere, over its neighbours. False if there is none.
+pub fn Session.resize_chord(mut s: Session, beat: f64, from: f64, to: f64) -> bool {
+    let .Some(c) = s.chord_at(beat) else { return false }
+    let next = SongChord { beat: from, length: to - from, ..c }
+    if !valid_chord(next) { return false }
+    let before = s.p.clone()
+    s.p.chords.retain { x => x.beat != c.beat }
+    clear_chords(mut s.p, next.beat, next.end())
+    s.p.chords.push(next)
+    sort_chords(mut s.p)
+    finish(mut s, move before)
+}
+
+/// Moves the chords that begin on these beats. False if one would leave the song.
+pub fn Session.move_chords(mut s: Session, beats: [f64], by: f64) -> bool {
+    let moved = [SongChord { beat: c.beat + by, ..c } for c in s.p.chords if beats.any({ b => b == c.beat })]
+    if moved.is_empty() || moved.view_of().any({ c => !valid_chord(c) }) { return false }
+    let before = s.p.clone()
+    s.p.chords.retain { c => !beats.any({ b => b == c.beat }) }
+    for c in moved { clear_chords(mut s.p, c.beat, c.end()) }
+    s.p.chords.append_move(move moved)
+    sort_chords(mut s.p)
+    finish(mut s, move before)
+}
+
+/// Takes away the chords that begin on these beats.
+pub fn Session.delete_chords(mut s: Session, beats: [f64]) -> bool {
+    let before = s.p.clone()
+    s.p.chords.retain { c => !beats.any({ b => b == c.beat }) }
+    finish(mut s, move before)
+}
+
+priv fn valid_chord(c: SongChord) -> bool {
+    c.is_named() && within(c.beat, 0.0, MAX_BEATS) && within(c.length, MIN_CHORD - TOUCH, MAX_BEATS) && c.end() <= MAX_BEATS + TOUCH
+}
+
+priv fn sort_chords(mut p: Project) { p.chords.sort_by { a, b => a.beat.cmp(b.beat) } }
+
+// Leaves no chord between two beats. One that goes on behind them keeps both ends.
+priv fn clear_chords(mut p: Project, from: f64, to: f64) {
+    let out: Vec<SongChord> = []
+    for c in p.chords {
+        if c.end() <= from + TOUCH || c.beat >= to - TOUCH { out.push(c); continue }
+        push_piece(mut out, c, c.beat, from)
+        push_piece(mut out, c, to, c.end())
+    }
+    p.chords = out
+}
+
+priv fn push_piece(mut out: Vec<SongChord>, c: SongChord, from: f64, to: f64) {
+    if to - from >= MIN_CHORD - TOUCH { out.push(SongChord { beat: from, length: to - from, ..c }) }
+}
+
+// Moves the chords along with `ripple`, which cuts them as it cuts clips. False if one would leave the timeline.
+priv fn ripple_chords(mut p: Project, old: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    let out: Vec<SongChord> = []
+    let by = to - from
+    for c in old.chords {
+        let (start, end) = (c.beat, c.end())
+        let (left, right) = match edit { .Insert => (from, from), .Remove => (from, to), .Repeat => (to, to) }
+        // The parts of one chord that touch again stay one chord.
+        let parts: Vec<(f64, f64)> = []
+        if start < left - TOUCH { parts.push((start, std.f64.min(end, left))) }
+        if edit == .Repeat && start < to - TOUCH && end > from + TOUCH {
+            let copy = (std.f64.max(start, from) + by, std.f64.min(end, to) + by)
+            if start < from - TOUCH && end > to + TOUCH { parts[0].1 = copy.1 } else { parts.push(copy) }
+        }
+        if end > right + TOUCH {
+            let at = std.f64.max(start, right)
+            let part = (edit.map_beat(at, from, to), edit.map_beat(end, from, to))
+            if edit != .Insert && !parts.is_empty() { parts[parts.len() - 1].1 = part.1 } else { parts.push(part) }
+        }
+        for (a, b) in parts { push_piece(mut out, c, a, b) }
+    }
+    p.chords = out
+    sort_chords(mut p)
+    p.chords.is_empty() || p.chords[p.chords.len() - 1].end() <= MAX_BEATS + TOUCH
+}
+
+priv fn check_chords(p: Project) fails { LoadError } {
+    check(p.chords.len() <= MAX_CHORDS, "too many chords")?
+    let last = 0.0f64
+    for c in p.chords {
+        check(valid_chord(c) && c.beat >= last - TOUCH, "invalid chord")?
+        last = c.end()
+    }
+}
+
+priv fn compare_chords(a: [SongChord], b: [SongChord]) -> Step {
+    let fresh = [c for c in b if !a.any({ x => x == c })]
+    let gone = [c for c in a if !b.any({ x => x == c })]
+    let place: Option<(f64, f64)> = if !fresh.is_empty() { .Some((fresh[0].beat, fresh[fresh.len() - 1].end())) }
+        else if !gone.is_empty() { .Some((gone[0].beat, gone[gone.len() - 1].end())) } else { .None }
+    let name = if fresh.is_empty() { if gone.len() == 1 { "Delete chord ${gone[0].text()}" } else { "Delete ${gone.len()} chords" } }
+        else if fresh.len() == 1 && gone.len() == 1 && fresh[0].text() == gone[0].text() { "Move chord ${fresh[0].text()}" }
+        else if fresh.len() == 1 && gone.len() == 1 { "Change chord ${gone[0].text()} to ${fresh[0].text()}" }
+        else if gone.is_empty() && fresh.len() == 1 { "Add chord ${fresh[0].text()}" }
+        else if gone.is_empty() { "Add ${fresh.len()} chords" } else { "Change the chords" }
+    Step { name, place }
+}

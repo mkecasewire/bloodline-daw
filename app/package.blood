@@ -11,14 +11,18 @@ Package {
         Dep { name: "notes", caps: [] },
         Dep { name: "notefx", caps: [] },
         Dep { name: "patterns", caps: [] },
+        Dep { name: "phrases", caps: [] },
         Dep { name: "remix", caps: [] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
         Dep { name: "beats", caps: [.Fs] },
-        Dep { name: "score", caps: [] },
+        Dep { name: "score", caps: [] }, Dep { name: "scoreread", caps: [] },
         Dep { name: "sounds", caps: [.Fs] },
+        // The voice of the FM synth, for the picture of its wave.
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"], caps: [] },
         Dep { name: "ui.web", source: .Blood, caps: [] },
     ]
+    test_deps: [Dep { name: "synth", caps: [.Fs] }]
     ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "app_*"] }
 }

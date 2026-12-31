@@ -20,8 +20,9 @@ pub fn Model.position(m: Model) -> f64 {
     if !m.clock.playing { return m.clock.at }
     let p = m.song.project()
     let here = m.clock.at + (m.clock.now - m.clock.since).to_f64() / 1000000000.0
-    let from = session.beats_to_seconds(p.loop_start, p.bpm)
-    let to = session.beats_to_seconds(p.loop_end, p.bpm)
+    let (a, b) = m.song.goes_round()
+    let from = session.beats_to_seconds(a, p.bpm)
+    let to = session.beats_to_seconds(b, p.bpm)
     if p.loop_on && m.clock.at < to && here >= to {
         from + std.f64.rem_euclid(here - to, to - from)
     } else {
@@ -64,12 +65,15 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.place_builtins()
     m.list_grid()
     m.sync_notes()
+    m.tick_fade()
     m.tick_moves()
     m.sound_written()
     m.sync_autos()
     m.check_takes()
+    m.hold_marks()
     m.check_tracks()
     m.check_hint()
+    m.check_tour()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()
@@ -100,6 +104,10 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
         if x > 1.0 && i / 2 <= tracks.len() {
             let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
             if !m.overs.contains(id) { m.overs.push(id) }
+        }
+        if x > 0.0 && i / 2 <= tracks.len() {
+            let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
+            if x > (m.looks.held.get_cloned(id) ?? 0.0) { m.looks.held.insert(id, x) }
         }
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }

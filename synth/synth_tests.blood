@@ -45,6 +45,15 @@ priv fn pure(kind: u32) -> Instrument {
         }
         return i
     }
+    if kind == DRUM_SYNTH {
+        let i = make(DRUM_SYNTH, 48_000.0)
+        // A low sine that lasts, in the middle on every pad.
+        for pad in 0..16u32 {
+            for (control, value) in [(catalog.PAD_MODEL, 0.0f64), (catalog.PAD_PITCH, 0.0), (catalog.PAD_FALL, 0.0), (catalog.PAD_DECAY, 2.0), (catalog.PAD_NOISE, 0.0),
+                (catalog.PAD_SNAP, 0.0), (catalog.PAD_PAN, 0.0), (catalog.PAD_CHOKE, 0.0)] { assert i.set(pad * catalog.SYNTH_PAD_PARAMS + control, value) }
+        }
+        return i
+    }
     if kind == STRINGS {
         let i = make(STRINGS, 48_000.0)
         set_all(mut i, [(1, 0.0), (2, 0.0), (4, 0.0), (9, 0.0)])
@@ -55,6 +64,39 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == ADDITIVE {
+        let i = make(ADDITIVE, 48_000.0)
+        set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.0), (catalog.ADDITIVE_NOISE_A, 0.0),
+            (catalog.ADDITIVE_MIX, 0.0), (catalog.ADDITIVE_MOTION, 0.0), (catalog.ADDITIVE_ATTACK, 0.001)])
+        return i
+    }
+    if kind == ACID {
+        // Little is left of the saw but its lowest tone.
+        let i = make(ACID, 48_000.0)
+        set_all(mut i, [
+            (catalog.ACID_CUTOFF, 100.0), (catalog.ACID_RESONANCE, 0.0), (catalog.ACID_AMOUNT, 0.0), (catalog.ACID_ACCENT, 0.0),
+            (catalog.ACID_DRIVE, 0.0), (catalog.ACID_LEVEL, 1.0),
+        ])
+        return i
+    }
+    if kind == PHASEBEND {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.PHASE_BEND_A, 0.0), (catalog.PHASE_MIX, 0.0)])
+        return i
+    }
+    if kind == CHOIR { return one_singer(48_000.0) }
+    if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
+    if kind == REEDBOX {
+        let i = make(REEDBOX, 48_000.0)
+        set_all(mut i, [(catalog.REEDBOX_REGISTER, 0.0), (catalog.REEDBOX_BRIGHT, 0.0), (catalog.REEDBOX_CLICK, 0.0), (catalog.REEDBOX_AIR, 0.0)])
+        return i
+    }
+    if kind == TRANSITIONS {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.TRANSITION_ROUGH, 0.0), (catalog.TRANSITION_SPAN, 0.0), (catalog.TRANSITION_WIDTH, 0.0)])
+        return i
+    }
+    if kind == WINDS { return wind(48_000.0, 0, [(catalog.WINDS_NOISE, 0.0), (catalog.WINDS_BRIGHTNESS, 0.0)]) }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
         (SAMPLER_ROOT, 45.0), (SAMPLER_LOOP, 1.0), (SAMPLER_ATTACK, 0.001), (SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 1.0),
@@ -73,7 +115,16 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == STRINGS { return 10 }
+    if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
+    if kind == PHASEBEND { return catalog.PHASE_LEVEL }
+    if kind == CHOIR { return catalog.VOICES_LEVEL }
+    if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
+    if kind == WINDS { return catalog.WINDS_LEVEL }
+    if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
+    if kind == ACID { return catalog.ACID_LEVEL }
+    if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
+    if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
 
@@ -140,8 +191,8 @@ test "parameter lists keep their order and accept their own defaults" {
 test "set refuses bad values and changes nothing" {
     let sample = tape()
     for kind in KINDS {
-        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
-        let same = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
+        let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
+        let same = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         assert i.note_on(50, 0.7)
         assert same.note_on(50, 0.7)
         for k in 0..param_count(kind) {
@@ -163,7 +214,7 @@ test "bad notes and buffers are refused" {
         assert !i.note_on(std.u32.MAX, 0.5)
         assert !i.active()
         i.note_off(std.u32.MAX)
-        assert i.note_on(if kind == DRUMS { 36 } else { 60 }, 0.5)
+        assert i.note_on(if catalog.is_drums(kind) { 36 } else { 60 }, 0.5)
         let a: Vec<f32> = Vec.filled(4097, 0.25)
         let b: Vec<f32> = Vec.filled(4097, 0.25)
         assert !i.render(mut a, mut b, [], [])
@@ -214,7 +265,7 @@ priv fn perform(kind: u32, seed: u64, block: u64, frames: u64, sample: [f32]) ->
 
 priv fn random_event(mut i: Instrument, kind: u32, mut state: u64) {
     let what = random(mut state, 20)
-    let key = if kind == DRUMS { DRUM_FIRST + random(mut state, 16).to_u32() } else { random(mut state, 128).to_u32() }
+    let key = if catalog.is_drums(kind) { DRUM_FIRST + random(mut state, 16).to_u32() } else { random(mut state, 128).to_u32() }
     if what < 9 {
         assert i.note_on(key, random(mut state, 101).to_f64() / 100.0)
     } else if what < 12 {
@@ -252,7 +303,7 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
+        let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1
         let one_by_one = seed % 2 == 0
@@ -544,7 +595,7 @@ test "a long release ends without subnormal values" {
 test "catalog instrument limits and defaults agree with what the instrument accepts and plays" {
     assert SYNTH == 101 && SAMPLER == 102
     assert catalog.sample_count(SYNTH) == 0 && catalog.sample_count(SAMPLER) == 1
-    assert catalog.preset_count(SYNTH) == 18
+    assert catalog.preset_count(SYNTH) == 78
     assert catalog.preset_count(SAMPLER) == 0 && catalog.preset(SAMPLER, 0) is .None
     let sample = tape()
     for kind in catalog.INSTRUMENTS {
@@ -565,7 +616,7 @@ test "catalog instrument limits and defaults agree with what the instrument acce
             assert !explicit.set(index, std.f64.from_bits(p.max.to_bits() + 1))
             assert explicit.set(index, p.default)
         }
-        let key = if kind == DRUMS { DRUM_FIRST } else { 61u32 }
+        let key = if catalog.is_drums(kind) { DRUM_FIRST } else { 61u32 }
         assert fresh.note_on(key, 0.65) && explicit.note_on(key, 0.65)
         let (al, ar) = play_stereo(mut fresh, sample, 4096)
         assert al.any({ x => x != 0.0 })
@@ -582,7 +633,8 @@ test "project keyboard presets play the original registrations in stereo" {
             let i = make(kind, 48_000.0)
             for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
             let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }
-            let slot = if kind == ORGAN { index } else { index + 4 }
+            // The first eight are four organs and four pianos, and then come ten pianos before the other organs.
+            let slot = if index >= 4 { index + if kind == ORGAN { 14 } else { 4 } } else if kind == ORGAN { index } else { index + 4 }
             assert original.load_preset(slot)
             assert i.note_on(57, 0.9) && original.note_on(57, 0.9)
             let l = [0.0f32; 1024]
@@ -599,7 +651,7 @@ test "project keyboard presets play the original registrations in stereo" {
 test "strings and granular params, presets, sound, release, silence and missing recording" {
     assert STRINGS == 108 && GRANULAR == 109
     assert params(STRINGS).len() == 11 && params(GRANULAR).len() == 23
-    assert catalog.preset_count(STRINGS) == 10 && catalog.preset_count(GRANULAR) == 8
+    assert catalog.preset_count(STRINGS) == 26 && catalog.preset_count(GRANULAR) == 20
     let sample = tape()
 
     // Strings presets sound, release to silence, and silence() stops within 10 ms.

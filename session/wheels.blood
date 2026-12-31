@@ -130,19 +130,20 @@ priv fn turns_in(xs: [Point], c: Clip) -> u64 {
 priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
     if !lists.any({ x => !x.wheels.is_empty() }) { return true }
     let used = Vec.filled(lists.len(), false)
+    let layered = p.tracks.view_of().any({ t => t.layer.is_some() })
     let placed: u64 = 0
     let rests: u64 = if lists.any({ x => !x.wheels.pressure.is_empty() }) { 6 } else { 4 }
     for c in p.clips {
         let .Some(k) = list_index(lists, c.sample) else { continue }
         used[k] = true
         let w: view Wheels = lists[k].wheels
-        placed += rests + turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)
+        placed += (rests + turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)) * if layered { times_played(p, c.track) } else { 1 }
     }
     for cell in p.cells {
         if cell.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
             let (c, w) = (as_clip(x), lists[k].wheels.clone())
             used[k] = true
-            placed += turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)
+            placed += (turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)) * if layered { times_played(p, cell.track) } else { 1 }
         }
     }
     let stored: u64 = 0
@@ -151,13 +152,13 @@ priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
 }
 
 // The plan's lanes for the wheels, in beats, without the tracks being recorded. A wheel stays where a clip leaves it until
-// the next clip starts, so the ringing of the last notes keeps its pitch.
+// the next clip starts, so the ringing of the last notes keeps its pitch. A layer without movements of its own has those of its source.
 priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow> {
     let rows: Vec<WheelRow> = []
     if !lists.any({ x => !x.wheels.is_empty() }) { return rows }
     for t in 0..p.tracks.len() {
         let id = p.tracks[t].id
-        if take.covers(id) { continue }
+        if take.silences(id) { continue }
         let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
         for param in 0..TURNS {
@@ -172,6 +173,13 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
                 for x in xs { push_turn(mut out, x) }
             }
             if moves { rows.push(WheelRow { track: t, param, points: move out }) }
+        }
+    }
+    if links_of(p) is .Some(links) {
+        for t in links.order {
+            if links.source[t] == NO_ROW || rows.view_of().any({ r => r.track == t }) { continue }
+            let more = [WheelRow { track: t, param: r.param, points: r.points.clone() } for r in rows if r.track == links.source[t]]
+            rows.append_move(move more)
         }
     }
     rows

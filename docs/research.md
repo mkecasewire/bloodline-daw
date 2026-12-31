@@ -36,7 +36,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
 
 | Target | Action |
 |---|---|
-| Header, click | select the clip; Shift+click or Ctrl+click adds or removes clips |
+| Header, click | select the clip and put the start marker at its beginning; Shift+click or Ctrl+click adds or removes clips |
 | Header, drag | move in time or to another track; all selected clips move together |
 | Header, Ctrl+drag | copy |
 | Left or right edge, drag | trim or extend, never past the ends of the source audio |
@@ -73,7 +73,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
 
 | Difference | Why |
 |---|---|
-| Selecting a clip does not move the start marker | users complain that [playback jumps to the clip they clicked](https://www.kvraudio.com/forum/viewtopic.php?t=500149&start=15) |
+| Clicking a clip during playback moves the start marker, not the sound | users complain that [playback jumps to the clip they clicked](https://www.kvraudio.com/forum/viewtopic.php?t=500149&start=15) |
 | Covered audio is previewed before a drop | users are [surprised when moving a clip cuts its neighbours](https://forum.ableton.com/viewtopic.php?t=39072); trims are non-destructive, but that is not obvious |
 | Fade corners show on hover and selection, with no mode or shortcut | [finding the fade handles](https://forum.ableton.com/viewtopic.php?t=251900) depends on a key that changes with another setting |
 | On lanes too short for a separate header, the whole clip is the header | small targets cause wrong actions; make the lane taller to select inside a clip |

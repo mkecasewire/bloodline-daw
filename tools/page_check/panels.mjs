@@ -7,52 +7,94 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
- * `audio` or `notes` for selecting a clip of that kind, or `{ press }` for a key. Escape closes the panel;
+ * `{ maybe }` for one that only a narrow window has,
+ * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, `{ recordings }` with names to drop, or `{ run }` for a script in the page. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
 const audio = { name: 'Drums', about: 'Clip at' }
 const notes = { name: 'Melody', about: 'Clip at' }
 const undo = { press: 'z', modifiers: 2 }
+// The empty clip of the song has no notes to find chords in.
+const chord = ['Chord at the start marker…', { click: 'Suggested: C' }]
 const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add effect${on}: ${name}`], after: [undo] })
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
+// The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
+const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
+
+// A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
+const midiBox = `(() => {
+  const ports = []
+  navigator.requestMIDIAccess = async () => {
+    const port = { id: 'box', name: 'Eight knobs', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }
+    ports.push(port)
+    return { inputs: new Map([['box', port]]), outputs: new Map(), onstatechange: null }
+  }
+  window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
+})()`
+// The other panels see the computer as it is.
+const unplugged = { run: 'delete navigator.requestMIDIAccess' }
+const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
+const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
   panel('note clip', notes, 'Show the selected clip below the tracks'),
+  panel('ready chains', audio, 'Ready chains of effects…'),
+  { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
   panel('command search', { press: 'k', modifiers: 2 }),
   toggled('automation', audio, 'Show or hide automation'),
+  { name: 'track views', open: ['Show tracks: With notes', 'Keep the tracks that show as a view…'], after: ['Show all tracks', 'Show only some tracks, or all again'] },
   toggled('mixer', 'Mixer or arrangement'),
+  { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
+  ...[['mixer', 'Mixer or arrangement'], ['launcher', 'Clip launcher or arrangement']].map(([place, command]) =>
+    ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
   toggled('loudness', 'Loudness'),
+  toggled('mixes', 'Mixes of the song'),
+  toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
   toggled('play an instrument', 'Play an instrument'),
+  { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
+  { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
   panel('tuner', 'Tuner'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
+  panel('time signature', 'Time signature: another, or its accents…'),
   panel('songs', 'Songs…'),
   panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
+  panel('variants', 'Try a variant…'),
+  panel('listening page', 'A page to listen…'),
   panel('export', 'Export song or tracks as WAV…'),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('undo steps', 'Undo steps…'),
+  { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
   panel('key of the song', 'Key of the song…'),
+  { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('first steps', 'First steps…'),
+  ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),
+  panel('new instrument', 'New instrument from recordings…'),
+  { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
+  { name: 'knobs that follow', open: turned, after: forgotten },
+  { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
@@ -60,12 +102,19 @@ export const PANELS = [
   panel('unused files', 'Remove unused audio files…'),
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
+  panel('cut out pauses', audio, 'Cut out pauses…'),
   panel('new beat', audio, 'New beat from this loop…'),
+  panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
+  { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
+  { name: 'chord track', open: [...chord, { press: 'Escape' }], after: [undo, 'Show or hide the chord track'] },
+  { name: 'move notes to the chords', open: [...chord, { press: 'Escape' }, notes, 'Move notes to the chords…'], after: [undo, 'Show or hide the chord track'] },
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
+  panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
+  panel('remove a sound', audio, 'Remove a sound…'),
   panel('upside down', audio, 'Turn upside down…'),
   panel('split into parts', audio, 'Split into parts…'),
   panel('web effect', audio, 'Web effect…'),
@@ -73,17 +122,39 @@ export const PANELS = [
   panel('turn into notes', audio, 'Turn into notes…'),
   panel('drum pad', audio, 'Put on a drum pad…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
+  { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
+  { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
+  panel('split at every', audio, 'Split at every…'),
+  panel('place clips', audio, 'Place clips…'),
   panel('clip colour', audio, 'Colour of the clips…'),
   panel('send track to', audio, 'Send track to…'),
   panel('track delay', audio, 'Track delay…'),
   panel('note editor', notes, 'Edit notes'),
+  { name: 'steps of a drum clip', open: [notes, 'Use instrument: Drum machine', 'Edit notes', 'Notes or steps of a drum clip'], after: ['Notes or steps of a drum clip', undo] },
   panel('change notes', notes, 'Edit notes', 'Change notes…'),
+  panel('stretch notes', notes, 'Edit notes', 'Stretch notes…'),
+  panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
-  { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Hardware synth'].map(instrument),
+  ...['Strings', 'Voices', 'Winds and brass'].map((name) => morePages(name)),
+  panel('drum kit', notes, 'Use drum kit: Drum and bass'),
+  { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
+  { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
+  { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
+  panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
+  { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
+  { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
+  { name: 'effect Rhythm', open: [notes, 'Add effect on notes: Rhythm'], after: [undo] },
+  { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
+  { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
+  { name: 'effect Follow the chords', open: [notes, 'Add effect on notes: Follow the chords'], after: [undo] },
+  morePages('FM synth'),
+  { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width'].map((name) => effect(name)),
+  // Last, as it leaves the list of sounds open in a narrow window.
+  { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -93,15 +164,26 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import sheet music…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
+  'Curve of the fade or crossfade at the end…': 'the panel of the one at the start',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',
   'Export the video with the music…': 'needs a Chrome-decodable video file (ffmpeg is not available here to generate one)',
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
   'Launcher: Row: next and tempo…': 'a menu',
+  'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
+  'Put velocities on a line…': 'the panel of "Stretch notes…" with other settings',
+  'Put velocities on a curve…': 'the panel of "Stretch notes…" with other settings',
+  'Put velocities on a wave…': 'the panel of "Stretch notes…" with other settings',
+  'Push velocities apart or together…': 'the panel of "Stretch notes…" with other settings',
+  'Split notes…': 'the panel of "Stretch notes…" with other settings',
+  'Make the ends of notes meet…': 'the panel of "Stretch notes…" with other settings',
+  'Join notes of one pitch…': 'the panel of "Stretch notes…" with other settings',
+  'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 
 export const SIZES = { small: [1280, 720, 100], usual: [1440, 900, 100], large: [1440, 900, 150] }
@@ -110,11 +192,16 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
+  [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
+  [/^phrases: (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
+  [/^phrases: Control too small: "[^"]+" \((208|312)x/, 'the last row of the list ends where the list does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
+  [/^(drum kit|effect .+): Control too small: "[^"]+" \(208x/, 'the sounds of a kit fill the list of files, which shows a part of its last row'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]
@@ -143,12 +230,29 @@ async function find(page, name, about = '', within = 'body', wait = 5000) {
   throw Error(`Expected the control "${name}"`)
 }
 
+// Drops short tones with these names on the page, as WAV files of one channel with 16 bits.
+function dropTones(names) {
+  const [rate, frames] = [8000, 12000]
+  const data = new DataTransfer()
+  names.forEach((name, i) => {
+    const words = Int16Array.from({ length: frames }, (_, k) => 9000 * Math.sin((2 * Math.PI * 65.4 * 2 ** ((i % 3) / 2) * k) / rate) * Math.exp(-k / frames))
+    const head = new DataView(new ArrayBuffer(44))
+    new Uint8Array(head.buffer).set(new TextEncoder().encode('RIFF    WAVEfmt                     data'))
+    for (const [at, value] of [[4, 36 + 2 * frames], [16, 16], [24, rate], [28, 2 * rate], [40, 2 * frames]]) head.setUint32(at, value, true)
+    for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) head.setUint16(at, value, true)
+    data.items.add(new File([head, words], name, { type: 'audio/wav' }))
+  })
+  dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+}
+
 async function step(page, what) {
-  if (what.press) await page.press(what.press, what.modifiers)
+  if (what.run) await page.run(what.run)
+  else if (what.press) await page.press(what.press, what.modifiers)
   else if (what.type) {
     await page.press('a', 2)
     await page.type(what.type)
-  } else if (what.drop) {
+  } else if (what.recordings) await page.run(`(${dropTones})(${JSON.stringify(what.recordings)})`)
+  else if (what.drop) {
     const content = await readFile(what.drop)
     const name = basename(what.drop)
     await page.run(`(() => {
@@ -156,8 +260,11 @@ async function step(page, what) {
       dt.items.add(new File([new Uint8Array(${JSON.stringify([...content])})], ${JSON.stringify(name)}))
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
-  } else if (what.click) await page.click(...await find(page, what.click))
-  else {
+  } else if (what.click) await page.click(...await find(page, what.click, what.about))
+  else if (what.maybe) {
+    const at = await spot(page, what.maybe, '', 'body')
+    if (at) await page.click(...at)
+  } else {
     const { name, about } = what.name ? what : { name: what }
     await page.press('k', 2)
     await frame(page)
@@ -190,9 +297,15 @@ const plain = PANELS.filter(({ name }) => !/^(effect|instrument) /.test(name))
 /** What a pull request checks: `[theme, size, panels]`. The effects and instruments share their drawing, so light is enough. */
 const FEW = [['light', 'small', PANELS], ['light', 'large', PANELS], ['dark', 'small', plain], ['contrast', 'small', plain]]
 
-/** Checks the panels in some or all themes and sizes, a few pages at a time. Fails with a list of the faults. */
-export async function checkPanels(open, { folder, readPng, all }) {
-  const views = all ? THEMES.flatMap((theme) => Object.keys(SIZES).map((size) => [theme, size, PANELS])) : FEW
+/**
+ * Checks the panels in some or all themes and sizes, a few pages at a time. Fails with a list of the faults. `only`
+ * checks just the panels with these words in their names.
+ */
+export async function checkPanels(open, { folder, readPng, all, only }) {
+  const wanted = (panels) => only ? panels.filter(({ name }) => only.some((part) => name.toLowerCase().includes(part.toLowerCase()))) : panels
+  if (!wanted(PANELS).length) throw Error(`No panel has "${only.join('" or "')}" in its name. They are listed in tools/page_check/panels.mjs`)
+  const views = (all ? THEMES.flatMap((theme) => Object.keys(SIZES).map((size) => [theme, size, PANELS])) : FEW)
+    .map(([theme, size, panels]) => [theme, size, wanted(panels)])
   const jobs = views.flatMap(([theme, size, panels]) => {
     const pages = Math.ceil(panels.length / 50)
     return Array.from({ length: pages }, (_, i) => ({ theme, size, folder: join(folder, theme + '-' + size), readPng, only: panels.filter((_, at) => at % pages === i) }))
@@ -203,7 +316,10 @@ export async function checkPanels(open, { folder, readPng, all }) {
       for (const [name, fault] of await panelFaults(open, job)) found.add(`${job.theme}, ${job.size}: ${name}: ${fault}`)
     }
   }))
-  if (found.size) throw Error('Faults in the panels:\n' + [...found].sort().join('\n'))
+  if (found.size) {
+    const names = [...new Set([...found].map((fault) => fault.split(': ')[1]))]
+    throw Error(`Faults in the panels:\n${[...found].sort().join('\n')}\nRepeat these alone with: node tools/page_check.mjs --only "${names.join()}"`)
+  }
 }
 
 const fmtNum = (n) => Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '')
@@ -350,6 +466,7 @@ export function collectControls() {
     const layer = panelEl ? 'dialog' : inOverlay ? 'overlay' : inCanvas ? 'canvas' : 'page'
     const container = inCanvas && (
       label === 'Arrangement' ||
+      label === 'Chord track' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||
@@ -376,6 +493,12 @@ export function collectControls() {
   }
   return { controls: out, viewport: { w: innerWidth, h: innerHeight } }
 }
+
+// The resize that `repaint` does must not give a picture inside a panel the size of the window.
+const STRETCHED = `[...document.querySelectorAll('#surface canvas')].filter((c) => {
+  const { width, height } = c.getBoundingClientRect()
+  return width && height && Math.abs(c.width / c.height / (width / height) - 1) > 0.05
+}).map((c) => 'Stretched picture: ' + c.id)`
 
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
@@ -411,6 +534,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
           const seen = await page.picture()
           await repaint(page, [width, height], true)
           const faults = [
+            ...await page.run(STRETCHED),
             ...textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme]),
             ...controlFaults(foundControls.controls, foundControls.viewport, name),
           ]

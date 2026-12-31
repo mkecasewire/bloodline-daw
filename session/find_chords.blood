@@ -1,0 +1,329 @@
+/// What suits what: chords for a key, chords for notes, and notes for chords.
+namespace session
+
+// The degrees that often come after each degree, the likeliest first, in major and in minor.
+priv const FOLLOWS: [[[u64; 7]; 7]; 2] = [
+    [[3, 4, 5, 1, 2, 6, 0], [4, 6, 3, 0, 5, 2, 1], [5, 3, 1, 0, 4, 6, 2], [4, 0, 1, 5, 2, 6, 3], [0, 5, 3, 1, 2, 6, 4], [3, 1, 4, 2, 0, 6, 5], [0, 2, 5, 4, 3, 1, 6]]
+    [[5, 6, 3, 2, 4, 1, 0], [4, 0, 6, 3, 5, 2, 1], [6, 5, 3, 0, 4, 1, 2], [0, 6, 4, 5, 2, 1, 3], [0, 5, 3, 6, 2, 1, 4], [6, 2, 3, 0, 4, 1, 5], [0, 2, 5, 3, 4, 1, 6]],
+]
+priv const MAJOR_STEPS: [u32; 7] = [0, 2, 4, 5, 7, 9, 11]
+priv const MINOR_STEPS: [u32; 7] = [0, 2, 3, 5, 7, 8, 10]
+
+/// The key that the suggestions keep to: that of the song, or else what its chords or its notes suggest, or else C major.
+pub fn Session.chord_key(s: Session) -> SongKey {
+    if s.p.key is .Some(k) { return k }
+    if s.p.chords.len() >= 3 { return key_of_chords(s.p.chords) }
+    let likely = s.likely_keys()
+    if likely.is_empty() { SongKey { tonic: 0, scale: 0 } } else { likely[0] }
+}
+
+priv fn key_of_chords(xs: [SongChord]) -> SongKey {
+    let best = (-1.0f64, SongKey { tonic: 0, scale: 0 })
+    for scale in 0..2u32 {
+        for tonic in 0..12u32 {
+            let key = SongKey { tonic, scale }
+            let home = 1u32 << tonic
+            let score = 0.0f64
+            for i in 0..xs.len {
+                let bits = chord_bits(xs[i])
+                score += xs[i].length * (bits & scale_bits(key)).popcount().to_f64() / std.num.max(1, bits.popcount()).to_f64()
+                // The first and the last chord are often the home chord.
+                if (i == 0 || i == xs.len - 1) && xs[i].root == tonic && (xs[i].has((tonic + 3).to_i32()) == (scale == 1)) && bits & home != 0 { score += xs[i].length * 0.5 }
+            }
+            if score > best.0 + TOUCH { best = (score, key) }
+        }
+    }
+    best.1
+}
+
+// The pitch classes of a key as bits, C = 1.
+priv fn scale_bits(k: SongKey) -> u32 {
+    let bits: u32 = 0
+    for step in SONG_SCALES[k.scale.to_u64()].intervals() { bits |= 1 << ((step + k.tonic.to_i32()) % 12).to_u32() }
+    bits
+}
+
+/// Whether the third note of a key is the minor one.
+pub fn is_minor(k: SongKey) -> bool { SONG_SCALES[k.scale.to_u64()].intervals().contains(3) }
+
+/// The chord on each of the seven steps of a key, from the tonic up. They have three notes.
+pub fn key_chords(key: SongKey, beat: f64) -> Vec<SongChord> {
+    if !valid_key(key) { return [] }
+    let tones = SONG_SCALES[key.scale.to_u64()].intervals()
+    // Scales of five or six notes borrow the chords of plain major or minor.
+    let steps: Vec<u32> = if tones.len() == 7 { [t.to_u32() for t in tones] } else { [t for t in if is_minor(key) { MINOR_STEPS } else { MAJOR_STEPS }] }
+    let triads: Vec<SongChord> = []
+    for i in 0..7u64 {
+        let (third, fifth) = ((steps[(i + 2) % 7] + 12 - steps[i]) % 12, (steps[(i + 4) % 7] + 12 - steps[i]) % 12)
+        let kind: u32 = match (third, fifth) { (4, 7) => 0, (3, 7) => 1, (3, 6) => 2, (4, 8) => 3, _ => 12 }
+        let root = (key.tonic + steps[i]) % 12
+        triads.push(SongChord { beat, length: 1.0, root, kind, bass: root })
+    }
+    triads
+}
+
+/// Eight chords for a beat that suit the key, those that often come after the chord before it first.
+pub fn Session.suggest_chords(s: Session, beat: f64) -> Vec<SongChord> {
+    let key = s.chord_key()
+    let minor = is_minor(key)
+    let triads = key_chords(key, beat)
+    let last: Option<SongChord> = .None
+    for c in s.p.chords { if c.beat < beat - TOUCH { last = .Some(c) } }
+    let fifth = (key.tonic + 7) % 12
+    let pull = SongChord { beat, length: 1.0, root: fifth, kind: 8, bass: fifth }
+    let out: Vec<SongChord> = []
+    if last is .Some(c) && triads.view_of().find_index({ t => t.root == c.root }) is .Some(at) {
+        for i in FOLLOWS[if minor { 1u64 } else { 0u64 }][at] { out.push(triads[i]) }
+        out.push(pull)
+        // It stands in the middle.
+        for i in 0..3u64 { out[7 - i] = out[6 - i] }
+        out[4] = pull
+    } else {
+        for i in if minor { [0u64, 5, 6, 3, 2, 4, 1] } else { [0u64, 3, 4, 5, 1, 2, 6] } { out.push(triads[i]) }
+        out.push(pull)
+    }
+    out
+}
+
+// What of each pitch class sounds in a stretch of the song, and what lies lowest.
+priv struct Sounding { classes: [f64; 12], lows: [f64; 12] }
+
+/// The chords that the notes of some clips suggest, or those of all clips of the song without `ids`, with the beats from and
+/// to which they were looked for. Drum tracks do not count, and bars without a note have no chord.
+pub fn Session.find_chords(s: Session, ids: [u32]) -> (f64, f64, Vec<SongChord>) {
+    let drums = drum_tracks(s.p)
+    let xs: Vec<notes.Note> = []
+    for c in s.p.clips {
+        if has(drums, c.track) || (!ids.is_empty() && !has(ids, c.id)) { continue }
+        for n in s.placed_notes(c) { if n.velocity > 0.0 && n.length > 0.0 { xs.push(n) } }
+    }
+    if xs.is_empty() { return (0.0, 0.0, []) }
+    let (first, last) = (MAX_BEATS, 0.0f64)
+    for n in xs { first = std.f64.min(first, n.start); last = std.f64.max(last, n.start + n.length) }
+    let bars = s.p.beats_per_bar.clone()
+    let from = bars.beat_of(std.f64.floor(bars.bars(first) + TOUCH))
+    let to = std.f64.min(MAX_BEATS, bars.beat_of(std.f64.ceil(bars.bars(last) - TOUCH)))
+    let count = std.f64.ceil(to - from - TOUCH).to_u64()
+    if count == 0 || count > MAX_BEATS.to_u64() { return (from, to, []) }
+    let beats = sounding_beats(xs, from, count)
+    let roots = follow_roots(beats, from, bars)
+    let out: Vec<SongChord> = []
+    let at: u64 = 0
+    while at < count {
+        let end = at + 1
+        let sum = beats[at]
+        // The same root goes on until another kind of chord fits a stretch from one strong beat to the next much better.
+        while end < count && roots[end] == roots[at] {
+            let stop = end + 1
+            while stop < count && roots[stop] == roots[at] && !is_strong(bars, from + stop.to_f64()) { stop += 1 }
+            let next = Sounding { classes: [0.0; 12], lows: [0.0; 12] }
+            for b in beats[end..stop] { next = both(next, b) }
+            if is_strong(bars, from + end.to_f64()) && parts_ways(sum, next) { break }
+            // A bar is judged as a whole too, for chords that are played note by note.
+            let bar = next
+            let on = from + end.to_f64()
+            if std.f64.abs(bars.beat_of(std.f64.floor(bars.bars(on) + TOUCH)) - on) < 0.5 {
+                let last = stop
+                while last < count && roots[last] == roots[at] && from + last.to_f64() < on + bars.at(on) - 0.5 { bar = both(bar, beats[last]); last += 1 }
+                if parts_ways(sum, bar) { break }
+            }
+            sum = both(sum, next)
+            end = stop
+        }
+        if best_chord(sum) is .Some(c) {
+            let (start, length) = (from + at.to_f64(), (end - at).to_f64())
+            if !out.is_empty() && same_name(out[out.len() - 1], c) && std.f64.abs(out[out.len() - 1].end() - start) < TOUCH {
+                let k = out.len() - 1
+                out[k].length += length
+            } else if start + length <= MAX_BEATS { out.push(SongChord { beat: start, length, ..c }) }
+        }
+        at = end
+    }
+    if out.len() > MAX_CHORDS { out.truncate(MAX_CHORDS) }
+    (from, to, out)
+}
+
+priv fn same_name(a: SongChord, b: SongChord) -> bool { a.root == b.root && a.kind == b.kind && a.bass == b.bass }
+
+priv fn both(a: Sounding, b: Sounding) -> Sounding {
+    let out = a
+    for i in 0..12u64 { out.classes[i] += b.classes[i]; out.lows[i] += b.lows[i] }
+    out
+}
+
+// Whether two stretches on one root are two chords: each is whole and another fits the second much better, or none fits both.
+priv fn parts_ways(a: Sounding, b: Sounding) -> bool {
+    let (.Some(x), .Some(y), .Some(z)) = (best_chord(a), best_chord(b), best_chord(both(a, b))) else { return false }
+    let whole = classes_in(a) >= 3 && classes_in(b) >= 3
+    (whole && chord_score(b, y.kind.to_u64(), y.root.to_u64()) > chord_score(b, x.kind.to_u64(), x.root.to_u64()) + 0.3) || foreign_part(a, z) > 0.2 || foreign_part(b, z) > 0.2
+}
+
+priv fn classes_in(b: Sounding) -> u64 {
+    let n: u64 = 0
+    for x in b.classes { if x > 0.0 { n += 1 } }
+    n
+}
+
+// How much of what sounds is not in a chord, from 0 to 1.
+priv fn foreign_part(b: Sounding, c: SongChord) -> f64 {
+    let (out, total) = (0.0f64, 0.0f64)
+    for i in 0..12u64 {
+        total += b.classes[i]
+        if !c.has(i.to_i32()) { out += b.classes[i] }
+    }
+    out / std.f64.max(total, TOUCH)
+}
+
+// Whether a bar begins or is half over, if its half has two beats or more.
+priv fn is_strong(bars: Meter, beat: f64) -> bool {
+    let into = beat - bars.beat_of(std.f64.floor(bars.bars(beat) + TOUCH))
+    let half = bars.at(beat) / 2.0
+    into < 0.5 || (half >= 2.0 && std.f64.abs(into - half) < TOUCH)
+}
+
+priv fn silent(b: Sounding) -> bool { for x in b.classes { if x > 0.0 { return false } }; true }
+
+priv fn sounding_beats(xs: [notes.Note], from: f64, count: u64) -> Vec<Sounding> {
+    let out = Vec.filled(count, Sounding { classes: [0.0; 12], lows: [0.0; 12] })
+    let lowest = Vec.filled(count, (128i32, 0.0f64))
+    for n in xs {
+        let (start, end) = (n.start - from, n.start + n.length - from)
+        let at = std.f64.max(0.0, std.f64.floor(start)).to_u64()
+        while at < count && at.to_f64() < end - TOUCH {
+            let share = std.f64.min(end, at.to_f64() + 1.0) - std.f64.max(start, at.to_f64())
+            if share > TOUCH {
+                out[at].classes[n.pitch.to_u64() % 12] += share * n.velocity
+                if n.pitch < lowest[at].0 { lowest[at] = (n.pitch, share) } else if n.pitch == lowest[at].0 { lowest[at].1 += share }
+            }
+            at += 1
+        }
+    }
+    for i in 0..count { if lowest[i].0 < 128 { out[i].lows[lowest[i].0.to_u64() % 12] = std.f64.min(1.0, lowest[i].1) } }
+    out
+}
+
+// The plain chords that are followed from beat to beat: major, minor and diminished, on each root.
+priv const PLAIN: u64 = 36
+
+// For each beat one of the plain chords, so that together they fit well and change rarely, best where a bar begins.
+priv fn follow_roots(beats: Vec<Sounding>, from: f64, bars: Meter) -> Vec<u64> {
+    let score = [0.0f64; 36]
+    let came: Vec<u8> = Vec.with_capacity<u8>(beats.len() * PLAIN)
+    for at in 0..beats.len() {
+        let beat = from + at.to_f64()
+        let into = beat - bars.beat_of(std.f64.floor(bars.bars(beat) + TOUCH))
+        let cost = if into < 0.5 { 0.5 } else if is_strong(bars, beat) { 1.0 } else { 1.7 }
+        let top: u64 = 0
+        for k in 1..PLAIN { if score[k] > score[top] { top = k } }
+        let best = score[top]
+        let total: f64 = 0.0
+        for x in beats[at].classes { total += x }
+        for k in 0..PLAIN {
+            let stays = at == 0 || score[k] >= best - cost
+            came.push(if stays { k.to_u8() } else { top.to_u8() })
+            if !stays { score[k] = best - cost }
+            if total > 0.0 { score[k] += plain_fit(beats[at], k, total) }
+            score[k] -= best
+        }
+    }
+    let k: u64 = 0
+    for i in 1..PLAIN { if score[i] > score[k] { k = i } }
+    let out = Vec.filled(beats.len(), 0u64)
+    for back in 0..beats.len() {
+        let at = beats.len() - 1 - back
+        out[at] = k
+        k = came[at * PLAIN + k].to_u64()
+    }
+    // A bar without a sound has none.
+    let at: u64 = 0
+    while at < beats.len() {
+        let end = at + 1
+        while end < beats.len() && std.f64.floor(bars.bars(from + end.to_f64()) + TOUCH) == std.f64.floor(bars.bars(from + at.to_f64()) + TOUCH) { end += 1 }
+        if beats[at..end].all({ b => silent(b) }) { for i in at..end { out[i] = PLAIN } }
+        at = end
+    }
+    out
+}
+
+priv fn plain_fit(b: Sounding, k: u64, total: f64) -> f64 {
+    let (kind, root) = (k / 12, k % 12)
+    let tones = CHORD_BITS[kind]
+    let sum: f64 = 0.0
+    for i in 0..12u64 { if (tones >> i.to_u32()) & 1 == 1 { sum += b.classes[(root + i) % 12] } }
+    // The root counts more than the fifth, and the lowest note tells of it.
+    2.0 * sum / total - 1.0 + 0.2 * b.classes[root] / total + 0.4 * b.lows[root] - if kind == 2 { 0.2 } else { 0.0 }
+}
+
+priv fn chord_score(b: Sounding, kind: u64, root: u64) -> f64 {
+    let (total, lows) = (0.0f64, 0.0f64)
+    for i in 0..12u64 { total += b.classes[i]; lows += b.lows[i] }
+    let score: f64 = 0.15 * b.classes[root] / total + 0.35 * b.lows[root] / std.f64.max(lows, TOUCH)
+    for i in 0..12u64 {
+        let share = b.classes[(root + i) % 12] / total
+        // A note of the chord that hardly sounds speaks against it.
+        if (CHORD_BITS[kind] >> i.to_u32()) & 1 == 1 { score += share - 0.3 * std.f64.max(0.0, 1.0 - share / 0.08) } else { score -= 1.2 * share }
+    }
+    // The plain ones win when others fit as well.
+    score - if kind < 2 { 0.0 } else if kind == 7 || kind == 8 { 0.04 } else { 0.08 }
+}
+
+// The chord that fits a stretch best, or none if nothing sounds there.
+priv fn best_chord(b: Sounding) -> Option<SongChord> {
+    if silent(b) { return .None }
+    let best = (-100.0f64, 0u64, 0u64)
+    for kind in 0..CHORD_KINDS.len {
+        for root in 0..12u64 {
+            let score = chord_score(b, kind, root)
+            if score > best.0 { best = (score, root, kind) }
+        }
+    }
+    let (_, root, kind) = best
+    let (low, lows) = (0u64, 0.0f64)
+    for x in b.lows { lows += x }
+    for i in 1..12u64 { if b.lows[i] > b.lows[low] { low = i } }
+    let bass = if b.lows[low] > 0.6 * lows && (CHORD_BITS[kind] >> ((low + 12 - root) % 12).to_u32()) & 1 == 1 { low } else { root }
+    .Some(SongChord { beat: 0.0, length: 1.0, root: root.to_u32(), kind: kind.to_u32(), bass: bass.to_u32() })
+}
+
+/// The notes of a clip with those that do not suit the chord they sound with on the nearest note that does. With `keep_key`
+/// notes of the key stay as well. Notes without a chord stay. `.None` for a clip without notes and for drums.
+pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Vec<notes.Note>> {
+    let .Some(i) = clip_index(s.p, id) else { return .None }
+    let c: view Clip = s.p.clips[i]
+    if has(drum_tracks(s.p), c.track) { return .None }
+    let .Some(k) = list_index(s.lists, c.sample) else { return .None }
+    let xs: view Vec<notes.Note> = s.lists[k].notes
+    let (from, to) = window(xs, c)
+    let key = if keep_key { scale_bits(s.chord_key()) } else { 0 }
+    // The notes that suit the chord each note sounds with, as bits; none for notes that stay.
+    let suits = Vec.filled(xs.len(), 0u32)
+    for i in from..to {
+        let (start, end) = heard_from_to(c, xs[i], s.p.bpm)
+        // One that is played a little early belongs to the chord that follows.
+        let .Some(chord) = chord_in(s.p.chords, start + std.f64.min(0.125, (end - start) / 2.0)) else { continue }
+        if !chord.has(xs[i].pitch) && (key >> (xs[i].pitch % 12).to_u32()) & 1 == 0 { suits[i] = chord_bits(chord) }
+    }
+    let out = xs.to_owned()
+    let group: u64 = from
+    for i in from..to {
+        if xs[i].start > xs[group].start + TOUCH { group = i }
+        if suits[i] == 0 { continue }
+        for step in 1..24i32 {
+            let by = if step % 2 == 1 { -(step + 1) / 2 } else { step / 2 }
+            let pitch = xs[i].pitch + by
+            if pitch < 0 || pitch > 127 || (suits[i] >> (pitch % 12).to_u32()) & 1 == 0 { continue }
+            // Two notes of one chord do not end on the same key.
+            let taken = false
+            let at = group
+            while at < to && xs[at].start <= xs[group].start + TOUCH {
+                if at != i && (suits[at] == 0 || at < i) && out[at].pitch == pitch { taken = true }
+                at += 1
+            }
+            if taken { continue }
+            out[i].pitch = pitch
+            break
+        }
+    }
+    .Some(out)
+}
+

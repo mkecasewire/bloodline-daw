@@ -81,6 +81,8 @@ fn Wheels.louder(w: Wheels) -> f64 { 1.0 + PRESSED_LEVEL * w.pressed[2] }
 
 // What the pressure does in a kind of instrument, by the value of its setting.
 priv fn press_of(kind: u32, value: f64) -> Press {
-    if kind == DRUMS { return .Nothing }
+    if catalog.is_drums(kind) { return .Nothing }
+    // Winds and free reeds read it as more air.
+    if kind == WINDS || kind == REEDBOX { return .Level }
     match value.to_u32() { 0 => .Vibrato, 1 => .Filter, 2 => .Level, _ => .Nothing }
 }

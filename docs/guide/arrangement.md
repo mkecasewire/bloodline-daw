@@ -17,11 +17,35 @@ to zoom out. Right-click the ruler to show **Bars**, **Time** (minutes and secon
 or **Both**. Press **Z** to see the selection up close, or the loop if nothing
 is selected. **Shift+Z** goes back to the previous view.
 
+## Show only the tracks you need
+
+A song with many tracks is mostly scrolling. Press **Tracks…** above the track names, or press **Ctrl+K** and type "show
+tracks". A line opens above the first track. [Show only some tracks, or all again](app)
+
+- Type part of a name. The name of a group stands for all tracks in it.
+- Or press **Choose** for **Playing now**, **Selected**, **With recordings**, **With notes**, **Armed** or **Muted or solo**. The
+  choice is made once: it does not change while the song plays.
+- The line says how many tracks are hidden. **Show all tracks** brings them back.
+- To keep a choice, press **Choose**, type a name at the bottom and press **Keep**. A song keeps up to eight views. **Alt+1** to
+  **Alt+8** show them, and you can change these keys in the preferences. This browser keeps them with the song, so they are not
+  in a saved file.
+
+A track in a group can show without its group. New tracks always show. The [mixer](mixing.md) has the same tracks; press
+**All tracks** at its top to see all strips there. The clip launcher always has every track.
+
+**Hidden tracks still play, and nothing happens to them unseen:**
+
+- Selecting leaves them out: **Select all clips**, dragging across rows, and Shift+click on tracks. So **Delete**, **Cut** and
+  **Duplicate** leave them alone.
+- What can only be done to all of them asks first: **Insert silence here**, **Remove this time** and **Repeat this time**, and
+  deleting a group with hidden tracks in it.
+- If you paste or move clips onto a hidden track, or go to one with the search, it comes back.
+
 ## Grab the right part
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
+| Name strip across the top of a clip | Click to select. The start marker goes to the beginning of the clip, so **Space** plays from there; a song that is playing goes on. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
 | Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Pull back out to reveal more of the recording, up to its end. |
 | Square just below the name strip | Pull the left one right to fade in. Pull the right one left to fade out. Zoom in if you can't see the handles. |
@@ -45,13 +69,13 @@ selection are grey.
   space on the destination track and choose **Paste**. The marker moves to the
   end of the copy, ready for another paste.
 - **Delete** leaves a gap. Later music stays in time.
-- **Split** cuts selected clips at the start marker. Click the ruler to set the
-  marker inside a clip first. Both pieces stay selected. With a time selection,
+- **Split** cuts selected clips at the start marker. Select the clips first, then click
+  the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
-  whole arrangement. **Edit › Loop selection** [repeats a passage](time.md) during playback.
+  whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes
@@ -81,6 +105,17 @@ Press **Cut** for one clip per slice. Mute, move or repeat them like any other c
 To make the loop swing, select its clips and choose **Time › Groove…**: see
 **Swing, or the feel of another clip** in [Writing notes](notes.md).
 
+## Cut out pauses
+
+Select one or more audio clips, right-click and choose **Edit audio › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
+
+- Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
+- Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
+- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+
+Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
+If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
+
 ## Blend two clips
 
 Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
@@ -89,6 +124,19 @@ Where two audio clips touch, a **crossfade** turns one into the other without a 
   crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
 - Or select both clips, right-click and choose **Edit › Crossfade** for a short one of a tenth of a second. **Remove crossfade**
   takes it away.
+
+The waves are drawn as loud as you hear them, and the paler wave is the other clip. Select a clip to see **Crossfade in** or
+**Crossfade out** below the tracks. Type another length there, or drag the square at the end of the blend in the big waveform.
+The button beside the length chooses the curve:
+
+- **Equal loudness** suits almost everything, and is what a new crossfade has.
+- **Straight** is a little quieter in the middle.
+- **Quick** is quiet in the middle, for a break between two different sounds.
+
+You can also drag the line itself up or down, here and at an ordinary fade. A fade can be **Round**, **Straight** or **Quick**.
+
+If you change the tempo of the song, blended clips stay together: the left one gets longer or shorter. A copy of a clip
+blends only with clips that were copied together with it.
 
 The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
 that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
@@ -137,6 +185,63 @@ For one clip, hold **Alt+Shift** and drag its right edge. Pull back to remove
 copies before you let go. The edge still snaps. Turn **Snap** off to finish
 between grid lines.
 
+## Cut and place many clips at once
+
+Select clips, or drag across time on the tracks, then right-click. Every line is one step for **Undo**, and automation
+goes along with the clips that move.
+
+**Time › Split at every…** cuts all of them at once: at every beat or bar, every 2, 4 or 8 bars, at the
+named parts of your song, or where other chosen clips begin. Groups of bars count from the bar line nearest to the
+start of the first clip. With selected time, only the clips in it are cut.
+
+**Time › Place clips…** puts them in order:
+
+- **One after another** closes the gaps, or leaves a beat or a bar between them. The first clip stays. Clips that sound at the
+  same time, such as several microphones on a drum kit, stay together.
+- **Spread evenly** lets three or more clips begin at equal distances between the first and the last.
+- **Swap** lets two clips change places. For whole stretches of the song, select time on one or more tracks and choose **Swap**,
+  then select where the other stretch begins and choose **Swap** again. Both get the length of the first.
+- **Fill the selected time** repeats the clip before it on every selected track, up to the end of the selection.
+- **To the start of the next bar** moves the chosen clips together, so that the first begins there.
+
+As when you drag, a clip replaces what lies where it lands. All of this is in the search too (**Ctrl+K**), and you can give each
+line a key of its own under **Preferences › Keyboard**.
+
+## Make a whole song from a few bars
+
+You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
+**Edit › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
+**Row and track › Make a song from this…** to use its whole row.
+
+1. Choose one of the six plans at the top, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
+   bars, and the line at the bottom says how long the song will be.
+2. The picture shows which track plays in which part. Click a square to let a track play there, or to silence it.
+3. Bloodline guesses from the name, the instrument and the notes what each track does. Click **Drums**, **Bass**, **Chords**, **Lead**,
+   **Voice** or **Other** beside its name until it is right. The squares of tracks of that kind then follow the plan again.
+4. Switch off what you don't want between the parts. **Drum fills** change the last two beats. A **Riser** leads up to a drop or chorus,
+   and a **Crash** begins it; both come from the built-in sounds and get a track of their own. **Opening filter** takes the
+   highs away from chords and melodies at the start of a build and brings them back.
+5. **Behind the song** writes it after your last clip. **At the start marker** needs empty space there. Nothing is written over.
+
+Press **Make the song**. You get ordinary clips, named parts and automation to change as you like. One **Undo** takes all of it
+back. Your loop stays where it was: to have only the song, select its bars and choose **Time › Remove this time**. Automation
+of groups and of the main track isn't repeated.
+
+## Copies that change together
+
+Press **Ctrl+Shift+D**, or right-click a clip and choose **Edit › Duplicate linked**. The copy shares what is in the clip: change
+a note in one and it changes in all, in one step for **Undo**. For audio that is the gain, the level line, the pitch and the
+tempo, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
+the others get a faint outline.
+
+- Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked.
+- **Edit › Make independent** lets the selected copies change on their own again. The others stay linked.
+- **Edit › Copy linked to launcher** does the same with a cell of the [clip launcher](launcher.md).
+- **Duplicate**, **Copy** and **Repeat…** make independent copies, as before.
+- An effect or another tool that makes a new sound for the clip reaches the copies that show the same part. The
+  others keep the old sound and become independent.
+- If a copy is on a frozen track, unfreeze that track before you change any of them.
+
 ## Move a section of the song
 
 Drag across a waveform, then right-click inside the range. These three commands
@@ -182,7 +287,9 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | Command | What it does |
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
+| **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
+| **Add backing voices…** | Sings along with a voice. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -191,6 +298,44 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
+
+## Add backing voices
+
+A chorus sounds bigger with more voices behind it. Select a clip in which one person sings, right-click it
+and choose **Sound › Add backing voices…**.
+
+1. Choose up to four voices. Each sings a third, a fifth, a sixth or an octave above or below the melody, or
+   doubles it.
+2. Check **Key** and **Scale**. They begin with the key of the song. A wrong key gives wrong notes.
+3. Turn on **Follow the chords** if the song has chords in other tracks. Each voice then takes the nearest note
+   of the chord that is heard. That takes longer, because Bloodline listens to the song first.
+4. Press **Listen in the song**. You can change **Level** and **Spread**, from left to right, meanwhile.
+5. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
+   them away again.
+
+The voices differ a little in time, pitch and vibrato. Your recording stays as it is. If you edit it later,
+delete the group and add the voices again.
+
+This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
+wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
+
+## Remove a sound from a take
+
+**Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
+darker. [Remove a sound…](app)
+
+1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
+   does the same for the pitch.
+2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
+   Its overtones go with it.
+3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
+   **Turn down** makes everything in the shape quieter by as much as you set.
+4. **Before** and **After** play a second on both sides of the last shape. **Hear what was removed** plays only what is taken away. If
+   you hear music in it, draw a smaller shape.
+5. Draw more shapes if you need to. **Undo** takes back one at a time. **Apply** puts a new recording in the clip, as one step.
+
+Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
+that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
 
 ## Work with tracks
 

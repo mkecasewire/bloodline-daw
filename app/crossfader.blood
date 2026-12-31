@@ -1,0 +1,230 @@
+/// The crossfader in the app: the bar below the mixer and the launcher, the button of each track, and the way there in beats.
+namespace app;
+
+priv const FADE_BAR_H: f64 = 42.0
+// What the bar needs beside the slider, with and without its two names.
+priv const FADE_FIXED: f64 = 589.0
+priv const FADE_NAMES: f64 = 116.0
+/// How long a button takes to bring the crossfader there, in beats. 0 is at once.
+priv const FADE_BEATS: [f64; 6] = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
+/// `kind` of the crossfader in `app_control_gesture`. The ones below are of the mix and of macros.
+pub const FADE_KIND: u32 = 32
+
+/// What the buttons and commands of the crossfader ask for.
+@derive(Copy, Eq)
+pub enum CrossfaderMsg {
+    /// Goes to a place from 0 for A to 1 for B, within the chosen beats.
+    Go { to: f64 }
+    Beats { beats: f64 }
+    Curve { curve: session.FadeCurve }
+    /// Puts a track on a side or takes it off.
+    Side { track: u32, side: Option<session.Side> }
+    /// From neither to A, to B and back.
+    NextSide { track: u32 }
+}
+
+/// The time that the buttons take, and the way that one is on.
+@derive(Copy)
+pub struct FadeBar {
+    pub beats: f64 = 0.0
+    priv ride: Option<Ride> = .None
+}
+
+// A button on its way. Times are those of the UI clock.
+@derive(Copy)
+priv struct Ride { from: f64, to: f64, since: u64, seconds: f64, now: f64 }
+
+/// The height of the bar, 0 without a track on A or B.
+pub fn Model.fade_bar_h(m: Model) -> f64 { if m.song.project().has_sides() { FADE_BAR_H } else { 0.0 } }
+
+/// Whether moving a control writes it down now: with **Write**, or as part of a performance.
+pub fn Model.writes_to(m: Model, of: session.Control) -> bool { m.writes() || (of.is_crossfader() && m.capture.on && m.clock.playing) }
+
+/// Handles a message of the crossfader.
+pub fn Model.on_crossfader(mut m: Model, msg: CrossfaderMsg) {
+    match msg {
+        .Go { to } => m.fade_to(to)
+        .Beats { beats } => m.fade.beats = beats
+        .Curve { curve } => { let _ = m.song.set_fade_curve(curve) }
+        .Side { track, side } => m.put_on_side(track, side)
+        .NextSide { track } => if m.song.track(track) is .Some(t) {
+            m.put_on_side(track, match t.side { .None => .Some(.A), .Some(x) => if x == .A { .Some(.B) } else { .None } })
+        }
+    }
+}
+
+priv fn Model.put_on_side(mut m: Model, track: u32, side: Option<session.Side>) {
+    if m.song.project().side_of_group(track) is .Some(g) && m.song.track(g) is .Some(t) && t.side is .Some(x) {
+        m.notice = "This track goes with the group ${t.name}, which is on side ${side_name(x)}. Take the group off first."
+        return
+    }
+    if !m.song.set_side(track, side) { m.notice = "This was not changed. The automation of the crossfader needs too many points for so many tracks." }
+}
+
+priv fn Model.fade_to(mut m: Model, to: f64) {
+    let from = m.knob(.Crossfader)
+    if m.fade.beats == 0.0 || from == to { m.set_knob(.Crossfader, to); return }
+    let of = session.crossfader()
+    if !m.writes_to(of) && m.refuse_led(of) { return }
+    let bpm = if m.launch.tempo != 0.0 { m.launch.tempo } else { m.bpm().at(m.playhead()) }
+    m.fade.ride = .Some(Ride { from, to, since: m.clock.now, seconds: m.fade.beats * 60.0 / bpm, now: from })
+}
+
+/// Whether the crossfader is on its way by itself.
+pub fn Model.fades(m: Model) -> bool { m.fade.ride.is_some() }
+
+/// Where a control is on such a way.
+pub fn Model.ridden(m: Model, of: session.Control) -> Option<f64> { if of.is_crossfader() && m.fade.ride is .Some(r) { .Some(r.now) } else { .None } }
+
+/// Moves the crossfader on. Runs before each frame.
+pub fn Model.tick_fade(mut m: Model) {
+    let .Some(r) = m.fade.ride else { return }
+    m.stale = true
+    let of = session.crossfader()
+    let writes = m.writes_to(of)
+    // Automation that has taken over is heard instead.
+    if !writes && m.held_value(of).is_none() && (m.song.lane(of).is_some() || m.song.mover(of).is_some()) { m.end_fade(false); return }
+    let part = std.f64.min(1.0, (m.clock.now - r.since).to_f64() / 1000000000.0 / r.seconds)
+    let now = if part == 1.0 { r.to } else { r.from + (r.to - r.from) * part }
+    // The first press of it is where it was until now.
+    if !(writes && m.write_value(of, now)) { let _ = m.song.hold(of, now) }
+    m.fade.ride = .Some(Ride { now, ..r })
+    // An open drag would take the step back.
+    if part == 1.0 && m.drag.is_none() { m.end_fade(true) }
+}
+
+/// Ends the way where it is. With `keep` the crossfader stays there.
+pub fn Model.end_fade(mut m: Model, keep: bool) {
+    let .Some(r) = m.fade.ride else { return }
+    m.fade.ride = .None
+    let of = session.crossfader()
+    // While it is written, the course is what counts.
+    if m.held_value(of).is_some() { return }
+    m.song.let_go(of)
+    if keep && m.song.lane(of).is_none() && m.song.mover(of).is_none() { let _ = m.song.set_crossfader(r.now) }
+}
+
+// With a performance
+
+/// Keeps what a hand did to the crossfader for the performance, without **Write**. False if it is not part of one.
+fn Model.keep_fade(mut m: Model, move h: Held) -> bool {
+    if !h.of.is_crossfader() || m.moves.on || !m.capture.on { return false }
+    if !h.moved { return true }
+    if m.capture.fades.is_empty() { m.capture.fade_from = h.from }
+    let last = h.value
+    for run in move held_runs(m, move h) { m.capture.fades.push(move run) }
+    let _ = m.song.set_crossfader(last)
+    true
+}
+
+/// Writes the moves of a performance into the lane of the crossfader.
+fn Model.add_fades(mut m: Model, from: f64, move runs: Vec<Vec<session.Point>>) {
+    if runs.is_empty() { return }
+    let of = session.crossfader()
+    let had = m.song.lane(of).is_some()
+    // It stands at the beginning again, so that the lane leads from there.
+    if !had { let _ = m.song.set_crossfader(from) }
+    m.write_runs(of, move runs, !had, 0)
+}
+
+// Controllers
+
+/// A gesture of a controller on the crossfader: 0 begins, 1 moves and 2 ends it. While it is written, the project waits.
+pub fn Model.fade_gesture(mut m: Model, op: u32, value: f64) -> bool {
+    match op {
+        0 => { if !m.writes_to(session.crossfader()) { m.song.begin() }; true }
+        1 => {
+            m.set_knob(.Crossfader, std.f64.clamp(value, 0.0, 1.0))
+            m.stale = true
+            true
+        }
+        2 => { m.song.commit(); m.stale = true; true }
+        _ => false
+    }
+}
+
+// Drawing
+
+/// The letter of a side.
+pub fn side_name(side: session.Side) -> str { if side == .A { "A" } else { "B" } }
+
+/// What the button of a track shows: the side that fades it, and whether that is its own or that of a group.
+pub fn shown_side(p: session.Project, track: u32) -> (Option<session.Side>, bool) {
+    let by = p.side_of_group(track)
+    let at = by ?? track
+    for t in p.tracks { if t.id == at { return (t.side, by.is_none()) } }
+    (.None, true)
+}
+
+/// Where the crossfader is, in words.
+pub fn fade_text(place: f64) -> str {
+    if place <= 0.0 { "A" } else if place >= 1.0 { "B" } else if place == 0.5 { "Middle" } else { "${short_number(place * 100.0, 0)} % to B" }
+}
+
+/// The button that puts a track on a side.
+pub fn side_button(mut v: ui.View<Msg>, m: Model, id: u32, name: str, w: f64, h: f64) {
+    let (side, own) = shown_side(m.song.project(), id)
+    let text = if side is .Some(x) { side_name(x) } else { "AB" }
+    letter_button(mut v, "side", "Side of $name on the crossfader", text, if side.is_some() && own { .On } else { .Plain }, w, h, Msg.Crossfader { msg: .NextSide { track: id } })
+    let now = if side is .Some(x) { "On side ${side_name(x)}${if own { "" } else { " with its group" }}." } else { "On neither side." }
+    v.describe(if side.is_some() { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$now Press for A, B or neither.")
+}
+
+/// The crossfader below the mixer and the launcher.
+pub fn draw_crossfader(mut v: ui.View<Msg>, m: Model) {
+    if m.fade_bar_h() == 0.0 { return }
+    let named = m.w >= 800.0
+    let long = std.f64.max(80.0, m.w - FADE_FIXED + if named { 0.0 } else { FADE_NAMES })
+    let place = m.knob(.Crossfader)
+    let curve = m.song.project().fader().curve
+    let bg = fill(mut v, MAIN)
+    v.stack("crossfader", ui.Box { h: px(FADE_BAR_H), style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
+        v.row("row", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if named { v.stack("name", ui.Box { w: px(66.0), h: px(16.0) }) { mut v => write(mut v, "Crossfader", 0.0, 1.0, 66.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) } }
+            way_button(mut v, m, "to-a", "A", "side A", 0.0, 30.0)
+            draw_fade_slider(mut v, m, place, long)
+            way_button(mut v, m, "to-b", "B", "side B", 1.0, 30.0)
+            way_button(mut v, m, "middle", "Middle", "the middle", 0.5, 50.0)
+            if named { v.stack("beats-name", ui.Box { w: px(34.0), h: px(16.0) }) { mut v => write(mut v, "Beats", 0.0, 1.0, 34.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) } }
+            group(mut v, "beats") { mut v =>
+                for beats in FADE_BEATS {
+                    let n = short_number(beats, 0)
+                    let on = m.fade.beats == beats
+                    button(mut v, "in-$n", if beats == 0.0 { "Now" } else { n }, if on { .On } else { .Plain }, if beats == 0.0 { 34.0 } else { 24.0 }, 23.0, true, Msg.Crossfader { msg: .Beats { beats } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if beats == 0.0 { "A, Middle and B go there at once" } else { "A, Middle and B go there within $n ${if beats == 1.0 { "beat" } else { "beats" }}" })
+                }
+            }
+            group(mut v, "curve") { mut v =>
+                for (at, name, help) in [
+                    (session.FadeCurve.Even, "Even", "As loud in the middle as at the ends"),
+                    (.Cut, "Cut", "Both sides are full until the last tenth of the way"),
+                    (.Slow, "Slow", "Both sides are quieter in the middle"),
+                ] {
+                    let on = curve == at
+                    button(mut v, name, name, if on { .On } else { .Plain }, 42.0, 23.0, true, Msg.Crossfader { msg: .Curve { curve: at } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, help)
+                }
+            }
+        }
+    }
+}
+
+priv fn way_button(mut v: ui.View<Msg>, m: Model, key: str, text: str, name: str, to: f64, w: f64) {
+    let going = m.fade.ride is .Some(r) && r.to == to
+    button(mut v, key, text, if going || m.knob(.Crossfader) == to { .On } else { .Plain }, w, 25.0, false, Msg.Crossfader { msg: .Go { to } })
+    v.describe(0, "Brings the crossfader to $name")
+}
+
+priv fn draw_fade_slider(mut v: ui.View<Msg>, m: Model, place: f64, w: f64) {
+    v.stack("slider", ui.Box { w: px(w), h: px(30.0) }) { mut v =>
+        block(mut v, 0.0, 12.0, w, 6.0, rgb(RULE))
+        block(mut v, 1.0, 13.0, w - 2.0, 4.0, rgb(TROUGH))
+        for i in 0..5 { block(mut v, std.f64.round((w - 1.0) * i.to_f64() / 4.0), if i == 2 { 4.0 } else { 8.0 }, 1.0, if i == 2 { 22.0 } else { 14.0 }, rgb(DIM_TEXT)) }
+        let x = std.f64.clamp(std.f64.round(w * place) - 8.0, 0.0, w - 17.0)
+        block(mut v, x, 3.0, 17.0, 24.0, rgb(TEXT))
+        block(mut v, x + 1.0, 4.0, 15.0, 22.0, rgb(FIELD))
+        block(mut v, x + 7.0, 5.0, 3.0, 20.0, rgb(m.control_ink(.Some(session.crossfader()), TEXT)))
+        knob_input(mut v, m, .Crossfader, "Crossfader", fade_text(place), .Knob { knob: .Crossfader })
+    }
+}

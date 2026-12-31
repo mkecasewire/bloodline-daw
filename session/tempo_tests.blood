@@ -111,29 +111,28 @@ test "what cannot follow a change refuses it" {
     let s = fixture()
     let c = put_clip(mut s, 1, 2.0, 6.0)
     assert s.set_clip_tempo(c, 60.0)
-    // It plays at the tempo it lies in, and cannot slide.
-    for beat in [1.0f64, 2.0, 6.0] { assert s.set_tempo(beat, 120.0, false) && s.project().clips.len() == 1 && s.undo() }
-    assert !s.set_tempo(8.0, 120.0, true) && s.set_tempo(8.0, 120.0, false) && s.move_clips([c], 6.0, 0)
+    // It plays at every tempo from a quarter of its own to four times that, also on the way there.
+    for beat in [1.0f64, 2.0, 4.0, 6.0] { for ramp in [false, true] { assert s.set_tempo(beat, 120.0, ramp) && s.project().clips.len() == 1 && s.undo() } }
+    assert !s.set_tempo(4.0, 241.0, false) && !s.set_tempo(4.0, 241.0, true) && !s.set_tempo(8.0, 400.0, true) && s.set_tempo(6.0, 400.0, false) && s.undo()
+    assert s.set_tempo(8.0, 120.0, false) && s.move_clips([c], 6.0, 0)
     assert s.clip(c) is .Some(x) && x.start == 8.0 && x.speed(s.project().bpm) == 2.0
     let row = s.add_row("R") ?? 0
     // A cell goes along with every change.
     assert s.set_cell_sample(row, 1, 1).is_some() && s.set_tempo(12.0, 90.0, false) && s.set_signature(2, 3)
 }
 
-test "audio that follows the tempo is cut where the tempo changes" {
+test "audio that follows the tempo stays whole where the tempo changes" {
     let s = fixture()
     let c = put_clip(mut s, 1, 2.0, 6.0)
     assert s.set_clip_tempo(c, 60.0) && s.set_fade_in(c, 0.5) && s.set_fade_out(c, 0.25)
     assert s.set_tempo(8.0, 120.0, false) && s.set_tempo(9.0, 90.0, false) && layout(s, 1) == "$c:2.0-6.0@1.0"
-    // The pieces go on where the one before ends, and each plays at its own speed.
-    assert s.move_clips([c], 4.0, 0)
-    let parts = [x.clone() for x in s.project().clips]
-    assert [(x.start, x.offset, x.speed(s.project().bpm)) for x in parts] == [(6.0, 1.0, 1.0), (8.0, 3.0, 2.0), (9.0, 4.0, 1.5)]
-    assert parts[0].id == c && [(x.fade_in, x.fade_out) for x in parts] == [(0.5, 0.0), (0.0, 0.0), (0.0, 0.25)]
-    // One step back it is whole again. A change of the tempo under a clip does the same, and one in a slide is refused.
-    assert s.undo() && layout(s, 1) == "$c:2.0-6.0@1.0"
-    assert s.set_tempo(4.0, 70.0, false) && s.project().clips.len() == 2 && s.undo()
-    assert s.set_tempo(12.0, 100.0, true) && !s.move_clips([c], 8.0, 0) && layout(s, 1) == "$c:2.0-6.0@1.0"
+    // Moved over both changes it keeps its beats, and each fade the seconds that it has at the tempo there.
+    assert s.move_clips([c], 4.0, 0) && layout(s, 1) == "$c:6.0-10.0@1.0"
+    assert s.clip(c) is .Some(x) && x.bends(s.project().bpm) && x.fade_in == 0.5 && x.fade_out == 0.25
+        && same(x.heard_for(0.0, 0.5, s.project().bpm), 0.5) && same(x.heard_for(3.75, 4.0, s.project().bpm), 0.25 / 1.5)
+        && same(x.speed(s.project().bpm), 4.0 / (2.0 + 0.5 + 1.0 / 1.5))
+    assert s.undo() && s.set_tempo(4.0, 70.0, false) && layout(s, 1) == "$c:2.0-6.0@1.0" && s.undo()
+    assert s.set_tempo(12.0, 100.0, true) && s.move_clips([c], 8.0, 0) && layout(s, 1) == "$c:10.0-14.0@1.0"
 }
 
 test "a frozen track plays its render only at the tempos it was made at" {
@@ -159,15 +158,15 @@ test "positions count bars across signature changes" {
     }
     for text in ["3.4", "2.5", "6.8", "0", "1.1.5"] { assert parse_position(text, m).is_none() }
     assert m.bars(17.0) == 5.0 && m.bars(9.5) == 2.5 && m.beat_of(5.5) == 20.5
-    assert [m.at(b) for b in [0.0f64, 7.9, 8.0, 17.0]] == [4, 4, 3, 7]
+    assert [m.at(b) for b in [0.0f64, 7.9, 8.0, 17.0]] == [4.0, 4.0, 3.0, 7.0]
 }
 
 test "lines and snapping begin again with every signature" {
     let m = bars()
-    let every_bar = m.lines(6.0, 26.0, |beats| (beats.to_f64(), 2.0 * beats.to_f64()))
+    let every_bar = m.lines(6.0, 26.0, |s| (s.long(), 2.0 * s.long()))
     assert every_bar == [(4.0, false), (8.0, true), (11.0, false), (14.0, true), (17.0, true), (24.0, false)]
     // A song that was told to play from far beyond its end still draws.
-    assert m.lines(1e19, 1e19 + 4096.0, |beats| (0.25, beats.to_f64())).is_empty()
+    assert m.lines(1e19, 1e19 + 4096.0, |s| (0.25, s.long())).is_empty()
     let l = Lines { grid: .Bar, meter: m }
     assert [l.near(b) for b in [5.9f64, 6.1, 9.4, 15.9, 20.6]] == [4.0, 8.0, 8.0, 17.0, 24.0]
     assert l.before(16.0) == 14.0 && l.after(14.5) == 17.0 && l.before(8.0) == 8.0 && l.after(8.0) == 8.0 && l.step(20.0) == 7.0
@@ -244,4 +243,18 @@ test "all tempos and signatures at once, as one step, or none of them" {
     let a = Arrangement { name: "Odd", tempos: [TempoPoint { beat: 0.0, bpm: 5.0 }] }
     assert !s.arrange(move a)
     assert s.undo() && s.project().bpm.is_steady() && !s.can_undo()
+}
+
+test "audio is made for tempos along a slide, besides those that hold" {
+    let still = Tempo.of([TempoPoint { beat: 0.0, bpm: 100.0 }, TempoPoint { beat: 8.0, bpm: 120.0 }, TempoPoint { beat: 12.0, bpm: 90.0 }, TempoPoint { beat: 30.0, bpm: 100.0 }])
+    assert still.others(3) == [90.0, 120.0]
+    let slide = Tempo.of([TempoPoint { beat: 0.0, bpm: 80.0 }, TempoPoint { beat: 8.0, bpm: 160.0, ramp: true }, TempoPoint { beat: 16.0, bpm: 80.0, ramp: true }])
+    let made = slide.others(3)
+    made.push(80.0)
+    made.sort_by { a, b => a.cmp(b) }
+    // No tempo on the way is further than a quarter from one of the four.
+    assert made.len() == 4 && made[3] > 159.9
+    for i in 1..4u64 { assert made[i] / made[i - 1] < 1.45 && made[i] / made[i - 1] > 1.06 }
+    // Tempos next to each other need no audio of their own.
+    assert Tempo.of([TempoPoint { beat: 0.0, bpm: 100.0 }, TempoPoint { beat: 8.0, bpm: 103.0, ramp: true }]).others(3).len() <= 1
 }

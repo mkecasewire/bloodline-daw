@@ -1,0 +1,115 @@
+/// Tests for Rhythm. `play` and its helpers are in notefx_tests.blood: a sixteenth lasts 6,000 frames.
+namespace notefx
+
+priv const CHORD_KEYS: [Event; 3] = [
+    Event { frame: 0, pitch: 48, velocity: 1.0, on: true }, Event { frame: 0, pitch: 60, velocity: 1.0, on: true }, Event { frame: 0, pitch: 64, velocity: 1.0, on: true }
+]
+
+// The frames at which a pitch goes on or off.
+priv fn frames_of(events: [Event], pitch: u32, down: bool) -> Vec<u64> { [x.frame for x in events if x.pitch == pitch && x.on == down] }
+
+// Every start has its end, and no pitch starts twice in between.
+priv fn all_end(events: [Event]) -> bool {
+    let open = [false; 128]
+    for x in events {
+        let p = x.pitch.to_u64()
+        if open[p] == x.on { return false }
+        open[p] = x.on
+    }
+    for x in open { if x { return false } }
+    true
+}
+
+// Places in sixteenths, as frames.
+priv fn sixteenths(xs: [u64]) -> Vec<u64> { [x * 6000 for x in xs] }
+
+test "each hit of a chord is at its place, softer without an accent, and as long as asked" {
+    let e = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 9.0), (catalog.RHYTHM_LENGTH, 0.5), (catalog.RHYTHM_ACCENTS, 40.0)])
+    let events = CHORD_KEYS.to_vec()
+    for p in [48u32, 60, 64] { events.push(off(95_999, p)) }
+    let out = play(mut e, events, 100_000, 512, true, 0, 0)
+    // Tresillo, twice in a bar.
+    for p in [48u32, 60, 64] {
+        assert frames_of(out, p, true) == sixteenths([0, 3, 6, 8, 11, 14])
+        assert frames_of(out, p, false) == [x + 3000 for x in sixteenths([0, 3, 6, 8, 11, 14])]
+    }
+    assert [std.f64.round(x.velocity * 10.0) for x in out if x.on && x.pitch == 60] == [10.0, 6.0, 6.0, 10.0, 6.0, 6.0]
+    assert all_end(out)
+}
+
+test "seven eighths come round after fourteen steps, and tempo changes move no hit" {
+    let e = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 31.0)])
+    let once = play(mut e, CHORD_KEYS, 200_000, 256, true, 0, 0)
+    assert frames_of(once, 60, true) == sixteenths([0, 4, 8, 14, 18, 22, 28, 32])
+    // The tempo changes every 25,600 frames; hits are found by the beat at which they come.
+    let f = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 31.0)])
+    let moved = frames_of(play(mut f, CHORD_KEYS, 200_000, 256, true, 25_600, 0), 60, true)
+    let beats: Vec<f64> = []
+    for frame in moved {
+        let beat = 0.0f64
+        for part in 0..frame / 25_600 + 1 {
+            let n = std.num.min(25_600, frame - part * 25_600)
+            beat += n.to_f64() * (if part % 2 == 1 { 93.7 } else { 120.0 }) / 60.0 / RATE
+        }
+        beats.push(beat)
+    }
+    assert beats.len() >= 7
+    for i in 0..beats.len() { assert (beats[i] - [0.0f64, 1.0, 2.0, 3.5, 4.5, 5.5, 7.0, 8.0][i]).abs() < 0.0001 }
+}
+
+test "a chord changed in the middle of a hit goes on with the new notes, and one near its end does not click" {
+    let settings = [(catalog.RHYTHM_PATTERN, 3.0f64), (catalog.RHYTHM_LENGTH, 1.0)]
+    // Hits of two sixteenths on every beat.
+    let e = make(.Rhythm, settings)
+    let out = play(mut e, [on(0, 60), off(5000, 60), on(5000, 62), off(11_500, 62), on(11_500, 64), off(40_000, 64)], 48_000, 512, true, 0, 0)
+    assert frames_of(out, 60, true) == [0] && frames_of(out, 60, false) == [5000]
+    assert frames_of(out, 62, true) == [5000] && frames_of(out, 62, false) == [11_500]
+    assert frames_of(out, 64, true) == [24_000] && frames_of(out, 64, false) == [36_000]
+    // A change on the step itself starts each note once.
+    let f = make(.Rhythm, settings)
+    let exact = play(mut f, [on(0, 60), off(24_000, 60), on(24_000, 62)], 30_000, 512, true, 0, 0)
+    assert starts(exact) == [60, 62]
+}
+
+test "the lowest key holds or keeps a rhythm of its own, also when it changes" {
+    let e = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 2.0), (catalog.RHYTHM_BASS, 1.0)])
+    let out = play(mut e, [CHORD_KEYS[0], CHORD_KEYS[1], CHORD_KEYS[2], off(30_000, 48), off(50_000, 60), off(50_000, 64)], 60_000, 512, true, 0, 0)
+    assert frames_of(out, 48, true) == [0] && frames_of(out, 48, false) == [30_000]
+    // Now 60 is the lowest and sounds until it goes up.
+    assert frames_of(out, 60, true) == [12_000, 30_000] && frames_of(out, 60, false)[1] == 50_000
+    assert frames_of(out, 64, true) == [12_000, 36_000] && all_end(out)
+    let f = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 2.0), (catalog.RHYTHM_BASS, 3.0)])
+    let two = play(mut f, CHORD_KEYS, 90_000, 512, true, 0, 0)
+    assert frames_of(two, 48, true) == sixteenths([0, 4, 8, 12]) && frames_of(two, 60, true) == sixteenths([2, 6, 10, 14])
+}
+
+test "own steps, spread hits, turning and swing" {
+    let own = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 0.0), (catalog.RHYTHM_STEPS, 3.0), (catalog.RHYTHM_STEP_1, 3.0), (catalog.RHYTHM_STEP_1 + 1, 2.0), (catalog.RHYTHM_LENGTH, 1.0)])
+    let a = play(mut own, [on(0, 60)], 40_000, 512, true, 0, 0)
+    assert frames_of(a, 60, true) == sixteenths([0, 3, 6]) && frames_of(a, 60, false)[0] == 12_000
+    let even = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 1.0), (catalog.RHYTHM_STEPS, 8.0), (catalog.RHYTHM_HITS, 3.0), (catalog.RHYTHM_TURN, 1.0)])
+    assert frames_of(play(mut even, [on(0, 60)], 48_000, 512, true, 0, 0), 60, true) == sixteenths([1, 4, 7])
+    let late = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 5.0), (catalog.RHYTHM_SWING, 0.5)])
+    assert frames_of(play(mut late, [on(0, 60)], 24_000, 512, true, 0, 0), 60, true) == [0, 9000, 12_000, 21_000]
+}
+
+test "no note hangs with any rhythm, size of block, loop, stop or course" {
+    for pattern in 0..32u32 {
+        for size in [128u64, 4096] {
+            let e = make(.Rhythm, [(catalog.RHYTHM_PATTERN, pattern.to_f64()), (catalog.RHYTHM_BASS, ((pattern * 7) % 32).to_f64()), (catalog.RHYTHM_LENGTH, 1.0), (catalog.RHYTHM_SWING, 0.3)])
+            assert e.follow([(catalog.RHYTHM_BASS, [(0.0, 0.0), (1.0, 1.0), (2.0, 3.0), (3.0, 1.0)]), (catalog.RHYTHM_SIZE, [(0.0, 3.0), (2.0, 5.0)])])
+            let events = play(mut e, [on(0, 48), on(100, 60), on(100, 64), on(20_000, 47), off(30_000, 48), off(30_000, 47)], 81_920, size, true, 0, 40_960)
+            assert !events.is_empty()
+            // The song stops with two keys down.
+            assert e.process([], Time { beat: 1.0 }, 128)
+            for x in e.events() { events.push(Event { frame: 81_920, ..x }) }
+            assert all_end(events)
+            assert e.process([], Time { beat: 1.0 }, 4096) && e.events().is_empty()
+        }
+    }
+}
+
+test "while the song stands still the rhythm begins with the first key" {
+    let e = make(.Rhythm, [(catalog.RHYTHM_PATTERN, 9.0)])
+    assert frames_of(play(mut e, [on(1000, 60), off(40_000, 60)], 48_000, 512, false, 0, 0), 60, true) == [1000, 19_000, 37_000]
+}

@@ -63,7 +63,7 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         let tone = Vec.from_fn(4000) { i => 0.5 * std.f32.cos(0.3 * i.to_f32()) }
         assert e.begin_sample(7, 1, 4000) && e.write_sample(7, 0, 0, tone)
         add_constant(mut e, 1, 10, 0.5)
-        let key: u32 = if kind == catalog.DRUMS { 37 } else { 60 }
+        let key: u32 = if catalog.is_drums(kind) { 37 } else { 60 }
         let dry = with_notes(plan([1.0, 2.0], [clip(1.0, 1.0, 1003.0, 0.0, 10.0)]), [note(1003, 2005, key)])
         let words = with_devices(dry, [(9.0, 0.0, kind)])
         words[23] = 1.0
@@ -82,8 +82,9 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         let want_l = Vec.filled(3000, 0.0f32)
         let want_r = Vec.filled(3000, 0.0f32)
         assert i.note_on(key, 0.8f32.to_f64())
+        if kind == catalog.TRANSITIONS { i.transition_span(key, 1003, 1003, 2005) }
         assert i.render(mut want_l[1003..2005], mut want_r[1003..2005], tone, [])
-        if kind != catalog.DRUMS { i.note_off(key) }
+        if !catalog.is_drums(kind) { i.note_off(key) }
         assert i.render(mut want_l[2005..3000], mut want_r[2005..3000], tone, [])
         assert loudest(want_l) > 0.01
         for k in 1003..1013u64 { want_l[k] += 0.5 }
@@ -308,12 +309,12 @@ test "a count-in releases what plays and then starts long notes late" {
     let e = open()
     assert e.set_plan(organ([note(0, 4000, 60), note(8000, 30_000, 62)])) == PLAN_OK
     assert e.play(0.0) && sounds_for(mut e, 1000)
-    assert e.count_in(0.25, 1) == 4000
+    assert e.count_in(0.25, 1.0) == 4000
     let _ = render(mut e, 1000, 64)
     assert !sounds_for(mut e, 2000) // the click has ended too
     let _ = render(mut e, 1000, 64)
     assert e.is_playing() && !sounds_for(mut e, 500)
-    assert e.count_in(2.0, 1) == 4000
+    assert e.count_in(2.0, 1.0) == 4000
     let _ = render(mut e, 4000, 64)
     assert sounds_for(mut e, 500)
 }
@@ -429,4 +430,35 @@ test "playing, moving and muting notes allocates nothing in render" {
     assert render_without_heap(mut e, 20) == 2560
     e.stop()
     assert render_without_heap(mut e, 200) == 25_600
+}
+
+test "phase synth exports the same chord in large blocks as in playback" {
+    let chord = [note(3, 3600, 52), note(3, 3600, 60), note(3, 3600, 67)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.PHASEBEND)])
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 6000, 128)
+    assert loudest(song.0) > 0.01 && silent(song.0[5400..])
+    assert song == render(mut b, 6000, 4096)
+}
+
+test "transitions export the same chord in different blocks and stop at a loop cut" {
+    let chord = [note(301, 6401, 52), note(301, 6401, 60), note(301, 6401, 67)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.TRANSITIONS)])
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 7000, 128)
+    assert song.0[6400] != 0.0 && silent(song.0[6401..])
+    assert song == render(mut b, 7000, 4096)
+    words[4] = 1.0
+    words[5] = 0.0
+    words[6] = 3201.0 / RATE
+    let c = open()
+    assert c.set_plan(words) == PLAN_OK && c.play(0.0)
+    let (l, _) = render(mut c, 4200, 128)
+    assert l[3200] != 0.0 && silent(l[3201..3502]) && loudest(l[3502..]) > 0.01
 }

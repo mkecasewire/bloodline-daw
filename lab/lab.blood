@@ -68,6 +68,16 @@ pub fn synth_job(notes: [patterns.Note], timing: Timing, settings: [f64]) -> Opt
     .Some(Job.new(frames, timing.rate, move events, move synths, []))
 }
 
+/// Plays notes on the drum machine with the kit it starts with. .None if anything is out of range.
+pub fn kit_job(notes: [patterns.Note], timing: Timing) -> Option<Job> {
+    let .Some(frames) = timing.frames() else { return .None }
+    let .Some(events) = schedule(notes, timing, frames) else { return .None }
+    let .Some(kit) = synth.Instrument.new(synth.DRUMS, timing.rate.to_f32()) else { return .None }
+    let players: Vec<synth.Instrument> = []
+    players.push(move kit)
+    .Some(Job.new(frames, timing.rate, move events, move players, []))
+}
+
 /// Plays notes on the built-in drums. .None if the timing or a note is out of range.
 pub fn drum_job(notes: [patterns.Note], timing: Timing) -> Option<Job> {
     let .Some(frames) = timing.frames() else { return .None }
@@ -168,13 +178,13 @@ pub fn Job.ready(j: Job) -> bool { j.done }
 /// Starts a drum loop. Style zero uses the supplied grid. A one-based style replaces it.
 /// Rows contain all bars of a pad. Swing delays odd steps by up to half an interval.
 @export("lab_steps")
-pub fn lab_steps(steps: u32, bars: u32, meter: u32, swing: f64, bpm: f64, rate: f64,
+pub fn lab_steps(steps: u32, bars: u32, meter: f64, swing: f64, bpm: f64, rate: f64,
     style: u32, seed: u32, mut grid: [f64]) -> u64 {
-    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || meter == 0 || meter > 16 ||
+    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || !(meter >= 0.25 && meter <= 32.0) ||
         !(swing >= 0.0 && swing <= 0.5) { return 0 }
     let columns = (steps * bars).to_u64()
     if grid.len != columns * 8 { return 0 }
-    let t = Timing { rate, bpm, beats: (bars * meter).to_f64() }
+    let t = Timing { rate, bpm, beats: bars.to_f64() * meter }
     let .Some(frames) = t.frames() else { return 0 }
     if style > 0 && !fill_style(mut grid, steps, bars, style - 1, seed) { return 0 }
     let .Some(notes) = patterns.step_notes(steps, bars, meter, swing, grid) else { return 0 }

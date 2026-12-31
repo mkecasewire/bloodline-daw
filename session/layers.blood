@@ -1,0 +1,260 @@
+/// Layers: tracks that play the notes of another track with an instrument of their own. The plan holds the notes of both, so
+/// the engine needs to know nothing of it. A layer gets what comes out of the effects on notes of its source.
+namespace session
+
+/// Most semitones that a layer plays higher or lower than its source.
+pub const MAX_LAYER_SHIFT: i32 = 48
+/// What a layer plays in the launcher instead of a cell of its own has ids from here on, beyond those of all clips.
+pub const LAYER_CELL: u64 = 2147483648
+
+/// Where a track takes notes from, besides its own, and which. Keys and strengths are those of the source.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Layer {
+    /// The track that has the notes.
+    pub of: u32
+    pub low: u32 = 0
+    pub high: u32 = 127
+    /// The softest and the loudest strength, as on a keyboard from 1 to 127. Of a note whose strength varies, the written one counts.
+    pub soft: u32 = 1
+    pub loud: u32 = 127
+    /// Semitones higher. Keys that would leave 0 to 127 are left out.
+    pub transpose: i32 = 0
+}
+
+/// What a track gets of the keys played by hand on another one: those from `low` to `high`, with a strength from `soft` to
+/// `loud`, `transpose` semitones higher.
+@derive(Copy, Eq, Show)
+pub struct LiveLayer { pub track: u32, pub low: i32, pub high: i32, pub soft: u32, pub loud: u32, pub transpose: i32 }
+
+priv const NO_ROW: u64 = 18446744073709551615
+
+// The source of each track by row, or `NO_ROW`, the rows with each source before its layers, and the row of the first source.
+priv struct Links { source: Vec<u64>, order: Vec<u64>, root: Vec<u64> }
+
+/// Whether the limits make sense, whatever the source is.
+pub fn Layer.is_valid(l: Layer) -> bool {
+    l.low <= l.high && l.high <= 127 && l.soft >= 1 && l.soft <= l.loud && l.loud <= 127 && l.transpose >= -MAX_LAYER_SHIFT && l.transpose <= MAX_LAYER_SHIFT
+}
+
+// The tracks that this one takes notes from, the nearest first. Ends after a full round in a circle.
+priv fn note_sources(p: Project, track: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let at = track
+    while track_index(p, at) is .Some(i) && p.tracks[i].layer is .Some(l) && !has(found, l.of) {
+        found.push(l.of)
+        at = l.of
+    }
+    found
+}
+
+/// Has a track play the notes of another one besides its own, or only its own again. False for a group, a return, an unknown
+/// track, limits out of range, and a track that takes notes from this one, also through others.
+pub fn Session.set_layer(mut s: Session, track: u32, layer: Option<Layer>) -> bool {
+    let .Some(i) = track_index(s.p, track) else { return false }
+    if layer is .Some(l) {
+        if s.p.tracks[i].kind != TRACK || !l.is_valid() || !has(s.layer_choices(track), l.of) { return false }
+    }
+    let before = s.p.clone()
+    s.p.tracks[i].layer = layer
+    finish(mut s, move before)
+}
+
+/// The tracks that this one can take notes from.
+pub fn Session.layer_choices(s: Session, track: u32) -> Vec<u32> {
+    [t.id for t in s.p.tracks if t.kind == TRACK && t.id != track && !has(note_sources(s.p, t.id), track)]
+}
+
+/// The tracks that take their notes straight from this one.
+pub fn Session.layers_of(s: Session, track: u32) -> Vec<u32> { [t.id for t in s.p.tracks if t.layer is .Some(l) && l.of == track] }
+
+/// Adds a track that plays the notes of this one, without an instrument yet. Both go into a new group in its place, unless the
+/// track is in one with another layer already. One undo step. `.None` for a group, a return, an unknown track and in a full project.
+pub fn Session.add_layer(mut s: Session, track: u32, name: str) -> Option<u32> {
+    let .Some(clean) = clean_name(name) else { return .None }
+    let .Some(at) = track_index(s.p, track) else { return .None }
+    let t = s.p.tracks[at].clone()
+    if t.kind != TRACK { return .None }
+    let before = s.p.clone()
+    let group = t.group
+    let beside = group != 0 && s.p.tracks.view_of().any({ x => x.group == group && (x.layer is .Some(l) && l.of == track || t.layer is .Some(k) && k.of == x.id) })
+    if !beside {
+        group = new_id(mut s.p)
+        let around = Track { name: clean_name("${t.name} layers") ?? "Layers", colour: t.colour, group: t.group, ..plain_track(group, GROUP, []) }
+        s.p.tracks.insert(at, move around) catch { NotFound { .. } => return .None }
+        at += 1
+        s.p.tracks[at].group = group
+    }
+    // Below the layers that are there.
+    for i in at + 1..s.p.tracks.len() { if s.p.tracks[i].group == group && s.p.tracks[i].layer is .Some(l) && l.of == track { at = i } }
+    let id = new_id(mut s.p)
+    let made = Track { name: clean, colour: t.colour, group, side: t.side, layer: .Some(Layer { of: track }), ..plain_track(id, TRACK, []) }
+    s.p.tracks.insert(at + 1, move made) catch { NotFound { .. } => return .None }
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// What other tracks play when a key goes down on this one.
+pub fn Session.live_layers(s: Session, track: u32) -> Vec<LiveLayer> {
+    let out: Vec<LiveLayer> = [LiveLayer { track, low: 0, high: 127, soft: 1, loud: 127, transpose: 0 }]
+    let next: u64 = 0
+    while next < out.len() {
+        let x = out[next]
+        next += 1
+        for t in s.p.tracks {
+            let .Some(l) = t.layer else { continue }
+            if l.of != x.track || out.view_of().any({ y => y.track == t.id }) { continue }
+            let transpose = x.transpose + l.transpose
+            out.push(LiveLayer {
+                track: t.id, transpose
+                low: std.num.max(std.num.max(x.low, l.low.to_i32() - x.transpose), -transpose)
+                high: std.num.min(std.num.min(x.high, l.high.to_i32() - x.transpose), 127 - transpose)
+                soft: std.num.max(x.soft, l.soft), loud: std.num.min(x.loud, l.loud)
+            })
+        }
+    }
+    out.drop_front(1)
+    out.retain { x => x.low <= x.high && x.soft <= x.loud }
+    out
+}
+
+// A layer whose source is gone, or no longer has notes, plays its own notes only.
+priv fn prune_layers(mut p: Project) {
+    if !p.tracks.view_of().any({ t => t.layer.is_some() }) { return }
+    let ids = [t.id for t in p.tracks if t.kind == TRACK]
+    for t in mut p.tracks { if t.layer is .Some(l) && (t.kind != TRACK || !has(ids, l.of)) { t.layer = .None } }
+}
+
+priv fn rename_layer(mut t: Track, ids: [(u32, u32)]) {
+    if t.layer is .Some(l) && ids.find_index({ x => x.0 == l.of }) is .Some(k) { t.layer = .Some(Layer { of: ids[k].1, ..l }) }
+}
+
+// Whether the layers of a file can be played.
+priv fn layers_fit(p: Project) -> bool {
+    for t in p.tracks {
+        let .Some(l) = t.layer else { continue }
+        if t.kind != TRACK || !l.is_valid() || kind_of(p, l.of) != .Some(TRACK) || has(note_sources(p, t.id), t.id) { return false }
+    }
+    true
+}
+
+// `.None` if no track takes notes from another.
+priv fn links_of(p: Project) -> Option<Links> {
+    if !p.tracks.view_of().any({ t => t.layer.is_some() }) { return .None }
+    let source = [if t.layer is .Some(l) { track_index(p, l.of) ?? NO_ROW } else { NO_ROW } for t in p.tracks]
+    let depth: Vec<u64> = []
+    let root: Vec<u64> = []
+    for i in 0..source.len() {
+        let (at, n) = (i, 0u64)
+        while source[at] != NO_ROW && n < source.len() { at = source[at]; n += 1 }
+        depth.push(n)
+        root.push(at)
+    }
+    let order = [i for i in 0..source.len()]
+    order.sort_by { a, b => if depth[a] != depth[b] { depth[a].cmp(depth[b]) } else { a.cmp(b) } }
+    .Some(Links { source, order, root })
+}
+
+// The rows of a source, as `note_rows` makes them, that a layer plays, at most `most`. The word of the pitch keeps the odds, so
+// that a note by chance plays in both or in neither.
+priv fn layer_rows(l: Layer, rows: [[f64; 6]], most: u64) -> Vec<[f64; 6]> {
+    let out: Vec<[f64; 6]> = []
+    for r in rows {
+        if out.len() >= most { break }
+        let key = notes.odds_key(r[2].to_u64())
+        let to = key.to_i32() + l.transpose
+        let strength = std.num.max(1, std.f64.round(r[3] * 127.0).to_u32())
+        if key < l.low || key > l.high || to < 0 || to > 127 || strength < l.soft || strength > l.loud { continue }
+        out.push([r[0], r[1], r[2] + l.transpose.to_f64(), r[3], r[4], r[5]])
+    }
+    out
+}
+
+// Puts the tracks that those in `made` take notes from into it, as far as they are not there, with what makes their notes and
+// without any sound.
+priv fn add_note_sources(p: Project, mut made: Project) {
+    if !made.tracks.view_of().any({ t => t.layer.is_some() }) { return }
+    let ids: Vec<u32> = []
+    for t in made.tracks { for id in note_sources(made, t.id) { ids.push(id) } }
+    let next: u64 = 0
+    while next < ids.len() {
+        let id = ids[next]
+        next += 1
+        if track_index(made, id).is_some() { continue }
+        let .Some(i) = track_index(p, id) else { continue }
+        let t: view Track = p.tracks[i]
+        let effects = [d.clone() for d in t.effects if catalog.is_note_effect(d.kind)]
+        let kept = [d.id for d in effects]
+        let lanes = [l.clone() for l in track_heard_lanes(t) if has(kept, l.target)]
+        made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, ..plain_track(id, TRACK, effects) })
+        for c in p.clips { if c.track == id && c.tempo == NOTE_TEMPO { made.clips.push(c.clone()) } }
+        if t.layer is .Some(l) { ids.push(l.of) }
+    }
+}
+
+// The clips of a part, and for a whole track also those whose notes it plays.
+priv fn heard_part(s: Session, part: Part) -> Vec<Clip> {
+    let clips = part_clips(s.p, part)
+    if part is .Track { id } {
+        let from = note_sources(s.p, id)
+        if !from.is_empty() { for c in s.p.clips { if has(from, c.track) && is_notes(s, c) { clips.push(c.clone()) } } }
+    }
+    clips
+}
+
+// How often the notes of a track are in the plan: on its own and on its layers.
+priv fn times_played(p: Project, track: u32) -> u64 {
+    let n: u64 = 1
+    for t in p.tracks { if t.layer.is_some() && has(note_sources(p, t.id), track) { n += 1 } }
+    n
+}
+
+// A rule that falls the same way whenever it is asked. The launcher throws for each track anew.
+priv fn is_certain(t: Then) -> bool { (t.chance == 0.0 || t.first == t.second) && t.first != OTHER || t.chance == 1.0 && t.second != OTHER }
+
+// The project with a cell for each layer beside those of its source, where the layer has none itself, behind all others. It has the same
+// list of notes; `cell_rows` limits them. Audio stops a layer, and so does what cannot be played: plugins and frozen
+// tracks have no sound for these cells.
+priv fn with_layer_cells(move p: Project, lists: Vec<NoteList>) -> Project {
+    if p.cells.is_empty() { return p }
+    let .Some(links) = links_of(p) else { return p }
+    let used = Set.new<u32>()
+    for i in links.order {
+        if links.source[i] == NO_ROW { continue }
+        let (id, source) = (p.tracks[i].id, p.tracks[links.source[i]].id)
+        let plays = !p.tracks[i].plays_frozen(p.bpm) && last_plugin(p, id).is_none()
+        let own = [c.row for c in p.cells if c.track == id]
+        let more: Vec<Cell> = []
+        for c in p.cells {
+            if c.track != source || has(own, c.row) { continue }
+            let clip: Option<CellClip> = .None
+            if plays && c.clip is .Some(x) && list_index(lists, x.sample).is_some() {
+                let new = (std.hash.xxh64(std.bytes.of_str("${x.id}:$id"), 0) % LAYER_CELL + LAYER_CELL).to_u32()
+                let then = if x.then is .Some(t) && is_certain(t) { x.then } else { Option<Then>.None }
+                if used.insert(new) { clip = .Some(CellClip { id: new, then, ..x.clone() }) }
+            }
+            more.push(Cell { row: c.row, track: id, clip })
+        }
+        p.cells.append_move(move more)
+    }
+    p
+}
+
+/// What the layers of a cell's track do when the cell is launched by itself: the track, and the id that `bl_launch` knows its
+/// cell by, or 0 if it stops. Layers with a cell of their own in that row are left out.
+pub fn Session.layer_cells(s: Session, clip: u32) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let .Some(c) = s.cell_of(clip) else { return out }
+    if s.layers_of(c.track).is_empty() { return out }
+    let made = with_layer_cells(with_awake(s, s.p.clone()), s.lists)
+    let from: Vec<u32> = [c.track]
+    let next: u64 = 0
+    while next < from.len() {
+        for id in s.layers_of(from[next]) {
+            if cell_index(s.p, c.row, id).is_some() { continue }
+            let .Some(k) = cell_index(made, c.row, id) else { continue }
+            out.push((id, if made.cells[k].clip is .Some(x) { x.id } else { 0 }))
+            from.push(id)
+        }
+        next += 1
+    }
+    out
+}

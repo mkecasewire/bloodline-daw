@@ -47,7 +47,7 @@ pub fn Model.autos_h(m: Model, track: u32) -> f64 { if m.reduced() { 0.0 } else 
 /// The height of the main track's lanes, which leaves room for the other tracks.
 pub fn Model.main_autos_h(m: Model) -> f64 {
     if m.autos.heights.is_empty() { return 0.0 }
-    std.f64.min(m.autos_h(0), std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - m.status_h() - 2.0 * ROW_H))
+    std.f64.min(m.autos_h(0), std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.detail_h() - m.status_h() - 2.0 * ROW_H))
 }
 
 // Controls
@@ -57,6 +57,7 @@ pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
     match knob {
         .Preview | .Cell | .Way => .None
         .Macro { track, slot } => .Some(macro_control(track, slot))
+        .Crossfader => .Some(session.crossfader())
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
@@ -76,6 +77,7 @@ pub fn Model.setting_control(m: Model, id: u32, index: u32) -> session.Control {
 /// The value that a lane gives a control at the playhead. `.None` without a lane.
 pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
     if m.held_value(of) is .Some(value) { return .Some(value) }
+    if m.ridden(of) is .Some(value) { return .Some(value) }
     let .Some(l) = m.song.lane(of) else { return m.led_by_macro(of) }
     let value = l.value_at(m.playhead())
     .Some(if m.song.control_range(of) is .Some(r) && r.whole { std.f64.round(value) } else { value })
@@ -98,7 +100,7 @@ pub fn Model.heard(m: Model, x: session.Device) -> session.Device {
 }
 
 priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
-    if of.is_macro() { return .Modulation }
+    if of.is_macro() || of.is_crossfader() { return .Modulation }
     if of.target == 0 { return if of.param == session.PAN { .Pan } else { .Gain } }
     if m.song.device(of.target) is .Some(x) && x.plugin.is_some() { return .Plugin }
     if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
@@ -121,12 +123,13 @@ priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
 // The group and the name of a control, as in the menu of a lane.
 priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if m.song.macro_at(of) is .Some(x) { return ("Macro", x.name.clone()) }
+    if of.is_crossfader() { return ("Main", "Crossfader") }
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
         if all[i].kind == catalog.HARDWARE { return (device_label(all, i), hardware_name(all[i], of.param)) }
-        return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
+        return (device_label(all, i), slider_name(all[i], of.param) ?? (if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" }))
     }
     if m.song.track(of.track) is .Some(t) {
         for x in t.sends { if x.id == of.target { return ("Send", if m.song.track(x.to) is .Some(to) { to.name.clone() } else { "" }) } }
@@ -142,9 +145,9 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 // Everything on a track that a lane can move, in the order of the menu.
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
-    if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
+    if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) } else if m.song.project().has_sides() || m.song.lane(session.crossfader()).is_some() { out.push(session.crossfader()) }
     for x in m.song.macros(track) { out.push(macro_control(track, x.slot)) }
-    for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..settings_in_use(x) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
 }
@@ -398,8 +401,8 @@ pub fn draw_main_autos(mut v: ui.View<Msg>, m: Model, heads: bool) {
 pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
     for o in m.autos.open {
         if !m.autos.visible(o) || !o.auto.has_menu() { continue }
-        let y = LANES_Y + m.lanes_h()
-        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = LANES_Y + m.row_y(row) + m.height(o.of.track) + m.takes_h(o.of.track) }
+        let y = m.lanes_y() + m.lanes_h()
+        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = m.lanes_y() + m.row_y(row) + m.height(o.of.track) + m.takes_h(o.of.track) }
         for i in m.autos_of(o.of.track) {
             if m.autos.open[i].of == o.of { break }
             y += m.autos.open[i].auto.h

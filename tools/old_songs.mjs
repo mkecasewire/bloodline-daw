@@ -1,19 +1,21 @@
 // Opens a song from every saved version in the current build, and looks for anything that is lost or sounds different.
 //
 //   node tools/old_songs.mjs                             check them all; needs node tools/build.mjs first
+//   node tools/old_songs.mjs check 22 35               check only these
 //   node tools/old_songs.mjs show 22 > song.json         the project in a kept song
 //   node tools/old_songs.mjs add song.json "what is new" keep a song of the version that the current build writes
 //
 // `add` also takes a .bloodline file. A project alone plays the recordings of the newest kept song. The build opens the song
 // and writes the file itself, so what is kept is what a person would have. `--build folder` has another built checkout do it:
-// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16 and 18 to 21 are missing
-// because main never wrote them; they were numbers of branches.
+// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65 and 67
+// are missing because main never wrote them; they were numbers of branches.
 //
 // Beside each file, its .json says where it comes from, what the song uses and how it sounded in the build that wrote it. If a
 // sound changes on purpose, say so there, in seconds: "changed": [{ "from": 3.5, "to": 4.6, "why": "…" }].
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
@@ -38,7 +40,16 @@ async function openBuild(root) {
     compile('app.wasm'), compile('engine.wasm'), web('wasm.js'), web('engine.js'), web('wav.js'), web('bundle.js'),
   ])
   // Since version 22 a cell can repeat stretched audio. Before that, all of a recording was stretched.
-  const stretch = await web('stretch-loop.js').then((loop) => loop.stretchPart, () => wasm.stretch)
+  const loop = await web('stretch-loop.js').catch(() => null)
+  const stretch = loop?.stretchPart ?? wasm.stretch
+  // Since version 80 the tempo may change under a clip.
+  const stretcher = loop?.wayThrough && await compile('stretch.wasm')
+
+  function bend({ semitones, from, dur, map }, { rate, channels }) {
+    const { start, count } = loop.partFrames({ from, dur }, { rate, channels })
+    const pieces = channels.map((data) => data.slice(start, start + count))
+    return loop.openStretch({ module: stretcher, change: { semitones, map }, rate, sides: pieces.length, frames: count })(pieces)
+  }
 
   /** The app without a page. `samples` stands for the audio in the browser's storage. */
   function openApp(samples = new Map()) {
@@ -61,7 +72,8 @@ async function openBuild(root) {
       const [id, source, speed, semitones, from, dur, part] = read('app_stretch_next', Float64Array)
       if (!id) return
       const { rate, channels } = samples.get(source)
-      const made = stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
+      const map = stretcher ? wasm.pull(x, Float64Array, (ptr, length) => x.app_stretch_map(handle, id, ptr, length)) : []
+      const made = map.length ? bend({ semitones, from, dur, map }, { rate, channels }) : stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
       samples.set(id, { rate, channels: made })
       x.app_stretch_done(handle, id, made[0].length)
     }
@@ -131,14 +143,18 @@ function lost(before, after, at = '') {
   return isDeepStrictEqual(before, after) ? [] : [`${at} is ${JSON.stringify(after)} instead of ${JSON.stringify(before)}`]
 }
 
-// Instruments of recordings have 9 more settings since version 48. They stand in front of the zones, so `lost` cannot see them as new.
+// Instruments of recordings began with 4 settings, had 13 since version 48, and now have 37. The new ones stand in front of the zones,
+// which are rows of 38 numbers, so `lost` cannot see them as new.
 const SAMPLED = 110
-const withSampled = (song) => song.version >= 48 ? song : {
+const withSampled = (song) => ({
   ...song,
-  project: { ...song.project, tracks: song.project.tracks.map((track) => track.instrument?.kind !== SAMPLED ? track : {
-    ...track, instrument: { ...track.instrument, params: track.instrument.params.toSpliced(4, 0, ...Array(9).fill(0)) },
+  project: { ...song.project, tracks: song.project.tracks.map((track) => {
+    if (track.instrument?.kind !== SAMPLED) return track
+    const { params } = track.instrument
+    const had = params.length % 38
+    return { ...track, instrument: { ...track.instrument, params: params.toSpliced(had, 0, ...Array(37 - had).fill(0)) } }
   }) },
-}
+})
 
 /** Repeatable numbers from 0 to 1. */
 function random(seed) {
@@ -226,10 +242,31 @@ async function versions() {
   return names.filter((name) => name.endsWith('.bloodline')).map((name) => parseInt(name)).sort((a, b) => a - b)
 }
 
+/** Checks songs, or all of them, a part in each of a few processes. */
 async function checkAll() {
+  const kept = await versions()
+  const parts = Array.from({ length: Math.min(4, availableParallelism()) }, () => [])
+  // The newest songs hold the most, so they are spread first.
+  kept.toReversed().forEach((version, i) => parts[i % parts.length].push(version))
+  const ends = await Promise.all(parts.filter((part) => part.length).map((part) => new Promise((done) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', ...part.toReversed()], { stdio: 'inherit' })
+    child.on('error', () => done(1))
+    child.on('exit', done)
+  })))
+  const own = parse((await openBuild(ROOT)).openApp().save()).version
+  if (!kept.includes(own)) {
+    console.error(`
+Songs are now saved as version ${own}, and no song of that version is kept. Keep one that uses what is new:
+  node tools/old_songs.mjs show ${kept.at(-1)} > song.json
+  Write what is new into song.json, or make a small song in the app and save it with Ctrl+S.
+  node tools/old_songs.mjs add song.json "what is new in it"`)
+  }
+  if (!kept.includes(own) || ends.some((code) => code !== 0)) process.exitCode = 1
+}
+
+async function checkSongs(kept) {
   const build = await openBuild(ROOT)
   const own = parse(build.openApp().save()).version
-  const kept = await versions()
   let failed = false
   for (const version of kept) {
     const { file, about } = await read(version)
@@ -244,14 +281,6 @@ async function checkAll() {
     console.error(`
 People have songs like these. Mend what reads them in session/json.blood. If only the sound is different, and on
 purpose, say so under "changed" in tools/old_songs/<version>.json.`)
-  }
-  if (!kept.includes(own)) {
-    failed = true
-    console.error(`
-Songs are now saved as version ${own}, and no song of that version is kept. Keep one that uses what is new:
-  node tools/old_songs.mjs show ${kept.at(-1)} > song.json
-  Write what is new into song.json, or make a small song in the app and save it with Ctrl+S.
-  node tools/old_songs.mjs add song.json "what is new in it"`)
   }
   if (failed) process.exitCode = 1
 }
@@ -281,12 +310,13 @@ async function add(path, uses, root) {
 
 const { values, positionals: [command, ...args] } = parseArgs({ allowPositionals: true, options: { build: { type: 'string' } } })
 if (!command) await checkAll()
+else if (command === 'check' && args.length) await checkSongs(args)
 else if (command === 'show' && args.length === 1) {
   const { file } = await read(args[0])
   const { unpackProject } = await import('../web/bundle.js')
   console.log(JSON.stringify(parse((await unpackProject(new Blob([file]))).json), null, 2))
 } else if (command === 'add' && args.length === 2) await add(...args, values.build ?? ROOT)
 else {
-  console.error('Usage: node tools/old_songs.mjs [show version | add song "what it uses" [--build folder]]')
+  console.error('Usage: node tools/old_songs.mjs [check version… | show version | add song "what it uses" [--build folder]]')
   process.exitCode = 1
 }

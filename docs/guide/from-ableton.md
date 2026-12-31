@@ -61,7 +61,7 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 | Draw mode in note editor | B → D (Select is V) |
 | Zoom to fit song | W or H → W |
 | Zoom to selection | Z → Z (back: Shift+Z) |
-| Zoom in / out | + / - → + / - |
+| Zoom in / out | + / - → + / -, also with Ctrl |
 | Save project | Ctrl+S → Ctrl+S (downloads `.bloodline`) |
 | Open project | Ctrl+O → Ctrl+O |
 | Preferences | Ctrl+, → Gear button, or Ctrl+K then Preferences |
@@ -73,7 +73,7 @@ whole project folder on the page. See [From Ableton Live](ableton.md) for the fu
 every detail.
 
 - **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
-- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, non-4/4 denominator time signatures (like 7/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
+- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, time signatures with more than 16 notes in a bar (like 17/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
 
 After importing, **Import › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
@@ -86,9 +86,8 @@ what changed and what was left out.
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.
 - **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
-  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips that
-  follow the tempo are cut at tempo jumps and cannot play through tempo slides. Launcher loops do
-  follow slides.
+  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips and
+  launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
 - **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or

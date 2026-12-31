@@ -50,7 +50,7 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 
 priv fn freezes(s: Session, t: Track) -> bool {
     t.kind == TRACK && !t.plays_outside() && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
-        && s.p.clips.view_of().any({ c => c.track == t.id })
+        && !heard_part(s, Part.Track { id: t.id }).is_empty()
 }
 
 priv fn has_cells(p: Project, track: u32) -> bool { p.cells.view_of().any({ c => c.track == track && c.clip.is_some() }) }
@@ -109,17 +109,17 @@ priv fn part_end(p: Project, clips: Vec<Clip>) -> f64 {
 }
 
 /// Where the last clip of a part ends, in seconds.
-pub fn Session.part_end(s: Session, part: Part) -> f64 { beats_to_seconds(part_end(s.p, part_clips(s.p, part)), s.p.bpm) }
+pub fn Session.part_end(s: Session, part: Part) -> f64 { beats_to_seconds(part_end(s.p, heard_part(s, part)), s.p.bpm) }
 
 /// Where a part begins, in seconds. `.None` if it has no clips.
 pub fn Session.part_start(s: Session, part: Part) -> Option<f64> {
-    let clips = part_clips(s.p, part)
+    let clips = heard_part(s, part)
     if clips.is_empty() { .None } else { .Some(beats_to_seconds(first_beat(clips), s.p.bpm)) }
 }
 
-/// Whether a part is all that is on its track. The sound of plugins is there for a whole track only.
+/// Whether a part is all that its track plays. The sound of plugins is there for a whole track only.
 pub fn Session.is_whole(s: Session, part: Part) -> bool {
-    part_clips(s.p, part) == part_clips(s.p, Part.Track { id: part.track() })
+    part is .Track { .. } || note_sources(s.p, part.track()).is_empty() && part_clips(s.p, part) == part_clips(s.p, Part.Track { id: part.track() })
 }
 
 /// Whether audio of a part, or of a track it follows, is still being stretched. A render made now would keep the wrong sound.
@@ -136,6 +136,8 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
     made.tuning = p.tuning.clone()
+    made.key = p.key
+    made.chords = p.chords.clone()
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
@@ -146,16 +148,18 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
 }
 
 /// Writes the plan of a part alone, through the devices of its track and at full level. The tracks that its effects follow
-/// play along, but only as keys. Returns the length it needs, 0 for a part without clips or on a track that plays its render.
+/// play along, but only as keys. A whole track also plays the notes it takes from others. Returns the length it needs, 0 for a part without clips or on a track that plays its render.
 pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let .Some(i) = track_index(s.p, part.track()) else { return 0 }
     let t: view Track = s.p.tracks[i]
     let clips = part_clips(s.p, part)
-    if t.kind != TRACK || clips.is_empty() || t.plays_frozen(s.p.bpm) { return 0 }
+    let all = heard_part(s, part)
+    if t.kind != TRACK || all.is_empty() || t.plays_frozen(s.p.bpm) { return 0 }
     let own = if s.is_whole(part) { [] } else { [d.id for d in track_devices(t)] }
     let renders = [r for r in s.renders if !has(own, r.device)]
-    let end = part_end(s.p, clips)
+    let end = part_end(s.p, all)
     let made = alone(s.p, t, move clips, t.effects.clone())
+    if part is .Track { .. } { made.tracks[0].layer = t.layer }
     let keys = key_song(s.p, t.id)
     if !keys.tracks.is_empty() {
         let ids = [x.id for x in keys.tracks]
@@ -163,8 +167,10 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         add_unheard(mut made, FIRST_RENDER, keys.tracks)
+        take_fader(s.p, mut made)
     }
-    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
+    add_note_sources(s.p, mut made)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
 }
 
 // Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
@@ -186,8 +192,8 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let .Some(k) = track_index(b, id) else { return false }
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
-    x.instrument == y.instrument && x.effects == y.effects && device_lanes(x) == device_lanes(y)
-        && [c.clone() for c in a.clips if c.track == id] == [c.clone() for c in b.clips if c.track == id]
+    x.instrument == y.instrument && x.layer == y.layer && x.effects == y.effects && device_lanes(x) == device_lanes(y)
+        && [Clip { link: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -242,12 +248,13 @@ pub fn Session.unfreeze(mut s: Session, tracks: [u32]) -> bool {
 pub fn Session.flatten(mut s: Session, track: u32) -> bool {
     let .Some(i) = track_index(s.p, track) else { return false }
     let .Some(f) = s.p.tracks[i].frozen.clone() else { return false }
-    let start = first_beat(part_clips(s.p, Part.Track { id: track }))
+    let start = first_beat(heard_part(s, Part.Track { id: track }))
     let offset = beats_to_seconds(start, s.p.bpm)
     if !s.p.tracks[i].plays_frozen(s.p.bpm) || f.seconds - offset < MIN_CLIP_S { return false }
     let before = s.p.clone()
     let name = s.p.tracks[i].name.clone()
     s.p.tracks[i].frozen = .None
+    s.p.tracks[i].layer = .None
     s.p.clips.retain { c => c.track != track }
     let to = track
     if has_cells(s.p, track) {
@@ -283,6 +290,7 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
         let offset = at - std.f64.floor(at * rate) / rate
         let dur = seconds - offset
         remove_part(mut s.p, part, clips)
+        if part is .Track { .. } { s.p.tracks[i].layer = .None }
         let track = part.track()
         let other = s.p.clips.view_of().any({ c => c.track == track && c.end(bpm) > start + TOUCH && c.start < end - TOUCH })
         if other || uses_devices(s.p.tracks[i]) {
@@ -312,6 +320,7 @@ priv fn track_below(mut p: Project, i: u64, what: str) -> Option<u32> {
     t.instrument = .None
     t.effects = []
     t.frozen = .None
+    t.layer = .None
     let ids = [(x.id, if x.id == p.tracks[i].id { t.id } else { x.id }) for x in p.tracks]
     rename_followed(mut t, ids)
     renew_parts(mut p, mut t)
@@ -394,6 +403,17 @@ priv fn later_than(p: Project, id: u32, other: u32) -> f64 {
 // its way into a group or return among them.
 priv fn key_song(p: Project, track: u32) -> Project { song_of(p, track, followed(p, track)) }
 
+// The same, with the tracks that the track and those take notes from.
+priv fn mark_song(p: Project, track: u32) -> Project {
+    let made = key_song(p, track)
+    let .Some(i) = track_index(p, track) else { return made }
+    // It stands there only while its sources are looked for.
+    made.tracks.push(Track { layer: p.tracks[i].layer, ..plain_track(track, TRACK, []) })
+    add_note_sources(p, mut made)
+    made.tracks.retain { t => t.id != track }
+    made
+}
+
 // The same for some tracks that `track` follows.
 priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let made = empty_project()
@@ -404,6 +424,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
     let audible = heard(song, targets(song))
+    let sides = fading_sides(song)
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
@@ -417,6 +438,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.group) { t.group = 0 }
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
+        t.side = if level { sides[i] } else { .None }
         if !level {
             t.gain = 1.0
             t.pan = 0.0
@@ -426,15 +448,17 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         made.tracks.push(move t)
     }
     made.clips = [c.clone() for c in song.clips if has(ids, c.track)]
+    take_fader(p, mut made)
     prune_lanes(mut made)
     made
 }
 
-// Stands for the tuning and all that can be heard of the tracks that a track follows, 0 if there are none. Names, colours, ids and the order
+// Stands for the tuning, the chords if notes follow them, and all that can be heard of the tracks that a track follows or takes notes from, 0 if there are none. Names, colours, ids and the order
 // of tracks do not count, and neither does it whether they are frozen.
 priv fn key_mark(p: Project, track: u32) -> u64 {
-    let song = key_song(p, track)
-    if song.tracks.is_empty() && song.tuning.is_none() { return 0 }
+    let song = mark_song(p, track)
+    let chords = song.tracks.view_of().any({ t => follows_chords(t) }) || (track_index(p, track) is .Some(i) && follows_chords(p.tracks[i]))
+    if song.tracks.is_empty() && song.tuning.is_none() && !chords { return 0 }
     song.bpm = Tempo.steady(DEFAULT_BPM)
     song.tracks.sort_by { a, b => a.id.cmp(b.id) }
     let rows = [(song.tracks[i].id, i.to_u32() + 1) for i in 0..song.tracks.len()]
@@ -455,13 +479,19 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
             x.instrument = .Some(old)
         }
         rename_followed(mut x, rows)
+        rename_layer(mut x, rows)
         renew_parts(mut song, mut x)
         tracks.push(move x)
     }
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None; c.link = .None }
     song.video = .None
+    // Without that, they change no sound.
+    if chords { song.key = p.key; song.chords = p.chords.clone() }
+    song.mixes = []
+    song.mix_devices = []
+    song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
     for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }

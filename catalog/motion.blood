@@ -173,10 +173,15 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
             || param == SYNTH_LFO_RATE || param == SYNTH_LFO_PITCH || param == SYNTH_LFO_FILTER || param == SYNTH_LEVEL
         SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL || param == SAMPLER_CUTOFF || param == SAMPLER_RESONANCE
             || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
+        ADDITIVE => param <= ADDITIVE_DAMP || param == ADDITIVE_LEVEL
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
         WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
+        PHASEBEND => (param >= PHASE_BEND_A && param <= PHASE_RATE) || param == PHASE_LEVEL
+        REEDBOX => (param >= REEDBOX_BEATING && param <= REEDBOX_SHAKE) || param == REEDBOX_HANDS || param == REEDBOX_DIP || param == REEDBOX_LEVEL
+        WINDS => (param >= WINDS_BREATH && param <= WINDS_VIBRATO) || param == WINDS_LEVEL
+        CHIP => param == CHIP_LEVEL || param == CHIP_VIBRATO || param == CHIP_VIBRATO_SPEED
         _ => false
     }
 }

@@ -1,0 +1,86 @@
+/// What one note does on its own while it sounds, on top of the wheels that all notes share.
+namespace synth
+
+/// The furthest that a note bends on its own, in semitones either way.
+pub const MAX_NOTE_BEND: f64 = 48.0
+// Octaves of the filter from the middle of the brightness to either end.
+priv const BRIGHT_OCTAVES: f64 = 2.0
+
+/// Where the finger on one key is. `bend` is in semitones, `brightness` goes from −1 to 1 and `pressure` from 0 to 1.
+@derive(Copy, Eq)
+pub struct Finger {
+    pub bend: f64 = 0.0
+    pub brightness: f64 = 0.0
+    pub pressure: f64 = 0.0
+}
+
+/// Whether all three are numbers within their range.
+pub fn Finger.is_valid(f: Finger) -> bool {
+    f.bend.abs() <= MAX_NOTE_BEND && f.brightness.abs() <= 1.0 && f.pressure >= 0.0 && f.pressure <= 1.0
+}
+
+pub fn Finger.is_resting(f: Finger) -> bool { f.bend == 0.0 && f.brightness == 0.0 && f.pressure == 0.0 }
+
+/// Whether each note of an instrument can bend on its own. The others have wheels for all of them only.
+pub fn bends_each(kind: u32) -> bool { kind == SYNTH || kind == FM || kind == WAVETABLE || kind == PHASEBEND || kind == SAMPLER }
+
+// The finger on a voice: a straight line of 10 ms to where it went last, as the wheels move.
+@derive(Copy)
+struct Touched {
+    now: Finger = Finger {}
+    aim: Finger = Finger {}
+    remaining: u64 = 0
+    phase: f64 = 0.0
+    /// Semitones, vibrato from pressure included.
+    offset: f64 = 0.0
+}
+
+/// A finger that is there from the start of the note.
+fn touched(f: Finger) -> Touched { Touched { now: f, aim: f, offset: f.bend } }
+
+fn Touched.move_to(mut t: Touched, f: Finger, seconds: f64) {
+    if f == t.aim { return }
+    t.aim = f
+    t.remaining = std.f64.ceil(0.01 / seconds).to_u64()
+}
+
+/// One tick of so many seconds.
+fn Touched.advance(mut t: Touched, press: Press, seconds: f64) {
+    if t.remaining > 0 {
+        let part = 1.0 / t.remaining.to_f64()
+        t.now.bend += (t.aim.bend - t.now.bend) * part
+        t.now.brightness += (t.aim.brightness - t.now.brightness) * part
+        t.now.pressure += (t.aim.pressure - t.now.pressure) * part
+        t.remaining -= 1
+        if t.remaining == 0 { t.now = t.aim }
+    }
+    t.offset = t.now.bend
+    if press == .Vibrato && t.now.pressure > 0.0 {
+        t.offset += 0.5 * PRESSED_VIBRATO * t.now.pressure * std.f64.sin(std.f64.TAU * t.phase)
+        t.phase = std.f64.fract(t.phase + 5.0 * seconds)
+    }
+}
+
+fn Touched.brighter(t: Touched, press: Press) -> f64 {
+    BRIGHT_OCTAVES * t.now.brightness + if press == .Filter { PRESSED_OCTAVES * t.now.pressure } else { 0.0 }
+}
+
+fn Touched.louder(t: Touched, press: Press) -> f64 { if press == .Level { 1.0 + PRESSED_LEVEL * t.now.pressure } else { 1.0 } }
+
+/// Moves the finger on a key that is down. `live` says whether a hand holds it or the song; the other one's notes stay as they are. False
+/// for a finger that is out of range, and for an instrument that bends all notes together.
+pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, f: Finger) -> bool {
+    if !bends_each(i.kind) || !f.is_valid() { return false }
+    let seconds = i.values.wheels.seconds
+    for n in mut i.notes.slots { if n.held && n.pitch == pitch && n.live == live { n.finger.move_to(f, seconds) } }
+    true
+}
+
+/// Starts a note, live or written, with the finger where it is already.
+pub fn Instrument.touch_on(mut i: Instrument, pitch: u32, velocity: f64, live: bool, f: Finger) -> bool {
+    if !f.is_valid() { return false }
+    i.incoming = if bends_each(i.kind) { f } else { Finger {} }
+    let ok = i.start_note(pitch, velocity, live)
+    i.incoming = Finger {}
+    ok
+}

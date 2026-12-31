@@ -24,13 +24,100 @@ const songs = [
   })) },
   { name: '44.1 kHz', rate: 44100, tracks: [{ clips: [{ start: 0.125 }] }] },
   { name: '96 kHz', rate: 96000, stereo: true },
+  // Vowels back and forth in time, with the head growing by automation, through a change of tempo.
+  { name: 'Vowels', project: { next_id: 10, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 9, kind: 43, on: true, params: [2, 0, 1, 4, 1, 7, 60, 100, 30, 100, 0, -12, 10, 150, 0] }],
+    lanes: [{ target: 9, param: 7, points: [{ beat: 0, value: 80 }, { beat: 2, value: 130 }] }],
+    // A silent clip, so that the song is not over before the resonances are.
+    clips: [{}, { start: 2, gain: 0 }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Clips cut at a jump of the tempo', seconds: 2, project: { bpm: [{ beat: 0, bpm: 120 }, { beat: 2, bpm: 160 }] }, tracks: [{ clips: [
+    { dur: 1, tempo: 120 }, { start: 2, offset: 1, dur: 1, tempo: 120 },
+  ] }] },
+  { name: 'A clip through a slide of the tempo', seconds: 2, project: { bpm: [{ beat: 0, bpm: 120 }, { beat: 3, bpm: 160, ramp: true }] }, tracks: [{ clips: [{ tempo: 120, fade_out: 0.5 }] }] },
+  { name: 'Resonators', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{
+      id: 900, kind: 27, on: true, samples: [], plugin: null, key: 0, key_before: false, motions: [], original: null,
+      params: [0, 2, 45, 0, 1.2, 45, 20, 60, ...Array.from({ length: 6 }, (_, i) => [48 + i, 0, 100, 20 * i]).flat()],
+    }],
+    lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
+  }] },
+  { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
+    lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
+  }] },
+  { name: 'Bass and air', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 31, on: true, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
+  { name: 'Width', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'Recorded instrument', seconds: 0.5, instrument: true },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.
+  { name: 'Pitch and harmony', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 25, on: true, params: [-7, 100, 12, 60, 0, 2, 4, 0, 0, 0, 60, 0, 0, 0, -40, 40, 0, 12, 60] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -7 }, { beat: 1, value: 5 }] }],
+  }, { gain: 0.3 }] },
+  { name: 'Glue with automation', stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 39, on: true, params: [-30, 1, 3, 6, 3, 80, 12, 100, 1, 60] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -40 }, { beat: 1, value: -5 }] }],
+  }] },
+  { name: 'Glue that follows another track', project: { next_id: 100 }, tracks: [{ clips: [{ start: 0.5 }] }, {
+    effects: [{ id: 50, kind: 39, on: true, key: 100, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
+  }] },
+  // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
+  { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
+    clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
+    effects: [{ id: 50, kind: 24, on: true, params: [2, 150, 5, 60, 1, 0, 0, 80, 40, 60, 20, 100, 30, 85, 60, 0, 40, 0] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 2 }, { beat: 1, value: 0.5 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 150 }, { beat: 0.3, value: 60 }] },
+      { target: 50, param: 5, points: [{ beat: 0.4, value: 0 }, { beat: 0.4, value: 1 }, { beat: 0.7, value: 1 }, { beat: 0.7, value: 0 }] },
+      { target: 50, param: 6, points: [{ beat: 0.9, value: 0 }, { beat: 0.9, value: 2 }] },
+    ],
+  }] },
+  { name: 'Shifter with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 100, 0, 440, 0, 0, 50, 60, 20, 80, 2, 50, 0.5, 0, 0] }],
+    lanes: [{ target: 50, param: 1, points: [{ beat: 0, value: -300 }, { beat: 1, value: 300 }] }],
+  }] },
+  { name: 'Shifter in time with a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 200, 0, 440, 0, 0, 0, 0, 20, 100, 1, 100, 0.5, 4, 1] }],
+  }] },
+  // Effect 34 with two bands. Lanes move the drive, the kind and the mix, and add the third band.
+  { name: 'Distortion', live: true, project: { next_id: 100 }, tracks: [{ clips: [{ dur: 1 }],
+    effects: [{ id: 50, kind: 34, on: true, params: [1, 2, 12, 0, 0, 9000, -90, 1, 0, 100, 0, 1, 20, 20, 110, 150, 5, 20, 0, 1, 2500, 9, 18, -3, 1] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 1 }, { beat: 1, value: 1 }, { beat: 1, value: 2 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 2 }, { beat: 0.5, value: 2 }, { beat: 0.5, value: 11 }] },
+      { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
+      { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
+    ] }] },
+  // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
+  { name: 'Winds and brass', seconds: 2, notes: [
+    { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },
+    { id: 901, notes: [57, 60, 64, 69].flatMap((key) => [0, 3, key, 0.8, 0]) },
+  ], project: { next_id: 1000 }, tracks: [
+    [900, [0, 0.65, 0.6, 0.1, 0.5, 0.25, 16, 0.35, 1]], [901, [1, 0.5, 0.5, 0.35, 0.42, 0.15, 8, 0.4, 8]], [901, [2, 0.75, 0.5, 0.35, 0.58, 0.1, 7, 0.5, 8]],
+  ].map(([sample, params], i) => ({
+    instrument: { id: 910 + i, kind: 115, on: true, params: [...params, 0.4, 0.03, 0.15, 0.04, 0.7, 0, 5.2, 0] }, clips: [{ sample, dur: 4, tempo: 60 }],
+  })).concat({ gain: 0 }) },
+  // Quick chords with sharp edges, an own list on the drawn wave with smooth ones, and noise.
+  { name: 'Chip', seconds: 2, notes: [
+    { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 93, 0.8, 0] },
+  ], project: { next_id: 1000 }, tracks: [[0, 1, 1, 0], [3, 2, 13, 1], [2, 2, 11, 0]].map((first, i) => ({
+    instrument: { id: 910 + i, kind: 117, on: true, params: [...first, 0.001, 0.5, 0.8, 0.05, 0.1, 1, 1, 0, 0, 0, 0.4, 20, 6, 0.25, 4, 1,
+      0, 4, 7, 12, ...Array(12).fill(0), ...Array(16).fill(15), ...Array(16).fill(0), ...Array.from({ length: 32 }, (_, k) => k >> 1)] },
+    clips: [{ sample: 900, dur: 4, tempo: 60 }],
+  })).concat({ gain: 0 }) },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
@@ -70,6 +157,16 @@ function audio(song, rate) {
   const frames = Math.round(rate * (song.seconds ?? 1))
   const tone = (hz) => Float32Array.from({ length: frames }, (_, i) => 0.4 * Math.cos(2 * Math.PI * hz * i / rate))
   return song.stereo ? [tone(173), tone(311)] : [tone(173)]
+}
+
+// An SFZ instrument as songs saved it with 13 settings: two loudnesses with a filter, an LFO, a slider and the pitch envelope.
+function instrument(id, sample) {
+  const zone = (soft, loud, cutoff) => [
+    0, 0, 127, soft, loud, 60, 0, 100, 0, 0, 2, 0.05, 0.4, 1, 0, 1, 2, 0, 0.01, 0, 0.1, 0.5, 0.2, 0, 0, 1, 0, 0, 1, cutoff, 6, 1200, 0, 0.1, 0, 0, 1, 0,
+    -1, 7, 8, 300, 12, 0.2, 20, 6, 24, 40, 100, 1, 101, 4, 103, 2400, ...Array(22).fill(0),
+  ]
+  const settings = [0, 1, 1, 0.5, 0, 0.3, ...Array(7).fill(0)]
+  return { id, kind: 110, on: true, samples: [sample], params: [...settings, ...zone(0, 63, 900), ...zone(64, 127, 2500)] }
 }
 
 function arrange(project, song) {
@@ -130,6 +227,14 @@ function prepare({ app, engine, wasm }, song) {
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (song.notes) saved.notes = song.notes
+    if (song.instrument) {
+      const { project } = saved, [track] = project.tracks, [clip] = project.clips
+      track.instrument = instrument(project.next_id++, clip.sample)
+      // Start, length, key, velocity and mute of each note.
+      saved.notes = [{ id: 900, notes: [[0, 1, 60, 0.3, 0], [0.5, 1, 72, 0.9, 0], [1, 0.5, 48, 0.6, 0]].flat() }]
+      Object.assign(clip, { sample: 900, dur: 2, tempo: 60 })
+    }
     const plan = load(saved)
     let edit
     if (song.edit) {

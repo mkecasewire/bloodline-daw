@@ -268,8 +268,8 @@ test "edges trim and corners fade" {
 test "a fade handle dragged over the edge makes a crossfade, and the menu makes one or takes it away" {
     let r = Rig.new()
     // Halves of the clip at 8, which meet at 10 and have sound beyond it.
-    r.m.marker = 10.0
     r.click(0, at(9.0), strip(0.0))
+    r.m.marker = 10.0
     r.key(CTRL, 101.0)
     let corner = LANES_Y + CLIP_HEAD_H + 4.0
     r.drag(0, (at(10.0) - 3.0, corner), (at(10.5) - 3.0, corner))
@@ -312,6 +312,24 @@ test "a click on a waveform or an empty lane places the start marker" {
         r.click(0, at(beat), wave(row))
         assert r.m.marker == want && r.m.picked.is_empty() && r.m.effects.is_empty()
     }
+}
+
+test "a plain click that selects a clip puts the start marker at its beginning" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && r.m.marker == 8.0
+    // One more clip, or a drag, leaves the marker.
+    r.click(SHIFT, at(5.0), strip(1.0))
+    assert r.m.picked.len() == 2 && r.m.marker == 8.0
+    r.drag(0, (at(1.0), strip(0.0)), (at(3.0), strip(0.0)))
+    assert r.m.marker == 8.0
+}
+
+test "clicking a clip during playback moves the start marker but not the sound" {
+    let r = Rig.new()
+    r.m.transport(0.5, true)
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.marker == 8.0 && r.m.clock.playing && r.m.clock.at == 0.5 && r.m.effects.is_empty()
 }
 
 test "the ruler seeks, pans and zooms" {
@@ -652,6 +670,7 @@ test "every shortcut does its job" {
     assert r.m.clock.playing && r.m.effects[2] == (1, here)
     r.key(0, 32.0)
     r.click(0, at(1.0), strip(0.0))
+    r.m.marker = 2.0
     r.key(CTRL, 101.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
     r.key(CTRL, 108.0)
@@ -761,7 +780,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
                 assert x >= end && x + cw <= w
                 end = x + cw
             }
-            for (button, first) in [("Project menu", "New project"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
+            for (button, first) in [("Project menu", "New project"), ("Time signature", "2/4"), ("Grid", "Adaptive")] {
                 let (x, y, _, _) = r.control(button)
                 r.click(0, x + 4.0, y + 8.0)
                 assert std.f64.abs(r.control(first).0 - x) <= 3.0
@@ -1061,7 +1080,7 @@ test "a clip follows the tempo from the detail, keeps its picture and shows that
 
 test "ruler labels get finer with the zoom" {
     for (zoom, label, tick) in [(6.0f64, 8.0f64, 4.0f64), (0.05, 1024.0, 512.0), (31.25, 4.0, 1.0), (100.0, 1.0, 0.25), (800.0, 0.25, 0.25)] {
-        assert ruler_steps(4, zoom) == (label, tick)
+        assert ruler_steps(session.Signature { bar: 0, beats: 4 }, zoom) == (label, tick)
     }
     for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, session.Meter.steady(4)) == text }
 }
@@ -1912,7 +1931,7 @@ test "REAPER shows the selected take and missing recording before replacing the 
     let id = sample(mut r.m, "lead", 2.0)
     assert r.m.build_reaper([id, 0])
     let p = r.m.song.project()
-    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3
+    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3.0
     assert p.tracks.len() == 3 && p.clips.len() == 1
     let group = p.tracks[0]
     let lead = p.tracks[1]
@@ -3065,7 +3084,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
     r.redraw()
     let p = r.m.song.project()
-    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3
+    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3.0
     assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
     assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
     assert p.tracks.view_of().all({ t => t.gain == 0.5 })
@@ -3080,7 +3099,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
     let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
     assert got.song.tempos.len() == 2 && got.song.tempos[1].beat == 8.0 && got.song.tempos[1].bpm == 150.0
-    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 6 && got.song.signatures[0].denominator == 8
 
     // A second file joins the song at its tempo, and one undo takes each away.
     assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
@@ -3241,6 +3260,22 @@ test "Page Down and Page Up move one visible timeline width at the current zoom"
     assert (r.m.left - 1.5).abs() < 0.000001 && r.m.zoom == 37.5
 }
 
+test "Ctrl with plus or minus zooms as plus and minus do, with and without Shift" {
+    let r = Rig.new()
+    let before = r.m.zoom
+    r.key(0, 43.0)
+    let closer = r.m.zoom
+    assert closer > before
+    r.key(0, 45.0)
+    let back = r.m.zoom
+    for (mods, code) in [(CTRL, 43.0f64), (CTRL | SHIFT, 43.0), (CTRL, 61.0)] {
+        r.key(mods, code)
+        assert r.m.zoom == closer
+        r.key(CTRL, 45.0)
+        assert r.m.zoom == back
+    }
+}
+
 test "zoom and page keys leave the view alone while editing a clip name" {
     let r = Rig.new()
     r.click(0, at(9.0), strip(0.0))
@@ -3384,7 +3419,7 @@ priv fn instrument_rig(kind: u32) -> Rig {
 test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
     for (kind, index) in [
         (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
-        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A), (catalog.CHOIR, catalog.VOICES_BREATH),
     ] {
         let r = instrument_rig(kind)
         let id = edited(r)
@@ -3403,9 +3438,12 @@ test "each instrument takes a preset and a drag in one undo step each at 1280 by
         assert r.m.song.save() == first
 
         let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        // The FM synth has a knob on its second page, which turns with a drag upwards.
+        if kind == catalog.FM { r.press_button("More") }
         let (x, y, w, h) = r.control(p.name)
         assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
-        r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+        // Voices and FM have knobs, which turn upwards.
+        r.drag(0, (x + w / 2.0, y + 23.0), if kind == catalog.CHOIR || kind == catalog.FM { (x + w / 2.0, y - 300.0) } else { (x + w + 200.0, y + 23.0) })
         assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
         r.key(CTRL, 122.0)
         assert r.m.song.save() == first
@@ -3572,19 +3610,26 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "H4").is_none()
 }
 
-test "the strings instrument names its three models" {
-    let r = instrument_rig(catalog.STRINGS)
+test "the voices show their vowels by letter, and say what waits for the steps" {
+    let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
+    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
+    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    let r = instrument_rig(catalog.CHOIR)
     let id = edited(r)
-    r.press_button("Model")
-    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
-    r.press_button("Struck bar")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
-    r.press_button("Model")
-    r.press_button("Electric piano")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
+    while r.controls("Vowel steps").is_empty() { r.press_button("More") }
+    r.tab_to("Vowel steps")
+    for _ in 0..3 { r.key(0, UP_KEY) }
+    assert r.has_control_value("Vowel steps", "\u{1}slider\u{1}43\u{1}1/2 beat")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
+    assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
+    // Four of the eight vowels take part.
+    assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
 }
 
-priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()

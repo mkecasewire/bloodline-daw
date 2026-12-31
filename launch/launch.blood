@@ -20,7 +20,8 @@ pub struct Cell {
 @derive(Copy, Eq, Show)
 pub struct Clock {
     pub bpm: f64 = 120.0
-    pub beats_per_bar: u32 = 4
+    /// Quarter notes, with a half or a quarter in bars such as 7/8 or 5/16.
+    pub beats_per_bar: f64 = 4.0
     pub origin: u64 = 0
     pub loop_start: u64 = 0
     pub loop_end: u64 = 0
@@ -133,6 +134,7 @@ pub struct Launcher {
     priv pieces: Vec<Piece> = []
     priv bars: Vec<Bars> = []
     priv until: u64 = 0
+    priv sliding: bool = false
 }
 
 // Keep integer positions well inside the exact range of an f64, including the next boundary.
@@ -301,7 +303,7 @@ pub fn Launcher.stop(mut l: Launcher) {
 }
 
 priv fn valid_clock(c: Clock) -> bool {
-    c.bpm >= 20.0 && c.bpm <= 400.0 && c.beats_per_bar >= 1 && c.beats_per_bar <= 16 &&
+    c.bpm >= 20.0 && c.bpm <= 400.0 && c.beats_per_bar >= 0.25 && c.beats_per_bar <= 64.0 &&
         c.origin <= LAST && c.loop_end <= LAST &&
         ((c.loop_start == 0 && c.loop_end == 0) || c.loop_start < c.loop_end)
 }
@@ -310,14 +312,25 @@ priv fn valid_clock(c: Clock) -> bool {
 fn Launcher.target(l: Launcher, grid: Grid) -> u64 {
     if grid is .Now || l.wrapped { return l.frame }
     let c = l.clock
-    let beats = if grid is .Beat { 1.0f64 } else { c.beats_per_bar.to_f64() }
+    let beats = if grid is .Beat { 1.0f64 } else { c.beats_per_bar }
     if l.pace is .Some(p) { return l.paced_target(p, beats, grid is .Bar) }
     if l.changes() {
         let line = l.song_line(grid is .Bar)
         if l.song < c.loop_end { line = std.num.min(line, c.loop_end) }
         return l.frame + (line - l.song)
     }
-    let step = beats * 60.0 * l.rate.to_f64() / c.bpm
+    let beat = 60.0 * l.rate.to_f64() / c.bpm
+    if grid is .Beat && std.f64.floor(c.beats_per_bar) != c.beats_per_bar {
+        // Beats begin again with every bar.
+        let bar = Bars { beat: 0.0, beats: c.beats_per_bar }
+        let (last, next) = bar.lines((l.song.to_f64() - c.origin.to_f64()) / beat, false)
+        let at = c.origin.to_f64() + last * beat
+        if at + 0.5001 < l.song.to_f64() { at = c.origin.to_f64() + next * beat }
+        let line = std.num.max(l.song, (at + 0.5001).to_u64())
+        if l.song < c.loop_end { line = std.num.min(line, c.loop_end) }
+        return l.frame + (line - l.song)
+    }
+    let step = beats * beat
     let index = std.f64.floor((l.song.to_f64() - c.origin.to_f64()) / step)
     let boundary = c.origin.to_f64() + index * step
     if boundary + 0.5001 < l.song.to_f64() { boundary = c.origin.to_f64() + (index + 1.0) * step }
@@ -357,7 +370,7 @@ priv fn Launcher.retime(mut l: Launcher, clock: Clock) {
     l.home = clock
     // The tempo of a row stays until the next one or the song.
     l.clock = if l.pace is .Some(p) { Clock { bpm: p.bpm, beats_per_bar: clock.beats_per_bar } } else { clock }
-    if l.bars.len() == 1 { l.bars[0].beats = clock.beats_per_bar.to_f64() }
+    if l.bars.len() == 1 { l.bars[0].beats = clock.beats_per_bar }
     if l.changes() && l.pace.is_none() { l.clock.bpm = l.song_tempo() }
     let beat = l.target(.Beat)
     let bar = l.target(.Bar)
