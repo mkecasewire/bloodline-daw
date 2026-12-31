@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let
+  **Smooth** calculate them from both sides. [Draw the wave…](app) Read more in [Sound](sound.md).
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
@@ -32,6 +34,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what changed since an earlier version.** Read it track by track, click a line to see its place, and bring one track back with its
   recordings. It also compares your song with a file that a friend sent back. [Compare with an earlier version…](app) Read more in
   [Saving and backups](storage.md).
+- **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete** takes an answer
+  out of every track. Read more in [The arrangement](arrangement.md).
+- **Meet one cut after another.** Go from cut to cut in a video with **Alt+Shift+.** and press **Fit tempo** for each stretch.
+  Read more in [Files](files.md).
 - **Glide between four sounds with one finger.** Choose **Four sounds** on an instrument track and drag the point in the square, or let it
   travel along a path in time with the song. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without

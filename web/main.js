@@ -27,6 +27,7 @@ import { createGamepad, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
+import { givePencil } from './pencil.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
@@ -130,6 +131,7 @@ const EFFECT = {
   exportAudio: 5,
   listeningPage: 258,
   songVideo: 350,
+  pencilWave: 829,
   demo: 6,
   newProject: 7,
   input: 8,
@@ -1133,6 +1135,7 @@ clipJobs.register('Delete takes', new URL('./takes-worker.js', import.meta.url))
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
+clipJobs.register('pencil', new URL('./pencil-worker.js', import.meta.url), true)
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
@@ -1977,6 +1980,8 @@ function perform(effect, argument) {
           return ok
         })))
     }
+    case EFFECT.pencilWave:
+      return settle(givePencil(ui, store))
     case EFFECT.songVideo: {
       const { exports, handle } = ui
       const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
@@ -5692,6 +5697,8 @@ async function switchSong(enter) {
     drawNotice()
     sendHostState(SAVE.saving)
     const done = await enter()
+    // The cover of one song does not belong on the next.
+    if (exportPicture) setExportPicture(null)
     controls.dark()
     clearTimeout(saveTimer)
     saveTimer = 0
