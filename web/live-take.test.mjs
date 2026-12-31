@@ -31,7 +31,7 @@ test('notes are timed from when the first beat was heard, also those before the 
   assert.deepEqual(sent, ['-200 60 0.5 true', '500 60 0.5 false'])
 })
 
-test('a key that goes up under the pedal is timed like the notes, and is nothing to store', async () => {
+test('a key that goes up under the pedal is timed like the notes, and a take that is over stores nothing more', async () => {
   const { take, note, sent, kept } = rig()
   take.lift({ pitch: 60, up: true, time: 9 })
   await take.begin(Promise.resolve({ frame: 10 * RATE, latency: 0 }))
@@ -98,5 +98,20 @@ test('hits of a held key that repeats are marked, also in what is stored', async
   assert.deepEqual(sent, ['1000 42 0.5 true true', '1500 42 0.5 false true'])
   await new Promise((done) => setTimeout(done, 300))
   assert.deepEqual(kept[0][0], [[1, 1, 170, 0.5], [0, 1.5, 170, 0.5]])
+  take.end()
+})
+
+test('what is erased, taken back or held by the pedal is stored with the notes', async () => {
+  const { take, sent, kept } = rig()
+  await take.begin(Promise.resolve({ frame: 10 * RATE, latency: 0 }))
+  take.note({ type: 'on', pitch: 60, velocity: 0.5, time: 11, track: 1 })
+  take.lift({ pitch: 60, up: true, time: 11.5 })
+  // At once, with all before it.
+  take.back(1)
+  assert.deepEqual(kept.splice(0), [[[[1, 1, 60, 0.5], [7, 1.5, 60, 1], [8, 2, 1, 0]], 2]])
+  take.back(0)
+  take.back(-1)
+  assert.deepEqual(kept.map(([events]) => events), [[[8, 2, 0, 0]], [[9, 2, 0, 0]]])
+  assert.deepEqual(sent, ['1000 60 0.5 true', 'lift 1500 60 true'])
   take.end()
 })
