@@ -2406,9 +2406,12 @@ async function keepTake() {
   const { rate, channels, offset } = recording
   // Stopped during the count-in.
   if (channels[0].length <= offset * rate) {
-    if (mine.sound) show('Nothing was heard, so nothing was recorded.')
     store.rescue.end()
-    return endTake([])
+    const placed = endTake([])
+    status(mine.sound
+      ? 'No sound reached the track. Check its input or turn off Start with the first sound.'
+      : 'Stopped during the count-in. Wait for it to finish, or choose Off to record straight away.')
+    return placed
   }
   const made = []
   try {
@@ -3301,7 +3304,7 @@ async function saveProjectFile(whole, saved) {
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
-    done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Saved ${name}.`
+    done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
   } finally {
     status(done)
   }
@@ -3585,7 +3588,7 @@ async function startExport(settings) {
     controller.signal.throwIfAborted()
     download(blob, name)
     const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
-    sendExportState(2, 1, peakDb, lufs, blob.size, note)
+    sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
     if (error?.name === 'AbortError' || controller.signal.aborted) {
