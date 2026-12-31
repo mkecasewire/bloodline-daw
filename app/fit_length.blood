@@ -220,8 +220,8 @@ priv fn fit_piece_text(m: Model, parts: [session.SongPart], from: f64, to: f64) 
         if x.from <= from + 0.001 { first = x.name.clone() }
         if x.from < to - 0.001 { last = x.name.clone() }
     }
-    let a = std.f64.floor(m.bars().bars(from) + 0.001).to_u64() + 1
-    let b = std.f64.ceil(m.bars().bars(to) - 0.001).to_u64()
+    let a = m.bars().number(std.f64.floor(m.bars().bars(from) + 0.001).to_u64())
+    let b = m.bars().number(std.f64.ceil(m.bars().bars(to) - 0.001).to_u64()) - 1
     let bars = if a >= b { "bar $a" } else { "bars $a\u{2013}$b" }
     if first.is_empty() && last.is_empty() { "${bars[0..1].upper()}${bars[1..]}" } else if first == last || first.is_empty() { "$last, $bars" } else { "$first to $last, $bars" }
 }

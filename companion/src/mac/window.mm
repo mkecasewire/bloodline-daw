@@ -1,6 +1,7 @@
 // The window of the companion on macOS, its questions, and what macOS asks of the program.
 #include "system.h"
 #include "../companion.h"
+#include "../driver.h"
 #include <unistd.h>
 
 static NSString* const NAME = @"Bloodline Companion";
@@ -13,7 +14,7 @@ static NSNotificationName const SHOW = @"bloodline.companion.show";
 static Companion* companion;
 static NSWindow* window;
 static NSTextField *message, *code;
-static NSButton *sets, *forget, *folders;
+static NSButton *sets, *inputs, *forget, *folders;
 
 // ---- Questions
 
@@ -118,6 +119,7 @@ void show_status (const Shown& now) {
 		code_before = now.code;
 	}
 	sets.state = now.sets ? NSControlStateValueOn : NSControlStateValueOff;
+	inputs.state = now.inputs ? NSControlStateValueOn : NSControlStateValueOff;
 	folders.enabled = now.folders;
 
 	static id awake;
@@ -153,6 +155,11 @@ void show_other_window () {
 - (void)answerSets:(id)sender {
 	(void) sender;
 	answer_sets (sets.state == NSControlStateValueOn);
+	refresh ();
+}
+- (void)answerInputs:(id)sender {
+	(void) sender;
+	answer_inputs (inputs.state == NSControlStateValueOn);
 	refresh ();
 }
 - (void)forgetPages:(id)sender {
@@ -208,7 +215,8 @@ void make_window () {
 	[menu addItem:NSMenuItem.separatorItem];
 	[menu addItemWithTitle:@"Quit Bloodline Companion" action:@selector (terminate:) keyEquivalent:@"q"];
 
-	window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 380, 226)
+	const CGFloat more = HAS_DRIVERS ? 24 : 0;
+	window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 380, 226 + more)
 		styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
 	window.releasedWhenClosed = NO;
 	window.title = NAME;
@@ -218,14 +226,17 @@ void make_window () {
 	code = [NSTextField labelWithString:@""];
 	code.font = [NSFont monospacedDigitSystemFontOfSize:40 weight:NSFontWeightRegular];
 	sets = [NSButton checkboxWithTitle:@"Let Bloodline find Ableton Live sets on all drives" target:companion action:@selector (answerSets:)];
+	inputs = [NSButton checkboxWithTitle:@"Let Bloodline hear the inputs of sound drivers" target:companion action:@selector (answerInputs:)];
+	inputs.hidden = !HAS_DRIVERS;
 	forget = [NSButton buttonWithTitle:@"Disconnect all pages\u2026" target:companion action:@selector (forgetPages:)];
 	folders = [NSButton buttonWithTitle:@"Forget sound folders\u2026" target:companion action:@selector (forgetFolders:)];
-	message.frame = NSMakeRect (20, 146, 340, 64);
-	code.frame = NSMakeRect (20, 90, 340, 52);
-	sets.frame = NSMakeRect (20, 60, 340, 24);
+	message.frame = NSMakeRect (20, 146 + more, 340, 64);
+	code.frame = NSMakeRect (20, 90 + more, 340, 52);
+	sets.frame = NSMakeRect (20, 60 + more, 340, 24);
+	inputs.frame = NSMakeRect (20, 60, 340, 24);
 	forget.frame = NSMakeRect (20, 16, 165, 32);
 	folders.frame = NSMakeRect (195, 16, 165, 32);
-	for (NSView* part in @[message, code, sets, forget, folders]) [window.contentView addSubview:part];
+	for (NSView* part in @[message, code, sets, inputs, forget, folders]) [window.contentView addSubview:part];
 	[window center];
 	[NSDistributedNotificationCenter.defaultCenter addObserver:companion selector:@selector (show:) name:SHOW object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
 }

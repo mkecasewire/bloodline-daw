@@ -1,5 +1,5 @@
 // The page sees ports and a clock. Only the worker knows how sound gets to the companion.
-export async function openDriverOutput({ key, id, rate, buffer, inputs = [], outputs = [0, 1], onGone, onReset, onLate }) {
+export async function openDriverOutput({ key, url, id, rate, buffer, inputs = [], outputs = [0, 1], onGone, onReset, onLate }) {
   const channel = i => Number.isInteger(i) && i >= 0 && i < 256
   if (!/^[0-9a-f]{32}$/.test(id) || !Number.isInteger(rate) || rate <= 0 ||
     !Number.isInteger(buffer) || buffer <= 0 || buffer > 2048 ||
@@ -58,7 +58,7 @@ export async function openDriverOutput({ key, id, rate, buffer, inputs = [], out
         case 'error': return nodes.get(data.name)?.onprocessorerror?.({ error: Error(data.why) })
       }
     }
-    worker.postMessage({ type: 'start', key, id, rate, buffer, inputs, outputs, beside: port2 }, [port2])
+    worker.postMessage({ type: 'start', key, url, id, rate, buffer, inputs, outputs, beside: port2 }, [port2])
   })
 
   return {

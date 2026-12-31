@@ -320,7 +320,7 @@ export function openCredits(ui, download, storage = localStorage) {
     try {
       await navigator.clipboard.writeText(sheetText(sheet()))
       say('Copied.')
-    } catch { say('The browser did not allow copying. Print the sheet or save it as CSV.') }
+    } catch { say('Copying failed. Print the sheet or save it as CSV.') }
   }
   find('print').onclick = () => printSheet(sheet())
   find('csv').onclick = () => download(new Blob([sheetCsv(sheet())], { type: 'text/csv' }), `${(title || 'Song').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')} credits.csv`)

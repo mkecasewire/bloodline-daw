@@ -52,6 +52,33 @@ const midiPorts = `(() => {
   window.madeUpMidi ??= { inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null }
   navigator.requestMIDIAccess = async () => madeUpMidi
 })()`
+// A companion with an ASIO driver, which this computer lacks. Workers with its names answer for it, and `endDriver()` takes it away again.
+const madeUpDriver = `(() => {
+  const Real = window.Worker
+  const offer = { name: 'Made-up interface', inputs: ['In 1', 'In 2'], outputs: ['Out 1', 'Out 2', 'Out 3', 'Out 4'], rates: [44100, 48000, 88200, 96000, 176400, 192000], rate: 48000,
+    buffers: [64, 128, 256, 512, 1024], buffer: 128, panel: true, listening: true }
+  const answers = { hello: { version: 1, paired: true, drivers: true }, list: { plugins: [], failed: [], scanning: false }, drivers: { drivers: [{ id: '0'.repeat(32), name: offer.name }] }, driver: offer }
+  let companion
+  window.Worker = class {
+    constructor(url, options) {
+      this.driver = String(url).includes('driver-worker')
+      if (!this.driver && !String(url).includes('companion-worker')) return new Real(url, options)
+      if (this.driver) window.lateBlocks = () => this.tell({ type: 'late', late: 3, margin: 512 })
+      else companion = this
+    }
+    tell(data) { queueMicrotask(() => this.onmessage?.({ data })) }
+    postMessage({ id, url, send, type, rate, buffer }) {
+      if (type === 'start') this.tell({ type: 'ready', info: { ...offer, rate, buffer, in: 180, out: 196, margin: 384, late: 0 } })
+      else if (url) this.tell({ id, type: 'open' })
+      else if (send) {
+        const [re, word] = send.split(' ')
+        this.tell({ id, type: 'message', data: JSON.stringify({ re: Number(re), ...answers[word] }) })
+      }
+    }
+    terminate() {}
+  }
+  window.endDriver = () => { window.Worker = Real; companion?.onerror?.() }
+})()`
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
   const { writeSettings } = await import('./settings-file.js')
@@ -281,6 +308,8 @@ export const PANELS = [
   { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
+  { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
   panel('file of settings', { run: settingsFile }),
@@ -414,6 +443,8 @@ export const PANELS = [
   { name: 'effect Follow the chords', open: [notes, 'Add effect on notes: Follow the chords'], after: [undo] },
   { name: 'effect Canon', open: [notes, 'Add effect on notes: Canon'], after: [undo] },
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
+  { name: 'effect Ornaments', open: [notes, 'Add effect on notes: Ornaments'], after: [undo] },
+  { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
   ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Piano', 'Electric keys'].map((name) => morePages(name)),
@@ -425,7 +456,7 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Deep end', 'Endless', 'Throw'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Throw'].map((name) => effect(name)),
   { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
   { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
