@@ -39,6 +39,13 @@ test "Play says when nothing lies ahead, in the song or in the loop" {
     assert play_tells(mut Rig.empty(), 0.0) == NO_CLIPS
 }
 
+test "Play says when the clips ahead are muted" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips if c.start >= 4.0]
+    assert r.m.song.set_clip_mute(ids, true)
+    assert play_tells(mut r, 0.0) == "" && play_tells(mut r, 6.0) == CLIPS_MUTED && play_tells(mut r, 12.0) == PAST_CLIPS
+}
+
 test "Play says when the crossfader keeps all that comes silent" {
     let r = Rig.new()
     for t in r.m.song.project().tracks.clone() { assert r.m.song.set_side(t.id, .Some(.A)) }

@@ -5,12 +5,13 @@ namespace app;
 priv const CHOOSE_SCORE: f64 = 1.0
 priv const SCORE_ROW: f64 = 20.0
 
-/// Sheet music that waits for the user to choose Import, and where it was dropped.
-pub struct ScoreImport { pub name: str, pub music: scoreread.Music, pub x: f64, pub y: f64, pub page: u64 = 0 }
+/// Sheet music that waits for the user to choose Import, and where it was dropped. `data` is the file, to read it again without
+/// its ornaments.
+pub struct ScoreImport { pub name: str, pub music: scoreread.Music, pub x: f64, pub y: f64, pub page: u64 = 0, data: Vec<u8>, plain: bool = false }
 
 /// Actions of the preview.
 @derive(Copy, Eq)
-pub enum ScoreMsg { Choose, Page { page: u64 }, Build }
+pub enum ScoreMsg { Choose, Page { page: u64 }, Ornaments, Build }
 
 /// Reads sheet music and shows what is in it, without touching the song. It goes where it was dropped, or to the start marker
 /// for a negative x. False for a file that cannot be read; the status bar says why.
@@ -25,16 +26,22 @@ pub fn Model.open_score(mut m: Model, name: str, data: [u8], x: f64, y: f64) -> 
         return false
     } }
     m.notice = ""
-    m.score = .Some(ScoreImport { name: name.clone(), music, x, y })
+    m.score = .Some(ScoreImport { name: name.clone(), music, x, y, data: data.to_vec() })
     m.menu = .Score
+    true
+}
+
+// Reads the file the other way. It was read before, so it can be read.
+fn ScoreImport.read_again(mut s: ScoreImport) -> bool {
+    s.music = try { if s.plain { scoreread.read(s.data)? } else { scoreread.read_plain(s.data)? } } catch { scoreread.Refused { .. } => return false }
     true
 }
 
 priv fn score_command(mut m: Model, msg: ScoreMsg) {
     if msg is .Choose { m.ask(CHOOSE_MIDI, CHOOSE_SCORE); return }
     let .Some(s) = std.mem.replace(mut m.score, .None) else { return }
-    if msg is .Page { page } {
-        s.page = page
+    if msg is .Page { .. } | .Ornaments {
+        if msg is .Page { page } { s.page = page } else if s.read_again() { s.plain = !s.plain }
         m.score = .Some(s)
         m.menu = .Score
         return
@@ -92,15 +99,23 @@ priv fn score_rows(s: scoreread.Music) -> Vec<(str, str)> {
     out
 }
 
+// Whether grace notes, trills and their like are played, for sheet music and for tunes.
+fn ornaments_button(mut v: ui.View<Msg>, on: bool, move msg: Msg) {
+    button(mut v, "ornaments", "Play the ornaments", if on { .On } else { .Plain }, 150.0, 26.0, false, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Grace notes, trills, rolls and slides")
+}
+
 priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
     let s: view scoreread.Music = x.music
     let parts = s.parts.len()
+    // A line for the ornaments.
+    let more = if s.ornaments > 0 { 32.0 } else { 0.0 }
     let rows = score_rows(s)
     let total = rows.len()
-    let size = std.f64.clamp(std.f64.floor((m.h - 190.0) / SCORE_ROW), 1.0, 18.0).to_u64()
+    let size = std.f64.clamp(std.f64.floor((m.h - 190.0 - more) / SCORE_ROW), 1.0, 18.0).to_u64()
     let pages = std.num.max(1, (total + size - 1) / size)
     let page = std.num.min(x.page, pages - 1)
-    let (w, h) = (std.f64.min(m.w - 20.0, 560.0), 152.0 + std.num.min(size, total).to_f64() * SCORE_ROW)
+    let (w, h) = (std.f64.min(m.w - 20.0, 560.0), 152.0 + more + std.num.min(size, total).to_f64() * SCORE_ROW)
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("score", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
@@ -111,7 +126,10 @@ priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
                 write(mut v, rows[i].0, 16.0, y, 170.0, 16.0, if i < parts { TEXT } else { DIM_TEXT }, small)
                 write(mut v, rows[i].1, 194.0, y, w - 210.0, 16.0, if i < parts { DIM_TEXT } else { TEXT }, small)
             }
-            write(mut v, "Each part becomes a track with an instrument that suits it.", 16.0, h - 72.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "Each part becomes a track with an instrument that suits it.", 16.0, h - 72.0 - more, w - 32.0, 16.0, DIM_TEXT, small)
+            if more > 0.0 {
+                v.row("ornaments", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 76.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v => ornaments_button(mut v, !x.plain, Msg.Score { msg: .Ornaments }) }
+            }
             let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
                 if page > 0 { button(mut v, "prev", "Previous", .Plain, 76.0, 26.0, false, Msg.Score { msg: .Page { page: page - 1 } }) }

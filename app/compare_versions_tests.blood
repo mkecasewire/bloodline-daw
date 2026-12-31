@@ -58,6 +58,22 @@ test "time signatures, chords and kept mixes are compared" {
     assert since(r, saved) == "The time signature was 4/4, now 7/8.\nThe song has other kept mixes."
 }
 
+test "lyrics and the chords above them are compared" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    let line = session.LyricLine { text: "Sing it all", beat: .Some(16.0) }
+    assert r.m.song.set_lyrics([line.clone()]) && since(r, saved) == "The song now has lyrics."
+    let with_words = r.m.song.save()
+    assert r.m.song.set_lyrics([session.LyricLine { chords: [session.LineChord { at: 5, name: "Am" }], ..line.clone() }])
+    assert since(r, with_words) == "The chords above the lyrics are different."
+    let then = session.Session.new()
+    assert (try { then.load(std.bytes.of_str(with_words))?; true } catch { session.LoadError { .. } => false })
+    let said = differences(then, r.m.song)
+    assert said.len() == 1 && said[0].place == .Some((16.0, 16.0))
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Sing it", ..line.clone() }]) && since(r, with_words) == "The lyrics are different."
+    assert r.m.song.set_lyrics([session.LyricLine { beat: .Some(20.0), ..line.clone() }]) && since(r, with_words) == "Lines of the lyrics begin at other times."
+}
+
 test "many clips are counted" {
     let r = Rig.new()
     let saved = r.m.song.save()
