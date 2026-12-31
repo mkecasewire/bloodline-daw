@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { createServer, request } = require('node:http')
-const { once } = require('node:events')
+const { EventEmitter, once } = require('node:events')
 const { createHash } = require('node:crypto')
 const { mkdtempSync, rmSync, readFileSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
-const { NsisUpdater, AppImageUpdater, DebUpdater } = require('electron-updater')
+const { NsisUpdater, AppImageUpdater, DebUpdater, MacUpdater } = require('electron-updater')
 const { ElectronHttpExecutor } = require('electron-updater/out/electronHttpExecutor')
 const { configure, packageKind } = require('./updates.cjs')
 
@@ -141,4 +141,63 @@ test('Linux reads only latest-linux.yml, verifies the AppImage and leaves Debian
   assert.equal(readFileSync(current, 'utf8'), 'previous version')
   app.close(true)
   assert.deepEqual(readFileSync(current), image)
+})
+
+test('a Mac reads only latest-mac.yml, offers a newer version alone and opens nothing but the release page', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'bloodline-mac-'))
+  // The updater for the Mac listens to the one in Electron, which a test in Node lacks.
+  const electron = require.resolve('electron'), before = require.cache[electron]
+  require.cache[electron] = { id: electron, loaded: true, exports: { autoUpdater: new EventEmitter() } }
+  t.after(() => {
+    if (before) require.cache[electron] = before
+    else delete require.cache[electron]
+    rmSync(folder, { recursive: true, force: true })
+  })
+  assert.equal(packageKind(true, 'darwin', folder), 'mac')
+  assert.equal(packageKind(false, 'darwin', folder), null)
+
+  const sha512 = createHash('sha512').update('disk image').digest('base64')
+  const manifest = (version, urls = [`Bloodline-${version}-mac.dmg`], sum = sha512) =>
+    JSON.stringify({ version, files: urls.map(url => ({ url, sha512: sum })) })
+  let served
+  const requests = [], pages = []
+  const server = createServer((req, res) => {
+    requests.push(req.url.split('?')[0])
+    if (served === undefined) res.writeHead(404).end()
+    else res.end(served)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const updater = new MacUpdater(null, {
+    version: '0.1.1', isPackaged: true, whenReady: async () => {},
+    userDataPath: folder, baseCachePath: folder, appUpdateConfigPath: join(__dirname, 'package.json'),
+  })
+  updater.logger = null
+  updater._testOnlyOptions = { platform: 'darwin' }
+  updater.httpExecutor = new ElectronHttpExecutor()
+  updater.httpExecutor.createRequest = (opts, callback) => request({ ...opts, agent: false }, callback)
+  updater.downloadUpdate = updater.quitAndInstall = () => assert.fail('the program replaces nothing on a Mac')
+  const handlers = {}
+  const close = configure((key, work) => { handlers[key] = work }, updater, `http://127.0.0.1:${server.address().port}/`, 'mac', url => pages.push(url))
+
+  for (const version of ['0.1.0', '0.1.1']) {
+    served = manifest(version)
+    assert.deepEqual(await handlers.checkUpdate(), {})
+  }
+  const dmg = 'Bloodline-0.1.2-mac.dmg'
+  for (served of [
+    undefined, '', '<html>', '{', manifest('new'), manifest('0.1.2', []), manifest('0.1.2', [dmg], ''), manifest('0.1.2', [dmg, dmg]),
+    ...['Bloodline-0.1.1-mac.dmg', 'https://example.com/' + dmg, '../' + dmg, 'Bloodline-0.1.2-mac.zip', 'Bloodline-Setup-0.1.2.exe', 'Bloodline-0.1.2-x86_64.AppImage'].map(url => manifest('0.1.2', [url])),
+  ]) await assert.rejects(handlers.checkUpdate(), undefined, served)
+  await assert.rejects(handlers.downloadUpdate('0.1.2'), /again/)
+
+  served = manifest('0.1.2')
+  assert.deepEqual(await handlers.checkUpdate(), { version: '0.1.2', page: 'mac' })
+  assert.deepEqual(pages, [])
+  await assert.rejects(handlers.downloadUpdate('https://example.com/'), /again/)
+  assert.deepEqual(await handlers.downloadUpdate('0.1.2'), { page: 'mac' })
+  close(true)
+  assert.deepEqual(pages, ['https://github.com/mkecasewire/bloodline-daw/releases/tag/app'])
+  assert.ok(requests.every(path => path === '/latest-mac.yml'))
 })

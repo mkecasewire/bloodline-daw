@@ -58,7 +58,7 @@ on that edge. For a click in the middle of a recording, see [Repair a click by d
 and keep the page in view while recording.
 
 If it breaks up in many places, the computer may have too much to do.
-Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
+Press **Play**, then right-click a track and choose **Freeze and flatten** › [What is heavy?](app).
 You can also click the message about fewer voices or [effects](words.md#effect) being turned off.
 
 - **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
@@ -109,6 +109,11 @@ If you have an audio interface, its ASIO driver can shorten the time between a k
 - Below them you see about how long the sound takes, from a key and from an input to your ear. Bloodline works this out from what the
   driver says.
 - **Play a test tone** plays one second through whatever is chosen.
+
+If the interface has more than two outputs, the singer or the stage can have a pair of their own. In [Second output…](app), choose another pair, such as
+**Outputs 3 and 4**. It gets the click and what you mark **Listen first**, or the whole mix with them, exactly in time with Main. An
+export never has any of it. Choosing another pair stops the song. While the driver plays, only its own outputs can be the second output, and
+**Talk to the band** does not work.
 
 The first time, the companion asks in its own window whether pages may hear the inputs. If you say no, the driver only plays.
 

@@ -257,6 +257,8 @@ pub struct Session {
     priv again: Option<Sample> = .None
     // Samples and lists of notes share one id sequence.
     priv next_sample: u32
+    // Recordings that the app made for a step that may be taken back; see `note_made`. Kept with the steps, not in the song.
+    priv made: Vec<u32> = []
     priv lists: Vec<NoteList> = []
     // See `keep_curves`.
     priv curves: Vec<KeptCurves> = []
@@ -265,6 +267,8 @@ pub struct Session {
     priv redos: Vec<UndoStep>
     // Running sum of `weight` across `undos`, avoiding an O(history) rescan on every edit.
     priv history_weight: u64 = 0
+    // How many steps the history has dropped, so that a place in it can be told.
+    priv dropped: u64 = 0
     // The long plugin settings of the project and its history; see `settings.blood`.
     priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
@@ -415,10 +419,11 @@ pub fn Clip.inside(c: Clip, beat: f64, bpm: Tempo) -> f64 {
     if c.tempo == 0.0 { bpm.between(c.start, beat) } else { (beat - c.start) * (60.0 / c.tempo) }
 }
 
-/// The beat the last clip ends on; 0 without clips.
+/// The beat the last clip ends on, or the last chord if a guitar strums them; 0 without either.
 pub fn Project.length(p: Project) -> f64 {
     let end: f64 = 0.0
     for c in p.clips { end = std.f64.max(end, c.end(p.bpm)) }
+    if strummed_beats(p, p.tracks) is .Some((_, to)) { end = std.f64.max(end, to) }
     end
 }
 
@@ -671,6 +676,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
 }
 
 priv fn clear_history(mut s: Session) {
+    s.dropped += s.undos.len()
     s.undos.clear()
     s.redos.clear()
     s.history_weight = 0
@@ -680,6 +686,7 @@ priv fn drop_oldest_undo(mut s: Session) {
     if s.undos.is_empty() { return }
     s.history_weight = std.u64.saturating_sub(s.history_weight, s.undos[0].weight)
     s.undos.drop_front(1)
+    s.dropped += 1
 }
 
 // Joins the last recorded undo step into the one before it (used by `write_moves` for same-pass coalescing).
@@ -1642,7 +1649,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
         for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
-    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) })) { chord_points(p) } else { [] }
+    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) || strums_song(t) })) { chord_points(p) } else { [] }
     if !harmony.is_empty() { lanes.push(LaneRow { row: [0.0, tracks.to_f64(), 4.0], points: harmony.view_of() }) }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }

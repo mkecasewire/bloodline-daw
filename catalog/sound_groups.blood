@@ -62,6 +62,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         EKEYS => if index < preset_count(EKEYS) { "Keys" } else { "" }
         PATCHWORK => placed(IN_PATCHWORK, index)
         PIANOFORTE => if index < preset_count(PIANOFORTE) { "Keys" } else { "" }
+        STRUMMED => placed(IN_STRUMMED, index)
         BASSGUITAR => if index < preset_count(BASSGUITAR) { "Bass" } else { "" }
         PIPES => if index < preset_count(PIPES) { "Keys" } else { "" }
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }

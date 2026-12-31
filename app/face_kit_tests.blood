@@ -39,3 +39,32 @@ test "acoustic kit face plays every piece, reaches every setting and edits the s
         r.redraw()
     }
 }
+
+test "acoustic kit face paints the chosen drum, panel headings and overhead hint" {
+    let (w, h) = KIT_FACE
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kit") ?? 0
+    let device = r.m.song.set_instrument(track, catalog.ACOUSTIC_KIT) ?? 0
+    let dock = Dock { track, device, instrument: true }
+    r.m.dock = .Some(dock)
+    r.m.face = FaceNow { front: true, device }
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    let p = KIT_PIECES[kit_chosen(dock)]
+    let text = painted_text(r)
+    for wanted in [
+        p.name,
+        "MIDI key ${catalog.DRUM_FIRST + dock.pad}",
+        "WHOLE KIT",
+        "SNARE & HAT",
+        "MICROPHONES",
+        "Drag the overheads up or down",
+        "RESPONSE",
+        "kit-mics-1 0",
+    ] {
+        assert text.contains(wanted)
+    }
+}
+

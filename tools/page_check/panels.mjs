@@ -177,7 +177,7 @@ const earlierExport = `new Promise((done) => {
 })`
 
 /** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
-export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth', 'Patchwork']
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth', 'Patchwork']
 
 export const PANELS = [
   panel('arrangement'),
@@ -312,11 +312,20 @@ export const PANELS = [
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'second output with a driver', open: ['Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
   { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
+  panel('talk to the band', 'Talk to the band…'),
+  panel('mix as a sheet', 'Mix as a sheet…'),
+  panel('even out the speakers', 'Even out the speakers…'),
+  panel('write as tablature', audio, 'Write as tablature…'),
+  panel('time at the start of the video', 'Time at the start of the video…'),
   panel('file of settings', { run: settingsFile }),
   { name: 'going back to the settings from before', open: [{ run: settingsFile }, { run: inSettingsPanel('Bring in') }, 'Go back to the settings from before a file…'], after: [{ run: `document.getElementById('settings-file')?.close()` }, 'Go back to the settings from before a file…', { run: inSettingsPanel('Go back') }] },
+  panel('my chains', 'My chains…'),
+  panel('chain of commands', 'My chains…', { click: 'Change Get ready to export' }),
+  { name: 'taking the next steps', open: ['Take the next steps as a chain', 'Add return'], after: ['Take the next steps as a chain', { click: 'Leave it' }, undo] },
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
@@ -401,6 +410,7 @@ export const PANELS = [
   { name: 'instrument Kick maker, level', open: [...instrument('Kick maker').open, { click: 'Level curve' }] },
   { name: 'instrument Kick maker, where to', open: [...instrument('Kick maker').open, 'Kick to Sampler, drum pad or My sounds…'] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
+  { name: 'instrument Drum machine, levels of layers', open: [...instrument('Drum machine').open, 'Level, pan and tune of the layers…'] },
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
   { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },
@@ -451,7 +461,7 @@ export const PANELS = [
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'String section', 'Pipe organ'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Pipe organ'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument Patchwork, a patch', open: [...instrument('Patchwork').open, { click: 'Next' }, { click: 'Next' }, { click: 'Box 3' }] },

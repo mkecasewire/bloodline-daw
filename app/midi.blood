@@ -290,7 +290,7 @@ priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
     }
 }
 
-/// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, selected clips shift by whole bars.
+/// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, as sheet music has them, selected clips shift by whole bars, and a song begins with bar 1.
 pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Song {
     let (song, _, _) = m.midi_parts(scope, whole_bars)
     song
@@ -314,6 +314,15 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
         if whole_bars && from < session.MAX_BEATS {
             from = p.beats_per_bar.beat_of(std.f64.floor(p.beats_per_bar.bars(from) + 0.000001))
         }
+    }
+    // Sheet music of a song begins with bar 1, or with the bar of the first note if that comes earlier, as an upbeat does.
+    if whole_bars && !(scope is .Clips) && p.beats_per_bar.one() > 0 {
+        from = p.beats_per_bar.beat_of(p.beats_per_bar.one().to_f64())
+        for c in p.clips {
+            if c.start >= from || c.mute.is_some() || (scope is .Track { id } && id != c.track) || !m.song.holds_notes(c) { continue }
+            for n in m.song.placed_notes(c) { from = std.f64.min(from, n.start) }
+        }
+        from = p.beats_per_bar.beat_of(std.f64.floor(p.beats_per_bar.bars(from) + 0.000001))
     }
     write_time(p, from, mut song)
     let voices: u8 = 0
@@ -380,6 +389,9 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
     let song = spread_fingers(m.song, m.midi_song(scope, false))
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     let words = if scope is .Song { m.write_words(mut song) } else { "" }
+    // There is no number of a bar in the file, only a marker.
+    let count = if scope is .Clips { "" } else { m.counts_otherwise("A MIDI file") }
+    if !count.is_empty() { song.markers.push(midi.Text { beat: m.bars().beat_of(m.bars().one().to_f64()), text: BAR_ONE_MARK }) }
     match midi.write(song) {
         .Ok(file) => {
             m.notice = m.chance_note(scope)
@@ -387,9 +399,7 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
             if file.repairs.view_of().any({ r => r == .Overlap }) {
                 m.notice = "Some notes were shortened: a MIDI file has 16 channels, and tracks that share one also share its keys."
             }
-            // There is no number of a bar in the file.
-            let one = m.bars().one()
-            if one > 0 && !(scope is .Clips) { m.notice = "${m.notice} A MIDI file counts from the start of the song: bar 1 is bar ${one + 1} there.".trim().clone() }
+            m.notice = "${m.notice} $count".trim().clone()
             m.notice = "${m.notice}$words".trim().clone()
             m.midi_file = move file.bytes
             m.ask(SAVE_MIDI, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })

@@ -53,6 +53,7 @@ export const ACCEPTED = {
   'Drip Synth: Bamboo rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Data rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Vinyl noise': { least: -26.1, why: CHORDS },
+  'Strummed guitar: Hand on the bridge': { least: -22, why: 'damped strings end so soon that a chord reaches full level first' },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
@@ -166,7 +167,7 @@ function openPlayer() {
       player.begin(100 + i, sides.length, sides[0].length)
       for (let at = 0; at < sides[0].length; at += 16384) player.write(100 + i, at, sides.map((side) => side.subarray(at, at + 16384)))
     })
-    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE, ...(kind === DRIP && { endSec: end + DRIP_REST, leastSec: end, ringOut: true }) })
+    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE, ...(kind === DRIP && { maxFrames: Math.max(most, end + DRIP_REST) * RATE, endSec: end + DRIP_REST, leastSec: end, ringOut: true }) })
     return [0, 1].map((side) => {
       const all = new Float32Array(mix.blocks.reduce((sum, block) => sum + block[side].length, 0))
       let at = 0

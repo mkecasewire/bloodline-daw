@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createTuner } from './tuner.js'
-import { readingTime, followPitch } from './sing-pitch.js'
+import { openSinging, readingTime, followPitch } from './sing-pitch.js'
 
 test('a voice 30 cents flat lands within 20 ms of its note after input and output delay', t => {
   const sampleRate = 48000
@@ -40,4 +40,19 @@ test('hints wait for half a second and the three worst places are distinct', () 
     for (let i = 0; i < 10; i++) sing(at + i / 20, cents)
   }
   assert.deepEqual(guide.worst.map(p => p.cents), [-50, 40, -30])
+})
+
+test('opening the panel leaves the keys with the song, so that Space plays', t => {
+  const part = () => ({ style: {}, append() {}, remove() {}, setAttribute() {}, querySelector: part })
+  const surface = { focus() { document.activeElement = surface } }
+  const panel = { ...part(), show() { document.activeElement = 'Close' } }
+  const page = { document: { activeElement: surface, body: part(), createElement: () => panel }, addEventListener() {} }
+  for (const [name, value] of Object.entries(page)) {
+    const before = globalThis[name]
+    globalThis[name] = value
+    t.after(() => { globalThis[name] = before })
+  }
+  const app = { app_sing_guides: () => 0 }
+  openSinging({ ui: { handle: 1, exports: app }, store: { song: () => 1 } })
+  assert.equal(document.activeElement, surface)
 })

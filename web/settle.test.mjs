@@ -38,3 +38,44 @@ test('moving clips follow at once when the focus moves, and go when none is in v
   time += 16
   assert.deepEqual(settled([button], 2n), [button])
 })
+
+test('all of the page waits while a view scrolls, also on a slow computer', () => {
+  let time = 0
+  const waits = []
+  const settled = settling((ms) => waits.push(ms), () => time)
+  const page = (y, more = []) => [button, ...Array.from({ length: 10 }, (_, i) => ({ ...button, id: BigInt(20 + i), rect: [0, y + 20 * i, 9, 9] })), ...more]
+  const at = (y, focus = 0n, more) => settled(page(y, more), focus)[1].rect[1]
+  at(0)
+  time = 1000
+  assert.equal(at(5), 5, 'one change is shown at once')
+  for (const y of [7, 8, 10]) {
+    time += 200
+    assert.equal(at(y), y)
+  }
+  time += 200
+  assert.equal(at(15), 10, 'a picture takes longer than the usual wait')
+  assert.deepEqual(waits, [600])
+  assert.equal(at(15, 22n), 15, 'the focus is never late')
+  time += 200
+  assert.equal(at(20, 22n), 20, 'nor what has it')
+  time += 200
+  at(25)
+  time += 16
+  assert.equal(at(30), 25)
+  assert.equal(at(35, 0n, [{ ...button, id: 99n, flags: 128 }]), 35, 'nor a menu')
+  time += 700
+  assert.equal(at(40), 40, 'nothing waits after a rest')
+})
+
+test('a few controls that change are shown at once', () => {
+  let time = 0
+  const settled = settling(() => assert.fail('nothing waits'), () => time)
+  for (let i = 0; i < 9; i++) assert.equal(settled([button, { ...end, rect: [i, 0, 9, 9] }], 0n)[1].rect[0], i, String(time += 16))
+})
+
+test('controls that go to different places are shown at once', () => {
+  let time = 0
+  const settled = settling(() => assert.fail('nothing waits'), () => time)
+  const page = (by) => Array.from({ length: 12 }, (_, i) => ({ ...button, id: BigInt(i), rect: [i * by, 0, 9, 9] }))
+  for (let by = 1; by < 6; by++) assert.equal(settled(page(by), 0n)[3].rect[0], 3 * by, String(time += 16))
+})

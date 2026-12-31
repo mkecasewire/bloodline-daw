@@ -52,6 +52,14 @@ pub fn Model.show_references(mut m: Model, json: [u8]) -> bool {
     true
 }
 
+/// Whether dropped files should go to the listening library.
+@export("app_reference_takes")
+pub fn app_reference_takes(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.menu is .References
+}
+
 /// Updates the reference song names and monitor settings without touching the project.
 @export("app_references")
 pub fn app_references(handle: u64, json: [u8]) -> bool {
