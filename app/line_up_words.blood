@@ -129,7 +129,6 @@ pub fn Model.on_words(mut m: Model, msg: WordsMsg) {
     // Every message closes the menu, so it opens again here.
     if m.words.clips.is_empty() { return }
     m.menu = .Words
-    if !m.trying_words() { quiet_words(mut m) }
     m.stale = true
     let count = m.words.clips.len()
     match msg {
@@ -172,7 +171,7 @@ priv fn open_words(mut m: Model) {
 
 // Asks for new recordings in place of those there are. A song that plays goes on with the doubles as they were until then.
 priv fn make_words(mut m: Model) {
-    if m.words.trial.is_some() { let _ = m.song.restart() }
+    if m.trying_words() { let _ = m.song.restart() }
     drop_words(mut m)
     m.words.state = .Working
     m.words.progress = 0.0
@@ -215,6 +214,7 @@ priv fn try_words(mut m: Model) {
 
 priv fn hear_words(mut m: Model, after: bool) {
     if m.words.trial == .Some(after) { quiet_words(mut m); return }
+    if !m.trying_words() { quiet_words(mut m) }
     if m.taking() { m.notice = stop_first("listen to the doubles"); return }
     if after && !(m.words.state is .Ready) { return }
     let playing = m.words.trial.is_some() && m.clock.playing
