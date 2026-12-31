@@ -6,11 +6,6 @@ namespace drip
 
 const VOICES: u64 = 12
 
-/// How many sixteenths off the song is elsewhere, and how many are only rounding.
-const JUMP: f64 = 0.05
-
-const ROUNDING: f64 = 0.000001
-
 pub struct Engine {
     sr: f32 = 0.0,
     clock: u32 = 0,
@@ -311,6 +306,11 @@ fn Engine.on_step(mut e: Engine, step: i64) {
     }
 }
 
+/// How many sixteenths off the song is elsewhere, and how many are only rounding.
+const JUMP: f64 = 0.05
+
+const ROUNDING: f64 = 0.000001
+
 /// Follows a host's transport. `quarters` is its position in quarter notes.
 pub fn Engine.transport(mut e: Engine, bpm: f64, playing: i32, quarters: f64) {
     e.host_bpm = bpm
@@ -468,7 +468,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         trem: 1.0 - p[P_TREM] * (0.5 + 0.5 * wave) * 0.85,
         gated: amp_mode == 1 || amp_mode == 3,
         flip: if amp_mode >= 2 { -1.0 } else { 1.0 },
-        tempo,
+        sixteenth: 15.0 / e.bpm(),
         fourth: p[P_NOISE],
     }
 }

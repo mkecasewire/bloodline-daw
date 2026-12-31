@@ -133,8 +133,8 @@ pub struct Block {
     /// 1 when the key alone opens the sound, and -1 when the envelope closes the filter.
     gated: bool = false,
     flip: f32 = 0.0,
-    /// Sixteenth notes in a second.
-    tempo: f64 = 0.0,
+    /// Seconds of a sixteenth note.
+    sixteenth: f32 = 0.0,
     /// How loud the fourth layer of a wave voice is.
     fourth: f32 = 0.0,
 }
@@ -362,8 +362,8 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         semis += TRILLS[b.trill.to_u64()][at.to_u64()]
     }
     v.time = std.f32.min(v.time + b.dt, 600.0)
-    v.steps += b.dt.to_f64() * b.tempo
     v.slide = v.slide * std.f32.exp2(FALL * b.dt / b.fall)
+    v.steps += (b.dt / b.sixteenth).to_f64()
     let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
     let loudest = 0.0
 
@@ -464,7 +464,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
     }
     if w.on == 1 && uses_filter {
-        let heard = render_waves(mut v, w, t, b, semis, glass, mut left, mut right)
+        let heard = render_waves(mut v, w, t, b, semis, b.sixteenth, glass, mut left, mut right)
         for i in 0..b.n {
             left[i] += glass[i] * (1.0 - b.blend)
             right[i] += glass[i] * (1.0 - b.blend)

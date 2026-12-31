@@ -502,7 +502,7 @@ fn Strand.strike(mut s: Strand, k: Stuff, vel: f32, wave: i32, again: bool) {
 }
 
 /// Renders the layers of a voice through its filter, into both sides. Returns how loud it was.
-fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, glass: [f32; 16], mut left: [f32; 16], mut right: [f32; 16]) -> f32 {
+fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, step: f32, glass: [f32; 16], mut left: [f32; 16], mut right: [f32; 16]) -> f32 {
     let l: [f32; 16] = [0.0; 16]
     let r: [f32; 16] = [0.0; 16]
     let n = b.n.to_f32()
@@ -525,7 +525,7 @@ fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, glass: 
             s.wait = layer.again.to_f64()
             s.strike(kind, v.vel, layer.wave, layer.again > 0.0)
         } else if layer.again > 0.0 {
-            s.wait -= b.dt.to_f64() * b.tempo
+            s.wait -= (b.dt / step).to_f64()
             if s.wait <= 0.0 {
                 s.wait += layer.again.to_f64()
                 s.strike(kind, v.vel, layer.wave, true)
