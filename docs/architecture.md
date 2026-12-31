@@ -2247,7 +2247,8 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   `setting_switch_name` ("Compressor, auto gain") and `device_switch` for effects. Tests find them with `switch_of`.
 - `step_app` (`app/focus_return.blood`) gives the focus back after Escape or a button named "Close…", "Cancel" or "Done": to the
   control that opened the panel, or to the one that lay closest to it. A panel needs nothing for that. Where a message moves
-  the focus itself, that counts.
+  the focus itself, that counts. What a click beside the panel gave the focus does not keep it, and `Model.follow_dock` opens nothing.
+- After a press on a place without a control, Tab goes on from the closest one (`web/blood-ui/from-here.js`).
 - A panel that stays open beside others uses `close_button`, whose name says what it closes.
 - Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
   work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
@@ -4214,8 +4215,10 @@ person last reached the end of the page or pressed **Mark all as seen**; it begi
 Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
 mixer and the clip are in `app/explain.blood`. While **Explain** is on, the status bar shows the text of the control under the
 pointer or the keyboard, and the control has it as its description. The bar is two lines high while the effects, an instrument,
-the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`. The host keeps the
-choice in the setting `explain`; it is on until somebody turns it off.
+the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`, and one in
+the title of a panel with `teach_title` (`app/explain_title.blood`), which adds the keys that its command has now. The tests list the
+other controls that still say nothing; these lists may only get shorter. The host keeps the choice in the setting `explain`; it is on
+until somebody turns it off.
 
 Some settings do nothing until another one has a certain value: the vowel while it moves by itself, the rate of an LFO that
 follows the song. `catalog/waits.blood` has a table of them. Such a control is paler but can still be moved, its automation,

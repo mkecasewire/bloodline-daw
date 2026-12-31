@@ -795,6 +795,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
+    // A clip that was clicked has the keyboard, so that Tab goes on from there.
+    if d.grab.clip() is .Some(id) && !m.launch.open && m.is_picked(id) { m.access.focus = .Some(clip_element(id)) }
 }
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {

@@ -1,0 +1,17 @@
+// Bloodline: a press on a place without a control leaves the keyboard with the whole surface. Tab then goes on from that
+// place, as on any page, and not from the first control.
+
+/**
+ * The control from which Tab goes on after a press at `x`, `y`: the closest one. `lands` tells that it is itself the next one
+ * in the direction of the key, `back` with Shift. `rects` are `[left, top, width, height]`. Null without controls.
+ */
+export function fromHere(rects, x, y, back) {
+  let at = -1, least = Infinity
+  rects.forEach(([left, top, w, h], i) => {
+    const far = Math.hypot(Math.max(left - x, 0, x - left - w), Math.max(top - y, 0, y - top - h))
+    if (far < least) [at, least] = [i, far]
+  })
+  if (at < 0) return null
+  const [left, top] = rects[at]
+  return { at, lands: (left > x || top > y) !== back }
+}

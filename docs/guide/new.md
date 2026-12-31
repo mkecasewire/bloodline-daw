@@ -1068,8 +1068,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).
-- **Ask what a knob does.** Point at a control, and the line at the bottom says what you hear when it goes up.
-  **Explain** at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
+- **Ask what a knob or button does.** Point at a control, and the line at the bottom says what you hear when it goes up.
+  The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
+  at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or

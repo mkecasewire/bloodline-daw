@@ -83,3 +83,54 @@ test "two panels beside each other say what their buttons close" {
     r.redraw()
     assert r.controls("Close the effects").len() == 1 && r.controls("Close the drummer").len() == 1 && r.controls("Close").is_empty()
 }
+
+// Clicks the name of the first clip of a track, which lies beside the open panel.
+priv fn click_first_clip(mut r: Rig, track: u64) -> str {
+    let id = r.m.song.project().tracks[track].id
+    let .Some(i) = r.m.song.project().clips.find_index({ c => c.track == id }) else { return "" }
+    let label = r.m.clip_label(r.m.song.project().clips[i])
+    let (x, y, _, _) = r.control(label)
+    r.click(0, x + 12.0, y + 6.0)
+    label
+}
+
+test "a click beside an open panel gives the focus to the clip there, and Tab goes on from it" {
+    let r = effects_rig()
+    let clip = click_first_clip(mut r, 0)
+    assert r.m.dock.is_some() && !clip.is_empty() && focused_name(r) == clip
+    // The keys that work everywhere still do.
+    r.key(0, 32.0)
+    assert r.m.clock.playing && focused_name(r) == clip
+    r.key(0, 32.0)
+    let at = r.s.controls.view_of().find_index({ n => n.id == r.s.win.focused().bits }) ?? 0
+    let next = r.s.controls[at + 1].id
+    r.key(0, 9.0)
+    assert r.s.win.focused().bits == next
+}
+
+test "Escape after a click beside the panel returns to the button that opened it" {
+    let r = effects_rig()
+    let _ = click_first_clip(mut r, 1)
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && focused_name(r) == "Effects of A"
+    // Also when the panel went along to the track that was clicked, but not when a button there turned it.
+    r.click_on(0, "Effects of A")
+    r.click_on(0, "B")
+    assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[1].id
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && focused_name(r) == "Effects of A"
+    r.click_on(0, "Effects of A")
+    r.click_on(0, "Effects of B")
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && focused_name(r) == "Effects of B"
+}
+
+test "Escape after a click beside the panel goes to a neighbour when the button that opened it is gone" {
+    let r = effects_rig()
+    let clip = click_first_clip(mut r, 1)
+    assert r.m.song.delete_track(r.m.song.project().tracks[0].id)
+    r.redraw()
+    r.key(0, 27.0)
+    let now = focused_name(r)
+    assert !now.is_empty() && now != clip && now != "Effects of A"
+}
