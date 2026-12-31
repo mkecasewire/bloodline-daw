@@ -2347,13 +2347,15 @@ test "every track on its own is a choice of the export dialog, and the format of
     let (one, _) = r.m.export_expected_bytes()
     r.click_on(0, "FLAC")
     r.click_on(0, "Every track on its own")
-    // Stereo 24-bit WAV files, one for each track that is heard.
-    assert r.controls("FLAC").is_empty() && r.controls("Off").is_empty()
+    // Stereo files in the format of the mix, one for each track that is heard.
+    assert r.m.export_effective_format() is .Flac && r.controls("Also WAV").is_empty() && r.controls("Off").is_empty()
+    r.click_on(0, "WAV")
     let files = r.m.export_files()
     assert files == r.m.song.project().tracks.len() && r.m.export_expected_bytes() == (one * files, false)
     let first = r.m.song.project().tracks[0].id
     assert r.m.song.set_track_mute(first, true)
     assert r.m.export_files() == files - 1
+    r.click_on(0, "FLAC")
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
