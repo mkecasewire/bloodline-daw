@@ -145,6 +145,7 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  pluginPreset: 256,
   alignStart: 109,
   alignCancel: 110,
   alignDone: 111,
@@ -1735,6 +1736,8 @@ function perform(effect, argument) {
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
       return settle(plugins.scan())
+    case EFFECT.pluginPreset:
+      return settle(plugins.preset(argument, mySounds, pluginTracks))
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
       return settle(plugins.find())
