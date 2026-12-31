@@ -55,6 +55,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DELAY => 2
         VOLUME_SHAPE => 2
         LIMITER => 2
+        TAPS => 4
         _ => 1
     }
 }

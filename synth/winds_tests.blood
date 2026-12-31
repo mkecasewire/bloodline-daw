@@ -37,7 +37,7 @@ test "every key of every model is within five cents of its pitch" {
 
 test "every starting sound is heard within 60 ms and is as loud as those of the Synth" {
     for index in 0..catalog.preset_count(WINDS) {
-        let p = catalog.preset(WINDS, index) ?? catalog.Preset { name: "", values: [] }
+        let p = catalog.first_preset(WINDS, index) ?? catalog.Preset { name: "", values: [] }
         let i = make(WINDS, 48_000.0)
         for k in 0..param_count(WINDS) { assert i.set(k, p.values[k.to_u64()]) }
         let many = p.values[catalog.WINDS_VOICES.to_u64()] > 1.0

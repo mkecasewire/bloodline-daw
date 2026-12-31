@@ -60,7 +60,7 @@ test "accordion harmonica dips with the wheel and a written chord keeps its soun
 test "accordion starting sounds play a chord at a useful level" {
     let outliers: Vec<u32> = []
     for index in 0..catalog.preset_count(REEDBOX) {
-        let .Some(p) = catalog.preset(REEDBOX, index) else { assert false; return }
+        let .Some(p) = catalog.first_preset(REEDBOX, index) else { assert false; return }
         let i = make(REEDBOX, 48000.0)
         for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
         for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }

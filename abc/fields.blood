@@ -1,0 +1,176 @@
+/// The fields of a tune: metre, note length, tempo, key and voices.
+namespace abc
+
+/// A time signature. Without a numerator the time is free.
+@derive(Copy, Eq)
+struct Meter { top: u64 = 0, bottom: u64 = 4 }
+
+fn Meter.ticks(m: Meter) -> u64 { m.top * WHOLE / m.bottom }
+
+/// A key signature: the letters that it raises or lowers, from C to B, and how many sharps it has. Flats count below zero.
+@derive(Copy)
+priv struct Signs { alters: [i32; 7] = [0; 7], sharps: i32 = 0, key: Option<Key> = .None }
+
+priv const MODES: [(str, Mode, i32); 9] = [
+    ("maj", .Major, 0), ("ion", .Major, 0), ("min", .Minor, -3), ("aeo", .Minor, -3), ("dor", .Dorian, -2), ("phr", .Phrygian, -4)
+    ("lyd", .Lydian, 1), ("mix", .Mixolydian, -1), ("loc", .Locrian, -5),
+]
+// The letters from C to B: their semitones, and their places in the order in which sharps are added.
+priv const STEPS: [i32; 7] = [0, 2, 4, 5, 7, 9, 11]
+priv const FIFTHS: [i32; 7] = [1, 3, 5, 0, 2, 4, 6]
+
+// C is 0 and B is 6, in either case.
+priv fn letter_of(c: u8) -> Option<u64> {
+    match c { 'C' | 'c' => .Some(0), 'D' | 'd' => .Some(1), 'E' | 'e' => .Some(2), 'F' | 'f' => .Some(3), 'G' | 'g' => .Some(4), 'A' | 'a' => .Some(5), 'B' | 'b' => .Some(6), _ => .None }
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+// A number made only of digits, up to `MAX_NUMBER`.
+priv fn number_of(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.is_empty() || t.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..t.len() {
+        if !is_digit(t.byte(i)) { return .None }
+        n = n * 10 + (t.byte(i) - '0').to_u64()
+    }
+    if n > MAX_NUMBER { .None } else { .Some(n) }
+}
+
+// A fraction such as "3/8", or a whole number.
+priv fn fraction_of(text: str) -> Option<(u64, u64)> {
+    let parts = text.split("/")
+    if parts.len() > 2 { return .None }
+    let .Some(top) = number_of(parts[0]) else { return .None }
+    let bottom = if parts.len() == 2 { number_of(parts[1]) ?? 0 } else { 1 }
+    if top == 0 || bottom == 0 { .None } else { .Some((top, bottom)) }
+}
+
+// "6/8", "C", "C|", "none" and sums such as "(2+3)/8".
+priv fn meter_of(text: str) -> Option<Meter> {
+    match text.trim() {
+        "C" => return .Some(Meter { top: 4, bottom: 4 })
+        "C|" => return .Some(Meter { top: 2, bottom: 2 })
+        "none" | "" => return .Some(Meter {})
+        _ => ()
+    }
+    let parts = text.replace("(", "").replace(")", "").split("/")
+    if parts.len() != 2 { return .None }
+    let top: u64 = 0
+    for x in parts[0].split("+") { top += number_of(x) ?? return .None }
+    let bottom = number_of(parts[1]) ?? return .None
+    if top == 0 || top > 64 || !(bottom is 1 | 2 | 4 | 8 | 16 | 32 | 64) { .None } else { .Some(Meter { top, bottom }) }
+}
+
+// Without a length of its own, a note is a sixteenth in short bars and an eighth in others.
+priv fn usual_length(m: Meter) -> u64 { if m.top > 0 && m.ticks() < WHOLE * 3 / 4 { WHOLE / 16 } else { WHOLE / 8 } }
+
+priv fn length_of(text: str) -> Option<u64> {
+    let (top, bottom) = fraction_of(text) ?? return .None
+    if top > 8 || bottom > 512 { return .None }
+    let ticks = WHOLE * top / bottom
+    if ticks == 0 { .None } else { .Some(ticks) }
+}
+
+// Quarter notes per minute. `unit` counts for the old form with only a number. `.None` for words alone.
+priv fn tempo_of(text: str, unit: u64) -> Option<f64> {
+    let (out, quoted) = ("", false)
+    for c in text.chars() { if c == '"' { quoted = !quoted; out.push(" ") } else if !quoted { out.push_char(c) } }
+    let parts = out.split("=")
+    if parts.len() > 2 { return .None }
+    let rate = std.num.parse_f64(parts[parts.len() - 1].trim()) catch { std.Malformed => return .None }
+    let beat = 0.0f64
+    if parts.len() == 2 {
+        for x in parts[0].split(" ") {
+            if x.is_empty() { continue }
+            let (top, bottom) = fraction_of(x) ?? return .None
+            beat += top.to_f64() * 4.0 / bottom.to_f64()
+        }
+    } else { beat = unit.to_f64() / QUARTER.to_f64() }
+    let bpm = beat * rate
+    if bpm >= 1.0 && bpm <= 5000.0 { .Some(bpm) } else { .None }
+}
+
+priv fn mode_of(word: str) -> Option<(Mode, i32)> {
+    let low = word.lower()
+    if low == "m" { return .Some((.Minor, -3)) }
+    if low.len() < 3 { return .None }
+    for (name, mode, by) in MODES { if low.starts_with(name) { return .Some((mode, by)) } }
+    .None
+}
+
+// The signs of a key such as "Dmix", "F# minor", "Hp" or "D exp _b _e ^f". An unknown one has none.
+priv fn signs_of(text: str) -> Signs {
+    let words = [x.clone() for x in text.split(" ") if !x.is_empty()]
+    let out = Signs {}
+    if words.is_empty() { return out }
+    let first: view str = words[0]
+    let next: u64 = 1
+    if first.starts_with("Hp") { out.alters[3] = 1; out.alters[0] = 1; out.sharps = 2 }
+    else if !first.starts_with("HP") && letter_of(first.byte(0)) is .Some(letter) && first.byte(0) < 'a' {
+        let (used, sharp) = if first.len() > 1 && first.byte(1) == '#' { (2u64, 1i32) } else if first.len() > 1 && first.byte(1) == 'b' { (2u64, -1i32) } else { (1u64, 0i32) }
+        let found = mode_of(first[used..])
+        if used == first.len() && words.len() > 1 { found = mode_of(words[1]); if found.is_some() { next = 2 } }
+        let (mode, by) = found ?? (Mode.Major, 0i32)
+        let plain = words.len() > next && words[next] == "exp"
+        out.key = .Some(Key { tonic: ((STEPS[letter] + sharp + 12) % 12).to_u8(), mode })
+        if !plain {
+            out.sharps = FIFTHS[letter] - 1 + sharp * 7 + by
+            // Each round of seven sharps or flats raises or lowers a letter once more.
+            for i in 0..7u64 { out.alters[i] = (out.sharps - FIFTHS[i] - 1 + 70) / 7 - 9 }
+        }
+    } else { next = 0 }
+    // Single signs change the key, such as "^f".
+    for i in next..words.len() {
+        let w: view str = words[i]
+        let (by, used) = sign_at(w, 0)
+        if used > 0 && used < w.len() && letter_of(w.byte(used)) is .Some(letter) { out.alters[letter] = by }
+    }
+    out
+}
+
+// The accidental at a place, in semitones, and how many characters it takes.
+priv fn sign_at(text: str, at: u64) -> (i32, u64) {
+    let (by, used) = (0i32, 0u64)
+    while at + used < text.len() && used < 2 {
+        match text.byte(at + used) {
+            '^' if by >= 0 => { by += 1 }
+            '_' if by <= 0 => { by -= 1 }
+            '=' if used == 0 => return (0, 1)
+            _ => break
+        }
+        used += 1
+    }
+    (by, used)
+}
+
+// The value of a setting such as `name="Second fiddle"` in a voice or key field.
+priv fn setting(text: str, name: str) -> Option<str> {
+    let word = "$name="
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(word, from) catch { std.NotFound => return .None }
+        let start = at + word.len()
+        from = start
+        if at > 0 && text.byte(at - 1) != ' ' { continue }
+        let quoted = start < text.len() && text.byte(start) == '"'
+        let end = if quoted { text.find_from("\"", start + 1) catch { std.NotFound => text.len() } } else { text.find_from(" ", start) catch { std.NotFound => text.len() } }
+        return .Some(short(text[if quoted { start + 1 } else { start }..end].trim(), MAX_TITLE))
+    }
+}
+
+// How far the player moves what is written, in semitones. `.None` if the field says nothing about it.
+priv fn shift_of(text: str) -> Option<i32> {
+    let by: Option<i32> = .None
+    for (name, size) in [("transpose", 1i64), ("octave", 12)] {
+        let .Some(x) = setting(text, name) else { continue }
+        let n = std.text.parse_i64(x) catch { std.Malformed | std.Overflow => continue }
+        if n.abs() * size <= 60 { by = .Some((by ?? 0) + (n * size).to_i32()) }
+    }
+    for w in text.split(" ") {
+        let clef = w.starts_with("clef=") || ["treble", "alto", "tenor", "bass"].any({ x => w.starts_with(x) })
+        if clef && w.ends_with("+8") { by = .Some((by ?? 0) + 12) } else if clef && w.ends_with("-8") { by = .Some((by ?? 0) - 12) }
+    }
+    by
+}

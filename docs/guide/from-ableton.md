@@ -5,7 +5,7 @@
 This page maps the words and keys you know from Ableton Live to Bloodline, summarises what an
 import brings across, and notes what works differently.
 
-![Open Clip launcher in the project menu for the equivalent of Session View.](from-ableton.png)
+![Open Play and write › Clip launcher in the project menu for the equivalent of Session View.](from-ableton.png)
 
 ## Words
 

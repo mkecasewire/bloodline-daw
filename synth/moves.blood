@@ -22,7 +22,7 @@ pub struct NoteMove {
 
 /// A motion for `Instrument.swap_moves`. `.None` for a setting that all notes share.
 pub fn NoteMove.new(kind: u32, param: u32, shape: u32, beats: f64, depth: f64, seed: u32, values: [f64]) -> Option<NoteMove> {
-    if !catalog.moves_with_notes(kind, param) || shape == catalog.FOLLOW || !catalog.is_motion(shape, beats, depth, values) { return .None }
+    if !catalog.moves_with_notes(kind, param) || shape == catalog.FOLLOW || (catalog.is_played(shape) && !catalog.is_by_note(shape)) || !catalog.is_motion(shape, beats, depth, values) { return .None }
     let .Some(p) = catalog.param(kind, param) else { return .None }
     .Some(NoteMove { param, slider: p.slider(), shape, beats, depth, seed, values: values.to_vec() })
 }
@@ -33,8 +33,46 @@ pub fn Instrument.swap_moves(mut i: Instrument, mut moves: Vec<NoteMove>, bpm: f
     i.values.beat_rate = bpm / 60.0
 }
 
+/// What a motion can know of a note besides its key.
+@derive(Copy)
+struct NoteFacts {
+    velocity: f64 = 0.0
+    luck: u64 = 0
+}
+
+/// Says at which frame of the song, or of its loop, the next note begins, so that it has the same random values each time.
+/// Without this notes are counted.
+pub fn Instrument.starts_at(mut i: Instrument, frame: u64) {
+    // In milliseconds, which are the same at another sample rate. Times on the grid do not fall near the edge of one.
+    i.luck = std.f64.floor(std.f64.min(frame.to_f64() * 1000.0 / i.rate.to_f64(), 1e15) + 0.137).to_u64()
+}
+
+// Remembers a note that starts, for what follows the last one.
+fn Instrument.remember(mut i: Instrument, key: u32, velocity: f64) -> NoteFacts {
+    let hit = NoteFacts { velocity, luck: i.luck }
+    i.last = .Some((key, hit))
+    i.luck = i.luck.wrapping_add(1)
+    hit
+}
+
+/// Forgets the last note, as at the start of the song.
+pub fn Instrument.forget_note(mut i: Instrument) { i.last = .None }
+
+/// Where the hands are for a shape that `catalog.is_played`: a wheel, the pressure or the pedal, whether played now or written
+/// in the song, or the value of the last note. 0 at rest.
+pub fn Instrument.played(i: Instrument, shape: u32, seed: u32) -> f64 {
+    let (a, b) = (i.values.wheels, i.values.written)
+    match shape {
+        catalog.BY_WHEEL => std.f64.max(a.modulation, b.modulation)
+        catalog.BY_PRESSURE => std.f64.max(a.pressure, b.pressure)
+        catalog.BY_PEDAL => i.pressed_pedal
+        catalog.BY_BEND => std.f64.clamp(a.target + b.target, -1.0, 1.0)
+        _ => if i.last is .Some((key, hit)) { catalog.note_value(shape, seed, key, hit.velocity, hit.luck) } else { 0.0 }
+    }
+}
+
 /// Gives the values of a voice whose note is so many ticks old. `leave` takes them back.
-fn Values.enter(mut v: Values, kind: u32, key: u32, age: u64) {
+fn Values.enter(mut v: Values, kind: u32, key: u32, hit: NoteFacts, age: u64) {
     if v.moves.is_empty() { return }
     let beat = age.to_f64() * v.wheels.seconds * v.beat_rate
     for k in 0..v.moves.len() {
@@ -42,7 +80,8 @@ fn Values.enter(mut v: Values, kind: u32, key: u32, age: u64) {
         let shared = v.all[place].now
         v.moves[k].shared = shared
         let seed = v.moves[k].seed.wrapping_add(key.wrapping_mul(65537))
-        let by = v.moves[k].depth * catalog.swing(v.moves[k].shape, v.moves[k].beats, seed, v.moves[k].values, beat, SLOPE_S * v.beat_rate)
+        let by = v.moves[k].depth * if catalog.is_by_note(v.moves[k].shape) { catalog.note_value(v.moves[k].shape, v.moves[k].seed, key, hit.velocity, hit.luck) }
+            else { catalog.swing(v.moves[k].shape, v.moves[k].beats, seed, v.moves[k].values, beat, SLOPE_S * v.beat_rate) }
         let octaves = in_octaves(kind, v.moves[k].param)
         let moved = v.moves[k].slider.moved(if octaves { std.f64.exp2(shared) } else { shared }, by)
         v.all[place].now = if octaves { std.f64.log2(moved) } else { moved }
