@@ -1,0 +1,530 @@
+/// The parts of an instrument's panel: knobs, envelopes, filters, pictures and choices, in titled sections. Each control
+/// changes its setting as the slider of `draw_setting` does, so automation, macros, writing and undo come along.
+namespace app;
+
+/// A knob with its name above and its number below.
+pub const KNOB_H: f64 = 70.0
+/// A name above a number, without a picture.
+pub const NUMBERED_H: f64 = 30.0
+/// A row of choices.
+pub const CHOICE_H: f64 = 23.0
+/// Lowest section, in a low window. A higher panel gives it more.
+pub const SECTION_LOW_H: f64 = 150.0
+
+// Pixels that the pointer goes for a whole turn.
+priv const TURN: f64 = 160.0
+priv const DIAL_Y: f64 = 35.0
+priv const NUMBER_Y: f64 = 55.0
+priv const SECTION_GAP: f64 = 8.0
+priv const SECTION_PAD: f64 = 8.0
+priv const SECTION_TITLE_H: f64 = 24.0
+
+// What the wheel turns by for one step, in pixels of the browser. A notch is about 100.
+priv const WHEEL_STEP: f64 = 50.0
+
+// The range of the picture of a filter, in decibels.
+priv const FILTER_TOP: f64 = 26.0
+priv const FILTER_FLOOR: f64 = -36.0
+priv const FILTER_STEPS: u64 = 80
+
+// Turning
+
+/// Where a setting is now: under the hand, on its lane, or as it was set.
+priv fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
+    let stored = if index.to_u64() < x.params.len() { x.params[index.to_u64()] } else { 0.0 }
+    m.led(m.setting_control(x.id, index)) ?? stored
+}
+
+priv fn Model.travel_now(m: Model, x: session.Device, index: u32) -> f64 {
+    if catalog.param(x.kind, index) is .Some(p) { std.f64.clamp(travel_of(p, m.value_now(x, index)), 0.0, 1.0) } else { 0.0 }
+}
+
+/// Moves a setting by steps of its slider: 2 % each, a tenth of that if `fine`, or one for whole numbers.
+pub fn Model.step_setting(mut m: Model, id: u32, index: u32, steps: f64, fine: bool) {
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let value = m.led(m.setting_control(id, index)) ?? stored
+    let to = if p.whole { value + steps } else { value_at(p, travel_of(p, value) + steps * if fine { 0.002 } else { 0.02 }) }
+    let _ = write_setting(mut m, id, index, to)
+}
+
+/// Moves what a handle holds by the way the pointer has gone since the press.
+pub fn Model.drag_handle(mut m: Model, id: u32, across: Option<u32>, up: Option<u32>, d: Drag, t: Touch) {
+    let slow = if d.shift { 0.1 } else { 1.0 }
+    for (index, way) in [(across, (t.x - d.x) / std.f64.max(1.0, t.width)), (up, (d.y - t.y) / std.f64.max(1.0, t.height))] {
+        let .Some(i) = index else { continue }
+        let .Some((p, stored)) = m.setting(id, i) else { continue }
+        let held = m.held_from(m.setting_control(id, i))
+        if way == 0.0 && held.is_none() { continue }
+        let old = held ?? stored
+        let _ = write_setting(mut m, id, i, if way == 0.0 { old } else { value_at(p, travel_of(p, old) + way * slow) })
+    }
+}
+
+/// Puts what a handle holds back to its first value, as one undo step.
+pub fn Model.reset_handle(mut m: Model, id: u32, across: Option<u32>, up: Option<u32>) {
+    m.song.begin()
+    for index in [across, up] {
+        if index is .Some(i) && m.setting(id, i) is .Some((p, _)) { let _ = write_setting(mut m, id, i, p.default) }
+    }
+    m.song.commit()
+}
+
+/// The wheel over a knob or a handle. False if the pointer is over neither.
+pub fn Model.wheel_handle(mut m: Model, dy: f64, fine: bool) -> bool {
+    let .Handle { id, across, up } = m.hover else { return false }
+    let .Some(index) = (if up.is_some() { up } else { across }) else { return false }
+    if m.drag.is_some() || m.song.device(id).is_none() { return true }
+    let steps = m.wheel_rows(dy, WHEEL_STEP)
+    if steps != 0 { m.step_setting(id, index, -steps.to_f64(), fine) }
+    true
+}
+
+// Input of the container just opened: a drag up and down over `NUMBER_Y` turns, a click below it types.
+priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Param, index: u32, number_y: f64) {
+    let id = x.id
+    let value = m.value_now(x, index)
+    let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
+    let clear = invisible(mut v)
+    v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+    describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+    for fine in [false, true] {
+        for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+            v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+        }
+    }
+    v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+    v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+    v.on_input(|move e| {
+        if e.kind is .Down { button: .Left, clicks: 1 } && e.y.to_f64() >= number_y { return .Send(Msg.Edit { what }) }
+        // A whole turn is the same way for every size.
+        e.rect.h = TURN.to_f32()
+        pointer(m, e, .Handle { id, across: .None, up: .Some(index) })
+    })
+}
+
+// The field for typing, over the number.
+priv fn typing_field(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Param, index: u32, y: f64, w: f64) {
+    let .Some(e) = m.edit else { return }
+    if !typing_here(e, x.id, index) { return }
+    v.row("typing", ui.Box { w: px(w), h: px(y + 18.0), justify: .Center, align: .End }) { mut v => edit_field(mut v, e, p.name, std.f64.min(w, 90.0), 18.0) }
+}
+
+priv fn typing_here(e: Edit, id: u32, index: u32) -> bool {
+    if e.what is .Turned { id: a, index: b, .. } { a == id && b == index } else { false }
+}
+
+// The name's colour, as beside a slider.
+fn Model.name_ink(m: Model, x: session.Device, index: u32) -> u32 {
+    let of = m.setting_control(x.id, index)
+    if setting_idle(x, index) { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
+}
+
+/// A round control, `KNOB_H` high. `name` may be shorter than the setting's own, which a screen reader says. The arc shows
+/// the value as it was set, from the middle if it goes both ways. A thin arc around it shows where automation has it now.
+pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let of = m.setting_control(x.id, index)
+    let idle = setting_idle(x, index)
+    let led = m.led(of)
+    let now = led ?? stored
+    let motion = m.swing(of, now)
+    let bar = m.control_ink(.Some(of), FILL)
+    v.stack_at("knob", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
+        let ink = m.name_ink(x, index)
+        write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if idle { "Off" } else { said_value(x, index, p, now) }, 0.0, NUMBER_Y + 1.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        v.canvas_static("dial", ui.Size { w: w.to_f32(), h: KNOB_H.to_f32() }, |mut c| {
+            let middle = ui.canvas.Pt.new((w / 2.0).to_f32(), DIAL_Y.to_f32())
+            sweep(mut c, middle, 15.0, 0.0, 1.0, 5.0, RULE)
+            sweep(mut c, middle, 15.0, 0.005, 0.995, 3.0, TROUGH)
+            if idle { return }
+            let at = travel_of(p, m.held_value(of) ?? stored)
+            let zero = if p.min < 0.0 && p.max > 0.0 { travel_of(p, 0.0) } else { 0.0 }
+            sweep(mut c, middle, 15.0, std.f64.min(at, zero), std.f64.max(at, zero), 5.0, if led.is_some() && m.held_value(of).is_none() { FILL } else { bar })
+            let (sx, sy) = around(at)
+            c.line(ui.canvas.Pt.new((w / 2.0 + 5.0 * sx).to_f32(), (DIAL_Y + 5.0 * sy).to_f32()),
+                ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })
+            if motion is .Some(way) {
+                sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, ON)
+                if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, RED) }
+            } else if led is .Some(here) { sweep(mut c, middle, 20.0, 0.0, travel_of(p, here), 2.0, bar) }
+        })
+        if idle { return }
+        turning(mut v, m, x, p, index, NUMBER_Y)
+        typing_field(mut v, m, x, p, index, NUMBER_Y - 2.0, w)
+    }
+}
+
+/// A setting as its name and its number, `NUMBERED_H` high, that turns as a knob does. It goes with a picture.
+pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let idle = setting_idle(x, index)
+    v.stack_at("readout", index.to_u64(), ui.Box { w: px(w), h: px(NUMBERED_H) }) { mut v =>
+        let ink = m.name_ink(x, index)
+        write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if idle { "Off" } else { said_value(x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        if idle { return }
+        turning(mut v, m, x, p, index, 15.0)
+        typing_field(mut v, m, x, p, index, 12.0, w)
+    }
+}
+
+// What a knob says of a value: the word for a choice that has one, else the number.
+priv fn said_value(x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_chosen(p) { note_choice(x, index, value) ?? choice_text(x.kind, index, value) } else { setting_text(p, value) }
+}
+
+// The way from the middle of a dial to a share of its turn. The gap is at the bottom.
+priv fn around(at: f64) -> (f64, f64) {
+    let angle = dial_angle(at)
+    (std.f64.cos(angle), std.f64.sin(angle))
+}
+
+priv fn dial_angle(at: f64) -> f64 { std.f64.PI * (0.75 + 1.5 * std.f64.clamp(at, 0.0, 1.0)) }
+
+priv fn sweep(mut c: ui.canvas.Ctx, middle: ui.canvas.Pt, radius: f32, from: f64, to: f64, width: f32, colour: u32) {
+    if to - from < 0.001 { return }
+    c.arc(middle, radius, dial_angle(from).to_f32(), dial_angle(to).to_f32(), ui.canvas.StrokeStyle { width, ink: rgb(colour) })
+}
+
+// Pictures
+
+// The paper that a picture is on.
+priv fn paper(mut v: ui.View<Msg>, w: f64, h: f64) {
+    block(mut v, 0.0, 0.0, w, h, rgb(RULE))
+    block(mut v, 1.0, 1.0, w - 2.0, h - 2.0, rgb(FIELD))
+}
+
+priv fn join(mut c: ui.canvas.Ctx, points: [(f64, f64)], ink: u32) {
+    for i in 1..points.len() {
+        let ((ax, ay), (bx, by)) = (points[i - 1], points[i])
+        c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) })
+    }
+}
+
+// A handle at a place of a picture. Its settings go over their whole range in `wide` and `high` pixels. The keyboard has the
+// same settings beside the picture.
+priv fn picture_handle(mut v: ui.View<Msg>, m: Model, id: u32, key: u64, x: f64, y: f64, across: Option<u32>, up: Option<u32>, wide: f64, high: f64) {
+    let pad = ui.Insets { left: (x - 8.0).to_f32(), top: (y - 8.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at("handle", key, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.decorative()
+        v.stack("grip", ui.Box { w: px(17.0), h: px(17.0) }) { mut v =>
+            v.decorative()
+            block(mut v, 3.0, 3.0, 11.0, 11.0, rgb(WHITE))
+            block(mut v, 4.0, 4.0, 9.0, 9.0, rgb(TEXT))
+        }
+        v.on_input(|move e| {
+            e.rect.w = wide.to_f32()
+            e.rect.h = high.to_f32()
+            pointer(m, e, .Handle { id, across, up })
+        })
+    }
+}
+
+/// Which settings an envelope has. Without `sustain` the sound falls by itself until the key is let go.
+@derive(Copy)
+pub struct Envelope {
+    pub attack: Option<u32> = .None
+    pub decay: Option<u32> = .None
+    pub sustain: Option<u32> = .None
+    pub release: Option<u32> = .None
+}
+
+// How far a sound without a sustain has fallen in the picture when the key is let go.
+priv const FALLEN: f64 = 0.35
+
+priv fn envelope_y(level: f64, h: f64) -> f64 { 10.0 + (h - 20.0) * (1.0 - level) }
+
+// The places of an envelope on a picture: its beginning, the end of each time, and how far a time can reach. Each time has
+// a part of the width of its own, on the scale of its slider, so 2 ms and 10 s can be seen together.
+fn Model.envelope_line(m: Model, x: session.Device, e: Envelope, w: f64, h: f64) -> (Vec<(f64, f64)>, f64) {
+    let times = 0.0f64
+    for t in [e.attack, e.decay, e.release] { if t.is_some() { times += 1.0 } }
+    let hold = if e.sustain.is_some() { 0.4 } else { 0.0 }
+    let each = (w - 20.0) / std.f64.max(1.0, times + hold)
+    let points: Vec<(f64, f64)> = [(10.0, envelope_y(0.0, h))]
+    let at = 10.0
+    if e.attack is .Some(i) { at += each * m.travel_now(x, i) }
+    points.push((at, envelope_y(1.0, h)))
+    let level = if e.sustain is .Some(i) { m.travel_now(x, i) } else if e.decay.is_none() { 1.0 } else if e.release.is_some() { FALLEN } else { 0.0 }
+    if e.decay is .Some(i) { at += each * m.travel_now(x, i) }
+    points.push((at, envelope_y(level, h)))
+    at += each * hold
+    points.push((at, envelope_y(level, h)))
+    if e.release is .Some(i) { at += each * m.travel_now(x, i) }
+    points.push((at, envelope_y(0.0, h)))
+    (move points, each)
+}
+
+// How fast a time falls at first in the picture, and how wide a column of its ground is.
+priv const FALLS_BY: f64 = 3.5
+priv const SHADE_W: f64 = 2.0
+
+// The height of an envelope at a place of its picture, between the points of `line`: up in a straight line, then down fast at first
+// and slower towards the end, as the synths do. Granular falls in straight lines.
+priv fn envelope_height(line: [(f64, f64)], straight: bool, x: f64) -> f64 {
+    let k: u64 = 1
+    while k + 1 < line.len() && x > line[k].0 { k += 1 }
+    let ((ax, ay), (bx, by)) = (line[k - 1], line[k])
+    if bx <= ax { return by }
+    let t = std.f64.clamp((x - ax) / (bx - ax), 0.0, 1.0)
+    let done = if k == 1 || straight { t } else { (1.0 - std.f64.exp(-FALLS_BY * t)) / (1.0 - std.f64.exp(-FALLS_BY)) }
+    ay + (by - ay) * done
+}
+
+// The same as points to join. The corners are among them, however short a time is.
+priv fn envelope_curve(line: [(f64, f64)], straight: bool) -> Vec<(f64, f64)> {
+    let out = [line[0]]
+    for k in 1..line.len() {
+        let ((ax, _), (bx, by)) = (line[k - 1], line[k])
+        if !straight && (k == 2 || k == 4) {
+            let steps = std.f64.clamp(std.f64.floor((bx - ax) / 3.0), 1.0, 40.0).to_u64()
+            for i in 1..steps {
+                let x = ax + (bx - ax) * i.to_f64() / steps.to_f64()
+                out.push((x, envelope_height(line, straight, x)))
+            }
+        }
+        out.push((bx, by))
+    }
+    out
+}
+
+/// An envelope as a line with handles, and below it its settings as readouts with these short names. It takes the places
+/// of their sliders.
+pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelope, w: f64, h: f64) {
+    let id = x.id
+    let tall = h - NUMBERED_H - 2.0
+    let (line, each) = m.envelope_line(x, e, w, tall)
+    let shown = [(i, name.clone()) for (index, name) in [(e.attack, "Attack"), (e.decay, if e.sustain.is_some() || e.attack.is_some() { "Decay" } else { "Ring" }), (e.sustain, "Sustain"), (e.release, "Release")] if index is .Some(i)]
+    // One in each panel for each envelope, told apart by its first setting.
+    let key = if shown.is_empty() { 0 } else { shown[0].0.to_u64() }
+    v.col_at("envelope", key, ui.Box { w: px(w), h: px(h), gap: 2.0 }) { mut v =>
+        v.stack("picture", ui.Box { w: px(w), h: px(tall) }) { mut v =>
+            paper(mut v, w, tall)
+            let straight = x.kind == catalog.GRANULAR
+            let floor = envelope_y(0.0, tall)
+            if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
+                let at = line[0].0 + SHADE_W / 2.0
+                while at < line[4].0 {
+                    let top = envelope_height(line, straight, at)
+                    if floor - top >= 1.0 { c.line(ui.canvas.Pt.new(at.to_f32(), top.to_f32()), ui.canvas.Pt.new(at.to_f32(), floor.to_f32()), ui.canvas.StrokeStyle { width: SHADE_W.to_f32(), ink: rgb(PAPER_SCALE) }) }
+                    at += SHADE_W
+                }
+            }) }
+            // Where the key is let go.
+            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
+            let high = tall - 20.0
+            if e.release is .Some(_) { picture_handle(mut v, m, id, 0, line[4].0, line[4].1, e.release, .None, each, high) }
+            if e.decay.is_some() || e.sustain.is_some() { picture_handle(mut v, m, id, 1, line[2].0, line[2].1, e.decay, e.sustain, each, high) }
+            if e.attack is .Some(_) { picture_handle(mut v, m, id, 2, line[1].0, line[1].1, e.attack, .None, each, high) }
+        }
+        v.row("settings", ui.Box { w: px(w), h: px(NUMBERED_H) }) { mut v =>
+            for (index, name) in shown { readout(mut v, m, x, index, name, std.f64.floor(w / shown.len().to_f64())) }
+        }
+    }
+}
+
+/// Which settings a filter has.
+@derive(Copy)
+pub struct Filter {
+    /// Low pass, band pass, high pass and notch, in this order. `.None` is a low pass.
+    pub kind: Option<u32> = .None
+    /// The number of the low pass. One below it switches the filter off.
+    pub first: u32 = 0
+    pub cutoff: u32
+    pub resonance: u32
+    /// The switch for twice the slope.
+    pub steep: Option<u32> = .None
+}
+
+// How much a filter of the synths changes a frequency, in decibels, `octaves` above its cutoff.
+priv fn filter_db(kind: u32, resonance: f64, steep: bool, octaves: f64) -> f64 {
+    let r = std.f64.exp2(octaves)
+    let damp = std.f64.exp2(0.5 - 4.5 * resonance)
+    let (re, im) = (1.0 - r * r, damp * r)
+    let top = match kind { 0 => 1.0, 1 => im * im, 2 => r * r * r * r, _ => re * re }
+    let db = 10.0 * std.f64.log10(std.f64.max(1e-9, top / std.f64.max(1e-9, re * re + im * im)))
+    // The second filter in a row has no peak of its own.
+    if steep { db + std.f64.min(db, 0.0) } else { db }
+}
+
+/// The curve of a filter with one handle: sideways the cutoff, up the resonance. Put a knob or slider for each beside it.
+pub fn filter_box(mut v: ui.View<Msg>, m: Model, x: session.Device, f: Filter, w: f64, h: f64) {
+    let kind = if f.kind is .Some(i) { m.value_now(x, i).to_i64() - f.first.to_i64() } else { 0 }
+    let cutoff = m.travel_now(x, f.cutoff)
+    let resonance = m.travel_now(x, f.resonance)
+    let steep = if f.steep is .Some(i) { m.value_now(x, i) != 0.0 } else { false }
+    let octaves = if catalog.param(x.kind, f.cutoff) is .Some(p) { std.f64.log2(p.max / std.f64.max(20.0, p.min)) } else { 10.0 }
+    let (wide, high) = (w - 20.0, h - 20.0)
+    v.stack_at("filter", f.cutoff.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        paper(mut v, w, h)
+        let points: Vec<(f64, f64)> = []
+        for i in 0..FILTER_STEPS + 1 {
+            let at = i.to_f64() / FILTER_STEPS.to_f64()
+            let db = if kind < 0 { 0.0 } else { filter_db(kind.to_u32(), resonance, steep, (at - cutoff) * octaves) }
+            // What lies below the picture is left out.
+            if db < FILTER_FLOOR && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
+            points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_FLOOR), 2.0, h - 2.0)))
+        }
+        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { LINK } else { RULE }) })
+        if kind >= 0 { picture_handle(mut v, m, x.id, 0, 10.0 + wide * cutoff, 10.0 + high * (1.0 - resonance), .Some(f.cutoff), .Some(f.resonance), wide, high) }
+    }
+}
+
+/// How `wave_box` shows its values: a line from -1 to 1, or columns from 0 to 1.
+@derive(Copy, Eq)
+pub enum WaveLook { Line, Columns }
+
+/// One cycle of a wave, or a strip of values, as a picture. It takes no input.
+pub fn wave_box(mut v: ui.View<Msg>, key: str, values: [f64], look: WaveLook, w: f64, h: f64) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        paper(mut v, w, h)
+        if look is .Columns {
+            let each = (w - 2.0) / std.num.max(1, values.len()).to_f64()
+            for i in 0..values.len() {
+                let tall = (h - 4.0) * tame(values[i], 0.0)
+                block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(ON))
+            }
+        } else { wave_line(mut v, values, w, h, LINK) }
+    }
+}
+
+priv fn tame(x: f64, low: f64) -> f64 { if x.is_finite() { std.f64.clamp(x, low, 1.0) } else { 0.0 } }
+
+priv fn wave_line(mut v: ui.View<Msg>, values: [f64], w: f64, h: f64, ink: u32) {
+    if values.len() < 2 { return }
+    let step = (w - 6.0) / (values.len() - 1).to_f64()
+    let points = [(3.0 + step * i.to_f64(), h / 2.0 - (h / 2.0 - 4.0) * tame(values[i], -1.0)) for i in 0..values.len()]
+    v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, ink) })
+}
+
+/// Two to six choices of a setting side by side, `CHOICE_H` high. With a wave for each, its picture stands for the word.
+pub fn choice_row(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, pictures: [Vec<f64>], w: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let count = std.f64.clamp(p.max - p.min + 1.0, 1.0, 6.0)
+    let each = std.f64.floor((w - 1.0) / count) - 1.0
+    let now = m.value_now(x, index)
+    let edge = fill(mut v, BUTTON_EDGE)
+    v.row_at("choices", index.to_u64(), ui.Box { style: edge, w: .Hug, h: px(CHOICE_H), gap: 1.0, pad: ui.Insets.all(1.0) }) { mut v =>
+        for i in 0..count.to_u64() {
+            let value = p.min + i.to_f64()
+            let on = value == now
+            let word = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+            // A switch has no words of its own.
+            let name = if word == "0" && p.max == 1.0 { "Off" } else if word == "1" && p.max == 1.0 { "On" } else { word }
+            v.stack_at("choice", i, ui.Box { w: px(each), h: px(CHOICE_H - 2.0) }) { mut v =>
+                let drawn = i < pictures.len()
+                let style = button_style(mut v, if on { .On } else { .Plain }, true, if drawn { ui.Font.sized(0.0, 0) } else { ui.Font.aligned(11.0, 0, .Center) })
+                v.button_box("press", name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+                })
+                if drawn { v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    wave_line(mut v, pictures[i], each, CHOICE_H - 2.0, if on { CHALK } else { TEXT })
+                } }
+            }
+        }
+    }
+}
+
+// Sections
+
+/// The width of a section around controls of this width.
+pub fn section_w(inside: f64) -> f64 { inside + 2.0 * SECTION_PAD }
+
+/// A titled box around controls. `h` is the height of the box, of which `section_room` is left inside.
+pub fn section(mut v: ui.View<Msg>, key: u64, title: str, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: SECTION_PAD.to_f32(), top: SECTION_TITLE_H.to_f32(), right: SECTION_PAD.to_f32(), bottom: 0.0 }
+    let bg = v.style(ui.Style { bg: .Some(rgb(BASE)), border_w: 1.0, border: .Some(rgb(SOFT_RULE)), corners: .Sharp })
+    v.stack_at("section", key, ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+        write(mut v, title, SECTION_PAD, 6.0, w - 2.0 * SECTION_PAD, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad, gap: 6.0 }, body)
+    }
+}
+
+/// The height inside the sections of the open panel. It grows with the panel.
+pub fn Model.section_room(m: Model) -> f64 { m.section_h() - SECTION_TITLE_H - 6.0 }
+
+priv fn Model.section_h(m: Model) -> f64 { m.editor_h() - 1.0 - TABS_H - TITLE_H - 6.0 }
+
+/// The page of each section when they stand in a row that breaks into pages where the window ends.
+pub fn Model.section_pages(m: Model, widths: [f64]) -> Vec<u64> {
+    let room = m.w - FILES_W - 24.0
+    let (page, used) = (0u64, 0.0f64)
+    let out: Vec<u64> = []
+    for w in widths {
+        if used > 0.0 && used + w > room {
+            page += 1
+            used = 0.0
+        }
+        used += w + SECTION_GAP
+        out.push(page)
+    }
+    out
+}
+
+/// How many pages those sections need.
+pub fn Model.section_count(m: Model, all: [(str, f64)]) -> u64 {
+    let pages = m.section_pages([w for (_, w) in all])
+    if pages.is_empty() { 1 } else { pages[pages.len() - 1] + 1 }
+}
+
+/// Draws the sections of the page that is open, each a title and a width. `body` fills the one with this number.
+pub fn draw_sections(mut v: ui.View<Msg>, m: Model, d: Dock, all: [(str, f64)], body: |mut ui.View<Msg>, u64| -> ()) {
+    let pages = m.section_pages([w for (_, w) in all])
+    let page = std.num.min(d.page.to_u64(), m.section_count(all) - 1)
+    v.row("body", ui.Box { w: .Fill, h: .Fill, gap: SECTION_GAP.to_f32(), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        for i in 0..all.len() {
+            if pages[i] != page { continue }
+            section(mut v, i, all[i].0, all[i].1, m.section_h()) { mut v => body(mut v, i) }
+        }
+    }
+}
+
+// Strings, the example
+
+priv const STRINGS_KNOB_W: f64 = 90.0
+
+priv fn strings_sections() -> [(str, f64); 5] {
+    [("Model", section_w(256.0)), ("Strike", section_w(2.0 * STRINGS_KNOB_W)), ("Tone", section_w(2.0 * STRINGS_KNOB_W)), ("Ring", section_w(216.0)), ("Output", section_w(STRINGS_KNOB_W))]
+}
+
+/// The panel of Strings.
+priv fn draw_strings(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let room = m.section_room()
+    draw_sections(mut v, m, d, strings_sections()) { mut v, i =>
+        match i {
+            0 => {
+                choice_row(mut v, m, x, 0, [], 256.0)
+                // The string as it is pulled aside.
+                let at = m.travel_now(x, 3) * 0.9 + 0.05
+                let pulled = [2.0 * (if s.to_f64() / 40.0 < at { s.to_f64() / 40.0 / at } else { (1.0 - s.to_f64() / 40.0) / (1.0 - at) }) - 1.0 for s in 0..41]
+                if m.value_now(x, 0) == 0.0 { wave_box(mut v, "string", pulled, .Line, 256.0, std.f64.min(120.0, room - CHOICE_H - 6.0)) }
+            }
+            1 => {
+                knob_row(mut v, m, x, [(1, "Hardness"), (2, "Sharpness")], STRINGS_KNOB_W)
+                knob_row(mut v, m, x, [(3, "Pluck position")], STRINGS_KNOB_W)
+            }
+            2 => {
+                knob_row(mut v, m, x, [(4, "Brightness"), (8, "Material")], STRINGS_KNOB_W)
+                knob_row(mut v, m, x, [(7, "Pickup position"), (9, "Body")], STRINGS_KNOB_W)
+            }
+            3 => envelope_box(mut v, m, x, Envelope { decay: .Some(5), release: .Some(6) }, 216.0, std.f64.min(240.0, room))
+            _ => knob_row(mut v, m, x, [(10, "Level")], STRINGS_KNOB_W)
+        }
+    }
+}
+
+/// Knobs side by side, each a setting and its short name.
+pub fn knob_row(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u32, str)], w: f64) {
+    v.row_at("knobs", all[0].0.to_u64(), ui.Box { h: px(KNOB_H) }) { mut v => for (index, name) in all { knob(mut v, m, x, index, name, w) } }
+}

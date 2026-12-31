@@ -1,0 +1,72 @@
+/// Notes that bend on their own go into a MIDI file and come back.
+namespace app;
+
+priv fn finger_song() -> Rig {
+    let r = Rig.empty()
+    let _ = on(mut r.m, Msg.NewNotes { track: 0 }, ui.Cmds.new())
+    let clip = r.m.song.project().clips[0].id
+    let up = session.NoteCurves { bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.0, value: 12.0 }], pressure: [session.Point { beat: 0.0, value: 1.0 }] }
+    let down = session.NoteCurves { bend: [session.Point { beat: 0.0, value: -48.0 }], brightness: [session.Point { beat: 0.0, value: -1.0 }, session.Point { beat: 1.0, value: 1.0 }] }
+    let xs = [
+        notes.Note { start: 0.0, length: 2.0, pitch: 60, curve: 1 }
+        notes.Note { start: 0.0, length: 2.0, pitch: 64, curve: 2 }
+        notes.Note { start: 2.0, length: 1.0, pitch: 67 },
+    ]
+    assert r.m.song.set_clip_notes(clip, r.m.song.own_curves(xs, [up, down]))
+    r
+}
+
+test "bends of single notes come out on channels of their own, and in again as one part" {
+    let r = finger_song()
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.notice == ""
+    let file = r.m.midi_file.clone()
+    let got = midi.read(file)?.song
+    // One source track: the zone, then a channel for each note.
+    assert [(t.channel, t.joined, t.notes.len()) for t in got.tracks] == [(0u8, false, 0u64), (1, true, 1), (2, true, 1), (3, true, 1)]
+    assert got.tracks[0].controls[2] == midi.Control { beat: 0.0, number: 6, value: 15 }
+
+    let again = Rig.empty()
+    assert again.m.import_midi("back", file, -1.0, -1.0)
+    assert !again.m.notice.contains("Left out: ") || again.m.notice.contains("tempo")
+    let p = again.m.song.project().clone()
+    assert p.tracks.len() == 1 && p.clips.len() == 1
+    let xs = (again.m.song.clip_notes(p.clips[0].id) ?? []).to_vec()
+    assert [n.pitch for n in xs] == [60, 64, 67] && xs[2].curve == 0
+    let a = again.m.song.curves_of(xs[0]) ?? { assert false; return }
+    let b = again.m.song.curves_of(xs[1]) ?? { assert false; return }
+    for i in 0..19u64 {
+        let at = i.to_f64() / 10.0
+        assert (curve_at(a.bend, at, true) - std.f64.min(12.0, at * 12.0)).abs() < 0.3
+        assert (curve_at(b.brightness, at, true) - std.f64.min(1.0, at * 2.0 - 1.0)).abs() < 0.06
+    }
+    assert curve_at(a.pressure, 1.0, true) == 1.0 && a.brightness.is_empty()
+    assert curve_at(b.bend, 1.0, true) == -48.0 && b.pressure.is_empty()
+}
+
+test "a file with a zone of its own bend range at the upper channels, beside an ordinary part" {
+    let zone = part("Seaboard", 15, [])
+    zone.controls = [midi.Control { beat: 0.0, number: x.0, value: x.1 } for x in [(101u8, 0u8), (100, 6), (6, 2)]]
+    let one = part("Seaboard", 14, [(0.0, 1.0, 60), (2.0, 1.0, 60)])
+    one.joined = true
+    one.controls = [midi.Control { beat: 0.0, number: x.0, value: x.1 } for x in [(101u8, 0u8), (100, 0), (6, 24)]]
+    one.bends = [midi.Bend { beat: 0.0, value: 16383 }, midi.Bend { beat: 1.5, value: 8192 }]
+    let two = part("Seaboard", 13, [(0.0, 1.0, 60)])
+    two.joined = true
+    two.bends = [midi.Bend { beat: 0.0, value: 0 }]
+    let r = Rig.empty()
+    assert r.m.import_midi("two", file_of(midi.Song { tracks: [zone, one, two, part("Bass", 14, [(0.0, 1.0, 36)])] }), -1.0, -1.0)
+    let p = r.m.song.project().clone()
+    assert [t.name.clone() for t in p.tracks] == ["Seaboard", "Bass"]
+    // One note for each key: the second finger on C4 leaves no other one at the same moment.
+    let xs = (r.m.song.clip_notes(p.clips[0].id) ?? []).to_vec()
+    assert xs.len() == 2 && r.m.song.curves_of(xs[1]).is_none()
+    assert r.m.song.curves_of(xs[0]) is .Some(c) && c.bend[0].value.abs() == 24.0
+}
+
+test "a song without curves is written as before" {
+    let r = finger_song()
+    let song = r.m.midi_song(.Song, false)
+    for n in mut song.tracks[0].notes { n.mark = 0 }
+    assert spread_fingers(r.m.song, song.clone()) == song
+}

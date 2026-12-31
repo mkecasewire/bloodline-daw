@@ -11,7 +11,7 @@ paintStrip(rgba, 256, 0, db, 256, 1)
 const palette = new Map(Array.from(new Uint32Array(rgba.buffer), (colour, i) => [colour, Math.round(db[i])]))
 
 let compiled
-async function analyser() {
+export async function analyser() {
   try {
     compiled ??= fetch(new URL('./spectro.wasm', import.meta.url)).then(async (response) => {
       if (!response.ok) throw Error('Could not load the spectrogram analyser.')

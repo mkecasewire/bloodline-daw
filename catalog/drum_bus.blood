@@ -1,0 +1,65 @@
+/// Drum bus settings and factory presets in saved order.
+namespace catalog
+
+/// How the drive bends the sound: a place in `DB_CHARACTERS`. A change crossfades.
+pub const DB_CHARACTER: u32 = 0
+/// How far the sound is driven, with the loudness held about equal.
+pub const DB_DRIVE: u32 = 1
+/// Bends the middles and highs only.
+pub const DB_CRUNCH: u32 = 2
+/// Sharpens beginnings above 0 and softens them below.
+pub const DB_HIT: u32 = 3
+/// Level of the low ring that follows the kick.
+pub const DB_BOOM: u32 = 4
+/// Note of the low ring.
+pub const DB_NOTE: u32 = 5
+/// Time in which the low ring falls by 60 dB.
+pub const DB_DECAY: u32 = 6
+/// Takes off the highs above this frequency.
+pub const DB_DAMP: u32 = 7
+/// The damping is off at this frequency.
+pub const DB_DAMP_OFF: f64 = 20_000.0
+/// The compressor's only setting: more is a lower threshold and a higher ratio.
+pub const DB_SQUEEZE: u32 = 8
+/// How much of the result is heard beside the sound itself.
+pub const DB_MIX: u32 = 9
+/// Level of the result.
+pub const DB_OUTPUT: u32 = 10
+
+/// The characters of the drive by number.
+pub const DB_CHARACTERS: [str; 3] = ["Soft", "Warm", "Hard"]
+
+/// One drum bus setting in saved order.
+pub fn drum_bus_param(index: u32) -> Option<Param> {
+    match index {
+        DB_CHARACTER => .Some(choice("Character", 2.0, 0.0))
+        DB_DRIVE => .Some(knob("Drive", "%", 0.0, 100.0, 20.0))
+        DB_CRUNCH => .Some(knob("Crunch", "%", 0.0, 100.0, 10.0))
+        DB_HIT => .Some(knob("Hit", "%", -100.0, 100.0, 20.0))
+        DB_BOOM => .Some(knob("Boom", "%", 0.0, 100.0, 0.0))
+        DB_NOTE => .Some(Param { name: "Boom note", unit: "key", min: 24.0, max: 60.0, default: 33.0, whole: true })
+        DB_DECAY => .Some(knob("Boom decay", "s", 0.1, 3.0, 0.5))
+        DB_DAMP => .Some(knob("Damp", "Hz", 1000.0, DB_DAMP_OFF, DB_DAMP_OFF))
+        DB_SQUEEZE => .Some(knob("Squeeze", "%", 0.0, 100.0, 25.0))
+        DB_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        DB_OUTPUT => .Some(knob("Output", "dB", -12.0, 12.0, 0.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct DrumBusSound {
+    pub name: str
+    pub values: [f64; 11]
+}
+
+/// Six starting points, named after what they are for.
+pub const DRUM_BUS_SOUNDS: [DrumBusSound; 6] = [
+    //                                             character, drive, crunch, hit, boom, note, decay, damp, squeeze, mix, output
+    DrumBusSound { name: "Glue a whole kit", values: [0.0, 15.0, 5.0, 10.0, 0.0, 33.0, 0.5, 20_000.0, 35.0, 100.0, 0.0] }
+    DrumBusSound { name: "Heavier kick", values: [1.0, 30.0, 0.0, 15.0, 55.0, 33.0, 0.6, 20_000.0, 20.0, 100.0, 0.0] }
+    DrumBusSound { name: "Snap for dull drums", values: [0.0, 10.0, 35.0, 60.0, 0.0, 33.0, 0.4, 20_000.0, 10.0, 100.0, 0.0] }
+    DrumBusSound { name: "Loud drums under the dry ones", values: [2.0, 60.0, 30.0, 0.0, 0.0, 33.0, 0.4, 12_000.0, 90.0, 40.0, 0.0] }
+    DrumBusSound { name: "Dark and dusty break", values: [1.0, 65.0, 25.0, -30.0, 20.0, 31.0, 0.3, 5500.0, 45.0, 100.0, 0.0] }
+    DrumBusSound { name: "Long bass from a short kick", values: [0.0, 20.0, 0.0, 10.0, 90.0, 29.0, 1.8, 20_000.0, 0.0, 100.0, 0.0] }
+]

@@ -9,7 +9,8 @@ pub enum TimeMsg {
     Go { beat: f64 }
     /// A new tempo from the marker on, typed in the tempo field.
     Tempo
-    Signature { beats: u32 }
+    /// The signature from the bar of the start marker on.
+    Signature { sign: session.Signature }
     /// Turns a jump to the tempo in force into a slide from the one before, or back.
     Glide
     DeleteTempo
@@ -40,11 +41,7 @@ pub fn on_time(mut m: Model, msg: TimeMsg) {
             }
             m.start_edit(.Tempo)
         }
-        .Signature { beats } => {
-            m.menu = .None
-            let from = std.f64.floor(m.bars().bars(m.marker) + 0.000001).to_u32()
-            if !m.song.set_signature(from, beats) { m.notice = refused(m, m.marker, here.bpm) }
-        }
+        .Signature { sign } => m.start_signature(sign)
         .Glide => if !m.song.set_tempo(here.beat, here.bpm, !here.ramp) { m.notice = refused(m, here.beat, here.bpm) }
         .DeleteTempo => {
             m.menu = .None
@@ -57,7 +54,7 @@ pub fn on_time(mut m: Model, msg: TimeMsg) {
     }
 }
 
-priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: TIMELINE_X + std.f64.max(0.0, x), y: m.h - STATUS_H } }
+priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: m.timeline_x() + std.f64.max(0.0, x), y: m.h - m.status_h() } }
 
 /// Changes the tempo in force at the start marker, up to the next change, and says why if that cannot be.
 pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
@@ -68,9 +65,51 @@ pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
 }
 
 /// Changes the time signature in force at the start marker.
-pub fn Model.change_signature(mut m: Model, beats: u32) {
-    let bar = m.bars().change(m.marker).bar
-    if !m.song.set_signature(bar, beats) { m.notice = refused(m, m.marker, 0.0) }
+pub fn Model.change_signature(mut m: Model, sign: session.Signature) {
+    m.menu = .None
+    if !m.song.put_signature(session.Signature { bar: m.bars().change(m.marker).bar, ..sign }) { m.notice = refused(m, m.marker, 0.0) }
+}
+
+// Changes it from the bar of the start marker on.
+priv fn Model.start_signature(mut m: Model, sign: session.Signature) {
+    m.menu = .None
+    let bar = std.f64.floor(m.bars().bars(m.marker) + 0.000001).to_u32()
+    if !m.song.put_signature(session.Signature { bar, ..sign }) { m.notice = refused(m, m.marker, 0.0) }
+}
+
+/// Takes over a signature that was typed: for the change in force at the start marker, or with `new_bar` from its bar on.
+pub fn Model.type_signature(mut m: Model, text: str, new_bar: bool) {
+    if text.trim() == m.bars().change(m.marker).full_text() { return }
+    let .Some(sign) = session.Signature.parse(text) else {
+        m.notice = "Type 1 to 16 over 2, 4, 8 or 16, such as 7/8, or its groups to choose the accents, such as 3+2+2/8."
+        return
+    }
+    if new_bar { m.start_signature(sign) } else { m.change_signature(sign) }
+}
+
+/// The signatures to choose from.
+pub const COMMON_SIGNATURES: [(u32, u32); 12] = [(2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (3, 8), (5, 8), (6, 8), (7, 8), (9, 8), (12, 8)]
+
+/// How high `signature_rows` are.
+pub const SIGNATURES_H: f64 = 4.0 * ITEM_H
+
+/// The common signatures, and below them the one in force with its accents, to type another. With `new_bar` they are for the
+/// bar of the start marker on.
+pub fn signature_rows(mut v: ui.View<Msg>, m: Model, w: f64, new_bar: bool) {
+    let now = m.bars().change(m.marker)
+    for row in 0..3u64 { v.row_ix(row, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        for i in 0..4u64 { v.row_ix(i, ui.Box { w: px(w / 4.0) }) { mut v =>
+            let (beats, value) = COMMON_SIGNATURES[row * 4 + i]
+            let sign = session.Signature { bar: 0, beats, value }
+            item(mut v, "signature", sign.text(), w / 4.0, now.same(sign), if new_bar { Msg.Time { msg: .Signature { sign } } } else { Msg.SetSignature { sign } })
+        } }
+    } }
+    let what = Editing.Signature { new_bar }
+    v.row("other", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        if m.edit is .Some(e) && e.what == what { edit_field(mut v, e, "Time signature", w, ITEM_H) } else {
+            item(mut v, "type", if now.strong() == now.all() { "Type another…" } else { "Accents ${now.groups()}, or another…" }, w, false, Msg.Edit { what })
+        }
+    }
 }
 
 // Why the song did not take this tempo from this beat on, or a time signature.
@@ -103,7 +142,7 @@ pub fn time_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let here = m.tempo_here()
     let sign = m.bars().change(m.marker)
     let start = m.bars().beat_of(std.f64.floor(m.bars().bars(m.marker) + 0.000001))
-    let count = 3.0f64 + if here.beat > 0.0 { 2.0 } else { 0.0 } + if sign.bar > 0 { 1.0 } else { 0.0 }
+    let count = 6.0f64 + if here.beat > 0.0 { 2.0 } else { 0.0 } + if sign.bar > 0 { 1.0 } else { 0.0 }
     let (at, last) = (session.position_text(m.marker, m.bars()), session.position_text(here.beat, m.bars()))
     let w = TIME_W
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
@@ -115,11 +154,7 @@ pub fn time_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         v.stack("label", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
             write(mut v, "Time signature from bar ${ruler_label(start, m.bars())}", 10.0, 6.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
-        v.row("signatures", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-            for n in 2u32..8 { v.row_ix(n.to_u64(), ui.Box { w: px(w / 6.0) }) { mut v =>
-                item(mut v, "signature", "$n/4", w / 6.0, sign.beats == n, Msg.Time { msg: .Signature { beats: n } })
-            } }
-        }
+        signature_rows(mut v, m, w, true)
         if sign.bar > 0 {
             item(mut v, "delete-signature", "Remove the time signature at bar ${sign.bar + 1}", w, false, Msg.Time { msg: .DeleteSignature })
         }
@@ -135,8 +170,8 @@ priv fn changes(m: Model) -> Vec<(f64, str)> {
     if m.bars().is_steady() { return out }
     for s in m.bars().signatures() {
         let beat = m.bars().beat_of(s.bar.to_f64())
-        if out.view_of().find_index({ x => (x.0 - beat).abs() <= SAME_BEAT }) is .Some(i) { out[i].1 = "${out[i].1}  ${s.beats}/4" } else {
-            out.push((beat, "${s.beats}/4"))
+        if out.view_of().find_index({ x => (x.0 - beat).abs() <= SAME_BEAT }) is .Some(i) { out[i].1 = "${out[i].1}  ${s.text()}" } else {
+            out.push((beat, "${s.text()}"))
         }
     }
     out.sort_by { a, b => a.0.cmp(b.0) }
