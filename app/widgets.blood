@@ -100,11 +100,44 @@ pub fn named_switch(mut v: ui.View<Msg>, key: str, label: str, text: str, on: bo
     said_button(mut v, key, label, text, if on { .On } else { .Plain }, w, h, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text, move msg)
 }
 
+/// A switch with the word On or Off on it, named `label` after what it switches. A screen reader hears the state as a state. `more`
+/// says more about the button just drawn.
+pub fn on_off_with(mut v: ui.View<Msg>, key: str, label: str, on: bool, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
+    word_button(mut v, key, label, if on { "On" } else { "Off" }, look, w, h, move msg) { mut v =>
+        v.describe(pressed(on), "")
+        more(mut v)
+    }
+}
+
+/// The flags of a button that is on or off.
+pub fn pressed(on: bool) -> u8 { if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE } }
+
+/// The name of a switch among the settings of a device: "Compressor, auto gain".
+pub fn setting_switch_name(device: str, setting: str) -> str {
+    // Short forms such as LFO keep their capitals.
+    let small = setting.len() > 1 && setting.byte(0) >= 65 && setting.byte(0) <= 90 && setting.byte(1) >= 97 && setting.byte(1) <= 122
+    "$device, ${if small { "${setting[0..1].lower()}${setting[1..]}" } else { setting }}"
+}
+
+/// The name of the switch of a whole effect or instrument.
+pub fn device_switch_name(device: str) -> str { "$device on or off" }
+
+/// The switch of a whole effect or instrument, with `about` for a screen reader.
+pub fn device_switch(mut v: ui.View<Msg>, x: session.Device, look: Look, h: f64, about: str) {
+    let on = x.on
+    on_off_with(mut v, "on", device_switch_name(device_name(x)), on, look, 44.0, h, Msg.Device { msg: .Switch { id: x.id } }) { mut v => v.describe(pressed(on), about) }
+}
+
 priv fn said_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, flags: u8, value: str, move msg: Msg) {
+    word_button(mut v, key, label, text, look, w, h, move msg) { mut v => v.describe(flags, value) }
+}
+
+// A button that shows `text` and is named `label`. `more` tells the rest about it.
+priv fn word_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
-        v.describe(flags, value)
+        more(mut v)
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
         v.decorative()

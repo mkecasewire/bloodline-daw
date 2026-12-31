@@ -292,8 +292,7 @@ priv fn draw_gamepad_button(mut v: ui.View<Msg>, m: Model, button: u64, left: f6
 
 priv fn gamepad_switch(mut v: ui.View<Msg>, key: str, label: str, on: bool, x: f64, move msg: GamepadMsg) {
     placed(mut v, key, x, 270.0) { mut v =>
-        value_button(mut v, "press", label, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Gamepad { msg })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        on_off_with(mut v, "press", label, on, if on { .On } else { .Plain }, 44.0, 22.0, Msg.Gamepad { msg }) { _ => () }
     }
 }
 

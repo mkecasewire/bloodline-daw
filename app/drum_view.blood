@@ -563,9 +563,9 @@ priv fn pad_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
     let on = x.params[index.to_u64()] != 0.0
     v.row_at("toggle", index.to_u64(), ui.Box { w: px(w), h: px(23.0), justify: .End }) { mut v =>
         write(mut v, p.name, 0.0, 5.0, w - 44.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
-        button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 40.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+        on_off_with(mut v, "press", setting_switch_name(device_name(x), p.name), on, if on { .On } else { .Plain }, 40.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+        }
     }
 }
 

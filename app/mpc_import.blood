@@ -271,8 +271,7 @@ priv fn draw_mpc(mut v: ui.View<Msg>, m: Model, x: MpcPreview) {
         if banked {
             v.row("banks", ui.Box { h: px(extra), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                 v.stack("label", ui.Box { w: px(230.0), h: px(16.0) }) { mut v => write(mut v, "Other banks, each on a track of its own", 0.0, 0.0, 230.0, 16.0, TEXT, small) }
-                button(mut v, "all", if x.banks { "On" } else { "Off" }, if x.banks { .On } else { .Plain }, 44.0, 23.0, false, mpc_msg(.Banks { on: !x.banks }))
-                v.describe(0, "Other banks, each on a track of its own: ${if x.banks { "on" } else { "off" }}")
+                on_off_with(mut v, "all", "Other banks, each on a track of its own", x.banks, if x.banks { .On } else { .Plain }, 44.0, 23.0, mpc_msg(.Banks { on: !x.banks })) { _ => () }
             }
         }
         v.row("foot", ui.Box { h: px(44.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>

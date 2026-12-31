@@ -234,7 +234,7 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
         v.on_input(|move e| { pointer(m, e, .StripEffect { track, id }) })
         if !narrow {
             v.button_box("switch", "$kind of $name on or off", px(SWITCH_W), .Fill, clear, Msg.Strips { msg: .Switch { device: id } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "On" } else { "Off" })
+            v.describe(pressed(on), "")
         }
     }
 }

@@ -319,7 +319,9 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
-                    value_button(mut v, "press", p.name, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+                    value_button_with(mut v, "press", setting_switch_name(catalog.kind_name(e.kind) ?? "Effect", p.name), if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
+                        v.describe(pressed(on), "")
+                    }
                 } else {
                     value_button(mut v, "press", p.name, choice_text(e.kind, index, value), .Field, 88.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Show { list: .Choices { index } } })
                 }

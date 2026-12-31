@@ -33,10 +33,10 @@ test "only the open effect is measured, and none once the panel is closed or sho
     // What was on its way for the first one is not shown for the second.
     assert !r.m.measured_effect(id, report_of(9.0, -6.0, -6.0, -15.0)) && r.m.effect_meters.values.is_empty()
     r.m.effects.clear()
-    press_on(mut r, "On", 0)
-    press_on(mut r, "On", 0)
+    press_on(mut r, switch_of(catalog.COMPRESSOR, .None), 0)
+    press_on(mut r, switch_of(catalog.LIMITER, .None), 0)
     assert r.m.effects.contains((WATCH, 0.0))
-    press_on(mut r, "Off", 1)
+    press_on(mut r, switch_of(catalog.LIMITER, .None), 0)
     r.m.effects.clear()
     press_on(mut r, "Close", 0)
     assert r.m.effects == [(WATCH, 0.0)] && r.m.effect_meters.device == 0

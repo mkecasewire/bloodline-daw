@@ -113,7 +113,7 @@ test "a chain takes the place of another in one undo step, and an effect shows i
     let r = effects_rig()
     add_named(mut r, "Compressor")
     add_named(mut r, "Delay")
-    press_on(mut r, "On", 1)
+    press_on(mut r, switch_of(catalog.DELAY, .None), 0)
     let saved = r.m.chain(r.m.song.project().tracks[0].id)
     press_on(mut r, "Chains", 0)
     press_on(mut r, "Save chain…", 0)

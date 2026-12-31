@@ -14,6 +14,12 @@ priv fn press_on(mut r: Rig, name: str, i: u64) {
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
 
+/// What the switch of a setting is called, or without a setting that of the whole effect or instrument. Tests find switches with this.
+fn switch_of(kind: u32, setting: Option<u32>) -> str {
+    let device = catalog.kind_name(kind) ?? ""
+    if setting is .Some(i) && catalog.param(kind, i) is .Some(p) { setting_switch_name(device, p.name) } else { device_switch_name(device) }
+}
+
 priv fn add_named(mut r: Rig, name: str) {
     press_on(mut r, "+ Add", 0)
     // The menu lies over a row of the same name, so it comes last.
@@ -71,7 +77,7 @@ test "effects are added, moved, switched off, removed and brought back" {
     r.lift(0, x + 60.0, top + 2.0)
     assert kinds(r) == [catalog.REVERB, catalog.EQUALISER, catalog.DELAY]
     let id = edited(r)
-    press_on(mut r, "On", 0)
+    press_on(mut r, switch_of(catalog.REVERB, .None), 0)
     assert r.m.song.device(id) is .Some(d) && !d.on
     press_on(mut r, "Remove", 0)
     assert kinds(r) == [catalog.EQUALISER, catalog.DELAY]
@@ -264,7 +270,7 @@ test "a compressor follows another track, before or after its effects, and the m
     assert r.m.song.device(id) is .Some(d) && d.key == b && !d.key_before
     press_on(mut r, "Before its effects", 0)
     assert r.m.song.device(id) is .Some(d) && d.key == b && d.key_before
-    press_on(mut r, "Off", 0)
+    press_on(mut r, switch_of(catalog.COMPRESSOR, .Some(catalog.COMP_KEY_LISTEN.to_u32())), 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.COMP_KEY_LISTEN] == 1.0
     let other = r.m.song.add_effect(b, catalog.COMPRESSOR, 0) ?? 0
     assert r.m.song.key_choices(other).is_empty()
@@ -494,7 +500,7 @@ test "Equaliser 8 opens from the four bands and edits its eighth point" {
     r.press_button("Turn into Equaliser 8")
     assert edited(r) == id && kinds(r) == [catalog.LARGE_EQ]
     r.press_button("8")
-    r.press_button("Band off")
+    r.press_button("Equaliser 8, band 8")
     r.press_button("Channel")
     r.press_button("Sides")
     let (x, y) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 7)
