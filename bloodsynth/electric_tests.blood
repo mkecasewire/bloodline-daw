@@ -1,0 +1,153 @@
+namespace bloodsynth
+
+fn electric_play(rate: f32, sound: u64, key: u32) -> Option<Instrument> {
+    let .Some(i) = move Instrument.new(rate) else { return .None }
+    let _ = i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+    let _ = i.press(key, key.to_f64(), 0.8, true)
+    .Some(move i)
+}
+
+// The next seconds, both sides together.
+fn electric_hear(mut i: Instrument, rate: f32, seconds: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.new()
+    while out.len().to_f64() < seconds * rate.to_f64() {
+        let l = [0.0f32; 512]
+        let r = [0.0f32; 512]
+        let _ = i.render(mut l, mut r)
+        for k in 0..512u64 { out.push(0.5 * (l[k] + r[k])) }
+    }
+    move out
+}
+
+// How much of a pitch is there, and at which point of its turn it is in the middle.
+fn electric_tone(x: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let re = 0.0f64
+    let im = 0.0f64
+    for i in 0..x.len() {
+        // The four terms keep a loud tone below -90 dB beside itself.
+        let u = std.f64.TAU * i.to_f64() / x.len().to_f64()
+        let w = 0.35875 - 0.48829 * std.f64.cos(u) + 0.14128 * std.f64.cos(2.0 * u) - 0.01168 * std.f64.cos(3.0 * u)
+        let a = std.f64.TAU * hz * (i.to_f64() - 0.5 * x.len().to_f64()) / rate
+        re += w * x[i].to_f64() * std.f64.cos(a)
+        im -= w * x[i].to_f64() * std.f64.sin(a)
+    }
+    (std.f64.sqrt(re * re + im * im) / (0.179375 * x.len().to_f64()), std.f64.atan2(im, re))
+}
+
+// How far a pitch is from `hz`, in cents, from how its phase moves in 50 ms.
+fn electric_cents(x: [f32], hz: f64, rate: f64) -> f64 {
+    let step = (0.05 * rate).to_u64()
+    let n = x.len() - step
+    let (_, a) = electric_tone(x[0..n], hz, rate)
+    let (_, b) = electric_tone(x[step..step + n], hz, rate)
+    let t = (b - a) / std.f64.TAU - hz * step.to_f64() / rate
+    let part = t - std.f64.floor(t + 0.5)
+    1200.0 * std.f64.log2(1.0 + part * rate / step.to_f64() / hz)
+}
+
+fn electric_steepest(x: [f32]) -> f32 {
+    let most = 0.0f32
+    for k in 1..x.len() { most = std.num.max(most, (x[k] - x[k - 1]).abs()) }
+    most
+}
+
+test "every bass, lead and pad peaks near -12 dBFS at its home key" {
+    for sound in 60..90u64 {
+        let (x, _) = home_key(48000.0, sound, 4096)
+        let peak = 0.0f32
+        for v in x { peak = std.num.max(peak, v.abs()) }
+        assert peak > 0.178 && peak < 0.355
+    }
+}
+
+test "every bass, lead and pad plays at the lowest and the highest rate" {
+    for rate in [8000.0f32, 192000.0] {
+        for sound in 60..90u64 {
+            for key in [36u32, 127] {
+                let .Some(i) = move electric_play(rate, sound, key) else { assert false; return }
+                let peak = 0.0f32
+                for v in electric_hear(mut i, rate, 0.4) {
+                    assert v.is_finite()
+                    peak = std.num.max(peak, v.abs())
+                }
+                assert peak > 0.03 && peak < 0.6
+            }
+        }
+    }
+}
+
+test "a bass, a lead and a pad are in tune at every rate, also after a minute" {
+    for rate in [44100.0f32, 96000.0] {
+        // Sine Drop, Quartz FM and Velvet PWM.
+        for (sound, key) in [(69u64, 36u32), (74, 64), (84, 60)] {
+            let .Some(i) = move electric_play(rate, sound, key) else { assert false; return }
+            let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
+            let _ = electric_hear(mut i, rate, 1.0)
+            assert electric_cents(electric_hear(mut i, rate, 1.0), hz, rate.to_f64()).abs() < 5.0
+            if sound == 69 && rate == 44100.0 {
+                for _ in 0..58 { let _ = electric_hear(mut i, rate, 1.0) }
+                assert electric_cents(electric_hear(mut i, rate, 1.0), hz, rate.to_f64()).abs() < 1.0
+            }
+        }
+    }
+}
+
+test "the wheel bends a held lead by two semitones without a click" {
+    let .Some(i) = move electric_play(48000.0, 74, 64) else { assert false; return }
+    let hz = 440.0 * std.f64.exp2(-5.0 / 12.0)
+    let before = electric_hear(mut i, 48000.0, 1.0)
+    i.tune_live(2.0)
+    let after = electric_hear(mut i, 48000.0, 1.0)
+    assert electric_cents(after[9600..after.len()], hz * std.f64.exp2(2.0 / 12.0), 48000.0).abs() < 5.0
+    assert (after[0] - before[before.len() - 1]).abs() < 1.3 * electric_steepest(before) && electric_steepest(after[0..4800]) < 1.3 * electric_steepest(before)
+}
+
+test "the highest key of a saw lead has no loud tone beside its own" {
+    let .Some(i) = move electric_play(48000.0, 71, 127) else { assert false; return }
+    let _ = electric_hear(mut i, 48000.0, 1.0)
+    let x = electric_hear(mut i, 48000.0, 0.2)
+    let hz = 440.0 * std.f64.exp2(58.0 / 12.0)
+    let own = 0.0f64
+    let other = 0.0f64
+    let at = 40.0f64
+    while at < 23900.0 {
+        let (level, _) = electric_tone(x, at, 48000.0)
+        // Vibrato and the detuned oscillators make each harmonic wide.
+        let n = std.num.max(1.0, std.f64.floor(at / hz + 0.5))
+        if (at / hz - n).abs() < 0.02 * n + 0.01 { own = std.num.max(own, level) } else { other = std.num.max(other, level) }
+        at += 12.0
+    }
+    assert own > 0.005 && other < own * 0.00316
+}
+
+test "a short bass, lead or pad ends by itself" {
+    for sound in [60u64, 70, 80] {
+        let .Some(i) = move electric_play(48000.0, sound, 48) else { assert false; return }
+        let _ = electric_hear(mut i, 48000.0, 0.5)
+        assert i.active()
+        i.silence()
+        let _ = electric_hear(mut i, 48000.0, 0.1)
+        assert !i.active() && i.set(catalog.BLOODSYNTH_ARTICULATION, 1.0) && i.press(48, 48.0, 0.8, false)
+        let _ = electric_hear(mut i, 48000.0, 0.5)
+        assert !i.active()
+    }
+}
+
+test "a pad beside a bass leaves the bass out of the chorus, and a fading pad does not click" {
+    // The bass alone, the pad alone, and both. Without round robin every take is the same.
+    let heard: Vec<Vec<f32>> = []
+    for (bass, pad) in [(true, false), (false, true), (true, true)] {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        assert i.set(catalog.BLOODSYNTH_ROUND_ROBIN, 0.0) && i.set(catalog.BLOODSYNTH_SOUND, 60.0)
+        if bass { assert i.press(36, 36.0, 0.8, false) }
+        assert i.set(catalog.BLOODSYNTH_SOUND, 81.0)
+        if pad { assert i.press(60, 60.0, 0.8, false) }
+        let x = electric_hear(mut i, 48000.0, 0.5)
+        i.silence()
+        let y = electric_hear(mut i, 48000.0, 0.1)
+        assert electric_steepest(y) < 1.5 * electric_steepest(x)
+        assert !i.active()
+        heard.push(move x)
+    }
+    for k in 0..heard[2].len() { assert (heard[2][k] - heard[0][k] - heard[1][k]).abs() < 1.0e-5 }
+}
