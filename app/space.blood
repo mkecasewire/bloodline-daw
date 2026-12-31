@@ -195,7 +195,7 @@ priv fn space_songs(mut v: ui.View<Msg>, state: SpaceView, list: SpaceList) {
     } }
     v.col("rest", ui.Box { w: .Fill, h: .Hug }) { mut v =>
         v.col("shared", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
-            space_row(mut v, "Shared recordings", "Counted once. They stay as long as one song needs them.", list.shared) { mut v => () }
+            space_row(mut v, "Shared recordings", "Counted once. They stay as long as one song needs them.", list.shared) { mut _v => () }
         }
         v.col("plugins", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
             space_row(mut v, "Sound from plugins, of all songs", "Lets tracks play without the companion app.", list.plugins) { mut v =>
