@@ -1863,13 +1863,15 @@ and at the latest ten minutes after the first. It needs `showDirectoryPicker` an
 counts the time of work in `sessionStorage` instead.
 
 - The JSON is taken from the app and the links to the audio with `store.later` at one moment, so another song may open meanwhile. Audio
-  is read when its turn comes, one recording at a time. A recording that begins ends the writing; it is done again later.
+  is read when its turn comes, one recording at a time. A recording that begins, or another folder, ends the writing up to
+  the last moment before the file gets its name; it is done again later.
 - The file is written as `bloodline-<random>.part`. When it is closed and as long as it should be, it gets its name with the date. Chrome's
   `move` replaces a file without asking, so the name is looked up right before.
-- The database `bloodline-folder-copies` has `folder` (`{ id, handle, on }`), `copies` (what was written, with size and time) and `writing`,
+- The database `bloodline-folder-copies` has `folder` (`{ id, handle, on }`), `copies` (what was written, with size, time and a CRC-32 of
+  all bytes) and `writing`,
   the file under way, from which the next copy clears up after a crash. All tabs share it under the lock of the same name.
-- Copies are counted for each folder, song number and name. Only a file from the list that still has its size and time is deleted, and only
-  after a newer copy is complete. Copies that lack audio which the browser has lost are counted apart.
+- Copies are counted for each folder, song number and name. Only a file from the list that still has its size, about its time (some
+  disks round it to two seconds) and all its bytes is deleted, and only after a newer copy is complete. Copies that lack audio which the browser has lost are counted apart.
 - After a start or another song, `changed` in the list of songs says whether a copy is due.
 - Effect `299`: 0 chooses a folder, 1 asks for it again or tries again, 2 stops and 3 saves a copy.
   `app_folder_copies(h, state, text) -> bool` fills the preferences: 0 this browser cannot, 1 off, 2 on, 3 needs to be allowed, 4 failed.

@@ -5083,7 +5083,8 @@ async function startCopies() {
     host: {
       song: store.song,
       ready: () => !appFailed && !restoring && store.writable(),
-      recording: () => !!take || cellTake.active() || liveTake.active(),
+      // The recorder also takes in what a hardware synth plays, without a take of its own here.
+      recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
       take() {
         const json = withoutStrays()
         return { json, readers: store.later(savedSampleIds(json)) }

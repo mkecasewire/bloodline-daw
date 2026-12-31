@@ -11,7 +11,7 @@ const fault = (name) => Object.assign(Error(name), { name })
 function madeFolder(clock, name = 'Copies') {
   const files = new Map()
   const folder = {
-    name, files, permission: 'granted', asks: 0, room: Infinity, onWrite: () => {},
+    name, files, permission: 'granted', asks: 0, room: Infinity, onWrite: () => {}, onClose: () => {},
     names: () => [...files.keys()].sort(),
     add: (name, text) => files.set(name, { data: new Blob([text]), modified: clock.time }),
     isSameEntry: async (other) => other === folder,
@@ -53,6 +53,7 @@ function madeFolder(clock, name = 'Copies') {
           parts.push({ position, part })
         },
         async close() {
+          await folder.onClose()
           parts.sort((a, b) => a.position - b.position)
           files.set(name, { data: new Blob(parts.map(({ part }) => part)), modified: clock.time })
         },
@@ -181,6 +182,69 @@ test('only files that are still as they were written here are deleted', async ()
   await it.pass(MINUTE)
   assert.equal(await it.folder.files.get(next).data.text(), 'someone else')
   assert.ok(it.folder.files.has(next.replace('.bloodline', ' (2).bloodline')))
+})
+
+test('a file with other bytes of the same size and about the same time stays, and a rounded time does not keep a copy for ever', async () => {
+  const it = page()
+  await it.copies.choose()
+  const [first] = it.folder.names()
+  const { data, modified } = it.folder.files.get(first)
+  const other = new Uint8Array(await data.arrayBuffer())
+  other[60] ^= 1
+  it.folder.files.set(first, { data: new Blob([other]), modified })
+  it.edit()
+  await it.pass(2 * MINUTE)
+  const second = it.folder.names().find((x) => x !== first)
+  // A disk that keeps the time in steps of two seconds.
+  it.folder.files.get(second).modified += 1500
+  for (let i = 0; i < 4; i++) {
+    it.edit()
+    await it.pass(2 * MINUTE)
+  }
+  assert.deepEqual(new Uint8Array(await it.folder.files.get(first).data.arrayBuffer()), other)
+  assert.ok(!it.folder.files.has(second))
+  assert.equal(it.folder.names().length, 4)
+})
+
+test('a copy that is given up in its last step is not published, takes nothing away and says nothing', async () => {
+  const make = async () => {
+    const it = page()
+    await it.copies.choose()
+    for (let i = 0; i < 2; i++) {
+      it.edit()
+      await it.pass(2 * MINUTE)
+    }
+    return { it, folder: it.folder, before: it.folder.names() }
+  }
+  const attempt = async ({ it, folder }, act) => {
+    let calls = 0
+    folder.onClose = () => { if (!calls++) act() }
+    it.edit()
+    await it.pass(MINUTE)
+    assert.equal(calls > 0, true)
+  }
+  const recorded = await make()
+  await attempt(recorded, () => (recorded.it.recording = true))
+  assert.deepEqual(recorded.folder.names(), recorded.before)
+  recorded.it.recording = false
+  await recorded.it.pass(MINUTE)
+  assert.equal(await edits(recorded.folder, recorded.folder.names().at(-1)), recorded.it.song.edits)
+  assert.equal(recorded.folder.names().length, 3)
+
+  const stopped = await make()
+  await attempt(stopped, () => void stopped.it.copies.stop())
+  await stopped.it.pass(20 * MINUTE)
+  assert.deepEqual(stopped.folder.names(), stopped.before)
+  assert.deepEqual(stopped.it.state(), [COPIES.off, ''])
+
+  const moved = await make()
+  await attempt(moved, () => {
+    moved.it.folder = madeFolder(moved.it.clock, 'Elsewhere')
+    void moved.it.copies.choose()
+  })
+  assert.deepEqual(moved.folder.names(), moved.before)
+  assert.match(moved.it.state()[1], /“Elsewhere”/)
+  assert.equal(await edits(moved.it.folder, moved.it.folder.names()[0]), moved.it.song.edits)
 })
 
 test('a full disk and a lost permission are named, leave nothing behind and take no copy away', async () => {

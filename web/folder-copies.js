@@ -1,6 +1,6 @@
 // Copies of the open song in a folder of the computer, and a reminder where a browser cannot write to one. See "Copies in a
 // folder" in docs/architecture.md.
-import { archive, PROJECT_ENTRY, writeArchive } from './bundle.js'
+import { archive, crcUpdate, PROJECT_ENTRY, writeArchive } from './bundle.js'
 
 // A copy is made after this long without a change, but does not wait longer than that for a pause.
 const REST_MS = 60_000
@@ -11,6 +11,8 @@ const LARGE_MS = 10 * 60_000
 const KEEP = 3
 // Some disks keep the time of a file in steps of two seconds.
 const TIME_STEP_MS = 2000
+// A file is read in pieces of this many bytes.
+const PIECE = 1 << 20
 const MOST_NAME_BYTES = 160
 const REMIND_MS = 60 * 60_000
 // A longer pause between two changes does not count as work.
@@ -50,6 +52,17 @@ export function openCopyStore() {
     get: async (key) => done((await items('readonly')).get(key)),
     set: async (key, value) => done((await items('readwrite')).put(value, key)),
   }
+}
+
+/** A sum over all bytes of a file. Throws `Later` as soon as `stop` says so. */
+async function sumOf(file, stop) {
+  let crc = 0xffffffff
+  for (let at = 0; at < file.size; at += PIECE) {
+    if (stop()) throw new Later()
+    crc = crcUpdate(crc, new Uint8Array(await file.slice(at, at + PIECE).arrayBuffer()))
+  }
+  if (stop()) throw new Later()
+  return (crc ^ 0xffffffff) >>> 0
 }
 
 const short = (name) => ([...name].length > 32 ? `${[...name].slice(0, 31).join('')}…` : name)
@@ -149,21 +162,32 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
 
   const same = (a, b) => a.folder === b.folder && a.song === b.song && a.title === b.title && a.whole === b.whole
 
-  /** Keeps the newest copies of a song. Only a file that is still as it was written here is ever deleted. */
-  async function prune(folder, made) {
+  /**
+   * Keeps the newest copies of a song. Only a file that is still as it was written here is ever deleted. Its size and time alone do not
+   * show that, so all of it is read before.
+   */
+  async function prune(folder, made, stop) {
     const list = await copies()
     const gone = new Set()
     let kept = 0
     for (const one of list.filter((x) => same(x, made)).sort((a, b) => b.time - a.time)) {
       try {
         const file = await (await fileAt(folder.handle, one.name))?.getFile()
-        const ours = file && file.size === one.size && Math.abs(file.lastModified - one.modified) <= TIME_STEP_MS
+        const near = file && file.size === one.size && Math.abs(file.lastModified - one.modified) <= TIME_STEP_MS
+        const sure = kept < KEEP && file?.lastModified === one.modified
+        const ours = near && (sure || (await sumOf(file, stop)) === one.sum)
         if (ours && kept < KEEP) kept++
         else {
-          if (ours) await folder.handle.removeEntry(one.name)
+          if (ours) {
+            // It may have been replaced while it was read.
+            const still = await (await fileAt(folder.handle, one.name))?.getFile()
+            if (stop()) break
+            if (still?.lastModified === file.lastModified && still.size === file.size) await folder.handle.removeEntry(one.name)
+          }
           gone.add(one)
         }
       } catch (error) {
+        if (error instanceof Later) break
         // It is looked at again after the next copy.
         console.warn('An older copy could not be deleted', error)
       }
@@ -195,10 +219,13 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       })
       await writable.close()
       writable = undefined
-      if ((await handle.getFile()).size !== totalSize) throw Error('the file came out too short')
-      const copy = { folder: folder.id, song, title, whole: !lost.size, name: await freeName(folder.handle, title, time), size: totalSize, time }
+      const written = await handle.getFile()
+      if (written.size !== totalSize) throw Error('the file came out too short')
+      const sum = await sumOf(written, stop)
+      const copy = { folder: folder.id, song, title, whole: !lost.size, name: await freeName(folder.handle, title, time), size: totalSize, sum, time }
       await note({ ...left, copy })
       if ((await fileAt(folder.handle, copy.name)) !== undefined) throw Error('another program took its name')
+      if (stop()) throw new Later()
       await handle.move(copy.name)
       const made = { ...copy, modified: (await handle.getFile()).lastModified }
       await keep([...(await copies()), made])
@@ -290,14 +317,17 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
           lost = await findLost(song, stop)
           made = await write(folder, song, lost, stop)
         }
-        await prune(folder, made)
+        // The file is there and in the list. What is left can wait for the next copy, and another choice has said its own words.
+        if (!stop()) await prune(folder, made, stop)
+        if (mine !== choice) return
         warn(lost.size ? `The copy of “${song.title}” is without ${lost.size} audio ${lost.size === 1 ? 'file' : 'files'} that this browser has lost. Complete copies from before stay in “${folder.handle.name}”.` : '')
         sayOn(folder, made)
       } catch (error) {
         const again = () => {
           if (!song || song.song === host.song()) due ??= { since: now(), sure: true }
         }
-        if (error instanceof Later) {
+        if (error instanceof Later || mine !== choice) {
+          if (!on) return
           again()
           return wait(REST_MS)
         }
