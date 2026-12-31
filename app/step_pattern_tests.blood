@@ -116,6 +116,7 @@ test "notes spread evenly over the steps, as one step to undo" {
 test "a pattern to start from changes the grid, and lanes leave the steps alone" {
     let r = pattern_rig()
     press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Bass lines", 0)
     press_on(mut r, "Acid line", 0)
     let .Some(p) = catalog.preset(catalog.NOTE_PATTERN, 8) else { assert false; return }
     assert r.m.song.device(edited(r)) is .Some(d) && d.params == p.values

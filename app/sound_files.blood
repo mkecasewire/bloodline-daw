@@ -371,9 +371,10 @@ pub fn app_sounds_chosen(handle: u64, mut out: [u8]) -> u32 {
 pub fn app_sounds_hear(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let .Some(o) = s.model.own.offer else { return 0 }
-    if out.len() >= o.plan.len() { for i in 0..o.plan.len() { out[i] = o.plan[i] } }
-    o.plan.len().to_u32()
+    // A step pattern of the list, or a sound of the open file.
+    let plan = if !s.model.starts.plan.is_empty() { s.model.starts.plan.clone() } else if s.model.own.offer is .Some(o) { o.plan.clone() } else { [] }
+    if out.len() >= plan.len() { for i in 0..plan.len() { out[i] = plan[i] } }
+    plan.len().to_u32()
 }
 
 /// The sound to listen to has ended.
@@ -381,6 +382,7 @@ pub fn app_sounds_hear(handle: u64, mut out: [f64]) -> u32 {
 pub fn app_sounds_heard(handle: u64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.start_ended() { return }
     let .Some(o) = std.mem.replace(mut s.model.own.offer, .None) else { return }
     o.heard = .None
     s.model.own.offer = .Some(o)
