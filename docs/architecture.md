@@ -3328,6 +3328,13 @@ pointer or the keyboard, and the control has it as its description. The bar is t
 the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`. The host keeps the
 choice in the setting `explain`; it is on until somebody turns it off.
 
+Some settings do nothing until another one has a certain value: the vowel while it moves by itself, the rate of an LFO that
+follows the song. `catalog/waits.blood` has a table of them. Such a control is paler but can still be moved, its automation,
+motions and macros stay, and the explanation begins with the reason: "Does nothing while Movement is In time." If the song moves
+the other setting, nothing is paler. `engine/waits_tests.blood` renders every line of the table: with the condition not met both
+values sound the same to the last bit, with it met they differ. A new effect or instrument adds its lines there. A setting that
+needs this or that is left out, because the table knows only "and".
+
 ### Themes and size
 
 The app draws in the light colours of `app/theme.blood` and nothing in it asks for the theme. When a frame is read by the
