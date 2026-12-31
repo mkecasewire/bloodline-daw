@@ -330,6 +330,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
+                || m.menu is .Players && other is .Live { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
                 || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
             if !stays { m.menu = .None }
@@ -708,6 +709,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Gamepad { msg: asked } => m.on_gamepad(asked)
+        .Players { msg: asked } => on_players(mut m, asked)
         .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
@@ -1136,16 +1138,28 @@ priv fn copy_selection(mut m: Model, cut: bool) {
         command(mut m, .Delete)
         if rev == m.song.revision() { m.notice = "There is no room to cut this range."; return }
     }
+    m.launch.copied = if !cut && m.range.is_none() && m.picked.len() == 1 { .Song { id: m.picked[0] } } else { .Nothing }
     m.clipboard = move copy
     m.forget_chords()
     m.desk.held.clear()
 }
 
 priv fn paste(mut m: Model) {
-    let .Some(copy) = m.clipboard else { m.notice = "Copy or cut some clips first."; return }
-    // Tracks edited together get their own recordings back, whichever of them was clicked.
-    let on = if m.track is .Some(id) && m.song.joined_tracks(id).contains(copy.from) { Option<u32>.Some(copy.from) } else { m.track }
-    let (made, end) = m.song.paste(copy, on, m.marker)
+    let (made, end): (Vec<u32>, f64) = if m.launch.copied is .Clip { id } {
+        let .Some(c) = m.song.cell_of(id) else { m.notice = "The copied cell is gone. Copy another one."; return }
+        let (row, track) = (c.row, c.track)
+        let to = m.track ?? track
+        if !(m.song.track(to) is .Some(t) && t.kind == session.TRACK) { m.notice = "Groups and returns cannot hold clips. Choose an ordinary track."; return }
+        let .Some(clip) = m.song.add_cell_clip(row, track, to, m.marker) else { m.notice = "There is no room for this cell on the chosen track."; return }
+        ([clip], if m.song.clip(clip) is .Some(x) { x.end(m.bpm()) } else { m.marker })
+    } else {
+        if m.launch.copied is .Stop { m.notice = "A Stop cell has no clip to paste."; return }
+        if m.launch.copied is .Block { m.notice = "Copy one cell at a time to paste into the song."; return }
+        let .Some(copy) = m.clipboard else { m.notice = "Copy or cut some clips first."; return }
+        // Tracks edited together get their own recordings back, whichever of them was clicked.
+        let on = if m.track is .Some(id) && m.song.joined_tracks(id).contains(copy.from) { Option<u32>.Some(copy.from) } else { m.track }
+        m.song.paste(copy, on, m.marker)
+    }
     if made.is_empty() {
         m.notice = "Cannot paste here. Check that the files are still in this project and there is room."
         return

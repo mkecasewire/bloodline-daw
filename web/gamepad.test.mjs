@@ -389,4 +389,12 @@ test('the switches are kept for each kind of controller', () => {
   again.choices.found(0, 'Box')
   again.choices.found(1, 'Pad')
   assert.deepEqual(again.app, [13, 0])
+  // A switch that is changed for the second counts for its kind.
+  const two = [0, 0]
+  const both = createGamepadChoices({ settings, read: (player) => two[player], use: (player, choices) => (two[player] = choices) })
+  both.found(0, 'Box')
+  both.found(1, 'Pad')
+  two[1] = 5
+  both.keep()
+  assert.deepEqual([two, settings.get('gamepad').kinds], [[13, 5], { Box: 13, Pad: 5 }])
 })
