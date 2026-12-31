@@ -1,0 +1,149 @@
+/// Reads AAF files, in which Pro Tools, Logic, Cubase, Premiere and others hand over a session. The host fetches the audio.
+///
+/// Written from the published descriptions of the format, not from other programs.
+namespace aaf
+
+/// Most recordings of a session.
+pub const MAX_SOUNDS: u64 = 1000
+/// Most points of a level line.
+pub const MAX_LINE: u64 = 32
+/// Highest level of a point.
+pub const MAX_LEVEL: f64 = 2.0
+priv const MAX_TRACKS: u64 = 256
+priv const MAX_CLIPS: u64 = 10000
+priv const MAX_LABELS: u64 = 1000
+
+/// A session. All times are in seconds.
+pub struct Project {
+    pub name: str = ""
+    /// The time of day at which the timeline begins, with its frames. Empty if the file does not say.
+    pub begins: str = ""
+    pub tracks: Vec<Track> = []
+    pub sounds: Vec<Sound> = []
+    /// Markers, in order and no two at the same time.
+    pub labels: Vec<Label> = []
+    /// What stays behind, each a short text for the user.
+    pub left_out: Vec<str> = []
+}
+
+/// A mono or stereo track.
+pub struct Track {
+    pub name: str = ""
+    pub pan: f64 = 0.0
+    /// In order. They do not overlap.
+    pub clips: Vec<Clip> = []
+}
+
+/// A clip. `offset` and `dur` count in its recording.
+@derive(Show)
+pub struct Clip {
+    pub name: str = ""
+    pub sound: u64 = 0
+    pub start: f64 = 0.0
+    pub offset: f64 = 0.0
+    pub dur: f64 = 0.0
+    pub gain: f64 = 1.0
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+    /// How long it and its neighbour, which touches it, blend into each other.
+    pub cross_in: f64 = 0.0
+    pub cross_out: f64 = 0.0
+    /// Its level, in seconds of the recording. Straight from one point to the next.
+    pub line: Vec<Point> = []
+}
+
+/// A point of a level line.
+@derive(Copy, Eq, Show)
+pub struct Point { pub at: f64, pub level: f64 }
+
+/// A marker.
+@derive(Eq, Show)
+pub struct Label { pub at: f64, pub name: str }
+
+/// A recording: one part, or two of one channel each that are left and right.
+@derive(Eq, std.Json)
+pub struct Sound { pub name: str, pub parts: Vec<Part> }
+
+/// Audio in the session file or beside it. The numbers matter only for audio without a head of its own.
+@derive(Eq, std.Json)
+pub struct Part {
+    /// The name of the file beside it. Empty if the audio is inside.
+    pub file: str = ""
+    /// Where the audio lies inside.
+    pub spans: Vec<Span> = []
+    pub rate: f64 = 0.0
+    pub channels: u32 = 1
+    pub bits: u32 = 16
+    /// The one channel that is wanted, from 0. All of them below 0.
+    pub pick: i32 = -1
+}
+
+/// Reads the session of a file whose lists are complete.
+pub fn Opening.project(move o: Opening) -> Project fails { Refused } {
+    if !o.is_ready() { fail damaged() }
+    let w = Work { o }
+    w.read()?
+    w.finish()?
+}
+
+/// Reads a session that is in memory.
+pub fn read(data: [u8]) -> Project fails { Refused } {
+    let o = Opening.whole(data)?
+    o.project()?
+}
+
+/// The name of a track, or its number if it has none.
+pub fn track_name(name: str, at: u64) -> str { if name.trim().is_empty() { "Track ${at + 1}" } else { name.trim().clone() } }
+
+// The place of a frame as time of day. With `drop`, two numbers are left out each minute but every tenth, to keep up with 29.97.
+priv fn day_time(frame: f64, fps: u64, drop: bool) -> str {
+    let n = std.f64.clamp(frame, 0.0, 1.0e12).to_u64()
+    if drop && fps % 30 == 0 {
+        let skip = fps / 15
+        let minute = fps * 60 - skip
+        let ten = minute * 10 + skip
+        let rest = n % ten
+        n += 9 * skip * (n / ten) + if rest > skip { skip * ((rest - skip) / minute) } else { 0 }
+    }
+    let s = n / fps
+    "${two(s / 3600 % 24)}:${two(s / 60 % 60)}:${two(s % 60)}${if drop { ";" } else { ":" }}${two(n % fps)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+// The name of a file in the address of a locator.
+priv fn file_name(address: str) -> str {
+    let out: Vec<u8> = []
+    let web = address.contains("://")
+    let i: u64 = 0
+    while i < address.len() {
+        let b = address.byte(i)
+        i += 1
+        if b == '/' || b == '\\' { out.clear(); continue }
+        if web && b == '%' && i + 2 <= address.len() {
+            let (high, low) = (std.num.digit_value(address.byte(i)), std.num.digit_value(address.byte(i + 1)))
+            if high < 16 && low < 16 { out.push(high * 16 + low); i += 2; continue }
+        }
+        out.push(b)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// What is wrong between two clips that follow each other on a track: they overlap in a crossfade, or the first ends too late.
+priv fn meet(mut a: Clip, mut b: Clip) {
+    let over = a.start + a.dur - b.start
+    if over <= 0.000001 { return }
+    let blend = std.f64.min(a.fade_out, b.fade_in)
+    if blend > 0.0 && (over - blend).abs() < 0.001 && over < a.dur && over < b.dur {
+        a.fade_out = 0.0
+        a.cross_out = over
+        b.fade_in = 0.0
+        b.cross_in = over
+        a.dur -= over / 2.0
+        b.start += over / 2.0
+        b.offset += over / 2.0
+        b.dur -= over / 2.0
+        return
+    }
+    a.dur = std.f64.max(0.0, b.start - a.start)
+}

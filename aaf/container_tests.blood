@@ -6,9 +6,9 @@ struct BoxItem { path: str, class: u8, data: Option<Vec<u8>> }
 
 struct BoxFile { sector: u64 = 512, spare: u64 = 0, items: Vec<BoxItem> = [] }
 
-priv fn BoxFile.storage(mut b: BoxFile, path: str, class: u8) { b.items.push(BoxItem { path: path.clone(), class, data: .None }) }
+fn BoxFile.storage(mut b: BoxFile, path: str, class: u8) { b.items.push(BoxItem { path: path.clone(), class, data: .None }) }
 
-priv fn BoxFile.stream(mut b: BoxFile, path: str, data: [u8]) { b.items.push(BoxItem { path: path.clone(), class: 0, data: .Some(data.to_vec()) }) }
+fn BoxFile.stream(mut b: BoxFile, path: str, data: [u8]) { b.items.push(BoxItem { path: path.clone(), class: 0, data: .Some(data.to_vec()) }) }
 
 priv fn box_ascii(mut out: Vec<u8>, text: str) { for i in 0..text.len() { out.push_u16_le(text.byte(i).to_u16()) } }
 
@@ -34,7 +34,7 @@ priv fn BoxFile.above(b: BoxFile, i: u64) -> str {
     std.text.join(parts, "/")
 }
 
-priv fn BoxFile.bytes(b: BoxFile) -> Vec<u8> {
+fn BoxFile.bytes(b: BoxFile) -> Vec<u8> {
     let (body, table, small, minis) = (Vec<u8>.new(), Vec<u32>.new(), Vec<u8>.new(), Vec<u32>.new())
     let places: Vec<(u32, u64)> = []
     for x in b.items {
@@ -43,8 +43,8 @@ priv fn BoxFile.bytes(b: BoxFile) -> Vec<u8> {
     }
     let entries: Vec<u8> = []
     for i in 0..=b.items.len() {
-        let name = if i == 0 { "Root Entry".clone() } else { let parts = b.items[i - 1].path.split("/"); parts[parts.len() - 1].clone() }
-        let path = if i == 0 { "".clone() } else { b.items[i - 1].path.clone() }
+        let name = if i == 0 { "Root Entry" } else { let parts = b.items[i - 1].path.split("/"); parts[parts.len() - 1].clone() }
+        let path = if i == 0 { "" } else { b.items[i - 1].path.clone() }
         // The next with the same parent, and the first inside.
         let (right, child) = (NONE, NONE)
         for k in 0..b.items.len() {

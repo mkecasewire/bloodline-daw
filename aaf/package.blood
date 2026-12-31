@@ -1,4 +1,4 @@
-/// Reads AAF files: first the container that they are kept in. No UI, no host access.
+/// Reads AAF files, in which other programs hand over a session: tracks with clips, fades and level lines. No UI, no host access.
 Package {
     name: "aaf"
     caps: []

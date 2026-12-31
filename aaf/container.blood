@@ -31,7 +31,7 @@ priv fn damaged() -> Refused { refuse("The file is damaged or cut off.") }
 priv fn looped() -> Refused { refuse("The file is damaged: its lists run in circles.") }
 
 /// A part of the file.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Span { pub at: u64, pub len: u64 }
 
 @derive(Copy, Eq)
