@@ -77,15 +77,18 @@ std::unique_ptr<Process> Process::start (const std::vector<std::string>& argumen
 	SetHandleInformation (ours_out, HANDLE_FLAG_INHERIT, 0);
 	SetHandleInformation (ours_in, HANDLE_FLAG_INHERIT, 0);
 
-	// Only these two handles are passed on. Otherwise one helper would keep the pipes of another open.
+	// Only these two handles are passed on. Otherwise one helper would keep the pipes of another open. A helper belongs to the
+	// family from its first moment.
+	HANDLE job = family ();
 	SIZE_T size = 0;
-	InitializeProcThreadAttributeList (nullptr, 1, 0, &size);
+	InitializeProcThreadAttributeList (nullptr, 2, 0, &size);
 	Bytes room (size);
 	STARTUPINFOEXW start {};
 	start.StartupInfo.cb = sizeof start;
 	start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST> (room.data ());
-	InitializeProcThreadAttributeList (start.lpAttributeList, 1, 0, &size);
+	InitializeProcThreadAttributeList (start.lpAttributeList, 2, 0, &size);
 	UpdateProcThreadAttribute (start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, theirs, sizeof theirs, nullptr, nullptr);
+	UpdateProcThreadAttribute (start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, nullptr, nullptr);
 
 	wchar_t self[32768];
 	GetModuleFileNameW (nullptr, self, 32768);
@@ -94,7 +97,7 @@ std::unique_ptr<Process> Process::start (const std::vector<std::string>& argumen
 	// None of them has a quote in it: they are numbers, ids and the paths of files.
 	for (auto& argument : arguments) line += L" \"" + widen (argument) + L"\"";
 	PROCESS_INFORMATION made {};
-	bool ok = CreateProcessW (self, &line[0], nullptr, nullptr, TRUE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &start.StartupInfo, &made);
+	bool ok = CreateProcessW (self, &line[0], nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &start.StartupInfo, &made);
 	DeleteProcThreadAttributeList (start.lpAttributeList);
 	CloseHandle (theirs[0]);
 	CloseHandle (theirs[1]);
@@ -104,8 +107,6 @@ std::unique_ptr<Process> Process::start (const std::vector<std::string>& argumen
 	}
 	in = reinterpret_cast<Stream> (ours_in);
 	out = reinterpret_cast<Stream> (ours_out);
-	AssignProcessToJobObject (family (), made.hProcess);
-	ResumeThread (made.hThread);
 	CloseHandle (made.hThread);
 	return std::make_unique<WindowsProcess> (made.hProcess);
 }

@@ -39,6 +39,14 @@ This is fixed with the first release: moving it later would lose songs. Removing
 Plugins on Linux draw into windows of X11. Bloodline's own window therefore runs through X11 too, also on a Wayland desktop, where the system has XWayland for it: only then can a plugin's window stay in
 front of it, as on Windows. If that turns out to be blurred on screens with a scale of 125 or 150 percent, the part "like a Linux program" weighs it anew and writes down what it found.
 
+Electron 45 chooses between X11 and Wayland before it reads any of our code. A switch added by `main.cjs` comes too late: the window then belongs to Wayland, the process that draws it speaks X11, and nothing
+appears. So on Wayland the program starts itself once more with `--ozone-platform=x11`. A desktop without X11 shows it through Wayland, and there the windows of plugins do not open.
+
+## Kinds of files
+
+Songs and backups are ours. The package also gives a name to `.als`, `.rpp`, `.dawproject` and `.flp`, because a Linux desktop has none and takes an Ableton set for an archive. Bloodline then opens them with a
+double click where no other program claims them. It writes no default for any of them, nor for sound and MIDI.
+
 ## Updates
 
 - **AppImage:** as on Windows. electron-updater replaces the file when the program closes.
