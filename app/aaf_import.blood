@@ -16,6 +16,8 @@ pub struct AafImport {
     missing: u32 = 0
     page: u64 = 0
     importing: bool = false
+    // The session as it was read, while each channel of its recordings has a track of its own.
+    mixed: Option<aaf.Project> = .None
 }
 
 /// A session whose lists the host still hands over.
@@ -23,7 +25,7 @@ pub struct AafOpening { name: str, file: aaf.Opening }
 
 /// The command, and what its preview does.
 @derive(Copy, Eq)
-pub enum AafMsg { Choose, Files, Page { page: u64 }, Build }
+pub enum AafMsg { Choose, Files, Channels, Page { page: u64 }, Build }
 
 priv fn aaf_command(mut m: Model, msg: AafMsg) {
     if msg is .Choose { m.ask(AAF_FILE, 0.0); return }
@@ -31,6 +33,11 @@ priv fn aaf_command(mut m: Model, msg: AafMsg) {
     if !x.importing {
         if msg is .Page { page } { x.page = page }
         if msg is .Files { m.ask(AAF_FILE, 1.0) }
+        if msg is .Channels {
+            if std.mem.replace(mut x.mixed, .None) is .Some(p) { x.project = p }
+            else if x.project.single_channels() is .Some(p) { x.mixed = .Some(std.mem.replace(mut x.project, p)) }
+            else { m.notice = "There is no room for so many tracks." }
+        }
         if msg is .Build {
             if m.taking() { m.notice = stop_first("import a session") } else {
                 stop(mut m, 0.0)
@@ -131,7 +138,7 @@ priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
     let (points, flat, loud, late) = (0u64, false, false, false)
     for t in p.tracks {
         let track = tracks.len().to_u32()
-        tracks.push(session.Track { id: track, name: t.name.clone(), colour: track % session.PALETTE_SIZE, gain: 1.0, pan: t.pan, mute: false, solo: false })
+        tracks.push(session.Track { id: track, name: t.name.clone(), colour: track % session.PALETTE_SIZE, gain: 1.0, pan: t.pan, mute: t.mute, solo: t.solo, lanes: pan_lanes(t) })
         for c in t.clips {
             if ids[c.sound] == 0 { continue }
             let start = c.start * beats
@@ -166,16 +173,24 @@ priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
     true
 }
 
+// The pan of a track that moves, at 120 beats a minute.
+priv fn pan_lanes(t: aaf.Track) -> Vec<session.Lane> {
+    let points = [session.Point { beat: q.at * 2.0, value: q.level } for q in t.pans if q.at * 2.0 < session.MAX_BEATS]
+    if points.is_empty() { [] } else { [session.Lane { target: 0, param: session.PAN, points }] }
+}
+
 priv fn draw_aaf(mut v: ui.View<Msg>, m: Model, x: AafImport) {
     let p: view aaf.Project = x.project
     let total = p.left_out.len()
-    let size = std.f64.clamp(std.f64.floor((m.h - 253.0) / 20.0), 1.0, 16.0).to_u64()
+    let wide = if x.mixed is .Some(before) { before.wide() } else { p.wide() }
+    let more = if wide > 0 { 28.0 } else { 0.0 }
+    let size = std.f64.clamp(std.f64.floor((m.h - 253.0 - more) / 20.0), 1.0, 16.0).to_u64()
     let pages = std.num.max(1, (total + size - 1) / size)
     let page = std.num.min(x.page, pages - 1)
     let start = page * size
     let end = std.num.min(total, start + size)
     let w = std.f64.clamp(m.w - 40.0, 510.0, 680.0)
-    let h = 199.0 + std.num.min(size, total).to_f64() * 20.0
+    let h = 199.0 + more + std.num.min(size, total).to_f64() * 20.0
     let (clips, long) = (0u64, 0.0f64)
     for t in p.tracks {
         clips += t.clips.len()
@@ -190,8 +205,16 @@ priv fn draw_aaf(mut v: ui.View<Msg>, m: Model, x: AafImport) {
                 else if x.files == 1 { "The audio file beside the session is missing." } else { "${x.missing} of ${x.files} audio files beside the session are missing." }
             write(mut v, audio, 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             write(mut v, if p.begins.is_empty() { "The session does not say at which time of day it begins." } else { "The timeline begins at ${p.begins}. In the song it begins at 0." }, 16.0, 75.0, w - 32.0, 16.0, TEXT, small)
-            write(mut v, if total == 0 { "Nothing stays behind." } else { "What stays behind:" }, 16.0, 98.0, w - 32.0, 16.0, DIM_TEXT, small)
-            for i in start..end { write(mut v, p.left_out[i], 16.0, 118.0 + (i - start).to_f64() * 20.0, w - 32.0, 16.0, TEXT, small) }
+            write(mut v, if total == 0 { "Nothing stays behind." } else { "What stays behind:" }, 16.0, 98.0 + more, w - 32.0, 16.0, DIM_TEXT, small)
+            for i in start..end { write(mut v, p.left_out[i], 16.0, 118.0 + more + (i - start).to_f64() * 20.0, w - 32.0, 16.0, TEXT, small) }
+            if wide > 0 {
+                let what = "${counted(wide, "recording")} with more than two channels"
+                write(mut v, if x.mixed.is_some() { "$what: a track for each channel." } else { "$what: mixed to stereo." }, 16.0, 98.0, w - 190.0, 16.0, TEXT, small)
+                let pad = ui.Insets { left: (w - 166.0).to_f32(), top: 94.0, right: 0.0, bottom: 0.0 }
+                v.row("channels", ui.Box { pad }) { mut v =>
+                    if !x.importing { button(mut v, "channels", if x.mixed.is_some() { "Mix to stereo" } else { "Use single tracks" }, .Plain, 150.0, 23.0, false, Msg.Aaf { msg: .Channels }) }
+                }
+            }
             if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 80.0, 160.0, 16.0, DIM_TEXT, small) }
             write(mut v, if x.importing { "Reading the audio. Press Escape to cancel." } else { "Import makes a new song. The open one stays in Songs." }, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
             if pages > 1 {

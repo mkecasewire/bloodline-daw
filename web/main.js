@@ -54,7 +54,7 @@ import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
-import { isArdour, joined, readArdour } from './ardour.js'
+import { isArdour, joined, readArdour, withMidi } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -376,6 +376,7 @@ const EFFECT = {
   soundFile: 176,
   space: 254,
   folderKit: 305,
+  takeBack: 446,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
@@ -1030,12 +1031,14 @@ const film = createFilm({
   enqueue,
   async importSound(name, sample, place) {
     const id = await importSample(name, sample)
+    const like = await storedTwin(id, sample)
     if (!place(id)) {
       ui.exports.app_import_cancel(ui.handle, id)
       throw Error('There is no room for the sound of the video in the project')
     }
-    await store.putSample(id, sample)
+    const shared = await store.putSample(id, sample, like)
     ui.wake()
+    return shared
   },
   report: show,
   status,
@@ -1119,6 +1122,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('pencil', new URL('./pencil-worker.js', import.meta.url), true)
+clipJobs.register('cover', new URL('./cover-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
@@ -1723,6 +1727,7 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
   if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
@@ -1827,6 +1832,7 @@ function update() {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  film.covers(!!ui.exports.app_video_covers(ui.handle))
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
@@ -2151,6 +2157,8 @@ function perform(effect, argument) {
       if (argument) return download(new Blob([pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_file(ui.handle, ptr, length))], { type: 'text/plain' }), 'Bloodline keys.txt')
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
+    case EFFECT.takeBack:
+      return liveTake.back(argument)
     case EFFECT.copyImport: {
       const list = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_import_text(ui.handle, ptr, length)))
       return navigator.clipboard.writeText(list).then(
@@ -2828,7 +2836,7 @@ async function tellSpace(note = '') {
   ui.wake()
 }
 
-/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3 or 4. */
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3, 4 or 6. */
 async function makeRoom(argument) {
   const [id, what] = [Math.floor(argument / 8), argument % 8]
   try {
@@ -2842,8 +2850,8 @@ async function makeRoom(argument) {
         // The recordings go together with the song that does not name them any more.
         if (!(await saveNow(true))) throw Error('The song could not be saved, so its unused files still take space.')
       })
-    } else await store.makeRoom(id, what === 3 ? 'versions' : 'stretched')
-    await tellSpace((after) => `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
+    } else await store.makeRoom(id, { 3: 'versions', 4: 'stretched', 6: 'doubles' }[what])
+    await tellSpace((after) => what === 6 && after >= before ? 'No two of these recordings are the same.' : `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
   } catch (error) {
     await tellSpace(error?.name === 'QuotaExceededError' ? 'There is no space left even for this. Nothing was deleted. Delete a song, or free space on your disk.' : error.message)
   }
@@ -3087,10 +3095,18 @@ const media = connectFolders({
   },
 })
 
+/** The id of a recording of the song that is stored with the same sound as the new one, or undefined. The app knows which look the same. */
+async function storedTwin(id, sample) {
+  for (let other = 0; (other = ui.exports.app_sampled_twin(ui.handle, id, other)); ) {
+    if (await store.isSame(other, sample)) return other
+  }
+}
+
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
-async function importFile({ file, tags, sample }, point, previous, signal) {
+async function importFile({ file, tags, sample }, point, previous, signal, onShared = () => {}) {
   const { exports, handle } = ui
   let id = previous
+  let like
   if (!id) {
     const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
     const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
@@ -3098,12 +3114,13 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
     if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
+    like = await storedTwin(id, sample)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
     throw Error('there is no room for it in the project')
   }
-  if (!previous) await store.putSample(id, sample)
+  if (!previous && await store.putSample(id, sample, like)) onShared()
   ui.wake()
   return id
 }
@@ -3809,7 +3826,7 @@ function chooseReaperFiles(add, folder, open = openReaper) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(() => add ? addReaperAudio(files) : open(files))
+    if (files.length) enqueue(() => add ? addReaperFiles(files) : open(files))
   }
   input.click()
 }
@@ -3847,16 +3864,33 @@ async function openArdour(selection) {
   status('Reading Ardour session…')
   const { exports, handle } = ui
   try {
-    const { name, bytes, midi, files } = await readArdour(selection)
+    const { files, ...session } = await readArdour(selection)
     status('')
-    const encode = (text) => new TextEncoder().encode(text)
-    if (lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))) {
+    if (previewArdour(session)) {
       const rights = pull(exports, Uint8Array, (ptr, size) => exports.app_ardour_rights(handle, ptr, size))
-      showReaper(name, files, JSON.parse(new TextDecoder().decode(rights)))
+      showReaper(session.name, files, JSON.parse(new TextDecoder().decode(rights)))
+      reaperSet.session = session
     } else ui.wake()
   } finally {
     status('')
   }
+}
+
+function previewArdour({ name, bytes, midi }) {
+  const { exports, handle } = ui
+  const encode = (text) => new TextEncoder().encode(text)
+  return lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))
+}
+
+/** Files that the user adds to the preview. New MIDI files belong to the session itself, so the app reads that once more. */
+async function addReaperFiles(files) {
+  const set = reaperSet
+  if (set?.session) {
+    const midi = await withMidi(set.session.midi, files)
+    if (set !== reaperSet) return
+    if (midi !== set.session.midi && previewArdour({ ...set.session, midi })) set.session.midi = midi
+  }
+  addReaperAudio(files)
 }
 
 function addReaperAudio(files) {
@@ -3994,7 +4028,6 @@ async function openAafSession(files) {
       state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
       if (!state) return
     }
-    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
     aafSession = session
     findAafAudio([])
   } finally {
@@ -4003,10 +4036,12 @@ async function openAafSession(files) {
   }
 }
 
+const aafSounds = () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, size) => ui.exports.app_aaf_needs(ui.handle, ptr, size))))
+
 function findAafAudio(files) {
   if (!aafSession) return
   aafSession.add(files)
-  const { count, missing } = aafSession.count(aafSession.sounds)
+  const { count, missing } = aafSession.count(aafSounds())
   ui.exports.app_aaf_found(ui.handle, count, missing)
   ui.wake()
 }
@@ -4015,7 +4050,8 @@ async function importAaf(session) {
   if (!session || session !== aafSession) return
   problems.step('import')
   const { exports, handle } = ui
-  const { sounds } = session
+  // Tracks for single channels have recordings of their own.
+  const sounds = aafSounds()
   const ids = new Uint32Array(sounds.length)
   const lost = new Uint32Array(sounds.length)
   const samples = new Map()
@@ -4340,7 +4376,9 @@ async function exportAbleton(withSound) {
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
     })
     const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
-    const { name, blob } = await abletonArchive({ saved, sample, render, signal, progress })
+    const { exports, handle } = ui
+    const apart = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_save_layers(handle, ptr, length))))
+    const { name, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
     signal.throwIfAborted()
     download(blob, name)
     sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')

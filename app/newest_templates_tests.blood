@@ -1,0 +1,69 @@
+/// The templates with the newest sounds: what each promises beyond what holds for every style.
+namespace app;
+
+priv fn track_named(r: Rig, name: str) -> session.Track { r.m.song.project().tracks[r.m.song.project().tracks.find_index({ t => t.name == name }) ?? 0].clone() }
+
+test "the newest templates have 16 bars, and the ready-made effects that they name" {
+    for which in TEMPLATES[12..] {
+        let r = made(which)
+        assert r.m.song.project().length() == 64.0
+    }
+    let pop = made(.SynthPop)
+    assert device_kinds(track_named(pop, "Synths")) == [catalog.BUS_GLUE]
+    let r = made(.Rainy)
+    assert device_kinds(track_named(r, "Dusty drums")) == [catalog.DRUM_BUS]
+    let record = track_named(r, "Old record")
+    assert device_kinds(record) == [catalog.WORN] && record.effects[0].params[catalog.WORN_CRACKLE] == 35.0
+}
+
+test "the band session has six armed tracks with channel strips, and two mixes" {
+    let r = made(.Session)
+    let expected: [(str, u32, bool); 6] = [
+        ("Voice", 1, false), ("Guitar", 2, false), ("Bass", 3, false), ("Kick", 4, false), ("Snare", 5, false), ("Overheads", 6, true),
+    ]
+    assert r.m.rec.armed.len() == expected.len() && r.m.notice.is_empty()
+    for i in 0..expected.len() {
+        let (name, first, pair) = expected[i]
+        let t = track_named(r, name)
+        assert device_kinds(t) == [catalog.STRIP]
+        assert r.m.rec.armed[i].track == t.id && r.m.rec.armed[i].pick.first == first && r.m.rec.armed[i].pick.pair == pair
+    }
+    let mixes = r.m.song.mixes()
+    assert [x.1.clone() for x in mixes] == ["Listen back", "Headphones"]
+    let loud = track_named(r, "Guide").gain
+    assert r.m.song.use_mix(mixes[0].0, false, .None).is_some() && track_named(r, "Guide").gain < loud
+}
+
+test "every row of the live techno says what each of its tracks does" {
+    let r = made(.LiveTechno)
+    let p = r.m.song.project()
+    assert r.m.launch.open && [x.name.clone() for x in p.rows] == ["Start", "Groove", "Drive", "Break", "Everything"]
+    for row in p.rows {
+        let playing: u64 = 0
+        for t in p.tracks {
+            if t.instrument.is_none() { continue }
+            let .Some(c) = r.m.song.cell(row.id, t.id) else { assert false; return }
+            if c.clip is .Some(x) { playing += 1; assert x.dur == 8.0 || x.dur == 16.0 }
+        }
+        assert playing >= 3
+    }
+}
+
+test "the interview has three voices, and a theme that follows them" {
+    let r = made(.Interview)
+    for name in ["You", "Your guest", "Phone guest"] {
+        assert device_kinds(track_named(r, name)) == [catalog.STRIP, catalog.LEVELLER] && track_named(r, name).group == track_named(r, "Voices").id
+    }
+    assert track_named(r, "Theme").effects[0].key == track_named(r, "Voices").id
+}
+
+test "the list of templates fits a wide, a narrow and a low window" {
+    for (w, h) in [(1280.0f64, 720.0f64), (1024.0, 768.0), (853.0, 480.0)] {
+        let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
+        r.m.menu = .Templates
+        r.redraw()
+        for t in TEMPLATES { assert !r.controls("${template_name(t)} template").is_empty() }
+        r.click_on(0, "Interview template")
+        assert (r.m.effects.pop() ?? (0, 0.0)) == (NEW_PROJECT, 18.0)
+    }
+}

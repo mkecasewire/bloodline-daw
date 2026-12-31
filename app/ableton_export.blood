@@ -6,7 +6,8 @@ priv const EXPORT_ABLETON: u32 = 264
 priv fn draw_ableton_export(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
     let running = e.is_running()
-    let h = 288.0
+    let parts = m.parts_apart()
+    let h = 288.0 + if parts.is_empty() { 0.0 } else { 22.0 }
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.col("ableton-export", ui.Box { h: .Fill, gap: 8.0, pad }) { mut v =>
@@ -20,6 +21,7 @@ priv fn draw_ableton_export(mut v: ui.View<Msg>, m: Model) {
             v.text("timing", "With Follow tempo off, transposed clips may drift at tempo changes.", body)
             export_toggle(mut v, "sound", "Also as sound", e.ableton_sound, running, 140.0, Msg.ExportAct { act: .ToggleAbletonSound })
             v.text("hint", "Adds a muted recording beside each track with notes.", body)
+            if !parts.is_empty() { whole_line(mut v, "parts", "In a group: ${parts[0]}${if parts.len() == 1 { "" } else { ", and ${parts.len() - 1} more" }}", 11.0, 0, TEXT) }
             v.text_box("status", e.note, .Fill, px(18.0), body)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
