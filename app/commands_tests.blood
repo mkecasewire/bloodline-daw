@@ -237,3 +237,121 @@ test "a command that lacks something says what to do, and others work on the cho
     r.run("rename track")
     assert r.m.edit is .Some(e) && e.what == (Editing.Track { id })
 }
+
+// Chooses a sound among the results and presses Enter.
+priv fn enter_found_sound(mut r: Rig, text: str, name: str, side: str) {
+    r.find(text)
+    let .Some(at) = r.m.find.found.find_index({ f => f.target is .Sound { .. } && f.name == name && f.side == side }) else { assert false; return }
+    r.m.find.at = at
+    r.key(0, 13.0)
+}
+
+test "the search lists commands, then eight sounds, then a line for all of them" {
+    let r = synth_rig()
+    r.find("")
+    assert !r.m.find.found.view_of().any({ f => f.target is .Sound { .. } | .Sounds })
+    // A track of the same name stays above the sounds.
+    let track = r.m.song.add_track("Lead guitar") ?? 0
+    r.find("lead")
+    let all = found(r)
+    let first = r.m.find.found.find_index({ f => f.target is .Sound { .. } }) ?? 0
+    assert r.m.find.found[0..first].any({ f => f.target == (Target.Track { id: track }) })
+    assert all.len() == first + 9 && r.m.find.found[first..all.len() - 1].all({ f => f.target is .Sound { .. } })
+    assert all[first] == "Lead" && r.m.find.found[first].side == "Sound · Synth" && all[all.len() - 1] == "All sounds with \"lead\"…"
+    // A command with the word stands above the sounds, also when a sound is called just that.
+    r.find("organ")
+    let sound = r.m.find.found.find_index({ f => f.target is .Sound { .. } }) ?? 0
+    assert found(r)[0..sound].any({ x => x == "Use instrument: Organ" })
+    assert !r.m.find.found[sound..].any({ f => f.target is .Command { .. } })
+    r.find("lead synth")
+    assert r.m.find.found.view_of().any({ f => f.target is .Sound { .. } }) && r.m.find.found.view_of().all({ f => !(f.target is .Sound { .. }) || f.side.ends_with("Synth") })
+    // The last line goes on in "Find a sound".
+    r.find("lead")
+    r.m.find.at = r.m.find.found.len() - 1
+    r.key(0, 13.0)
+    assert r.m.menu is .SoundBrowser && r.m.browse.field.value == "lead" && r.m.browse.all && r.m.browse.found.len() > 8 && !r.m.trying_sound()
+    assert r.m.browse.dock.track != track
+}
+
+test "Enter on a found sound uses it on the chosen instrument track, and asks if own work would be lost" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    enter_found_sound(mut r, "wide saw", "Wide saw lead", "Sound · Synth")
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.sound_label(synth(r)) == "Wide saw lead" && r.m.song.project().tracks.len() == 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.m.song.set_device_param(synth(r).id, catalog.SYNTH_CUTOFF, 1234.0)
+    r.redraw()
+    let own = r.m.song.save()
+    enter_found_sound(mut r, "marimba", "Marimba", "Sound · Wavetable")
+    assert r.m.menu is .SoundBrowser && r.m.browse.asking && r.m.saved() == own
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == own
+    enter_found_sound(mut r, "marimba", "Marimba", "Sound · Wavetable")
+    r.press_button("Replace sound")
+    assert r.m.menu is .None && r.m.sound_label(synth(r)) == "Marimba"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == own
+}
+
+test "Enter on a found sound without an instrument track makes one, as one undo step" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    let count = r.m.song.project().tracks.len()
+    r.m.picked.clear()
+    r.m.track = .Some(r.m.song.project().tracks[0].id)
+    enter_found_sound(mut r, "wide saw", "Wide saw lead", "Sound · Synth")
+    let made = r.m.song.project().tracks[count].clone()
+    assert r.m.song.project().tracks.len() == count + 1 && made.name == "Wide saw lead" && r.m.track == .Some(made.id)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.sound_label(synth(r)) == "Wide saw lead"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // From the last line each try is on a new track, which leaves with Escape.
+    r.m.track = .None
+    r.find("saw lead")
+    r.m.find.at = r.m.find.found.len() - 1
+    r.key(0, 13.0)
+    assert r.m.menu is .SoundBrowser && r.m.song.save() == before
+    r.key(0, DOWN_KEY)
+    r.key(0, DOWN_KEY)
+    assert r.m.trying_sound() && r.m.song.project().tracks.len() == count + 1 && r.m.saved() == before
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == before
+}
+
+test "a found sound of one's own waits for its recordings and then makes its track" {
+    let r = synth_rig()
+    let song = sample(mut r.m, "Bell", 1.0)
+    let device = r.m.song.set_instrument(r.m.song.project().tracks[0].id, catalog.SAMPLER) ?? 0
+    assert r.m.song.set_device_sample(device, 0, song)
+    r.m.check_dock()
+    save_as(mut r, "My bell", false)
+    let s = r.m.own.book.sounds[0].clone()
+    let other = Rig.new()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    other.m.picked.clear()
+    other.m.track = .None
+    let before = other.m.song.save()
+    let count = other.m.song.project().tracks.len()
+    enter_found_sound(mut other, "my bell", "My bell", "My sounds · Sampler")
+    assert other.m.menu is .None && other.m.song.save() == before && other.m.effects.contains((STORE_SOUNDS, s.id.to_f64()))
+    let .Some(goal) = other.m.own.goal else { assert false; return }
+    let mine = sample(mut other.m, "Bell", 1.0)
+    assert other.m.place_sound(s, goal, [(r.m.own.book.samples[0].id, mine)])
+    assert other.m.song.project().tracks.len() == count + 1 && synth(other).samples == [mine] && !other.m.song.in_gesture()
+    assert other.m.track == .Some(other.m.song.project().tracks[count].id)
+    // One heard in the panel comes on a new track as well.
+    assert other.m.song.undo()
+    other.m.track = .None
+    other.find("my bell")
+    other.key(0, 63277.0)
+    other.key(0, 13.0)
+    other.key(0, DOWN_KEY)
+    let .Some(tried) = other.m.own.goal else { assert false; return }
+    // As app_sound_place does.
+    other.m.own.goal = .None
+    let again = sample(mut other.m, "Bell", 1.0)
+    assert other.m.place_sound(s, tried, [(r.m.own.book.samples[0].id, again)]) && other.m.trying_sound() && synth(other).samples == [again]
+    other.key(0, 13.0)
+    assert !other.m.song.in_gesture() && other.m.song.project().tracks.len() == count + 1 && other.m.track == .Some(other.m.browse.dock.track)
+}

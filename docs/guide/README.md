@@ -104,7 +104,7 @@ Open **Guide** from the project menu. Expand **Pages** or type in the search
 field and press **Enter** for the first match. Press **Esc** to get back to the song.
 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
-tracks, clips and audio files, and says in which menu a command stands.
+tracks, clips, audio files and [sounds](sound.md), and says in which menu a command stands.
 
 A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
