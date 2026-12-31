@@ -240,7 +240,7 @@ test "likely tempos are buttons, and the one that a person takes goes into the s
 }
 
 test "short names of drums are whole words, and a room or a tom is only a guess" {
-    for name in ["OH", "OHs", "OH L", "Room", "Hat", "HH", "SN", "BD", "FT", "RT", "Perc"] { assert kind_of_name(name) is .Some((.Drums, _)) }
-    for name in ["Mushroom", "Ohm", "Snow", "Chat", "Left", "Perceval"] { assert kind_of_name(name).is_none() }
-    assert kind_of_name("Room piano") is .Some((.Chords, _)) && kind_of_name("Room kick") is .Some((.Drums, "Kick"))
+    for name in ["OH", "OHs", "OH L", "Room", "Hat", "HH", "SN", "BD", "FT", "RT", "Perc"] { assert kind_of_part(name) is .Some((.Drums, _)) }
+    for name in ["Mushroom", "Ohm", "Snow", "Chat", "Left", "Perceval"] { assert kind_of_part(name).is_none() }
+    assert kind_of_part("Room piano") is .Some((.Chords, _)) && kind_of_part("Room kick") is .Some((.Drums, "Kick"))
 }
