@@ -26,11 +26,15 @@ The page never gets the model or a path. The program never gets the song, only n
 A ready ONNX file with 16-bit numbers lies at `johannhartmann/stem-fission-onnx` on Hugging Face (folder `v1-small-fp16`, MIT, `manifest.json` with shapes, constants and SHA-256). It holds only the network.
 These values are from the code of Meta (`encoder.py`, `separator.py`, `pipeline.py`); if the manifest says otherwise, find out why.
 
-- Sound: 44,100 Hz, stereo; mono goes in twice. Pieces of 8 s, a new one every 4 s, joined with straight fades of 0.8 s. The song is mirrored at both ends, by 4 s.
+- Sound: 44,100 Hz, stereo; mono goes in twice. Pieces of 8 s, a new one every 4 s, with straight fades of 0.8 s.
+  Two pieces lie over each other for 4 s; the sum is divided by the sum of their fades. A song longer than 8 s is mirrored at both ends,
+  by 4 s. The last piece is filled up mirrored, or with silence if it has 4 s or less.
 - Spectrum: 2048 points, a step of 441, a periodic Hann window, centred with mirrored edges. `[4, 801, 1025]`: left real, left imaginary, right real, right imaginary; check the order against the code.
 - For the encoder: the mean of both sides at 24,000 Hz, 1024 points, a step of 240, 128 mel bands in the Slaney form, the logarithm, less −4.089994845986366 and divided by 2.0242277159094813. `[800, 128]`.
 - The answer: masks `[16, 801, 1025]` as complex numbers for drums, bass, other and vocals, in this order. The mask times the spectrum gives the part.
-- What the four parts lack to be the song goes into **other**, so that together they are the recording again.
+  **All eight real planes come first**, then the eight imaginary ones, each with left and right of the four parts: plane `2 * part + side` and
+  `8 + 2 * part + side`. The encoder of Meta reads a short last piece as it is; ours gets it filled up, because the ONNX file has one size.
+- What the four parts lack to be the song goes into **other**, so that together they are the recording again. Its own mask for it is not used.
 
 ## Between the page and the program
 
