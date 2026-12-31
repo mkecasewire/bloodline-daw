@@ -1,0 +1,42 @@
+/// The swing of a bar, worked into its notes: a clip has no swing of its own.
+namespace guitarpro
+
+// The words of a `score.gpif`. Files of version 5 count the first three.
+priv const FEELS: [str; 7] = ["NoTripletFeel", "Triplet8th", "Triplet16th", "Dotted8th", "Dotted16th", "Scottish8th", "Scottish16th"]
+
+/// Moves the second of two eighths or sixteenths, and ends the first one there. A pair that something divides further stays as written.
+priv fn swing(mut hits: Vec<Hit>, beats: f64, feel: u32) {
+    if feel == 0 || hits.is_empty() { return }
+    let pair: f64 = if feel % 2 == 1 { 1.0 } else { 0.5 }
+    let middle = pair / 2.0
+    let way = pair * match (feel - 1) / 2 { 0 => 2.0 / 3.0, 1 => 0.75, _ => 0.25 } - middle
+    let divided = Vec.filled((beats / pair).to_u64() + 1, false)
+    for x in hits {
+        if x.at < 0.0 || x.at >= beats { continue }
+        let p = (x.at / pair + TINY).to_u64()
+        let into = x.at - p.to_f64() * pair
+        let left = pair - into
+        // A grace note ends where a note begins, and goes with it.
+        let grace = x.whole <= 0.125 + TINY && ((into + x.whole - middle).abs() < TINY || (into + x.whole - pair).abs() < TINY)
+        if into.abs() > TINY && (into - middle).abs() > TINY && !(grace && left > TINY) { divided[p] = true }
+    }
+    for k in 0..hits.len() {
+        let x = hits[k]
+        let end = moved(x.at + x.whole, pair, way, divided)
+        let start = moved(x.at, pair, way, divided)
+        // A grace note keeps its length.
+        if x.whole <= 0.125 + TINY && end - start > x.whole + TINY { start = end - x.whole }
+        if end - start < TINY { continue }
+        x.length *= (end - start) / x.whole
+        x.at = start
+        x.whole = end - start
+        hits[k] = x
+    }
+}
+
+priv fn moved(at: f64, pair: f64, way: f64, divided: [bool]) -> f64 {
+    if at < 0.0 { return at }
+    let p = (at / pair + TINY).to_u64()
+    let into = at - p.to_f64() * pair
+    if p < divided.len() && !divided[p] && (into - pair / 2.0).abs() < TINY { at + way } else { at }
+}

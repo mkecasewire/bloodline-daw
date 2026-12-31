@@ -96,7 +96,7 @@ priv fn read_settings(at: std.json.Cursor, mut out: Sound) -> bool fails { std.j
             .Number => {
                 if out.settings.len() >= MAX_SETTINGS || f.key_raw.len() > MAX_TEXT { continue }
                 // A number that is too large for a computer counts as missing.
-                let value = f.value.as_f64() catch { _ => continue }
+                let value = f.value.as_f64() catch { std.json.Bad { .. } => continue }
                 if value.is_finite() { out.settings.push(Setting { name: f.key_str()?, value }) }
             }
             .Array => {
@@ -139,7 +139,7 @@ priv fn read_shapes(at: std.json.Cursor) -> Vec<u64> fails { std.json.Bad } {
         if e.kind()? == .Object {
             loop {
                 let .Some(f) = e.next_field()? else { break }
-                if f.key_eq("num_points") && f.value.kind()? == .Number { points = f.value.as_u64() catch { _ => 0 } }
+                if f.key_eq("num_points") && f.value.kind()? == .Number { points = f.value.as_u64() catch { std.json.Bad { .. } => 0 } }
             }
         }
         out.push(points)
@@ -180,7 +180,7 @@ priv fn read_groups(at: std.json.Cursor, mut out: Table) fails { std.json.Bad } 
                 let .Some(p) = parts.next_elem()? else { break }
                 if p.kind()? != .Object { continue }
                 if out.measured { out.altered = true; return }
-                let found = read_cycles(p) catch { _ => .None }
+                let found = read_cycles(p) catch { std.json.Bad { .. } => .None }
                 if found is .Some(cycles) { out.cycles = cycles; out.measured = true } else { out.altered = true }
             }
         }
@@ -209,13 +209,13 @@ priv fn read_cycles(part: std.json.Cursor) -> Option<[[f64; 16]; 4]> fails { std
         wanted.push((i, after, if gap > 0.0 { (place - places[before]) / gap } else { 0.5 }))
     }
     let read: Vec<(u64, [f64; 16])> = []
-    for (i, k, part) in wanted {
+    for (i, k, share) in wanted {
         if read.find_index({ x => x.0 == k }).is_none() {
             let .Some(cycle) = cycle_at(frames, k)? else { return .None }
             read.push((k, cycle))
         }
         let .Some(found) = read.find_index({ x => x.0 == k }) else { return .None }
-        for h in 0..HARMONICS { out[i][h] += part * read[found].1[h] }
+        for h in 0..HARMONICS { out[i][h] += share * read[found].1[h] }
     }
     .Some(out)
 }

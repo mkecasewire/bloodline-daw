@@ -174,6 +174,9 @@ pub struct Roll {
     /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
     pub first_key: i32 = 0
+    /// The names that somebody gave the keys, with the key switches, and whether they have just changed.
+    pub names: Vec<session.KeyName> = []
+    priv renamed: bool = false
     /// The key of the song, which spells the names of chords.
     pub key_named: Option<session.SongKey> = .None
     /// Which keys have a row, and their pitches from the lowest on.
@@ -648,7 +651,7 @@ pub fn Roll.in_scale(r: Roll) -> Vec<bool> {
 // Moves up or down by semitones, or by steps of the scale while it is locked, as far as all notes stay in range.
 fn Roll.moved(r: Roll, xs: [notes.Note], by: i32) -> Vec<notes.Note> {
     if by == 0 || xs.len == 0 { return xs.to_vec() }
-    if !(r.fold is .Off) { return r.moved_rows(xs, by) }
+    if r.by_rows() { return r.moved_rows(xs, by) }
     let (low, high) = reach(xs)
     let ends = [notes.Note { start: 0.0, length: 1.0, pitch: low }, notes.Note { start: 0.0, length: 1.0, pitch: high }]
     let steps = std.num.clamp(by, -PITCHES, PITCHES)
@@ -664,7 +667,7 @@ priv fn Roll.raised(r: Roll, xs: [notes.Note], steps: i32) -> Vec<notes.Note> {
 
 // The pitch of the scale nearest to this one, or itself without the lock.
 priv fn Roll.locked(r: Roll, pitch: i32) -> i32 {
-    if !(r.fold is .Off) { return r.landing(pitch) }
+    if r.by_rows() { return r.landing(pitch) }
     let near = r.raised([notes.Note { start: 0.0, length: 1.0, pitch }], 0)
     if near.is_empty() { pitch } else { near[0].pitch }
 }
@@ -672,7 +675,7 @@ priv fn Roll.locked(r: Roll, pitch: i32) -> i32 {
 // How far a drag from one pitch to another moves notes, in the unit of `moved`.
 priv fn Roll.climb(r: Roll, from: i32, to: i32) -> i32 {
     if from == to { return 0 }
-    if !(r.fold is .Off) { return r.climb_rows(from, to) }
+    if r.by_rows() { return r.climb_rows(from, to) }
     if !r.lock { return to - from }
     let tones = r.in_scale()
     let (a, b) = (r.locked(from), r.locked(to))
@@ -934,11 +937,12 @@ priv fn select_box(mut r: Roll, d: RollDrag, before: [bool], t: Touch) {
     let beat = r.beat_at(t.x) - r.origin
     let press = d.beat - r.origin
     let (from, to) = (std.f64.min(press, beat), std.f64.max(press, beat))
-    let pitch = r.pitch_at(t.y)
-    let (low, high) = (std.num.min(d.pitch, pitch), std.num.max(d.pitch, pitch))
+    let (one, other) = (r.row_of(d.pitch), r.row_of(r.pitch_at(t.y)))
+    let (low, high) = (std.num.min(one, other), std.num.max(one, other))
     for i in 0..r.list.len() {
         let n = r.list[i]
-        let inside = n.pitch >= low && n.pitch <= high && n.start < to && n.start + n.length > from
+        let row = r.row_of(n.pitch)
+        let inside = row >= low && row <= high && n.start < to && n.start + n.length > from
         r.picked[i] = inside || (d.from.shift && before[i])
     }
 }
@@ -1017,7 +1021,9 @@ priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64,
     let (list, picked) = (r.list.clone(), r.picked.clone())
     // The grid is the song's, and the list may begin between its lines.
     let off = std.f64.rem_euclid(r.origin, step)
-    let mine = shifted([list[i] for i in 0..list.len() if all || picked[i]], off)
+    // A key switch would come too late if it went to the grid with the notes it is for.
+    let takes = [(all || picked[i]) && !r.is_switch(list[i].pitch) for i in 0..list.len()]
+    let mine = shifted([list[i] for i in 0..list.len() if takes[i]], off)
     let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None }
     let xs = Vec.with_capacity<(notes.Note, bool)>(list.len())
     let changed: u64 = 0
@@ -1025,7 +1031,7 @@ priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64,
     let k: u64 = 0
     for i in 0..list.len() {
         let n = list[i]
-        if all || picked[i] {
+        if takes[i] {
             let at = moved[k].start - off + r.origin
             k += 1
             let old = n.start + r.origin
@@ -1107,8 +1113,10 @@ priv fn finish_typing(mut r: Roll) {
     match x.field {
         .Pitch => if parse_pitch(text) is .Some(p) {
             done = true
-            let by = typed_climb(r.chosen_all(), p - n.pitch)
-            r.change_each(false) { _, _, them => [notes.Note { pitch: m.pitch + by, ..m } for m in them] }
+            // Key switches and notes go separate ways.
+            let kind = r.is_switch(n.pitch)
+            let by = typed_climb([m for m in r.chosen_all() if r.is_switch(m.pitch) == kind], p - n.pitch)
+            r.change_each(false) { c, _, them => [if c.is_switch(m.pitch) == kind { notes.Note { pitch: m.pitch + by, ..m } } else { m } for m in them] }
         }
         .Start => if session.parse_position(text, r.meter) is .Some(at) {
             done = true

@@ -117,6 +117,12 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
+**Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
+stabs, falls and slides. Put one on a sampler to play it on the keys; the held ones are sung on C. **Sung phrases** has twenty of one or two
+bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
+voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
+"pitched", "breathy" or "room" in the search.
+
 [Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
@@ -201,15 +207,16 @@ status line count them. A file can be up to 32 MB, and 20,000 bars with its repe
 
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
-written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
+along as from a MIDI file, and section names become named parts of the song.
 
 Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
-Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
-(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
+comes without its repeats, with the last ending. The status line names what does not carry over.
 
 ## Import from Ableton Live
 
