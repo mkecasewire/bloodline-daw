@@ -38,6 +38,7 @@ import { createFindLoop } from './find-loop.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
+import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -208,6 +209,8 @@ const EFFECT = {
   stopHits: 134,
   supportListen: 291,
   supportSound: 292,
+  ownTable: 297,
+  ownTableFile: 298,
   findPauses: 262,
   stopPauses: 263,
   makeVoices: 241,
@@ -364,7 +367,7 @@ const projectPicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
-const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
 let ui = null
 let revision = 0n
@@ -616,6 +619,21 @@ const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const ownTables = createOwnTables({
+  ui: () => ui,
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  decode: (file) => audio.decode(file),
+  decodeAt: (file, rate) => audio.decodeAt(file, rate),
+  read: (id) => store.sample(id),
+  keep: (id, sample) => store.putSample(id, sample),
+  download,
+  report: show,
+})
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
@@ -1969,6 +1987,8 @@ function perform(effect, argument) {
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
+    case EFFECT.ownTable: return ownTables.perform(argument)
+    case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
@@ -4719,6 +4739,7 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
