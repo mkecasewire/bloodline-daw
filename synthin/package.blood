@@ -1,5 +1,5 @@
 /// The synths of Synthin as one instrument for `synth`. See ../NOTICE.
 Package {
     name: "synthin"
-    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "synthkit", caps: [] }, Dep { name: "junebug", caps: [] }]
+    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "synthkit", caps: [] }, Dep { name: "junebug", caps: [] }, Dep { name: "sibyl", caps: [] }]
 }
