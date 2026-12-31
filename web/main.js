@@ -1321,7 +1321,9 @@ function perform(effect, argument) {
       return startExport(settings)
     }
     case EFFECT.exportFilm:
-      return checkFilm()
+      film.exporting(argument >= 0)
+      if (argument >= 0) return checkFilm()
+      return
     case EFFECT.exportPicture:
       return argument ? setExportPicture(null) : picturePicker.click()
     case EFFECT.cancelExport:
@@ -3132,8 +3134,11 @@ async function checkFilm() {
   let seconds = 0
   let note = 'The file of the video is not in this browser. The command Video asks for it.'
   try {
-    if (file) ({ seconds } = await readFilmOnce(file))
-    if (file) note = ''
+    if (file) {
+      const read = await readFilmOnce(file)
+      seconds = read.seconds
+      note = read.webm ? 'WebM' : ''
+    }
   } catch (error) {
     note = error.message
   }
@@ -3491,8 +3496,8 @@ async function startExport(settings) {
       if (!shot.file) throw Error('The file of the video is not in this browser.')
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, exportPicture)
-      blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags })
-      name = `${song}.${settings.film === 'aac' ? 'mp4' : 'mov'}`
+      blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
+      name = `${song}.${read.webm ? 'webm' : settings.film === 'aac' ? 'mp4' : 'mov'}`
     }
 
     controller.signal.throwIfAborted()
