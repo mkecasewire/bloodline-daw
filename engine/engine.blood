@@ -346,7 +346,7 @@ pub struct Engine {
     /// Effects between keys played by hand and the instrument.
     priv hand: Hand
     /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
-    priv repeat: Repeat = Repeat {}
+    priv repeat: Repeat
     priv due: Vec<Due>
     priv due_next: u64 = 0
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
@@ -374,6 +374,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         inputs: []
         played: new_input()
         hand: new_hand()
+        repeat: new_repeat()
         due: Vec.with_capacity<Due>(MAX_DUE)
     })
 }
@@ -434,7 +435,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate, e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_delays(mut e.next, e.current)

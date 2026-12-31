@@ -52,11 +52,20 @@ struct Player {
     instrument: synth.Instrument
 }
 
-/// One instrument of each kind. Making a sampler takes longer than a block, copying one does not.
+/// The kinds that work out tables when they are made. That can take longer than a block, copying one does not.
+priv const SLOW_KINDS: [u32; 4] = [catalog.SAMPLER, catalog.SAMPLED, catalog.ADDITIVE, catalog.PHASEBEND]
+
+/// One instrument of each slow kind, to copy. The others are made when a plan needs them: one of each took 3.7 MB.
 priv fn new_kit(rate: f32) -> Vec<synth.Instrument> {
     let kit: Vec<synth.Instrument> = []
-    for kind in synth.KINDS { if synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
+    for kind in SLOW_KINDS { if synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
     kit
+}
+
+/// A fresh instrument, or `.None` for an unknown kind.
+priv fn fresh(kind: u32, kit: [synth.Instrument], rate: f64) -> Option<synth.Instrument> {
+    if SLOW_KINDS.find_index({ x => x == kind }) is .Some(k) { return .Some(kit[k].duplicate()) }
+    synth.Instrument.new(kind, rate.to_f32())
 }
 
 /// Reads the notes of every track and where each track's begin, with the total last. `.None` if anything is wrong.
@@ -89,7 +98,7 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
 }
 
 /// Finds or makes the players of a new mix, and lets the tracks of `old` dip whose instrument or recording changes.
-priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample]) {
+priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], rate: f64, pool: [Sample]) {
     m.players = Vec.filled(m.strips.len(), NO_UNIT)
     for row in 0..m.plan.devices.len() {
         let d = m.plan.devices[row]
@@ -103,8 +112,7 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
                 continue
             }
         }
-        let .Some(k) = synth.KINDS.find_index({ x => x == d.kind }) else { continue }
-        let instrument = kit[k].duplicate()
+        let .Some(instrument) = fresh(d.kind, kit, rate) else { continue }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
         let zones = m.plan.zones[row].clone()
