@@ -4054,6 +4054,12 @@ at each 72-pixel boundary. A second video element reads thumbnails on idle callb
 cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
+`web/film.js` keeps the frame rate of each video in this browser and brings it back with `app_video_rate`.
+
+After another tempo the video begins on the same beat, and what belongs to a picture stays with it (`keep_with_film` in
+`session/video.blood`): a name on a cut or between two sixteenths, and audio at its own speed whose recording began with the video.
+When a tempo edit puts such a marker on a sixteenth, its optional `film` flag keeps it with the picture on the next edit,
+even after a reload. Moving the marker by hand or changing the video clears the flag.
 
 With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice

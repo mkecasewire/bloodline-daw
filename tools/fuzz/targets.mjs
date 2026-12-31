@@ -1091,6 +1091,7 @@ const CALLS = {
     app_video_covers: ['h'],
     app_video_sound: ['h', 'id'],
     app_video_strip: ['h', 'out64'],
+    app_video_rate: ['h', 'time'],
     app_video_cuts: ['h', 'cuts'],
     app_note_effects: ['h', 'out64'],
     app_layers: ['h', 'out64'],
