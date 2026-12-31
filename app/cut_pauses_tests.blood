@@ -108,3 +108,14 @@ test "a recording that cannot be read keeps the preview, asks for the next clip 
     r.m.on_cut_pauses(.Open)
     assert !r.m.cut_pauses.failed && take_pauses(mut r.m, ids[0], []) && raw_spans_for(r.m, c).is_empty()
 }
+
+test "the mark at the end of each sound lies over the shade of the pause behind it" {
+    let (r, id) = pause_rig()
+    let .Some(c) = r.m.song.clip(id) else { assert false; return }
+    assert take_pauses(mut r.m, id, [c.offset + 0.1, c.offset + 0.4, c.offset + 0.9, c.offset + 1.3])
+    r.redraw()
+    let quads = r.s.shell.core.fb.quads.clone()
+    let marks = [std.simd.f32x4.to_array(q.rect) for q in quads if std.simd.f32x4.to_array(q.rect)[2] == 1.0 && std.simd.f32x4.to_array(q.rect)[3] == PAUSE_WAVE_H.to_f32()]
+    assert marks.len() == 4
+    for k in marks { assert under(quads, k[0] + 0.5, k[1] + 2.0, true) == LINK }
+}

@@ -58,7 +58,7 @@ export const PANELS = [
   panel('automation of lost settings', 'Automation of settings that are gone…'),
   toggled('mixer', 'Mixer or arrangement'),
   { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
-  { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, undo, 'Mixer or arrangement'] },
+  { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
@@ -184,9 +184,9 @@ export const PANELS = [
   panel('track delay', audio, 'Track delay…'),
   panel('note editor', notes, 'Edit notes'),
   { name: 'steps of a drum clip', open: [notes, 'Use instrument: Drum machine', 'Edit notes', 'Notes or steps of a drum clip'], after: ['Notes or steps of a drum clip', undo] },
-  panel('change notes', notes, 'Edit notes', 'Change notes…'),
+  { name: 'change notes', open: [notes, 'Edit notes', { press: 'n' }, 'Change notes…'], after: [undo] },
   { name: 'second voice', open: [notes, 'Edit notes', { press: 'n' }, 'Write a second voice…'], after: [undo] },
-  panel('stretch notes', notes, 'Edit notes', 'Stretch notes…'),
+  { name: 'stretch notes', open: [notes, 'Edit notes', { press: 'n' }, 'Stretch notes…'], after: [undo] },
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
@@ -301,6 +301,8 @@ export const ACCEPTED = [
   [/^names of keys: Controls overlap: "Name of [^"]+" .* and "List to use"/, 'the list of keys scrolls and shows a part of its last row'],
   [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
+  [/^(guide|what is new): Control too small: "Drums, audio clip on Drums/, 'a clip that begins just before the edge of the arrangement shows its first pixels'],
+  [/^drum steps: Hard to read: "Melody"/, 'the shadow of the open panel darkens a clip half behind it'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]
 

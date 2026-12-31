@@ -408,7 +408,7 @@ priv fn draw_stereo(mut v: ui.View<Msg>, m: Model) {
     block(mut v, left + middle, 250.0, 1.0, 12.0, rgb(RULE))
     if !now.is_empty() {
         let c = std.f64.clamp(now[V_CORRELATION].to_f64(), -1.0, 1.0)
-        block(mut v, left + std.f64.round((c + 1.0) / 2.0 * (PICTURE_W - 4.0)), 250.0, 4.0, 12.0, rgb(if c < -0.05 { SIGNAL } else { ON }))
+        block(mut v, left + std.f64.round((c + 1.0) / 2.0 * (PICTURE_W - 4.0)), 250.0, 4.0, 12.0, rgb(if c < -0.05 { SIGNAL } else { LINK }))
     }
     write(mut v, "\u{2212}1", left, 263.0, 30.0, 13.0, DIM_TEXT, small)
     write(mut v, "0", left + middle - 15.0, 263.0, 30.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))

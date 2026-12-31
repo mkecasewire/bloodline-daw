@@ -451,12 +451,20 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     }
 }
 
+// Whether there is room to say that one of the two settings is not saved. An instrument has more buttons beside it.
+priv fn Model.compare_note(m: Model, d: Dock) -> bool { m.song.compared(d.device).0 && m.w - m.column_w() >= if d.instrument { 1062.0 } else { 892.0 } }
+
+/// What the buttons above an instrument need in a row, with "Sampled copy…" among them.
+pub fn Model.instrument_row_w(m: Model, d: Dock) -> f64 {
+    832.0 + (if m.shows_keys_button(d) { 86.0 } else { 0.0 }) + (if m.song.compared(d.device).0 { 90.0 } else { 0.0 }) + (if m.compare_note(d) { 168.0 } else { 0.0 })
+}
+
 /// A and B of the open device, beside the tabs.
 pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }
     let (has_b, b) = m.song.compared(d.device)
     v.row("compare", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-        if has_b && m.w - m.column_w() >= 892.0 { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
+        if m.compare_note(d) { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
         group(mut v, "sides") { mut v =>
             for side in [false, true] {
                 let name = if side { "B" } else { "A" }

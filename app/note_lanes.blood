@@ -277,7 +277,7 @@ priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     if !(d.grab is .Ramp) || r.drawing || !d.moved { return }
     let (a, b) = ((r.x_of(d.beat), VELOCITY_H - std.f64.clamp(column_level(d.from.y), 0.0, 1.0) * COLUMN_H), (d.at.x, VELOCITY_H - std.f64.clamp(column_level(d.at.y), 0.0, 1.0) * COLUMN_H))
     v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
-        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) })
     })
 }
 

@@ -155,7 +155,7 @@ priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool,
     let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
     let wide = w / n.to_f64()
     let still = ways && x.params[catalog.STEP_MOVES.to_u64()] == catalog.STEP_NOTHING.to_f64()
-    let plain = if x.on && !still { ON } else { BUTTON_EDGE }
+    let plain = if x.on && !still { LINK } else { BUTTON_EDGE }
     let id = x.id
     block(mut v, LANE_NAMES_W, top, w, h, rgb(TROUGH))
     for i in 0..n {

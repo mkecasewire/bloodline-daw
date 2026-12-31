@@ -221,7 +221,7 @@ priv fn paint_support(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, ro
         if x < 0.0 || x >= w { continue }
         // 48 dB from bottom to top.
         let h = std.f64.max(4.0, room * std.f64.clamp(1.0 + 20.0 * std.f64.log10(loud) / 48.0, 0.0, 1.0))
-        block(mut v, x, y + room - h, if on { 2.0 } else { 1.0 }, h, rgb(if on { ON } else { DARK }))
+        block(mut v, x, y + room - h, if on { 2.0 } else { 1.0 }, h, rgb(if on { LINK } else { WAVE }))
     }
 }
 
