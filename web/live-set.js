@@ -7,24 +7,34 @@ const MAX_BYTES = 128 * 1024 * 1024
 // The most settings of a plugin that the companion passes on.
 const MAX_SETTINGS = 16 * 1024 * 1024
 
-/** The XML inside a `.als` file, as bytes. Throws an Error whose message can be shown to the user. */
-export async function unpackSet(file) {
+/** The XML inside a `.als` file, in pieces. Throws an Error whose message can be shown to the user. */
+export async function* unpack(file) {
   const [first, second] = new Uint8Array(await file.slice(0, 2).arrayBuffer())
   if (first !== 0x1f || second !== 0x8b) throw Error('it is not an Ableton Live set')
-  const parts = []
   let size = 0
   const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
-  for (;;) {
-    const { done, value } = await reader.read().catch(() => {
-      throw Error('the file is damaged')
-    })
-    if (done) break
-    size += value.length
-    if (size > MAX_BYTES) {
-      reader.cancel().catch(() => {})
-      throw Error('the set is too large')
+  try {
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => {
+        throw Error('the file is damaged')
+      })
+      if (done) return
+      size += value.length
+      if (size > MAX_BYTES) throw Error('the set is too large')
+      yield value
     }
-    parts.push(value)
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+}
+
+/** The whole XML inside a `.als` file, as bytes. */
+export async function unpackSet(file) {
+  const parts = []
+  let size = 0
+  for await (const part of unpack(file)) {
+    parts.push(part)
+    size += part.length
   }
   const xml = new Uint8Array(size)
   let at = 0

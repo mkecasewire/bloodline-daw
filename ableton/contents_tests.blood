@@ -260,6 +260,23 @@ test "more than the limits is cut short" {
     assert curve.cut_short && curve.tracks[0].note_clips[0].envelopes[0].points.len() == 200000
 }
 
+test "one clip with thousands of notes and points is read in pieces, and in the right order" {
+    let notes = ""
+    let points = ""
+    // The velocity tells where a note stood in the file. Five at a time begin together.
+    for i in 0..6000u64 { notes.push("<MidiNoteEvent Time=\"${i * 7919 % 1200}\" Duration=\"1\" Velocity=\"${i / 1200}\" />") }
+    for i in 0..3000u64 { points.push(float("$i", "${i % 100}")) }
+    let xml = std.bytes.of_str("<Ableton><LiveSet><Tracks>${midi(note_clip(notes, envelope("ClipEnvelope", "71", points)), "", "")}</Tracks></LiveSet></Ableton>")
+    let x = Reading.new(xml.len())
+    x.add(xml)?
+    let steps: u64 = 1
+    while !x.step()? { steps += 1 }
+    assert steps > 20
+    let clip = x.set().tracks[0].note_clips[0].clone()
+    assert clip.notes.len() == 6000 && clip.envelopes[0].points.len() == 3000 && clip.envelopes[0].points[2999].value == 99.0
+    for i in 0..6000 { assert clip.notes[i].start == (i / 5).to_f64() && clip.notes[i].velocity == (i % 5).to_f64() }
+}
+
 test "loops, filters and the Drum Sampler of Live 12" {
     let loop_ = "<SustainLoop>${v("Start", "8820")}${v("End", "17640")}${v("Mode", "1")}</SustainLoop>"
     let filter = "<Filter>${set_to("IsOn", "true")}<Slot><Value><MultiSamplerFilter>${set_to("Freq", "900")}<Envelope>${set_to("IsOn", "true")}${set_to("Amount", "12")}</Envelope></MultiSamplerFilter></Value></Slot></Filter>"
