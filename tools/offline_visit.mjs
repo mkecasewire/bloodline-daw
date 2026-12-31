@@ -49,6 +49,14 @@ try {
     }
     throw Error(`Timed out waiting for ${expression}. ${page.log.slice(-4).join('\n')}`)
   }
+  const command = async (words, name) => {
+    await page.press('k', 2)
+    await until(`document.querySelector('#access-overlay input')`)
+    await page.type(words)
+    await until(`document.querySelector('#access-overlay button[aria-label="${name}"]')`)
+    await page.run(`document.querySelector('#access-overlay button[aria-label="${name}"]').click()`)
+  }
+  const openCredits = () => command('Credits', 'Credits: who wrote, played and sang…')
   await until(`document.querySelector('#error:not([hidden])')?.textContent.includes('Reload') && !document.querySelector('#opening')`)
   broken = false
   editorBytes = 0
@@ -59,19 +67,27 @@ try {
   assert.deepEqual(cached.sort(), [...files.keys()].sort())
   console.log(`Installed ${cached.length} files. Editor after retry: ${editorBytes} bytes, ${revalidated} unchanged responses.`)
 
+  // The build finds the scripts by reading them. One that it missed would be asked for late, or come from another version.
+  const front = files.get('index.html').toString()
+  const announced = [...front.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(([, file]) => file)
+  const later = Object.keys(JSON.parse(front.match(/<script type="importmap">(.*?)<\/script>/)[1]).integrity).map(file => file.slice(2))
+  const loaded = await page.run(`performance.getEntriesByType('resource').map(x => new URL(x.name).pathname.slice(1)).filter(x => x.endsWith('.js'))`)
+  assert.deepEqual(loaded.filter(file => !['main.js', 'sw.js', ...announced, ...later].includes(file)), [])
+  assert.ok(!loaded.includes('credits.js'))
+  console.log(`${announced.length + 1} scripts are announced, ${later.length} come when they are used.`)
+
   // Drop all network connections. Open the guide for the first time and import a deferred tool.
   offline = true
   await page.run('window.beforeReload = true')
   await page.reload()
   await until(`!window.beforeReload && document.querySelector('#access button')`)
-  await page.press('k', 2)
-  await until(`document.querySelector('#access-overlay input')`)
-  await page.type('Guide')
-  await until(`document.querySelector('#access-overlay button[aria-label="Guide"]')`)
-  await page.run(`document.querySelector('#access-overlay button[aria-label="Guide"]').click()`)
+  await command('Guide', 'Guide')
   await until(`document.querySelector('#guide:not([hidden]) #guide-README:not([hidden])')`)
   assert.equal(await page.run(`import('./mixes.js').then(m => typeof m.runMixJob)`), 'function')
-  console.log('Reloaded offline and opened the guide and a deferred module.')
+  await page.run(`document.querySelector('#guide-close').click()`)
+  await openCredits()
+  await until(`document.querySelector('#credits-panel[open]')`)
+  console.log('Reloaded offline and opened the guide, a deferred module and a panel that loads late.')
 
   // Publish a new page without changing the files on disk. Its worker must wait for Reload.
   offline = false
@@ -87,6 +103,20 @@ try {
   await until(`document.title === 'Updated Bloodline' && document.querySelector('#access button')`)
   assert.equal(await page.run('caches.keys().then(keys => keys.length)'), 1)
   console.log('The update waited for Reload, then replaced the old cache.')
+
+  // Without the worker, a panel of a newer version must not get into a page that is open.
+  await page.send('Network.enable')
+  await page.send('Network.setBypassServiceWorker', { bypass: true })
+  await page.run('window.beforeReload = true')
+  await page.reload()
+  await until(`!window.beforeReload && document.querySelector('#access button')`)
+  const credits = files.get('credits.js')
+  files.set('credits.js', Buffer.from(credits + '\n// newer'))
+  await openCredits()
+  await until(`document.body.textContent.includes('A part of Bloodline could not be loaded.')`)
+  assert.equal(await page.run(`document.querySelector('#credits-panel')`), null)
+  files.set('credits.js', credits)
+  console.log('A late script of another version was refused, with a word about it.')
 
   // The policy of the page let all of that through, and stops a script that somebody else got into the page.
   const refused = () => page.log.filter(line => /Content Security Policy/i.test(line))

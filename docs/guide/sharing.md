@@ -12,9 +12,9 @@ as a new song.
 2. For separate volume sliders, tick the group option. Each top-level group gets a slider. Tracks outside groups share one. With several groups, the page also carries one mix for normal playback. Moving a slider opens the audible groups separately. Turn groups down to zero before playing to save memory. Effects on Main or shared returns can sound different when the groups play separately.
 3. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
 4. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
-5. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. Reopen the panel to tick off the note.
+5. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. The notes are also in **To do**, where they stay with the song until you tick them off. [To do: notes to yourself](app)
 
-Keep the replies. The checklist lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so moving a section afterwards can put a note in the wrong place.
+The list in this window lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so paste a reply before you move a section. Notes in **To do** then move along.
 
 ## Send tracks
 
@@ -22,7 +22,7 @@ Keep the replies. The checklist lasts until you close or reload Bloodline. Times
 2. Click the project name and choose **Save and send › Send tracks…**. For one track you can also open the arrow beside its name and choose **Export › Send as a file…**.
 3. Find the `.bloodtracks` download. Check for a missing audio warning before you share it. Send the file yourself.
 
-![In the project menu, choose Save and send, then Send tracks at the bottom.](sharing.png)
+![In the project menu, choose Save and send, then Send tracks.](sharing.png)
 
 The file carries clips, notes, effects, volume and recordings. A group brings its
 members. Select a return too if you want to include it. Effects on **Main** stay behind.

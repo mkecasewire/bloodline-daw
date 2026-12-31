@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { gestures, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
+import { aim, gestures, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
 
 const { hold, scroll, sideways, upright, press, pad } = ZONE
 // [type, id, x, y, time, more]
@@ -113,4 +113,42 @@ test('after everything was lifted the next tap counts again', () => {
     ['up', 2, 90, 10, 20], ['up', 1, 10, 10, 30], ['up', 3, 200, 10, 700],
     ['down', 4, 10, 10, 1000, { zone: hold }], ['up', 4, 10, 10, 1050],
   ]), ['down', 'up'])
+})
+
+const control = (left, top, w, h, more) => ({ rect: [left, top, w, h], value: '', over: false, ...more })
+const at = (controls, x, y) => { const p = aim(controls, x, y); return [p.x, p.y] }
+
+test('a finger 15 pixels beside a close mark presses it, and one further away does not', () => {
+  const close = control(100, 100, 22, 20)
+  for (const [x, y] of [[85, 110], [137, 110], [111, 85], [111, 135]]) {
+    const [a, b] = at([close], x, y)
+    assert.ok(a >= 100 && a < 122 && b >= 100 && b < 120, `${x} ${y}`)
+  }
+  assert.deepEqual(at([close], 80, 110), [80, 110])
+})
+
+test('between two buttons the nearest one gets the finger, and what was hit itself keeps it', () => {
+  const [mute, solo] = [control(100, 100, 24, 24), control(134, 100, 24, 24)]
+  assert.deepEqual(at([mute, solo], 127, 110), [123, 110])
+  assert.deepEqual(at([mute, solo], 131, 110), [135, 110])
+  assert.deepEqual(at([mute, solo], 134.5, 110), [134.5, 110])
+  // A wide control beside them keeps its own edge, also one that lies over the page.
+  assert.deepEqual(at([mute, control(126, 90, 300, 60)], 127, 110), [127, 110])
+  assert.deepEqual(at([mute, control(90, 60, 300, 60, { over: true })], 127, 110), [127, 110])
+})
+
+test('a track header gives way to the small buttons in it, for 40 pixels each way', () => {
+  const controls = [control(0, 80, 248, 66), control(100, 100, 24, 24)]
+  assert.deepEqual(at(controls, 131, 112), [123, 112])
+  assert.deepEqual(at(controls, 133, 112), [133, 112])
+  assert.deepEqual(at(controls, 112, 93), [112, 101])
+  // Clips have ends that the app widens by itself.
+  assert.deepEqual(at([control(100, 100, 24, 24, { value: '\u0001clip' })], 127, 112), [127, 112])
+})
+
+test('a drag soon after a tap is no double click', () => {
+  const tap = [['down', 1, 10, 10, 0, { zone: hold }], ['up', 1, 10, 10, 50]]
+  const drag = (t) => [['down', 2, 10, 10, t, { zone: hold }], ['move', 2, 30, 10, t + 50]]
+  assert.deepEqual(names([...tap, ...drag(200)]), ['down', 'up', 'cancel', 'down', 'move'])
+  assert.deepEqual(names([...tap, ...drag(600)]), ['down', 'up', 'down', 'move'])
 })

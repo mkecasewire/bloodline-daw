@@ -93,3 +93,40 @@ test('names, words and dynamics of a file stay text in the sheet', () => {
   assert.doesNotMatch(pages, /<img/)
   assert.match(pages, /&lt;img src=x onerror=x\(\)&gt;/)
 })
+
+test('tablature has a line for each string with the frets on them, and no clef or key of notes', () => {
+  const song = example(1)
+  const staff = song.parts[0].staves[0]
+  Object.assign(staff, { clef: 'tab', lines: 6 })
+  for (const mark of staff.bars[0]) mark.heads = [{ pitch: 45, y: 10, fret: 5 }]
+  const [page] = sheetPages(song, 'A4', 0)
+  assert.equal(page.match(/M111 [\d.]+L798/g).length, 6)
+  assert.equal(page.match(/y="43\.6" font-size="10"[^>]*>5</g).length, 8)
+  assert.doesNotMatch(page, /ellipse|♭/)
+})
+
+test('the signs of tablature lie over nothing, also not over the staff below', () => {
+  const song = example(1)
+  song.parts[0].staves[0] = { ...song.parts[0].staves[0], clef: 'tab', lines: 6 }
+  for (const part of song.parts) {
+    const mark = part.staves[0].bars[0][0]
+    mark.heads = [40, 44, 47].map((pitch, i) => ({ pitch, y: 10 - 2 * i, sign: '', fret: 0 }))
+    Object.assign(mark, { lyric: 'word', three: true })
+  }
+  const [page] = sheetPages(song)
+  const staves = [...page.matchAll(/<g transform="translate\([\d.]+ ([\d.]+)\) scale.*?(?=<g transform="translate\([\d.]+ [\d.]+\) scale|$)/g)]
+  assert.equal(staves.length, 2)
+  const signs = staves.map(([all, base]) => [...all.matchAll(/<text x="([\d.]+)" y="(-?[\d.]+)" font-size="(\d+)"[^>]*>(E|3|mf|word)</g)].map(([, x, y, size, what]) => {
+    const half = what.length * size * 0.3, line = Number(base) + Number(y)
+    return { what, left: x - half, right: Number(x) + half, top: line - size * 0.75, bottom: line + size * 0.25 }
+  }))
+  for (const list of signs) assert.deepEqual(list.map((s) => s.what).sort(), ['3', 'E', 'mf', 'word'])
+  const all = signs.flat()
+  for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) {
+    assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, `${a.what} lies over ${b.what}`)
+  }
+  // The stems of the tablature end 24 under its sixth line.
+  const stems = Number(staves[0][1]) + 5 * 8 + 24
+  for (const s of signs[0]) if (s.what !== 'E') assert.ok(s.top >= stems, `${s.what} lies over a stem`)
+  assert.ok(Math.max(...signs[0].map((s) => s.bottom)) < Math.min(...signs[1].map((s) => s.top)))
+})

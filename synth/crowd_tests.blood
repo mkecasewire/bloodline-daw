@@ -1,0 +1,21 @@
+namespace synth
+
+priv fn crowd_of(kind: u32, name: str, keys: [u32]) -> (Vec<f32>, Vec<f32>) {
+    let i = make(kind, 48_000.0)
+    for index in 0..catalog.preset_count(kind) {
+        let .Some(p) = catalog.preset(kind, index) else { continue }
+        if p.name == name { for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) } }
+    }
+    for key in keys { assert i.note_on(key, 1.0) }
+    play_stereo(mut i, [], 24_000)
+}
+
+test "six notes at full strength pass full level by less than 3 dB, and two keep their sound" {
+    for (kind, name) in [(STRUCK, "Thunder plate"), (STRUCK, "Steel drum"), (ADDITIVE, "Plucked silver")] {
+        let (l, r) = crowd_of(kind, name, [48, 55, 60, 64, 67, 72])
+        assert std.num.max(peak(l), peak(r)) > 1.0 && std.num.max(peak(l), peak(r)) < 1.41
+        // Below full level the notes add up as they are.
+        let (one, other, both) = (crowd_of(kind, name, [60]).0, crowd_of(kind, name, [67]).0, crowd_of(kind, name, [60, 67]).0)
+        for k in 0..both.len() { assert (one[k] + other[k] - both[k]).abs() < 0.00001 }
+    }
+}

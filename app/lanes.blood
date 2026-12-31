@@ -15,6 +15,7 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
     draw_level_keys(mut v, m, rows)
     draw_ground(mut v, m)
     draw_level_typing(mut v, m, rows)
+    draw_box_name(mut v, m, rows)
     // Keep typing out of the memo so it need not rebuild the waveforms.
     if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
         let .Some(row) = m.song.project().tracks.find_index({ t => t.id == c.track }) else { return }
@@ -42,6 +43,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     h = mix(h, if m.fingers.now { 1 } else { 0 })
     h = mix(h, m.riding.drawn)
     h = mix(h, m.supporting.drawn)
+    h = mix(h, m.box_open.to_u64())
     for id in m.picked { h = mix(h, id.to_u64()) }
     if m.range is .Some(r) {
         h = mix(mix(h, r.from.to_bits()), r.to.to_bits())
@@ -108,6 +110,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
             }
         }
     }
+    paint_boxes(mut v, m, rows, w, h)
     if m.range is .Some(r) {
         let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
         let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
