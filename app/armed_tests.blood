@@ -193,3 +193,127 @@ test "arm_along stops arming when audio inputs run out and names refused tracks"
     assert r.m.notice == "Armed 1 track. Could not arm Third, Fourth."
 }
 
+
+priv fn armed_names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks if r.m.is_armed(t.id)], " ") }
+
+test "R arms one track and lets go of the others, which it says, and Ctrl+click keeps them" {
+    let r = ready()
+    assert armed_names(r) == "A"
+    r.m.hear(true)
+    let _ = asked(mut r)
+    r.click_on(0, "Arm B for recording")
+    // The input stays open and goes to the new one.
+    assert armed_names(r) == "B" && r.m.input_routes()[1] == 1 && r.m.rec.input == INPUT_OPEN && r.m.rec.hear.on
+    assert !r.m.effects.view_of().any({ e => e.0 == INPUT }) && r.m.notice == "A is no longer armed. Ctrl+click arms several."
+    r.click_on(CTRL, "Arm A for recording")
+    assert armed_names(r) == "A B" && r.m.notice.is_empty()
+    r.click_on(CTRL, "Arm B for recording")
+    assert armed_names(r) == "A"
+    // The buttons in the mixer and in the panel do the same.
+    r.m.mixer = true
+    r.redraw()
+    r.click_on(CTRL, "Arm B for recording")
+    assert armed_names(r) == "A B"
+    r.m.track = .Some(r.m.song.add_track("C") ?? 0)
+    r.redraw()
+    r.click_on(CTRL, "Arm C")
+    assert armed_names(r) == "A B C"
+    r.m.track = .Some(r.m.song.add_track("D") ?? 0)
+    r.redraw()
+    r.click_on(0, "Arm D")
+    assert armed_names(r) == "D" && r.m.notice == "A and B and C are no longer armed. Ctrl+click arms several."
+}
+
+test "R lets go with one click when the panel is closed, and a command brings the panel back" {
+    let r = ready()
+    r.m.rec.open = false
+    r.redraw()
+    assert r.m.is_armed(r.m.song.project().tracks[0].id)
+    r.run("Show the recording panel")
+    assert r.m.rec.open && armed_names(r) == "A"
+    r.m.rec.open = false
+    r.redraw()
+    r.click_on(0, "Arm A for recording")
+    assert armed_names(r) == "" && !r.m.rec.open && r.m.rec.input == INPUT_CLOSED
+}
+
+test "three selected tracks are armed together and let go of the rest" {
+    let r = ready()
+    for name in ["C", "D"] { assert r.m.song.add_track(name).is_some() }
+    r.m.input_state(INPUT_OPEN, 8)
+    let ids = [t.id for t in r.m.song.project().tracks]
+    r.m.on_track = true
+    r.m.track = .Some(ids[1])
+    r.m.tracks_picked = ids[1..].to_vec()
+    r.redraw()
+    r.click_on(0, "Arm C for recording")
+    assert armed_names(r) == "B C D" && r.m.notice == "A is no longer armed. Ctrl+click arms several."
+}
+
+test "an instrument and a voice are armed together only with Ctrl, and a frozen track lets go of nothing" {
+    let r = ready()
+    let synth = r.m.song.add_track("Synth") ?? 0
+    let bass = r.m.song.add_track("Bass") ?? 0
+    for id in [synth, bass] { assert r.m.song.set_instrument(id, catalog.SYNTH).is_some() }
+    r.m.press_arm(synth, true)
+    assert armed_names(r) == "A Synth"
+    r.m.press_arm(bass, true)
+    assert armed_names(r) == "A Bass" && r.m.notice == "Synth is no longer armed. Notes are recorded on one track at a time."
+    let _ = asked(mut r)
+    // Nothing needs the microphone any more.
+    r.m.press_arm(synth)
+    assert armed_names(r) == "Synth" && r.m.rec.input == INPUT_CLOSED && r.m.rec.open && asked(mut r).contains("8:0")
+    let a = r.m.song.project().tracks[0].id
+    let tone = sample(mut r.m, "tone", 1.0)
+    assert r.m.song.add_clip(a, tone, 0.0).is_some() && r.m.song.add_effect(a, catalog.EQUALISER, 0).is_some() && r.m.song.freeze([(a, tone)])
+    r.m.press_arm(a)
+    assert armed_names(r) == "Synth" && r.m.notice.starts_with("This track is frozen")
+}
+
+test "an armed instrument lets go although a second one is selected with it" {
+    let r = ready()
+    let a = r.m.song.project().tracks[0].id
+    let synth = r.m.song.add_track("Synth") ?? 0
+    let bass = r.m.song.add_track("Bass") ?? 0
+    for id in [synth, bass] { assert r.m.song.set_instrument(id, catalog.SYNTH).is_some() }
+    r.m.press_arm(synth, true)
+    r.m.on_track = true
+    r.m.track = .Some(synth)
+    r.m.tracks_picked = [synth, bass]
+    r.m.rec.open = false
+    // The voice beside them was not meant.
+    r.m.press_arm(synth)
+    assert armed_names(r) == "A" && r.m.access.said == "Disarmed 1 track."
+    // From the button of one that is not armed, the selection is armed.
+    r.m.press_arm(bass)
+    assert armed_names(r) == "Synth" && r.m.notice.starts_with("Armed 1 track. Could not arm Bass.")
+    // A voice with it can still be armed.
+    r.m.tracks_picked = [synth, bass, a]
+    r.m.press_arm(synth)
+    assert armed_names(r) == "A Synth"
+}
+
+test "nothing that is being recorded is let go: not by R, a selection, a controller or a finished freeze" {
+    let r = ready()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    r.m.rec.bars = 0
+    // While it counts in, records and saves, and in the launcher.
+    for stage in 0..4 {
+        if stage == 0 { r.m.record() } else if stage == 1 { r.m.transport(1.5, true) } else if stage == 2 { r.m.finish_take() } else {
+            r.m.rec.stage = .Idle
+            r.m.cell_take.stage = .Running
+        }
+        assert r.m.taking() || r.m.cell_taking()
+        r.redraw()
+        for name in ["Arm A for recording", "Arm B for recording"] {
+            r.click_on(0, name)
+            r.click_on(CTRL, name)
+            assert armed_names(r) == "A" && r.m.notice == "Stop recording before you change the input or the count-in."
+        }
+        r.m.press_arm(b)
+        r.m.arm_along(a)
+        assert r.m.control_gesture(3, 2, a, 1.0) && armed_names(r) == "A"
+        assert r.m.finish_render([1]) == 2
+    }
+}

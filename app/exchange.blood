@@ -436,8 +436,7 @@ pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
         return false
     } }
     if in_time { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
-    // Undone tracks may have had the same ids.
-    for id in ids { m.heights.remove(id) }
+    m.rows_added(ids)
     choose_track(mut m, ids[0])
     m.list_files()
     m.reveal_row(m.song.project().tracks.len() - ids.len())
