@@ -227,6 +227,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_bloodsynth(asked, mut cmds)
             m.prune()
         }
+        .Forge { msg: asked } => m.on_forge(move asked)
         .Drip { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
