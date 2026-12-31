@@ -99,7 +99,7 @@ priv fn flat(rows: [[f64; 6]]) -> Vec<f64> {
 }
 
 /// What the host sends to hardware synths, as JSON: for each track that plays one its settings, notes, wheels and automated
-/// controllers in seconds of the song, and its launcher cells in beats. Empty if there is no such track.
+/// controllers in seconds of the song, and its launcher cells in beats. Empty if there is no such track. What a take has added is among them.
 pub fn Session.hardware(s: Session) -> str {
     let played = [t.id for t in s.p.tracks if t.plays_outside() && !t.plays_frozen(s.p.bpm)]
     if played.is_empty() { return "" }
@@ -114,14 +114,17 @@ pub fn Session.hardware(s: Session) -> str {
     p.key = s.p.key
     p.chords = s.p.chords.clone()
     p.tracks = [Track { lanes: track_lanes_until(t, live_end(s.p)), ..t.clone() } for t in s.p.tracks if has(heard_on, t.id)]
-    p.clips = [c.clone() for c in s.p.clips if has(heard_on, c.track)]
+    let (song, known) = s.added_now() ?? (empty_project(), [])
+    let clips: view Vec<Clip> = if s.adding.is_some() { song.clips } else { s.p.clips }
+    let lists: view Vec<NoteList> = if s.adding.is_some() { known } else { s.lists }
+    p.clips = [c.clone() for c in clips if has(heard_on, c.track)]
     if s.marked() { p = open_between(s, p) }
     p.cells = [c.clone() for c in s.p.cells if has(heard_on, c.track)]
     p.rows = s.p.rows.clone()
-    p = with_layer_cells(p, s.lists)
+    p = with_layer_cells(p, lists)
     let take = s.take.clone() ?? Take {}
-    let notes = note_rows(s.lists, p, take, p.heard_ends())
-    let wheels = wheel_rows(s.lists, p, take)
+    let notes = note_rows(lists, p, take, p.heard_ends())
+    let wheels = wheel_rows(lists, p, take)
     let cell_notes = cell_rows(s.lists, p, take)
     let cell_wheels = cell_wheel_rows(s.lists, p, take)
     let rows: Vec<HardwareRow> = []

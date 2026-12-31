@@ -1,0 +1,61 @@
+/// Tests for the notes to oneself.
+namespace session
+
+priv fn to_do_list(s: Session) -> str { std.text.join(["${if x.done { "+" } else { "" }}${x.text}@${x.beat}" for x in s.to_dos()], " ") }
+
+priv fn to_do_song() -> Session {
+    let s = Session.new()
+    assert s.add_to_dos([(16.0, " loud ")]) == .Some(1) && s.add_to_dos([(4.0, "voice"), (16.0, "loud")]) == .Some(1)
+    assert to_do_list(s) == "voice@4.0 loud@16.0"
+    s
+}
+
+test "a note to oneself stays at its place when time goes in or out before it" {
+    for (edit, from, to, want) in [
+        (Ripple.Insert, 8.0f64, 12.0f64, "voice@4.0 loud@20.0"), (.Remove, 8.0, 12.0, "voice@4.0 loud@12.0"),
+        (.Remove, 0.0, 8.0, "loud@8.0"), (.Repeat, 0.0, 8.0, "voice@4.0 loud@24.0"),
+    ] {
+        let s = to_do_song()
+        assert s.ripple(edit, from, to) && to_do_list(s) == want
+        assert s.undo() && to_do_list(s) == "voice@4.0 loud@16.0"
+    }
+}
+
+test "a note to oneself goes with its part when the parts change places" {
+    let s = to_do_song()
+    assert s.add_marker(0.0, "A").is_some() && s.add_marker(8.0, "B").is_some() && s.add_marker(24.0, "C").is_some()
+    let parts = s.song_parts()
+    assert parts.len() >= 2
+    assert s.order_parts([1, 0, 1]) && to_do_list(s) == "loud@8.0 voice@20.0"
+}
+
+test "ticking a note off, changing and deleting it are undo steps of their own" {
+    let s = to_do_song()
+    let id = s.to_dos()[1].id
+    assert s.set_to_do_done(id, true) && to_do_list(s) == "voice@4.0 +loud@16.0"
+    assert s.next_step(true) is .Some(x) && x.name == "Tick off a note to yourself"
+    assert s.undo() && to_do_list(s) == "voice@4.0 loud@16.0" && s.redo() && to_do_list(s) == "voice@4.0 +loud@16.0"
+    assert s.set_to_do_text(id, "soft\nend") && !s.set_to_do_text(id, " \n") && to_do_list(s) == "voice@4.0 +soft end@16.0"
+    assert s.delete_to_do(id) && to_do_list(s) == "voice@4.0" && s.undo() && s.undo() && s.undo()
+    assert to_do_list(s) == "voice@4.0 loud@16.0"
+    let rev = s.revision()
+    assert s.add_to_dos([(1.0, "a"), (std.f64.NAN, "b")]).is_none() && s.add_to_dos([(1.0, "a"), (2.0, " ")]).is_none() && s.revision() == rev && to_do_list(s) == "voice@4.0 loud@16.0"
+}
+
+test "a file keeps the notes to oneself and refuses damaged ones" {
+    let s = to_do_song()
+    assert s.set_to_do_done(s.to_dos()[0].id, true) && s.set_to_do_text(s.to_dos()[1].id, "<b>loud</b> & “soft”")
+    let text = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project() && to_do_list(copy) == "+voice@4.0 <b>loud</b> & “soft”@16.0"
+    // New ids do not meet those of the notes.
+    assert copy.add_to_dos([(1.0, "new")]) == .Some(1) && copy.to_dos()[0].id > 2
+    for (old, bad) in [("\"beat\":4.0", "\"beat\":40.0"), ("\"beat\":16.0", "\"beat\":100001.0"), ("\"text\":\"voice\"", "\"text\":\"\""), ("\"text\":\"voice\"", "\"text\":\"a\\nb\""), ("\"id\":2", "\"id\":1")] {
+        let damaged = std.text.replace(text, old, bad)
+        assert damaged != text
+        let t = Session.new()
+        let refused = try { t.load(std.bytes.of_str(damaged))?; false } catch { LoadError { .. } => true }
+        assert refused
+    }
+}
