@@ -3657,9 +3657,9 @@ ask the user for permission then. While the companion is not running it looks ag
 
 ### What is new
 
-Whatever a person can newly do gets an entry in `docs/guide/new.md`, under its day and the best first: a bold sentence, how to
-try it, and a button `[Name of the command](app)` where the search has one. `web/help.js` compares the bold sentences with those
-in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
+Whatever a person can newly do gets an entry in `docs/guide/new.md`, first in the group that says what it is for: a bold
+sentence, how to try it, and a button `[Name of the command](app)` where the search has one. `web/help.js` compares the bold
+sentences with those in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
 stored and nothing is told. `app/news.blood` shows the line in the status bar.
 
 ### What a control does
