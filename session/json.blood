@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 139
+priv const VERSION: u64 = 140
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -73,7 +73,7 @@ pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s,
 /// is different, and `load` refuses it.
 pub fn Session.save_apart(s: Session, base: bool) -> str {
     let p = if base && s.base is .Some(b) { b.clone() } else { s.p.clone() }
-    let project = filled(short_texts(s), p)
+    let project = filled(short_texts(s), s.samples, p)
     let used = Vec.filled(s.texts.len(), false)
     mark_texts(s.texts, project, mut used)
     written(s, p, move project, if used.contains(true) { VERSION + APART } else { VERSION })

@@ -328,12 +328,14 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 139, and versions 1 to 138 still open. The number must rise with every new stored field, because
+- Saved files have version 140, and versions 1 to 139 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
   recording that was made from it is used. Tracks that are sent as a file leave originals and places out, so that nobody gets what was covered.
-  If another clip on them plays the original, it does go along, and the page says so.
+  If another clip on them plays the original, it does go along, and the page says so. The covered recording holds only the part that the clip showed.
+  Since version 140 `covers` may have `takes`, those of the clip in the original: they wait there, `uncover` brings them back, and the file keeps
+  their names and marks.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
 - Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,
@@ -3053,6 +3055,8 @@ clips. Each is worked on once: all of it if a clip has takes, else from 1 s befo
 play one clip, and messages begin with `name`. After Apply the app keeps each result of `app_clip_replace` and asks for the next recording. The last
 one calls `Session.use_recordings`, which moves all clips in one undo step. If there are `others` and a worker sends `{ error, nothing: true }`,
 the host gives the recording itself back: its clips are left out and named at the end. If a recording fails or a clip changed, the results are dropped.
+"Clean up…" also works on the original of a covered recording, after all others, with `sample` in `part`. `Session.keep_covers` then notes the
+covered places in the new version, on the new original.
 
 ## Templates
 

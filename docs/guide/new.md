@@ -511,11 +511,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Clean up and correct recordings
 
 - **Clean up and tune a best take in one go.** **Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take, or on all
-  clips that you select, and your takes stay. **Clean up…** stays open for the next fault. [Clean up the clip…](app)
+  clips that you select, and your takes stay. **Clean up…** stays open for the next fault, and names
+  recordings where it finds nothing to do. [Clean up the clip…](app)
   Read more in [Recording](recording.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
-  over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
-  [Change and repair recordings](repair.md).
+  over it. The places stay in a list, to change or take back later, also after **Clean up…**. The other takes of the clip come back with
+  the word. [Cover a word…](app) Read more in [Change and repair recordings](repair.md).
 - **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and
   choose **Tracks together › Put hits on the grid**. See [The arrangement](arrangement.md).
 - **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete**
