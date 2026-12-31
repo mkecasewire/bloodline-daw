@@ -99,14 +99,14 @@ priv fn key_code(key: ui.KeyIn) -> u32 {
 /// Why keys cannot be a shortcut, empty if they can.
 pub fn refused_keys(text: str) -> str {
     let .Some((key, mods)) = parse_keys(text) else { return "Bloodline cannot use that key." }
-    if key is .Tab | .Escape | .Enter { return "Tab, Enter and Escape move through the page, press and close. They stay as they are." }
+    if key is .Tab | .Escape | .Enter { return "Tab, Enter and Escape move between controls, press and close. They stay as they are." }
     if key is .Char { ch: 63285 } { return "The menu key opens menus. It stays as it is." }
-    if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "The browser keeps $text for its tabs and windows. A page never sees it." }
-    if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "The browser goes to another tab with $text." }
-    if mods.cmd && key is .PageUp | .PageDown { return "The browser goes to another tab with $text." }
-    if key is .F { n: 5 } || mods.cmd && key is .Char { ch: 'r' } { return "The browser reloads the page with $text." }
-    if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The browser or the computer uses $text." }
-    if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q closes some browsers." }
+    if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "Bloodline reserves $text for windows." }
+    if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "Bloodline reserves $text for navigation." }
+    if mods.cmd && key is .PageUp | .PageDown { return "Bloodline reserves $text for navigation." }
+    if key is .F { n: 5 } || mods.cmd && key is .Char { ch: 'r' } { return "Bloodline reserves $text for reloading." }
+    if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The computer may use $text." }
+    if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q can close a program." }
     ""
 }
 

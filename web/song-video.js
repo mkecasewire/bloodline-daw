@@ -1,4 +1,5 @@
 // A video of the song to post: pictures drawn on a canvas, encoded by the browser, with the finished music under them.
+import { wording } from './desktop.js'
 import { available, box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile } from './film-export.js'
@@ -344,7 +345,7 @@ async function encodePictures({ config, count, canvas, paint, onProgress, signal
     await encoder.flush()
     signal?.throwIfAborted()
     if (error) throw error
-    if (sizes.length !== count) throw Error('The browser left out some pictures. Try again, or use another browser.')
+    if (sizes.length !== count) throw Error(wording('The browser left out some pictures. Try again, or use another browser.', 'Some pictures are missing. Try exporting again.'))
     return { data: new Blob([...blobs, ...some]), sizes, shown, keys, description }
   } catch (problem) {
     signal?.throwIfAborted()
@@ -393,7 +394,7 @@ function filmOf({ sizes, shown, keys, description }, codec, [width, height]) {
       frames: sizes.map((size, i) => ({ time: (shown[i] * 1000) / FPS, offset: offsets[i], end: offsets[i] + size, key: keys[i], flags: 0 })),
     }
   }
-  if (!description) throw Error('The browser did not say how to decode the pictures.')
+  if (!description) throw Error('The video has no instructions for decoding the pictures.')
   const avcC = ArrayBuffer.isView(description) ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength) : new Uint8Array(description)
   const entry = box('avc1', zeros(6), word(1), zeros(16), word(width), word(height), uint(0x480000), uint(0x480000), uint(0), word(1), zeros(32),
     word(24), word(0xffff), box('avcC', avcC))
@@ -434,7 +435,7 @@ async function readPicture(file) {
   try {
     image = await createImageBitmap(file)
   } catch {
-    throw Error(`“${file.name}” is not a picture this browser can read.`)
+    throw Error(`“${file.name}” is not a picture Bloodline can read.`)
   }
   const scale = Math.min(1, 1920 / Math.min(image.width, image.height), 4096 / Math.max(image.width, image.height))
   const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) })
@@ -597,10 +598,10 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
     panel.remove()
   }
 
-  say('Looking at what this browser can write…')
+  say('Looking at what Bloodline can write…')
   format = await chooseFormat()
   if (!panel.open) return
-  if (!format) return say('This browser cannot write a video with sound. Try a current Chrome, Edge or Safari.')
+  if (!format) return say(wording('This browser cannot write a video with sound. Try a current Chrome, Edge or Safari.', 'Video with sound is unavailable. Export the audio separately.'))
   const ready = `Ready to make ${format.extension === 'mp4' ? 'an MP4 file' : 'a WebM file'}.`
 
   // The preview needs the sound too, so it is made at once and kept until the panel closes. Nobody can make a video before it is

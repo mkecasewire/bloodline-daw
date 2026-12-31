@@ -33,7 +33,7 @@ export async function readTrack(track, host, engine, signal) {
   }
   const song = await host.store.wholeSong(track.id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
-  if (!song) throw Error('This song is no longer in the browser.')
+  if (!song) throw Error('This song is no longer saved here.')
   if (song.missing) throw Error('A recording is missing from this song.')
   const { x } = host
   const { plan, span } = host.withHiddenApp(app => {

@@ -1,3 +1,4 @@
+import { wording } from './desktop.js'
 import { createTuner, nearestString, tunings } from './tuner.js'
 
 const validReference = hz => Number.isFinite(hz) && hz >= 400 && hz <= 480
@@ -190,7 +191,7 @@ export function listen(context, onReading, onError) {
   async function open() {
     try {
       const devices = globalThis.navigator?.mediaDevices
-      if (!devices?.getUserMedia) return fail('Use HTTPS or localhost in a browser with microphone support.')
+      if (!devices?.getUserMedia) return fail(wording('Use HTTPS or localhost in a browser with microphone support.', 'Check microphone access in your privacy settings.'))
       const stream = await devices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       })

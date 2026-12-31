@@ -425,7 +425,7 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
         write(mut v, key_set_words(look.rows[ix].then), then_x, y, 82.0, 14.0, TEXT, ui.Font.sized(11.0, if look.rows[ix].now != look.rows[ix].then { ui.FACE_BOLD } else { 0 }))
         write(mut v, look.rows[ix].lost, lost_x, y, 88.0, 14.0, DIM_TEXT, small)
     }
-    write(mut v, "The browser, the computer or this page needs the last column.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
+    write(mut v, "The keys in the last column are reserved.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
     // Text is painted before the controls of its container, so all of it comes first.
     placed(mut v, "programs", KEY_SET_X, 34.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
         for i in 1..KEY_SET_NAMES.len() {

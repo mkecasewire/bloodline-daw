@@ -97,6 +97,6 @@ globalThis.onmessage = async ({ data }) => {
     postMessage({ done: true, result }, result ? [...result.before, ...result.after].map((side) => side.buffer) : [])
   } catch (error) {
     const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError || error.message === 'Out of memory'
-    postMessage({ error: memory ? 'The browser stopped the work, most likely for lack of memory.\nYour song is safe. Close other tabs and try again.' : error.message })
+    postMessage({ error: memory ? 'Bloodline stopped the work, most likely for lack of memory.\nYour song is safe. Close other programs and try again.' : error.message })
   }
 }
