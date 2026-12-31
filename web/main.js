@@ -2661,14 +2661,14 @@ const SLEPT = 'The computer slept or paused the sound, so the song stopped where
 const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
-function renewed() {
+function renewed(switching) {
   matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
-  trouble('sound', AGAIN, true)
+  if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
   songSources()

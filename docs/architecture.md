@@ -100,6 +100,21 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
   trap: a trap in the worklet stops the sound, and the next play or click starts a new engine.
 
+## Output through a driver
+
+By default the browser runs the engine. For a [driver](design/sound-driver.md), `audio.useDriver(settings)` opens
+`web/driver-output.js` and restarts the engine with its previous samples and position, stopped. `audio.driver()` gives
+the open output or null. `audio.clock()` is the clock to ask about the song. The separate `audio.context()` still
+decodes sound and plays previews. Passing null, losing the worker or losing its connection returns to browser sound.
+
+`web/driver-worker.js` opens its own companion connection, with the page's pairing key. The companion sends the
+inputs even when the transport is stopped. Each set of 128 frames goes through the existing engine worklet and
+then the recorder worklet with the same frame number, the dry inputs and the engine's recording outlets. Only
+after that can the preview bridge mix in the sounds of the page. A packet ending partway through a block waits
+for the rest of the inputs. The worker keeps the channel buffers and reply packet and reads each incoming
+WebSocket buffer in place. The page gets the next frame and its time about 30 times a second and follows that
+clock between reports. Two late answers in ten seconds raise the margin by one buffer, up to 40 ms.
+
 ## Plan format, versions 2 and 3
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
