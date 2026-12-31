@@ -3,10 +3,14 @@ namespace app;
 
 priv fn pedals(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { x.params[0..4].to_vec() } else { [] } }
 
-// The song's own buttons have some of the same names and come first.
+// Other buttons have some of the same names. The panel is right of the files and below the tracks.
 priv fn pedal(mut r: Rig, name: str) {
     r.redraw()
-    press_on(mut r, name, r.controls(name).len() - 1)
+    let below: f64 = 0.0
+    let at: u64 = 0
+    let all = r.controls(name)
+    for i in 0..all.len() { if all[i].0 > FILES_W && all[i].1 > below { below = all[i].1; at = i } }
+    press_on(mut r, name, at)
 }
 
 test "the pedals of a looper say what comes next, press every time and make no undo steps" {
