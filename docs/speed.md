@@ -78,3 +78,16 @@ rounds in turn.
   Drag work fell from 18.6 to 15.4 ms. Compiling for size saved 26% in bytes but made steps 12–17% slower.
 - [#739](https://github.com/mkecasewire/bloodline/pull/739) stopped copying the launcher for tracks that do not use it, which took a fifth off a
   block without effects.
+
+## Not worth it: readers of other programs in a file of their own
+
+Measured for [#813](https://github.com/mkecasewire/bloodline/pull/813) on 31 December 2026, by following the calls in an `app.wasm` with the names
+of its functions, and counting what is left over without a reader.
+
+- The nine readers in main (Live, REAPER, Renoise, trackers, Guitar Pro, LMMS, scores, Audacity, DAWproject) take 1.05 MB of 11.5 MB
+  code. The largest are Live with 0.27 MB, scores 0.19 MB and DAWproject 0.14 MB. 0.08 MB of it writes files instead of reading them.
+- Ardour, AAF, Hydrogen, ABC, Vital and DX7, in six open pull requests, add 0.41 MB: 1.46 MB together. A module of
+  its own would also need a second copy of Blood's library.
+- An `app.wasm` with the nine readers emptied is 8% smaller, both as it is and compressed. The first start took 534 ms instead of 539 ms, the
+  middle of five each, with the files on the same computer. Single starts differed by more than 100 ms.
+- What turns the result of a reader into a song, and the previews, lie in `app/` and use the session. They would not move along.
