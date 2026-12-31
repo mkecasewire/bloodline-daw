@@ -1,0 +1,19 @@
+/// Tests for the choices for printed notes.
+namespace session
+
+test "the choices for printed notes are saved, undone and forgotten with their track" {
+    let s = fixture()
+    let plain = s.save()
+    let part = SheetPart { track: 1, staff: .Both, open: [38, 45, 50, 55, 59, 64] }
+    let sheet = Sheet { parts: [part], singer: 1, chords: false, letter: true }
+    assert s.set_sheet(sheet.clone())
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.project().sheet_choices() == sheet && copy.save() == saved
+    assert load_reason(mut copy, saved.replace("[38,45", "[3,45")) == "invalid choices for printed notes"
+    assert s.next_step(true) is .Some(x) && x.name == "Change the printed notes"
+    assert s.undo() && s.save() == plain && s.redo() && s.save() == saved
+    assert s.delete_track(1) && s.project().sheet_choices() == (Sheet { chords: false, letter: true })
+    assert s.undo() && s.save() == saved
+}

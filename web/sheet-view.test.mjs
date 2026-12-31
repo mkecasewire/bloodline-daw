@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sheetPages } from './sheet-view.js'
+import { sheetPages, showSheet } from './sheet-view.js'
 
 function example(count) {
   const bars = Array.from({ length: count }, (_, i) => ({ top: 4, bottom: 4, length: 96, second: 2 * i }))
@@ -24,10 +24,10 @@ test('200 bars fit the paper with distinct note columns and complete systems', (
   for (const page of pages) {
     assert.doesNotMatch(page, /NaN|undefined|<test>/)
     assert.match(page, /Spacing &lt;test&gt;/)
-    const bars = [...page.matchAll(/translate\(([\d.]+) ([\d.]+)\) scale\(([\d.]+) 1\)"><rect data-bar="(\d+)" y="-44" width="([\d.]+)"/g)]
+    const bars = [...page.matchAll(/translate\(([\d.]+) ([\d.]+)\) scale\(([\d.]+) 1\)"><rect data-bar="(\d+)" y="(-[\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
     assert.ok(bars.length && bars.length % 2 === 0)
-    for (const [,x,y,scale,,width] of bars) {
-      assert.ok(+x + scale * width <= 798.001 && +y + 82 <= 1188)
+    for (const [,x,y,scale,,top,width,tall] of bars) {
+      assert.ok(+x + scale * width <= 798.001 && +y + +top + +tall <= 1188)
     }
     const heads = [...page.matchAll(/translate\(([\d.]+) 20\)"><ellipse/g)].map((m) => Number(m[1]))
     assert.equal(heads.length, bars.length * 8)
@@ -41,4 +41,41 @@ test('Letter and a single part reflow without the other staff', () => {
   assert.match(pages[0], /viewBox="0 0 840 1087"/)
   assert.doesNotMatch(pages[0], /treble/)
   assert.equal(pages.join('').match(/data-bar=/g).length, 10)
+})
+
+// Where each staff has its top line, going down the first page.
+const staffLines = (pages) => [...new Set([...pages[0].matchAll(/translate\([\d.]+ ([\d.]+)\) scale/g)].map((m) => Number(m[1])))]
+
+test('staves stand as far apart as their notes need', () => {
+  const song = example(40)
+  song.parts = [...song.parts, ...structuredClone(song.parts)]
+  const lines = staffLines(sheetPages(song))
+  assert.ok(lines.length >= 8, `${lines.length} staves on a page`)
+  // Very low notes in the first staff push the second one down.
+  for (const bar of song.parts[0].staves[0].bars) for (const mark of bar) mark.heads[0].y = 20
+  const wide = staffLines(sheetPages(song))
+  assert.ok(wide[1] - wide[0] > 20 * 4 + 40, `${wide[1] - wide[0]} between the staves`)
+  assert.equal(wide[3] - wide[2], lines[3] - lines[2])
+})
+
+test('a dynamic moves below a low note and a stem that goes down', () => {
+  const dynamic = (y, voice) => {
+    const song = example(1)
+    Object.assign(song.parts[0].staves[0].bars[0][0], { value: 4, voice, beams: [], heads: [{ pitch: 40, y, sign: '' }] })
+    return Number(sheetPages(song, 'A4', 0)[0].match(/y="([\d.]+)"[^>]*>mf</)[1])
+  }
+  assert.equal(dynamic(4, 0), 58)
+  // The letters are 11 high. The note lies at 4 for each step, and the stem is 26 long.
+  assert.ok(dynamic(15, 0) - 11 > 15 * 4 + 3)
+  assert.ok(dynamic(9, 1) - 11 > 9 * 4 + 26)
+})
+
+test('Print… keeps its colour under the mouse', () => {
+  let page = ''
+  globalThis.document = { createElement: () => ({ setAttribute() {}, set innerHTML(html) { page = html }, querySelectorAll() { throw Error('drawn') } }) }
+  assert.throws(() => showSheet(example(1)), /drawn/)
+  delete globalThis.document
+  // Of rules that weigh the same, the last one counts.
+  const last = [...page.matchAll(/([^{}]*):hover \{ background: ([^;}]*\))/g)].filter(([, who]) => /button$|\[data-print\]$/.test(who)).at(-1)
+  assert.equal(last[2], 'var(--on)')
 })

@@ -468,7 +468,8 @@ To [export just one part](export.md), right-click a track name or selected note 
 ## Read and print sheet music
 
 Choose **Save and send › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
-current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
+current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The song
+keeps the paper. The zoom only changes the screen.
 **Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
 
 Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
@@ -490,7 +491,7 @@ voices were simplified. If there are no notes to export, the status bar says so 
 
 Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
 **Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
-last until you close the song. They also apply when you export selected clips.
+are kept with the song. They also apply when you export selected clips.
 
 - For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
   strings run from low to high. Use **+** and **−** to tune each one by semitones. Bloodline tries

@@ -1878,7 +1878,10 @@ function perform(effect, argument) {
     case EFFECT.showSheet: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
-      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)))
+      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)), (letter) => {
+        exports.app_sheet_paper(handle, letter)
+        ui.wake()
+      })
       return
     }
     case EFFECT.saveSheet:

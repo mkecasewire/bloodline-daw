@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 96
+priv const VERSION: u64 = 106
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -128,6 +128,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)
+    prune_sheet(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -367,6 +368,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_lyrics(p)?
     check_macros(p)?
     check_crossfader(p)?
+    check(p.sheet is .None || p.sheet is .Some(x) && valid_sheet(x), "invalid choices for printed notes")?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }

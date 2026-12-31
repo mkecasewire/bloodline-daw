@@ -780,7 +780,6 @@ pub struct Model {
     pub midi_file: Vec<u8> = []
     /// The MusicXML file made last, for the host to save.
     pub sheet_file: str = ""
-    pub sheet: SheetOptions = SheetOptions {}
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.
     pub export_ui: ExportState
@@ -878,7 +877,6 @@ pub fn Model.reset_view(mut m: Model) {
     close_ideas(mut m)
     reset_drummer(mut m)
     reset_notepad(mut m)
-    m.sheet = SheetOptions {}
     reset_mix_view(mut m)
     m.clip_sound = ClipSound {}
     m.reset_copy()

@@ -329,6 +329,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   A macro can have a motion. It is worked into the same lanes: 32 pieces a round, and two points where it jumps. In a plan the lanes
   repeat (`macro_repeat`) from the first round behind the macro's own points and the last change of the tempo; random values do so
   after 256 rounds or 4,096 beats, whichever is less. A freeze, a plugin and a hardware synth get lanes with an end (`macro_end`, `live_end`).
+- The choices for printed notes (`session/sheet.blood`, since version 106) are the staff and strings of each track, the track with the
+  lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -1302,6 +1304,7 @@ app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its 
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows what is in a MusicXML file, in UTF-8 and not packed; Import adds it like a MIDI file
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
+app_sheet_paper(h, letter: bool) -> bool         keeps US Letter or A4 for the pages with the song, as an undo step; false during a take
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc or .srt file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on

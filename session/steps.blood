@@ -120,6 +120,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.video != b.video {
         return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
     }
+    if a.sheet != b.sheet { return step("Change the printed notes") }
     if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
     if a.take_books != b.take_books { return step(compare_books(a.take_books, b.take_books)) }

@@ -600,6 +600,7 @@ const CALLS = {
     app_midi_file: ['h', 'out8'],
     app_score_open: ['h', 'text', 'score', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
+    app_sheet_paper: ['h', 'channel'],
     app_lyrics_open: ['h', 'lyricsname', 'lyrics'],
     app_lyrics_file: ['h', 'out8'],
     app_tracks_json: ['h', 'out8'],

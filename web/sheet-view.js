@@ -1,5 +1,7 @@
 // Page geometry in CSS pixels at a fixed staff space of 8. All SVG outlines are original.
 const WIDTH = 840, LEFT = 111, RIGHT = WIDTH - 42, SPACE = RIGHT - LEFT
+// Free space between two staves, and what is added between two rows.
+const STAFF_GAP = 10, ROW_GAP = 16
 const ink = '#17191c'
 const escape = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const text = (x, y, s, size = 13, attrs = '') => `<text x="${x}" y="${y}" font-size="${size}" ${attrs}>${escape(s)}</text>`
@@ -66,7 +68,21 @@ function columns(staves, index) {
   return { places, width: Math.max(102, width + 10) }
 }
 
-function drawMeasure(staff, index, positions, width) {
+// Moves a sign up or down from its usual baseline until it lies over nothing, and keeps its place in `boxes`.
+function place(boxes, x, width, y, size, down) {
+  for (;;) {
+    const top = y - size * 0.75, bottom = y + size * 0.25
+    const hit = boxes.find((b) => b.left < x + width / 2 && b.right > x - width / 2 && b.top < bottom && b.bottom > top)
+    if (!hit) {
+      boxes.push({ left: x - width / 2, right: x + width / 2, top, bottom })
+      return y
+    }
+    y = down ? hit.bottom + size * 0.75 + 2 : hit.top - size * 0.25 - 2
+  }
+}
+
+// The notes of a bar. `boxes` gets the space they take, and `signs` what has to find a place around them.
+function drawMeasure(staff, index, positions, width, boxes, signs) {
   const marks = staff.bars[index]
   const poly = marks.some((m) => m.voice)
   let body = '', lastChord = -1
@@ -86,7 +102,7 @@ function drawMeasure(staff, index, positions, width) {
     run = []
   }
   const shift = staff.octaves[index]
-  if (shift) body += text(2, -22, Math.abs(shift) === 2 ? '15ma' : shift > 0 ? '8va' : '8vb', 11)
+  if (shift) signs.push({ x: 13, y: -22, size: 11, text: Math.abs(shift) === 2 ? '15ma' : shift > 0 ? '8va' : '8vb', attrs: center })
   for (const m of marks) {
     const x = m.full ? width / 2 : positions.get(m.at)
     const heads = [...m.heads].sort((a, b) => a.y - b.y)
@@ -96,11 +112,16 @@ function drawMeasure(staff, index, positions, width) {
     const dir = up ? -1 : 1
     const name = staff.clef === 'drums' ? '' : chord(heads)
     if (name && lastChord !== m.at) {
-      body += text(x, -36, name, 13, center + ' font-family="sans-serif" font-weight="600"')
+      signs.push({ x, y: -36, size: 13, text: name, attrs: center + ' font-family="sans-serif" font-weight="600"' })
       lastChord = m.at
     }
-    if (m.three) body += text(x + 14, Math.min(-18, (beams.get(m) ?? 0) - 6), '3', 12, 'font-style="italic"')
-    if (m.lyric) body += text(x, 74, m.lyric, 12, center)
+    if (m.three) signs.push({ x: x + 17, y: -18, size: 12, text: '3', attrs: center + ' font-style="italic"' })
+    if (m.lyric) signs.push({ x, size: 12, text: m.lyric, attrs: center, lyric: true })
+    if (heads.length) boxes.push({ left: x - 8 - 10 * heads.filter((h) => h.sign).length, right: x + 9 + 5 * m.dots, top: top - 5, bottom: bottom + 5 })
+    else {
+      const drop = poly ? (m.voice ? 11 : -11) : 0
+      boxes.push({ left: x - 8, right: x + 8, top: drop, bottom: drop + 34 })
+    }
     for (let y = -8; y >= top; y -= 8) body += line(x - 8, y, x + 8, y)
     for (let y = 40; y <= bottom; y += 8) body += line(x - 8, y, x + 8, y)
     let offset = 0, sign = 0
@@ -110,6 +131,7 @@ function drawMeasure(staff, index, positions, width) {
       if (h.sign) body += text(x - 8 - 9 * sign++, y + 5, h.sign, 16, 'text-anchor="end"')
       const head = h.cross ? line(-4,-4,4,4,1.8) + line(-4,4,4,-4,1.8) : `<ellipse rx="4.5" ry="3" stroke="${ink}" stroke-width="1.6" fill="${m.value <= 2 ? 'white' : ink}" transform="rotate(-19)"/>`
       body += group(x + offset, y, head)
+      if (h.before || h.after) boxes.push({ left: h.before ? x - 16 : x, right: h.after ? width : x, top: y, bottom: y + 12 })
       if (h.after) {
         const next = marks.find((n) => n.voice === m.voice && n.at > m.at)
         const end = (next ? positions.get(next.at) : width) - 4
@@ -121,6 +143,7 @@ function drawMeasure(staff, index, positions, width) {
     if (!heads.length || m.value < 2) continue
     const sx = x - dir * 4.4, end = beams.get(m) ?? ((up ? top : bottom) + dir * 26)
     body += line(sx, up ? bottom : top, sx, end, 1.3)
+    boxes.push({ left: sx - 2, right: sx + (m.value < 8 || m.beams.length ? 2 : 12), top: Math.min(top, end - 2), bottom: Math.max(bottom, end + 2) })
     if (m.value < 8) continue
     if (!m.beams.length) {
       for (let n = 0; n < Math.log2(m.value / 4); n++) body += group(sx, end - n * dir * 6, path(`M0 0q11 ${-dir * 7} 6 ${-dir * 16}q1 ${dir * 7} -6 ${dir * 10}Z`))
@@ -129,11 +152,54 @@ function drawMeasure(staff, index, positions, width) {
       const key = `${m.voice}/${n}`, sy = end - dir * n * 6
       const previous = stems.get(key)
       if (beam === 'left' || beam === 'right') body += line(sx, sy, sx + (beam === 'left' ? -8 : 8), sy, 4)
-      else if (previous && beam !== 'begin') body += line(previous.x, previous.y, sx, sy, 4)
+      else if (previous && beam !== 'begin') {
+        body += line(previous.x, previous.y, sx, sy, 4)
+        boxes.push({ left: previous.x, right: sx, top: sy - 2, bottom: sy + 2 })
+      }
       stems.set(key, { x: sx, y: sy })
     }
   }
   return body
+}
+
+// One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
+function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
+  const boxes = [{ left: 0, right: 0, top: -12, bottom: 44 }]
+  const drawn = []
+  const words = []
+  let x = 0
+  for (const c of row) {
+    const width = c.col.width + extra
+    const positions = new Map([...c.col.places].map(([at, off]) => [at, off * width / c.col.width]))
+    const own = [], signs = []
+    let marks = signature(staff, bars[c.i], c.key ? p.keys[c.i] : 0, c.first, c.meter)
+      + group(c.margin, 0, drawMeasure(staff, c.i, positions, width, own, signs)) + line(0, 0, 0, 32)
+    if (c.first) own.push({ left: -c.margin, right: -c.margin + 30, top: -12, bottom: 44 })
+    if (first) for (const d of p.dynamics) if (d.bar === c.i) {
+      signs.push({ x: positions.get(d.at) ?? 8, y: 58, size: 15, text: d.text, attrs: center + ' font-style="italic" font-weight="bold"', down: true })
+    }
+    // Last, so that it is the number that gives way to a chord name.
+    if (numbered) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + 1, attrs: center + ' font-family="sans-serif"' })
+    const bar = { x, c, width, marks }
+    const reach = (b) => ({ ...b, left: b.left + x + c.margin, right: b.right + x + c.margin })
+    boxes.push(...own.map(reach))
+    for (const s of signs) {
+      if (s.lyric) { words.push({ bar, s }); continue }
+      const y = place(boxes, x + c.margin + s.x, String(s.text).length * s.size * 0.6, s.y, s.size, s.down)
+      bar.marks += text(c.margin + s.x, y, s.text, s.size, s.attrs)
+    }
+    drawn.push(bar)
+    x += c.margin + width
+  }
+  let below = Math.max(...boxes.map((b) => b.bottom))
+  if (words.length) {
+    const y = Math.max(58, below + 10)
+    for (const { bar, s } of words) bar.marks += text(bar.c.margin + s.x, y, s.text, s.size, s.attrs)
+    below = y + 4
+  }
+  const above = Math.max(...boxes.map((b) => -b.top))
+  const draw = (base) => drawn.map(({ x, c, width, marks }) => `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="${-above}" width="${width + c.margin}" height="${above + below}" fill="transparent"/>${marks}</g>`).join('')
+  return { p, first, above, height: above + below, draw }
 }
 
 /** Reflow the selected parts. Keep all staves on the same tick grid, even across a page break. */
@@ -168,32 +234,26 @@ export function sheetPages(song, paper = 'A4', part = -1) {
     }
     const extra = Math.max(0, SPACE - used) / row.length
     const scale = Math.min(1, SPACE / used)
-    const gap = 142
-    const capacity = Math.floor((height - 118) / gap)
-    for (let start = 0; start < staves.length; start += capacity) {
-      const batch = staves.slice(start, start + capacity)
-      if (!body || y + gap * batch.length > height - 38) { finish(); y = 80 }
-      for (const { p, staff, first } of batch) {
-        const base = y + 52
+    for (let start = 0; start < staves.length;) {
+      // As many staves as fit on one page stay together.
+      const batch = []
+      let tall = 0
+      while (start < staves.length) {
+        const drawn = drawStaff(staves[start], song.bars, row, extra, scale, !batch.length)
+        if (batch.length && tall + drawn.height + STAFF_GAP > height - 118) break
+        batch.push(drawn)
+        tall += drawn.height + STAFF_GAP
+        start++
+      }
+      if (!body || y + tall > height - 38) { finish(); y = 80 }
+      for (const { p, first, above, height, draw } of batch) {
+        const base = y + above
         if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 11), 11, 'text-anchor="end" font-family="sans-serif"')
         for (let k = 0; k < 5; k++) body += line(LEFT, base + k * 8, RIGHT, base + k * 8, 0.75)
-        let x = 0
-        for (const c of row) {
-          const width = c.col.width + extra
-          const positions = new Map([...c.col.places].map(([at, off]) => [at, off * width / c.col.width]))
-          let marks = signature(staff, song.bars[c.i], c.key ? p.keys[c.i] : 0, c.first, c.meter)
-          if (staff === batch[0].staff) marks += text(2, -37, c.i + 1, 10, 'font-family="sans-serif"')
-          marks += group(c.margin, 0, drawMeasure(staff, c.i, positions, width))
-          if (first) for (const d of p.dynamics) if (d.bar === c.i) {
-            marks += text(c.margin + (positions.get(d.at) ?? 8), 58, d.text, 15, center + ' font-style="italic" font-weight="bold"')
-          }
-          marks += line(0, 0, 0, 32)
-          body += `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="-44" width="${width + c.margin}" height="126" fill="transparent"/>${marks}</g>`
-          x += c.margin + width
-        }
-        body += line(RIGHT, base, RIGHT, base + 32, 1.5)
-        y += gap
+        body += draw(base) + line(RIGHT, base, RIGHT, base + 32, 1.5)
+        y += height + STAFF_GAP
       }
+      y += ROW_GAP
     }
   }
   finish()
@@ -238,7 +298,8 @@ function printPages(pages, paper, title) {
   frame.contentWindow.print()
 }
 
-export function showSheet(song) {
+/** Shows the pages. `keepPaper` hears whether US Letter was chosen. */
+export function showSheet(song, keepPaper) {
   viewer?.panel.close()
   const panel = document.createElement('dialog')
   panel.id = 'sheet-view'
@@ -252,7 +313,7 @@ export function showSheet(song) {
     #sheet-view header strong { margin-right: auto }
     #sheet-view :is(button,select) { border: 1px solid var(--button-edge); background: var(--button); color: inherit; font: inherit; padding: 5px 9px; max-width: 200px }
     #sheet-view button:hover { background: var(--button-hover) }
-    #sheet-view [data-print] { background: var(--on); color: var(--white-ink) }
+    #sheet-view [data-print], #sheet-view [data-print]:hover { background: var(--on); color: var(--white-ink) }
     #sheet-view section { flex: 1; overflow: auto; padding: 20px; background: #626468 }
     #sheet-view svg { display: block; width: var(--zoom); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
     #sheet-view .playing { fill: #c2e4f3; fill-opacity: .55 }
@@ -276,7 +337,12 @@ export function showSheet(song) {
     footer.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} · To save a PDF, choose Save as PDF in the print dialog.`
     viewer.index = -1
   }
-  part.onchange = paper.onchange = draw
+  part.onchange = draw
+  paper.value = song.paper
+  paper.onchange = () => {
+    keepPaper(paper.value === 'Letter')
+    draw()
+  }
   zoom.onchange = () => panel.style.setProperty('--zoom', zoom.selectedIndex ? `${WIDTH * parseInt(zoom.value) / 100}px` : '100%')
   panel.querySelector('[data-print]').onclick = panel.querySelector('[data-pdf]').onclick = () => printPages(pages, paper.value, song.title)
   panel.querySelector('[data-close]').onclick = () => panel.close()
