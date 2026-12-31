@@ -7,6 +7,7 @@ namespace sounds
 pub enum Category {
     Kick, Snare, Clap, Hat, Tom, Percussion, Bass, Stab, Riser, Impact
     DrumLoop, BassLoop, ChordLoop, Texture
+    Sung, SungLoop
 }
 
 /// What a loop fits with. Loops of one `set` share a key, a swing and a chord sequence.
@@ -40,6 +41,8 @@ priv enum Recipe {
     Shot(Shot)
     Hand(u64, u32)
     Loop(Set, Part)
+    Sung(u64)
+    SungPhrase(u64)
 }
 
 /// Finished audio. `right` is empty when the sound is mono.
@@ -77,10 +80,20 @@ pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<
             b.finish(sound)
             .Some(b.convert((b.frames.to_f64() * rate / RATE + 0.5).to_u64(), rate, false))
         }
-        .Loop(set, part) => {
+        .Sung(index) => {
+            let b = build_sung_hit(index)
+            b.finish(sound)
+            .Some(b.convert((b.frames.to_f64() * rate / RATE + 0.5).to_u64(), rate, sound.stereo))
+        }
+        .Loop(_, _) | .SungPhrase(_) => {
             let .Some(info) = sound.timing else { return .None }
             let seconds = info.beats.to_f64() * 60.0 / tempo
-            let b = build_loop(set, part, info.beats, (seconds * RATE + 0.5).to_u64(), semitones.to_f32())
+            let whole = (seconds * RATE + 0.5).to_u64()
+            let b = match sound.recipe {
+                .Loop(set, part) => build_loop(set, part, info.beats, whole, semitones.to_f32())
+                .SungPhrase(index) => build_sung_phrase(index, info.beats, whole, semitones.to_f32())
+                _ => return .None
+            }
             b.finish(sound)
             .Some(b.convert((seconds * rate + 0.5).to_u64(), rate, sound.stereo))
         }
@@ -127,5 +140,7 @@ priv fn loudness_of(category: Category) -> f32 {
         .BassLoop => -25.0
         .ChordLoop => -27.0
         .Texture => -34.0
+        .Sung => -16.0
+        .SungLoop => -25.0
     }
 }
