@@ -233,3 +233,10 @@ test "the level jumps without a click" {
     assert (after[0] - before[24_049]).abs() < 0.01
     assert after[600..].all({ x => x == 0.0 })
 }
+
+test "a copy has room for all its grains before the first one starts" {
+    let .Some(i) = Instrument.new(48000.0) else { assert false; return }
+    let copy = i.clone()
+    copy.reserve()
+    assert copy.voices.all({ v => v.grains.cap() >= MAX_GRAINS })
+}

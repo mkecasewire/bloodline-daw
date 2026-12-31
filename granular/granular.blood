@@ -96,6 +96,9 @@ pub fn Instrument.new(rate: f32) -> Option<Instrument> {
     })
 }
 
+/// Gives every voice of a copy room for all its grains.
+pub fn Instrument.reserve(mut i: Instrument) { for v in mut i.voices { v.grains.reserve(MAX_GRAINS) } }
+
 /// Set a control. New grains take the new settings. Invalid values leave everything unchanged.
 pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
     let k = index.to_u64()

@@ -1,4 +1,4 @@
-/// Every command in one table, and the search that finds commands, tracks, clips and files by typing (Ctrl+K).
+/// Every command in one table, and the search that finds commands, tracks, clips, files and answers of the guide by typing (Ctrl+K).
 namespace app
 
 /// A command. The search shows its name and shortcut, and runs its message as a menu or a key would.
@@ -35,7 +35,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Chords, Wheels
 
 /// What the search finds.
 @derive(Eq)
-pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str } }
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 } }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
@@ -276,6 +276,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
         Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Play on a surface", msg: .Live { msg: .Surface { msg: .Toggle } } },
+        Command { name: "Keys below the instrument on or off", msg: .PanelKeys { msg: .Toggle } },
         Command { name: "Repeat held keys", msg: .Live { msg: .Repeat { msg: .Toggle } } },
         Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
@@ -288,6 +290,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Record the right input in mono", msg: .Mic { action: .Right } },
         Command { name: "Cut below 80 Hz on the armed track", msg: .Mic { action: .Cut } },
         Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
+        Command { name: "Chords to play: guitar, ukulele and piano", msg: .Shapes { msg: .Toggle } },
         Command { name: "What is heavy?", msg: .Heavy { msg: .Open } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },
@@ -348,6 +351,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
+        Command { name: "Write a second voice…", msg: .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, needs: .Notes, lanes: true },
         Command { name: "Stretch notes…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE } } }, needs: .Notes, lanes: true },
         Command { name: "Put velocities on a line…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 1 } } }, needs: .Notes, lanes: true },
         Command { name: "Put velocities on a curve…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 2 } } }, needs: .Notes, lanes: true },
@@ -459,6 +463,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Name the keys…", msg: .NameKeys { key: .None }, needs: .Notes, lanes: true },
         Command { name: "Keep these chords as a line of text", msg: .KeepChords, needs: .Chords, lanes: true },
         Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },
@@ -602,7 +607,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true })
     }
-    for kind in catalog.INSTRUMENTS {
+    for kind in offered_instruments() {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
     for index in 0..patterns.HAND_BEATS.len() {
@@ -735,6 +740,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             choose_track(mut m, id)
             m.show_track(id)
         }
+        .Question { at: place } => m.ask(SHOW_GUIDE, place.to_f64() + 1.0)
         .Clip { id } => if m.song.clip(id) is .Some(c) {
             let (track, start) = (c.track, c.start)
             m.show_lanes()
@@ -799,7 +805,8 @@ pub fn Model.show_track(mut m: Model, id: u32) {
 }
 
 /// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
-/// those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
+/// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, and the rest, each in
+/// the order of the table and the project. Other questions of the guide come last.
 pub fn Model.look_up(mut m: Model) {
     let raw = m.find.field.value.trim()
     let text = std.text.lower(raw)
@@ -815,9 +822,12 @@ pub fn Model.look_up(mut m: Model) {
         let rank = if name == text { 0 }
             else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
             else if whole.starts_with(text) { USED_KEPT + 1 }
-            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 2 }
-            else { USED_KEPT + 3 }
+            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 3 }
+            else { USED_KEPT + 4 }
         ranked.push((rank, move f))
+    }
+    for (at, named) in find_questions(raw) {
+        ranked.push((if named { USED_KEPT + 2 } else { USED_KEPT + 5 }, Found { target: .Question { at }, name: QUESTIONS[at].title.clone(), side: "Answer in the guide", why: "" }))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
     m.find.found.clear()
@@ -880,7 +890,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
             }
             v.stack("foot", ui.Box { h: px(28.0) }) { mut v =>
                 block(mut v, 0.0, 0.0, FIND_W, 1.0, rgb(SOFT_RULE))
-                write(mut v, "Type parts of words. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, "Type parts of words, or what is wrong. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
         }
     }
