@@ -1348,11 +1348,12 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
   the swap, unless either is a sound that plugins made and both are equally long. One that is gone
   gives way to the song, and one that waits and is gone is dropped.
 
-The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
+The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, or several of them as `all` of one `launches`
+message, which reach the engine before the same block. It repeats code 2 by itself, and answers
 `{ type: 'launch', seq, code, frame, beat, asked, latency }` with the context's `frame`, or −1, and `latency` as in the answer to `count`. `asked` is the first frame not yet
 played when it answered. A later play, stop, seek or count-in
 drops launches that still wait to be asked, with code 2. Its `state` reports have `launches` when `bl_launches` writes any.
-`launch` in `web/audio.js` sends one and returns the answer.
+`launch` in `web/audio.js` sends one and returns the answer, `launchAll` several.
 
 `bl_measured` writes 43 numbers of the `meter` package: loudness now and its highest, over three seconds and its highest, and
 of the whole song, all in LUFS; range in LU; true peak left, right and of both in dBTP; correlation; level left and right in
@@ -1683,6 +1684,7 @@ app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
 app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the frame on the audio clock in place of the frames ago
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
+app_capture_key(h, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool    a key that was heard `ahead` seconds after the song was at second `at`
 app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
 app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
 app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
@@ -1895,7 +1897,7 @@ delay from playing a sound to recording it, `190` hear the inputs of `app_input_
 `8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `385` keep the best results of the ear games, all in one number, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
-Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
+Effect `154` launches cells: the host takes all requests with `app_launch`, passes them to the engine and answers each with
 `app_launched`. 155 to 157 are kept for the launcher.
 
 Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops),
@@ -2065,9 +2067,16 @@ arrangement, by its button or the G key, and closes the mixer.
   does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
+- `app/launch_again.blood` keeps what ran when the song stops. `Model.playing` then says that it waits, so grid and pads show it. Play
+  asks for all of it at once, first the row that brought the tempo, if any. The host takes all launches that wait in one turn and sends
+  them in one message, so that no block comes between them and they start on one frame.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
-  spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
+  spans for `Session.capture`. `app_switches` adds the switches that came by themselves. The tempo of a row is a turn of track 0, and
+  `Session.capture_tempo` writes it before the clips. Keys of the armed track come through `app_capture_key`, and `Session.add_played`
+  adds them after the clips. A capture that begins while cells play takes what they play from the last report, and where their rounds
+  began from `Launcher.turns`, which is kept also while nothing is captured. A performance that would replace something waits in
+  `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
 - A change of tempo is refused if a cell would be too short at it, or would have to play more than four times as fast or slow.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its

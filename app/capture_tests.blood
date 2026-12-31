@@ -120,9 +120,10 @@ test "a capture begins in the middle of cells that play, turns off the loop and 
     let (a, b) = (track_id(r, 0).to_f64(), track_id(r, 1).to_f64())
     let one = cell_id(r, 0, 0).to_f64()
     r.m.transport(1.0, true)
-    accept(mut r, 0, cell_id(r, 0, 0), 2.5, 3.0)
+    // Known also while nothing is captured.
+    assert !r.m.launch_accepted(0, cell_id(r, 0, 0), 777.0 + 12000.0, 777.0 + 10000.0, 3.0)
     // At beat 6 the loop of 4 beats is 3 beats in, as reported a little late. The other track is silent, and waits for its cell.
-    accept(mut r, 0, cell_id(r, 0, 1), 5.5, 8.0)
+    assert !r.m.launch_accepted(0, cell_id(r, 0, 1), 777.0 + 32000.0, 777.0 + 22000.0, 8.0)
     r.m.place(3.0, true)
     assert r.m.set_playing([a, one, 0.74, 0.0, 0.0, 0.0, b, -1.0, 0.0, 2.0, cell_id(r, 0, 1).to_f64(), 8.0])
     r.click_on(0, "Capture")
