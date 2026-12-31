@@ -84,6 +84,7 @@ export const PANELS = [
   toggled('mixer', 'Mixer or arrangement'),
   { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
   { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, 'Mixer or arrangement'] },
+  { name: 'find an effect', open: ['Mixer or arrangement', { click: 'Add an effect to Drums' }, { type: 'comp' }], after: [{ press: 'Escape' }, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },

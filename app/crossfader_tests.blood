@@ -54,14 +54,17 @@ test "the fader is dragged, stepped and reset, each as one undo step" {
     let r = faded_desk()
     let (x, y, w, h) = r.control("Crossfader")
     let steps = r.m.song.step_counts().0
-    r.drag(0, (x + w * 0.3, y + h / 2.0), (x + w * 0.75, y + h / 2.0))
+    // Wherever it is pressed, it moves from where it stands.
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    assert fade_place(r) == 0.5 && r.m.song.step_counts().0 == steps
+    r.drag(0, (x + w * 0.3, y + h / 2.0), (x + w * 0.55, y + h / 2.0))
     assert std.f64.abs(fade_place(r) - 0.75) < 0.01 && r.m.song.step_counts().0 == steps + 1
     r.key(CTRL, 122.0)
     assert fade_place(r) == 0.5
     r.m.nudge(.Crossfader, true)
     assert fade_place(r) == 0.52
     // It holds on to the middle, and reaches both ends.
-    r.click(0, x + w * 0.51, y + h / 2.0)
+    r.drag(0, (x + w * 0.52, y + h / 2.0), (x + w * 0.51, y + h / 2.0))
     assert fade_place(r) == 0.5
     r.drag(0, (x + w * 0.5, y + h / 2.0), (x - 9.0, y + h / 2.0))
     assert fade_place(r) == 0.0

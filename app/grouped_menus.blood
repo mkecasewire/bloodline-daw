@@ -13,6 +13,8 @@ pub struct Grouped {
     line: Option<u64> = .None
     /// Whether that line is in the open group.
     inside: bool = false
+    /// What is typed in the menu of effects. With text its lines are what `effects_found` finds, and `line` is the chosen one.
+    pub find: ui.TextField = ui.TextField {}
 }
 
 /// What the pointer and the keys do in a menu.
@@ -24,6 +26,10 @@ pub enum GroupedMsg {
     Back
     /// Says why an entry cannot be used now.
     Why { text: str }
+    /// Text in the field of the menu of effects.
+    Typed { change: ui.FieldChange }
+    /// Enter in that field adds the chosen effect.
+    Choose
 }
 
 /// One entry as it shows now. Without a group it is in the menu itself.
@@ -521,6 +527,9 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     let (x, y, w, tail) = menu_place(m, kind)
     let h = lines.len().to_f64() * ITEM_H + tail
     let inner = members(all, m.grouped.open)
+    if m.finds_effects() { draw_effects_found(mut v, m); return }
+    let field_h = if kind is .Effects { FIND_EFFECT_H } else { 0.0 }
+    h += field_h
     // Where the box really is, to put the group beside its line.
     let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
     let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
@@ -532,6 +541,7 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
         v.key(.Right, ui.Mods {}, Msg.Grouped { msg: .Into })
         v.key(.Left, ui.Mods {}, Msg.Grouped { msg: .Back })
         box_at(mut v, m, "place", x, y, w, h) { mut v =>
+            if kind is .Effects { find_effect_field(mut v, m, w) }
             for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => match lines[i] {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
                 .Group { name } => draw_group_line(mut v, m, name, w, after)
@@ -541,7 +551,7 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
         if !inner.is_empty() {
             let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0
             let side = if after { left + w + 1.0 } else { left - SIDE_MENU_W - 1.0 }
-            box_at(mut v, m, "side", side, top + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
+            box_at(mut v, m, "side", side, top + field_h + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
                 for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], SIDE_MENU_W) } }
             }
         }
@@ -625,13 +635,29 @@ priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
 pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     // Smaller menus have lines of this kind too.
     if msg is .Why { text } { m.notice = text.clone(); return }
+    if msg is .Typed { change } {
+        if !(m.menu is .AddEffect) { return }
+        let _ = m.grouped.find.apply_change(change)
+        m.grouped.open = ""
+        m.grouped.inside = false
+        m.grouped.line = if m.finds_effects() { .Some(0) } else { .None }
+        return
+    }
+    // The field keeps the keyboard, and the arrows only move the mark.
+    if m.finds_effects() {
+        if msg is .Step { by } {
+            let last = std.num.max(1, m.effects_found().len()).to_i64() - 1
+            m.grouped.line = .Some(std.num.clamp((m.grouped.line ?? 0).to_i64() + by, 0, last).to_u64())
+        }
+        return
+    }
     let all = entries(m)
     if all.is_empty() { return }
     let lines = menu_lines(all)
     let inner = members(all, m.grouped.open)
     match msg {
         .Open { name } => { m.grouped.open = name.clone(); m.grouped.inside = false; m.grouped.line = lines.find_index({ l => l is .Group { name: x } && x == name }) }
-        .Why { .. } => ()
+        .Why { .. } | .Typed { .. } | .Choose => ()
         .Step { by } => {
             let count = if m.grouped.inside { inner.len() } else { lines.len() }
             let to = if m.grouped.line is .Some(at) { (at.to_i64() + by + count.to_i64()) % count.to_i64() } else if by > 0 { 0 } else { count.to_i64() - 1 }
@@ -656,5 +682,13 @@ pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     }
 }
 
-/// Forgets the open group when another menu opens.
-pub fn Model.check_grouped(mut m: Model) { if m.grouped.of != m.menu { m.grouped = Grouped { of: m.menu } } }
+/// Forgets the open group when another menu opens. The menu of effects opens with the keyboard in its field.
+pub fn Model.check_grouped(mut m: Model) {
+    if m.grouped.of == m.menu { return }
+    m.grouped = Grouped { of: m.menu }
+    if !(m.menu is .AddEffect) { return }
+    // What the list of plugins was replacing before.
+    m.vst.browser.replacing = 0
+    // On a touch screen that would cover the menu with the keys of the screen.
+    if !m.fingers.now { m.access.focus = .Some(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text")) }
+}

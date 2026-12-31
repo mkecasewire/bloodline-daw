@@ -346,6 +346,11 @@ priv fn drag_to(mut m: Model, t: Touch) {
         m.drag = .Some(move d)
         return
     }
+    // A press on a fader beside its handle changes nothing until the hand moves along it.
+    if !d.moved && (d.grab is .Knob { .. } && t.x == d.x || d.grab is .Fader { .. } && t.y == d.y) {
+        m.drag = .Some(move d)
+        return
+    }
     d.moved = true
     if reached && d.grab is .Header { .. } | .Cell { .. } { m.carry_over() }
     // Something else ended the gesture, so there is nothing left to drag.
@@ -456,7 +461,9 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .NotesEdge => m.set_notes_h(d.notes_h + d.y - t.y)
         .InstrumentEdge => m.set_instrument_h(d.notes_h + d.y - t.y)
         .Knob { knob } => {
-            let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
+            // From where the slider stands, wherever it was pressed.
+            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
+            let at = std.f64.clamp(slider_at(knob, old ?? m.knob(knob)) + (t.x - d.x) / std.f64.max(1.0, t.width), 0.0, 1.0)
             let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
@@ -473,12 +480,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
             let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
-            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
-            // The handle keeps its place under the pointer; a press on the rail brings it there.
-            let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
-            if held && t.y == d.y { return }
-            let to = if held { y + t.y - d.y } else { t.y }
-            let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
+            // From where the handle stands, wherever the rail was pressed.
+            let gain = fader_gain(std.f64.clamp(fader_at(old ?? m.knob(knob)) + (d.y - t.y) / long, 0.0, 1.0))
             let value = if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain }
             match knob {
                 .Volume { id } => { let _ = m.gain_along(id, value, t.alt) }
