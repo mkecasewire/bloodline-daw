@@ -37,6 +37,8 @@ struct Aside {
     id: u32 = 0
     /// The effects were emptied, so the main sound begins without what was there.
     clean: bool = false
+    /// Its effects have heard, from another track, what only the second output may have.
+    mixed: bool = false
     last: [f32; 2] = [0.0; 2]
     tail: [f32; 2] = [0.0; 2]
     fall: Ramp = Ramp { now: 0.0, target: 0.0 }
@@ -124,16 +126,36 @@ fn Engine.watch_deck(mut e: Engine, i: u64) {
         e.grid.decks[k].was = .Nothing
         e.grid.decks[k].hold = [0.0; 2]
         e.current.strips[i].intake.clear()
-        for u in e.current.strips[i].chain.first..e.current.strips[i].chain.limit {
-            let slot = e.current.slots[u]
-            if slot != NO_UNIT { e.units[slot].stale = true }
-        }
-        e.current.strips[i].chain.asleep = true
+        e.empty_chain(i)
         let slot = e.current.players[i]
         if slot != NO_UNIT { e.players[slot].stale = true }
     }
     a.cell = marked
     e.current.strips[i].aside = a
+}
+
+priv fn Engine.empty_chain(mut e: Engine, i: u64) {
+    for u in e.current.strips[i].chain.first..e.current.strips[i].chain.limit {
+        let slot = e.current.slots[u]
+        if slot != NO_UNIT { e.units[slot].stale = true }
+    }
+    e.current.strips[i].chain.asleep = true
+}
+
+/// Before the effects of a strip run: once it has left the second output, they forget what they followed there of a marked track, which
+/// may still be marked. `aside` if only the second output has the strip.
+fn Engine.forget_keys(mut e: Engine, i: u64, aside: bool) {
+    if aside {
+        let c = e.current.strips[i].chain
+        for u in c.first..c.limit {
+            let k = e.current.key_of[u]
+            if k != NO_UNIT && e.current.keys[k].aside > 0 { e.current.strips[i].aside.mixed = true }
+        }
+    } else if e.current.strips[i].aside.mixed {
+        e.current.strips[i].aside.mixed = false
+        e.current.strips[i].aside.clean = true
+        e.empty_chain(i)
+    }
 }
 
 /// Takes a marked strip out of the scratch buffers, after its effects and before its fader and sends.

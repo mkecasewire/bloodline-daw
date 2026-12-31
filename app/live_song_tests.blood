@@ -331,3 +331,21 @@ test "a moving selector multiplies the volume of each chain and survives reopeni
     assert [(p.beat, p.value) for p in rows[1].lanes[0].points] == [(0.0, 0.5), (4.0, 0.5), (4.0, 0.0)]
     assert [(p.beat, p.value) for p in rows[2].lanes[0].points] == [(0.0, 0.0), (4.0, 0.0), (4.0, 0.75)]
 }
+
+test "a cell that chooses a chain keeps it at its level while the arrangement moves the selector" {
+    let a = chain_xml("0.5", "<Operator />").replace("</Branch>", "<BranchSelectorRange>${el("Max", "63")}</BranchSelectorRange></Branch>")
+    let b = chain_xml("0.75", "<Drift />").replace("</Branch>", "<BranchSelectorRange>${el("Min", "64")}</BranchSelectorRange></Branch>")
+    let rack = rack_xml("InstrumentGroupDevice", "$a$b").replace("<Branches>", "${knob_xml("ChainSelector", "0", "")}<Branches>")
+    let lane = moves_xml("ChainSelector", [("0", "0"), ("4", "0"), ("4", "127")])
+    let choice = "<Envelopes><Envelopes>${moves_xml("ChainSelector", [("0", "0")]).replace("AutomationEnvelope", "ClipEnvelope")}</Envelopes></Envelopes>"
+    let cell = riff("0", "4", "4", event("0", "")).replace("</MidiClip>", "$choice</MidiClip>")
+    let set = set_from(slots_of(live_strip("MidiTrack", 3, -1, "Two", [], lane, "", rack), [cell]))
+    set.unpack_racks(256)
+    let (s, _) = imported(set)?
+    let p = s.project()
+    // The arrangement silences chain A from beat 4 on.
+    assert p.tracks[1].lanes[0].value_at(5.0) == 0.0
+    let .Some(c) = s.cell(p.rows[0].id, p.tracks[1].id) else { assert false; return }
+    let .Some(x) = c.clip else { assert false; return }
+    assert [(l.target, l.param, l.value_at(5.0)) for l in x.lanes] == [(0, session.VOLUME, 0.5)]
+}

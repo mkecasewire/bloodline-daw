@@ -1,0 +1,16 @@
+/// Drums made with the mouth, for "Turn into drums…".
+namespace listen
+
+/// Writes the spoken tempo or 0, a time in seconds on its grid of sixteenths, the number of groups, and for each group the drum
+/// it is most like (0 kick, 1 snare, 2 clap, 3 closed and 4 open hat). Then for each hit: seconds, length, peak and its group.
+/// Returns the count of numbers, 0 if refused. Writes only when the output fits. An empty right channel is mono.
+@export("beatbox_hear")
+pub fn beatbox_hear(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 {
+    if !readable(rate, left, right) { return 0 }
+    let .Some(b) = move beatbox.hear(rate.to_f64(), left, right) else { return 0 }
+    let pace = b.pace ?? beatbox.Pace { bpm: 0.0, start: 0.0 }
+    let words: Vec<f64> = [pace.bpm, pace.start, b.groups.len().to_f64()]
+    for g in b.groups { words.push(match g { .Kick => 0.0, .Snare => 1.0, .Clap => 2.0, .ClosedHat => 3.0, .OpenHat => 4.0 }) }
+    for h in b.hits { for w in [h.time, h.length, h.peak, h.group.to_f64()] { words.push(w) } }
+    give(words, mut out)
+}

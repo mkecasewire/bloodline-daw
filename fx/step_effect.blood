@@ -227,11 +227,11 @@ priv fn StepFx.run(mut u: StepFx, mut left: [f32], mut right: [f32], p: Pulse, s
                 u.tuned = tuned
                 let hz = std.f64.clamp(std.f64.exp2(tuned.0), 20.0, 20_000.0)
                 let q = 0.7071067811865476 * std.f64.exp2(3.5 * resonance)
-                svf64_tune(mut u.filter_l, u.rate, hz, q)
-                svf64_tune(mut u.filter_r, u.rate, hz, q)
+                svf64_tune_low(mut u.filter_l, u.rate, hz, q)
+                svf64_tune_low(mut u.filter_r, u.rate, hz, q)
             }
-            let low_l = svf64_step(mut u.filter_l, x.to_f64()).0
-            let low_r = svf64_step(mut u.filter_r, y.to_f64()).0
+            let low_l = svf64_step_low(mut u.filter_l, x.to_f64())
+            let low_r = svf64_step_low(mut u.filter_r, y.to_f64())
             x = mixed(x, low_l.to_f32(), filter.to_f32())
             y = mixed(y, low_r.to_f32(), filter.to_f32())
         }

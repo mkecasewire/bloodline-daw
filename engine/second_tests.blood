@@ -138,11 +138,13 @@ test "the second output refuses bad values and rests with the song" {
 }
 
 // A tone on track 0, alone, that a compressor on track 1 follows and lets through. Limiters on track 1 make the key wait.
-priv fn monitor_plan(after: bool, late: bool) -> Vec<f64> {
+priv fn monitor_plan(after: bool, late: bool, echo: bool) -> Vec<f64> {
     let devices: Vec<(f64, f64, u32)> = if late { [(12.0, 1.0, catalog.LIMITER)] } else { [] }
     devices.push((13.0, 1.0, catalog.COMPRESSOR))
+    let key = devices.len() - 1
+    if echo { devices.push((14.0, 1.0, catalog.DELAY)) }
     let out = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)]), devices)
-    out[32 + 6 * (devices.len() - 1) + 2] = if after { 3.0 } else { 2.0 }
+    out[32 + 6 * key + 2] = if after { 3.0 } else { 2.0 }
     let settings = 32 + 6 * devices.len() + if late { catalog.param_count(catalog.LIMITER).to_u64() } else { 0 }
     out[settings + catalog.COMP_KEY_LISTEN] = 1.0
     out
@@ -150,7 +152,7 @@ priv fn monitor_plan(after: bool, late: bool) -> Vec<f64> {
 
 test "an effect of another track does not let a marked track through to the main sound" {
     for after in [false, true] { for late in [false, true] {
-        let words = monitor_plan(after, late)
+        let words = monitor_plan(after, late, false)
         let e = stage_engine(words)
         assert e.set_second(SECOND_MARKED, [1]) && e.play(0.0)
         let (main, second) = both_outputs(mut e, 2048)
@@ -164,6 +166,10 @@ test "an effect of another track does not let a marked track through to the main
         let _ = both_outputs(mut e, 1024)
         let (room, player) = both_outputs(mut e, 1024)
         assert is_quiet(room) && near(player[1000], 1.0)
+        // Track 2 may be heard again, but not what it took from track 1.
+        assert e.set_second(SECOND_MARKED, [1])
+        let (hall, _) = both_outputs(mut e, 4096)
+        assert is_quiet(hall)
         // An export without track 1, as `withoutTracks` in web/wasm.js asks for it.
         words[23] = 0.0
         let mute = stage_engine(words)
@@ -173,4 +179,15 @@ test "an effect of another track does not let a marked track through to the main
         let out = stage_engine(words)
         assert out.play(0.0) && silent(render(mut out, 2048, 128).0)
     } }
+}
+
+test "an echo of a marked track, made on another track, stays out of the main sound when that one loses its mark" {
+    for after in [false, true] {
+        let e = stage_engine(monitor_plan(after, false, true))
+        assert e.set_second(SECOND_MARKED, [1, 2]) && e.play(0.0)
+        let _ = both_outputs(mut e, 48000)
+        assert e.set_second(SECOND_MARKED, [1])
+        let (main, _) = both_outputs(mut e, 48000)
+        assert is_quiet(main)
+    }
 }

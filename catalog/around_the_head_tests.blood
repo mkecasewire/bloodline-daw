@@ -1,0 +1,21 @@
+namespace catalog
+
+test "around the head keeps its number, has six places and names every choice" {
+    assert AROUND == 51 && kind_name(AROUND) == .Some("Around the head") && is_effect(AROUND) && !looks_ahead(AROUND)
+    assert param_count(AROUND) == AROUND_PARAMS && preset_count(AROUND) == 6
+    check_patches(AROUND)
+    for i in [AROUND_TURN, AROUND_EVERY] {
+        let .Some(p) = param(AROUND, i) else { assert false; return }
+        assert around_choices(i).len() == p.max.to_u64() + 1
+    }
+    assert AROUND_BEATS.len() == around_choices(AROUND_EVERY).len()
+}
+
+test "around the head says which settings wait" {
+    let still = AROUND_SOUNDS[0].values
+    assert around_idle(AROUND_SYNC, still) && around_idle(AROUND_EVERY, still) && around_idle(AROUND_SPEED, still) && !around_idle(AROUND_DIRECTION, still)
+    let timed = AROUND_SOUNDS[4].values
+    assert !around_idle(AROUND_SYNC, timed) && !around_idle(AROUND_EVERY, timed) && around_idle(AROUND_SPEED, timed)
+    let free = AROUND_SOUNDS[5].values
+    assert !around_idle(AROUND_SYNC, free) && around_idle(AROUND_EVERY, free) && !around_idle(AROUND_SPEED, free)
+}
