@@ -132,13 +132,14 @@ fn Model.add_fades(mut m: Model, from: f64, move runs: Vec<Vec<session.Point>>) 
 /// A gesture of a controller on the crossfader: 0 begins, 1 moves and 2 ends it. While it is written, the project waits.
 pub fn Model.fade_gesture(mut m: Model, op: u32, value: f64) -> bool {
     match op {
-        0 => { if !m.writes_to(session.crossfader()) { m.song.begin() }; true }
+        0 => { if !m.writes_to(session.crossfader()) { m.song.begin_beside() }; true }
         1 => {
-            m.set_knob(.Crossfader, std.f64.clamp(value, 0.0, 1.0))
+            let place = std.f64.clamp(value, 0.0, 1.0)
+            if m.writes_to(session.crossfader()) { m.set_knob(.Crossfader, place) } else { let _ = m.lasting({ mut m => m.set_knob(.Crossfader, place); true }) }
             m.stale = true
             true
         }
-        2 => { m.song.commit(); m.stale = true; true }
+        2 => { m.song.commit_beside(); m.stale = true; true }
         _ => false
     }
 }

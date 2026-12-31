@@ -300,7 +300,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, 
         let odd = unfit(other, s.p.bpm)
         if !odd.is_empty() { check(false, "“${odd[0].name}” cannot follow the tempo of this song")? }
     }
-    s.commit()
+    s.commit_all()
     let before = s.p.clone()
     if in_time {
         s.p.bpm = other.p.bpm.clone()
