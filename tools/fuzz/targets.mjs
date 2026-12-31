@@ -12,11 +12,12 @@ import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
 import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 import { SOUNDS } from './sounds.mjs'
+import { devicesTarget } from './devices.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
-const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'devices', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], devices: ['engine', 'readers'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
@@ -44,7 +45,7 @@ const MUSESCORE_OLD = readFileSync(join(root, 'tools/fuzz/sample-old.mscx'), 'ut
 
 export class Failure extends Error {}
 
-function check(ok, message) {
+export function check(ok, message) {
   if (!ok) throw new Failure(message)
 }
 
@@ -92,7 +93,7 @@ function sources(folder) {
 }
 
 /** One fresh instance of a module whose calls are watched. */
-class Instance {
+export class Instance {
   // Bytes of audio that the engine was asked to hold; they do not count against the limit.
   held = 0
   constructor(module, beat, limit = 128 * MB) {
@@ -1539,6 +1540,7 @@ export function open(target, files = {}) {
   if (target === 'spectro' || SOUNDS[target]) return { ...calls(target, modules), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'sysex') return { ...reader('sysex', modules, 'syx'), modules }
+  if (target === 'devices') return { ...devicesTarget(modules, { Instance, Failure, check }), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, files: sharedFiles, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
