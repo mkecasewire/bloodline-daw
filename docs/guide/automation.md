@@ -11,6 +11,8 @@ and it is in the WAV you export.
 2. Click in the lane where the fade should start.
 3. Click further right and lower down, where the fade should end.
 
+![Automation sits above the track names at the right of the arrangement.](automation.png)
+
 The level is steady before the first point and after the last one. In between it moves
 evenly from point to point.
 

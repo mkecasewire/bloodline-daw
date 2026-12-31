@@ -18,6 +18,8 @@ each from its own input.
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
    input on your device. The track volume changes playback, not the recording.
 
+![Click Audio track beside the plus sign below the last track.](recording.png)
+
 Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 

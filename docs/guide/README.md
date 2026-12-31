@@ -13,7 +13,7 @@ You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
 If a song is open, click its name at the top left and choose **New project**.
-The old one stays under **Songs…**.
+The old one stays under **Project › Songs…**.
 
 ## 2. Open Ideas
 
@@ -26,7 +26,7 @@ That gives you four beats in each bar.
 Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
 **Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
 
-![Ideas with four bars selected and all four parts switched on.](ideas.png)
+![Ideas with all four parts on. Click Listen at the bottom to hear them.](ideas.png)
 
 ## 4. Listen first
 
@@ -44,7 +44,7 @@ Press **Ctrl+D** to duplicate all four clips. On a Mac, use **Command+D**.
 Press **W** to see the whole song. Each row should have two clips.
 The second set starts at bar 5.
 
-![Four rows of clips. Each part repeats once from bar 5.](arranged.png)
+![Each part repeats from bar 5. Click the name strip on the first Melody clip to select it.](arranged.png)
 
 ## 7. Let the melody enter late
 
@@ -52,7 +52,7 @@ On the Melody row, click the narrow name strip at the top of the **left** clip.
 Press **Delete**. The other three parts should still start together.
 If too much disappears, click the curved left arrow to undo and try again.
 
-![The first half of the Melody row is empty. Its only clip starts at bar 5.](ending.png)
+![The first half of the Melody row is empty. Click the Play triangle to hear the melody enter at bar 5.](ending.png)
 
 ## 8. Play it back
 
@@ -123,7 +123,7 @@ setting takes precedence while it is on.
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), available to download for Windows only. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
