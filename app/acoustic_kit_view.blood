@@ -290,8 +290,8 @@ priv fn draw_kit_room(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
             }
             let reach = high - 30.0
             let pair = std.f64.round(floor - 20.0 - reach * m.travel_now(x, catalog.AK_DISTANCE))
-            for side in [-13.0f64, 10.0] { block(mut v, middle + side, pair - 3.0, 3.0, 7.0, rgb(ON)) }
-            block(mut v, middle - 10.0, pair, 20.0, 1.0, rgb(ON))
+            for side in [-13.0f64, 10.0] { block(mut v, middle + side, pair - 3.0, 3.0, 7.0, rgb(LINK)) }
+            block(mut v, middle - 10.0, pair, 20.0, 1.0, rgb(LINK))
             picture_handle(mut v, m, x.id, 0, middle + half, floor - high, .Some(catalog.AK_ROOM_LENGTH), .None, 0.6 * widest, tall)
             picture_handle(mut v, m, x.id, 1, middle, pair, .None, .Some(catalog.AK_DISTANCE), w, std.f64.max(1.0, reach))
         }
