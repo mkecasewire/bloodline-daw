@@ -11,13 +11,14 @@ import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 import { clockIn, clockOf } from '../web/plugin-clock.js'
+import { checkDriver } from './test/driver.mjs'
 import { codesOf, inTime } from './test/waiting.mjs'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
 const system = await import(`./test/${process.env.WINE ? 'windows' : ({ win32: 'windows', darwin: 'mac' }[process.platform] ?? 'linux')}.mjs`)
 assert.ok(system.start, 'the companion cannot be checked on this system yet')
 // As on a computer where no page has asked for Live sets or folders yet.
-if (wanted !== '--app') for (const kept of ['sets.txt', 'folders.txt']) rmSync(join(system.data, kept), { force: true })
+if (wanted !== '--app') for (const kept of ['sets.txt', 'folders.txt', 'inputs.txt']) rmSync(join(system.data, kept), { force: true })
 const app = system.start(exe)
 process.on('exit', () => app.kill())
 const codes = codesOf(app.stdout)
@@ -599,6 +600,9 @@ if (clock) {
 await companion.close(second.plugin)
 await assert.rejects(play(second.plugin), /not open/)
 companion.end()
+
+// ---- A sound driver, in a build with one that is only a timer
+if (await checkDriver({ Socket: page, key, press: (what) => system.press(exe, what) })) step('sound of a driver: 10 s without a late block at a margin of 8 ms, no input without a yes, one page at a time')
 
 // ---- Guessing
 const guesser = await connectCompanion({ Socket: page })

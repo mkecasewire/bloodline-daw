@@ -10,7 +10,7 @@ void refresh () {
 	if (now.plugins) text += "\nPlugins open: " + std::to_string (now.plugins);
 	if (now.scanning) text += "\nLooking for plugins\xE2\x80\xA6";
 	if (!now.code.empty ()) text = "Bloodline asks to use your plugins. If you just asked for this, type this code there:";
-	if (!installed) show_status ({text, now.code, now.sets, now.folders > 0});
+	if (!installed) show_status ({text, now.code, now.sets, now.folders > 0, now.inputs});
 	if (now.code != known) {
 		if (log_codes && !now.code.empty ()) { printf ("code %s\n", now.code.c_str ()); fflush (stdout); }
 		known = now.code;
@@ -21,6 +21,13 @@ void refresh () {
 		asking = true;
 		answer_sets (ask_user ("Bloodline wants to look for Ableton Live sets on all drives of this computer.\n\n"
 			"The page in your browser can then see the names of all your sets and read them. Nothing is changed. "
+			"You can switch this off again in the companion's window.\n\nAllow this?"));
+		asking = false;
+		refresh ();
+	} else if (now.asks_for_inputs && !asking) {
+		asking = true;
+		answer_inputs (ask_user ("Bloodline wants to hear the inputs of your sound interface.\n\n"
+			"The page in your browser can then record a microphone or whatever else is connected there, while it uses the driver. "
 			"You can switch this off again in the companion's window.\n\nAllow this?"));
 		asking = false;
 		refresh ();

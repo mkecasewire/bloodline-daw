@@ -87,6 +87,9 @@ is more than plugins need, so it is kept narrow:
   own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
   window shows the answer and changes it. While it is off, sets are neither listed nor read, and switching it off ends a search
   that runs. The answer is in `sets.txt`, and **Disconnect all pages** takes it back.
+- **Nor to the inputs of a sound driver**, because an input is a microphone. The first time a paired page starts [a driver](sound-driver.md) with inputs, the companion
+  asks in the same way. A box in its window, which is only there where there are drivers, shows the answer and changes it. Without a yes a start with inputs
+  is refused, and taking the yes back closes a driver that has any. The answer is in `inputs.txt`, and **Disconnect all pages** takes it back.
 - The search for sets covers the fixed and removable drives. On Windows it leaves out the folders of Windows and of programs,
   `AppData`, and links. On Linux it starts in the user's Music, Documents and Desktop folders (from XDG settings when present),
   then the rest of the home folder, then other local mounted drives, breadth-first, leaving out hidden folders, `node_modules`,
