@@ -83,6 +83,7 @@ import { createSyncPanel } from './sync-panel.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openTuner } from './tuner-panel.js'
+import { openAlbum } from './album.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
@@ -203,6 +204,7 @@ const EFFECT = {
   zoneJob: 243,
   saveZones: 244,
   tuner: 90,
+  album: 261,
   video: 80,
   drumSteps: 121,
   trimClip: 100,
@@ -1533,6 +1535,7 @@ function perform(effect, argument) {
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)

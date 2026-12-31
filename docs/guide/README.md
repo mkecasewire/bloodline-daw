@@ -109,6 +109,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 | Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
+| Order songs and export them together | [Put together an album](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
