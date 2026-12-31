@@ -295,3 +295,25 @@ test "a line of ours stands for a curve of Live's only where the two are alike" 
         if b.as_ours() is .Some(bend) { assert (bend > 0.0) == (b.y1 < b.x1) && b.off(bend) <= BEND }
     }
 }
+
+test "Live sampler motion reads semitones, dB, Hz, milliseconds and loop frames" {
+    for n in 1..4u32 {
+        let depth = n.to_f64()
+        let line = "${set_to("Amount", "$n")}${set_to("AttackTime", "${n * 100}")}${set_to("DecayTime", "500")}${set_to("SustainLevel", "0.5")}"
+        let filter = "<Filter>${set_to("IsOn", "true")}<Slot><Value><MultiSamplerFilter>${set_to("Freq", "1000")}${set_to("Drive", "$n")}${set_to("ModByVelocity", "0.$n")}${set_to("ModByLfo", "0.$n")}<Envelope>$line</Envelope></MultiSamplerFilter></Value></Slot></Filter>"
+        let pitch = "<Pitch>${set_to("PitchLfoAmount", "$n")}<Envelope>${set_to("IsOn", "true")}<Slot><Value><Bend>$line</Bend></Value></Slot></Envelope></Pitch>"
+        let motion = "<Lfo>${set_to("Frequency", "$n")}</Lfo><VolumeAndPan>${set_to("VolumeLfoAmount", "0.$n")}</VolumeAndPan>"
+        let glide = "<Globals>${v("NumVoices", "0")}${set_to("PortamentoMode", "1")}${set_to("PortamentoTime", "${n * 100}")}</Globals>"
+        let loop_ = "<SustainLoop>${v("Start", "8820")}${v("End", "17640")}${v("Mode", "1")}${v("Crossfade", "${n * 441}")}</SustainLoop>"
+        let parts = "${part("a.wav", ("0", "59"), loop_)}${part("b.wav", ("60", "127"), loop_)}"
+        let device = sampler("MultiSampler", parts, "$filter$pitch$motion$glide").replace("<Player>", "<Player>${set_to("Reverse", if n == 1 { "false" } else { "true" })}")
+        let zones = set_of(midi("", "", device)).tracks[0].strip.zones.clone()
+        assert zones.len() == 2
+        for z in zones {
+            assert z.filter_move.semitones == depth && z.pitch_move.semitones == depth && near(z.filter_move.attack, depth / 10.0)
+            assert z.filter.drive == depth && near(z.filter.velocity, depth / 10.0)
+            assert z.sway.rate == depth && z.sway.pitch == depth && near(z.sway.cutoff, depth / 10.0) && near(z.sway.volume, depth / 10.0)
+            assert z.reversed == (n > 1) && z.one_voice && near(z.glide, depth / 10.0) && near(z.loop_fade, depth / 100.0)
+        }
+    }
+}

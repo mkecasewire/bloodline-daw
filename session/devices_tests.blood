@@ -318,6 +318,24 @@ test "the winds and brass keep their settings in a saved song and while they are
     assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [115.0]
 }
 
+test "the acoustic drums keep their settings in a saved song and while they are frozen, and are not split" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.ACOUSTIC_KIT) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 118 && d.params.len() == 34 && d.samples.is_empty()
+    assert s.set_device_param(id, catalog.AK_TOOL, 1.0) && s.set_device_param(id, catalog.AK_ROOM, 0.75) && s.set_device_param(id, 33, 0.25)
+    assert s.add_note_clip(1, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 36 }, notes.Note { start: 1.0, length: 1.0, pitch: 38 }]) is .Some(_)
+    let before = s.project().to_owned()
+    assert s.split_drums(1, .None, []) is .Err(.NoDrums) && s.project() == before
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(c) && c.kind == 118 && c.params[0] == 1.0 && c.params[3] == 0.75 && c.params[33] == 0.25
+    let render = add_sample(mut s, 64_000)
+    assert s.can_freeze(1) == [1] && s.freeze([(1, render)])
+    assert plan_kinds(planned(s)).is_empty() && !s.set_device_param(id, catalog.AK_ROOM, 0.1)
+    assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [118.0]
+}
+
 test "a bass line and its overlapping notes are saved and opened as they were" {
     let s = fixture()
     let id = s.set_instrument(1, catalog.ACID) ?? 0
@@ -412,6 +430,51 @@ test "a saved song brings the width effect back with its settings and its lane" 
     assert s.set_device_param(id, catalog.WIDE_PITCH.to_u32(), 70.0)
     let lane = Control { track: 1, target: id, param: catalog.WIDE_MIX.to_u32() }
     assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}
+
+test "phase synth keeps all three envelopes through save, load and freeze" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.PHASEBEND) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 122 && d.params.len() == 48 && d.samples.is_empty()
+    for base in [catalog.PHASE_VOLUME_ENV, catalog.PHASE_BEND_ENV, catalog.PHASE_PITCH_ENV] {
+        assert s.set_device_param(id, base + 9, 0.25)
+    }
+    assert s.add_note_clip(1, "Phase", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let render = add_sample(mut copy, 64_000)
+    assert copy.freeze([(1, render)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && copy.project() == s.project() && plan_kinds(planned(copy)) == [122.0]
+}
+
+test "transitions follow a tempo slide through save, load and freeze" {
+    let s = fixture()
+    assert s.set_bpm(60.0) && s.set_tempo(8.0, 120.0, true)
+    let id = s.set_instrument(1, catalog.TRANSITIONS) ?? 0
+    assert s.set_device_param(id, catalog.TRANSITION_KIND, 6.0)
+    assert s.add_note_clip(1, "Roll", 0.0, 8.0, tune([(0.0, 8.0, 60)])) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    // Eight beats rising linearly from 60 to 120 take 8 ln 2 seconds.
+    let p = copy.project()
+    let rows = note_rows(copy.lists, p, Take {}, p.heard_ends())
+    assert rows[0].len() == 1 && (rows[0][0][1] - 5.545177444479562).abs() < 0.000001
+    let render = add_sample(mut copy, 64_000)
+    assert copy.freeze([(1, render)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && copy.project() == s.project() && plan_kinds(planned(copy)) == [119.0]
+}
+
+test "a saved song brings harshness back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.SOFTEN, 99) ?? 0
+    assert s.set_device_param(id, catalog.SOFT_STRENGTH.to_u32(), 15.0)
+    let lane = Control { track: 1, target: id, param: catalog.SOFT_OVER.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 4.0 }, Point { beat: 4.0, value: 12.0 }])
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project() && copy.lane(lane).is_some()

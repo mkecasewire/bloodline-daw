@@ -1,0 +1,198 @@
+/// MOD and S3M files.
+namespace tracker
+
+/// The key whose length of a wave is nearest to that of the Amiga's sound chip, where 428 is key 60.
+priv fn key_of(period: u32) -> u8 {
+    if period == 0 { return NO_NOTE }
+    std.f64.clamp(std.f64.round(60.0 + 12.0 * std.f64.log2(428.0 / period.to_f64())), 0.0, 119.0).to_u8()
+}
+
+// Every key plays this sample at its own pitch.
+priv fn whole(sound: u32) -> Vec<(u32, u8)> { [(sound, k) for k in 0..120u8] }
+
+// Channels of the Amiga are hard left or right; here they stand half as far out.
+priv const SIDE: f64 = 0.5
+
+// 100 stands for what is not a digit.
+priv fn digit(b: u8) -> u64 { if b >= '0' && b <= '9' { (b - '0').to_u64() } else { 100 } }
+
+// The number of channels that the mark of a MOD file names.
+priv fn mod_channels(data: [u8]) -> Option<u64> {
+    for mark in ["M.K.", "M!K!", "FLT4", "4CHN", "N.T."] { if starts(data, 1080, mark) { return .Some(4) } }
+    for mark in ["OCTA", "CD81", "FLT8"] { if starts(data, 1080, mark) { return .Some(8) } }
+    if data.len() < 1084 { return .None }
+    let (a, b) = (digit(data[1080]), digit(data[1081]))
+    if starts(data, 1081, "CHN") && a >= 1 && a < 10 { return .Some(a) }
+    if (starts(data, 1082, "CH") || starts(data, 1082, "CN")) && a < 10 && b < 10 && a * 10 + b >= 1 { return .Some(a * 10 + b) }
+    .None
+}
+
+priv fn read_mod(data: [u8]) -> Module fails { Refused } {
+    let .Some(channels) = mod_channels(data) else { fail Refused { reason: "This is not a module of the kinds MOD, S3M, XM or IT that can be read." } }
+    let m = Module { kind: "MOD", title: text(data, 0, 20)?, channels }
+    let length = std.num.min(byte(data, 950)?, 128).to_u64()
+    // FLT8 has two patterns of four channels side by side, and names each pair by the first of them.
+    let pairs = starts(data, 1080, "FLT8")
+    let count: u64 = 0
+    for k in 0..128u64 {
+        let p = if pairs { data[952 + k] / 2 } else { data[952 + k] }
+        if k < length { m.order.push(p) }
+        count = std.num.max(count, p.to_u64() + 1)
+    }
+    let size = 64 * channels * 4
+    let at: u64 = 1084
+    for k in 0..count {
+        let p = Pattern {}
+        // Orders that are not played can name patterns that are not there.
+        if at + size > data.len() { m.patterns.push(p); continue }
+        for c in 0..64 * channels {
+            let from = if pairs { at + (c / 8) * 16 + (c % 8 / 4) * 1024 + (c % 4) * 4 } else { at + c * 4 }
+            let (a, b, e, v) = (data[from].to_u32(), data[from + 1].to_u32(), data[from + 2].to_u32(), data[from + 3])
+            let cell = Cell { note: key_of((a & 15) * 256 + b), player: ((a & 0xF0) | (e >> 4)).to_u8() }
+            amiga_effect(mut cell, e & 15, v)
+            p.cells.push(cell)
+        }
+        m.patterns.push(move p)
+        at += size
+        let _ = k
+    }
+    for i in 0..31u64 {
+        let h = 20 + i * 30
+        let stored = high_word(data, h + 22)?.to_u64() * 2
+        // In eighths of a semitone, with a sign.
+        let fine = (data[h + 24] & 15).to_f64()
+        if fine > 7.0 { fine -= 16.0 }
+        let from = high_word(data, h + 26)?.to_u64() * 2
+        let long = high_word(data, h + 28)?.to_u64() * 2
+        let name = text(data, h, 22)?
+        let there = if at < data.len() { std.num.min(stored, data.len() - at) } else { 0 }
+        m.sounds.push(Sound {
+            name: name.clone(), rate: 8363.0 * std.f64.pow(2.0, fine / 96.0), at, stored: if there > 2 { there } else { 0 }
+            from, to: if long > 2 { from + long } else { 0 }, volume: std.num.min(data[h + 25], 64).to_f64()
+        })
+        m.players.push(Player { name, keys: whole(i.to_u32() + 1) })
+        at += stored
+    }
+    for k in 0..channels { m.sides.push(if k % 4 == 0 || k % 4 == 3 { -SIDE } else { SIDE }) }
+    m
+}
+
+// The effects of MOD files, which XM shares.
+priv fn amiga_effect(mut c: Cell, code: u32, value: u8) {
+    let low = value & 15
+    let (what, v) = match code {
+        0 => (if value == 0 { Do.Nothing } else { Do.Arpeggio }, value)
+        1 => (Do.Up, value), 2 => (Do.Down, value), 3 => (Do.Glide, value), 4 => (Do.Vibrato, value), 5 => (Do.GlideFade, value), 6 => (Do.VibratoFade, value)
+        7 => (Do.Tremolo, value), 8 => (Do.Pan, value), 9 => (Do.Offset, value), 10 => (Do.Fade, value), 11 => (Do.Jump, value), 12 => (Do.Volume, value)
+        13 => (Do.Break, (value >> 4) * 10 + low), 15 => (if value < 32 { Do.Speed } else { Do.Tempo }, value)
+        14 => match value >> 4 {
+            1 => (Do.FineUp, low), 2 => (Do.FineDown, low), 6 => (Do.Loop, low), 8 => (Do.Pan, low), 9 => (Do.Retrigger, low)
+            10 => (Do.FadeUpOnce, low), 11 => (Do.FadeDownOnce, low), 12 => (Do.Cut, low), 13 => (Do.Delay, low), 14 => (Do.Wait, low)
+            // The filter lamp, and settings that change nothing by themselves.
+            0 | 3 | 4 | 5 | 7 => (Do.Nothing, 0u8)
+            _ => (Do.Other, low)
+        }
+        _ => (Do.Other, value)
+    }
+    c.what = what
+    c.value = v
+}
+
+// The effects of S3M files, counted from 1 for A, which IT shares.
+priv fn letter_effect(mut c: Cell, letter: u32, value: u8, newer: bool) {
+    let low = value & 15
+    let (what, v) = match letter {
+        0 => (Do.Nothing, 0u8)
+        1 => (Do.Speed, value), 2 => (Do.Jump, value), 3 => (Do.Break, if newer { value } else { (value >> 4) * 10 + low }), 4 => (Do.AnyFade, value), 5 => (Do.AnyDown, value), 6 => (Do.AnyUp, value)
+        7 => (Do.Glide, value), 8 => (Do.Vibrato, value), 9 => (Do.Tremor, value), 10 => (Do.Arpeggio, value), 11 => (Do.VibratoFade, value), 12 => (Do.GlideFade, value)
+        13 | 14 => (Do.Channel, value), 15 => (Do.Offset, value), 16 | 24 | 25 => (Do.Pan, value), 17 => (Do.Retrigger, value), 18 => (Do.Tremolo, value)
+        19 => match value >> 4 {
+            8 | 9 | 10 => (Do.Pan, low), 11 => (Do.Loop, low), 12 => (Do.Cut, low), 13 => (Do.Delay, low), 14 => (Do.Wait, low)
+            0 | 1 | 2 | 3 | 4 | 5 | 6 => (Do.Nothing, 0u8)
+            _ => (Do.Other, low)
+        }
+        20 => (Do.Tempo, value), 21 => (Do.FineVibrato, value), 22 | 23 => (Do.Global, value), 26 => (Do.Filter, value)
+        _ => (Do.Other, value)
+    }
+    c.what = what
+    c.value = v
+}
+
+priv fn read_s3m(data: [u8]) -> Module fails { Refused } {
+    need(data, 0, 96)?
+    let (orders, players, patterns) = (word(data, 32)?.to_u64(), word(data, 34)?.to_u64(), word(data, 36)?.to_u64())
+    if orders > 256 || players > 255 || patterns > 256 { fail damaged() }
+    let m = Module { kind: "S3M", title: text(data, 0, 28)?, channels: 32, speed: data[49].to_u32(), tempo: data[50].to_u32() }
+    m.level = if data[48] == 0 { 1.0 } else { std.f64.min(data[48].to_f64() / 64.0, 1.0) }
+    need(data, 96, orders + 2 * (players + patterns))?
+    m.order = ends_at_255(data[96..96 + orders])
+    let lists = 96 + orders
+    // Adlib channels and ones that are off have numbers from 16 on.
+    let panned = data[53] == 252
+    let stereo = data[51] & 128 != 0
+    let on = Vec.with_capacity<bool>(32)
+    for k in 0..32u64 {
+        let set = data[64 + k]
+        on.push(set < 16)
+        let side = if !stereo { 0.0 } else if set < 8 { -SIDE } else { SIDE }
+        if panned && lists + 2 * (players + patterns) + k < data.len() {
+            let own = data[lists + 2 * (players + patterns) + k]
+            if own & 32 != 0 { side = ((own & 15).to_f64() - 7.5) / 7.5 }
+        }
+        m.sides.push(side)
+    }
+    let unsigned = word(data, 42)? == 2
+    for i in 0..players {
+        let h = word(data, lists + 2 * i)?.to_u64() * 16
+        need(data, h, 80)?
+        let name = text(data, h + 48, 28)?
+        let flags = data[h + 31]
+        let wide = flags & 4 != 0
+        let size: u64 = if wide { 2 } else { 1 } * if flags & 2 != 0 { 2 } else { 1 }
+        let at = (data[h + 13].to_u64() * 65536 + word(data, h + 14)?.to_u64()) * 16
+        let stored = long(data, h + 16)?.to_u64()
+        let there = if data[h] == 1 && data[h + 30] == 0 && at < data.len() { std.num.min(stored, (data.len() - at) / size) } else { 0 }
+        m.sounds.push(Sound {
+            name: name.clone(), rate: long(data, h + 32)?.to_f64(), channels: if flags & 2 != 0 { 2 } else { 1 }, at, stored: there, wide
+            form: if unsigned { .Unsigned } else { .Signed }, from: long(data, h + 20)?.to_u64(), to: if flags & 1 != 0 { long(data, h + 24)?.to_u64() } else { 0 }
+            volume: std.num.min(data[h + 28], 64).to_f64()
+        })
+        m.players.push(Player { name, keys: whole(i.to_u32() + 1) })
+        if data[h] > 1 { m.miss("instruments of the Adlib chip", 1) }
+    }
+    for i in 0..patterns {
+        let p = Pattern {}
+        let at = word(data, lists + 2 * (players + i))?.to_u64() * 16
+        if at == 0 || at + 2 > data.len() { m.patterns.push(p); continue }
+        p.cells = Vec.filled(64 * 32, Cell {})
+        at += 2
+        let row: u64 = 0
+        while row < 64 && at < data.len() {
+            let what = data[at].to_u32()
+            at += 1
+            if what == 0 { row += 1; continue }
+            let c = Cell {}
+            if what & 32 != 0 {
+                let note = byte(data, at)?
+                c.note = if note == 254 { NOTE_CUT } else if note == 255 || note & 15 > 11 { NO_NOTE } else { std.num.min((note >> 4) * 12 + (note & 15) + 12, 119).to_u8() }
+                c.player = byte(data, at + 1)?.to_u8()
+                at += 2
+            }
+            if what & 64 != 0 { let v = byte(data, at)?; if v <= 64 { c.volume = v.to_u8() }; at += 1 }
+            if what & 128 != 0 { letter_effect(mut c, byte(data, at)?, byte(data, at + 1)?.to_u8(), false); at += 2 }
+            let k = (what & 31).to_u64()
+            // What a silent channel asks of the whole song still counts.
+            if !on[k] { c.note = NO_NOTE; c.player = 0 }
+            p.cells[row * 32 + k] = c
+        }
+        m.patterns.push(move p)
+    }
+    m
+}
+
+// 254 marks a place to skip, which no pattern has, and 255 the end.
+priv fn ends_at_255(order: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in order { if x == 255 { break }; out.push(x) }
+    out
+}

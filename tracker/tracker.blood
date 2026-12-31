@@ -1,0 +1,348 @@
+/// Reads tracker modules: MOD, S3M, XM and IT. `read` plays the patterns through once and writes down what each instrument
+/// plays; `Module.sound` gives the audio of its samples. All times are quarter-note beats.
+namespace tracker
+
+/// Largest file accepted, in bytes.
+pub const MAX_BYTES: u64 = 64_000_000
+
+// Packed samples can be much longer than the file.
+priv const MAX_FRAMES: u64 = 40_000_000
+// Patterns can share their place in the file, so a small one can ask for very many cells.
+priv const MAX_CELLS: u64 = 4_000_000
+
+/// Why a module could not be read, as a sentence for the user.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+priv fn damaged() -> Refused { Refused { reason: "The module is damaged or ends too early." } }
+
+/// A sample of the module as it is in the file, and as it comes out.
+pub struct Sound {
+    pub name: str
+    /// Frames per second for key 60 of the file.
+    pub rate: f64
+    /// 1 or 2.
+    pub channels: u32 = 1
+    /// How many frames `Module.sound` gives: a loop back and forth is written out, and a very short one is repeated.
+    pub frames: u64 = 0
+    /// Where it repeats in these frames; an end of 0 is no loop.
+    pub loop_start: u64 = 0
+    pub loop_end: u64 = 0
+    // What is in the file.
+    priv at: u64 = 0
+    priv stored: u64 = 0
+    priv wide: bool = false
+    priv form: Form = .Signed
+    priv from: u64 = 0
+    priv to: u64 = 0
+    priv back: bool = false
+    priv pan: Option<f64> = .None
+    priv volume: f64 = 64.0
+    priv gain: f64 = 1.0
+    // Semitones to add to a key.
+    priv shift: f64 = 0.0
+}
+
+// How the numbers of a sample are stored: as they are, as differences, or packed as Impulse Tracker does.
+@derive(Copy, Eq)
+priv enum Form { Signed, Unsigned, Delta, Packed, PackedTwice }
+
+/// An instrument, made of one or more samples. The recordings of its zones are places in `Module.sounds`.
+pub struct Player {
+    pub name: str
+    pub zones: Vec<multisample.Zone> = []
+    // For each key the sample, from 1, and the key it is played at.
+    priv keys: Vec<(u32, u8)> = []
+    priv gain: f64 = 1.0
+    priv amp: Option<multisample.Envelope> = .None
+    // How many ticks a note fades after its key is let go.
+    priv tail: f64 = 0.0
+}
+
+/// A note. Its loudness is a share of the loudest.
+@derive(Copy, Eq, Show)
+pub struct Key { pub start: f64, pub length: f64, pub key: u8, pub velocity: f64 }
+
+/// A point of a curve.
+@derive(Copy, Eq, Show)
+pub struct Turn { pub beat: f64, pub value: f64 }
+
+/// What one instrument plays in the song.
+pub struct Line {
+    /// Its place in `Module.players`.
+    pub player: u64
+    pub notes: Vec<Key> = []
+    /// In semitones.
+    pub bends: Vec<Turn> = []
+    /// A share of the volume of the notes, from 0 to 1.
+    pub levels: Vec<Turn> = []
+    /// From -1 to 1.
+    pub pan: f64 = 0.0
+}
+
+/// Something of the file that is not in the song, and how often.
+@derive(Eq, Show)
+pub struct LeftOut { pub name: str, pub uses: u64 }
+
+/// The tempo from a beat on.
+@derive(Copy, Eq, Show)
+pub struct Tempo { pub beat: f64, pub bpm: f64 }
+
+/// A module that was read.
+pub struct Module {
+    /// MOD, S3M, XM or IT.
+    pub kind: str
+    pub title: str
+    pub channels: u64
+    pub sounds: Vec<Sound> = []
+    pub players: Vec<Player> = []
+    pub lines: Vec<Line> = []
+    pub tempos: Vec<Tempo> = []
+    /// How long it is.
+    pub beats: f64 = 0.0
+    pub left_out: Vec<LeftOut> = []
+    // What the readers fill in for `play`.
+    priv patterns: Vec<Pattern> = []
+    priv order: Vec<u8> = []
+    priv speed: u32 = 6
+    priv tempo: u32 = 125
+    priv linear: bool = false
+    priv newer: bool = false
+    priv level: f64 = 1.0
+    // Where each channel stands from left to right, and how loud it is.
+    priv sides: Vec<f64> = []
+    priv faders: Vec<f64> = []
+}
+
+/// Reads a module and plays it through.
+pub fn read(data: [u8]) -> Module fails { Refused } {
+    if data.len() > MAX_BYTES { fail Refused { reason: "The module is too large." } }
+    let m = if starts(data, 0, "Extended Module: ") { read_xm(data)? }
+        else if starts(data, 0, "IMPM") { read_it(data)? }
+        else if starts(data, 44, "SCRM") { read_s3m(data)? }
+        else { read_mod(data)? }
+    let frames: u64 = 0
+    for s in mut m.sounds { settle(mut s); frames += s.frames * s.channels.to_u64() }
+    if frames > MAX_FRAMES { fail Refused { reason: "The samples of this module are too long." } }
+    for i in 0..m.players.len() { m.players[i].zones = zones_of(m, i) }
+    play(mut m)
+    if m.lines.is_empty() { fail Refused { reason: "There are no notes in this module." } }
+    m
+}
+
+// Counts the cells of one more pattern.
+priv fn count_cells(mut sum: u64, more: u64) fails { Refused } {
+    sum += more
+    if sum > MAX_CELLS { fail Refused { reason: "The patterns of this module are too long." } }
+}
+
+pub fn Module.miss(mut m: Module, name: str, uses: u64) {
+    if uses == 0 { return }
+    for x in mut m.left_out { if x.name == name { x.uses += uses; return } }
+    m.left_out.push(LeftOut { name: name.clone(), uses })
+}
+
+// Bytes. All of these check their place.
+
+priv fn starts(data: [u8], at: u64, word: str) -> bool {
+    if at > data.len() || word.len() > data.len() - at { return false }
+    for i in 0..word.len() { if data[at + i] != word.byte(i) { return false } }
+    true
+}
+
+priv fn need(data: [u8], at: u64, size: u64) fails { Refused } { if at > data.len() || size > data.len() - at { fail damaged() } }
+priv fn byte(data: [u8], at: u64) -> u32 fails { Refused } { need(data, at, 1)?; data[at].to_u32() }
+priv fn word(data: [u8], at: u64) -> u32 fails { Refused } { need(data, at, 2)?; std.bytes.load_u16_le(data, at).to_u32() }
+priv fn long(data: [u8], at: u64) -> u32 fails { Refused } { need(data, at, 4)?; std.bytes.load_u32_le(data, at) }
+priv fn high_word(data: [u8], at: u64) -> u32 fails { Refused } { need(data, at, 2)?; std.bytes.load_u16_be(data, at).to_u32() }
+
+// A text that ends with a zero or with its place. Only plain characters are kept, since each tracker has a set of its own.
+priv fn text(data: [u8], at: u64, size: u64) -> str fails { Refused } {
+    need(data, at, size)?
+    let out = ""
+    let gap = false
+    for b in data[at..at + size] {
+        if b == 0 { break }
+        if b <= 32 || b > 126 { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push(std.text.from_utf8_slice([b]) catch { std.Malformed => "?" })
+    }
+    out
+}
+
+// Sounds
+
+// A loop shorter than this is repeated, so that the sampler can read ahead in it.
+priv const SHORT_LOOP: u64 = 512
+priv const MIN_FRAMES: u64 = 512
+
+// Brings the loop inside the sample, and works out how many frames come out.
+priv fn settle(mut s: Sound) {
+    s.rate = if s.rate.is_finite() { std.f64.clamp(s.rate, 1.0, 10_000_000.0) } else { 8363.0 }
+    s.to = std.num.min(s.to, s.stored)
+    if s.from >= s.to { s.from = 0; s.to = 0; s.frames = std.num.max(s.stored, MIN_FRAMES); return }
+    let long = s.to - s.from
+    s.loop_start = s.from
+    s.loop_end = s.from + long * if s.back { 2 } else { 1 } * rounds(s)
+    s.frames = s.loop_end
+}
+
+priv fn rounds(s: Sound) -> u64 {
+    let long = (s.to - s.from) * if s.back { 2 } else { 1 }
+    (SHORT_LOOP + long - 1) / long
+}
+
+/// Whether a sample of the file holds sound.
+pub fn Module.has_sound(m: Module, i: u64) -> bool { i < m.sounds.len() && m.sounds[i].stored > 0 }
+
+/// The audio of a sample, all of the first channel and then the second. `data` is the file that was read. Empty if there is none.
+pub fn Module.sound(m: Module, data: [u8], i: u64) -> Vec<f32> {
+    if !m.has_sound(i) { return [] }
+    let s = m.sounds[i].clone()
+    let out = Vec.with_capacity<f32>(s.frames * s.channels.to_u64())
+    let at = s.at
+    for channel in 0..s.channels.to_u64() {
+        let stored: Vec<f32> = if s.form == .Packed || s.form == .PackedTwice { unpack(data, mut at, s) } else { plain(data, s, channel) }
+        while stored.len() < s.stored { stored.push(0.0) }
+        if s.loop_end == 0 {
+            for k in 0..s.frames { out.push(if k < stored.len() { stored[k] } else { 0.0 }) }
+            continue
+        }
+        for k in 0..s.from { out.push(stored[k]) }
+        for _ in 0..rounds(s) {
+            for k in s.from..s.to { out.push(stored[k]) }
+            if s.back { for k in 0..s.to - s.from { out.push(stored[s.to - 1 - k]) } }
+        }
+    }
+    out
+}
+
+priv fn plain(data: [u8], s: Sound, channel: u64) -> Vec<f32> {
+    let size: u64 = if s.wide { 2 } else { 1 }
+    let first = s.at + channel * s.stored * size
+    let out = Vec.with_capacity<f32>(s.stored)
+    let sum: u32 = 0
+    for k in 0..s.stored {
+        let at = first + k * size
+        if at + size > data.len() { break }
+        let x = if s.wide { std.bytes.load_u16_le(data, at).to_u32() } else { data[at].to_u32() * 256 }
+        if s.form == .Delta { sum = (sum + x) % 65536; x = sum }
+        if s.form == .Unsigned { x = (x + 32768) % 65536 }
+        out.push(level_of(x))
+    }
+    out
+}
+
+// 16 bits with a sign as a level from -1 to 1.
+priv fn level_of(x: u32) -> f32 { ((if x >= 32768 { x.to_f64() - 65536.0 } else { x.to_f64() }) / 32768.0).to_f32() }
+
+// Bits from the lowest on, as Impulse Tracker packs them.
+priv struct Bits { at: u64, end: u64, bit: u32 }
+
+priv fn take(data: [u8], mut b: Bits, count: u32) -> Option<u32> {
+    let out: u32 = 0
+    for i in 0..count {
+        if b.at >= b.end { return .None }
+        out = out | (((data[b.at].to_u32() >> b.bit) & 1) << i)
+        b.bit += 1
+        if b.bit == 8 { b.bit = 0; b.at += 1 }
+    }
+    .Some(out)
+}
+
+// Differences (of differences, in the newer form) in as few bits as the last ones needed. Some of the values say how many bits
+// the next ones have. A block holds 32 KB.
+priv fn unpack(data: [u8], mut at: u64, s: Sound) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(std.num.min(s.stored, data.len() * 8))
+    let full: u32 = if s.wide { 17 } else { 9 }
+    let turn: u32 = if s.wide { 65536 } else { 256 }
+    let block: u64 = if s.wide { 0x4000 } else { 0x8000 }
+    while out.len() < s.stored {
+        if at + 2 > data.len() { break }
+        let size = std.bytes.load_u16_le(data, at).to_u64()
+        let bits = Bits { at: at + 2, end: std.num.min(data.len(), at + 2 + size), bit: 0 }
+        at = bits.end
+        let (width, one, two) = (full, 0u32, 0u32)
+        let left = std.num.min(block, s.stored - out.len())
+        while left > 0 {
+            let .Some(x) = take(data, mut bits, width) else { break }
+            let value = x
+            if width < 7 {
+                if value == 1u32 << (width - 1) {
+                    let .Some(n) = take(data, mut bits, if s.wide { 4 } else { 3 }) else { break }
+                    width = if n + 1 < width { n + 1 } else { n + 2 }
+                    continue
+                }
+            } else if width < full {
+                let span: u32 = if s.wide { 16 } else { 8 }
+                let border = ((turn - 1) >> (full - width)) - span / 2
+                if value > border && value <= border + span {
+                    let n = value - border
+                    width = if n < width { n } else { n + 1 }
+                    continue
+                }
+            } else if value & turn != 0 {
+                width = (value + 1) & 255
+                if width == 0 || width > full { break }
+                continue
+            }
+            // The highest bit is the sign.
+            if width < full && value & (1u32 << (width - 1)) != 0 { value += turn - (1u32 << width) }
+            one = (one + value) % turn
+            two = (two + one) % turn
+            let sum = if s.form == .PackedTwice { two } else { one }
+            out.push(level_of(if s.wide { sum } else { sum * 256 }))
+            left -= 1
+        }
+        // A damaged block is silent, and the next one is where it should be.
+        while left > 0 { out.push(0.0); left -= 1 }
+        if size == 0 { break }
+    }
+    out
+}
+
+// Instruments
+
+// Neighbouring keys that play the same sample at their own distance make one zone.
+priv fn zones_of(m: Module, i: u64) -> Vec<multisample.Zone> {
+    let out: Vec<multisample.Zone> = []
+    let p = m.players[i]
+    let last = (0u32, 0i64)
+    for key in 0..p.keys.len() {
+        let (sound, plays) = p.keys[key]
+        let away = plays.to_i64() - key.to_i64()
+        if sound == 0 || !m.has_sound(sound.to_u64() - 1) { last = (0, 0); continue }
+        if last == (sound, away) { let n = out.len() - 1; out[n].key_high = key.to_u8(); continue }
+        last = (sound, away)
+        let s = m.sounds[sound.to_u64() - 1]
+        out.push(multisample.Zone {
+            recording: sound.to_u64() - 1, key_low: key.to_u8(), key_high: key.to_u8(), root: 60.0 - away.to_f64(), tune: s.shift * 100.0
+            loop_kind: if s.loop_end > 0 { .Always } else { .Off }
+            loop_start: if s.loop_end > 0 { .Some(s.loop_start) } else { .None }, loop_end: if s.loop_end > 0 { .Some(s.loop_end) } else { .None }
+            gain: s.gain * p.gain, pan: s.pan ?? 0.0, velocity_curve: 1.0
+            amp: p.amp ?? multisample.Envelope { release: RELEASE }
+        })
+    }
+    out
+}
+
+// A new note or a cut ends a note at once. The slow fade after a key-off is a move of the volume, see `Sung.fades`.
+priv const RELEASE: f64 = 0.005
+
+// Gives an instrument its volume envelope from points: when, in ticks, and how loud from 0 to 1.
+pub fn Player.shape(mut p: Player, points: [(f64, f64)], holds: Option<u64>, fade: f64, tempo: u32) {
+    let tick = 2.5 / std.num.max(tempo, 32).to_f64()
+    let top: u64 = 0
+    for k in 0..points.len() { if points[k].1 > points[top].1 { top = k } }
+    let rest = std.num.max(std.num.min(holds ?? points.len() - 1, points.len() - 1), top)
+    let peak = std.f64.max(points[top].1, 0.0001)
+    let level = std.f64.clamp(points[rest].1 / peak, 0.0, 1.0)
+    let flat = top
+    while flat < rest && points[flat + 1].1 >= points[top].1 { flat += 1 }
+    // The sampler's decay is the time to fall by 60 dB; the file has the time to the level where it holds.
+    let falls = (points[rest].0 - points[flat].0) * tick
+    let decay = if level >= 1.0 || falls <= 0.0 { 0.0 } else { falls * 60.0 / std.f64.min(60.0, -20.0 * std.f64.log10(std.f64.max(level, 0.001))) }
+    p.amp = .Some(multisample.Envelope { attack: points[top].0 * tick, hold: (points[flat].0 - points[top].0) * tick, decay, sustain: level, release: RELEASE })
+    p.tail = if fade > 0.0 { fade } else { points[points.len() - 1].0 - points[rest].0 }
+}

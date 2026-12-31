@@ -29,7 +29,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
     let .Some(at) = track_index(s.p, track) else { return .Err(.NoDrums) }
     let t = s.p.tracks[at].clone()
     let .Some(kit) = t.instrument.clone() else { return .Err(.NoDrums) }
-    if !catalog.is_drums(kit.kind) { return .Err(.NoDrums) }
+    if !catalog.has_pads(kit.kind) { return .Err(.NoDrums) }
     let recorded = if s.take is .Some(x) { x.covers(track) } else { false }
     if t.frozen.is_some() || recorded { return .Err(.Busy) }
     if t.effects.view_of().any({ d => catalog.is_note_effect(d.kind) }) { return .Err(.NoteEffects) }

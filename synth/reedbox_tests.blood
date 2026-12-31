@@ -1,0 +1,91 @@
+namespace synth
+
+test "accordion middle reeds keep the chosen beating above every tuned key" {
+    let i = make(REEDBOX, 48000.0)
+    set_all(mut i, [(catalog.REEDBOX_REGISTER, 1.0), (catalog.REEDBOX_BEATING, 17.0)])
+    for key in 0..128u32 {
+        i.tune_keys(only(key.to_u64(), key.to_f64() + 0.31))
+        assert i.note_on(key, 0.8)
+        let .Some((slot, _)) = i.quietest() else { assert false; return }
+        let ranks = i.reedboxes[0].voices[slot].reeds
+        assert (ranks[1].step * 48000.0 - hertz(key.to_f64() + 0.31)).abs() < 1e-6
+        let cents = 1200.0 * std.f64.log2(ranks[2].step / ranks[1].step)
+        assert (cents - 17.0).abs() < 1e-6
+        i.silence()
+        let _ = play(mut i, [], 256)
+    }
+}
+
+test "accordion pressure swells eight live notes and the quietest leaves smoothly" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        let i = make(REEDBOX, rate)
+        set_all(mut i, [(catalog.REEDBOX_REGISTER, 7.0), (catalog.REEDBOX_BELLOWS, 0.18), (catalog.REEDBOX_AIR, 0.0)])
+        for key in 38..46u32 { assert i.live_note(key, 0.8) }
+        let before = play(mut i, [], (rate * 0.10).to_u64())
+        assert i.voices() == 8 && i.wheels(0.0, 0.0, 1.0)
+        let full = play(mut i, [], 4096)
+        assert peak(full) > 2.0 * peak(before) && largest_step(full) < 0.11
+        let .Some((slot, _)) = i.quietest() else { assert false; return }
+        i.fade_voice(slot)
+        let after = play(mut i, [], 1024)
+        assert i.voices() == 7 && largest_step(after) < 0.11 && (after[0] - full[4095]).abs() < 0.11
+        i.silence()
+        let _ = play(mut i, [], 512)
+        assert !i.active()
+    }
+}
+
+test "accordion harmonica dips with the wheel and a written chord keeps its sound on export" {
+    let i = pure(REEDBOX)
+    set_all(mut i, [(catalog.REEDBOX_REGISTER, 8.0), (catalog.REEDBOX_WHEEL, 3.0)])
+    assert i.live_note(69, 0.9) && i.wheels(0.0, 1.0, 0.0)
+    let bent = play(mut i, [], 9600)
+    assert cents_off(bent[2400..], hertz(67.0), 48000.0).abs() < 1.0
+    let heard: Vec<f32> = []
+    for block in [128u64, 4096] {
+        let j = make(REEDBOX, 48000.0)
+        assert j.set(catalog.REEDBOX_SHAKE, 0.75)
+        for key in [52u32, 55, 59] { assert j.note_on(key, 0.7) }
+        let l = Vec.filled(12288, 0.0f32)
+        let r = l.clone()
+        let at = 0u64
+        while at < l.len() {
+            assert j.render(mut l[at..at + block], mut r[at..at + block], [], [])
+            at += block
+        }
+        if block == 128 { heard = move l } else { assert l == heard && peak(l) > 0.02 }
+    }
+}
+
+test "accordion starting sounds play a chord at a useful level" {
+    let outliers: Vec<u32> = []
+    for index in 0..catalog.preset_count(REEDBOX) {
+        let .Some(p) = catalog.preset(REEDBOX, index) else { assert false; return }
+        let i = make(REEDBOX, 48000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
+        let xs = play(mut i, [], 24_000)
+        let both: Vec<f32> = Vec.with_capacity(48_000)
+        for x in xs { both.push(x); both.push(x) }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        let _ = dbg("register sound $index LUFS $loud")
+        if !(loud > -24.0 && loud < -16.0 && peak(xs) < 0.8) { outliers.push(index) }
+    }
+    assert outliers.is_empty()
+}
+
+test "eight accordion notes beside eight notes of the Synth" {
+    for kind in [SYNTH, REEDBOX] {
+        let i = make(kind, 48000.0)
+        if kind == REEDBOX { assert i.set(catalog.REEDBOX_REGISTER, 7.0) }
+        for k in 0..8u32 { assert i.note_on(48 + 3 * k, 0.8) }
+        let _ = play(mut i, [], 2400)
+        let a: [f32; 128] = [0.0; 128]
+        let b = a
+        let start = std.perf.now_ns()
+        for _ in 0..64 { assert i.render(mut a, mut b, [], []) }
+        let ns = (std.perf.now_ns() - start) / 64
+        let _ = dbg("kind=$kind ns_per_128_block=$ns")
+        assert ns > 0 && peak(a) > 0.01
+    }
+}

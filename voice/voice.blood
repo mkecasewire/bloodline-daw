@@ -1,0 +1,324 @@
+/// Finds what a microphone hears besides the words, and turns it down. Nothing here is certain: the rules below say what counts.
+namespace voice
+
+/// What disturbs: air on the microphone, a breath, or a short click of the lips or tongue.
+@derive(Copy, Eq)
+pub enum Kind { Pop, Breath, Click }
+
+/// Where one was found, as frames from `start` up to `end`.
+@derive(Copy, Eq)
+pub struct Mark {
+    kind: Kind
+    start: u64
+    end: u64
+}
+
+// Levels of 10 ms, as power.
+@derive(Copy)
+priv struct Hop {
+    low: f64
+    high: f64
+    /// Everything between and including the two.
+    all: f64
+    /// How well the sound repeats itself as a sung or spoken tone does, up to 1.
+    tone: f64
+}
+
+/// A voice of one or two channels. `listen` goes through it, then `marks` says what there is.
+pub struct Voice {
+    rate: u64
+    left: Vec<f32>
+    /// Empty for mono.
+    right: Vec<f32> = []
+    priv at: u64 = 0
+    priv below: Filter
+    priv body: Filter
+    priv above: Filter
+    priv sharp: Filter
+    priv hops: Vec<Hop> = []
+    // Power above 2 kHz in each millisecond.
+    priv ticks: Vec<f64> = []
+    // The voice without its lowest sounds and at a low rate, to look for tones in.
+    priv thin: Vec<f64> = []
+    priv sum: (f64, f64, f64)
+    priv tick: f64 = 0.0
+    priv thinned: f64 = 0.0
+}
+
+// Pops lie below this, in Hz, and what makes an s, an f or a sh lies above the other.
+priv const POP_HZ: f64 = 150.0
+priv const HISS_HZ: f64 = 3000.0
+priv const CLICK_HZ: f64 = 2000.0
+// A sound that repeats itself this well is sung or spoken.
+priv const TONAL: f64 = 0.5
+priv const SILENCE: f64 = 1.0e-9
+priv const ROOT_2: f64 = 1.4142135623730951
+
+priv fn clean(x: f32) -> f64 { if x.is_finite() { std.f64.clamp(x.to_f64(), -64.0, 64.0) } else { 0.0 } }
+
+// Decibels as a factor of power.
+priv fn power(db: f64) -> f64 { std.f64.pow(10.0, db / 10.0) }
+
+/// A voice at 8000 to 192000 Hz, or nothing if the rate or the lengths are wrong.
+pub fn voice_of(rate: u64, move left: Vec<f32>, move right: Vec<f32>) -> Option<Voice> {
+    if rate < 8000 || rate > 192000 || left.is_empty() || (!right.is_empty() && right.len() != left.len()) { return .None }
+    let r = rate.to_f64()
+    .Some(Voice {
+        rate, left: move left, right: move right, sum: (0.0, 0.0, 0.0)
+        below: low_pass(POP_HZ, r), body: high_pass(POP_HZ, r), above: high_pass(HISS_HZ, r), sharp: high_pass(CLICK_HZ, r)
+    })
+}
+
+priv fn Voice.middle(v: Voice, i: u64) -> f64 {
+    if v.right.is_empty() { clean(v.left[i]) } else { (clean(v.left[i]) + clean(v.right[i])) / 2.0 }
+}
+
+/// Goes on for about `frames` more frames, at least one. The part done, 1 at the end. The size of the steps changes nothing.
+pub fn Voice.listen(mut v: Voice, frames: u64) -> f64 {
+    let n = v.left.len()
+    let stop = v.at + std.num.min(std.num.max(frames, 1), n - v.at)
+    let (hop, tick, few) = (v.rate / 100, v.rate / 1000, v.rate / 6000)
+    for i in v.at..stop {
+        let x = v.middle(i)
+        let (low, body, high, sharp) = (v.below.pass(x), v.body.pass(x), v.above.pass(x), v.sharp.pass(x))
+        v.sum = (v.sum.0 + low * low, v.sum.1 + high * high, v.sum.2 + x * x)
+        v.tick += sharp * sharp
+        v.thinned += body
+        if (i + 1) % few == 0 {
+            v.thin.push(v.thinned / few.to_f64())
+            v.thinned = 0.0
+        }
+        if (i + 1) % tick == 0 {
+            v.ticks.push(v.tick / tick.to_f64())
+            v.tick = 0.0
+        }
+        if (i + 1) % hop == 0 {
+            let of = hop.to_f64()
+            v.hops.push(Hop { low: v.sum.0 / of, high: v.sum.1 / of, all: v.sum.2 / of, tone: v.tone() })
+            v.sum = (0.0, 0.0, 0.0)
+        }
+    }
+    v.at = stop
+    stop.to_f64() / n.to_f64()
+}
+
+// How well the last 40 ms repeat after 2.5 to 12.5 ms, which is a tone of 80 to 400 Hz.
+priv fn Voice.tone(v: Voice) -> f64 {
+    let rate = v.rate / (v.rate / 6000)
+    let (window, least, most) = (rate / 25, rate / 400, rate / 80)
+    let n = v.thin.len()
+    if n < window + most { return 0.0 }
+    let from = n - window
+    let own: f64 = 0.0
+    for i in from..n { own += v.thin[i] * v.thin[i] }
+    if own < SILENCE { return 0.0 }
+    let best: f64 = 0.0
+    for lag in least..most + 1 {
+        let (both, other): (f64, f64) = (0.0, 0.0)
+        for i in from..n {
+            both += v.thin[i] * v.thin[i - lag]
+            other += v.thin[i - lag] * v.thin[i - lag]
+        }
+        if other > SILENCE { best = std.f64.max(best, both / std.f64.sqrt(own * other)) }
+    }
+    best
+}
+
+// The power that `part` of the values stay below.
+priv fn at_part(values: Vec<f64>, part: f64) -> f64 {
+    if values.is_empty() { return 0.0 }
+    let sorted = values.clone()
+    sorted.sort()
+    sorted[(part * (sorted.len() - 1).to_f64()).to_u64()]
+}
+
+// How loud the voice is where it sounds, and how loud it is in the quietest places.
+priv fn Voice.levels(v: Voice) -> (f64, f64) {
+    let tones = [h.all for h in v.hops if h.tone >= TONAL && h.all > SILENCE]
+    let sounds = [h.all for h in v.hops if h.all > SILENCE]
+    let loud = if tones.len() >= 10 { at_part(tones, 0.75) } else { at_part(sounds, 0.9) }
+    (loud, at_part([h.all for h in v.hops], 0.1))
+}
+
+/// True if there is hardly a quiet moment, as with music or much noise under the voice. Then the marks may be wrong.
+pub fn Voice.unsure(v: Voice) -> bool {
+    let sounds = [h.all for h in v.hops if h.all > SILENCE]
+    // Pauses that somebody has silenced leave nothing between the words.
+    if sounds.is_empty() || sounds.len() * 10 < v.hops.len() * 7 { return false }
+    at_part(sounds, 0.08) > v.levels().0 * power(-30.0)
+}
+
+/// What was found, in the order of time. Empty until `listen` has come to the end.
+pub fn Voice.marks(v: Voice) -> Vec<Mark> {
+    let found: Vec<Mark> = []
+    if v.at < v.left.len() { return found }
+    let (loud, quiet) = v.levels()
+    if loud <= SILENCE { return found }
+    find_pops(v, loud, mut found)
+    find_breaths(v, loud, quiet, mut found)
+    find_clicks(v, loud, mut found)
+    found.sort_by_key({ m => m.start })
+    found
+}
+
+// A pop is a burst of 20 to 150 ms in which the lowest sounds are stronger than all others, and which stands out from
+// the low sounds before and after. A hummed low note lasts longer, or has a tone and is no louder than the voice.
+priv fn find_pops(v: Voice, loud: f64, mut found: Vec<Mark>) {
+    let h = v.hops.view_of()
+    let hop = v.rate / 100
+    let i: u64 = 0
+    while i < h.len() {
+        let here = i
+        i += 1
+        let peak = h[here].low
+        if peak < loud * 0.1 || h[here].all > peak * 2.2 { continue }
+        if (here > 0 && h[here - 1].low > peak) || (here + 1 < h.len() && h[here + 1].low > peak) { continue }
+        let (from, to) = (here, here + 1)
+        while from > 0 && here - from < 16 && h[from - 1].low > peak * 0.2 { from -= 1 }
+        while to < h.len() && to - here < 16 && h[to].low > peak * 0.2 { to += 1 }
+        if to - from > 15 || (h[here].tone >= TONAL && peak < loud * 2.0) { continue }
+        // It is over soon after, on both sides.
+        if from >= 4 && h[from - 4].low > peak * 0.2 || to + 3 < h.len() && h[to + 3].low > peak * 0.2 { continue }
+        found.push(Mark { kind: .Pop, start: from * hop, end: std.num.min(to * hop, v.left.len()) })
+        i = to
+    }
+}
+
+priv fn Hop.breathy(h: Hop, least: f64, most: f64) -> bool {
+    h.tone < TONAL && h.all > least && h.all < most && h.high < (h.all - h.high) * 1.2 && h.low < h.all * 0.5
+}
+
+// A breath is noise of at least 140 ms, quieter than the voice and louder than the room, with a quiet moment before or
+// after. An s, sh or f has more of its power above 3 kHz, and is shorter.
+priv fn find_breaths(v: Voice, loud: f64, quiet: f64, mut found: Vec<Mark>) {
+    let h = v.hops.view_of()
+    let hop = v.rate / 100
+    let least = std.f64.max(quiet * 4.0, loud * power(-50.0))
+    let most = loud * power(-9.0)
+    let i: u64 = 0
+    while i < h.len() {
+        if !h[i].breathy(least, most) { i += 1; continue }
+        let from = i
+        let to = i + 1
+        // A moment or two may look different.
+        while i < h.len() && i < to + 3 {
+            if h[i].breathy(least, most) { to = i + 1 }
+            i += 1
+        }
+        i = to
+        if to - from < 14 || to - from > 200 { continue }
+        let mean: f64 = 0.0
+        for k in from..to { mean += h[k].all / (to - from).to_f64() }
+        let still = from == 0 || to == h.len()
+        for k in from - std.num.min(from, 8)..from { still = still || h[k].all < mean * 0.25 }
+        for k in to..std.num.min(to + 8, h.len()) { still = still || h[k].all < mean * 0.25 }
+        if still { found.push(Mark { kind: .Breath, start: from * hop, end: to * hop }) }
+    }
+}
+
+// A click is over within 8 ms and stands out from the 20 ms before and after it: in a pause from their middle level, so that
+// several may follow each other, and in a sounding voice from their loudest millisecond, which is a beat of the vocal cords.
+priv fn find_clicks(v: Voice, loud: f64, mut found: Vec<Mark>) {
+    let e = v.ticks.view_of()
+    let tick = v.rate / 1000
+    let least = std.f64.max(loud * power(-50.0), 1.0e-8)
+    let i: u64 = 0
+    while i < e.len() {
+        let here = i
+        i += 1
+        let peak = e[here]
+        if peak < least || (here > 0 && e[here - 1] > peak) || (here + 1 < e.len() && e[here + 1] > peak) { continue }
+        let (from, to) = (here, here + 1)
+        while from > 0 && here - from < 9 && e[from - 1] > peak * 0.1 { from -= 1 }
+        while to < e.len() && to - here < 9 && e[to] > peak * 0.1 { to += 1 }
+        if to - from > 8 { continue }
+        let pause = v.pause_at(here / 10, loud)
+        let around: f64 = 0.0
+        if from >= 2 { around = side_level(e[(from - 1) - std.num.min(from - 1, 20)..from - 1], pause) }
+        if to + 2 < e.len() { around = std.f64.max(around, side_level(e[to + 1..std.num.min(to + 21, e.len())], pause)) }
+        if peak < around * 12.0 { continue }
+        found.push(Mark { kind: .Click, start: from * tick, end: to * tick })
+        i = to
+    }
+}
+
+priv fn Hop.calm(h: Hop, most: f64) -> bool { h.all < most && h.tone < TONAL }
+
+// Whether nobody speaks 20 ms before and after.
+priv fn Voice.pause_at(v: Voice, hop: u64, loud: f64) -> bool {
+    let most = loud * power(-15.0)
+    (hop < 2 || v.hops[hop - 2].calm(most)) && (hop + 2 >= v.hops.len() || v.hops[hop + 2].calm(most))
+}
+
+priv fn side_level(ticks: [f64], pause: bool) -> f64 {
+    let sorted = [x for x in ticks]
+    if sorted.is_empty() { return 0.0 }
+    sorted.sort()
+    if pause { sorted[sorted.len() / 2] } else { sorted[sorted.len() - 1] }
+}
+
+/// Turns one mark down to `gain`, from 0 for gone to 1 for as it was. Of a pop only the lowest sounds go, and of a click only
+/// what lies above the voice's body, so a word in the same place stays. All else keeps every bit.
+pub fn Voice.turn(mut v: Voice, mark: Mark, gain: f64) {
+    if !(gain >= 0.0 && gain < 1.0) || mark.start >= mark.end || mark.end > v.left.len() { return }
+    let rate = v.rate
+    turn_down(mut v.left, rate, mark, gain)
+    if !v.right.is_empty() { turn_down(mut v.right, rate, mark, gain) }
+}
+
+priv fn turn_down(mut x: [f32], rate: u64, mark: Mark, gain: f64) {
+    // The fade on both sides, and how much more the filter hears to settle.
+    let (fade, settle): (u64, u64) = match mark.kind { .Pop => (rate / 50, rate / 20), .Breath => (rate / 66, 0), .Click => (rate / 1000, rate / 200) }
+    let from = mark.start - std.num.min(mark.start, fade)
+    let to = std.num.min(mark.end + fade, x.len())
+    let first = from - std.num.min(from, settle)
+    let part = [clean(x[i]) for i in first..std.num.min(to + settle, x.len())]
+    match mark.kind {
+        .Breath => ()
+        .Pop => smooth(mut part, 170.0, rate.to_f64())
+        .Click => {
+            smooth(mut part, 800.0, rate.to_f64())
+            for i in 0..part.len() { part[i] = clean(x[first + i]) - part[i] }
+        }
+    }
+    for i in from..to {
+        let edge = std.num.min(i + 1 - from, to - i).to_f64() / (fade + 1).to_f64()
+        let much = 0.5 - 0.5 * std.f64.cos(std.f64.PI * std.f64.min(1.0, edge))
+        x[i] = (clean(x[i]) - part[i - first] * much * (1.0 - gain)).to_f32()
+    }
+}
+
+// Forwards and then backwards, so that nothing moves in time.
+priv fn smooth(mut x: [f64], hz: f64, rate: f64) {
+    let there = low_pass(hz, rate)
+    for i in 0..x.len() { x[i] = there.pass(x[i]) }
+    let back = low_pass(hz, rate)
+    for i in 0..x.len() {
+        let k = x.len() - 1 - i
+        x[k] = back.pass(x[k])
+    }
+}
+
+// A Butterworth filter of the second order.
+@derive(Copy)
+struct Filter { b0: f64, b1: f64, a1: f64, a2: f64, s1: f64 = 0.0, s2: f64 = 0.0 }
+
+fn low_pass(hz: f64, rate: f64) -> Filter {
+    let k = std.f64.tan(std.f64.PI * hz / rate)
+    let d = 1.0 + ROOT_2 * k + k * k
+    Filter { b0: k * k / d, b1: 2.0 * k * k / d, a1: 2.0 * (k * k - 1.0) / d, a2: (1.0 - ROOT_2 * k + k * k) / d }
+}
+
+fn high_pass(hz: f64, rate: f64) -> Filter {
+    let f = low_pass(hz, rate)
+    let k = std.f64.tan(std.f64.PI * hz / rate)
+    let d = 1.0 + ROOT_2 * k + k * k
+    Filter { b0: 1.0 / d, b1: -2.0 / d, a1: f.a1, a2: f.a2 }
+}
+
+fn Filter.pass(mut f: Filter, x: f64) -> f64 {
+    let y = f.b0 * x + f.s1
+    f.s1 = f.b1 * x - f.a1 * y + f.s2
+    f.s2 = f.b0 * x - f.a2 * y
+    y
+}

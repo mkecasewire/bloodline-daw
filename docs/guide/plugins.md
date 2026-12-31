@@ -8,6 +8,8 @@ Linux. On a Mac you have to build it yourself. Below is a part for each.
 
 ## Connect the companion
 
+![Open Preferences and choose Plugins between Files and Controllers.](plugins.png)
+
 1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
    **Download…** there, save the file from the page that opens and open it.
@@ -108,6 +110,12 @@ The list leaves out tracks that would send sound round in a circle. Choose **No 
 [Ableton set](ableton.md) brings its choice along. If the field is missing, open the plugin with the companion running. An older companion has
 no second input for plugins, and Bloodline then says so once.
 
+The same choice works when you play keys and while launcher cells play. A plugin on a group,
+return or Main hears the live mix of its chosen track, as does an instrument you play by hand.
+An individual cell on a plugin track is prepared ahead. Its sidechain repeats with the cell,
+using the chosen track from the beginning of the song. For a kick that changes while you play,
+put the compressor on a group around the bass.
+
 Plugins also follow the tempo and time signature at every change in the song.
 
 ## Play notes with a VST3 instrument
@@ -154,7 +162,6 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 ## What does not work yet
 
-- While you play by hand or a launcher cell plays, a plugin does not hear the track it listens to.
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
