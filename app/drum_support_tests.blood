@@ -43,6 +43,9 @@ test "a sound goes under the kicks, in time and as loud as each, as one undo ste
     assert take_support_hits(mut r.m, id, DRUM_ROWS)
     let made = with_sound(mut r, HELPS)
     assert r.m.song.project().tracks.len() == count
+    let descriptions = Vec.filled<u8>(200000, 0)
+    let used = r.s.copy_names(mut descriptions).to_u64()
+    assert (std.text.from_utf8_slice(descriptions[..used]) ?? "").contains("Moving notes to the grid")
     r.press_button("Apply")
     assert r.m.menu is .None && r.m.notice.contains("3 hits of “A” supported") && !r.m.notice.contains("turned over")
     let p = r.m.song.project()

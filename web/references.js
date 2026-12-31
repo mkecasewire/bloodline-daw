@@ -185,7 +185,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
           await kept.remove(song.id)
           return display(note)
         }
-        await store(songs).catch(() => { note = 'No room to keep this change after the tab closes.' })
+        await store(songs).catch(() => { note = 'No room to keep this change after you close Bloodline.' })
         return display(note)
       } else if (arg >= 20 && arg < 31) index = arg - 20
 
@@ -237,7 +237,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
         band = 0
       }
       listen(decoded?.channels, arg >= 1000 ? (arg - 1000) / 1000 : 0)
-      if (dirty) await store(songs).catch(() => { note = 'No room to keep this change after the tab closes.' })
+      if (dirty) await store(songs).catch(() => { note = 'No room to keep this change after you close Bloodline.' })
       display(note)
     } catch (error) {
       display('Could not use the reference song. ' + error.message)

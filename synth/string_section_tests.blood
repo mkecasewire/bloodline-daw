@@ -1,0 +1,169 @@
+namespace synth
+
+// One player, straight and soft, without the wood.
+priv fn still_section(rate: f64, more: [(u32, f64)]) -> Instrument {
+    let i = make(STRINGS_SECTION, rate)
+    set_all(mut i, [
+        (catalog.SECTION_PLAYERS, 1.0), (catalog.SECTION_VIBRATO, 0.0), (catalog.SECTION_ROSIN, 0.0), (catalog.SECTION_BODY, 0.0), (catalog.SECTION_BRIGHT, 0.0)
+        (catalog.SECTION_TIMING, 0.0), (catalog.SECTION_ATTACK, 0.005), (catalog.SECTION_WIDTH, 0.0),
+    ])
+    set_all(mut i, more)
+    i
+}
+
+priv fn section_db(xs: [f32]) -> f64 {
+    let sum = 0.0f64
+    for x in xs { sum += x.to_f64() * x.to_f64() }
+    10.0 * std.f64.log10(sum / xs.len().to_f64() + 1.0e-20)
+}
+
+// How loud the way from frame to frame is beside the sound, which grows with the highs.
+priv fn section_highs(xs: [f32]) -> f64 { section_db([xs[k + 1] - xs[k] for k in 4800..xs.len() - 1]) - section_db(xs[4800..]) }
+
+test "a string section plays its four ways at the right pitch at three rates" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for way in 0..4u32 {
+            for key in [40u32, 57, 76] {
+                let i = still_section(rate, [(catalog.SECTION_PLAY, way.to_f64()), (catalog.SECTION_SHORT, 0.5), (catalog.SECTION_RING, 4.0)])
+                assert i.note_on(key, 0.8)
+                let xs = play(mut i, [], (0.45 * rate).to_u64())
+                assert peak(xs) > 0.02
+                assert cents_off(xs[(0.05 * rate).to_u64()..], hertz(key.to_f64()), rate).abs() < 4.0
+            }
+        }
+    }
+}
+
+test "a divided chord of the string section is as loud as one note" {
+    let chord = [45u32, 52, 57, 64]
+    for group in [0.0f64, 1.0] {
+        // The four notes one by one, and then together.
+        let powers = [0.0f64; 5]
+        for k in 0..5u64 {
+            let i = make(STRINGS_SECTION, 48_000.0)
+            set_all(mut i, [(catalog.SECTION_GROUP, group), (catalog.SECTION_WIDTH, 0.0)])
+            for j in 0..4u64 { if k == 4 || j == k { assert i.note_on(chord[j], 0.8) } }
+            let xs = play(mut i, [], 192_000)
+            powers[k] = std.f64.pow(10.0, section_db(xs[24_000..]) / 10.0)
+        }
+        let louder = 10.0 * std.f64.log10(4.0 * powers[4] / (powers[0] + powers[1] + powers[2] + powers[3]))
+        let _ = dbg("the chord is $louder dB louder")
+        assert louder.abs() < 2.0
+    }
+}
+
+test "the groups of a string section share a chord from the top down" {
+    assert [section_group(p, k, 4) for (k, p) in [(0u64, 72.0f64), (1, 64.0), (2, 55.0), (3, 43.0)]] == [0u64, 1, 2, 3]
+    assert [section_group(p, 0, 1) for p in [76.0f64, 57.0, 45.0, 33.0]] == [0u64, 1, 2, 3]
+    // A bass has no high chords, and a violin no low ones.
+    assert section_group(84.0, 3, 4) == 1 && section_group(40.0, 0, 4) == 2
+}
+
+test "low keys and strength choose how a string section plays" {
+    let i = still_section(48_000.0, [(catalog.SECTION_CHOOSE, 1.0)])
+    for (key, way) in [(14u32, SectionWay.Plucked), (15, .Trembling), (12, .Long), (13, .Short)] {
+        assert i.is_switch(key) && i.note_on(key, 0.8) && i.voices() == 0
+        assert i.note_on(60, 0.8) && i.sections[0].last == way
+        i.silence()
+        let _ = play(mut i, [], 1024)
+        assert !i.active()
+    }
+    // The setting takes over again when it is turned.
+    assert i.set(catalog.SECTION_PLAY, 3.0) && i.note_on(60, 0.8) && i.sections[0].last == .Trembling
+    assert i.set(catalog.SECTION_CHOOSE, 2.0) && !i.is_switch(14)
+    for (strength, way) in [(0.2f64, SectionWay.Plucked), (0.6, .Trembling), (0.95, .Short)] {
+        assert i.note_on(62, strength) && i.sections[0].last == way
+    }
+}
+
+test "bound notes of a string section slide and one line plays one note" {
+    for one in [0.0f64, 1.0] {
+        let i = still_section(48_000.0, [(catalog.SECTION_ONE, one), (catalog.SECTION_SLIDE, 0.2)])
+        assert i.note_on(57, 0.8)
+        let first = play(mut i, [], 12_000)
+        assert i.note_on(64, 0.8)
+        i.note_off(57)
+        let xs = play(mut i, [], 28_800)
+        assert largest_step(xs) < 1.5 * largest_step(first)
+        assert cents_off(xs[19_200..], hertz(64.0), 48_000.0).abs() < 5.0
+        if one == 1.0 {
+            assert i.voices() == 1
+            // Still on the way after a tenth of a second.
+            assert cents_off(xs[3600..6000], hertz(64.0), 48_000.0) < -100.0
+        }
+    }
+}
+
+test "the wheel bows a string section louder and brighter" {
+    let i = still_section(48_000.0, [])
+    assert i.live_note(57, 0.8)
+    let before = play(mut i, [], 24_000)
+    assert i.wheels(0.0, 1.0, 0.0)
+    let after = play(mut i, [], 24_000)
+    assert section_db(after[4800..]) > section_db(before[4800..]) + 3.0
+    assert section_highs(after) > section_highs(before) + 1.0
+}
+
+test "a voice of a string section leaves without a click and short notes end by themselves" {
+    let i = still_section(48_000.0, [(catalog.SECTION_DIVIDE, 0.0)])
+    for key in [40u32, 47, 52, 56] { assert i.note_on(key, 0.8) }
+    let before = play(mut i, [], 12_000)
+    let .Some((slot, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    let after = play(mut i, [], 2400)
+    assert i.voices() == 3 && largest_step(after) < 1.3 * largest_step(before)
+    for way in [1.0f64, 2.0] {
+        let j = make(STRINGS_SECTION, 48_000.0)
+        assert j.set(catalog.SECTION_PLAY, way) && j.set(catalog.SECTION_WIDTH, 0.0) && j.note_on(60, 0.8)
+        let _ = play(mut j, [], 144_000)
+        assert !j.active()
+    }
+}
+
+test "a string section sounds the same however a block is cut" {
+    let heard: Vec<f32> = []
+    for block in [64u64, 100, 4096] {
+        let i = make(STRINGS_SECTION, 48_000.0)
+        assert i.set(catalog.SECTION_PLAYERS, 16.0)
+        for key in [45u32, 57, 64] { assert i.note_on(key, 0.7) }
+        let (l, r) = (Vec.filled(12_800, 0.0f32), Vec.filled(12_800, 0.0f32))
+        let at = 0u64
+        while at < l.len() {
+            let end = std.num.min(at + block, l.len())
+            assert i.render(mut l[at..end], mut r[at..end], [], [])
+            at = end
+        }
+        if heard.is_empty() { heard = move l } else { assert l == heard && peak(l) > 0.02 }
+    }
+}
+
+test "eight notes of the string section beside eight notes of the Synth" {
+    for (kind, players) in [(SYNTH, 0.0f64), (STRINGS_SECTION, 1.0), (STRINGS_SECTION, 4.0), (STRINGS_SECTION, 16.0)] {
+        let i = make(kind, 48_000.0)
+        if players > 0.0 { assert i.set(catalog.SECTION_PLAYERS, players) }
+        for key in 0..8u32 { assert i.note_on(40 + 5 * key, 0.8) }
+        let (l, r) = (Vec.filled(4096, 0.0f32), Vec.filled(4096, 0.0f32))
+        for _ in 0..12 { assert i.render(mut l[0..], mut r[0..], [], []) }
+        let start = std.perf.now_ns()
+        for _ in 0..24 { assert i.render(mut l[0..], mut r[0..], [], []) }
+        let _ = dbg("kind $kind, $players players: ${(std.perf.now_ns() - start).to_f64() / 768_000.0} us for 128 frames")
+        assert i.voices() == 8
+    }
+}
+
+test "one line starts a new string stroke when the low key or strength changes it" {
+    for choose in [1.0f64, 2.0] {
+        for (key, strength, way) in [(14u32, 0.2f64, SectionWay.Plucked), (13, 0.95, .Short)] {
+            let i = still_section(48_000.0, [(catalog.SECTION_ONE, 1.0), (catalog.SECTION_CHOOSE, choose), (catalog.SECTION_RING, 0.3)])
+            assert i.note_on(57, 0.6)
+            let _ = play(mut i, [], 12_000)
+            if choose == 1.0 { assert i.note_on(key, 0.8); i.note_off(key) }
+            assert i.note_on(64, if choose == 1.0 { 0.6 } else { strength })
+            assert i.sections[0].last == way
+            i.note_off(57)
+            let xs = play(mut i, [], 60_000)
+            assert peak(xs[480..4800]) > 0.001
+            assert section_db(xs[48_000..]) < -80.0
+        }
+    }
+}
