@@ -31,6 +31,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         AROUND => 13
         DOUBLER => 13
         WORN => 12
+        SINGBACK => 10
         REVERB => 10
         FLANGER => 10
         MULTIBAND => 10

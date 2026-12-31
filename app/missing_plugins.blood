@@ -240,9 +240,10 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 102] = [
+priv const OWN_SIGNS: [(str, u32); 103] = [
     ("tapestop", catalog.STOPPER), ("vinylstop", catalog.STOPPER)
     ("looper", catalog.LOOPER)
+    ("sustainer", catalog.SINGBACK)
     ("guitarbody", catalog.BODY), ("acousticbody", catalog.BODY)
     ("channelstrip", catalog.STRIP), ("neuralamp", catalog.AMPCAP)
     ("phaserotat", catalog.PHASEFIT), ("phasealign", catalog.PHASEFIT)

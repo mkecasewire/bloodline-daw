@@ -151,6 +151,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SPLIT => [(catalog.SPLIT_COUNT, 3.0), (catalog.split_param_of(1, catalog.SPLIT_VOLUME), 3.0), (catalog.split_param_of(2, catalog.SPLIT_PAN), 40.0)]
         catalog.AROUND => [(catalog.AROUND_DIRECTION.to_u64(), 100.0), (catalog.AROUND_HEIGHT.to_u64(), 20.0), (catalog.AROUND_DISTANCE.to_u64(), 3.0), (catalog.AROUND_ROOM.to_u64(), 80.0), (catalog.AROUND_TURN.to_u64(), 1.0), (catalog.AROUND_EVERY.to_u64(), 1.0), (catalog.AROUND_MIX.to_u64(), 80.0)]
         catalog.SOFTEN => [(catalog.SOFT_STRENGTH, 20.0), (catalog.SOFT_FROM_HZ, 50.0), (catalog.SOFT_WIDTH, 0.1), (catalog.SOFT_OVER, 2.0), (catalog.SOFT_MIX, 80.0)]
+        catalog.SINGBACK => [(catalog.SING_BACK_SOON.to_u64(), 0.1), (catalog.SING_BACK_OVERTONE.to_u64(), 3.0), (catalog.SING_BACK_WILD.to_u64(), 70.0), (catalog.SING_BACK_FADE.to_u64(), 0.1)]
         catalog.LOOPER => [(catalog.LOOP_LEVEL.to_u64(), 60.0), (catalog.LOOP_WAIT.to_u64(), 1.0), (catalog.LOOP_BACK.to_u64(), 1.0)]
         catalog.LEVELLER => [(catalog.LVL_GOAL, -30.0), (catalog.LVL_SPEED, 2.0), (catalog.LVL_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
@@ -237,6 +238,7 @@ test "the kinds and their parameters keep their numbers" {
         "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
         "56 Amp capture: Input dB, Low dB, Middle dB, High dB, Gate below dB, Output dB, Mix %",
         "57 Stop and start: Stop, By itself, Stop length, Stop time s, Stop like, Afterwards, Start length, Start time s, Start like, Backwards beats, Catch-up speed x, Mix %",
+        "58 Sing back: Hold %, How soon s, Which overtone, Wild %, Fade out s, Only with pedal, Pedal down, Mix %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -253,7 +255,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 58, std.u32.MAX] {
+    for unknown in [0u32, 59, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -347,8 +349,8 @@ test "blocks that differ in length or are too long are left alone" {
         assert a == long
         assert b == long
         d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK])
-        // Without a voice the vocoder, the live tuning and Make room let the sound through, so does a looper without memory, and Stop and start until it stops.
-        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM || kind == LOOPER || kind == STOPPER)
+        // Without a voice the vocoder, the live tuning and Make room let the sound through, so does a looper without memory, Stop and start until it stops, and Sing back without a note.
+        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM || kind == LOOPER || kind == STOPPER || kind == SINGBACK)
     }
 }
 
@@ -588,6 +590,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.PHASER => 50.0
         catalog.BITCRUSHER => 2.0
         catalog.GATE => 1.0
+        // 3 dB above what was played.
+        catalog.SINGBACK => 1.4126
         // Reading between two frames can pass their peaks a little.
         catalog.LIVE_TUNE => 1.5
         catalog.DE_ESSER => 4.0
@@ -690,6 +694,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.WARMTH => 0.4
         // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
         catalog.SPECTRAL => if values[catalog.SPEC_FREEZE] != 0.0 { 1.0e6 } else { 2.6 + values[catalog.SPEC_FADE] + 14.0 * values[catalog.SPEC_BLUR] }
+        // With the foot on the pedal a note never ends. Otherwise the string has to fall by 40 dB first.
+        catalog.SINGBACK => if values[catalog.SING_BACK_ONLY_PEDAL.to_u64()] != 0.0 && values[catalog.SING_BACK_PEDAL.to_u64()] != 0.0 { 1.0e9 } else { 1.0 + 2.0 * values[catalog.SING_BACK_FADE.to_u64()] }
         // Until the voice counts as ended.
         catalog.LIVE_TUNE => 0.1
         _ => 0.01
@@ -793,6 +799,7 @@ test "long random movement stays bounded: channel strip" (seed: u64) { wander(ST
 test "long random movement stays bounded: drawn echoes" (seed: u64) { wander(TAPS, seed) }
 test "long random movement stays bounded: amp capture" (seed: u64) { wander(AMPCAP, seed) }
 test "long random movement stays bounded: phase fit" (seed: u64) { wander(PHASEFIT, seed) }
+test "long random movement stays bounded: sing back" (seed: u64) { wander(SINGBACK, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
 test "long random movement stays bounded: split" (seed: u64) { wander(SPLIT, seed) }
 
