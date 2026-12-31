@@ -276,7 +276,7 @@ std::string Plugin::about () {
 	bool has_window = shown && shown->isPlatformTypeSupported (VIEW_TYPE) == kResultTrue;
 	view = has_window ? shown : nullptr;
 	std::string names;
-	for (auto& name : outputs) names += (names.empty () ? "" : ",") + quoted (name);
+	for (auto& name : outputs) names += (names.empty () ? "" : ",") + ::quoted (name);
 	return "\"plugin\":" + std::to_string (number) + ",\"name\":" + quoted (info.name ()) + ",\"vendor\":" + quoted (info.vendor ()) + ",\"version\":" + quoted (info.version ()) +
 		",\"outputs\":[" + names + "],\"latency\":" + std::to_string (latency) + ",\"side\":" + (side ? "true" : "false") + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
 }

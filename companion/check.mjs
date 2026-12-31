@@ -373,6 +373,21 @@ if (rude && companion.settings) {
   step('it tells what a hand does in a window, and moves the other knobs there')
 }
 
+// Each pair of this one is louder than the one before.
+const drums = list.plugins.find((p) => p.name === 'Drums')
+if (drums) {
+  const { plugin: number, outputs: names } = await companion.open(drums.id, 48000)
+  assert.deepEqual(names, ['Out', ...[2, 3, 4, 5, 6, 7, 8].map((i) => `Drum ${i}`)])
+  const silence = new Float32Array(9000)
+  const hit = { left: silence, right: silence, at: 0, ...place, notes: [{ at: 100, key: 64, velocity: 0.25 }] }
+  const { outputs } = await companion.process(number, { ...hit, pairs: 8 })
+  for (const [pair, sides] of outputs.entries()) for (const side of sides) near(side, (i) => (i < 100 ? 0 : 0.125 * (pair + 1)))
+  await companion.reset(number)
+  near((await companion.process(number, hit)).right, (i) => (i < 100 ? 0 : 0.125))
+  await companion.close(number)
+  step('all eight outputs of an instrument come back in their places')
+}
+
 // The instrument next to it says exactly when its keys are down.
 const keys = list.plugins.find((p) => p.name === 'Keys')
 if (keys) {

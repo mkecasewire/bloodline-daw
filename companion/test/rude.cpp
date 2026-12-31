@@ -3,7 +3,8 @@
 // With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
-// a third has a second input, a fourth says where the song is, and a fifth tells its controls how loud it is.
+// a third has a second input, a fourth says where the song is, a fifth tells its controls how loud it is, and a sixth is
+// an instrument with eight outputs.
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -323,6 +324,23 @@ private:
 	Course bend {7, 0.5}, modulation {8, 0}, pressure {9, 0};
 };
 
+/** The same with eight outputs, each as many times as loud as its number. */
+class Drums : public Keys {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Drums); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = Keys::initialize (context);
+		for (char16_t i = 2; i <= 8; i++) addAudioOutput (reinterpret_cast<const TChar*> ((u"Drum " + std::u16string (1, u'0' + i)).c_str ()), SpeakerArr::kStereo, kAux, 0);
+		return result;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		tresult result = Keys::process (data);
+		for (int32 bus = 1; bus < data.numOutputs; bus++) if (audioOutputs[bus]->isActive ()) for (int32 c = 0; c < 2; c++) for (int32 i = 0; i < data.numSamples; i++)
+			data.outputs[bus].channelBuffers32[c][i] = data.outputs[0].channelBuffers32[c][i] * (bus + 1);
+		return result;
+	}
+};
+
 /** Takes away what comes in at its second input, and says -1 when that is off. The second input has one channel in "Mono". */
 template <bool MONO> class Listener : public SingleComponentEffect {
 public:
@@ -438,4 +456,5 @@ DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B96), PClassI
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B97), PClassInfo::kManyInstances, kVstAudioEffectClass, "Clock", 0, "Fx", "1.0.0", kVstVersionString, Clock::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B98), PClassInfo::kManyInstances, kVstAudioEffectClass, "Teller", 0, "Fx", "1.0.0", kVstVersionString, Teller::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B99), PClassInfo::kManyInstances, kVstComponentControllerClass, "Levels", 0, "", "1.0.0", kVstVersionString, Levels::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B9A), PClassInfo::kManyInstances, kVstAudioEffectClass, "Drums", 0, "Instrument", "1.0.0", kVstVersionString, Drums::create)
 END_FACTORY
