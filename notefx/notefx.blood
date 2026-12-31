@@ -128,10 +128,6 @@ pub struct Effect {
     song: Vec<(f64, u64)> = []
     song_at: u64 = 0
     harmony: u64 = 0
-    /// The notes of each ornament, what each key plays of one, and whether the keys of this frame get one from the switch.
-    shapes: Vec<Vec<(i32, f64)>> = []
-    decorations: Vec<Decoration> = []
-    decorates: bool = false
     /// Kick-hit beats from another track for `BassPlayer` With the kick, and count of played bass steps for Octaves.
     kicks: Vec<f64> = []
     bass_played: u64 = 0
@@ -139,6 +135,10 @@ pub struct Effect {
     bass_since: f64 = std.f64.NAN
     bass_due: f64 = std.f64.NAN
     bass_root: u32 = 0
+    /// The notes of each ornament, what each key plays of one, and whether the keys of this frame get one from the switch.
+    shapes: Vec<Vec<(i32, f64)>> = []
+    decorations: Vec<Decoration> = []
+    decorates: bool = false
 }
 
 /// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
@@ -510,8 +510,8 @@ fn Effect.press(mut e: Effect, x: Event) {
         .FollowChords => e.press_fitting(v, x.frame)
         .Canon => e.press_canon(v, x.frame)
         .Hold => e.press_hold(v, x.frame)
-        .Ornaments => e.press_ornament(v, x.frame)
         .BassPlayer => e.press_bass(v, x.frame)
+        .Ornaments => e.press_ornament(v, x.frame)
     }
 }
 

@@ -251,3 +251,18 @@ test "a held note follows every setting as if its throat were worked out anew ea
         assert sounded
     }
 }
+
+test "voices loudness estimate stays bounded for extreme high pitches" {
+    let i = make(CHOIR, 44_100.0)
+    set_all(mut i, [
+        (catalog.VOICES_SINGERS, 8.0), (catalog.VOICES_SIZE, 3.0), (catalog.VOICES_VOWEL, 4.0),
+        (catalog.VOICES_ROBOT, 1.0), (catalog.VOICES_BRIGHTNESS, 1.0), (catalog.VOICES_LEVEL, 1.0),
+        (catalog.VOICES_ATTACK, 0.001), (catalog.VOICES_SUSTAIN, 1.0),
+    ])
+    assert i.note_on(120, 1.0)
+    let (l, r) = play_stereo(mut i, [], 2048)
+    assert !l.any({ x => !x.is_finite() }) && !r.any({ x => !x.is_finite() })
+    assert peak(l) < 8.0 && peak(r) < 8.0
+    assert loudness_in([300.0, 870.0, 2240.0, 3500.0, 4500.0], [70.0, 90.0, 130.0, 220.0, 320.0], 12_000.0, 300.0, 12.0) >= 1.0
+}
+

@@ -93,6 +93,13 @@ int main (int count, char** words) {
 			pipe.in = atoi (words[2]);
 			pipe.out = atoi (words[3]);
 			result = run_as_helper (pipe, {arguments.begin () + 3, arguments.end ()});
+		} else if (!arguments.empty () && arguments[0] == "--app") {
+			if (count < 3 || !*words[2]) return 1;
+			start_main ();
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+			if (!start_companion (false, words[2], count > 3 ? atoi (words[3]) : 0)) return 1;
+			run_main ();
+			result = 0;
 		} else {
 			result = run_companion (!arguments.empty () && arguments[0] == "--log");
 		}

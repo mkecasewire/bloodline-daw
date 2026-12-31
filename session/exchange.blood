@@ -91,7 +91,8 @@ priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> 
     prune_keys(mut small.p)
     prune_layers(mut small.p)
     prune_joined(mut small.p)
-    small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
+    // What is covered, and which takes there were, is nobody else's business.
+    small.samples = [Sample { covers: .None, ..x.clone() } for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
 }

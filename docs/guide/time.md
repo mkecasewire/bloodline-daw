@@ -4,24 +4,24 @@
 
 ## Match the beat
 
-Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
-(BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
+Click the number beside **Tap**, type a [tempo](words.md#tempo) from 20 to 400 [beats](words.md#beat) per minute
+([BPM](words.md#bpm)) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
 averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 
 ![Tap sits between the tempo and the time signature. Click it once on each beat.](time.png)
 
-Click **4/4** to choose another time signature, such as **3/4**, **6/8** or **7/8**. For any other, click
+Click **4/4** to choose another [time signature](words.md#time-signature), such as **3/4**, **6/8** or **7/8**. For any other, click
 the last line of the list and type 1 to 16 over 2, 4, 8 or 16, such as `11/8`.
-The tempo always counts quarter notes, so a bar of 7/8 is as long as three and a half of its beats.
+The tempo always counts quarter notes, so a [bar](words.md#bar) of 7/8 is as long as three and a half of its beats.
 
-In eighths and sixteenths the metronome clicks on every note, louder where a group begins: 6/8 in two, 9/8 in
+In eighths and sixteenths the [metronome](words.md#metronome) clicks on every note, louder where a group begins: 6/8 in two, 9/8 in
 three, 12/8 in four and 7/8 as 2+2+3. To group the notes another way, type the groups, such as `3+2+2/8`.
 
 Click the metronome beside it for a steady click during playback.
 
 Right-click the metronome to change how it sounds, also while the song plays:
 
-- Drag its **level**, from 24 dB softer to 12 dB louder. Double-click it for the usual level.
+- Drag its **level**, from 24 [dB](words.md#db) softer to 12 dB louder. Double-click it for the usual level.
 - Choose **Click**, **Wood** or **Beep**. The first beat of a bar is always higher.
 - Add softer clicks between the beats: **Eighths**, **Triplets** or **Sixteenths**.
 - **Recording** has it click only while you record, and **Count-in only** just before.
@@ -29,7 +29,7 @@ Right-click the metronome to change how it sounds, also while the song plays:
 These choices stay on this computer and hold for every song. The metronome is never in
 an export.
 
-If the song has no clips and the tempo is 120 BPM, importing audio can set
+If the song has no [clips](words.md#clip) and the tempo is 120 BPM, importing audio can set
 the tempo to the one Bloodline hears. Check the message at the bottom.
 If the guess is wrong, **Undo** once to restore 120 and keep the clip.
 
@@ -46,21 +46,21 @@ between copies, and speeding it up can make them overlap.
 
 Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
 bars when you change the tempo of the song. To choose how it sounds, right-click one or more selected
-audio clips and open **Stretch**. In the launcher, open **Details…** on the cell.
+audio clips and open **Stretch**. In the [launcher](words.md#launcher), open **Details…** on the cell.
 
-- **Full** suits mixes and chords. Older songs keep this setting.
-- **Drums** cuts and joins the sound between hits to keep the attacks sharp.
-- **Voice** moves the pitch of a single sung line while keeping the resonances of the singer's voice.
-- **Tape** makes the pitch follow the speed. Double the speed to hear it an octave higher.
-  Your separate **Pitch** setting takes effect again when you switch away from **Tape**.
+- **Full** suits mixes and [chords](words.md#chord). Older songs keep this setting.
+- **Drums** cuts and joins the sound between hits to keep the [attacks](words.md#attack) sharp.
+- **Voice** moves the [pitch](words.md#pitch) of a single sung line while keeping the resonances of the singer's voice.
+- **Tape** makes the pitch follow the speed. Double the speed to hear it an [octave](words.md#octave) higher.
+  Your separate **Pitch** setting takes [effect](words.md#effect) again when you switch away from **Tape**.
 
-Bloodline suggests a setting for new recordings from the file name and the shape of the waveform.
+Bloodline suggests a setting for new recordings from the file name and the shape of the [waveform](words.md#waveform).
 You can change it at any time. **Tempo and pitch…** and **Fit to the song** use that choice too.
 
 The fields under an audio clip work as follows.
 
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
-- **Pitch** moves the clip up or down in semitones.
+- **Pitch** moves the clip up or down in [semitones](words.md#semitone).
 - Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
   hear it in time, but higher or lower than it should be. The bottom line counts the clips that are left.
 - Bloodline stretches what plays next from the playhead first, and a long recording sounds right there
@@ -75,7 +75,7 @@ knows the tempo of the recording. Neither follows later changes.
 
 ## Move one hit
 
-Select a recording and double-click in the large waveform below the tracks. A mark appears
+Select a recording and double-click in the large waveform below the [tracks](words.md#track). A mark appears
 at the nearest clear hit. If Bloodline finds none, it uses the place you clicked.
 Drag the mark to move the hit. Hold **Alt** to move it without snapping.
 Double-click a mark to remove it. **Undo** takes back one edit.
@@ -86,7 +86,7 @@ and a speed from a quarter to four times the recorded speed. To copy the whole p
 select all its pieces. Contiguous pieces from the same recording in a Live set can work too.
 
 Search for **Edit beat marks** to show existing joins. Choose **50%** to move the clear hits
-in the selected piece halfway to the grid or **100%** to move them all the way.
+in the selected piece halfway to the [grid](words.md#grid) or **100%** to move them all the way.
 The button before them chooses the grid, from **1/2** to **1/16**, whatever the zoom is.
 If two hits would land together, use a finer grid. Click **Done** to return to the usual waveform.
 These controls are for unlinked audio clips without takes.
@@ -105,7 +105,7 @@ menu, which also removes it. The tempo and **4/4** at the top always show and ed
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
 Clips that follow the tempo go along with every change, also a gradual one. They stay in one piece, keep their pitch and
-have every beat in its place, as do loops in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
+have every beat in its place, as do [loops](words.md#loop) in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
 as they are and sound the same.
 
 ## Begin with another bar than bar 1

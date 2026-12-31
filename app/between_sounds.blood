@@ -119,7 +119,9 @@ priv fn blend_keeps(kind: u32, p: catalog.Param) -> bool {
     if low.starts_with("pitch ") || low.ends_with("to pitch") || low.ends_with("tune") && !low.contains("detune") || low == "tuning" || low.starts_with("step ") { return true }
     if low == "choke group" || low == "key scaling" || low == "bend down" || low == "song tempo" || low.ends_with(" source") || low.ends_with(" destination") { return true }
     // A pad stays the drum it is.
-    catalog.has_pads(kind) && low == "model"
+    if catalog.has_pads(kind) && low == "model" { return true }
+    // A Patchwork box keeps its kind so Surprise cannot exceed the delay limit.
+    kind == catalog.PATCHWORK && low.ends_with(" kind")
 }
 
 /// A relative of a sound: a little different or very different, always the same for one seed.

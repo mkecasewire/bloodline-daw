@@ -26,14 +26,21 @@ function inside(audio) {
 }
 
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
-export function createClipJobs({ read, sample, importSample, replace, progress, report, notes }) {
+export function createClipJobs({ read, sample, importSample, replace, progress, report, notes, forget = () => {} }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
   // Those that get the recording and give the result in pieces, in memory that goes back and forth, because copying a long one at once stops the page.
   const inPieces = new Set()
   let current = null
+  // What went wrong last. It is taken back once a tool works again.
+  let fault = ''
 
   // Which of several clips a message is about.
   const named = (job, message) => job.name ? `${job.name}: ${message}` : message
+
+  function failed(message) {
+    fault = message
+    report(message)
+  }
 
   function stop() {
     const job = current
@@ -53,7 +60,10 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     if (settings?.edit === 'Repair gaps') settings = { ...settings, gaps: source.gaps }
     job.before = { ...source, settings }
     // A tool on several clips works on more of the recording than this one plays, up to all of it.
-    const range = part ? inside({ ...source, offset: part.from, dur: part.dur }) : source
+    // It is another one, which the clip does not play, for the original of covered places.
+    const whole = part?.sample ? { ...source, ...(await sample(part.sample) ?? { channels: [] }) } : source
+    if (job !== current) return
+    const range = part ? inside({ ...whole, offset: part.from, dur: part.dur }) : source
     if (!validAudio(range)) throw Error('The clip audio is missing')
     const { rate, dur } = range
     let { channels, offset } = range
@@ -69,7 +79,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     const fail = (message) => {
       if (job !== current || job.after) return
       stop()
-      report(named(job, message))
+      failed(named(job, message))
     }
     worker.onerror = (event) => fail(workerFault(event))
     worker.onmessageerror = () => fail('Could not read the clip tool result')
@@ -80,7 +90,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
         job.after = { ...job.before, nothing: true }
         worker.terminate()
         job.worker = null
-        report(named(job, `${data.error}. It is left as it was.`))
+        // Nobody sees the original of covered places.
+        if (!part.sample) report(named(job, `${data.error}. It is left as it was.`))
         job.resolve(true)
         return progress(1)
       }
@@ -108,6 +119,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)
+      if (fault) forget(fault)
+      fault = ''
       if (data.message) report(named(job, data.message))
       job.resolve(true)
       progress(1)
@@ -124,7 +137,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       run(job, settings, part).catch((error) => {
         if (job !== current) return
         stop()
-        report(named(job, error.message))
+        failed(named(job, error.message))
       })
     })
   }
@@ -151,7 +164,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       if (job === current) {
         job.applying = false
         progress(1)
-        report(named(job, error.message))
+        failed(named(job, error.message))
       }
       return false
     }
@@ -225,7 +238,7 @@ export function removed(before, after) {
 }
 
 /** Connect the app's clip requests to the worker, sample store and existing preview player. */
-export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
+export function connectClipJobs({ ui, store, importSample, enqueue, report, forget }) {
   // Negative IDs are private to the preview player and never enter the project.
   let listening = 0
   function source(x, handle, clip) {
@@ -234,6 +247,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
 
   const jobs = createClipJobs({
     report,
+    forget,
     sample: (id) => store.sample(id),
     async read(clip) {
       const { exports: x, handle } = ui()

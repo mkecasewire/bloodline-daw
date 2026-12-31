@@ -299,7 +299,7 @@ fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), pad_borders: d.pad_borders.clone(), key_names: d.key_names.clone(), branch: if chain { d.branch } else { 0 } })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), pad_borders: d.pad_borders.clone(), key_names: d.key_names.clone(), styles: d.styles.clone(), style_lead: d.style_lead, branch: if chain { d.branch } else { 0 } })
     }
     out
 }
@@ -918,7 +918,7 @@ priv fn draw_sound_name(mut v: ui.View<Msg>, m: Model, chain: bool, id: u32) {
     let title = if m.own.grouping { "Group the ticked sounds" } else if id != 0 { "Rename sound and edit details" } else if chain { "Save chain" } else { "Save sound" }
     let kept = recordings_of(m.open_devices(chain)).len()
     let note = if m.own.grouping { "Type a group name or leave it blank to remove the group." } else if !m.own.note.is_empty() { m.own.note.clone() } else if id == 0 && kept > 0 { "Its recordings are kept with it." }
-        else if id == 0 { "You can use it in every song in this browser." } else { "" }
+        else if id == 0 { "You can use it in every song here." } else { "" }
     panel(mut v, m, (m.w - NAME_W) / 2.0, m.h / 3.0, NAME_W, if id == 0 { 128.0 } else { 236.0 }) { mut v =>
         v.col("sound", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
             sound_heading(mut v, title, NAME_W - 28.0)

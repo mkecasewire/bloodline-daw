@@ -1,0 +1,48 @@
+namespace session
+
+test "a patch keeps its boxes when reopened or frozen, and a damaged one opens empty beside the rest of the song" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.PATCHWORK) ?? 0
+    assert s.set_device_param(id, catalog.box_setting(2, 0), catalog.BOX_FILTER.to_f64()) && s.set_device_param(id, catalog.box_setting(2, catalog.PATCH_FROM), 1.0)
+    assert s.add_note_clip(1, "Boxes", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.emptied_patches() == []
+    let audio = add_sample(mut copy, 64_000)
+    assert copy.freeze([(1, audio)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && plan_kinds(planned(copy)) == [133.0]
+    // Too few numbers, a kind that does not exist, half a cable.
+    for (index, value) in [(9999u64, 0.0f64), (catalog.box_setting(2, 0).to_u64(), 77.0), (catalog.box_setting(1, catalog.PATCH_FROM).to_u64(), 1.5)] {
+        let bad = Session.new()
+        bad.load(std.bytes.of_str(s.save()))?
+        for t in mut bad.p.tracks { if t.instrument is .Some(d) {
+            let params = d.params.clone()
+            if index == 9999 { let _ = params.try_pop() } else { params[index] = value }
+            t.instrument = .Some(Device { params, ..d.clone() })
+        } }
+        let opened = Session.new()
+        opened.load(std.bytes.of_str(bad.save()))?
+        assert opened.device(id) is .Some(d) && d.params == catalog.empty_patch()
+        assert opened.emptied_patches().len() == 1 && opened.project().clips == s.project().clips
+    }
+    // Four delays stay valid; five open empty and name the track while other tracks survive.
+    let four = Session.new()
+    four.load(std.bytes.of_str(s.save()))?
+    for b in 3..7u32 { assert four.set_device_param(id, catalog.box_setting(b, 0), catalog.BOX_DELAY.to_f64()) }
+    let four_reopened = Session.new()
+    four_reopened.load(std.bytes.of_str(four.save()))?
+    assert four_reopened.device(id) is .Some(d) && four.device(id) is .Some(orig) && d.params == orig.params && four_reopened.emptied_patches() == []
+    let track_name = four.track(1).map({ move t => t.name.clone() }) ?? ""
+    let other_track = four.add_track("Keep") ?? 0
+    for t in mut four.p.tracks { if t.instrument is .Some(d) {
+        let params = d.params.clone()
+        params[catalog.box_setting(7, 0).to_u64()] = catalog.BOX_DELAY.to_f64()
+        t.instrument = .Some(Device { params, ..d.clone() })
+    } }
+    let five_reopened = Session.new()
+    five_reopened.load(std.bytes.of_str(four.save()))?
+    assert five_reopened.device(id) is .Some(d) && d.params == catalog.empty_patch()
+    assert five_reopened.emptied_patches() == [track_name]
+    assert five_reopened.track(other_track) is .Some(t) && t.name == "Keep"
+    assert five_reopened.project().clips == s.project().clips
+}

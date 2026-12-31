@@ -1,0 +1,132 @@
+/// Playing styles: what is sent for the notes, and written key switches turned into styles and back.
+namespace session
+
+priv const STRINGS_ID: str = "ABCDEF019182FAEB4661624646704371"
+
+// At 60 bpm: long notes at 1 and 2, short ones at 3 and 4.
+priv fn styled_line(kind: u32) -> (Session, u32, u32) {
+    let s = fixture()
+    let id = if kind == PLUGIN { s.set_plugin_instrument(1, STRINGS_ID, "Strings", "") ?? 0 } else { s.set_instrument(1, kind) ?? 0 }
+    assert id != 0
+    let xs = [notes.Note { start: i.to_f64() + 1.0, length: 0.5, pitch: 60, velocity: 0.5, style: if i < 2 { 0 } else { 2 } } for i in 0..4u32]
+    let clip = s.add_note_clip(1, "Line", 0.0, 8.0, xs) ?? 0
+    (s, id, clip)
+}
+
+priv fn two_styles() -> Vec<Style> {
+    [Style { id: 0, name: "Long", sends: [.Key { key: 24 }, .Controller { number: 32, value: 1 }] }, Style { id: 0, name: " Short ", sends: [.Key { key: 26 }, .Controller { number: 32, value: 127 }] }]
+}
+
+priv fn style_close(a: [f64], b: [f64]) -> bool { a.len == b.len && for i in 0..a.len { if std.f64.abs(a[i] - b[i]) > 0.000001 { break false } } else { true } }
+
+test "each switch goes out once and before its note, and without styles the plan is the same" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    let before = plan_notes(s, 1)
+    assert before.len() == 16
+    let plain = fixture()
+    let _ = plain.set_plugin_instrument(1, STRINGS_ID, "Strings", "")
+    let _ = plain.add_note_clip(1, "Line", 0.0, 8.0, [notes.Note { style: 0, ..n } for n in s.clip_notes(clip) ?? []])
+    assert before == plan_notes(plain, 1)
+    let was = s.material
+    assert s.set_styles(id, two_styles(), STYLE_LEAD_MS) && s.material != was
+    assert s.device(id) is .Some(d) && [x.id for x in d.styles] == [3, 4] && d.styles[1].name == "Short"
+    // The number in the notes is not in the list yet, so all of them are long.
+    assert plan_notes(s, 1).len() == 20
+    assert s.set_note_style(clip, [2, 3], 4)
+    let x = plan_notes(s, 1)
+    assert x.len() == 24 && style_close(x[0..8], [0.995, 1.01, 24.0, SWITCH, 1.0, 1.5, 60.0, 0.5]) && style_close(x[12..20], [2.995, 3.01, 26.0, SWITCH, 3.0, 3.5, 60.0, 0.5])
+    // Controllers go to a plugin apart, in steps.
+    let rows = std.json.decode<Vec<PluginRow>>(s.plugin_list())?
+    assert rows[0].moves.len() == 1 && rows[0].moves[0].setting == 2147483680 && style_close(rows[0].moves[0].points, [0.995, 1.0 / 127.0, 2.995, 1.0 / 127.0, 2.995, 1.0])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && plan_notes(copy, 1) == x
+    assert s.undo() && plan_notes(s, 1).len() == 20 && s.undo() && plan_notes(s, 1) == before
+}
+
+test "a held key ends with the next style, and fast notes keep their own" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    assert s.set_styles(id, [Style { id: 1, name: "A", held: true, sends: [.Key { key: 24 }] }, Style { id: 2, name: "B", sends: [.Key { key: 26 }] }], 50.0)
+    assert s.set_clip_notes(clip, [notes.Note { start: 1.0, length: 0.02, pitch: 60 }, notes.Note { start: 1.02, length: 0.5, pitch: 62, style: 2 }, notes.Note { start: 1.02, length: 0.5, pitch: 70, style: 1 }])
+    let x = plan_notes(s, 1)
+    assert x.len() == 20 && style_close(x[0..4], [0.95, 1.01, 24.0, SWITCH]) && style_close(x[8..12], [1.01, 1.03, 26.0, SWITCH])
+}
+
+test "a synth outside gets programs and channels, also in cells" {
+    let (s, id, clip) = styled_line(catalog.HARDWARE)
+    assert s.set_styles(id, [Style { id: 1, name: "A", sends: [.Program { number: 5 }] }, Style { id: 2, name: "B", sends: [.Channel { number: 3 }, .Key { key: 26 }, .Controller { number: 1, value: 9 }] }], STYLE_LEAD_MS)
+    let x = told(s)
+    assert style_close(x.notes[8..12], [2.995, 3.01, 26.0 + 3.0 * KEY_CHANNEL, SWITCH]) && x.notes[14] == 60.0 + 3.0 * KEY_CHANNEL
+    assert [m.what for m in x.moves] == [STYLE_PROGRAM, 128 + 1 + 3 * STYLE_CHANNEL] && style_close(x.moves[0].points, [0.995, 5.0])
+    // The plan for the engine has none of it.
+    assert plan_notes(s, 1).len() == 16
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_clip(row, 1, clip).is_some()
+    let cell: view HardwareCell = told(s).cells[0]
+    assert cell.notes.len() == 20 && cell.moves.len() == 2
+}
+
+test "written key switches become styles and are written back" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    let _ = s.set_clip_notes(clip, [
+        notes.Note { start: 0.9, length: 0.05, pitch: 24 }, notes.Note { start: 1.0, length: 0.5, pitch: 60 }, notes.Note { start: 2.0, length: 0.5, pitch: 60 }
+        notes.Note { start: 3.0, length: 0.05, pitch: 26 }, notes.Note { start: 3.0, length: 0.5, pitch: 60 },
+    ])
+    let later = s.add_note_clip(1, "Next", 8.0, 2.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
+    assert !s.switches_to_styles(1)
+    assert s.name_keys(id, [KeyName { key: 24, name: "Long", is_switch: true }, KeyName { key: 26, name: "Short", is_switch: true }])
+    assert s.set_styles(id, s.styles_from_keys(id), STYLE_LEAD_MS)
+    let written = s.save()
+    assert s.switches_to_styles(1)
+    assert [(n.pitch, n.style) for n in s.clip_notes(clip) ?? []] == [(60, 3), (60, 3), (60, 4)] && [n.style for n in s.clip_notes(later) ?? []] == [4]
+    let sent = plan_notes(s, 1)
+    assert s.styles_to_switches(1)
+    assert [(n.pitch, n.style) for n in s.clip_notes(clip) ?? []] == [(24, 0), (60, 0), (60, 0), (26, 0), (60, 0)]
+    assert [(n.start, n.pitch) for n in s.clip_notes(later) ?? []] == [(0.0, 26), (0.0, 60)]
+    // Nothing is sent twice for keys that are written.
+    assert plan_notes(s, 1).len() == sent.len() + 4
+    assert s.undo() && plan_notes(s, 1) == sent && s.undo() && s.save() == written
+}
+
+test "splitting, copying, transposing and quantising keep the style" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    assert s.set_styles(id, [Style { id: 1, name: "A" }, Style { id: 2, name: "B" }], STYLE_LEAD_MS)
+    let right = s.split(clip, 2.5) ?? 0
+    assert s.clip(right) is .Some(c) && s.placed_notes(c).all({ n => n.style == 2 }) && s.placed_notes(c).len() == 2
+    let xs = notes.transpose(s.clip_notes(clip) ?? [], 2)?
+    assert [n.style for n in notes.quantise(xs, step: 0.5)?] == [0, 0, 2, 2]
+}
+
+test "lists that are not right are refused, and so is a song with one" {
+    let (s, id, _) = styled_line(PLUGIN)
+    let one = Style { id: 1, name: "A", sends: [.Key { key: 24 }] }
+    assert s.set_styles(id, [one.clone()], 5.0) && !s.set_styles(id, [one.clone(), one.clone()], 5.0) && !s.set_styles(id, [one.clone()], 51.0) && !s.set_styles(id, [Style { sends: [.Key { key: 128 }], ..one.clone() }], 5.0)
+    assert !s.set_styles(s.set_instrument(2, catalog.SYNTH) ?? 0, [one.clone()], 5.0)
+    let copy = Session.new()
+    assert load_reason(mut copy, s.save().replace("\"key\":24", "\"key\":128")) == "an instrument has invalid playing styles"
+    assert s.hand_style(1) == "{\"channel\":0,\"keys\":[24],\"held\":false,\"moves\":[]}" && s.hand_style(2) == ""
+}
+
+test "switches_to_styles keeps explicit note styles and muted switches" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    assert s.set_styles(id, [
+        Style { id: 1, name: "A", sends: [.Key { key: 24 }] }
+        Style { id: 2, name: "B", sends: [.Key { key: 26 }] }
+    ], STYLE_LEAD_MS)
+    assert s.set_clip_notes(clip, [
+        notes.Note { start: 0.0, length: 0.05, pitch: 24 }
+        notes.Note { start: 0.5, length: 0.5, pitch: 60, style: 0 }
+        notes.Note { start: 1.0, length: 0.5, pitch: 62, style: 2 }
+        notes.Note { start: 1.5, length: 0.05, pitch: 26, mute: true }
+        notes.Note { start: 2.0, length: 0.5, pitch: 64, style: 0 }
+    ])
+    assert s.switches_to_styles(1)
+    let got = s.clip_notes(clip) ?? []
+    assert [(n.pitch, n.style, n.mute) for n in got] == [
+        (60, 1, false)
+        (62, 2, false)
+        (26, 0, true)
+        (64, 1, false)
+    ]
+}
+

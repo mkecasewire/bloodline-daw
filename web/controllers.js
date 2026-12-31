@@ -42,12 +42,12 @@ export async function connectControllers(program, {
   if (pairs.size !== surfaces.length || new Set(pairs.values()).size !== pairs.size) {
     throw Error('Each surface needs its own MIDI input and output')
   }
-  if (!navigator?.requestMIDIAccess) throw Error('Web MIDI is unavailable in this browser or context')
+  if (!navigator?.requestMIDIAccess) throw Error('Web MIDI is unavailable in this window')
   let access
   try {
     access = await navigator.requestMIDIAccess({ sysex: pairs.size > 0 })
   } catch (cause) {
-    throw Error('Could not access MIDI devices. Check MIDI permission for this site.', { cause })
+    throw Error('Could not access MIDI devices. Check MIDI permission for Bloodline.', { cause })
   }
 
   const controls = mappings(program, assignments, knobs)
