@@ -1,4 +1,4 @@
-// Starts the installed Bloodline.app as a person does and looks into its page. Needs a Mac, Node 22 and a song.
+// Starts the installed Bloodline.app as a person does and looks into its page. Needs a Mac, Node 22 and a song with sound in it.
 // Usage: node desktop/mac/check.mjs /Applications/Bloodline.app song.bloodline
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -56,9 +56,10 @@ tell(await run(`(async () => {
 })()`), 'is paired with the companion inside')
 
 // Without "-a": macOS itself has to know whose file this is.
-await until(() => run('SONG_READY'), 'the page to take files')
+const shown = (label) => `[...document.querySelectorAll('[aria-label]')].some((x) => x.ariaLabel.includes('${label}'))`
+await until(async () => await run(shown('Load the demo song')) === true, 'the empty song')
 execFileSync('open', [song])
-tell(await until(() => run('SONG_OPEN'), 'the song').catch((error) => error.message), `opens ${basename(song)} with a double click`)
+tell(await until(async () => await run(shown(', audio clip on ')) === true, 'the song').catch((error) => error.message), `opens ${basename(song)} with a double click`)
 
 // Closing the window like a person does also ends the program and the companion.
 send('Page.close')
