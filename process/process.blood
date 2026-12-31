@@ -3,6 +3,8 @@ namespace process
 
 /// The most frames one `Job.run` call takes.
 pub const MAX_BLOCK: u64 = 4096
+/// Samples count as no louder than this, or a boost could make them more than a number can hold.
+priv const LOUDEST: f32 = 1.0e5
 /// The room of `convolve/`. This is its number as a device too.
 pub const ROOM: u32 = 19
 /// The setting of the room that chooses one of its calculated responses; it follows those of `convolve.param`.
@@ -67,6 +69,11 @@ pub fn Job.latency(j: Job) -> u32 {
 pub fn Job.run(mut j: Job, mut left: [f32], mut right: [f32]) -> bool {
     let n = left.len()
     if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
+    // Both kinds of effect take what is not a number as silence.
+    for i in 0..n {
+        left[i] = std.f32.clamp(left[i], -LOUDEST, LOUDEST)
+        right[i] = std.f32.clamp(right[i], -LOUDEST, LOUDEST)
+    }
     let first = !j.started
     j.started = true
     match move j.unit {
