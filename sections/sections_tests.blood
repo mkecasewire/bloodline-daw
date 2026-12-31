@@ -1,0 +1,116 @@
+/// Made-up songs whose parts are known.
+namespace sections
+
+priv const RATE: f64 = 11_025.0
+priv const BAR_S: f64 = 2.0
+
+priv fn random(mut state: u64) -> f64 {
+    state = state ^ (state << 13)
+    state = state ^ (state >> 7)
+    state = state ^ (state << 17)
+    (state >> 11).to_f64() / 4503599627370496.0 - 1.0
+}
+
+/// How one kind of part sounds: its chords as semitones above A and whether each is minor, the level of a chord, how many overtones
+/// it has, and the level of the drums.
+priv struct Kind { roots: Vec<(f64, bool)>, gain: f64, tones: u64, drums: f64 }
+
+priv fn kind(letter: u64) -> Kind {
+    match letter {
+        0 => Kind { roots: [(0.0, true), (8.0, false), (3.0, false), (10.0, false)], gain: 0.05, tones: 2, drums: 0.25 }
+        1 => Kind { roots: [(3.0, false), (10.0, false), (0.0, true), (8.0, false)], gain: 0.1, tones: 7, drums: 0.5 }
+        _ => Kind { roots: [(5.0, true), (2.0, false)], gain: 0.12, tones: 1, drums: 0.08 }
+    }
+}
+
+// Eight bars of four beats for each letter, at 120 beats a minute, with noise over all of it.
+priv fn song(letters: [u64], lead: f64, noise: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(((lead + letters.len().to_f64() * 8.0 * BAR_S) * RATE).to_u64(), 0.0f32)
+    let seed: u64 = 88172645463325252
+    for i in 0..out.len() { out[i] = (noise * random(mut seed)).to_f32() }
+    for p in 0..letters.len() {
+        let k = kind(letters[p])
+        for bar in 0..8u64 {
+            let start = lead + (p * 8 + bar).to_f64() * BAR_S
+            let (root, minor) = k.roots[bar % k.roots.len()]
+            for step in [0.0f64, if minor { 3.0 } else { 4.0 }, 7.0] {
+                let hz = 220.0 * std.f64.pow(2.0, (root + step) / 12.0)
+                for n in 1..k.tones + 1 {
+                    let from = (start * RATE).to_u64()
+                    for i in 0..(BAR_S * RATE).to_u64() {
+                        let t = i.to_f64() / RATE
+                        if from + i < out.len() {
+                            let edge = std.f64.min(1.0, std.f64.min(t, BAR_S - t) / 0.01)
+                            out[from + i] += (k.gain / n.to_f64() * edge * std.f64.sin(std.f64.TAU * hz * n.to_f64() * t)).to_f32()
+                        }
+                    }
+                }
+            }
+            for beat in 0..4u64 {
+                let from = ((start + 0.5 * beat.to_f64()) * RATE).to_u64()
+                for i in 0..(0.25 * RATE).to_u64() {
+                    let t = i.to_f64() / RATE
+                    let x = if beat % 2 == 0 { std.f64.sin(std.f64.TAU * 60.0 * t) * std.f64.exp(-t / 0.08) } else { random(mut seed) * std.f64.exp(-t / 0.04) }
+                    if from + i < out.len() { out[from + i] += (k.drums * x).to_f32() }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn parts(sound: [f32], bars: [f64]) -> Vec<Part> {
+    let .Some(l) = move Listener.new(RATE.to_f32()) else { assert false; return [] }
+    let at: u64 = 0
+    while at < sound.len() {
+        let to = std.num.min(at + 16384, sound.len())
+        assert l.feed(sound[at..to], [])
+        at = to
+    }
+    l.finish(bars)
+}
+
+priv fn spell(parts: [Part]) -> str { std.text.join([letter_name(p.letter) for p in parts], "") }
+
+test "a song A B A B C B with noise gives its borders within a bar and the same letters" {
+    let lead = 0.7
+    let found = parts(song([0, 1, 0, 1, 2, 1], lead, 0.02), [])
+    let _ = dbg("$found")
+    assert spell(found) == "ABABCB"
+    for i in 1..6u64 {
+        assert std.f64.abs(found[i].start - (lead + i.to_f64() * 8.0 * BAR_S)) < BAR_S
+        assert found[i].sure > GUESS
+    }
+    assert std.text.join(guess_names(found), " ") == "Verse Chorus Verse Chorus Bridge Chorus"
+}
+
+test "silence, a steady tone, steady noise and one loop throughout have no borders" {
+    let count = (60.0 * RATE).to_u64()
+    let bars = [i.to_f64() * 2.0 for i in 0..31u64]
+    assert parts(Vec.filled(count, 0.0f32), bars).is_empty()
+    assert parts([(0.3 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / RATE)).to_f32() for i in 0..count], bars).is_empty()
+    let seed: u64 = 88172645463325252
+    assert parts([(0.1 * random(mut seed)).to_f32() for _ in 0..count], bars).is_empty()
+    assert parts(song([0, 0, 0, 0], 0.0, 0.01), []).is_empty()
+}
+
+test "without a beat a change lies on a bar of the song and is a guess" {
+    let count = (48.0 * RATE).to_u64()
+    let sound = [(if i < count / 2 { 0.02 } else { 0.4 } * std.f64.sin(std.f64.TAU * 330.0 * i.to_f64() / RATE)).to_f32() for i in 0..count]
+    let found = parts(sound, [i.to_f64() * 2.0 for i in 0..25u64])
+    let _ = dbg("$found")
+    assert found.len() == 2 && found[1].start == 24.0 && found[1].sure < GUESS
+    assert parts(sound, []).is_empty()
+}
+
+test "the exports take back what makes no sense" {
+    assert sections_open(100.0) == 0
+    let h = sections_open(8000.0)
+    assert !sections_feed(h, [0.0, std.f32.NAN], [])
+    assert !sections_feed(h, [0.0, 0.0], [0.0])
+    assert sections_feed(h, [0.0, 0.0], [0.0, 0.0])
+    let out: Vec<f64> = []
+    assert sections_finish(h, [std.f64.NAN, 1.0], mut out) == 0
+    assert sections_close(h) && !sections_close(h) && sections_finish(h, [], mut out) == 0
+    assert letter_name(0) == "A" && letter_name(25) == "Z" && letter_name(27) == "AB"
+}
