@@ -56,8 +56,9 @@ pub struct PracticeEar {
 pub enum PracticeCount { Off, First, Every }
 
 /// Compares the keys of a round with its notes. Notes from `end` on belong to the next round: keys that fit them better do not count
-/// here. `beat_s` is the length of a beat in seconds and `near` how far off, in beats, a key may be.
-pub fn compare_practice(wanted: [PracticeNote], keys: [PracticeNote], end: f64, beat_s: f64, near: f64) -> PracticeRound {
+/// here. The second result keeps the keys of that next round in playing order.
+/// `beat_s` is the length of a beat in seconds and `near` how far off, in beats, a key may be.
+pub fn compare_practice(wanted: [PracticeNote], keys: [PracticeNote], end: f64, beat_s: f64, near: f64) -> (PracticeRound, Vec<PracticeNote>) {
     let out = PracticeRound {}
     // The closest pairs find each other first.
     let pairs: Vec<(f64, u64, u64)> = []
@@ -69,11 +70,11 @@ pub fn compare_practice(wanted: [PracticeNote], keys: [PracticeNote], end: f64, 
     }
     pairs.sort_by { a, b => a.0.cmp(b.0) }
     let hit: Vec<Option<f64>> = Vec.filled(wanted.len(), .None)
-    let used: Vec<bool> = Vec.filled(keys.len(), false)
+    let matched: Vec<Option<u64>> = Vec.filled(keys.len(), .None)
     for (_, i, k) in pairs {
-        if hit[i].is_some() || used[k] { continue }
+        if hit[i].is_some() || matched[k].is_some() { continue }
         hit[i] = .Some((keys[k].beat - wanted[i].beat) * beat_s)
-        used[k] = true
+        matched[k] = .Some(i)
     }
     for i in 0..wanted.len() {
         let n = wanted[i]
@@ -86,8 +87,15 @@ pub fn compare_practice(wanted: [PracticeNote], keys: [PracticeNote], end: f64, 
             .Some(_) => out.on_time += 1
         }
     }
-    for k in 0..keys.len() { if !used[k] && keys[k].beat < end { out.extra += 1 } }
-    out
+    // A matched key follows its note across the wrap. Only unassigned keys go by their own beat.
+    let kept: Vec<PracticeNote> = []
+    for k in 0..keys.len() {
+        if matched[k] is .Some(i) {
+            if wanted[i].beat >= end { kept.push(keys[k]) }
+        } else if keys[k].beat >= end { kept.push(keys[k]) }
+        else { out.extra += 1 }
+    }
+    (move out, move kept)
 }
 
 priv fn practice_near(m: Model) -> f64 {
@@ -145,29 +153,13 @@ fn Model.judge_practice(mut m: Model, apart: bool) {
         if n.start - long >= from - 0.001 { wanted.push(PracticeNote { beat: n.start - long, pitch: n.pitch }) }
         if !apart && n.start < start + near { wanted.push(PracticeNote { beat: n.start, pitch: n.pitch }) }
     }
-    let some = m.practice.ear.keys.view_of().any({ k => apart || k.beat < start })
-    let made = compare_practice(wanted, m.practice.ear.keys, if apart { p.loop_end } else { start }, 60.0 / bpm, near)
-    // A key just before the loop that hit its first note is early for the round that runs.
-    let kept: Vec<PracticeNote> = []
-    for k in m.practice.ear.keys {
-        if apart { break }
-        if k.beat >= start || (k.beat >= start - near && first_of_round(wanted, k, start, near)) { kept.push(k) }
-    }
+    let (made, kept) = compare_practice(wanted, m.practice.ear.keys, if apart { p.loop_end } else { start }, 60.0 / bpm, near)
+    if apart { kept.clear() }
+    let some = kept.len() < m.practice.ear.keys.len()
     m.practice.ear.keys = move kept
     m.practice.ear.last = if some && made.notes > 0 { .Some(move made) } else { .None }
     m.practice.ear.of = m.practice.completed_rounds
     m.stale = true
-}
-
-// Whether a key fits a note of the round that begins at `start` better than any before.
-priv fn first_of_round(wanted: [PracticeNote], k: PracticeNote, start: f64, near: f64) -> bool {
-    let best: Option<PracticeNote> = .None
-    for n in wanted {
-        if n.pitch != k.pitch || (n.beat - k.beat).abs() > near { continue }
-        if best is .Some(b) && (b.beat - k.beat).abs() <= (n.beat - k.beat).abs() { continue }
-        best = .Some(n)
-    }
-    best is .Some(b) && b.beat >= start
 }
 
 /// Judges the last round when the time for late keys is over.

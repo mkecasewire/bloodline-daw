@@ -30,10 +30,29 @@ test "a round of practice tells early, late, missed and extra notes, by millisec
     let wanted = [note_at(i.to_f64(), 60 + i) for i in 0..5i32]
     // Half a second a beat. The key on beat 3.98 belongs to the next round.
     let keys = [note_at(0.01, 60), note_at(0.9, 61), note_at(2.12, 62), note_at(2.5, 70), note_at(3.98, 64)]
-    let r = compare_practice(wanted, keys, 4.0, 0.5, 0.4)
+    let (r, kept) = compare_practice(wanted, keys, 4.0, 0.5, 0.4)
+    assert kept == [note_at(3.98, 64)]
     assert r.notes == 4 && r.on_time == 1 && r.extra == 1 && r.missed == [note_at(3.0, 63)]
     assert r.early.len() == 1 && r.early[0].0 == note_at(1.0, 61) && (r.early[0].1 - 50.0).abs() < 0.001
     assert r.late.len() == 1 && r.late[0].0 == note_at(2.0, 62) && (r.late[0].1 - 60.0).abs() < 0.001
+}
+
+test "a late practice key after the wrap counts in just one round, even by itself" {
+    // At 120 BPM, C at beat 5 and D at 7.75 shift back four beats when the loop turns.
+    let wanted = [note_at(1.0, 60), note_at(3.75, 62)]
+    for alone in [true, false] {
+        let keys: Vec<PracticeNote> = []
+        if !alone { keys.push(note_at(1.0, 60)) }
+        keys.push(note_at(4.05, 62))
+        let (first, kept) = compare_practice(wanted, keys, 4.0, 0.5, 0.4)
+        assert kept.is_empty() && first.late.len() == 1 && (first.late[0].1 - 150.0).abs() < 0.001
+        assert first.extra == 0 && first.missed.is_empty() == !alone
+        kept.push(note_at(5.0, 60))
+        kept.push(note_at(7.75, 62))
+        for key in mut kept { key.beat -= 4.0 }
+        let (second, left) = compare_practice(wanted, kept, 4.0, 0.5, 0.4)
+        assert second.on_time == 2 && second.extra == 0 && left.is_empty()
+    }
 }
 
 test "after a round of practice the panel says how it went, and the song is as before" {
