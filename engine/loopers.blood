@@ -3,7 +3,7 @@
 namespace engine
 
 /// Numbers `Engine.read_loops` writes for each looper.
-priv const LOOP_WORDS: u64 = 4
+priv const LOOP_WORDS: u64 = 6
 
 /// Gives loopers that come in later plans their memory, as many as `catalog.LOOPERS`.
 pub fn Engine.let_loops(mut e: Engine) { e.lets_loop = true }
@@ -75,8 +75,8 @@ priv fn to_bar(p: Plan, frame: f64, rate: f64) -> u64 {
     std.u64.saturating_sub(song_beat_frame(p.paces, after, rate), here)
 }
 
-/// Writes for each looper with memory its id, what it does, the seconds of its loop and the place in it, if `out` holds
-/// them all; returns the values needed. What it does is 0 empty, 1 recording, 2 playing, 3 adding or 4 stopped, and 5
+/// Writes for each looper with memory its id, what it does, the seconds of its loop, the place in it and how many
+/// layers Undo and Redo can go, if `out` holds them all; returns the values needed. What it does is 0 empty, 1 recording, 2 playing, 3 adding or 4 stopped, and 5
 /// more while it waits.
 @budget(max_heap_allocs: 0)
 pub fn Engine.read_loops(e: Engine, mut out: [f64]) -> u64 {
@@ -89,6 +89,8 @@ pub fn Engine.read_loops(e: Engine, mut out: [f64]) -> u64 {
             out[need + 1] = mode + if s.waits { 5.0 } else { 0.0 }
             out[need + 2] = s.frames.to_f64() / e.rate
             out[need + 3] = s.at.to_f64() / e.rate
+            out[need + 4] = s.back.to_f64()
+            out[need + 5] = s.forward.to_f64()
         }
         need += LOOP_WORDS
     } }
@@ -126,4 +128,83 @@ pub fn bl_loop_read(handle: u64, device: u32, at: u32, mut left: [f32], mut righ
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.read_loop(device.to_u64(), at.to_u64(), mut left, mut right).to_u32()
+}
+
+/// Presses a control of a looper past its settings; see `fx.Device.press_loop`.
+@export("bl_loop_press")
+pub fn bl_loop_press(handle: u64, device: u32, which: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in mut e.units { if u.id == device.to_u64() { return u.device.press_loop(which) } }
+    false
+}
+
+/// Hands over a page of a layer that has to leave: its device and key in `place` and 2,048 samples in `sound`. False if all may stay.
+@export("bl_loop_out")
+@budget(max_heap_allocs: 0)
+pub fn bl_loop_out(handle: u64, mut place: [u32], mut sound: [f32]) -> bool {
+    if place.len != 2 { return false }
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in mut e.units { if u.kind == catalog.LOOPER && u.device.loop_out(mut sound) is .Some(key) {
+        place[0] = u.id.to_u32()
+        place[1] = key
+        return true
+    } }
+    false
+}
+
+/// Says which page of a layer has to come back, as its device and key. False if none.
+@export("bl_loop_wants")
+@budget(max_heap_allocs: 0)
+pub fn bl_loop_wants(handle: u64, mut place: [u32]) -> bool {
+    if place.len != 2 { return false }
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in e.units { if u.kind == catalog.LOOPER && u.device.loop_wants() is .Some(key) {
+        place[0] = u.id.to_u32()
+        place[1] = key
+        return true
+    } }
+    false
+}
+
+/// Brings a page of a layer back. An empty one says that it is lost, and then that layer can no longer be reached.
+@export("bl_loop_in")
+@budget(max_heap_allocs: 0)
+pub fn bl_loop_in(handle: u64, device: u32, key: u32, sound: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in mut e.units { if u.id == device.to_u64() { return u.device.loop_in(key, sound) } }
+    false
+}
+
+/// Writes the frames of a loop, how many layers it has, a number that changes with them, and whether it plays at half speed and backwards.
+/// False while there is nothing to keep or it changes.
+@export("bl_loop_layers")
+pub fn bl_loop_layers(handle: u64, device: u32, mut out: [f64]) -> bool {
+    if out.len != 5 { return false }
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in e.units { if u.id == device.to_u64() && u.device.loop_layers() is .Some(x) {
+        out[0] = x.frames.to_f64()
+        out[1] = x.back.to_f64()
+        out[2] = x.edits.to_f64()
+        out[3] = if x.half { 1.0 } else { 0.0 }
+        out[4] = if x.backwards { 1.0 } else { 0.0 }
+        return true
+    } }
+    false
+}
+
+/// Writes a part of 1,024 frames of a loop as it was `back` layers ago, left and right in turn. Returns 0 if there is none, 1 if it is like
+/// one layer later, 2 if it is written, and 3 more than its key if the host has it.
+@export("bl_loop_page")
+pub fn bl_loop_page(handle: u64, device: u32, back: u32, part: u32, mut sound: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    for u in e.units { if u.id == device.to_u64() {
+        return match u.device.loop_page(back.to_u64(), part.to_u64(), mut sound) { .Missing => 0, .Same => 1, .Here => 2, .Away { key } => 3 + key }
+    } }
+    0
 }
