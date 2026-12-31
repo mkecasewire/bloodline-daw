@@ -229,9 +229,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
-- **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
-  Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
-  [Mixing](mixing.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
