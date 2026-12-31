@@ -121,6 +121,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
             else if m.cell_take.stage is .Waiting { m.end_cell_take() }
+            else if m.stop_waiting() { () }
             else if m.back_to_live_sets() { () }
             else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
@@ -294,8 +295,8 @@ priv fn command(mut m: Model, move msg: Msg) {
             if menu is .Track { id } { choose_track(mut m, id) }
             m.menu = menu
         }
-        .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
-        .Continue => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, m.position()) }
+        .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Marker) }
+        .Continue => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Here) }
         .Stop => {
             let at = session.beats_to_seconds(m.marker, m.bpm())
             stop(mut m, at)
@@ -665,6 +666,7 @@ pub fn app_file_saved(handle: u64, revision: u64) {
 }
 
 fn play(mut m: Model, at: f64) {
+    m.loading.waits = .None
     m.stop_step_notes()
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
@@ -675,6 +677,7 @@ fn play(mut m: Model, at: f64) {
 }
 
 priv fn stop(mut m: Model, at: f64) {
+    m.stop_waiting()
     if m.clock.playing { m.ask(STOP, 0.0) }
     m.place(at, false)
 }

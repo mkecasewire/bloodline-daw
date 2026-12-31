@@ -1128,6 +1128,7 @@ app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
+app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
 app_plugin_settings(h, device: u32, json: [u8]) -> bool     what automation can move: a list of { id, name, value }
 app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the plugin writes 1,001 values of a setting, evenly from 0 to 1
@@ -2306,6 +2307,22 @@ of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` t
 the range and writes an edit list that skips the rest. A picture that is on screen at the start gets the start as its time,
 because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the M4A or
 WAV file that the export made anyway: AAC goes into an MP4, uncompressed sound into a MOV.
+
+## Play waits
+
+Until its plugins are open and its recordings are in the engine, a song sounds wrong. So the transport waits (`Model.start` in
+`app/loading.blood`): with something left to load, Play, Continue and the Play of a controller only note where to start, and the
+last `app_loading` starts the song. Pressed again it starts at once. Launcher cells, recording and the panels that play a
+part of the song do not wait.
+
+`web/song-loading.js` looks every 100 ms while something loads, and gives up what has not moved for 40 seconds. What counts:
+
+- `pluginTracks.loading()`: the plugins of tracks that have no sound with them yet. A change of a track that has one does not count, nor
+  do plugins that are missing, refused or crashed. Without a companion there are none.
+- `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
+  sent first.
+- The search for the companion of a page that was paired before, for two seconds at most.
+- The plan that has what became ready last. It goes to the engine before Play does.
 
 ## Plugins on tracks
 
