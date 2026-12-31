@@ -103,7 +103,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
   **Change all…** and **Quantise all** take every open clip, the strip under the notes shows them all, and one undo
-  takes a change back. Takes that do not show stay as they are. [Edit notes](app) See [Writing notes](notes.md).
+  takes a change back. [Edit notes](app) See [Writing notes](notes.md).
 - **Stretch and shape notes by hand.** Drag the right edge of selected notes to play them in half or twice the time.
   The buttons above draw a crescendo or a swell, and split and join notes. [Stretch notes…](app) See [Writing
   notes](notes.md).
