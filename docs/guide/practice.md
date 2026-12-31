@@ -52,5 +52,5 @@ your best results.
 
 Closing **Train your ears…** takes its effects and loop out again.
 
-Closing **Practise…** (or pressing **Esc**) puts the original [tempo](words.md#tempo), loop and track mute/solo/[gain](words.md#gain) settings back.
+Closing **Practise…** (or pressing **Esc**) puts the original [tempo](words.md#tempo), loop and track mute/solo/[gain](words.md#gain) settings back. What you change meanwhile with a MIDI controller, such as a fader, [mute](words.md#mute) or a knob, stays.
 Practice settings stay out of autosaves and undo history. Recording is off while practising so takes stay at the song's real speed.

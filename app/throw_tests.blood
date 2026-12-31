@@ -14,10 +14,12 @@ test "a pad, the key X and the button hold Throw, and it ends with the last of t
     let (r, of) = throw_rig()
     assert effect_group(catalog.THROW) == "More"
     assert r.m.control_gesture(4, 15, 0, 0.0) && throws(r)
+    assert !r.m.control_gesture(4, 17, 0, 0.0)
     r.key(0, 120.0)
+    assert r.m.control_gesture(4, 17, 0, 0.0)
     assert r.m.control_gesture(4, 16, 0, 0.0) && throws(r)
     assert !r.m.control_gesture(4, 16, 0, 0.0)
-    assert r.m.control_gesture(4, 16, 1, 0.0) && !throws(r)
+    assert r.m.control_gesture(4, 16, 1, 0.0) && !throws(r) && !r.m.control_gesture(4, 17, 0, 0.0)
     r.redraw()
     let (x, y, w, h) = r.controls("Hold to throw")[0]
     r.press(0, x + w / 2.0, y + h / 2.0)

@@ -1,7 +1,340 @@
-/// The face of Bloodsynth in its window. See `face.blood`.
+/// The face of Bloodsynth in its window, after the Forge that it came with: the sounds at the left, a large curve of the chosen one in the
+/// middle, and its settings below. See `face.blood`. The look is that of Bloodsynth's own Forge (MIT, (c) 2026 The Emonad Foundation).
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const BLOODSYNTH_FACE: (f64, f64) = (900.0, 560.0)
+pub const BLOODSYNTH_FACE: (f64, f64) = (1000.0, 660.0)
 
-pub fn draw_bloodsynth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const FORGE: u32 = 0x0B0B0E
+priv const FORGE_SIDE: u32 = 0x121217
+priv const FORGE_PANEL: u32 = 0x1A1A21
+priv const FORGE_BUTTON: u32 = 0x25252D
+priv const FORGE_HOVER: u32 = 0x33333D
+priv const FORGE_GRID: u32 = 0x2A2A33
+priv const FORGE_CHOSEN: u32 = 0x4A2C24
+priv const FORGE_SALMON: u32 = 0xF39C7B
+priv const FORGE_SHADE: u32 = 0x4E352E
+priv const FORGE_MINT: u32 = 0x8FD6C6
+priv const FORGE_INK: u32 = 0xF1EEEA
+priv const FORGE_DIM: u32 = 0xA9A6AD
+
+priv const FORGE_ROWS: u64 = 17
+priv const FORGE_ROW_H: f64 = 26.0
+priv const FORGE_LIST_W: f64 = 216.0
+priv const FORGE_X: f64 = 256.0
+priv const FORGE_W: f64 = 728.0
+priv const FORGE_CURVE_H: f64 = 262.0
+
+// The curve is worked out from a note of the instrument itself, as long as this.
+priv const FORGE_RATE: f64 = 24000.0
+// For the wave, for how the note comes and goes, and for the overtones.
+priv const FORGE_FRAMES: [u64; 3] = [7680, 24576, 10752]
+priv const FORGE_COLUMNS: u64 = 180
+
+/// What the list in the window shows. It is part of the view: neither saved nor undone.
+pub struct ForgeView {
+    field: ui.TextField = ui.TextField {}
+    stars: bool = false
+    /// The page of the list, for as long as this sound plays. Otherwise it shows the sound by itself.
+    page: Option<(u32, u64)> = .None
+    /// The track and sound of the last Listen click, kept across dock restores for pinned windows.
+    listen: Option<(u32, u32)> = .None
+}
+
+pub enum ForgeMsg {
+    Typed { change: ui.FieldChange }
+    Clear
+    /// Only the favourites, or all.
+    Stars
+    Page { page: u64 }
+    /// Makes a sound a favourite, or no longer. They are those of "Find a sound".
+    Star { sound: u32 }
+}
+
+/// Handles a message of the list.
+pub fn Model.on_forge(mut m: Model, move msg: ForgeMsg) {
+    match move msg {
+        .Typed { change } => { let _ = m.forge.field.apply_change(change); m.forge.page = .None }
+        .Clear => { m.forge.field = ui.TextField {}; m.forge.page = .None }
+        .Stars => { m.forge.stars = !m.forge.stars; m.forge.page = .None }
+        .Page { page } => if m.open_bloodsynth() is .Some((_, sound)) { m.forge.page = .Some((sound, page)) }
+        .Star { sound } => m.toggle_sound_star(forge_sound_of(sound))
+    }
+}
+
+priv fn forge_sound_of(sound: u32) -> SoundOf { .Factory { kind: catalog.BLOODSYNTH, index: sound } }
+
+// A line of the list: the name of a family, or a sound.
+@derive(Copy, Eq)
+priv enum ForgeLine { Family { family: u64 }, Sound { sound: u32 } }
+
+/// The sounds that fit the search and the favourites, each family below its name.
+fn Model.forge_lines(m: Model) -> Vec<ForgeLine> {
+    let words = [w.clone() for w in std.text.lower(m.forge.field.value).split(" ") if !w.is_empty()]
+    let out: Vec<ForgeLine> = []
+    let last = 99u64
+    for sound in built_bloodsynth() {
+        let family = sound.to_u64() / 10
+        if m.forge.stars && !m.browse.stars.contains(code_of(forge_sound_of(sound))) { continue }
+        let text = std.text.lower("${catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].name} ${catalog.BLOODSYNTH_FAMILIES[family]}")
+        if !words.view_of().all({ w => text.contains(w) }) { continue }
+        // A family that goes on begins a page with its name again.
+        if family != last || out.len() % FORGE_ROWS == 0 {
+            // No name alone at the end of a page.
+            if out.len() % FORGE_ROWS == FORGE_ROWS - 1 { out.push(.Family { family: 99 }) }
+            out.push(.Family { family })
+        }
+        last = family
+        out.push(.Sound { sound })
+    }
+    out
+}
+
+pub fn draw_bloodsynth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.heard(x)
+    let sound = m.bloodsynth_sound(x)
+    let (w, h) = BLOODSYNTH_FACE
+    block(mut v, 0.0, 0.0, w, h, rgb(FORGE))
+    block(mut v, 0.0, 40.0, 240.0, h - 40.0, rgb(FORGE_SIDE))
+    block(mut v, 240.0, 40.0, 1.0, h - 40.0, rgb(FORGE_GRID))
+    picture(mut v, "rail-forge-1", 0, 0.0, 0.0, w, 40.0)
+    write(mut v, "Forge", 60.0, 9.0, 200.0, 22.0, FORGE_INK, ui.Font.sized(17.0, ui.FACE_SEMIBOLD))
+    let of: view catalog.BloodsynthSound = catalog.BLOODSYNTH_SOUNDS[sound.to_u64()]
+    write(mut v, "No. ${sound + 1}  ${catalog.BLOODSYNTH_FAMILIES[sound.to_u64() / 10]}", FORGE_X, 50.0, 400.0, 14.0, FORGE_DIM, ui.Font.sized(11.0, 0))
+    write(mut v, of.name, FORGE_X, 65.0, 500.0, 28.0, FORGE_INK, ui.Font.sized(22.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Way to play", FORGE_X, 560.0, 200.0, 14.0, FORGE_DIM, ui.Font.sized(11.0, 0))
+    // Every text of the ground stands before the first part: what comes after one is not painted.
+    forge_credit(mut v)
+    at_place(mut v, 1, 12.0, 52.0) { mut v => forge_list(mut v, m, x.id, sound) }
+    at_place(mut v, 2, 884.0, 56.0) { mut v =>
+        forge_button(mut v, "listen", "Listen", !m.clock.playing, 100.0, 30.0, Msg.Instrument { msg: .Bloodsynth { msg: .Listen } })
+    }
+    let tab = if m.dock is .Some(d) { std.num.min(d.page, 2) } else { 0 }
+    at_place(mut v, 3, FORGE_X, 102.0) { mut v => v.row("tabs", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+        let names: [str; 3] = ["Wave", "Volume", "Overtones"]
+        for i in 0..3u64 { v.col_ix(i, ui.Box {}) { mut v =>
+            forge_button(mut v, "tab", names[i], i == tab.to_u64(), 238.0, 26.0, Msg.Instrument { msg: .Page { page: i } })
+            v.describe(if i == tab.to_u64() { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "What the curve shows")
+        } }
+    } }
+    at_place(mut v, 4, FORGE_X, 136.0) { mut v => forge_curve(mut v, now, sound, tab) }
+    let large: [(u32, str)] = [(catalog.BLOODSYNTH_BRIGHT, "Bright"), (catalog.BLOODSYNTH_WARM, "Warm"), (catalog.BLOODSYNTH_TIGHT, "Tight"), (catalog.BLOODSYNTH_GRIT, "Grit"), (catalog.BLOODSYNTH_PUNCH, "Punch")]
+    for i in 0..large.len() {
+        let (index, name) = large[i]
+        at_place(mut v, 10 + i, FORGE_X + 100.0 * i.to_f64(), 412.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-forge-64", 88.0, 100.0, FORGE_INK) }
+    }
+    at_place(mut v, 20, 772.0, 412.0) { mut v => forge_slider(mut v, m, x, catalog.BLOODSYNTH_DYNAMICS, FORGE_MINT) }
+    at_place(mut v, 21, 772.0, 474.0) { mut v => forge_slider(mut v, m, x, catalog.BLOODSYNTH_LEVEL, FORGE_SALMON) }
+    at_place(mut v, 22, FORGE_X, 580.0) { mut v => forge_ways(mut v, m, now) }
+}
+
+// The parts
+
+// A dark button, in salmon while it is on.
+priv fn forge_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, w: f64, h: f64, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on { FORGE_CHOSEN } else { FORGE_BUTTON })), hover_bg: .Some(rgb(if on { FORGE_CHOSEN } else { FORGE_HOVER })), pressed_bg: .Some(rgb(FORGE_HOVER))
+        border_w: 1.0, border: .Some(rgb(if on { FORGE_SALMON } else { FORGE_HOVER })), color: .Some(rgb(if on { FORGE_SALMON } else { FORGE_INK })), radius: 4.0, pad: ui.Insets.zero()
+        font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+    })
+    v.button_box(key, label, px(w), px(h), style, move msg)
+}
+
+priv fn forge_list(mut v: ui.View<Msg>, m: Model, id: u32, now: u32) {
+    let lines = m.forge_lines()
+    let pages = std.num.max(1, rows_of(lines.len(), FORGE_ROWS))
+    let own = (lines.view_of().find_index({ l => l == ForgeLine.Sound { sound: now } }) ?? 0) / FORGE_ROWS
+    let page = std.num.min(if m.forge.page is .Some((sound, page)) && sound == now { page } else { own }, pages - 1)
+    v.col("list", ui.Box { w: px(FORGE_LIST_W), gap: 6.0 }) { mut v =>
+        v.row("find", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+            v.stack("search", ui.Box { w: px(120.0), h: px(26.0) }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(rgb(FORGE_BUTTON)), border_w: 1.0, border: .Some(rgb(FORGE_HOVER)), color: .Some(rgb(FORGE_INK)), radius: 4.0, pad: ui.Insets.xy(8.0, 0.0) })
+                v.text_field("text", "Search the sounds of Bloodsynth", m.forge.field, ui.FieldSpec { h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| Msg.Forge { msg: .Typed { change } })
+                if !m.forge.field.value.is_empty() { v.on_key(.Escape, ui.Mods {}, Msg.Forge { msg: .Clear }) }
+                else { v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, "Find a sound", 9.0, 5.0, 100.0, 15.0, FORGE_DIM, ui.Font.sized(12.0, 0))
+                } }
+            }
+            forge_button(mut v, "stars", "\u{2605} Favourites", m.forge.stars, 90.0, 26.0, Msg.Forge { msg: .Stars })
+            v.describe(if m.forge.stars { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Only your favourites")
+        }
+        v.col("rows", ui.Box { w: px(FORGE_LIST_W), h: px(FORGE_ROWS.to_f64() * FORGE_ROW_H) }) { mut v =>
+            if lines.is_empty() { write(mut v, if m.forge.stars { "No favourites yet. Click a star." } else { "No sound has these words." }, 4.0, 8.0, FORGE_LIST_W, 15.0, FORGE_DIM, ui.Font.sized(12.0, 0)) }
+            for i in page * FORGE_ROWS..std.num.min(lines.len(), (page + 1) * FORGE_ROWS) { match lines[i] {
+                .Family { family } => v.stack_at("family", i, ui.Box { h: px(FORGE_ROW_H) }) { mut v =>
+                    if family < catalog.BLOODSYNTH_FAMILIES.len() { write(mut v, catalog.BLOODSYNTH_FAMILIES[family], 4.0, 8.0, FORGE_LIST_W - 8.0, 14.0, FORGE_DIM, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+                }
+                .Sound { sound } => v.row_at("sound", sound.to_u64(), ui.Box { h: px(FORGE_ROW_H) }) { mut v => forge_row(mut v, m, id, sound, sound == now) }
+            } }
+        }
+        v.row("pages", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+            forge_button(mut v, "earlier", "Earlier", false, 66.0, 26.0, Msg.Forge { msg: .Page { page: (page + pages - 1) % pages } })
+            v.stack("where", ui.Box { w: px(72.0), h: px(26.0) }) { mut v => write(mut v, "${page + 1} of $pages", 0.0, 6.0, 72.0, 14.0, FORGE_DIM, ui.Font.aligned(11.0, 0, .Center)) }
+            forge_button(mut v, "more", "More", false, 66.0, 26.0, Msg.Forge { msg: .Page { page: (page + 1) % pages } })
+        }
+    }
+}
+
+priv fn forge_row(mut v: ui.View<Msg>, m: Model, id: u32, sound: u32, on: bool) {
+    let name = catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].name
+    let starred = m.browse.stars.contains(code_of(forge_sound_of(sound)))
+    for (key, label, w) in [("press", name.clone(), FORGE_LIST_W - 28.0), ("star", if starred { "\u{2605}" } else { "\u{2606}" }, 28.0)] {
+        let pick = key == "press"
+        let ink = if pick && on || !pick && starred { FORGE_SALMON } else if pick { FORGE_INK } else { FORGE_DIM }
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { FORGE_CHOSEN } else { FORGE_SIDE })), hover_bg: .Some(rgb(FORGE_HOVER)), pressed_bg: .Some(rgb(FORGE_HOVER)), corners: .Sharp, color: .Some(rgb(ink))
+            pad: ui.Insets { left: if pick { 10.0 } else { 0.0 }, top: 0.0, right: 0.0, bottom: 0.0 }, font: ui.Font.aligned(if pick { 12.0 } else { 15.0 }, if on { ui.FACE_SEMIBOLD } else { 0 }, if pick { .Left } else { .Center })
+        })
+        if pick {
+            v.button_box("press", label, px(w), px(FORGE_ROW_H - 1.0), style, Msg.Instrument { msg: .Bloodsynth { msg: .Pick { sound } } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Sound")
+            v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BLOODSYNTH_SOUND }) })
+        } else {
+            v.button_box("star", label, px(w), px(FORGE_ROW_H - 1.0), style, Msg.Forge { msg: .Star { sound } })
+            v.describe(pressed(starred), "Favourite: $name")
+        }
+    }
+}
+
+// Who made the sounds and the look, with the way to them and to their licence.
+priv fn forge_credit(mut v: ui.View<Msg>) {
+    write(mut v, "Sounds and look from Bloodsynth", 16.0, 588.0, 220.0, 14.0, FORGE_DIM, ui.Font.sized(11.0, 0))
+    write(mut v, "by The Emonad Foundation", 16.0, 603.0, 220.0, 14.0, FORGE_DIM, ui.Font.sized(11.0, 0))
+    at_place(mut v, 30, 12.0, 624.0) { mut v => v.row("links", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+        forge_button(mut v, "source", "Open Bloodsynth", false, 134.0, 24.0, Msg.Instrument { msg: .Source { page: 0 } })
+        forge_button(mut v, "licence", "Licence", false, 76.0, 24.0, Msg.Instrument { msg: .Source { page: 1 } })
+    } }
+}
+
+priv fn forge_ways(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let id = x.id
+    let way = m.value_now(x, catalog.BLOODSYNTH_ARTICULATION)
+    let turns = m.value_now(x, catalog.BLOODSYNTH_ROUND_ROBIN) != 0.0
+    v.row("ways", ui.Box { h: px(30.0), gap: 6.0 }) { mut v =>
+        for i in 0..catalog.BLOODSYNTH_ARTICULATIONS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+            let on = way == i.to_f64()
+            forge_button(mut v, "way", catalog.BLOODSYNTH_ARTICULATIONS[i], on, 119.0, 30.0, Msg.Device { msg: .Set { index: catalog.BLOODSYNTH_ARTICULATION, value: i.to_f64() } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Articulation")
+            v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BLOODSYNTH_ARTICULATION }) })
+        } }
+        v.rect("space", ui.Box { w: px(10.0) })
+        forge_button(mut v, "turns", "Round robin", turns, 212.0, 30.0, Msg.Device { msg: .Set { index: catalog.BLOODSYNTH_ROUND_ROBIN, value: if turns { 0.0 } else { 1.0 } } })
+        v.describe(pressed(turns), "Round robin")
+        v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BLOODSYNTH_ROUND_ROBIN }) })
+    }
+}
+
+// A slider that lies on its side, 212 wide: its name, its number and a line. It is dragged sideways and otherwise turns as a knob does.
+priv fn forge_slider(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, colour: u32) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let value = m.value_now(x, index)
+    let at = std.f64.clamp(travel_of(p, value), 0.0, 1.0)
+    v.stack_at("slider", index.to_u64(), ui.Box { w: px(212.0), h: px(52.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 212.0, 52.0, rgb(FORGE_PANEL))
+        write(mut v, p.name, 12.0, 9.0, 120.0, 15.0, FORGE_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, said_value(m.prefs.notes, x, index, p, value), 120.0, 9.0, 80.0, 15.0, colour, ui.Font.aligned(12.0, 0, .Right)) }
+        block(mut v, 12.0, 35.0, 188.0, 3.0, rgb(FORGE_HOVER))
+        block(mut v, 12.0, 35.0, 188.0 * at, 3.0, rgb(colour))
+        block(mut v, 12.0 + std.f64.round(180.0 * at), 32.0, 8.0, 9.0, rgb(colour))
+        // As `turning`, but sideways, and with the number above the line.
+        let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
+        let clear = invisible(mut v)
+        v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+        describe_slider_about(mut v, at, said_value(m.prefs.notes, x, index, p, value), m.about(.Some(.Setting { id, index })))
+        for fine in [false, true] { for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+            v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+        } }
+        v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+        v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Left, clicks: 1 } && e.y < 26.0 && e.x > 120.0 { return .Send(Msg.Edit { what }) }
+            pointer(m, e, .Handle { id, across: .Some(index), up: .None })
+        })
+        typing_field(mut v, m, x, p, index, 8.0, 212.0)
+    }
+}
+
+// The curve
+
+/// The beginning of a note of the instrument as it is set, struck at the home key of its sound. Empty if it does not sound.
+priv fn forge_note(p: [f64], key: u32, frames: u64) -> Vec<f32> {
+    let .Some(i) = bloodsynth.Instrument.new(FORGE_RATE.to_f32()) else { return [] }
+    for k in 0..p.len() { let _ = i.set(k.to_u32(), if catalog.BLOODSYNTH_PARAMS[k].whole { std.f64.round(p[k]) } else { p[k] }) }
+    let _ = i.set(catalog.BLOODSYNTH_LEVEL, 1.0)
+    if !i.press(key, key.to_f64(), 0.8, false) { return [] }
+    let left = Vec.filled<f32>(frames, 0.0)
+    let right = Vec.filled<f32>(frames, 0.0)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(frames, at + 128)
+        if !i.render(mut left[at..end], mut right[at..end]) { return [] }
+        at = end
+    }
+    for k in 0..frames { left[k] += right[k] }
+    left
+}
+
+/// What the curve shows as heights from -1 to 1: three cycles of the wave (0), how the note comes and goes (1), or its overtones from low to high (2).
+priv fn forge_heights(p: [f64], key: u32, what: u32) -> Vec<f64> {
+    let frames = FORGE_FRAMES[what.to_u64()]
+    let note = forge_note(p, key, frames)
+    let out = Vec.filled<f64>(FORGE_COLUMNS, 0.0)
+    if note.is_empty() { return out }
+    if what == 0 {
+        let cycle = FORGE_RATE / (440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0))
+        // Past the attack, where the wave comes up through zero.
+        let first: u64 = 3600
+        for i in 3600..6000u64 { if note[i - 1] < 0.0 && note[i] >= 0.0 { first = i; break } }
+        for k in 0..FORGE_COLUMNS {
+            let at = first.to_f64() + 3.0 * cycle * k.to_f64() / (FORGE_COLUMNS - 1).to_f64()
+            let i = std.num.min(frames - 2, at.to_u64())
+            let part = std.f64.clamp(at - i.to_f64(), 0.0, 1.0)
+            out[k] = note[i].to_f64() * (1.0 - part) + note[i + 1].to_f64() * part
+        }
+    } else if what == 1 {
+        let each = frames / FORGE_COLUMNS
+        for k in 0..FORGE_COLUMNS { for i in k * each..(k + 1) * each { out[k] = std.f64.max(out[k], note[i].to_f64().abs()) } }
+    } else {
+        let size: u64 = 8192
+        let re = [(note[2400 + i].to_f64() * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / size.to_f64()))).to_f32() for i in 0..size]
+        let im = Vec.filled<f32>(size, 0.0)
+        audio.fft_radix2_inplace(mut re, mut im, size)
+        // From 40 Hz to 11 kHz, each octave as wide as the next.
+        let bins = [(40.0 * std.f64.pow(11000.0 / 40.0, k.to_f64() / FORGE_COLUMNS.to_f64()) / FORGE_RATE * size.to_f64()).to_u64() for k in 0..FORGE_COLUMNS + 1]
+        for k in 0..FORGE_COLUMNS {
+            for i in bins[k]..std.num.max(bins[k] + 1, bins[k + 1]) { out[k] = std.f64.max(out[k], std.f64.sqrt(re[i].to_f64() * re[i].to_f64() + im[i].to_f64() * im[i].to_f64())) }
+        }
+    }
+    let top = 1e-9f64
+    for x in out { top = std.f64.max(top, x.abs()) }
+    for x in mut out { x = if what == 2 { std.f64.max(0.0, 1.0 + std.f64.log10(std.f64.max(1e-9, x / top)) / 3.0) } else { x / top } }
+    out
+}
+
+// It is worked out again only when the sound or something that shapes it changes.
+priv fn forge_curve(mut v: ui.View<Msg>, x: session.Device, sound: u32, what: u32) {
+    let (w, h) = (FORGE_W, FORGE_CURVE_H)
+    let p = x.params.clone()
+    p[catalog.BLOODSYNTH_SOUND.to_u64()] = sound.to_f64()
+    let stamp = mix(mix(3, what.to_u64()), if x.on { 1 } else { 0 })
+    for i in 0..catalog.BLOODSYNTH_LEVEL { stamp = mix(stamp, p[i.to_u64()].to_bits()) }
+    v.stack("curve", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        if v.begin_memo("curve", stamp) is .Some(memo) {
+            v.stack("still", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                block(mut v, 0.0, 0.0, w, h, rgb(FORGE_PANEL))
+                for i in 0..9 { block(mut v, 12.0 + 88.0 * i.to_f64(), 10.0, 1.0, h - 20.0, rgb(FORGE_GRID)) }
+                for i in 0..5 { block(mut v, 12.0, 10.0 + std.f64.round((h - 21.0) / 4.0 * i.to_f64()), w - 24.0, 1.0, rgb(FORGE_GRID)) }
+                let heights = forge_heights(p, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key, what)
+                let foot = if what == 0 { h / 2.0 } else { h - 12.0 }
+                let high = if what == 0 { h / 2.0 - 16.0 } else { h - 30.0 }
+                let points = [(14.0 + (w - 28.0) * k.to_f64() / (FORGE_COLUMNS - 1).to_f64(), foot - high * tame(heights[k], -1.0)) for k in 0..FORGE_COLUMNS]
+                for (across, y) in points { block(mut v, across - 1.0, std.f64.min(y, foot), 2.0, std.f64.max(1.0, (y - foot).abs()), rgb(FORGE_SHADE)) }
+                v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on { FORGE_SALMON } else { FORGE_DIM }) })
+            }
+            v.end_memo(move memo)
+        }
+    }
+}

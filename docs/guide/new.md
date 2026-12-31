@@ -21,6 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
+- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
+  while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
+
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
@@ -825,8 +828,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Turn one voice into a crowd.** The new effect **Crowd** makes a choir, a gang that shouts or a whole stadium of one
   voice, clap or stamp. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
-- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
-  while the song plays. **By itself** catches the end of each phrase. See [Mix and master](mixing.md).
 - **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
   down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
   more** in **Effects**. See [Each effect in detail](each-effect.md).

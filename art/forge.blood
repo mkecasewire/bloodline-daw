@@ -1,0 +1,78 @@
+/// A knob of dark iron with a salmon light and a rail of blackened metal, for the window of Bloodsynth.
+/// Part 0 is the knob, straight from above: frame 0 points to the lower left, frame 63 to the lower right, and the light stays where it is.
+/// Part 1 is the rail over a face, with a screw at each end.
+namespace bloodshot.forge
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+
+priv const FRAMES: u64 = 64
+
+@derive(Copy)
+pub struct Bench { priv rail: bool, priv grip: bloodshot.MeshId, priv cap: bloodshot.MeshId, priv line: bloodshot.MeshId, priv card: bloodshot.MeshId, priv plate: bloodshot.MeshId, priv screw: bloodshot.MeshId, priv slot: bloodshot.MeshId }
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("part", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let step = std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5)
+            let turn = (135.0 - 270.0 * step / (FRAMES.to_f32() - 1.0)) * std.f32.PI / 180.0
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 14.0, 0.0), v(0.0, 0.0, 0.0), 13.2, 0.24, 1.38, 22.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 64u32, bounces: 5u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: v(0.32, 0.33, 0.36), exposure: 1.0
+            })
+            let still = bloodshot.Transform3D {}
+            let body = bloodshot.Material3D { albedo: v(0.10, 0.10, 0.11), metallic: 1.0, roughness: 0.42 }
+            let mark = bloodshot.Material3D { albedo: v(0.9, 0.3, 0.2), metallic: 0.0, roughness: 0.5, emission: v(1.5, 0.42, 0.26) }
+            let up = v(0.0, 0.0, -1.0)
+            stage.scene3d.instance(r.plate, still, bloodshot.Material3D { albedo: v(0.13, 0.12, 0.12), metallic: 1.0, roughness: 0.45 })
+            if r.rail {
+                let steel = bloodshot.Material3D { albedo: v(0.55, 0.55, 0.56), metallic: 1.0, roughness: 0.3 }
+                for x in [-28.4f32, 28.4] {
+                    stage.scene3d.instance(r.screw, bloodshot.Transform3D.at(v(x, 0.0, 0.0)), steel)
+                    stage.scene3d.instance(r.slot, bloodshot.Transform3D.at(v(x, 0.0, 0.0)).yaw(0.12 * x), bloodshot.Material3D { albedo: v(0.02, 0.02, 0.02), roughness: 0.8 })
+                }
+                stage.scene3d.area_light(r.card, v(-11.0, 5.5, -3.0), v(-9.0, 0.0, 0.0), up, 16.0, 1.6, v(900.0, 870.0, 830.0))
+                stage.scene3d.area_light(r.card, v(17.0, 6.0, 3.0), v(15.0, 0.0, 0.0), up, 9.0, 1.2, v(240.0, 270.0, 330.0))
+                return
+            }
+            let pose = still.yaw(turn)
+            stage.scene3d.instance(r.grip, pose, body)
+            stage.scene3d.instance(r.cap, pose, bloodshot.Material3D { albedo: v(0.20, 0.19, 0.19), metallic: 1.0, roughness: 0.34 })
+            stage.scene3d.instance(r.line, pose, mark)
+            stage.scene3d.area_light(r.card, v(-2.6, 5.2, -3.4), v(0.0, 0.4, 0.0), up, 2.6, 2.0, v(230.0, 222.0, 208.0))
+            stage.scene3d.area_light(r.card, v(4.0, 3.0, 2.4), v(0.0, 0.4, 0.0), up, 0.8, 3.0, v(60.0, 72.0, 92.0))
+        }
+    }
+}
+
+priv fn film(n: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let grip = [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 0.12), p(0.98, 0.52), p(0.94, 0.63), p(0.88, 0.66), p(0.80, 0.66)]
+    let line = bloodshot.Mesh3D {}
+    line.push_beveled_aabb(v(-0.05, 0.655, -0.76), v(0.05, 0.735, -0.26), 0.015, 3)
+    let plate = bloodshot.Mesh3D {}
+    if n == 0 { plate.push_box(v(-6.0, -0.2, -6.0), v(6.0, 0.0, 6.0), 1.0) } else { plate.push_beveled_aabb(v(-29.6, -0.4, -1.08), v(29.6, 0.0, 1.08), 0.09, 4) }
+    let slot = bloodshot.Mesh3D {}
+    slot.push_beveled_aabb(v(-0.34, 0.05, -0.05), v(0.34, 0.125, 0.05), 0.01, 2)
+    let bench = Bench {
+        rail: n != 0
+        grip: g.add(bloodshot.Mesh3D.lathe_scalloped(grip, [0.0, 0.0, 0.02, 0.03, 0.03, 0.012, 0.0], bloodshot.ScallopOptions { segments: 288u32, flutes: 16u32 }))
+        cap: g.add(bloodshot.Mesh3D.lathe([p(0.82, 0.60), p(0.80, 0.70), p(0.76, 0.72), p(0.70, 0.70), p(0.3, 0.66), p(0.0, 0.655)], 144))
+        line: g.add(line), card: g.add(bloodshot.Mesh3D.panel()), plate: g.add(plate), slot: g.add(slot)
+        screw: g.add(bloodshot.Mesh3D.lathe([p(0.46, 0.0), p(0.45, 0.07), p(0.38, 0.115), p(0.0, 0.12)], 64))
+    }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1100))
+    bloodshot.Scene<Bench> { title: "Forge", duration_ns: bloodshot.ms(1100), rig: move bench, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "part", domain: .Look, initial: 0.0, min: 0.0, max: 1.0, help: "0 the knob, 1 the rail" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}
