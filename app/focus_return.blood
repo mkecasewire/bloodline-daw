@@ -55,6 +55,9 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
 priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }
 
 priv const ESCAPE_KEY: i32 = 27
+priv const TAB_KEY: i32 = 9
+// `ROLE.textField` of `web/blood-ui/abi.js`.
+priv const TEXT_FIELD: u8 = 8
 
 // Keeps how a person got to where the keyboard is. Returns whether Space does something else now.
 priv fn Openings.note_way(mut o: Openings, press: bool, kind: u32, key: i32) -> bool {
@@ -62,7 +65,7 @@ priv fn Openings.note_way(mut o: Openings, press: bool, kind: u32, key: i32) -> 
     if kind == ui.engine.EV_DOWN {
         o.by_click = true
         o.space_plays = false
-    } else if press || kind == ui.engine.EV_KEY && (key == 9 || key == 13) {
+    } else if press || kind == ui.engine.EV_KEY && key == TAB_KEY {
         o.by_click = false
         o.space_plays = false
     } else if kind == ui.engine.EV_KEY && key == ESCAPE_KEY { o.space_plays = o.by_click }
@@ -90,6 +93,8 @@ priv fn under_pointer(all: [ui.engine.A11yNode], x: f32, y: f32) -> u64 {
 
 // Whether a control is on the screen and can take the focus.
 priv fn is_there(all: [ui.engine.A11yNode], id: u64) -> bool { all.any({ n => n.id == id && n.flags & ui.DISABLED == 0 }) }
+
+priv fn is_field(all: [ui.engine.A11yNode], id: u64) -> bool { all.any({ n => n.id == id && n.role == TEXT_FIELD }) }
 
 // The closest controls around one, by their middles.
 priv fn neighbours(all: [ui.engine.A11yNode], id: u64) -> Vec<u64> {
@@ -131,14 +136,14 @@ priv fn Openings.opening_of(o: Openings, before: [ui.engine.A11yNode], after: [u
     .None
 }
 
-// The control that gets the focus back.
+// The control that gets the focus back. After a click it is no text field, where the next keys would be typed instead of doing their job.
 priv fn Openings.way_back(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) -> Option<u64> {
     let .Some(i) = o.opening_of(before, after, from) else { return .None }
     let path = o.list[i].path.clone()
     o.list = [x.clone() for x in o.list[..i]]
     for x in path {
-        if is_there(after, x.id) { return .Some(x.id) }
-        for id in x.near { if is_there(after, id) { return .Some(id) } }
+        if is_there(after, x.id) { return if o.by_click && is_field(after, x.id) { .None } else { .Some(x.id) } }
+        for id in x.near { if is_there(after, id) && !(o.by_click && is_field(after, id)) { return .Some(id) } }
     }
     .None
 }
