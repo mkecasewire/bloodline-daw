@@ -1011,6 +1011,8 @@ const CALLS = {
     app_live_track: ['h'],
     app_plugin_outputs: ['h', 'id', 'names'],
     app_video: ['h', 'out8'],
+    app_sing_guides: ['h', 'out8'],
+    app_sing_practise: ['h', 'time'],
     app_video_put: ['h', 'text', 'time'],
     app_video_start: ['h', 'text'],
     app_video_covers: ['h'],

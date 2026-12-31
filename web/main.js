@@ -2340,7 +2340,13 @@ function perform(effect, argument) {
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
-    case EFFECT.tuner: return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
+    case EFFECT.tuner:
+      if (!argument) return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
+      return settle(arrive(() => import('./sing-pitch.js')).then(({ openSinging }) => openSinging({
+        ui, store, track: argument - 1, input: inputSettings(), context: audio.context(),
+        current: () => ui?.handle,
+        transport: () => ({ playing: heardPlaying, position: songPosition + (heardPlaying ? audio.clock().currentTime - songSeen : 0) }),
+      })))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
