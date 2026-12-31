@@ -89,6 +89,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
 /// Switches the computer keys between notes and shortcuts.
 pub fn Model.use_keys(mut m: Model, on: bool) {
     if on && m.chord_pads.on { m.use_pads(false) }
+    if on { m.use_gamepad(false) }
     m.live_play.on = on
     m.ask(USE_KEYS, if on { 1.0 } else { 0.0 })
     m.tell_late()

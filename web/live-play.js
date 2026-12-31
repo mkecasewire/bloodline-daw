@@ -292,6 +292,10 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
+    /** Takes MIDI messages of something that is not a MIDI device, as `hear` in note-input.js, and lets go of them. */
+    hear: input.hear,
+    unplug: input.unplug,
+
     /** Opens or closes the chord pads, and plays them for the app. */
     usePads: pads.use,
     playPad: pads.point,

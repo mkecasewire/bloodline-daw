@@ -17,6 +17,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
+import { createGamepad, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { copyChapters } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
@@ -822,6 +823,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  gamepad.want(false)
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1148,7 +1150,29 @@ const capture = createCapture({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
+const gamepad = createGamepad({
+  hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
+  gone: () => livePlay.unplug(GAMEPAD),
+  button(index, down) {
+    if (!ui || appFailed) return 0
+    const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
+    ui.wake()
+    return keys
+  },
+  takes: (bytes) => controls.takes(GAMEPAD, bytes),
+  stick: (bytes) => controls.stick(bytes),
+  moved(connected, ...places) {
+    if (!ui || appFailed) return
+    ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
+    ui.wake()
+    // Its learned buttons need it as an input.
+    if (connected && !gamepadSeen) settle(controls.useGamepad())
+    gamepadSeen = !!connected
+  },
+})
+let gamepadSeen = false
 const controls = createControls({
+  navigator: gamepad.midi,
   settings,
   readSnapshot: () => {
     if (!ui || appFailed) return ''
@@ -1587,6 +1611,7 @@ function aimKeys() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
+  gamepad.want(!onStage() && !!ui.exports.app_gamepad_wanted(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -2046,7 +2071,10 @@ function perform(effect, argument) {
       controls.refresh()
       return settle(sendStorage())
     case EFFECT.controllers:
-      if (argument === 0) return settle(controls.connect())
+      if (argument === 0) {
+        gamepad.askMidi()
+        return settle(controls.connect())
+      }
       if (argument === 1) return controls.disconnect()
       if (argument === 2) return controls.refresh()
       if (argument === 3) return controls.cancelLearn()

@@ -1,5 +1,6 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
+import { GAMEPAD } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
@@ -207,6 +208,8 @@ function formatTarget(snap, parameter) {
 }
 
 function formatBinding(a) {
+  // app/gamepad.blood looks for these words.
+  if (a.input === GAMEPAD) return `game controller button ${a.number + 1}`
   const kind = a.type === 'note' ? 'Note' : 'CC'
   const ch = Number.isInteger(a.channel) ? a.channel + 1 : 1
   return `${kind} ${a.number}, ch ${ch}`
@@ -258,8 +261,7 @@ export function createControls({
     gesture(OP.endTurn, 0, 0, 0)
   }
 
-  const knobs = createFollowKnobs({
-    list: saved.knobs.list,
+  const follow = {
     here: () => saved.knobs.here,
     read(place) {
       refreshSnapshot()
@@ -274,6 +276,12 @@ export function createControls({
       turning = { over, timer: clock.setTimeout(endTurn, IDLE_MS) }
     },
     waits: (place, value) => gesture(OP.waits, place, 0, value),
+  }
+  // The right stick of a game controller turns the first two of them, like endless knobs.
+  const sticks = createFollowKnobs({ ...follow, list: [0, 1].map((number) => ({ input: GAMEPAD, channel: 0, number, mode: 'twos-complement' })), changed() {} })
+  const knobs = createFollowKnobs({
+    ...follow,
+    list: saved.knobs.list,
     changed() {
       if (knobs.learning() === null) {
         keepKnobs({ list: knobs.list() })
@@ -347,7 +355,7 @@ export function createControls({
   function listed() {
     const lists = new Map()
     saved.assignments.forEach((a, i) => {
-      const key = a.parameter.startsWith('pad.cell.') ? `${a.input} cells` : i
+      const key = a.parameter.startsWith('pad.cell.') && a.input !== GAMEPAD ? `${a.input} cells` : i
       lists.set(key, [...(lists.get(key) ?? []), a])
     })
     return [...lists.values()]
@@ -601,6 +609,14 @@ export function createControls({
       lastSnapshotText = ''
     },
     connect: reconnect,
+    /** A game controller is read now: its learned buttons work again, and the page gets to know them. */
+    useGamepad() {
+      if (!connected && !learningKey && saved.assignments.some((a) => a.input === GAMEPAD)) return reconnect()
+      emitState()
+      return Promise.resolve(true)
+    },
+    /** Takes a turn of the right stick of a game controller. */
+    stick: (bytes) => sticks.receive(GAMEPAD, bytes),
     /** Waits for the knobs to be turned, one after the other. */
     async learnKnobs() {
       learningKey = LEARN_KNOBS
