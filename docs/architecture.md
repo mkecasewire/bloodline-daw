@@ -1781,6 +1781,8 @@ app_steps_load(h, json: [u8], there: [u32]) -> u32   gives the song just loaded 
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
+app_song_folder(h, out: [u8]) -> u32             the folder for effect 983 or 985; for 1 of the latter the old and the new name in two lines
+app_song_heard(h, id: f64, on: bool) -> bool      the song of effect 986 is heard, or no more; false if it has to stop
 app_fault(h, out: [u8]) -> u32                   the song in numbers, the last steps and messages and the names of all kinds as JSON, for effect 398
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
@@ -2377,6 +2379,11 @@ its audio. Nothing in the app opens it: it is there for a repair.
 - Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
+- A row may have `folder` and `state` too (1 sketch, 2 in work, 3 finished), and `folders` has the names of all folders. The store keeps both
+  in its list and not in the songs (`web/song-folders.js`), so a change does not count as one of the song. `983` puts a song in the folder of
+  `app_song_folder`, `984` marks one (four times its number plus the mark), and `985` makes (0), names (1) or takes away (2) a folder. The app shows the
+  first two at once, and the host answers them only if they failed. In a backup they are in the row of the song. A copy in a folder of the computer goes into a folder of that name in there.
+- `986` plays a song from the list, 0 stops: the last export that is kept, or its first 20 seconds, made on the page (`web/song-listen.js`).
 - Effect `309` serves the ideas of a phone (`app/idea.blood`, `web/idea.js`): 0 asks for a new song to record in, 1 for the open one,
   which is empty, 2 deletes the open song and 3 gives its file to the share menu. The host answers 0 to 2 with `app_caught`. The
   app then arms a track and records as soon as `app_input` says that the microphone is open.

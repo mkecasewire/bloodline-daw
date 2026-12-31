@@ -1076,6 +1076,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Undo steps…](app) See [Saving and backups](storage.md).
 - **Try a different chorus.** Keep up to four arrangements of a song and take tracks from one into another. [Try a
   variant…](app) See [Saving and backups](storage.md).
+- **Put your songs in order.** Sort them by name, length or tempo, drag them into folders and mark each as a sketch, in work or
+  finished. Press ▶ to hear one without opening it. [Songs…](app) See [Saving and backups](storage.md).
 - **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take a track or a
   clip into the open song. [Songs…](app) See [Saving and backups](storage.md).
 - **See what takes space, and make some.** A new panel shows how much each song uses, and its buttons say what you
