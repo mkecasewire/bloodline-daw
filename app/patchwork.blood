@@ -149,6 +149,12 @@ fn Model.patch_give_under(m: Model, x: session.Device, at: (f64, f64)) -> Option
 // The setting that says where the cable into a socket on the left comes from.
 priv fn cable_setting(socket: u32) -> u32 { catalog.box_setting((socket - PATCH_TAKES) / 3, catalog.PATCH_FROM + (socket - PATCH_TAKES) % 3) }
 
+// Whether a cable leaves here.
+fn patch_gives(x: session.Device, socket: u32) -> bool {
+    for b in 0..catalog.PATCH_COUNT { for k in 0..box_takes(box_kind(x, b)) { if x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()] == socket.to_f64() { return true } } }
+    false
+}
+
 // Where the pointer is in the picture, from the place of the socket that was pressed.
 fn Model.patch_point(m: Model, socket: u32, t: Touch) -> (f64, f64) {
     let (x, y) = m.patch_socket(socket)
@@ -236,12 +242,15 @@ priv fn draw_patch(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32
             v.decorative()
             for b in 0..catalog.PATCH_COUNT { paint_patch_box(mut v, m.patch_box_at(b), h, box_kind(x, b) == catalog.BOX_EMPTY, b == chosen) }
             for s in catalog.PATCH_COUNT + 1..catalog.PATCH_COUNT + 5 { let (right, y) = m.patch_socket(s); block(mut v, right - PATCH_KEY_W, y - PATCH_KEY_H / 2.0, PATCH_KEY_W, PATCH_KEY_H, rgb(BUTTON)) }
-            for b in 0..catalog.PATCH_COUNT { name_box(mut v, m, x, b, h, b == chosen) }
             for s in catalog.PATCH_COUNT + 1..catalog.PATCH_COUNT + 5 { let (right, y) = m.patch_socket(s); write(mut v, patch_source(x.params, s), right - PATCH_KEY_W + 6.0, y - 7.0, PATCH_KEY_W - 16.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
         }
         v.canvas_static("over", size, |mut c| { for (a, b) in over { hang(mut c, a, b, if x.on { LINK } else { RULE }) } })
+        v.stack("names", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for b in 0..catalog.PATCH_COUNT { name_box(mut v, m, x, b, h, b == chosen) }
+        }
         for b in 0..catalog.PATCH_COUNT { press_box(mut v, m, x, b, h, b == chosen) }
-        for s in 1..catalog.PATCH_COUNT + 5 { if s > catalog.PATCH_COUNT || !(box_kind(x, s - 1) == catalog.BOX_EMPTY || box_kind(x, s - 1) == catalog.BOX_OUTPUT) { draw_socket(mut v, m, x, s, true) } }
+        for s in 1..catalog.PATCH_COUNT + 5 { if s > catalog.PATCH_COUNT || !(box_kind(x, s - 1) == catalog.BOX_EMPTY || box_kind(x, s - 1) == catalog.BOX_OUTPUT) { draw_socket(mut v, m, x, s, patch_gives(x, s)) } }
         for b in 0..catalog.PATCH_COUNT { for k in 0..box_takes(box_kind(x, b)) { let s = PATCH_TAKES + b * 3 + k; draw_socket(mut v, m, x, s, x.params[cable_setting(s).to_u64()] != 0.0) } }
     }
 }

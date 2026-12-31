@@ -65,8 +65,8 @@ test "patchwork: pulling and plugging a cable while a note sounds makes no click
     }
     assert std.perf.heap_allocs() == before
     let _ = dbg("steps: calm $calm, while changing $most")
-    // A filter that wakes up adds a little of its own.
-    assert most < 1.6 * calm && quiet == 1.0
+    // A filter that wakes up adds a little of its own, and what holds the wave in the middle fades within a tenth of a second.
+    assert most < 1.6 * calm && quiet > 0.995
 }
 
 test "patchwork: a loop has one step of the sound, as long at every rate, and a line of boxes none" {

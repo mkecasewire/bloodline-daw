@@ -66,6 +66,8 @@ priv struct PatchVoice {
     step: u64 = 0
     left: [f32; 8] = [0.0; 8]
     right: [f32; 8] = [0.0; 8]
+    /// What lies too low to hear on either side, which is taken away.
+    still: [f32; 2] = [0.0; 2]
     // The controls that are the same for eight frames, where they were at the start.
     hands: [f32; 4] = [0.0; 4]
 }
@@ -275,6 +277,16 @@ priv fn Patchwork.sing(mut p: Patchwork, slot: u64, n: Note, v: Values) {
             r[i] += out[i] * std.f32.min(1.0, 1.0 + pan)
         }
     }
+    // An envelope at the output or a bend to one side would move the whole wave away from the middle.
+    let still = p.voices[slot].still
+    let slow = (std.f64.TAU * 8.0 / p.rate).to_f32()
+    for i in 0..8u64 {
+        still[0] += (l[i] - still[0]) * slow
+        still[1] += (r[i] - still[1]) * slow
+        l[i] -= still[0]
+        r[i] -= still[1]
+    }
+    p.voices[slot].still = still
     p.voices[slot].left = l
     p.voices[slot].right = r
 }
