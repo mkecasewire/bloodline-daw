@@ -48,3 +48,25 @@ test "the list of the face finds sounds by their name and shows only the favouri
     m.on_forge(.Star { sound: 12 })
     assert m.forge_lines() == [ForgeLine.Family { family: 1 }, ForgeLine.Sound { sound: 12 }]
 }
+
+test "listen from a pinned Forge keeps its own track and sound after the main dock returns" {
+    let m = Model.new(1280.0, 720.0)
+    let track_a = m.song.add_track("A") ?? 0
+    let track_b = m.song.add_track("B") ?? 0
+    let dev_a = m.song.set_instrument(track_a, catalog.BLOODSYNTH) ?? 0
+    let dev_b = m.song.set_instrument(track_b, catalog.BLOODSYNTH) ?? 0
+    assert m.song.set_device_param(dev_a, catalog.BLOODSYNTH_SOUND, 1.0)
+    assert m.song.set_device_param(dev_b, catalog.BLOODSYNTH_SOUND, 12.0)
+    m.dock = .Some(Dock { track: track_a, device: dev_a, instrument: true })
+    let cmds = ui.Cmds.new()
+    m.on_bloodsynth(.Listen, mut cmds)
+    // Simulate web/face-window.js restoring the main dock to track B before sound_phrase is read.
+    m.dock = .Some(Dock { track: track_b, device: dev_b, instrument: true })
+    let phrase = m.sound_phrase()
+    assert phrase.len() == 6 && phrase[0] == track_a.to_f64() && phrase[4] == catalog.BLOODSYNTH_SOUNDS[1].key.to_f64()
+    // Also works when the main dock holds nothing.
+    m.dock = .None
+    let again = m.sound_phrase()
+    assert again.len() == 6 && again[0] == track_a.to_f64() && again[4] == catalog.BLOODSYNTH_SOUNDS[1].key.to_f64()
+}
+

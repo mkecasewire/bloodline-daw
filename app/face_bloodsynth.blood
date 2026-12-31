@@ -37,6 +37,8 @@ pub struct ForgeView {
     stars: bool = false
     /// The page of the list, for as long as this sound plays. Otherwise it shows the sound by itself.
     page: Option<(u32, u64)> = .None
+    /// The track and sound of the last Listen click, kept across dock restores for pinned windows.
+    listen: Option<(u32, u32)> = .None
 }
 
 pub enum ForgeMsg {

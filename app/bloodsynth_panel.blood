@@ -70,6 +70,7 @@ pub fn Model.on_bloodsynth(mut m: Model, msg: BloodsynthMsg, mut cmds: ui.Cmds<M
         .Listen => {
             if m.taking() || m.cell_taking() { return }
             if !m.song.frozen_tracks(d.track).is_empty() { m.notice = "This track is frozen. Unfreeze it to listen to its sound."; return }
+            m.forge.listen = .Some((d.track, now))
             m.hear_phrase()
         }
     }
@@ -101,8 +102,8 @@ fn Model.tour_sound(mut m: Model, id: u32, index: u32, now: f64, to: f64) {
 
 /// What Listen plays, as `Model.sound_phrase` has it.
 pub fn Model.bloodsynth_note(m: Model) -> Vec<f64> {
-    let .Some((d, sound)) = m.open_bloodsynth() else { return [] }
-    [d.track.to_f64(), 0.0, 0.0, LISTEN_S, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key.to_f64(), LISTEN_VELOCITY]
+    let (track, sound) = if m.forge.listen is .Some((t, s)) && m.song.track(t).is_some() { (t, s) } else if m.open_bloodsynth() is .Some((d, s)) { (d.track, s) } else { return [] }
+    [track.to_f64(), 0.0, 0.0, LISTEN_S, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key.to_f64(), LISTEN_VELOCITY]
 }
 
 /// The panel: the families, the sounds of the chosen one, and the controls.
