@@ -8,7 +8,7 @@ const DRAG_MS = 200
  * track with plugins is processed. `importSample` gives the app audio and `store` keeps it.
  */
 export function createFreezer({ app, audio, make, ready, prepareHardware, importSample, store, status, report, later = setTimeout }) {
-  async function render(place, start, end) {
+  async function render(place, start, end, gain) {
     const plan = app.input(place)
     // The app has said why.
     if (!plan.length) return
@@ -22,7 +22,7 @@ export function createFreezer({ app, audio, make, ready, prepareHardware, import
     }
     // `Session.bounce` counts on the last whole frame before the part.
     const first = Math.floor(start * rate)
-    const { channels, error } = await make({ rate, plan, samples, first, end }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
+    const { channels, error } = await make({ rate, plan, samples, first, end, gain }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
     if (error) throw Error(error)
     return { rate, channels }
   }
@@ -38,10 +38,10 @@ export function createFreezer({ app, audio, make, ready, prepareHardware, import
         const synths = rows.filter(row => row.hardware)
         if (synths.length) returns = await prepareHardware(synths)
         await ready()
-        for (const [i, { name, start, end }] of rows.entries()) {
+        for (const [i, { name, start, end, gain }] of rows.entries()) {
           status(`Turning ${name} into audio${rows.length > 1 ? ` (${i + 1} of ${rows.length})` : ''}…`)
           returns?.signal.throwIfAborted()
-          const sample = rows[i].hardware ? await returns.record(rows[i]) : await render(i, start, end)
+          const sample = rows[i].hardware ? await returns.record(rows[i]) : await render(i, start, end, gain)
           returns?.signal.throwIfAborted()
           if (!sample) return
           const id = await importSample(`${name} (audio)`, sample)

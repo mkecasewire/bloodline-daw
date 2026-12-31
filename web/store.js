@@ -865,6 +865,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     jobs = result.catch(() => {})
     return result
   }
+
+  /** A sample as it is stored. Only for work that has its turn in the queue. */
+  function findSample(id, version) {
+    if (version === undefined && unsaved.has(id)) return unsaved.get(id)
+    const key = version === undefined
+      ? history?.staged.get(id) ?? history?.links.get(id)
+      : history?.versions.find((v) => v.id === version)?.links.get(id)
+    if (key === undefined) return
+    return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
+  }
+
   function decoded(record) {
     if (!record || record.format !== 'flac') return record
     if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
@@ -1619,15 +1630,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: async (id, version) => {
       if (version === undefined && held.has(id)) return held.get(id).sample
-      const record = await enqueue(() => {
-        if (version === undefined && unsaved.has(id)) return unsaved.get(id)
-        const key = version === undefined
-          ? history?.staged.get(id) ?? history?.links.get(id)
-          : history?.versions.find((v) => v.id === version)?.links.get(id)
-        if (key === undefined) return
-        return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
-      })
-      return decoded(record)
+      return decoded(await enqueue(() => findSample(id, version)))
     },
 
     /**
@@ -1808,9 +1811,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
     cutOff: () => cut,
 
-    /** Stage a sample from chunks without assembling the whole recording in memory. */
-    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+    /**
+     * Stage a sample from chunks without assembling the whole recording in memory. `readChunk(index, sample)` may read other
+     * samples with `sample(id)`, because those of the store wait until this one is written.
+     */
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk: chunk }) {
       const mine = turn
+      const readChunk = (index) => chunk(index, async (other) => decoded(await findSample(other)))
       return enqueue(async () => {
         if (mine !== turn) return false
         if (!writable || !db) {

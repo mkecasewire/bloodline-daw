@@ -42,6 +42,27 @@ export function aim(controls, x, y) {
   return { x: within(x, left, w), y: within(y, top, h) }
 }
 
+/**
+ * Where the press of a finger at x goes on a slider that jumps to the place that is pressed: to its handle, so that the finger moves it
+ * from where it stands. Such a slider names the place of its handle, from 0 to 1, after its explanation (`describe_placed` in the app).
+ */
+export function grip({ rect: [left, , wide], value }, x) {
+  const [, kind, , , , place] = value?.split('\u0001') ?? []
+  // The very edge is outside.
+  return kind === 'slider' && place ? left + Math.min(wide * place, wide - 1 / 16) : x
+}
+
+/** The controls that a finger can reach where these lie: what is over the page covers the rest, and while the page waits for a dialog, nothing else counts. */
+export const reachable = (controls, modal) => (modal || controls.some((c) => c.over) ? controls.filter((c) => c.over) : controls)
+
+/** Where the press of a finger at x and y goes: to the control that `aim` finds and, if that is a slider, to its handle. */
+export function landing(controls, modal, x, y) {
+  const to = aim(modal ? reachable(controls, true) : controls, x, y)
+  const there = controls.filter(({ rect: [left, top, w, h] }) => to.x >= left && to.x < left + w && to.y >= top && to.y < top + h)
+  const slider = reachable(there, modal).find((c) => c.value?.startsWith('\u0001slider'))
+  return { x: slider ? grip(slider, to.x) : to.x, y: to.y }
+}
+
 /** Pixels a finger may tremble before it moves something. */
 export const SLOP = 8
 const PEN_SLOP = 4

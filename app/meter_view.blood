@@ -310,7 +310,7 @@ pub fn Model.tone_text(m: Model) -> str {
     let key = std.f64.round(at)
     let cents = std.f64.round((at - key) * 100.0)
     let off = if cents == 0.0 { "in tune" } else if cents > 0.0 { "${counted(cents.to_u64(), "cent")} high" } else { "${counted((-cents).to_u64(), "cent")} low" }
-    "Strongest tone: ${pitch_text(key.to_i32())}, $off (${if hz < 1000.0 { "${short_number(hz, 1)} Hz" } else { hz_text(hz) }}, ${signed(db)} dB)"
+    "Strongest tone: ${m.pitch_text(key.to_i32())}, $off (${if hz < 1000.0 { "${short_number(hz, 1)} Hz" } else { hz_text(hz) }}, ${signed(db)} dB)"
 }
 
 fn Model.loud_text(m: Model) -> str {
@@ -461,7 +461,7 @@ priv fn draw_fine(mut v: ui.View<Msg>, m: Model) {
     let right = ui.Font.aligned(10.0, 0, .Right)
     let first = if seen.is_empty() { "Main" } else { m.viewed_name(seen[0].source) }
     write(mut v, if seen.len() > 1 { "$first: areas, white line on average" } else { "$first now, lines: average and peaks" }, FINE_X + 40.0, FINE_Y + 3.0, FINE_W - 46.0, 13.0, METER_PEAK, right)
-    if seen.len() > 1 { write(mut v, "${m.viewed_name(seen[1].source)}: yellow line on average", FINE_X + 40.0, FINE_Y + 17.0, FINE_W - 46.0, 13.0, METER_OTHER, right) }
+    if seen.len() > 1 { write(mut v, "${m.viewed_name(seen[1].source)}: yellow dashes on average", FINE_X + 40.0, FINE_Y + 17.0, FINE_W - 46.0, 13.0, METER_OTHER, right) }
 }
 
 priv fn signed_whole(db: f64) -> str { if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { short_number(db, 0) } }
@@ -479,6 +479,8 @@ priv fn draw_curves(mut v: ui.View<Msg>, m: Model) {
             let pen = ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(ink) }
             for b in 1..levels.len() {
                 let (from, to) = (fine_y(levels[b - 1].to_f64()), fine_y(levels[b].to_f64()))
+                // The second sound has dashes.
+                if ink == METER_OTHER && b % 4 == 0 { continue }
                 // What lies below the drawing is left out.
                 if from >= FINE_Y + FINE_H && to >= FINE_Y + FINE_H { continue }
                 ctx.line(ui.canvas.Pt.new(fine_x(b.to_f64() - 1.0).to_f32(), from.to_f32()), ui.canvas.Pt.new(fine_x(b.to_f64()).to_f32(), to.to_f32()), pen)

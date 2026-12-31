@@ -6,7 +6,7 @@ test "plugin browser keeps stars through a scan and offers hidden plugins again"
     let list = "[{\"id\":\"A1\",\"name\":\"Air\",\"vendor\":\"Studio\",\"instrument\":false,\"kind\":\"Delay\"},{\"id\":\"B2\",\"name\":\"Bass\",\"vendor\":\"Box\",\"instrument\":false,\"kind\":\"EQ\"}]"
     assert r.m.set_plugins(std.bytes.of_str(list))
     r.click_on(0, "+ Add")
-    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin…")
     r.m.vst.filter.set("studio delay")
     r.redraw()
     assert r.controls("Star").len() == 1
@@ -32,7 +32,7 @@ test "plugin browser arrows announce the next result and Return adds it" {
     let r = effects_rig()
     assert r.m.set_plugins(std.bytes.of_str(FOUND))
     r.click_on(0, "+ Add")
-    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin…")
     r.key(0, 63233.0)
     assert r.m.access.said == "Pro-Q 3, FabFilter"
     r.key(0, 13.0)
@@ -45,13 +45,32 @@ test "a CLAP plugin stands beside its VST3 version, each with its kind, and the 
     let rest = "\"name\":\"Air\",\"vendor\":\"Studio\",\"instrument\":false"
     assert r.m.set_plugins(std.bytes.of_str("[{\"id\":\"$vst\",$rest},{\"id\":\"$clap\",$rest}]"))
     r.click_on(0, "+ Add")
-    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin…")
     assert [x.1.clone() for x in spoken_controls(r) if x.0 == "Air, Studio"] == ["VST3", "CLAP"]
     // Old VST2 settings go to the VST3 version only.
     assert r.m.vst.replacement("", "Air", "Studio", false) == vst
+    // The arrows say which of the two it is.
+    r.key(0, 63233.0)
+    assert r.m.access.said == "Air, Studio, CLAP"
     r.m.vst.filter.set("clap")
     r.redraw()
     r.click_on(0, "Air, Studio")
     assert r.m.song.device(edited(r)) is .Some(d) && d.plugin is .Some(p) && p.id == clap
     assert plugin_format(clap) == "CLAP" && plugin_format(vst) == "VST3"
+}
+
+test "the search finds plugins by VST, VST3 and CLAP" {
+    let r = effects_rig()
+    for text in ["vst", "VST3", "clap", "add effect vst3 plugin"] {
+        r.find(text)
+        assert r.m.find.found.len() > 0 && r.m.find.found[0].name == "Add effect: Plugin…"
+    }
+    r.key(0, 13.0)
+    assert r.m.menu is .Plugins
+}
+
+test "a key that was given to the plugin command under its old name still opens the list" {
+    let r = effects_rig()
+    let (_, changed) = read_key_changes(r.m, "Add effect: VST3 plugin…\tCtrl+U")
+    assert changed == [("Add effect: Plugin…", "Ctrl+U")]
 }

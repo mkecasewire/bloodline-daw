@@ -1,3 +1,7 @@
+import { shownKey } from './note-names.js'
+
+export const SING_WINDOW = 0.04
+
 // Open strings in playing order, from the string closest to the player to the farthest.
 export const tunings = {
   Guitar: [40, 45, 50, 55, 59, 64],
@@ -24,7 +28,7 @@ export function nearestString(tuning, hz, reference = 440) {
     }
     midi = tuning[index]
   }
-  const note = names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1)
+  const note = shownKey(names[((midi % 12) + 12) % 12], midi)
   return { index, midi, note, cents: 100 * (key - midi) }
 }
 
@@ -150,13 +154,15 @@ export function findPitch(samples, rate, { minHz = 27, maxHz = 1500 } = {}) {
  * onReading receives { hz, clarity, levelDb, midi, note, cents, index } or null.
  * The caller owns the source and audio context.
  */
-export function createTuner({ context, source, onReading, reference = 440 }) {
+export function createTuner({ context, source, onReading, reference = 440, singing = false }) {
   if (!validReference(reference)) throw new RangeError('A4 must be between 400 and 480 Hz')
   const analyser = context.createAnalyser()
   const rate = context.sampleRate
-  analyser.fftSize = 2 ** Math.ceil(Math.log2(rate * 0.12))
+  // For singing, use a short window and timestamp its centre on the audio clock.
+  const size = Math.round(rate * (singing ? SING_WINDOW : 0.12))
+  analyser.fftSize = 2 ** Math.ceil(Math.log2(size))
   const samples = new Float32Array(analyser.fftSize)
-  const recent = samples.subarray(samples.length - Math.round(rate * 0.12))
+  const recent = samples.subarray(samples.length - size)
   const page = globalThis.document
   let previous = 0
   let timer = null
@@ -164,6 +170,7 @@ export function createTuner({ context, source, onReading, reference = 440 }) {
 
   function measure() {
     if (closed || page?.hidden) return
+    const at = context.currentTime - size / (2 * rate)
     analyser.getFloatTimeDomainData(samples)
     // A note that stopped can still dominate the longer pitch window.
     let energy = 0
@@ -171,15 +178,15 @@ export function createTuner({ context, source, onReading, reference = 440 }) {
     const pitch = energy > 1e-8 * rate * 0.02 ? findPitch(recent, rate) : null
     if (!pitch) {
       previous = 0
-      onReading(null)
+      onReading(null, at)
       return
     }
     // Smooth small movements in log frequency, but follow a new note immediately.
     let { hz, clarity } = pitch
-    if (previous && Math.abs(Math.log2(hz / previous)) < 1 / 24) hz *= (previous / hz) ** 0.35
+    if (!singing && previous && Math.abs(Math.log2(hz / previous)) < 1 / 24) hz *= (previous / hz) ** 0.35
     previous = hz
     const levelDb = 10 * Math.log10(energy / (rate * 0.02))
-    onReading({ hz, clarity, levelDb, ...nearestString(null, hz, reference) })
+    onReading({ hz, clarity, levelDb, ...nearestString(null, hz, reference) }, at)
   }
 
   function update() {
@@ -191,7 +198,7 @@ export function createTuner({ context, source, onReading, reference = 440 }) {
       source.disconnect(analyser)
     } else if (timer === null) {
       source.connect(analyser)
-      timer = setInterval(measure, 50)
+      timer = setInterval(measure, singing ? 16 : 50)
     }
   }
 

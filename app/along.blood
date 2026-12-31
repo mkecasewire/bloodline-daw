@@ -1,23 +1,42 @@
-/// What comes along with the tracks of another song: a tick each for its parts, lyrics and chords, and a line with what stays behind.
+/// What comes along with the tracks of another song: a tick each for its parts, lyrics, chords, key and tuning, and a line with what stays behind.
 namespace app;
 
 pub const ALONG_ALL: session.Along = session.Along { parts: true, lyrics: true, chords: true }
 
 /// What a tick in the panel stands for.
 @derive(Copy, Eq)
-pub enum AlongKind { Parts, Lyrics, Chords }
+pub enum AlongKind { Parts, Lyrics, Chords, Key, Tuning }
 
 // How many of a kind a song has.
 priv fn AlongKind.count(k: AlongKind, p: session.Project) -> u64 {
-    match k { .Parts => p.markers.len(), .Lyrics => p.lyrics.len(), .Chords => p.chords.len() }
+    match k { .Parts => p.markers.len(), .Lyrics => p.lyrics.len(), .Chords => p.chords.len(), .Key => if p.key.is_some() { 1 } else { 0 }, .Tuning => if p.tuning.is_some() { 1 } else { 0 } }
 }
 
-priv fn AlongKind.word(k: AlongKind) -> str { match k { .Parts => "parts", .Lyrics => "lyrics", .Chords => "chords" } }
+priv fn AlongKind.word(k: AlongKind) -> str { match k { .Parts => "parts", .Lyrics => "lyrics", .Chords => "chords", .Key => "key", .Tuning => "tuning" } }
 
-priv fn AlongKind.is_on(k: AlongKind, a: session.Along) -> bool { match k { .Parts => a.parts, .Lyrics => a.lyrics, .Chords => a.chords } }
+priv fn AlongKind.is_on(k: AlongKind, a: session.Along) -> bool { match k { .Parts => a.parts, .Lyrics => a.lyrics, .Chords => a.chords, .Key => a.key, .Tuning => a.tuning } }
 
-/// What the file has of these, in the order of the ticks.
-pub fn along_kinds(file: session.Project) -> Vec<AlongKind> { [k for k in [AlongKind.Parts, .Lyrics, .Chords] if k.count(file) > 0] }
+/// What the file has of these, in the order of the ticks. Only a song without clips takes over a key and a tuning that it lacks.
+pub fn along_kinds(file: session.Project, song: session.Session) -> Vec<AlongKind> {
+    let p = song.project()
+    [k for k in [AlongKind.Parts, .Lyrics, .Chords, .Key, .Tuning] if k.count(file) > 0 && (!k.is_of_empty() || song.has_no_clips() && k.count(p) == 0)]
+}
+
+priv fn AlongKind.is_of_empty(k: AlongKind) -> bool { k is .Key | .Tuning }
+
+// The ticks in rows: key and tuning, which say what they are, stand below the others.
+priv fn along_rows(file: session.Project, song: session.Session) -> Vec<Vec<AlongKind>> {
+    let all = along_kinds(file, song)
+    let rows: Vec<Vec<AlongKind>> = [[k for k in all if !k.is_of_empty()], [k for k in all if k.is_of_empty()]]
+    rows.retain { row => !row.is_empty() }
+    rows
+}
+
+/// How high the ticks are with their heading, 0 without any.
+pub fn along_height(file: session.Project, song: session.Session) -> f64 {
+    let rows = along_rows(file, song).len()
+    if rows == 0 { 0.0 } else { 24.0 + 30.0 * rows.to_f64() }
+}
 
 /// What comes along unless somebody says otherwise: all that the song has none of.
 pub fn along_first(file: session.Project, song: session.Project) -> session.Along {
@@ -32,38 +51,46 @@ pub fn along_turned(a: session.Along, k: AlongKind) -> session.Along {
         .Parts => session.Along { parts: !a.parts, ..a }
         .Lyrics => session.Along { lyrics: !a.lyrics, ..a }
         .Chords => session.Along { chords: !a.chords, ..a }
+        .Key => session.Along { key: !a.key, ..a }
+        .Tuning => session.Along { tuning: !a.tuning, ..a }
     }
 }
 
 /// The words of what comes along, such as "parts and chords", or nothing.
-pub fn along_text(file: session.Project, a: session.Along) -> str {
-    let words = [k.word() for k in along_kinds(file) if k.is_on(a)]
-    if words.len() == 3 { "${words[0]}, ${words[1]} and ${words[2]}" } else { std.text.join(words, " and ") }
+pub fn along_text(file: session.Project, song: session.Session, a: session.Along) -> str {
+    let words = [k.word() for k in along_kinds(file, song) if k.is_on(a)]
+    if words.len() < 2 { return std.text.join(words, "") }
+    "${std.text.join(words[..words.len() - 1].to_vec(), ", ")} and ${words[words.len() - 1]}"
 }
 
 /// The line that says what stays behind, or nothing. `left` is what the other song has besides; none if only its tracks are known.
 pub fn along_behind(file: session.Project, song: session.Session, a: session.Along, left: Option<Vec<str>>) -> str {
-    let out = [k.word() for k in along_kinds(file) if !k.is_on(a)]
+    let kinds = along_kinds(file, song)
+    let out = [k.word() for k in kinds if !k.is_on(a)]
     let p = song.project()
-    let empty = song.has_no_clips()
-    if file.key.is_some() && file.key != p.key && !(empty && p.key.is_none()) { out.push("key") }
-    if file.tuning.is_some() && file.tuning != p.tuning && !(empty && p.tuning.is_none()) { out.push("tuning") }
+    if file.key.is_some() && file.key != p.key && !kinds.contains(.Key) { out.push("key") }
+    if file.tuning.is_some() && file.tuning != p.tuning && !kinds.contains(.Tuning) { out.push("tuning") }
     if left is .Some(more) { for x in more { out.push(x.clone()) } }
     else { return "Stays behind: ${if out.is_empty() { "" } else { "${std.text.join(out, ", ")}, and " }}any launcher, Main or to-dos." }
     if out.is_empty() { "" } else { "Stays behind: ${std.text.join(out, ", ")}." }
 }
 
 /// Draws the ticks below their heading at a height of the panel, which writes that before any button: text behind one gets lost.
-pub fn draw_along(mut v: ui.View<Msg>, file: session.Project, song: session.Project, a: session.Along, y: f64) {
-    placed(mut v, "along", 16.0, y + 18.0) { mut v =>
-        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-            for k in along_kinds(file) {
+pub fn draw_along(mut v: ui.View<Msg>, m: Model, file: session.Project, a: session.Along, y: f64) {
+    let rows = along_rows(file, m.song)
+    placed(mut v, "along", 16.0, y + 18.0) { mut v => v.col("rows", ui.Box { gap: 4.0 }) { mut v => for i in 0..rows.len() {
+        v.row_ix(i, ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            for k in rows[i] {
                 let on = k.is_on(a)
-                let title = match k { .Parts => "Parts", .Lyrics => "Lyrics", .Chords => "Chords" }
-                let label = if k.count(song) == 0 { title } else { "$title, instead of yours" }
-                button(mut v, k.word(), label, if on { .On } else { .Plain }, 196.0, 26.0, false, Msg.Tracks { msg: .Along { kind: k } })
+                let title = match k {
+                    .Parts => "Parts", .Lyrics => "Lyrics", .Chords => "Chords"
+                    .Key => "Key: ${if file.key is .Some(x) { m.key_words(x) } else { "" }}"
+                    .Tuning => "Tuning: ${if file.tuning is .Some(x) { x.name.clone() } else { "" }}"
+                }
+                let label = if k.count(m.song.project()) == 0 { title } else { "$title, instead of yours" }
+                button(mut v, k.word(), label, if on { .On } else { .Plain }, if k.is_of_empty() { 300.0 } else { 196.0 }, 26.0, false, Msg.Tracks { msg: .Along { kind: k } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
-    }
+    } } }
 }

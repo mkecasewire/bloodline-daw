@@ -90,6 +90,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     all.append_move(tour_commands())
     if m.ideas.open { idea_commands(mut all, m.ideas) }
+    if m.prefs.settings_kept { all.push(Command { name: "Go back to the settings from before a file…", msg: .SettingsBack }) }
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
     all.append_move(view_commands())
@@ -97,6 +98,9 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     if m.dock is .Some(d) && d.instrument && m.plugin_runs(d.device) {
         all.push(Command { name: "Plugin outputs…", msg: .Plugin { msg: .Outputs { device: d.device } } })
+    }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.plugin is .Some(p) && !p.vst2 && plugin_format(p.id) == "VST3" {
+        all.push(Command { name: "Save the sound as a file", msg: .Plugin { msg: .SaveFile { device: d.device } }, words: "vstpreset" })
     }
     all.append_move(track_commands(id))
     all.append_move(macro_commands(m, id))
@@ -231,7 +235,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Listen with one ear, or to the mix again", msg: .MixView { msg: .Listen { ears: 10 } } },
         Command { name: "Listen as on earphones, or to the mix again", msg: .MixView { msg: .Listen { ears: 11 } } },
         Command { name: "Listen as in a club, or to the mix again", msg: .MixView { msg: .Listen { ears: 12 } } },
-        Command { name: NEXT_PLACE, keys: "Shift+Q", msg: .MixView { msg: .NextPlace }, words: "kitchen radio club earphones speakers" },
+        Command { name: NEXT_PLACE, keys: "Shift+Q", msg: .MixView { msg: .NextPlace }, words: "phone laptop car kitchen radio club earphones speakers" },
         Command { name: "Check your room…", msg: .EarRoom { msg: .Check } },
         Command { name: "Even out the room while listening, or not", msg: .EarRoom { msg: .Switch } },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
@@ -363,8 +367,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
+        Command { name: "Track colours: Usual", msg: .UseTheme { theme: 9 } },
+        Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
+        Command { name: "Plugin list…", msg: .PluginList, words: "failures crashes formats" },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "My sounds…", msg: .MySound { msg: .ShowAll } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
@@ -392,6 +399,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
         Command { name: "Fit to a length…", msg: .FitLength { msg: .Open }, lanes: true },
         Command { name: "Go to the previous part", keys: "Shift+Page Up", msg: .Part { msg: .Step { next: false } }, lanes: true },
+        Command { name: "Go to the next gap in the recordings", msg: .Gap { later: true }, lanes: true },
+        Command { name: "Go to the previous gap in the recordings", msg: .Gap { later: false }, lanes: true },
         Command { name: "Go to the next part", keys: "Shift+Page Down", msg: .Part { msg: .Step { next: true } }, lanes: true },
         Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
         Command { name: "Follow: centre the playhead", msg: .View { action: .Centre } },
@@ -603,6 +612,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
         Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
         Command { name: "Mute clips, or let them sound again", keys: "Alt+M", msg: .MuteClips, needs: .Clips, lanes: true },
+        Command { name: "Lock clips against changes, or unlock them", msg: .Lock { msg: .Clips }, needs: .Clips, lanes: true, words: "protect" },
         Command { name: "Colour of the clips…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Clips, lanes: true },
         Command { name: "Copy linked to launcher", msg: .Linked { msg: .ToLauncher }, needs: .Clips },
         Command { name: "Copy to launcher", msg: .Launcher { act: .CopyClips }, needs: .Clips },
@@ -655,7 +665,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
-        Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Plain, track: true },
+        Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Track, track: true },
+        Command { name: "Sing along…", msg: .Sing { id }, needs: .Track, track: true },
         Command { name: "Put track on side A of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.A) } }, needs: .Track, track: true },
         Command { name: "Put track on side B of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.B) } }, needs: .Track, track: true },
         Command { name: "Take track off the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .None } }, needs: .Track, track: true },
@@ -667,6 +678,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Export MIDI of the track", msg: .ExportMidi { scope: .Track { id } }, needs: .NoteTrack, track: true },
         Command { name: "Sheet music settings…", msg: .Sheet { msg: .Open { id } }, needs: .NoteTrack, track: true },
         Command { name: "Export sheet music of the track", msg: .ExportSheet { scope: .Track { id } }, needs: .NoteTrack, track: true },
+        Command { name: "Lock track against changes, or unlock it", msg: .Lock { msg: .Track { id } }, needs: .Track, track: true, words: "protect" },
         Command { name: "Freeze track or its tracks", msg: .Render { msg: .Freeze { id } }, needs: .Track, track: true },
         Command { name: "Unfreeze track or its tracks", msg: .Render { msg: .Unfreeze { id } }, needs: .Frozen, track: true },
         Command { name: "Flatten track to audio", msg: .Render { msg: .Flatten { id } }, needs: .Frozen, track: true },
@@ -721,12 +733,16 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Looper: record, play, add", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_PEDAL } } },
         Command { name: "Looper: stop the loop", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_STOP } } },
         Command { name: "Looper: undo the last layer", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_UNDO } } },
+        Command { name: "Looper: redo the last layer", msg: .Looper { msg: .Redo { device: 0 } } },
         Command { name: "Looper: clear", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_CLEAR } } },
         Command { name: "Looper: keep as a clip", msg: .Looper { msg: .Keep { device: 0 } } },
+        Command { name: "Looper: keep the layers", msg: .Looper { msg: .KeepLayers { device: 0 } } },
+        Command { name: "Looper: my foot switch stays down", msg: .Looper { msg: .Stays } },
         Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
         Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
-        Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
+        Command { name: "Tune the Deep end of a kick to the key of the song", msg: .Device { msg: .TuneDeep } },
+        Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })

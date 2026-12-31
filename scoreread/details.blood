@@ -22,7 +22,7 @@ struct Wedge { at: f64, way: f64, number: u64 = 1, open: bool = false }
 priv struct Level { at: f64, level: f64, to: f64, then: f64 }
 
 priv fn Level.now(x: Level, at: f64) -> f64 {
-    if at >= x.to { x.then } else { x.level + (x.then - x.level) * (at - x.at) / (x.to - x.at) }
+    if at >= x.to || x.to <= x.at { x.then } else { x.level + (x.then - x.level) * (at - x.at) / (x.to - x.at) }
 }
 
 // ---- Loudness ----
@@ -116,16 +116,53 @@ priv fn swell_word(said: str) -> f64 {
 
 // ---- Rolled chords and ornaments ----
 
+// How far a note falls off that slides to nowhere, in semitones. It ends just before the last one.
+priv const FALL: i32 = -4
+
 priv fn tempo_at(b: Bar, at: f64) -> f64 {
     let bpm = b.tempo
     for (x, t) in b.tempos { if x <= at + NEAR { bpm = t } }
     if bpm > 0.0 { bpm } else { PLAIN_TEMPO }
 }
 
+// Two chords on either side of a bar line share one run of strokes. Play it in the time of the first bar,
+// then return each stroke to its own bar so repeats and the time of later notes stay as written.
+priv fn across_bars(mut staff: Vec<PartBar>, bars: [Bar], mut count: u64, mut lost: Lost) fails { Refused } {
+    for i in 0..staff.len() {
+        if staff[i].incoming > 0 { lost.ornaments += 1 }
+        let first = staff[i].outgoing
+        if first == 0 { continue }
+        let pair = staff[i].pairs[(first - 1).to_u64()]
+        let edge = bars[i].length
+        if i + 1 >= staff.len() || staff[i + 1].incoming == 0 || (edge - pair.to).abs() > NEAR {
+            lost.ornaments += 1
+            continue
+        }
+        let second = staff[i + 1].incoming
+        staff[i + 1].incoming = 0
+        let both = PartBar { pairs: [Pair { found: true, ..pair }] }
+        for (at, which, offset) in [(i, first, 0.0f64), (i + 1u64, second, edge)] {
+            let keep: Vec<Sound> = []
+            for s in staff[at].sounds {
+                if s.pair == which { both.sounds.push(Sound { at: offset + s.at, pair: 1, ..s }) }
+                else { keep.push(s) }
+            }
+            staff[at].sounds = move keep
+        }
+        decorate(mut both, bars[i], mut count)?
+        for s in both.sounds {
+            let after = s.at + NEAR >= edge
+            let at = if after { i + 1 } else { i }
+            staff[at].sounds.push(Sound { at: if after { std.f64.max(0.0, s.at - edge) } else { s.at }, pair: 0, ..s })
+        }
+        for at in i..=i + 1 { staff[at].sounds.sort_by { x, y => by_beat(x.at, y.at).then(x.pitch.cmp(y.pitch)) } }
+    }
+}
+
 // Rolls chords and plays ornaments out. `count` are the notes of all bars so far.
 priv fn decorate(mut bar: PartBar, b: Bar, mut count: u64) fails { Refused } {
     play_graces(mut bar, b)
-    if bar.graces.is_empty() && !bar.sounds.view_of().any({ s => s.roll != 0 || s.ornament != .None }) { return }
+    if bar.graces.is_empty() && !bar.sounds.view_of().any({ s => s.roll != 0 || s.ornament != .None || s.pair > 0 }) { return }
     bar.sounds.sort_by { x, y => by_beat(x.at, y.at).then(x.pitch.cmp(y.pitch)) }
     // The chord from here on, on both staves. What is tied to it sounds already.
     let i: u64 = 0
@@ -149,8 +186,30 @@ priv fn decorate(mut bar: PartBar, b: Bar, mut count: u64) fails { Refused } {
         }
         i = end
     }
+    // Where both chords of a tremolo begin and end, after what grace notes take.
+    let spans: Vec<(f64, f64)> = [(-1.0, std.f64.INFINITY) for _ in bar.pairs]
+    for s in bar.sounds {
+        if s.pair == 0 { continue }
+        let k = (s.pair - 1).to_u64()
+        if s.second { spans[k].1 = std.f64.min(spans[k].1, s.at + s.length) } else { spans[k].0 = std.f64.max(spans[k].0, s.at) }
+    }
     let out: Vec<Sound> = []
     for s in bar.sounds {
+        if s.pair > 0 && bar.pairs[(s.pair - 1).to_u64()].found {
+            let k = (s.pair - 1).to_u64()
+            let (from, to) = spans[k]
+            // A chord without a note that can be played leaves its turns silent.
+            if from < 0.0 || !(to > from) || to == std.f64.INFINITY { out.push(s); continue }
+            let n = ornaments.turns(to - from, tempo_at(b, from), bar.pairs[k].strokes)
+            count += n / 2
+            if count > MAX_NOTES { fail refuse("it has more than $MAX_NOTES notes") }
+            let step = (to - from) / n.to_f64()
+            for i in 0..n / 2 {
+                let turn = i * 2 + if s.second { 1u64 } else { 0 }
+                out.push(Sound { at: from + turn.to_f64() * step, length: step, from: s.from && turn == 0, to: s.to && turn + 1 == n, late: 0.0, swings: false, ..s })
+            }
+            continue
+        }
         if s.ornament == .None { out.push(s); continue }
         let pieces = ornaments.played(s.ornament, s.length, tempo_at(b, s.at), s.above, s.below)
         count += pieces.len()
@@ -215,16 +274,44 @@ priv fn play_graces(mut bar: PartBar, b: Bar) {
     }
 }
 
-// Ends the slides of a part on the notes that they lead to.
+// Ends the slides of a part on the notes that they lead to. One that leads nowhere falls off a little, and one of a tied note waits
+// for the last note of the tie.
 priv fn land_slides(mut staff: Vec<PartBar>, ends: [Option<u8>], mut lost: Lost) {
     if ends.is_empty() { return }
+    let waiting: [u32; 128] = [0; 128]
     for bar in mut staff {
         for i in 0..bar.sounds.len() {
             let s = bar.sounds[i]
-            if s.slide == 0 { continue }
-            if ends[(s.slide - 1).to_u64()] is .Some(to) && s.ornament == .None && !s.to { bar.sounds[i].ornament = .Glide { by: to.to_i32() - s.pitch.to_i32() } } else { lost.slides += 1 }
+            let key = s.pitch.to_u64()
+            let slide = s.slide
+            if s.from && waiting[key] != 0 {
+                if slide == 0 { slide = waiting[key] } else { lost.slides += 1 }
+                waiting[key] = 0
+            }
+            if slide == 0 { continue }
+            if s.to { waiting[key] = slide; continue }
+            if s.ornament != .None || s.pair > 0 { lost.slides += 1; continue }
+            let by = if ends[(slide - 1).to_u64()] is .Some(to) { to.to_i32() - s.pitch.to_i32() } else { FALL }
+            bar.sounds[i].ornament = .Glide { by: if by == 0 && s.from { FALL } else { by } }
         }
     }
+    for x in waiting { if x != 0 { lost.slides += 1 } }
+}
+
+// The strokes of a tremolo between two notes, and whether it ends here. `.None` if there is none.
+priv fn turn_of(d: Doc, n: u32) -> Option<(bool, u32)> {
+    if n == 0 { return .None }
+    for c in d.all(n, "tremolo") {
+        let type = d.attr(c, "type")
+        if type == "start" || type == "stop" { return .Some((type == "stop", strokes_of(d, c))) }
+    }
+    .None
+}
+
+// One without a number is as fast as it goes.
+priv fn strokes_of(d: Doc, c: u32) -> u32 {
+    let strokes = std.f64.clamp(number(d.inside(c)) ?? 0.0, 0.0, 8.0).to_u32()
+    if strokes == 0 { 3 } else { strokes }
 }
 
 // The ornament of a note. `.None` for one that is not played out.
@@ -239,11 +326,8 @@ priv fn ornament_of(d: Doc, n: u32) -> ornaments.Kind {
             "inverted-turn" => return .LowerTurn
             "delayed-turn" => return .LateTurn
             "schleifer" => return .SlideIn
-            // One between two notes is not played. One without a number is as fast as it goes.
-            "tremolo" => if d.attr(c, "type") != "start" && d.attr(c, "type") != "stop" {
-                let strokes = std.f64.clamp(number(d.inside(c)) ?? 0.0, 0.0, 8.0).to_u32()
-                return .Tremolo { strokes: if strokes == 0 { 3 } else { strokes } }
-            }
+            // One between two notes is not its own.
+            "tremolo" => if d.attr(c, "type") != "start" && d.attr(c, "type") != "stop" { return .Tremolo { strokes: strokes_of(d, c) } }
             _ => {}
         }
         c = d.next(c)

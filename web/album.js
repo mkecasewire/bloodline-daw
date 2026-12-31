@@ -1,4 +1,5 @@
 // The album refers to saved songs. It never loads one into the open editor.
+import { exportMix, showOmissions } from './listen-first.js'
 import { findClicks, withoutClicks } from './click-track.js'
 import { readCover } from './cover.js'
 import { encode } from './encode.js'
@@ -8,7 +9,7 @@ import { flacTags, wavTags } from './file-tags.js'
 import { fileName } from './stems.js'
 import { toEars } from './to-ears.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
-import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
+import { convertChannels, encodeFlac, encodeWav, renderMix, songSpan, turnedDown } from './wav.js'
 
 export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
@@ -23,7 +24,19 @@ export function blocksOf(channels) {
   return blocks
 }
 
-export async function readTrack(track, host, engine, signal) {
+// Use the hidden song's own group membership. Marks from the editor may have the same
+// numbers as unrelated tracks in another song.
+function albumMarks(host, app, id) {
+  const marks = host.marks?.(id) ?? []
+  if (!marks.length) return []
+  const x = host.x
+  lend(x, [Uint32Array.from(marks), new TextEncoder().encode('Second')], (p, n, q, size) => {
+    if (!x.app_use_marks(app, p, n) || !x.app_seconds(app, 1, false, q, size)) throw Error('Could not check Listen first.')
+  })
+  return pull(x, Uint32Array, (p, n) => x.app_second(app, p, n)).subarray(1)
+}
+
+export async function readTrack(track, host, engine, signal, include = false) {
   if (track.file) {
     const decoder = new OfflineAudioContext(2, 1, RATE)
     const sound = await decoder.decodeAudioData(await track.file.arrayBuffer())
@@ -36,7 +49,7 @@ export async function readTrack(track, host, engine, signal) {
   if (!song) throw Error('This song is no longer in the browser.')
   if (song.missing) throw Error('A recording is missing from this song.')
   const { x } = host
-  const plan = host.withHiddenApp(app => {
+  const { plan, span } = host.withHiddenApp(app => {
     if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
     const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
     // Finished stretches may have been deleted to make room. This copy of the app then says that they are to be made.
@@ -45,12 +58,16 @@ export async function readTrack(track, host, engine, signal) {
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
-    return withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what)))
+    return {
+      plan: exportMix(withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what))),
+        albumMarks(host, app, track.id), include),
+      span: songSpan(JSON.parse(new TextDecoder().decode(read('app_export_settings', Uint8Array)))),
+    }
   })
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)
     if (!sample) throw Error('A recording is missing. Try exporting the song as a WAV first.')
-    const channels = resampleChannels(sample.channels, sample.rate, RATE)
+    const channels = await convertChannels(engine.x, sample.channels, sample.rate, RATE, signal)
     if (!engine.begin(id, channels.length, channels[0].length)) throw Error('There is too much audio in this song.')
     for (const { at, parts } of chunks(channels)) {
       signal.throwIfAborted()
@@ -58,7 +75,7 @@ export async function readTrack(track, host, engine, signal) {
       await breathe()
     }
   }
-  return renderMix(engine, plan, RATE, { signal })
+  return renderMix(engine, plan, RATE, { ...span, signal })
 }
 
 // The same integrated loudness and oversampled peak as Finish for release.
@@ -118,7 +135,7 @@ export async function assemble(album, module, signal, read, consume) {
     signal.throwIfAborted()
     const engine = new Engine(module, RATE)
     try {
-      const { blocks, frames } = await read(track, engine)
+      const { blocks, frames, peak } = await read(track, engine)
       signal.throwIfAborted()
       const join = index + 1 === album.tracks.length ? 0 : Math.round(track.seconds * RATE)
       const overlap = Math.max(0, -join)
@@ -141,7 +158,8 @@ export async function assemble(album, module, signal, read, consume) {
       const correction = Math.min(0, LIMIT - after.peak)
       if (correction < 0) adjust(blocks, correction)
       const mix = { blocks, frames: frames + join, peak: 1 }
-      const stats = { before: before.loudness, after: after.loudness + correction, peak: after.peak + correction }
+      // The export of a song that is too loud for a file is turned down, and its loudness is said as that.
+      const stats = { before: before.loudness + turnedDown(peak), after: after.loudness + correction, peak: after.peak + correction }
       signal.throwIfAborted()
       await consume({ track, index, mix, start, stats, engine, pause, blend: previous?.[0].length ?? 0 })
       start += mix.frames
@@ -341,6 +359,7 @@ export async function openAlbum(host) {
   find('add').disabled = !songs.length
   const results = new Map()
   const rows = new Map()
+  const pending = new Set()
   const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
   function change() {
     persist()
@@ -390,6 +409,7 @@ export async function openAlbum(host) {
       if (tracks.includes(track)) continue
       row.remove()
       rows.delete(track)
+      pending.delete(track)
     }
     tracks.forEach((track, i) => {
       if (!rows.has(track)) rows.set(track, makeRow(track))
@@ -410,6 +430,22 @@ export async function openAlbum(host) {
       <td><select><option>Pause</option><option>Blend</option></select></td>
       <td><input type="number" min="0" max="30" step="any"></td>
       <td></td><td></td><td><button>Listen</button></td><td><button>Remove</button></td>`
+    const choice = document.createElement('div')
+    choice.style.cssText = 'max-width:24em;white-space:normal;overflow-wrap:anywhere'
+    row.cells[1].append(choice)
+    let include
+    if (!track.file) pending.add(track)
+    if (!track.file) host.store.readSong(track.id).then(json => {
+      if (!json || !panel.open || !tracks.includes(track)) return
+      const omissions = host.withHiddenApp(app => {
+        if (!host.loadInto(app, json)) throw Error('Could not open this song.')
+        albumMarks(host, app, track.id)
+        const data = pull(host.x, Uint8Array, (p, n) => host.x.app_export_settings(app, p, n))
+        return JSON.parse(new TextDecoder().decode(data)).omissions
+      })
+      include = showOmissions(choice, omissions)
+      include.onchange = change
+    }).catch(error => { choice.textContent = error.message }).finally(() => pending.delete(track))
     const [up, down, listen, remove] = row.querySelectorAll('button')
     const [title, trim, seconds] = row.querySelectorAll('input')
     const kind = row.querySelector('select')
@@ -452,10 +488,11 @@ export async function openAlbum(host) {
       seconds.value = Math.abs(track.seconds)
       row.cells[5].textContent = row.cells[6].textContent = '—'
     }
-    return { row, show }
+    return { row, show, include: () => !!include?.checked }
   }
 
   async function run(action, index) {
+    if (pending.size) return status('Checking which tracks are left out. Try again in a moment.')
     job = new AbortController()
     const { signal } = job
     controls.disabled = true
@@ -468,7 +505,7 @@ export async function openAlbum(host) {
       const pieces = []
       await assemble(selected, module, signal, async (track, engine) => {
         status('Preparing ' + (tracks.indexOf(track) + 1) + ' of ' + tracks.length + ' · ' + track.title)
-        return readTrack(track, host, engine, signal)
+        return readTrack(track, host, engine, signal, rows.get(track).include())
       }, async row => {
         const { mix, track, stats, pause, blend } = row
         if (action === 'listen') {

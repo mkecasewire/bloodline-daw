@@ -52,6 +52,8 @@ pub struct Prefs {
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
     pub copies: FolderCopies = FolderCopies {}
+    /// Whether there are settings from before a file was brought in.
+    pub settings_kept: bool = false
     pub companion: Companion = .Looking
     pub system: System = .Unknown
     /// Whether the browser is Firefox, which keeps some keys for itself.
@@ -65,11 +67,15 @@ pub struct Prefs {
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
     pub size: u32 = 100
+    /// Whether tracks have the second set of colours; see `APART_LIGHT`.
+    pub apart: bool = false
     /// 0 follows the computer, 1 means less motion and 2 allows full motion.
     pub motion: u32 = 0
     pub calm: bool = false
     /// The chosen interface language; English is the source and fallback.
     pub lang: Language = .En
+    /// How notes are called.
+    pub notes: NoteNames = NoteNames {}
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
     pub own_key: str = ""
     pub own_note: str = ""
@@ -92,6 +98,8 @@ priv const MOST_COPIES_TEXT: u64 = 600
 priv const W: f64 = 540.0
 priv const H: f64 = 330.0
 priv const PAGES_W: f64 = 130.0
+// What the names of notes take on the page Appearance.
+priv const NAMES_OF_NOTES_H: f64 = 100.0
 priv const TEXT_X: f64 = PAGES_W + 18.0
 priv const FAILED_SHOWN: u64 = 6
 
@@ -126,9 +134,9 @@ pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-        return H + 64.0 + extra
+        return H + 98.0 + NAMES_OF_NOTES_H + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + 62.0 }
+    if m.menu is .Preferences { page: .Files } { return H + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -204,6 +212,9 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
         note(mut v, tr(lang, "prefs.appearance.unreviewed"), 320.0 + extra)
     }
     note(mut v, tr(lang, "prefs.appearance.note"), 338.0 + extra)
+    write(mut v, "Names of notes", TEXT_X, 362.0 + extra, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Middle C", TEXT_X, 418.0 + extra, 70.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, "Track colours", TEXT_X, H + NAMES_OF_NOTES_H + 31.0 + extra, 90.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
@@ -229,12 +240,33 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
-    placed(mut v, "motion", TEXT_X, H + 64.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
+    placed(mut v, "tracks", TEXT_X + 100.0, H + NAMES_OF_NOTES_H + 26.0 + extra) { mut v => group(mut v, "box") { mut v =>
+        for (i, name, wide) in [(0u32, "Usual", 70.0f64), (1, "Easy to tell apart", 130.0)] { v.col_ix(i.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.apart == (i == 1)
+            button(mut v, "set", name, if on { .On } else { .Plain }, wide, 24.0, true, Msg.UseTheme { theme: 9 + i })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track colours")
+        } }
+    } }
+    placed(mut v, "motion", TEXT_X, H + NAMES_OF_NOTES_H + 98.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
         let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
         for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let on = p.motion == i.to_u32()
             button(mut v, "motion", tr(lang, names[i]), if on { .On } else { .Plain }, 94.0, 24.0, true, Msg.UseMotion { motion: i.to_u32() })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.motion.description"))
+        } }
+    } }
+    placed(mut v, "notes", TEXT_X, 382.0 + extra) { mut v => group(mut v, "box") { mut v =>
+        for i in 0..NOTE_WAYS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.notes.way == NOTE_WAYS[i]
+            button(mut v, "way", ["C D E", "C D E, with H and B", "do re mi"][i], if on { .On } else { .Plain }, [90.0f64, 170.0, 90.0][i], 24.0, true, Msg.UseNotes { code: (NoteNames { way: NOTE_WAYS[i], ..p.notes }).code() })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Names of notes")
+        } }
+    } }
+    placed(mut v, "middle", TEXT_X + 70.0, 413.0 + extra) { mut v => group(mut v, "box") { mut v =>
+        for i in 0..3u64 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let names = NoteNames { middle: i.to_i32() + 3, ..p.notes }
+            button(mut v, "octave", names.pitch(60), if p.notes == names { .On } else { .Plain }, 60.0, 24.0, true, Msg.UseNotes { code: names.code() })
+            v.describe(if p.notes == names { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Name of middle C")
         } }
     } }
     placed(mut v, "languages", TEXT_X, 290.0) { mut v =>
@@ -287,7 +319,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
         }
     }
     folder_copies_buttons(mut v, p.copies)
-    settings_file_buttons(mut v, TEXT_X, 314.0)
+    settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
 }
 
 // Written before the controls of the page, because text after them is not painted.
@@ -392,6 +424,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
                 if shown < p.failed.len() { note(mut v, tr1(lang, "prefs.plugins.and_more", "${p.failed.len() - shown}"), 130.0 + 16.0 * shown.to_f64()) }
             }
             if p.companion is .Ready {
+                placed(mut v, "list", TEXT_X + 188.0, 78.0) { mut v => button(mut v, "press", "Plugin list…", .Plain, 150.0, 24.0, false, Msg.PluginList) }
                 placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", tr(lang, "prefs.plugins.scan"), .Plain, 180.0, 24.0, false, Msg.ScanPlugins) }
             }
         }

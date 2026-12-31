@@ -1,0 +1,153 @@
+/// Three proposals for a rough song in "Make a song from this…", to hear and compare before one is written, and the small
+/// changes every eight bars that keep a part from repeating itself. The song changes only with "Make the song".
+namespace app
+
+// Within a part something changes after so many bars.
+priv const TURN_BARS: u32 = 8
+// Where a filter that opens inside a part begins, in Hz. It is milder than the one that leads up to a new part.
+priv const TURN_LOW: f64 = 700.0
+
+@derive(Copy, Eq)
+priv enum TurnKind { Fill, LeaveOut { track: u64 }, Filter }
+
+/// One small change: it ends at a bar of the song, inside a part.
+@derive(Copy, Eq)
+priv struct SongTurn { part: u64, bar: u32, kind: TurnKind }
+
+// The small changes of a song: a fill, a track that is left out for a bar and a filter that opens, by turns. One that nothing
+// in the part can play makes room for the next.
+priv fn song_turns(x: LoopSong) -> Vec<SongTurn> {
+    let out: Vec<SongTurn> = []
+    if !x.changes { return out }
+    let (first, n): (u32, u64) = (0, 0)
+    for i in 0..x.parts.len() {
+        let playing = [k for k in 0..x.tracks.len() if x.tracks[k].plays[i]]
+        // Never the drums, and only where two others go on.
+        let spare: Vec<u64> = []
+        if playing.len() > 2 { for role in [patterns.Role.Bass, .Chords, .Other, .Lead] { for k in playing { if x.tracks[k].role == role { spare.push(k) } } } }
+        let bar = TURN_BARS
+        while bar < x.parts[i].bars {
+            for step in 0..3u64 {
+                let kind: Option<TurnKind> = match (n + step) % 3 {
+                    0 => if playing.view_of().any({ k => x.tracks[k].role == .Drums }) { .Some(.Fill) } else { .None }
+                    1 => if spare.is_empty() { .None } else { .Some(.LeaveOut { track: spare[n / 3 % spare.len()] }) }
+                    _ => if !x.parts[i].build && playing.view_of().any({ k => is_tuned(x.tracks[k].role) }) { .Some(.Filter) } else { .None }
+                }
+                if kind is .Some(found) { out.push(SongTurn { part: i, bar: first + bar, kind: found }); break }
+            }
+            n += 1
+            bar += TURN_BARS
+        }
+        first += x.parts[i].bars
+    }
+    out
+}
+
+priv fn is_tuned(r: patterns.Role) -> bool { r is .Chords | .Lead | .Other }
+
+// The fills inside the parts, as the beat where each ends and its part.
+priv fn turn_fills(x: LoopSong, at: f64) -> Vec<(f64, u64)> { [(at + t.bar.to_f64() * x.bar, t.part) for t in song_turns(x) if t.kind is .Fill] }
+
+// A fill of the drummer for a kit with a kick and a snare on one track. False if the track has none.
+priv fn write_kit_fill(mut m: Model, t: LoopTrack, end: f64, idea: u32) -> bool {
+    if !t.kick || !(t.drum is .Some((_, true))) { return false }
+    let .Some(track) = m.song.track(t.id) else { return false }
+    let sign = m.loop_song.sign
+    let keys = if track.instrument is .Some(d) && catalog.is_drums(d.kind) { pad_keys(m.pad_names(d)) } else { patterns.usual_drum_keys() }
+    if keys.kicks.is_empty() || keys.snares.is_empty() { keys = patterns.usual_drum_keys() }
+    let from = end - patterns.fill_long(sign.beats, sign.value, .Half)
+    let made = patterns.drum_fill([], keys, patterns.FillAsk { from, to: end, bar: end - sign.long(), dotted: patterns.is_dotted(sign.beats, sign.value), busy: 2, idea, seed: idea.to_u64() })
+    if made.is_empty() { return false }
+    let list = [notes.Note { start: std.f64.max(0.0, n.start - from), length: std.f64.min(n.length, end - n.start), pitch: n.pitch, velocity: n.velocity } for n in made]
+    m.song.add_note_clip(t.id, "Fill", from, end - from, list).is_some()
+}
+
+priv fn pad_keys(names: Vec<str>) -> patterns.DrumKeys {
+    let out = [(catalog.DRUM_FIRST.to_i32() + i.to_i32(), names[i].clone()) for i in 0..names.len()]
+    patterns.drum_keys(out)
+}
+
+// Listening
+
+/// Whether the song holds a proposal that is only being heard.
+pub fn Model.trying_song(m: Model) -> bool { m.loop_song.trial.is_some() && m.menu is .LoopSong && m.song.in_trial() }
+
+/// Takes a proposal out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_song_trial(mut m: Model, msg: Msg) -> bool {
+    if m.loop_song.trial.is_none() || msg is .LoopSong { .. } | .Hover { .. } { return false }
+    quiet_song(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+/// Takes the proposal back when its panel has closed, or another change took its place.
+pub fn Model.check_song_trial(mut m: Model) { if m.loop_song.trial.is_some() && !m.trying_song() { quiet_song(mut m) } }
+
+priv fn quiet_song(mut m: Model) {
+    if m.loop_song.trial.is_none() { return }
+    m.loop_song.trial = .None
+    if m.song.in_trial() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+// Plays the proposal from a part on.
+priv fn hear_song(mut m: Model, part: u64) {
+    if m.taking() { m.notice = stop_first("listen to the song"); return }
+    if m.loop_song.trial.is_none() {
+        if !song_blocked(m).is_empty() { return }
+        m.song.begin_trial()
+        m.loop_song.trial = .Some(0.0)
+        if !try_song(mut m) { return }
+    }
+    let starts = part_starts(m.loop_song, song_place(m))
+    if part < starts.len() { play(mut m, session.beats_to_seconds(starts[part], m.bpm())) }
+}
+
+// Puts the song as it is chosen now into the trial. False, without a trial, if it cannot be written.
+priv fn try_song(mut m: Model) -> bool {
+    if !m.trying_song() { quiet_song(mut m); return false }
+    let _ = m.song.restart()
+    m.loop_song.trial = .None
+    let why = song_blocked(m)
+    let at = song_place(m)
+    m.loop_song.trial = .Some(at)
+    if why.is_empty() && write_song(mut m, at) { return true }
+    quiet_song(mut m)
+    m.notice = if why.is_empty() { "There is no room for this song." } else { why }
+    false
+}
+
+// After a change of the plan the music goes on at the same bar, or from the beginning if the song is shorter or lies elsewhere.
+priv fn retry_song(mut m: Model) {
+    let .Some(was) = m.loop_song.trial else { return }
+    let beat = m.playhead()
+    if !try_song(mut m) || !m.clock.playing { return }
+    let at = song_place(m)
+    if at != was || beat >= at + song_beats(m.loop_song) { play(mut m, session.beats_to_seconds(at, m.bpm())) }
+}
+
+/// The risers and crashes of songs that were taken back, for as long as Redo can bring them again. After that they are removed.
+pub fn Model.undone_sounds(mut m: Model) -> Vec<u32> {
+    let out = [id for id in m.sketch_samples if m.song.sample_undone(id)]
+    for id in out { m.forget_unused(id) }
+    let there = [s.id for s in m.song.samples()]
+    m.sketch_samples.retain { id => there.contains(id) }
+    out
+}
+
+// Drawing
+
+// The proposals and the button to hear them.
+priv fn sketch_row(mut v: ui.View<Msg>, x: LoopSong, usable: bool) {
+    v.row("sketches", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        line(mut v, "about", "Rough song of 2:30", 11.0, 0, TEXT)
+        for i in patterns.FIRST_SKETCH..patterns.SONG_PLAN_COUNT {
+            let name = if patterns.song_plan(i) is .Some(p) { p.name } else { "" }
+            loop_choice(mut v, name, 112.0, x.plan == i, .Plan { index: i })
+        }
+        v.space()
+        let on = x.trial.is_some()
+        button(mut v, "hear", if on { "Stop listening" } else { "Listen" }, if on { .On } else if usable { .Plain } else { .Off }, 96.0, 24.0, false, Msg.LoopSong { msg: .Hear })
+        v.describe(if usable || on { 0 } else { ui.DISABLED }, "Plays the whole song without riser and crash. Choose another plan or click squares while it plays. The song stays as it is.")
+    }
+}

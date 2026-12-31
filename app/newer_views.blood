@@ -55,7 +55,7 @@ priv fn newer_hold(mut v: ui.View<Msg>, m: Model, id: u32, across: Option<u32>, 
 
 // A setting with many choices as a button that opens their list. `left` is where it begins inside section `at`.
 priv fn newer_list(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, at: u64, left: f64, w: f64) {
-    synth_button(mut v, m, x, index, note_choice(x, index, x.params[index.to_u64()]) ?? choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w, Msg.Open { menu: .Choice { index, x: m.newer_left(x, at) + left, y: m.h } })
+    synth_button(mut v, m, x, index, note_choice(m.prefs.notes, x, index, x.params[index.to_u64()]) ?? choice_text(m.prefs.notes, x.kind, index, x.params[index.to_u64()]), .Field, w, Msg.Open { menu: .Choice { index, x: m.newer_left(x, at) + left, y: m.h } })
 }
 
 // The same in the place of a knob, with its name above.
@@ -709,7 +709,7 @@ priv fn newer_columns(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
             let (at, zero) = column_span(x, first + i)
             let (from, to) = (std.f64.round((h - 4.0) * std.f64.min(at, zero)), std.f64.round((h - 4.0) * std.f64.max(at, zero)))
             let left = std.f64.round(1.0 + each * i.to_f64())
-            block(mut v, left, h - 2.0 - std.f64.max(to, from + 2.0), std.f64.round(1.0 + each * (i + 1).to_f64()) - left - 1.0, std.f64.max(2.0, to - from), rgb(m.control_ink(.Some(m.setting_control(id, first + i)), if x.on { LINK } else { RULE })))
+            moved_bar(mut v, left, h - 2.0 - std.f64.max(to, from + 2.0), std.f64.round(1.0 + each * (i + 1).to_f64()) - left - 1.0, std.f64.max(2.0, to - from), m.control_ink(.Some(m.setting_control(id, first + i)), if x.on { LINK } else { RULE }))
         }
         v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..count { v.row_at("column", i.to_u64(), ui.Box { w: px(each), h: .Fill }) { mut v =>
@@ -718,7 +718,7 @@ priv fn newer_columns(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
                 let value = x.params[index.to_u64()]
                 let clear = invisible(mut v)
                 v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value } })
-                describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+                describe_slider(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value))
                 for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Nudge { index, up, fine: false } }) }
                 v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
                 v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })

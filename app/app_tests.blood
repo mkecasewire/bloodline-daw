@@ -2229,7 +2229,7 @@ test "an unknown system hides the companion download and launch buttons" {
         // The Windows lines use the same 65-character budget as before (verified visually in Chrome with real fonts).
         for line in [
             "The Bloodline Companion App is not running. It is a small program",
-            "that runs your VST3 plugins. It shows up here once it runs.",
+            "that runs your plugins. It shows up here once it runs.",
             "First time? Click Download… and open the file yourself once.",
             "If your browser asks about opening or reaching apps, allow it.",
         ] {
@@ -2369,7 +2369,8 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 364.0) / 2.0
+    // The panel is 26 higher with the line about the muted track.
+    assert y + h <= (r.m.h + 390.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
@@ -3766,15 +3767,15 @@ test "the sampler instrument takes a file by choice or by dropping it" {
 
 test "the sampler instrument accepts a root by name or key number" {
     let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
-    assert parse_setting(p, "C#4") == .Some(61.0)
-    assert parse_setting(p, "61") == .Some(61.0)
-    assert parse_setting(p, "H4").is_none()
+    assert parse_setting(NoteNames {}, p, "C#4") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "61") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "H4").is_none()
 }
 
 test "the voices show their vowels by letter, and say what waits for the steps" {
     let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
-    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
-    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    assert setting_text(NoteNames {}, p, 0.0) == "A" && setting_text(NoteNames {}, p, 1.4) == "E\u{2013}I 40%" && setting_text(NoteNames {}, p, 3.999) == "U" && setting_text(NoteNames {}, p, 4.0) == "U"
+    assert parse_setting(NoteNames {}, p, "o") == .Some(3.0) && parse_setting(NoteNames {}, p, "2.5") == .Some(2.5) && parse_setting(NoteNames {}, p, "5").is_none() && parse_setting(NoteNames {}, p, "x").is_none()
     let r = instrument_rig(catalog.CHOIR)
     let id = edited(r)
     let .Some(x) = r.m.song.device(id) else { assert false; return }

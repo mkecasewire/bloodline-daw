@@ -2,6 +2,7 @@
 // hand, and plays the clip with clicks on its beats. See "The Beats panel" in docs/architecture.md.
 import { shapeLevel } from './clip-job.js'
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 const WORKER = new URL('./beats-worker.js', import.meta.url)
 // The ids of what is heard go down from here: below those of the ideas, above those of the built-in sounds.
@@ -95,7 +96,7 @@ export function connectBeats({ ui, store, jobs, report, preview, select, start =
         if (worker !== fresh) return
         fresh.postMessage({ rate, channels }, channels.map((data) => data.buffer))
       }
-      worker.onerror = (event) => fail(event.message || 'The search for beats failed')
+      worker.onerror = (event) => fail(workerFault(event))
       worker.onmessage = ({ data }) => {
         if (data.error) fail(data.error)
         else if (data.words) data.turn === mine && reply(1, data.words)

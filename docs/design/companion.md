@@ -25,7 +25,9 @@ page ──WebSocket on 127.0.0.1:47813── companion ──pipes── one pr
 ```
 
 The companion itself never loads a plugin. A plugin that crashes or hangs takes only its own process with it, and the page
-is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
+is told. Every request to a plugin has an answer or an error within a time: 8 s for sound, ten minutes for opening it, showing its window
+and loading settings, which can ask for a licence or read a whole library, and a minute for the rest. A plugin that takes longer
+is ended like one that crashed. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks. If the maker describes the plugin in `moduleinfo.json`, scanning takes that and does not open the
 file. Should it then fail to open when it is first used, it counts as failed from there on.
 
@@ -212,12 +214,14 @@ every 512 frames of the song. `web/plugin-clock.js` works them out.
 
 ## CLAP plugins
 
-On Linux the companion also runs [CLAP](https://github.com/free-audio/clap) plugins, from version 1.0 of CLAP on. It needs only the headers of
-CLAP, which are free under the MIT licence. Windows and macOS have not been built or tried with them.
+The companion also runs [CLAP](https://github.com/free-audio/clap) plugins, from version 1.0 of CLAP on. It needs only the headers of
+CLAP, which are free under the MIT licence. The Windows program was built with mingw-w64 and tried under Wine, with the made-up plugins of
+`test/rude_clap.cpp`. The part for macOS is written, but was never built or run.
 
 A CLAP plugin gets a process of its own that says the same as that of a VST3 plugin (`src/clap.cpp`), so the protocol has nothing new and a
-crash or a hang ends the same way. The files end in `.clap` and lie in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap` and the folders below, and in those that
-`CLAP_PATH` names.
+crash or a hang ends the same way. The files end in `.clap`. `clap_folders` of each system names where they lie, and those in
+`CLAP_PATH` count too, with `;` between them on Windows and `:` elsewhere. The guide lists [the folders](../guide/plugins.md#clap-plugins). On a Mac a plugin is a bundle.
+Only Linux gives plugins timers: elsewhere they have those of the system.
 
 - **The id** of a CLAP plugin is a text of any length, while songs hold hexadecimal ids. The companion makes one with 32 digits: `434C4150`, the letters CLAP, and then the first
   12 bytes of the SHA-256 of that text. This must never change, because songs keep it. The page knows by the first eight digits what kind a plugin is.

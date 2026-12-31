@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js` is Bloodline's own.
+`changes.js` and `from-here.js` are Bloodline's own.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -20,6 +20,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
 | `host.js` | a control without a name that is not a text field has no element (`forKeys`) | Blood lists every area that takes the pointer, and Tab stopped at each |
+| `host.js` | after a press on a place without a control, Tab goes on from the closest one (`tabFromHere`, `from-here.js`) | the surface had the focus, and Tab began at the first button of the page |
 | `host.js` | what lies over the page is a group named after the panel's title (`panelTitle`), which is announced when it opens | nothing told a screen reader that a panel had opened |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
@@ -31,7 +32,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
-| `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds | the playhead and meters move all the time, the waveforms do not |
+| `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds, apart for the page and for what floats above it | the playhead and meters move all the time, the waveforms do not, and a menu leaves the page below it alone |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
 
