@@ -130,3 +130,70 @@ test('the signs of tablature lie over nothing, also not over the staff below', (
   for (const s of signs[0]) if (s.what !== 'E') assert.ok(s.top >= stems, `${s.what} lies over a stem`)
   assert.ok(Math.max(...signs[0].map((s) => s.bottom)) < Math.min(...signs[1].map((s) => s.top)))
 })
+
+// Two bars with rests in both voices: the upper ones over low notes, the lower ones under high notes.
+function twoVoices(tab) {
+  const mark = (voice, at, value, y, more) => ({ at, voice, value, dots: 0, beams: [], heads: y === undefined ? [] : [{ y, pitch: 60, sign: '', fret: 5 }], ...more })
+  const song = example(2)
+  song.parts.length = 1
+  const [staff] = song.parts[0].staves
+  if (tab) Object.assign(staff, { clef: 'tab', lines: 6 })
+  staff.bars = [[
+    mark(0, 0, 4), mark(0, 24, 4, 0), mark(0, 48, 4, 8), mark(0, 72, 8), mark(0, 84, 8, 2),
+    mark(1, 0, 4, 0), mark(1, 24, 4), mark(1, 48, 8), mark(1, 60, 8, 10), mark(1, 72, 4, 0),
+  ], [
+    // Both rest together, for a crotchet and then for a dotted one.
+    mark(0, 0, 4), mark(0, 24, 4, 2), mark(0, 48, 4, undefined, { dots: 1 }), mark(0, 84, 8, 2),
+    mark(1, 0, 4), mark(1, 24, 4, 10), mark(1, 48, 4, undefined, { dots: 1 }), mark(1, 84, 8, 10),
+  ]]
+  return song
+}
+
+// The boxes of all rests and heads or frets of each bar, from what is drawn.
+function inkOfBars(page) {
+  const QUARTER = 'M-4 2L4', EIGHTH = 'M4 10L-2 26'
+  return page.split('<rect data-bar=').slice(1).map((bar) => {
+    const rests = [...bar.matchAll(/<g transform="translate\(([\d.]+) (-?[\d.]+)\)"><path (?:stroke="[^"]*" stroke-width="[^"]*" )?d="([^"]*)/g)]
+      .filter(([, , , d]) => d.startsWith(QUARTER) || d === EIGHTH)
+      .map(([, x, y, d]) => ({ what: 'rest', left: +x - 5, right: +x + 5, top: +y + (d === EIGHTH ? 7 : 2), bottom: +y + (d === EIGHTH ? 26 : 29) }))
+    const heads = [...bar.matchAll(/translate\(([\d.]+) (-?[\d.]+)\)"><ellipse/g)].map(([, x, y]) => ({ what: 'note', left: +x - 5, right: +x + 5, top: +y - 4, bottom: +y + 4 }))
+    const frets = [...bar.matchAll(/<rect x="([\d.]+)" y="(-?[\d.]+)" width="(\d+)" height="8"/g)].map(([, x, y, w]) => ({ what: 'fret', left: +x, right: +x + +w, top: +y, bottom: +y + 8 }))
+    const stems = [...bar.matchAll(/stroke-width="1.3" d="M([\d.]+) (-?[\d.]+)L[\d.]+ (-?[\d.]+)/g)].map(([, x, a, b]) => ({ what: 'stem', left: +x - 0.6, right: +x + 0.6, top: Math.min(a, b), bottom: Math.max(a, b) }))
+    return { rests, all: [...rests, ...heads, ...frets, ...stems] }
+  })
+}
+
+for (const [where, tab] of [['on a staff', false], ['in tablature', true]]) {
+  test(`rests of two voices ${where} lie over nothing, and a shared one is drawn once`, () => {
+    const bars = inkOfBars(sheetPages(twoVoices(tab))[0])
+    assert.deepEqual(bars.map((b) => b.rests.length), [4, 2])
+    for (const { rests, all } of bars) for (const a of rests) for (const b of all) {
+      assert.ok(a === b || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, `a rest lies over a ${b.what}`)
+    }
+    const [low, high] = [bars[0].rests[0], bars[0].rests.find((r) => r.left > bars[0].rests[0].left && r.top > 0)]
+    assert.ok(low.top < 0 && high.top > low.top)
+  })
+}
+
+test('a bar of drums has crosses above, the kick below and marks over the hi-hat', () => {
+  const song = example(1)
+  song.parts.length = 1
+  const [staff] = song.parts[0].staves
+  staff.clef = 'drums'
+  const hat = (at, mark, more = []) => ({ at, voice: 0, value: 4, dots: 0, beams: [], heads: [{ y: -1, pitch: 42, sign: '', shape: 'cross', mark }, ...more] })
+  const kick = (at) => ({ at, voice: 1, value: 2, dots: 0, beams: [], heads: [{ y: 7, pitch: 36, sign: '', shape: '', mark: '' }] })
+  // A snare and a clap on one line lie side by side.
+  const snare = [{ y: 3, pitch: 38, sign: '', shape: '', mark: '' }, { y: 3, pitch: 39, sign: '', shape: 'diamond', mark: '' }]
+  staff.bars = [[hat(0, ''), hat(24, '', snare), hat(48, 'o'), hat(72, '+'), kick(0), kick(48)]]
+  const [page] = sheetPages(song)
+  assert.equal(page.match(/translate\([\d.]+ -4\)"><path stroke="#17191c" stroke-width="1.8" d="M-4 -4L4 4"/g).length, 4)
+  assert.equal(page.match(/translate\([\d.]+ 28\)"><ellipse/g).length, 2)
+  const [, a] = page.match(/translate\(([\d.]+) 12\)"><ellipse/), [, b] = page.match(/translate\(([\d.]+) 12\)"><path d="M-4.5 0L0 -4/)
+  assert.ok(Math.abs(a - b) >= 9)
+  // Stems go up 26 from the heads. The marks stand above them.
+  const marks = [...page.matchAll(/y="(-?[\d.]+)" font-size="13"[^>]*>([o+])</g)].map(([, y, mark]) => [mark, y < -4 - 26])
+  assert.deepEqual(marks, [['o', true], ['+', true]])
+  // Hands have their stems up also where no foot plays.
+  staff.bars = [[hat(0, '')]]
+  assert.match(sheetPages(song)[0], /stroke-width="1.3" d="M[\d.]+ -4L[\d.]+ -30"/)
+})
