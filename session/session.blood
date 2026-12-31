@@ -271,6 +271,11 @@ pub struct Session {
     priv base: Option<Project>
     // First id reserved for temporary renders during practice, or zero outside practice.
     priv practice_from: u32 = 0
+    // The project before a gesture that was begun beside practice, what practice shows while an edit is made beside it, and
+    // whether such an edit is under way; see `step_beside`.
+    priv outer: Option<Project> = .None
+    priv aside: Option<Project> = .None
+    priv beside: bool = false
     // Whether the open gesture is only tried.
     priv trial: bool = false
     priv rev: u64
@@ -357,6 +362,9 @@ priv fn replace_project(mut s: Session, move p: Project) {
     store_texts(mut s)
     s.base = .None
     s.practice_from = 0
+    s.outer = .None
+    s.aside = .None
+    s.beside = false
     s.trial = false
     s.renders.clear()
     s.named.clear()
@@ -1299,6 +1307,7 @@ priv fn mark_delta_texts(texts: Vec<Text>, d: ProjectDelta, mut used: Vec<bool>)
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
 pub fn Session.begin(mut s: Session) {
+    if s.beside { return }
     s.commit()
     s.base = .Some(s.p.clone())
 }
@@ -1329,6 +1338,54 @@ pub fn Session.keep_trial(mut s: Session) {
 /// Whether the open gesture is for practice.
 pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
 
+/// Opens a gesture for what is changed beside practice, such as a fader of the mixer: it stays when practice ends, as one undo
+/// step. Until `commit_beside`, edits go through `step_beside`. Without practice this is `begin`.
+pub fn Session.begin_beside(mut s: Session) {
+    if !s.practising() { s.begin(); return }
+    if s.outer.is_none() { s.outer = s.base.clone() }
+}
+
+/// Whether such a gesture is open.
+pub fn Session.holds_beside(s: Session) -> bool { s.outer.is_some() }
+
+/// Closes it. Practice goes on.
+pub fn Session.commit_beside(mut s: Session) {
+    if !s.practising() { s.commit(); return }
+    let .Some(before) = s.outer.take() else { return }
+    let shown = s.p.clone()
+    s.p = s.base.clone() ?? return
+    s.aside = .Some(shown.clone())
+    if s.p != before { record(mut s, move before) }
+    s.aside = .None
+    s.p = shown
+}
+
+/// Begins an edit that stays when practice ends: the song itself is at hand now. The caller makes the edit, calls `step_back`,
+/// makes the same edit again in what practice shows, and calls `step_done`. False, changing nothing, without practice.
+pub fn Session.step_beside(mut s: Session) -> bool {
+    if !s.practising() || s.beside { return false }
+    let base = s.base.clone() ?? return false
+    s.beside = true
+    s.aside = .Some(std.mem.replace(mut s.p, move base))
+    true
+}
+
+/// Keeps the edit in the song, as an undo step unless `begin_beside` opened one, and goes back to what practice shows.
+pub fn Session.step_back(mut s: Session) {
+    if s.aside.is_none() { return }
+    let now = s.p.clone()
+    let before = s.base.clone() ?? now.clone()
+    if s.outer.is_none() && now != before { record(mut s, move before) }
+    s.base = .Some(now)
+    if s.aside.take() is .Some(shown) { s.p = shown }
+}
+
+/// Ends the edit.
+pub fn Session.step_done(mut s: Session) {
+    s.step_back()
+    s.beside = false
+}
+
 /// Puts the project back to how it was at `begin` and keeps the gesture open. A drag calls this, then applies
 /// its whole movement so far, on every pointer move. False when no gesture is open.
 pub fn Session.restart(mut s: Session) -> bool {
@@ -1343,7 +1400,9 @@ pub fn Session.restart(mut s: Session) -> bool {
 
 /// Closes the gesture and records it as one undo step, if it changed anything.
 pub fn Session.commit(mut s: Session) {
-    if s.practising() || s.trial { s.cancel(); return }
+    if s.beside { return }
+    // What was begun beside practice is still open then.
+    if s.practising() || s.trial { s.cancel() }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
@@ -1351,10 +1410,11 @@ pub fn Session.commit(mut s: Session) {
     }
 }
 
-/// Closes the gesture and takes back everything it did.
+/// Closes the gesture and takes back everything it did. A gesture that was begun beside practice stays open.
 pub fn Session.cancel(mut s: Session) {
     s.restart()
-    s.base = .None
+    if s.beside { return }
+    s.base = s.outer.take()
     s.trial = false
     if s.practising() {
         let first = s.practice_from

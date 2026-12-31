@@ -1,0 +1,28 @@
+/// Tests for what is changed beside practice and stays when it ends.
+namespace session;
+
+// An edit may open and close a gesture of its own.
+priv fn mute_and_pan(mut s: Session, track: u32) {
+    s.begin()
+    let _ = s.set_track_mute(track, true)
+    let _ = s.set_track_pan(track, 0.5)
+    s.commit()
+}
+
+test "an edit of several steps beside practice is one undo step, and leaves the rest of practice as it is" {
+    let s = Session.new()
+    let a = s.add_track("A") ?? 0
+    let steps = s.step_counts().0
+    s.begin_practice()
+    assert s.follow_bpm(60.0) && s.set_track_gain(a, 0.1)
+    assert s.step_beside() && !s.step_beside()
+    mute_and_pan(mut s, a)
+    assert s.p.bpm.start() == 120.0
+    s.step_back()
+    mute_and_pan(mut s, a)
+    s.step_done()
+    assert s.practising() && s.p.bpm.start() == 60.0 && s.p.tracks[0].mute && s.p.tracks[0].gain == 0.1
+    s.cancel()
+    assert !s.in_gesture() && s.p.bpm.start() == 120.0 && s.p.tracks[0].mute && s.p.tracks[0].pan == 0.5 && s.p.tracks[0].gain != 0.1
+    assert s.step_counts().0 == steps + 1 && s.undo() && !s.p.tracks[0].mute && s.p.tracks[0].pan == 0.0
+}
