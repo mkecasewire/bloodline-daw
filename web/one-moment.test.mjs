@@ -5,7 +5,7 @@ import { mainParts } from '../tools/main_parts.mjs'
 
 const PARTS = [
   'finishedPlan', 'exportPlan', 'planNow', 'songReady', 'songAudio', 'takeSong', 'exportAbleton', 'exportDawproject', 'saveReaperProject', 'saveAafSession',
-  'saveCopy', 'saveProjectFile', 'sendTracks', 'renderExport', 'finishFiles', 'settingsNow', 'startVersions', 'startExport',
+  'saveCopy', 'copyOf', 'saveProjectFile', 'sendTracks', 'renderExport', 'finishFiles', 'settingsNow', 'startVersions', 'startExport',
   'saveMidi', 'saveSheet', 'songTitle', 'projectJson',
 ]
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))

@@ -114,3 +114,18 @@ test "what cannot be fitted changes nothing" {
     assert !s.fit_length(SongFit { pieces: [(20.0, 0.0), (100.0, 160.0)], speed: 1.0 }, 30.0)
     assert !s.fit_length(SongFit { pieces: [(0.0, 160.0)], speed: 1.5 }, 30.0) && s.revision() == rev
 }
+
+test "the lines of the lyrics and their words go where their part goes, and faster with the tempo" {
+    let s = fit_fixture()
+    let word: Vec<WordTime> = [WordTime { at: 0, after: 0.0 }, WordTime { at: 4, after: 2.0 }]
+    let lines: Vec<LyricLine> = [LyricLine { text: "One boat", beat: .Some(4.0), words: word.clone() }, LyricLine { text: "[Later]" }, LyricLine { text: "Two boats", beat: .Some(44.0), words: word.clone() }]
+    lines.push(LyricLine { text: "Far away", beat: .Some(150.0), words: word.clone() })
+    lines.push(LyricLine { text: "Not sung yet" })
+    assert s.set_lyrics(lines)
+    // Beats 40 to 144 go out, and the last ones play faster: 14 bars in 27.5 seconds.
+    assert s.fit_length(SongFit { pieces: [(0.0, 40.0), (144.0, 160.0)], speed: 1.02 }, 28.0)
+    let now = s.lyrics()
+    assert now.len == 3 && now[0].beat == .Some(4.0) && now[1].text == "Far away" && now[1].beat == .Some(46.0) && now[1].words == word && now[2].text == "Not sung yet"
+    assert (beats_to_seconds(48.0, s.project().bpm) - 24.0 / 1.02).abs() < 0.000001
+    assert s.undo() && s.lyrics() == lines.view_of()
+}
