@@ -178,23 +178,24 @@ pub fn Engine.note_off<V: Voices>(mut e: Engine<V>, pitch: u32) {
     e.keys.held[pitch.to_u64()] = false
     // A note of the arpeggio ends with its step.
     e.keys.chord.retain { c => c.0 != pitch }
-    if e.keys.stepped is .Some(_) { return }
+    // Keep the mono/unison stack reconciled with held keys even after switching voice modes.
+    e.keys.stack.retain { n => n != pitch && e.keys.held[n.to_u64()] }
     let single = e.habits.assign == .Unison || e.habits.assign == .Solo
-    if single && e.keys.stack.len() > 0 {
-        e.keys.stack.retain { n => n != pitch }
-        if e.keys.stack.len() > 0 {
-            let top = e.keys.top(e.habits)
-            for i in 0..(if e.habits.assign == .Unison { 8u64 } else { 1 }) {
-                if e.keys.key[i].note != top {
-                    e.keys.last_pitch = e.keys.key[i].pitch
-                    e.start(i, top, top, e.keys.key[i].velocity, false)
-                }
+    if e.keys.stepped is .None && single && e.keys.stack.len() > 0 {
+        let top = e.keys.top(e.habits)
+        for i in 0..(if e.habits.assign == .Unison { 8u64 } else { 1 }) {
+            if e.keys.key[i].note != top {
+                e.keys.last_pitch = e.keys.key[i].pitch
+                e.start(i, top, top, e.keys.key[i].velocity, false)
             }
-            e.keys.last_pitch = e.keys.places[top.to_u64()]
-            return
         }
+        e.keys.last_pitch = e.keys.places[top.to_u64()]
+        return
     }
-    for i in 0..e.keys.count { if e.keys.key[i].from == pitch { e.keys.key[i].down = false } }
+    for i in 0..e.keys.count {
+        let stepped = if e.keys.stepped is .Some(s) { s == e.keys.key[i].note } else { false }
+        if e.keys.key[i].from == pitch && !stepped { e.keys.key[i].down = false }
+    }
 }
 /// Release every held key.
 pub fn Engine.release_all<V: Voices>(mut e: Engine<V>) {

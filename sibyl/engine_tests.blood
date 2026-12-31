@@ -242,3 +242,17 @@ test "blocks of any size give the same sound" {
     while parts.len() < 4800 { for x in hear(mut b, 37) { parts.push(x) } }
     for i in 0..4800u64 { assert whole[i] == parts[i] }
 }
+
+test "a direct Sibyl note releases during an arpeggio step" {
+    let e = dry("unison 0;sustain .8;release .05;arp_mode 0;arp_rate 1")
+    on(mut e, 60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "arp_mode 1")
+    on(mut e, 64)
+    let _ = hear(mut e, 4800)
+    assert e.voices() == 2
+    e.note_off(60)
+    e.note_off(64)
+    let _ = hear(mut e, 100800)
+    assert e.voices() == 0
+}
