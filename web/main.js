@@ -32,6 +32,7 @@ import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
+import { createSwells } from './swell-before.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
@@ -221,6 +222,8 @@ const EFFECT = {
   stopPauses: 263,
   makeVoices: 241,
   stopVoices: 242,
+  makeSwells: 346,
+  stopSwells: 347,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -785,6 +788,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const swells = createSwells({ ui: () => ui, store, strays, report: show })
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -2050,6 +2054,8 @@ function perform(effect, argument) {
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
+    case EFFECT.makeSwells: return swells.start()
+    case EFFECT.stopSwells: return swells.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -4925,6 +4931,8 @@ async function switchSong(enter) {
       await saveCurrent()
       folderCopies?.leave()
     }
+    // Its recordings belong to the song that goes. In the next one their ids can be other audio.
+    swells.stop()
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()

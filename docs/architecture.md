@@ -1363,6 +1363,8 @@ app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the s
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
+app_swell_request(h, mut out: [u8]) -> u32        JSON bytes needed, 0 while the panel for a swell before clips is closed
+app_swell(h, progress: f64, samples: [u32]) -> bool   progress of the swells; see “A swell before a clip”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -2752,6 +2754,15 @@ the clip and gives it to `listen.wasm`. `times` in the request turns seconds of 
 The page imports a mono recording for each voice and hands over the ids with `app_harmony(clip, 1, samples)`. A negative progress
 means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
 the tracks in a gesture that is always taken back, as for a new beat.
+
+### A swell before a clip
+
+`app/swell_before.blood` holds "Swell before…" and `web/swell-before.js` its worker. Effect `346` asks for what `app_swell_request`
+describes as JSON, and `347` ends the work. The worker turns the beginning of each clip around, sends it through a room of
+`process.wasm` with `processClip`, and turns around what rings on after it. The page imports a recording for each clip and hands over
+the ids with `app_swell(1, samples)`; a negative progress means a failure. The app places each so that it ends where its clip begins.
+Trying them works as for backing voices. Until the panel closes the recordings are strays (`web/strays.js`), which are left out of every
+saved song; the page then drops those that the song does not use.
 
 ### Web effects on a clip
 
