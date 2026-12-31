@@ -320,3 +320,17 @@ test "sound library drops on the track under the pointer in a scrolled song" {
     let _ = r.m.song.undo()
     assert r.m.song.save() == before
 }
+
+test "sound library stays readable after saving a plugin whose settings move and follow a track" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let from = r.m.song.add_track("Drums") ?? 0
+    let device = r.m.song.set_plugin_instrument(track, "AB13", "Diva", "u-he") ?? 0
+    r.m.check_dock()
+    let at = session.Control { track, target: device, param: 0 }
+    assert r.m.song.set_motion(at, session.Motion { param: 0, shape: 0, beats: 1.0, depth: 0.5 })
+    assert r.m.song.set_motion(session.Control { param: 1, ..at }, session.Motion { param: 1, shape: catalog.FOLLOW, beats: 1.0, depth: 0.5, track: from })
+    r.m.save_sound("Moving plugin", false, 0)
+    let other = synth_rig()
+    assert r.m.own.book.sounds.len() == 1 && other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+}
