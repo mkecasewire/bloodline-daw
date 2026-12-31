@@ -146,7 +146,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 v.stack("progress", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
                     block(mut v, 0.0, 0.0, w - 32.0, 4.0, rgb(BASE))
-                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(ON)) }
+                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(LINK)) }
                 }
                 v.space()
                 v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>

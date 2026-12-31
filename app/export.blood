@@ -1177,7 +1177,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                             let bar_w = EXPORT_W - 32.0
                             block(mut v, 0.0, 0.0, bar_w, 10.0, rgb(RULE))
                             block(mut v, 1.0, 1.0, bar_w - 2.0, 8.0, rgb(TROUGH))
-                            block(mut v, 1.0, 1.0, (bar_w - 2.0) * e.progress, 8.0, rgb(ON))
+                            block(mut v, 1.0, 1.0, (bar_w - 2.0) * e.progress, 8.0, rgb(LINK))
                         }
                     }
                     .Done => {

@@ -1185,8 +1185,7 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
         block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if strong { LINE_BAR } else { LINE_LANE }))
     }
     if l.span is .Some(s) {
-        let from = std.f64.clamp(l.x_of(s.0), 0.0, l.w)
-        block(mut v, from, 0.0, std.f64.clamp(l.x_of(s.1), 0.0, l.w) - from, tall, rgb(ON).with_alpha(0.18))
+        picked_span(mut v, l.x_of(s.0), l.x_of(s.1), 0.0, l.w, 0.0, tall, rgb(ON).with_alpha(0.18))
     }
     let p = l.knob.param()
     if l.list.is_empty() {
@@ -1248,7 +1247,7 @@ priv fn paint_points(mut v: ui.View<Msg>, l: AutoLane, p: Option<catalog.Param>,
         last = (x, y)
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new((x - half).to_f32(), (y - half).to_f32(), POINT_PX.to_f32(), POINT_PX.to_f32())
-            fill: rgb(if front { ON } else { WHITE }), border_w: 1.0, border_color: rgb(TEXT)
+            fill: rgb(if front { LINK } else { WHITE }), border_w: 1.0, border_color: rgb(TEXT)
         })
     }
 }
@@ -1302,7 +1301,7 @@ priv fn paint_run(mut v: ui.View<Msg>, l: AutoLane, run: [session.Point]) {
     if run.len < 2 { return }
     let (from, to) = (std.f64.max(run[0].beat, l.left), std.f64.min(run[run.len - 1].beat, l.left + l.w / l.zoom))
     if to <= from { return }
-    for (x, w, top, bottom) in columns(line_between(l, l.knob.param(), run, from, to), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(RED)) }
+    for (x, w, top, bottom) in columns(line_between(l, l.knob.param(), run, from, to), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(SIGNAL)) }
 }
 
 // Columns this wide keep a dense curve to a few hundred shapes.
@@ -1389,7 +1388,7 @@ priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane, w: f64) {
     }
     for (key, name, field) in [("beat", "Position", PointField.Beat), ("value", "Value", .Value)] {
         if l.typing is .Some(x) && x.field == field {
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { w: px((w - 6.0) / 2.0), h: px(19.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
             v.text_field("edit", name, x.text, spec, |move change| l.ask(.Typed { change }))
             v.on_key(.Enter, ui.Mods {}, l.ask(.EditDone))

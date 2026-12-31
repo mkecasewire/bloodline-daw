@@ -503,7 +503,7 @@ priv fn draw_copy_run(mut v: ui.View<Msg>, m: Model, r: CopyRun) {
     line(mut v, "done", "${r.done} of ${counted(all, "note")}${if r.left >= 0.0 { ", about ${about_time(r.left)} left" } else { "" }}", 11.0, 0, TEXT)
     v.stack("bar", ui.Box { w: .Fill, h: px(6.0) }) { mut v =>
         block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON_EDGE))
-        block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(ON))
+        block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(LINK))
     }
     line(mut v, "about", if r.way == .Outside { "Leave the synth and the song alone until it is done." } else { "You can close this and go on working." }, 11.0, 0, DIM_TEXT)
     v.space()
@@ -590,7 +590,7 @@ priv fn copy_slider(mut v: ui.View<Msg>, c: CopySound, index: u64, label: str, t
         v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
             block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
             block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
-            block(mut v, 1.0, 15.0, (w - 2.0) * at, 3.0, rgb(ON))
+            block(mut v, 1.0, 15.0, (w - 2.0) * at, 3.0, rgb(LINK))
             write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", label, .Fill, .Fill, clear, ask_copy(.Nudge { index, up: true }))

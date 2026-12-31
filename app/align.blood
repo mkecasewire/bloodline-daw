@@ -178,7 +178,7 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
                 let bar_w = ALIGN_W - 28.0
                 v.stack("progress", ui.Box { w: px(bar_w), h: px(6.0) }) { mut v =>
                     block(mut v, 0.0, 0.0, bar_w, 6.0, rgb(SOFT_RULE))
-                    block(mut v, 0.0, 0.0, bar_w * std.f64.clamp(x.progress, 0.0, 1.0), 6.0, rgb(ON))
+                    block(mut v, 0.0, 0.0, bar_w * std.f64.clamp(x.progress, 0.0, 1.0), 6.0, rgb(LINK))
                 }
             }
             v.space()

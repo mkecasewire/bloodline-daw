@@ -148,7 +148,7 @@ pub fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
     v.col("pad-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
-            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(ON)
+            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(LINK)
         })
     }
 }

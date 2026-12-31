@@ -393,7 +393,7 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog
             let on = switch && value == 1.0
             block(mut v, 0.0, 0.0, CHANGE_BAR_W, CHANGE_ROW_H - 2.0, rgb(BUTTON_EDGE))
             block(mut v, 1.0, 1.0, CHANGE_BAR_W - 2.0, CHANGE_ROW_H - 4.0, rgb(if on { ON } else { BUTTON }))
-            if !switch { block(mut v, 1.0, CHANGE_ROW_H - 5.0, (CHANGE_BAR_W - 2.0) * (value - p.min) / (p.max - p.min), 2.0, rgb(ON)) }
+            if !switch { block(mut v, 1.0, CHANGE_ROW_H - 5.0, (CHANGE_BAR_W - 2.0) * (value - p.min) / (p.max - p.min), 2.0, rgb(LINK)) }
             write(mut v, text, 0.0, 1.0, CHANGE_BAR_W, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, if switch { ask_change(.Step { index: i, up: value == 0.0 }) } else { ask_change(.Reset { index: i }) })

@@ -19,6 +19,23 @@ pub fn block(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, colour: ui.Col
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: colour })
 }
 
+/// Paints a chosen stretch of a picture that begins at `left` and is `w` wide: a tint that leaves what is under it readable, and
+/// a line at each end in view, because a tint alone cannot be seen in every theme.
+pub fn picked_span(mut v: ui.View<Msg>, from: f64, to: f64, left: f64, w: f64, y: f64, h: f64, tint: ui.Color) {
+    let (a, b) = (std.f64.floor(from), std.f64.floor(to))
+    let start = std.f64.clamp(a, 0.0, w)
+    block(mut v, left + start, y, std.f64.clamp(b, 0.0, w) - start, h, tint)
+    for at in [a, b - 1.0] { if at >= 0.0 && at < w { block(mut v, left + at, y, 1.0, h, rgb(LINK)) } }
+}
+
+/// The background of a row of a list, with an edge if it is chosen.
+pub fn row_fill(mut v: ui.View<Msg>, colour: u32, chosen: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(rgb(colour)), border_w: chosen_edge(chosen), border: .Some(rgb(ON_EDGE)), corners: .Sharp })
+}
+
+/// How wide the edge of a row is. Without it the blue of a chosen one is too near to black in high contrast.
+pub fn chosen_edge(chosen: bool) -> f32 { if chosen { 1.0 } else { 0.0 } }
+
 /// Paints one line of text on the container just opened. Text comes after all its rectangles.
 pub fn write(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64, h: f64, colour: u32, font: ui.Font) {
     if w <= 0.0 { return }
@@ -303,9 +320,9 @@ pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: s
 
 /// A latched overload mark with an exclamation point, also visible in grey.
 pub fn overload_mark(mut v: ui.View<Msg>) {
-    block(mut v, 0.0, 0.0, 14.0, 8.0, rgb(RED))
-    block(mut v, 6.0, 0.0, 2.0, 4.0, rgb(CHALK))
-    block(mut v, 6.0, 5.0, 2.0, 2.0, rgb(CHALK))
+    block(mut v, 0.0, 0.0, 14.0, 8.0, rgb(SIGNAL))
+    block(mut v, 6.0, 0.0, 2.0, 4.0, rgb(ON_LINK))
+    block(mut v, 6.0, 5.0, 2.0, 2.0, rgb(ON_LINK))
 }
 
 /// Two level bars. `first` is the left channel's place in the engine's peaks.

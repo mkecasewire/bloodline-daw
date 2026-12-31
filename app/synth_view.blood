@@ -361,7 +361,7 @@ priv fn draw_synth_mover(mut v: ui.View<Msg>, k: u64, name: str, a: SynthMover, 
         v.describe(if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if rests { "Moves nothing" } else { "${a.what}, ${a.how}" })
         v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            if open { block(mut v, 0.0, 0.0, 3.0, h, rgb(ON)) }
+            if open { block(mut v, 0.0, 0.0, 3.0, h, rgb(LINK)) }
             let ink = if rests { OFF_TEXT } else { TEXT }
             if rests {
                 write(mut v, name, 9.0, 5.0, 90.0, 14.0, ink, ui.Font.sized(11.0, 0))

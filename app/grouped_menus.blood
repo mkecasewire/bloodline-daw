@@ -627,6 +627,7 @@ priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after:
 priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else if dim { FIELD } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else if dim { FILL } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
     })

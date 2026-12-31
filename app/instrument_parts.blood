@@ -151,7 +151,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
                 ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })
             if motion is .Some(way) {
                 sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, LINK)
-                if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, RED) }
+                if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, SIGNAL) }
             } else if led is .Some(here) { sweep(mut c, middle, 20.0, 0.0, travel_of(p, here), 2.0, bar) }
         })
         if idle { return }

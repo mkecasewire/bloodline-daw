@@ -323,8 +323,8 @@ priv fn paint_piano_shape(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
     for i in 0..14u64 {
         let pitch = 48 + (i / 7).to_i32() * 12 + PIANO_STEPS[i % 7].to_i32()
         let on = keys.any({ k => k == pitch })
-        block(mut v, i.to_f64() * one + 1.0, 1.0, one - 1.0, h - 2.0, rgb(if on { ON } else { IVORY }))
-        if on { named.push(((i.to_f64() + 0.5) * one, h - one * 0.75, pitch, WHITE)) }
+        block(mut v, i.to_f64() * one + 1.0, 1.0, one - 1.0, h - 2.0, rgb(if on { LINK } else { IVORY }))
+        if on { named.push(((i.to_f64() + 0.5) * one, h - one * 0.75, pitch, ON_LINK)) }
     }
     for i in 0..14u64 {
         if i % 7 == 2 || i % 7 == 6 { continue }
@@ -332,7 +332,7 @@ priv fn paint_piano_shape(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
         let on = keys.any({ k => k == pitch })
         let x = (i.to_f64() + 1.0) * one
         block(mut v, x - one * 0.32, 0.0, one * 0.64, h * 0.62, rgb(EBONY))
-        if on { block(mut v, x - one * 0.32 + 1.0, 1.0, one * 0.64 - 2.0, h * 0.62 - 2.0, rgb(ON)); named.push((x, h * 0.62 - one * 0.7, pitch, WHITE)) }
+        if on { block(mut v, x - one * 0.32 + 1.0, 1.0, one * 0.64 - 2.0, h * 0.62 - 2.0, rgb(KEY_DOWN)); named.push((x, h * 0.62 - one * 0.7, pitch, ON_LINK)) }
     }
     let size = std.f64.clamp(one * 0.42, 6.0, 22.0)
     for (x, y, pitch, ink) in named { write(mut v, PITCH_NAMES[(pitch % 12).to_u64()], x - one * 0.5, y, one, size * 1.3, ink, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)) }

@@ -777,7 +777,7 @@ priv fn paint_hit(mut v: ui.View<Msg>, n: notes.Note, x: f64, c: StepCell, l: St
     let left = std.f64.clamp(l.x(0) + std.f64.round(x * l.cell) + 1.0, l.x(0), l.x(l.cols) - w)
     let room = STEP_ROW_H - 3.0
     let high = std.f64.max(2.0, std.f64.round(room * n.velocity))
-    let ink = if n.mute { rgb(OFF_TEXT) } else { rgb(ON) }
+    let ink = if n.mute { rgb(OFF_TEXT) } else { rgb(LINK) }
     let strong: f32 = if again { 0.6 } else { 1.0 }
     block(mut v, left, y + 1.0, w, room, ink.with_alpha(0.3 * strong))
     // One that plays by chance is filled only as wide as it is likely.

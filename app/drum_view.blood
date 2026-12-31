@@ -621,7 +621,7 @@ priv fn drum_mixer(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, na
             let bg = fill(mut v, BASE)
             v.col_at("strip", pad.to_u64(), ui.Box { w: px(w - 1.0), h: .Fill, style: bg }) { mut v =>
                 v.stack("name", ui.Box { h: px(20.0) }) { mut v =>
-                    if chosen { block(mut v, 0.0, 0.0, w - 1.0, 18.0, rgb(ON)) }
+                    if chosen { block(mut v, 0.0, 0.0, w - 1.0, 18.0, rgb(ON_EDGE)); block(mut v, 1.0, 1.0, w - 3.0, 16.0, rgb(ON)) }
                     write(mut v, name, 1.0, 2.0, w - 3.0, 14.0, if chosen { WHITE } else { TEXT }, name_font(name, w - 3.0, ui.FACE_SEMIBOLD))
                 }
                 pad_rail(mut v, m, x, first + DRUM_PAD_LEVEL, "Level of $name, pad ${pad + 1}", false, w - 1.0, pad_section_h(m) - 20.0 - 40.0)

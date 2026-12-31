@@ -273,13 +273,13 @@ pub fn draw_played_chord(mut v: ui.View<Msg>, m: Model, track: u32, y: f64, w: f
     for p in 0..128i32 {
         let on = m.live_play.held[p.to_u64()]
         if is_black(p) { continue }
-        if on { block(mut v, left + white * each, top, each, tall, rgb(ON)) }
+        if on { block(mut v, left + white * each, top, each, tall, rgb(LINK)) }
         if p % 12 == 0 { block(mut v, left + white * each, top, 1.0, tall, rgb(BUTTON_EDGE)) }
         white += 1.0
     }
     white = 0.0
     for p in 0..128i32 {
         if !is_black(p) { white += 1.0; continue }
-        block(mut v, left + white * each - 1.5, top, 3.0, 8.0, rgb(if m.live_play.held[p.to_u64()] { ON } else { EBONY }))
+        block(mut v, left + white * each - 1.5, top, 3.0, 8.0, rgb(if m.live_play.held[p.to_u64()] { KEY_DOWN } else { EBONY }))
     }
 }

@@ -70,7 +70,7 @@ pub fn draw_loaded(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     v.stack("loaded", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
         block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(SOFT_RULE))
-        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(ON))
+        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(LINK))
     }
 }
 

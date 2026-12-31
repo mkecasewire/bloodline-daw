@@ -167,7 +167,7 @@ pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, text, 0.0, 1.0, w - 24.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 if c.running {
                     block(mut v, 0.0, 22.0, w - 24.0, 4.0, rgb(SOFT_RULE))
-                    block(mut v, 0.0, 22.0, (w - 24.0) * c.progress, 4.0, rgb(ON))
+                    block(mut v, 0.0, 22.0, (w - 24.0) * c.progress, 4.0, rgb(LINK))
                 }
             }
             for i in c.first..end { v.col_ix(i, ui.Box { h: px(58.0) }) { mut v => draw_finding(mut v, m, i, w) } }
