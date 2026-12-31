@@ -238,6 +238,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
   FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
   [Choose an instrument](instruments.md).
+- **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
+  change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
@@ -702,6 +705,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
+  delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
+  still finds it after you move rows. Read more in [Launching loops](launcher.md).
 - **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
   last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
@@ -820,6 +826,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
+  notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
   **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
   Read more in [Bring in a song from Ableton Live](ableton.md).

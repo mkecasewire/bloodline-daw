@@ -1,7 +1,7 @@
 /// What comes next by itself in the clip launcher: its panel, its signs in the grid, and what the engine reports of it.
 namespace app;
 
-/// Changes to what follows the cell or row under the grid's cursor.
+/// Changes to what follows the chosen cells, or the row under the grid's cursor.
 @derive(Copy)
 pub enum FollowAct {
     Open { row: bool }
@@ -31,7 +31,7 @@ priv fn Model.follow_row(m: Model) -> Option<view session.Row> {
 
 priv fn Model.follows(m: Model, row: bool) -> Option<session.Then> {
     if row { return if m.follow_row() is .Some(r) { r.then } else { .None } }
-    let at = m.cursor_place() ?? return .None
+    let at = m.lead_place() ?? return .None
     if m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(x) { x.then } else { .None }
 }
 
@@ -40,14 +40,14 @@ pub fn Model.follow_act(mut m: Model, act: FollowAct) {
     if act is .Open { row } {
         m.launch.of_row = row
         if row && m.cursor_place().is_none() { m.notice = "Add a row first."; return }
-        if !row && m.clip_at(m.cursor_place()).is_none() { m.notice = "Choose a cell with a clip first."; return }
+        if !row && m.chosen_clips().is_empty() { m.notice = "Choose a cell with a clip first."; return }
         m.menu = .Following
         return
     }
     let row = m.launch.of_row
     let at = m.cursor_place() ?? return
     if act is .Start { settings } {
-        let _ = m.song.set_cell_launch(at.row, at.track, settings)
+        let _ = m.each_cell({ mut s, row, track => s.set_cell_launch(row, track, settings) })
         return
     }
     if act is .Tempo { bpm } {
@@ -73,7 +73,7 @@ pub fn Model.follow_act(mut m: Model, act: FollowAct) {
         _ => ()
     }
     let then: Option<session.Then> = if t.first == session.STAY && (t.second == session.STAY || t.chance == 0.0) && (old.is_none() || act is .First { .. } | .Chance { .. }) { .None } else { .Some(t) }
-    let _ = if row { m.song.set_row_then(at.row, then) } else { m.song.set_cell_then(at.row, at.track, then) }
+    let _ = if row { m.song.set_row_then(at.row, then) } else { m.each_cell({ mut s, row, track => s.set_cell_then(row, track, then) }) }
 }
 
 // The next longer or shorter time in beats.
@@ -131,7 +131,7 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
     let row = m.launch.of_row
     let r = m.follow_row() ?? return
     let bar = m.bars().at(0.0)
-    let name: str = if row { r.name.clone() } else if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
+    let name: str = if row { r.name.clone() } else if m.launch.grid.several() { m.chosen_name() } else if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
     let then = m.follows(row)
     let t = then ?? session.Then { after: 1.0, first: session.STAY }
     let w: f64 = 476.0
@@ -145,7 +145,7 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
             v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
                 whole_line(mut v, "name", if row { "What follows the row $name" } else { "What follows $name" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "why", if row { "The next row starts with its Stops and its tempo. An empty row ends the block." } else { "Another cell of this track. An empty cell or a Stop ends the block." }, 11.0, 0, DIM_TEXT)
-                if !row && m.cursor_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) { draw_cell_launch_settings(mut v, x.launch ?? session.CellLaunch {}) }
+                if !row && m.lead_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) { draw_cell_launch_settings(mut v, x.launch ?? session.CellLaunch {}) }
                 steps_row(mut v, "first", "", t.first, false)
                 let k: u32 = if t.first >= session.JUMP_ROW { t.first - session.JUMP_ROW } else { 0 }
                 let last = m.song.project().rows.len().to_u32() - 1
