@@ -748,6 +748,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Check a whole group in your headphones.** Choose a second output, then right-click the group and choose
+  **Send and delay › Listen first**. You hear its effects, volume and any returns it has to itself. See [Launcher](launcher.md).
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
   layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
   a loop that you did not keep. See [Each effect in detail](each-effect.md).
