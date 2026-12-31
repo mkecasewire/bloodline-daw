@@ -1,6 +1,7 @@
 // Puts the finished music under the picture of the song's video. The picture is copied as it is.
 import { box, movieDetails, uint } from './encode.js'
 import { join } from './file-tags.js'
+import { readWebM, writeWebM } from './webm.js'
 import { readMovie, writeMovie } from './mp4.js'
 
 const CODECS = ['avc1', 'avc3', 'hvc1', 'hev1', 'av01', 'vp09']
@@ -11,6 +12,8 @@ const latin = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0))
  * copied into a new file.
  */
 export async function readFilm(file, signal) {
+  const head = new DataView(await file.slice(0, 4).arrayBuffer())
+  if (head.byteLength === 4 && head.getUint32(0) === 0x1a45dfa3) return readWebM(file, signal)
   const { tracks: found, kinds } = await readMovie(file, 'vide', signal)
   const tracks = found.filter(({ samples }) => samples.sizes.length)
   const track = tracks.find(({ codec }) => CODECS.includes(codec))
@@ -112,7 +115,8 @@ async function wavTrack(file) {
  * negative if the video begins later. With `whole` the picture goes on to its end, even if the sound is shorter. `film` comes
  * from `readFilm`, and `tags` are as in `file-tags.js`.
  */
-export async function filmFile({ file, film, sound, start, whole, tags = {} }) {
+export async function filmFile({ file, film, sound, start, whole, tags = {}, signal }) {
+  if (film.webm) return writeWebM({ file, film, sound, start, whole, tags, signal })
   const wav = new TextDecoder().decode(await sound.slice(0, 4).arrayBuffer()) === 'RIFF'
   const [heard] = wav ? [await wavTrack(sound)] : (await readMovie(sound, 'soun')).tracks
   heard.source = sound

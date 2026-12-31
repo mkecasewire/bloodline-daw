@@ -212,6 +212,7 @@ const markup = `
 #stage button {cursor:pointer}
 #stage button:hover {background:var(--button-hover)}
 #stage button:disabled {opacity:.55;cursor:default}
+#stage:not(.live) .primary:disabled {background:var(--button);color:inherit;opacity:.75}
 #stage :focus-visible {outline:2px solid var(--outline);outline-offset:2px}
 #stage .primary {background:var(--on);color:var(--white-ink)}
 #stage ol {margin:16px 0;padding-left:28px;max-height:42dvh;overflow:auto}

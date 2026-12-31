@@ -19,6 +19,8 @@ and Main mix other tracks and can’t play instruments.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
 
+![Click the little keys next to FX on the Bass track to open its instrument.](instruments.png)
+
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.
@@ -346,6 +348,25 @@ Harder hits are louder and brighter, and no two hits are exactly the same. A new
 works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
 The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
 
+## Play a drum kit in a room
+
+**Acoustic drums** calculates a kick, a snare, three toms, a hi-hat, a ride and two crashes, and the room they stand in. It needs no
+recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
+**Brushes** or **Big rock**.
+
+- **Played with** chooses sticks, brushes or mallets.
+- **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+- **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
+- **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
+- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
+- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+
+The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
+short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
+and the tuning of the song leave them alone.
+
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
@@ -410,8 +431,21 @@ tracks; its notes are then sent that much earlier. If a note hangs, press **End 
 To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
 input and turn on [Hear yourself](recording.md).
 
-An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
-play once, then mute the hardware track. The export window names the tracks that would be silent.
+To include the synth in an export, connect its return to your interface and open the input in the
+[recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
+Keep any audio clips on a separate track.
+
+1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+   For several synths sharing a return, choose **Record synths…** in **Export audio**.
+2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
+   then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
+   **Stop** or **Escape** discards the whole batch.
+3. The tracks now play their recordings, with level, pan and sends still live. Choose **Export** to write the mix.
+   A track named as silent in the export window still needs recording.
+
+A tempo change makes the old recording inactive. Freeze again to replace it. Use **Unfreeze** before editing
+notes or device settings, then record again. The recording is the raw input, so put effects for it on a group.
+To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,

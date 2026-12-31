@@ -206,11 +206,12 @@ pub fn Model.select_builtin(mut m: Model, index: u64) {
         m.preview.sound = .Some(index)
         m.preview.position = 0.0
     }
-    if m.preview.auto { m.preview_play(true) }
+    if m.preview.auto && !decent_file(m, index) { m.preview_play(true) }
 }
 
 /// Has the host play the chosen sound, or stop it.
 pub fn Model.hear_builtin(mut m: Model, play: bool) {
+    if play && m.preview.sound is .Some(i) && decent_file(m, i) { m.preview.playing = false; m.notice = "Double-click the instrument to open it."; return }
     if play { m.builtin.heard = m.builtin_request(0) }
     m.ask(if play { HEAR_BUILTIN } else { HUSH_BUILTIN }, 0.0)
 }
@@ -272,6 +273,7 @@ pub fn Model.builtin_request(m: Model, wish: u32) -> str {
 
 /// Asks the host for a sound and says where it goes.
 pub fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
+    if decent_file(m, index) { m.ask(CHOOSE_SAMPLED, 2.0 + (index - sounds.SOUNDS.len()).to_f64()); return }
     if phrase_of(index).is_some() { m.wish_phrase(index, goal); return }
     m.builtin.last = if m.builtin.last >= 1000000000 { 1 } else { m.builtin.last + 1 }
     m.builtin.wishes.push(BuiltinWish { id: m.builtin.last, index, tonic: m.builtin.tonic, goal })

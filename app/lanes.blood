@@ -40,6 +40,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     h = mix(h, if m.level_lines { 1 } else { 0 })
     h = mix(h, if m.fingers.now { 1 } else { 0 })
+    h = mix(h, m.riding.drawn)
     for id in m.picked { h = mix(h, id.to_u64()) }
     if m.range is .Some(r) {
         h = mix(mix(h, r.from.to_bits()), r.to.to_bits())
@@ -94,7 +95,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c, blends)
                 add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut fades)
-                if m.shows_level(c) { paint_level(mut v, m, c, y, mut levels) }
+                if m.ride_preview(c) is .Some(x) { paint_level(mut v, m, x, y, mut levels) } else if m.shows_level(c) { paint_level(mut v, m, c, y, mut levels) }
                 if active && x1 - x0 >= FADES_W && !m.is_folded(t.id) && !m.has_notes(c) {
                     handle(mut v, a, y)
                     handle(mut v, b - HANDLE, y)
@@ -214,9 +215,33 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     let to = std.f64.min(span.1, m.timeline_w())
     if to <= from { return }
     let body = tall - CLIP_HEAD_H
+    let (mid, half) = (y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0)
+    let left_edge = x0 >= from
+    let right_edge = x1 <= to
+    let inner_x = if left_edge { from + 1.0 } else { from }
+    let inner_r = if right_edge { to - 1.0 } else { to }
+    let inner_w = inner_r - inner_x
+    if alpha >= 1.0 && inner_w > 0.0 && tall >= CLIP_HEAD_H + 2.0 && CLIP_HEAD_H >= 3.0 {
+        // One edge-coloured backing quad paints all borders and the header divider in a single rectangle.
+        block(mut v, from, y, to - from, tall, inks.edge)
+        block(mut v, inner_x, y + 1.0, inner_w, CLIP_HEAD_H - 2.0, inks.head)
+        block(mut v, inner_x, y + CLIP_HEAD_H, inner_w, body - 1.0, inks.body)
+        let wave_n = inner_w.to_u64()
+        let wave_beat = m.beat_at(inner_x + m.timeline_x())
+        paint_faded(mut v, m, c, fades_of(m, c, blends), inner_x, wave_n, wave_beat, m.zoom, mid, half, inks.wave, mut peaks)
+        if c.cross_in > 0.0 || c.cross_out > 0.0 { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
+        paint_notes(mut v, m, c, (inner_x, inner_r), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
+        paint_wheels(mut v, m, c, (inner_x, inner_r), y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave.with_alpha(0.5))
+        if m.song.clip_waits(c) {
+            for i in 0..std.f64.ceil((to - from) / 8.0).to_u64() {
+                let x = from + 8.0 * i.to_f64()
+                block(mut v, x, y + CLIP_HEAD_H - 2.0, std.f64.min(5.0, to - x), 2.0, rgb(TEXT))
+            }
+        }
+        return
+    }
     block(mut v, from, y, to - from, CLIP_HEAD_H, inks.head)
     block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
-    let (mid, half) = (y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0)
     paint_faded(mut v, m, c, fades_of(m, c, blends), from, (to - from).to_u64(), m.beat_at(from + m.timeline_x()), m.zoom, mid, half, inks.wave, mut peaks)
     if c.cross_in > 0.0 || c.cross_out > 0.0 { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
     paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
@@ -231,8 +256,8 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
         }
     }
     block(mut v, from, y + tall - 1.0, to - from, 1.0, inks.edge)
-    if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
-    if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
+    if left_edge { block(mut v, x0, y, 1.0, tall, inks.edge) }
+    if right_edge { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
 }
 
 /// Whether a clip holds notes instead of audio.

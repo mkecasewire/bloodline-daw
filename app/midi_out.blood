@@ -63,7 +63,7 @@ pub fn Model.outlet_problem(m: Model, x: session.Device) -> str {
 /// The names of the tracks on hardware synths that an export leaves silent.
 pub fn Model.silent_tracks(m: Model) -> Vec<str> {
     let p = m.song.project()
-    [t.name.clone() for t in p.tracks if t.plays_outside() && !t.mute && p.clips.view_of().any({ c => c.track == t.id && m.song.sample(c.sample).is_none() })]
+    [t.name.clone() for t in p.tracks if needs_return(m, t)]
 }
 
 /// Those names in one line that fits the export dialog.
@@ -138,7 +138,12 @@ pub fn hardware_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let font = ui.Font.sized(11.0, 0)
     v.stack("state", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         write(mut v, if problem.is_empty() { "The MIDI output is connected." } else { problem }, 10.0, 10.0, FILES_W - 20.0, 14.0, if problem.is_empty() { TEXT } else { RED }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        let lines = ["The sound stays outside Bloodline.", "To export it, record the device", "on an audio track first."]
+        if problem.is_empty() && m.dock is .Some(d) {
+            v.row("return", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "record", "Record the synth", .Plain, 118.0, 23.0, false, Msg.Render { msg: .Freeze { id: d.track } })
+            }
+        }
+        let lines = ["For export, open the audio input", "in the recording panel and choose", "Record the synth."]
         for i in 0..lines.len() { write(mut v, lines[i], 10.0, 64.0 + i.to_f64() * 15.0, FILES_W - 20.0, 14.0, DIM_TEXT, font) }
         if m.midi_out.access is .Allowed { return }
         v.row("allow", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>

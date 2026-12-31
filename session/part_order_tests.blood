@@ -1,0 +1,111 @@
+/// The parts of a song in another order.
+namespace session
+
+// A of 4 beats, B of 7 and C of 5, at 60 beats a minute, with a clip in each on track 1 and one across all three on track 2.
+priv fn three_parts() -> Session {
+    let s = fixture()
+    let _ = add_sample(mut s, 160000)
+    for (beat, name) in [(0.0f64, "A"), (4.0, "B"), (11.0, "C")] { assert s.add_marker(beat, name).is_some() }
+    put_clip(mut s, 1, 1.0, 3.0)
+    put_clip(mut s, 1, 5.0, 7.0)
+    put_clip(mut s, 1, 12.0, 14.0)
+    let long = s.add_clip(2, 2, 0.0) ?? 0
+    s.trim_end(long, 16.0)
+    s
+}
+
+priv fn order_names(s: Session) -> str { std.text.join(["${x.name}@${x.beat}" for x in s.project().markers], " ") }
+
+// Where the clips of a track are, and where each begins in its recording.
+priv fn spread(s: Session, track: u32) -> str {
+    let clips = [c.clone() for c in s.project().clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${c.start}-${c.end(s.project().bpm)}@${c.offset}" for c in clips], " ")
+}
+
+test "the parts reach from name to name and the last one to the end of the song" {
+    let s = three_parts()
+    assert ["${x.name} ${x.from}-${x.to}" for x in s.song_parts()] == ["A 0.0-4.0", "B 4.0-11.0", "C 11.0-16.0"]
+    let _ = s.move_marker(s.project().markers[0].id, 2.0)
+    assert s.song_parts()[0].name == "Start" && s.song_parts()[0].marker == 0 && s.song_parts()[0].to == 2.0
+    assert fixture().song_parts().is_empty()
+}
+
+test "clips, names, chords and automation go to the new place of their part, and undo brings them back" {
+    let s = three_parts()
+    assert s.put_chord(SongChord { beat: 4.0, length: 7.0, root: 0, kind: 0, bass: 0 })
+    let volume = GAIN
+    assert s.set_lane_points(volume, [Point { beat: 4.0, value: 0.25 }, Point { beat: 11.0, value: 0.75 }])
+    let before = s.project().to_owned()
+    assert s.order_parts([1, 0, 2])
+    assert order_names(s) == "B@0.0 A@7.0 C@11.0"
+    assert spread(s, 1) == "1.0-3.0@1.0 8.0-10.0@1.0 12.0-14.0@1.0"
+    // The clip across all three is cut at each border.
+    assert spread(s, 2) == "0.0-7.0@4.0 7.0-11.0@0.0 11.0-16.0@11.0"
+    assert s.project().chords.len() == 1 && s.project().chords[0].beat == 0.0 && s.project().chords[0].length == 7.0
+    let .Some(lane) = s.lane(volume) else { return assert false }
+    assert lane.value_at(0.0) == 0.25 && lane.value_at(8.0) == 0.25 && lane.value_at(12.0) == 0.75
+    assert s.undo() && s.project() == before
+    assert s.redo() && order_names(s) == "B@0.0 A@7.0 C@11.0"
+}
+
+test "a sound goes on over a border that stays, and is faded at a new one" {
+    let s = three_parts()
+    // C is new behind A, and A and B stay together at the end.
+    assert s.order_parts([2, 0, 1])
+    assert spread(s, 2) == "0.0-5.0@11.0 5.0-16.0@0.0"
+    for c in s.project().clips {
+        if c.track != 2 { assert c.fade_in == 0.0 && c.fade_out == 0.0; continue }
+        assert (c.fade_in > 0.0) == (c.start == 0.0) && (c.fade_out > 0.0) == (c.start == 5.0)
+    }
+}
+
+test "a part can come twice or not at all" {
+    let s = three_parts()
+    assert s.order_parts([1, 1])
+    assert order_names(s) == "B@0.0 B@7.0" && spread(s, 1) == "1.0-3.0@1.0 8.0-10.0@1.0" && spread(s, 2) == "0.0-7.0@4.0 7.0-14.0@4.0"
+    let ids = [c.id for c in s.project().clips]
+    for i in 0..ids.len() { assert !has(ids[0..i], ids[i]) }
+    assert s.project().markers[0].id != s.project().markers[1].id
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => return assert false }
+}
+
+test "tempos and time signatures go along with their part" {
+    let s = fixture()
+    for (beat, name) in [(0.0f64, "A"), (4.0, "B"), (12.0, "C")] { assert s.add_marker(beat, name).is_some() }
+    put_clip(mut s, 1, 12.0, 14.0)
+    assert s.set_tempo(4.0, 120.0, false) && s.set_tempo(12.0, 90.0, false)
+    // B has a bar of five and one of three.
+    assert s.set_signature(1, 5) && s.set_signature(2, 3) && s.set_signature(3, 4)
+    assert s.order_parts([1, 2, 0])
+    let p = s.project()
+    assert order_names(s) == "B@0.0 C@8.0 A@11.0"
+    assert p.bpm.at(0.0) == 120.0 && p.bpm.at(8.0) == 90.0 && p.bpm.at(11.0) == 60.0
+    assert [(x.bar, x.beats) for x in p.beats_per_bar.signatures()] == [(0, 5), (1, 3), (2, 4)]
+    let c = p.clips[0].clone()
+    assert c.start == 8.0 && s.undo() && s.project().bpm.at(4.0) == 120.0
+}
+
+test "an order that is not possible changes nothing" {
+    let bare = fixture()
+    assert !bare.order_parts([0])
+    let s = three_parts()
+    let rev = s.revision()
+    assert !s.order_parts([]) && !s.order_parts([3]) 
+    assert s.order_parts([0, 1, 2]) && s.revision() == rev
+    assert s.begin_take(1, 0.0) && !s.order_parts([1, 0])
+}
+
+test "a hundred tracks take their new order in one step" {
+    let s = Session.new()
+    s.set_bpm(60.0)
+    let _ = add_sample(mut s, 80000)
+    for i in 0..100 { let _ = s.add_track("T$i") }
+    for t in s.project().to_owned().tracks { for k in 0..10 { let _ = s.add_clip(t.id, 1, k.to_f64() * 10.0) } }
+    for k in 0..10 { assert s.add_marker(k.to_f64() * 10.0 + 5.0, "P$k").is_some() }
+    let before = s.project().to_owned()
+    assert s.order_parts([10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+    assert s.project().clips.len() == 2000 && s.project().markers.len() == 11
+    assert s.undo() && s.project() == before
+}

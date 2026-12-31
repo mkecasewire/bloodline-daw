@@ -2,8 +2,8 @@ namespace convolve
 
 test "calculated responses have stable names and distinct playable channels" {
     let counts = [1u64, 2, 4]
-    assert PRESET_COUNT.to_u64() == counts.len()
-    for i in 0..PRESET_COUNT {
+    assert RESPONSE_COUNT == 24
+    for i in 0..catalog.ROOM_RECORDING {
         let .Some(name) = preset_name(i) else { assert false; return }
         assert !name.is_empty()
         for rate in [8000.0f32, 44_100.0, 192_000.0] {
@@ -27,9 +27,48 @@ test "calculated responses have stable names and distinct playable channels" {
 }
 
 test "unknown response and invalid rates are refused" {
-    assert preset_name(PRESET_COUNT).is_none()
-    assert preset(PRESET_COUNT, 48_000.0).is_none()
+    assert preset_name(RESPONSE_COUNT).is_none()
+    assert preset(RESPONSE_COUNT, 48_000.0).is_none()
     for rate in [0.0f32, 7999.0, 192_001.0, std.f32.INFINITY, std.f32.NAN] {
         assert preset(0, rate).is_none()
+    }
+}
+
+test "the twenty spaces have comparable energy and hold up in mono" {
+    assert preset_name(3).is_none() && preset(3, 48000.0).is_none()
+    assert preset_name(0) == .Some("Paper Baffle") && preset_name(1) == .Some("Wide Slaps") && preset_name(2) == .Some("Velvet Tail")
+    let quiet = 2.0f64
+    let loud = 0.0f64
+    for index in 4..RESPONSE_COUNT {
+        let .Some(ir) = move preset(index, 48000.0) else { assert false; return }
+        assert ir.len() == 2 && ir[0] != ir[1]
+        let power = 0.0f64
+        let mono = 0.0f64
+        for i in 0..ir[0].len() {
+            let l = ir[0][i].to_f64()
+            let r = ir[1][i].to_f64()
+            assert l.abs() < 1.0 && r.abs() < 1.0
+            power += (l * l + r * r) * 0.5
+            mono += (l + r) * (l + r) * 0.25
+        }
+        assert power > 0.4 && power < 0.95 && mono > power * 0.35
+        quiet = std.f64.min(quiet, power)
+        loud = std.f64.max(loud, power)
+    }
+    assert loud / quiet < 1.5849
+}
+
+test "low middle and high tails follow their planned decay before gating or reversing" {
+    for index in 4..RESPONSE_COUNT {
+        let s = SPACES[index.to_u64() - 4]
+        let room = reflections(index, 48000.0, 0)
+        // Measure the three envelopes after 20 ms, inside even the shortest response.
+        let start = [b.gain for b in room.bands]
+        for i in room.start..room.start + 960 { let _ = room_sample(mut room, i) }
+        for k in 0..3u64 {
+            let change = 20.0 * std.f64.ln(room.bands[k].gain / start[k]) / std.f64.ln(10.0)
+            let want = (if s.colour == .Reverse { 60.0 } else { -60.0 }) * 0.020 / s.seconds[k]
+            assert (change - want).abs() < 0.001
+        }
     }
 }

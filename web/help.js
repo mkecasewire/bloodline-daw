@@ -19,6 +19,19 @@ export function searchPages(pages, query) {
       break
     }
   }
+  if (results.length || !phrase.includes(' ')) return results
+  // A beginner may know the words on a control without knowing their order.
+  const words = phrase.split(' ')
+  for (const { id, title, blocks } of pages) {
+    for (const [index, block] of blocks.entries()) {
+      const text = block.replace(/\s+/g, ' ').trim()
+      const line = (title + ' ' + text).toLowerCase()
+      if (words.every(word => line.includes(word))) {
+        results.push({ id, title, index, snippet: text.length > 90 ? text.slice(0, 90) + '…' : text })
+        break
+      }
+    }
+  }
   return results
 }
 
@@ -34,7 +47,7 @@ export function newsLine(entries, seen) {
   return `${fresh[0]}, and ${fresh.length - 1} more`
 }
 
-/** The build puts the pages and their pictures in the document. Opening the guide needs no network. `run` gets the name of a command in the app. */
+/** Index the articles once the guide has loaded. `run` gets the name of a command in the app. */
 export function createGuide(guide, surface, run) {
   const search = guide.querySelector('#guide-search')
   const index = guide.querySelector('details')
@@ -66,7 +79,7 @@ export function createGuide(guide, surface, run) {
       }
       nav.append(link)
     }
-    count.textContent = results.length ? String(results.length) : 'No pages found'
+    count.textContent = results.length ? String(results.length) : 'No results. Try a shorter search.'
     index.open = true
     scroll.scrollTop = 0
   }
@@ -96,6 +109,7 @@ export function createGuide(guide, surface, run) {
     event.preventDefault()
     read(articles.find(article => '#' + article.id === link.hash), link.dataset.match)
   })
+  guide.querySelector('#guide-home').addEventListener('click', () => read(articles[0]))
   search.addEventListener('input', list)
   search.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) nav.firstElementChild?.click()
@@ -119,6 +133,7 @@ export function createGuide(guide, surface, run) {
     current.hidden = false
     search.value = ''
     list()
+    index.open = false
     search.focus({ preventScroll: true })
   }
 }

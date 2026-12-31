@@ -1,0 +1,119 @@
+/// Tests for "Find clashes…": wording, same-note filtering, one-undo fixes, feedback, soloing, and bad JSON.
+namespace app
+
+priv fn sample_clashes_json(a: u32, b: u32, score: f32) -> Vec<u8> {
+    [x for x in std.bytes.of_str("[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":0.0,\"len\":2.0,\"score\":$score,\"pan\":0.1}]")]
+}
+
+test "format_clash names both tracks, Hz band, and section marker" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let na = r.m.song.project().tracks[0].name.clone()
+    let nb = r.m.song.project().tracks[1].name.clone()
+    let _ = r.m.song.add_marker(0.0, "the chorus")
+    let text = format_clash(r.m.song.project(), r.m.bpm(), a, b, 50, 90, 0.0)
+    assert text.contains(na) && text.contains(nb)
+    assert text.contains("50 to 90 Hz") && text.contains("in the chorus")
+}
+
+test "same_notes_pair filters out layers with matching notes" {
+    let r = Rig.new()
+    let .Some(a) = r.m.song.add_track("Lead A") else { assert false; return }
+    let .Some(b) = r.m.song.add_track("Lead B") else { assert false; return }
+    let ns: Vec<notes.Note> = [
+        notes.Note { start: 0.0, length: 0.5, pitch: 60 },
+        notes.Note { start: 1.0, length: 0.5, pitch: 64 },
+        notes.Note { start: 2.0, length: 0.5, pitch: 67 },
+    ]
+    let _ = r.m.song.add_note_clip(a, "A", 0.0, 4.0, ns)
+    let _ = r.m.song.add_note_clip(b, "B", 0.0, 4.0, ns)
+    assert same_notes_pair(r.m.song, a, b)
+    let bpm = r.m.bpm().to_owned()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 8.0))
+    assert r.m.clashes.items.is_empty()
+}
+
+test "clash fix buttons apply as one undo step and report improvement on re-measure" {
+    let r = Rig.new()
+    let tracks = r.m.song.project().tracks
+    let a = tracks[0].id
+    let b = tracks[1].id
+    let bpm = r.m.bpm().to_owned()
+    let before = r.m.song.save()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 8.0))
+    assert r.m.clashes.items.len() == 1
+
+    on_clashes(mut r.m, .EqCut { index: 0 })
+    assert r.m.song.save() != before
+    assert r.m.clashes.before_scores.len() == 1
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 4.0))
+    assert r.m.clashes.feedback.contains("Improved")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 8.0))
+    on_clashes(mut r.m, .DuckerOrDyn { index: 0 })
+    assert r.m.song.save() != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 8.0))
+    on_clashes(mut r.m, .PanOrOctave { index: 0 })
+    assert r.m.song.save() != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "listen solos only the two clashing tracks" {
+    let r = Rig.new()
+    let tracks = r.m.song.project().tracks
+    let a = tracks[0].id
+    let b = tracks[1].id
+    let bpm = r.m.bpm().to_owned()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 6.0))
+    on_clashes(mut r.m, .Listen { index: 0 })
+    for t in r.m.song.project().tracks {
+        if t.kind == session.TRACK { assert t.solo == (t.id == a || t.id == b) }
+    }
+}
+
+test "malformed clash JSON is rejected without changing state" {
+    let r = Rig.new()
+    let bpm = r.m.bpm().to_owned()
+    assert !r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str("not json{"))
+    assert !r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str("[{\"a\":1}]"))
+    assert r.m.clashes.items.is_empty()
+}
+
+test "clash review: preview restores solos and remedies follow the reported tracks and frequencies" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let bpm = r.m.bpm().to_owned()
+    let _ = r.m.song.set_track_solo(a, true)
+    let before = r.m.song.save()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 8.0))
+    r.m.clashes.items[0].at_s = 1.5
+    on_clashes(mut r.m, .Listen { index: 0 })
+    assert r.m.clock.playing && r.m.position() == 1.5 && r.m.saved() == before
+    r.key(0, 27.0)
+    assert !r.m.clock.playing && !r.m.song.in_gesture() && r.m.song.save() == before
+    on_clashes(mut r.m, .DuckerOrDyn { index: 0 })
+    let .Some(t) = r.m.song.track(b) else { assert false; return }
+    let d = t.effects[t.effects.len() - 1]
+    assert d.kind == catalog.COMPRESSOR && d.key == a && !d.key_before
+    r.m.clashes.items[0].low_hz = 500
+    r.m.clashes.items[0].high_hz = 900
+    on_clashes(mut r.m, .DuckerOrDyn { index: 0 })
+    let .Some(t) = r.m.song.track(b) else { assert false; return }
+    let d = t.effects[t.effects.len() - 1]
+    assert d.kind == catalog.DYNAMIC_EQ && d.params[catalog.BAND_ON] == 1.0 && d.params[catalog.BAND_FREQ] == 700.0
+    r.m.clashes.failed("Stopped.")
+    assert !r.m.clashes.running && r.m.clashes.before_scores.is_empty()
+    assert r.m.song.delete_track(b)
+    on_clashes(mut r.m, .EqCut { index: 0 })
+    assert r.m.clashes.feedback.contains("deleted")
+    r.m.reset_view()
+    assert r.m.clashes.items.is_empty()
+}

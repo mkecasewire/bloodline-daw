@@ -1,0 +1,379 @@
+/// Renoise Song.xml. ZIP names and audio decoding stay in the browser.
+namespace renoise
+
+/// One entry of an instrument's sample map.
+@derive(Copy)
+pub struct Zone {
+    pub file: u64
+    pub root: f64
+    pub low: u8
+    pub high: u8
+    pub soft: u8
+    pub loud: u8
+}
+
+/// One instrument and sample offset on one output track, plus the track mix envelopes.
+pub struct Part {
+    pub source: u64
+    pub instrument: Option<u64> = .None
+    pub offset: u32 = 0
+    pub volume: Vec<(f64, f64)> = []
+    pub pan: Vec<(f64, f64)> = []
+}
+
+/// The editable tracks, and sample slots numbered by instrument and sample in the ZIP.
+pub struct Song {
+    pub project: dawproject.Project
+    pub files: Vec<str> = []
+    pub instruments: Vec<Vec<Zone>> = []
+    pub parts: Vec<Part> = []
+}
+
+priv fn refuse(reason: str) -> dawproject.Refused { dawproject.Refused { reason: reason.clone() } }
+
+priv fn path(d: dawproject.Doc, node: u32, names: str) -> u32 {
+    let at = node
+    for name in names.split("/") {
+        if at == 0 { break }
+        at = d.child(at, name)
+    }
+    at
+}
+
+priv fn text(d: dawproject.Doc, node: u32, names: str) -> str {
+    let value = d.text_content(path(d, node, names)) catch { dawproject.Refused { .. } => return "" }
+    value.trim().clone()
+}
+
+priv fn number(value: str, fallback: f64) -> f64 {
+    let n = std.num.parse_f64(value) catch { std.Malformed => return fallback }
+    if n.is_finite() { n } else { fallback }
+}
+
+priv fn index(value: str, limit: u64) -> u64 fails { dawproject.Refused } {
+    let n = number(value, -1.0)
+    if n < 0.0 || n >= limit.to_f64() || std.f64.floor(n) != n { fail refuse("A Renoise number is missing or out of range.") }
+    n.to_u64()
+}
+
+priv fn hex(s: str) -> Option<u32> {
+    if s.len() != 2 { return .None }
+    let n = 0u32
+    for c in std.bytes.of_str(s) {
+        n *= 16
+        if c >= '0' && c <= '9' { n += (c - '0').to_u32() }
+        else if c >= 'A' && c <= 'F' { n += (c - 'A').to_u32() + 10 }
+        else { return .None }
+    }
+    .Some(n)
+}
+
+priv fn pitch(s: str) -> Option<u32> {
+    if s.len() != 3 || s.byte(2) < '0' || s.byte(2) > '9' { return .None }
+    let keys = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"]
+    for i in 0..keys.len() {
+        if s.starts_with(keys[i]) { return .Some((s.byte(2) - '0').to_u32() * 12 + i.to_u32()) }
+    }
+    .None
+}
+
+priv fn colour(s: str) -> str {
+    if s.starts_with("#") { return s.clone() }
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for field in s.split(",") {
+        let n = number(field.trim(), -1.0)
+        if n < 0.0 || n > 255.0 { return "" }
+        let (a, b) = (n.to_u64() / 16, n.to_u64() % 16)
+        out.push(digits[a..a + 1])
+        out.push(digits[b..b + 1])
+    }
+    out
+}
+
+priv fn leave(mut song: Song, name: str) {
+    if !name.is_empty() && song.project.left_out.len() < 128 { song.project.left_out.push("Left out: $name.") }
+}
+
+priv fn key(d: dawproject.Doc, node: u32, name: str, fallback: f64) -> u8 {
+    std.f64.clamp(number(text(d, node, name), fallback), 0.0, 127.0).to_u8()
+}
+
+priv fn instruments(mut song: Song, d: dawproject.Doc, root: u32) fails { dawproject.Refused } {
+    for inst in d.all(d.child(root, "Instruments"), "Instrument") {
+        let i = song.instruments.len()
+        if i >= 256 { fail refuse("There are too many Renoise instruments.") }
+        let plugin = text(d, inst, "PluginGenerator/PluginDevice/PluginDisplayName")
+        if !plugin.is_empty() { leave(mut song, plugin) }
+        let container = path(d, inst, "SampleGenerator/Samples")
+        if container == 0 { container = d.child(inst, "Samples") }
+        let zones: Vec<Zone> = []
+        for sample in d.all(container, "Sample") {
+            if zones.len() >= 256 || song.files.len() >= 2048 { fail refuse("There are too many Renoise samples.") }
+            let map = d.child(sample, "Mapping")
+            let low = key(d, map, "NoteStart", 0.0)
+            let high = key(d, map, "NoteEnd", 119.0)
+            let soft = key(d, map, "VelocityStart", 0.0)
+            let loud = key(d, map, "VelocityEnd", 127.0)
+            if high < low || loud < soft { fail refuse("A Renoise sample zone is reversed.") }
+            let root_key = key(d, map, "BaseNote", 48.0).to_f64()
+            song.files.push("Instrument $i / Sample ${zones.len()}")
+            zones.push(Zone { file: song.files.len() - 1, root: root_key, low, high, soft, loud })
+        }
+        song.instruments.push(move zones)
+    }
+}
+
+priv fn tracks(mut song: Song, d: dawproject.Doc, root: u32) fails { dawproject.Refused } {
+    let levels: Vec<f64> = []
+    let container = d.child(root, "Tracks")
+    if container == 0 { fail refuse("The Renoise song has no tracks.") }
+    let at = d.first(container)
+    while at != 0 {
+        let i = song.parts.len()
+        if i >= 256 { fail refuse("There are too many Renoise tracks.") }
+        let kind = if d.is(at, "SequencerGroupTrack") { dawproject.GROUP }
+            else if d.is(at, "SequencerMasterTrack") { dawproject.MASTER }
+            else if d.is(at, "SequencerSendTrack") { dawproject.RETURN }
+            else { dawproject.TRACK }
+        let devices = path(d, at, "FilterDevices/Devices")
+        let mixer = if devices == 0 { 0u32 } else { d.first(devices) }
+        let gain = number(text(d, mixer, "Volume/Value"), 1.0)
+        let pan = number(text(d, mixer, "Panning/Value"), 0.5) * 2.0 - 1.0
+        song.project.tracks.push(dawproject.Track {
+            id: "$i", name: text(d, at, "Name"), kind, gain: std.f64.clamp(gain, 0.0, 4.0)
+            pan: std.f64.clamp(pan, -1.0, 1.0), colour: colour(text(d, at, "Color"))
+        })
+        let effect = d.next(mixer)
+        while effect != 0 {
+            let name = text(d, effect, "PluginDisplayName")
+            leave(mut song, if name.is_empty() { d.name(effect) } else { name.clone() })
+            effect = d.next(effect)
+        }
+        levels.push(number(text(d, at, "GroupNestingLevel"), 0.0))
+        song.parts.push(Part { source: i })
+        at = d.next(at)
+    }
+    if levels.is_empty() { fail refuse("The Renoise song has no tracks.") }
+    // Renoise puts a group after its members.
+    for i in 0..levels.len() {
+        for j in i + 1..levels.len() {
+            if levels[j] >= levels[i] { continue }
+            if song.project.tracks[j].kind == dawproject.GROUP { song.project.tracks[i].parent = .Some(j) }
+            break
+        }
+    }
+}
+
+// A tracker can change instruments on one track. Bloodline needs a separate player for each.
+priv fn part(mut s: Song, source: u64, inst: u64, offset: u32) -> u64 fails { dawproject.Refused } {
+    if s.parts[source].instrument.is_some() {
+        if s.parts.find_index({ x => x.source == source && x.instrument == .Some(inst) && x.offset == offset }) is .Some(i) { return i }
+        if s.parts.len() >= 256 { fail refuse("The Renoise instruments need too many tracks.") }
+        let t = s.project.tracks[source]
+        s.project.tracks.push(dawproject.Track {
+            id: "${s.parts.len()}", name: "${t.name} ($inst)", colour: t.colour.clone(), parent: t.parent, gain: t.gain, pan: t.pan
+        })
+        s.parts.push(Part { source, instrument: .Some(inst), offset })
+        return s.parts.len() - 1
+    }
+    s.parts[source].instrument = .Some(inst)
+    s.parts[source].offset = offset
+    source
+}
+
+@derive(Copy)
+priv struct Voice {
+    last: u64 = 0
+    active: Option<(u64, u64)> = .None
+}
+
+priv fn end_note(mut s: Song, mut voice: Voice, beat: f64) {
+    let .Some((i, j)) = voice.active else { return }
+    let start = s.project.tracks[i].note_clips[0].notes[j].time
+    s.project.tracks[i].note_clips[0].notes[j].duration = std.f64.max(1.0 / 960.0, beat - start)
+    voice.active = .None
+}
+
+@derive(Copy)
+priv struct Command {
+    cut: u32 = 0
+    repeat: u32 = 0
+    offset: u32 = 0
+    bpm: u32 = 0
+    lpb: u32 = 0
+    slide: bool = false
+}
+
+priv fn apply(mut cmd: Command, code: str, amount: u32) {
+    match code {
+        "ZT" => cmd.bpm = amount
+        "ZL" => cmd.lpb = amount
+        "0C" => cmd.cut = amount % 16 + 1
+        "0R" => cmd.repeat = amount % 16
+        "0S" => cmd.offset = amount
+        "0U" | "0D" | "0G" => cmd.slide = true
+        _ => ()
+    }
+}
+
+priv fn play(mut s: Song, mut voice: Voice, d: dawproject.Doc, column: u32, source: u64, from: f64, step: f64, effects: Command, ticks: f64) -> u64 fails { dawproject.Refused } {
+    let cmd = effects
+    apply(mut cmd, text(d, column, "EffectNumber"), hex(text(d, column, "EffectAmount")) ?? 0)
+    let note = text(d, column, "Note")
+    if hex(text(d, column, "Instrument")) is .Some(i) { voice.last = i.to_u64() }
+    let delay = (hex(text(d, column, "Delay")) ?? 0).to_f64() / 256.0
+    let start = from + delay * step
+    if note == "OFF" { end_note(mut s, mut voice, start); return 0 }
+    let .Some(p) = pitch(note) else {
+        if cmd.cut > 0 { end_note(mut s, mut voice, from + (cmd.cut - 1).to_f64() / ticks * step) }
+        return 0
+    }
+    end_note(mut s, mut voice, start)
+    let velocity = std.f64.clamp((hex(text(d, column, "Volume")) ?? 128).to_f64() / 128.0, 0.0, 1.0)
+    if velocity == 0.0 { return 0 }
+    let i = part(mut s, source, voice.last, cmd.offset)?
+    if s.project.tracks[i].note_clips.is_empty() {
+        s.project.tracks[i].note_clips.push(dawproject.NoteClip { name: "Patterns", start: 0.0, dur: 0.0 })
+    }
+    let until = from + step * if cmd.cut > 0 { std.f64.min(ticks, (cmd.cut - 1).to_f64()) / ticks } else { 1.0 }
+    let time = start
+    let count = 0u64
+    while time < until && count < 16 {
+        end_note(mut s, mut voice, time)
+        let pos = s.project.tracks[i].note_clips[0].notes.len()
+        s.project.tracks[i].note_clips[0].notes.push(dawproject.Note { time, key: p, duration: 0.0, vel: velocity })
+        voice.active = .Some((i, pos))
+        count += 1
+        if cmd.repeat == 0 { break }
+        time += step * cmd.repeat.to_f64() / ticks
+    }
+    if cmd.cut > 0 { end_note(mut s, mut voice, until) }
+    count
+}
+
+priv fn automation(mut part: Part, d: dawproject.Doc, track: u32, times: [f64]) -> u64 {
+    let count = 0u64
+    for env in d.all(path(d, track, "Automations/Envelopes"), "Envelope") {
+        if text(d, env, "DeviceIndex") != "0" { continue }
+        let param = text(d, env, "ParameterIndex")
+        if param != "1" && param != "2" { continue }
+        let points = path(d, env, "Envelope/Points")
+        if points == 0 { points = d.child(env, "Points") }
+        for pt in d.all(points, "Point") {
+            let raw = d.text_content(pt) catch { dawproject.Refused { .. } => continue }
+            let fields = raw.split(",")
+            if fields.len() < 2 { continue }
+            let line = number(fields[0], -1.0) / 256.0
+            if line < 0.0 || line >= (times.len() - 1).to_f64() { continue }
+            let i = line.to_u64()
+            let beat = times[i] + (line - i.to_f64()) * (times[i + 1] - times[i])
+            let value = std.f64.clamp(number(fields[1], 0.0), 0.0, 1.0)
+            if param == "1" { part.volume.push((beat, value * 1.41421356)) }
+            else { part.pan.push((beat, value * 2.0 - 1.0)) }
+            count += 1
+        }
+    }
+    count
+}
+
+@derive(Copy)
+priv struct Line { track: u64, node: u32, ix: u64, effect: Command }
+
+// Bound the work from repeated patterns as well as the size of the XML.
+priv fn weight(d: dawproject.Doc, node: u32) -> u64 {
+    let n = 1u64
+    let at = d.first(node)
+    while at != 0 { n += weight(d, at); at = d.next(at) }
+    n
+}
+
+/// Reads a complete Song.xml without decoding samples or modifying the current project.
+pub fn read(bytes: [u8]) -> Song fails { dawproject.Refused } {
+    if bytes.len() > 16 * 1024 * 1024 { fail refuse("The Renoise song description is larger than 16 MB.") }
+    let d = dawproject.parse_xml(bytes)?
+    let root = d.first(0)
+    if !d.is(root, "RenoiseSong") || d.next(root) != 0 { fail refuse("Song.xml is not a Renoise song.") }
+    let global = d.child(root, "GlobalSongData")
+    let bpm = number(text(d, global, "BeatsPerMin"), 120.0)
+    let lpb = number(text(d, global, "LinesPerBeat"), 4.0)
+    let ticks = std.f64.clamp(number(text(d, global, "TicksPerLine"), 12.0), 1.0, 16.0)
+    if bpm < 20.0 || bpm > 400.0 || lpb < 1.0 || lpb > 256.0 { fail refuse("The Renoise tempo or lines per beat are out of range.") }
+    let song = Song { project: dawproject.Project { title: text(d, global, "SongName"), bpm } }
+    tracks(mut song, d, root)?
+    instruments(mut song, d, root)?
+    let count = song.parts.len()
+    let voices = [Voice {} for _ in 0..count * 12]
+    let pool = d.all(path(d, root, "PatternPool/Patterns"), "Pattern")
+    let order = d.all(path(d, root, "PatternSequence/SequenceEntries"), "SequenceEntry")
+    if pool.is_empty() || order.is_empty() || order.len() > 4096 { fail refuse("The Renoise pattern sequence is missing or too long.") }
+    let weights = [weight(d, p) for p in pool]
+    let beat = 0.0
+    let work = 0u64
+    let notes = 0u64
+    let points = 0u64
+    let slides = false
+    for entry in order {
+        let k = index(text(d, entry, "Pattern"), pool.len())?
+        let pattern = pool[k]
+        let n = index(text(d, pattern, "NumberOfLines"), 1025)?
+        work += weights[k] + n
+        if n == 0 || work > 1000000 { fail refuse("The expanded Renoise patterns are empty or too large.") }
+        let lines: Vec<Line> = []
+        let changes = [Command {} for _ in 0..n]
+        let container = d.child(pattern, "Tracks")
+        if container == 0 { fail refuse("A Renoise pattern has no tracks.") }
+        let node = d.first(container)
+        let strips: Vec<u32> = []
+        while node != 0 {
+            let track = strips.len()
+            if track >= count { fail refuse("A Renoise pattern names an unknown track.") }
+            strips.push(node)
+            for line in d.all(d.child(node, "Lines"), "Line") {
+                let ix = index(d.attr(line, "index")?, n)?
+                let effect = Command {}
+                for fx in d.all(d.child(line, "EffectColumns"), "EffectColumn") {
+                    apply(mut effect, text(d, fx, "Number"), hex(text(d, fx, "Amount")) ?? 0)
+                }
+                if effect.bpm > 0 { changes[ix].bpm = effect.bpm }
+                if effect.lpb > 0 { changes[ix].lpb = effect.lpb }
+                if effect.slide { slides = true }
+                lines.push(Line { track, node: line, ix, effect })
+            }
+            node = d.next(node)
+        }
+        // Read clock changes on every track before placing any of the notes.
+        let times: Vec<f64> = [beat]
+        for change in changes {
+            if change.bpm >= 20 {
+                if song.project.tempos.len() >= 999 { fail refuse("There are too many Renoise tempo changes.") }
+                song.project.tempos.push(dawproject.TempoChange { beat, bpm: change.bpm.to_f64() })
+                if beat == 0.0 { song.project.bpm = change.bpm.to_f64() }
+            }
+            if change.lpb > 0 { lpb = change.lpb.to_f64() }
+            beat += 1.0 / lpb
+            times.push(beat)
+        }
+        if beat > 100000.0 { fail refuse("The Renoise song is too long.") }
+        for line in lines {
+            if song.project.tracks[line.track].kind != dawproject.TRACK { continue }
+            let columns = d.all(d.child(line.node, "NoteColumns"), "NoteColumn")
+            if columns.len() > 12 { fail refuse("A Renoise track has more than twelve note columns.") }
+            let from = times[line.ix]
+            for j in 0..columns.len() {
+                notes += play(mut song, mut voices[line.track * 12 + j], d, columns[j], line.track, from, times[line.ix + 1] - from, line.effect, ticks)?
+                if notes > 200000 { fail refuse("The Renoise patterns make too many notes.") }
+            }
+        }
+        for i in 0..strips.len() {
+            points += automation(mut song.parts[i], d, strips[i], times)
+            if points > 100000 { fail refuse("The Renoise song has too many automation points.") }
+        }
+    }
+    for i in 0..voices.len() { end_note(mut song, mut voices[i], beat) }
+    for i in 0..song.parts.len() {
+        if !song.project.tracks[i].note_clips.is_empty() { song.project.tracks[i].note_clips[0].dur = beat }
+    }
+    if slides { leave(mut song, "pitch slides") }
+    song
+}

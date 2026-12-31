@@ -4,7 +4,9 @@
 
 The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
-press **G** to open it, and again to go back.
+press **G** to open it, and again to go back. In a narrow window choose **Clip launcher** in the project menu.
+
+![Click Launch between Export and the piano button above the tracks.](launcher.png)
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 
@@ -173,7 +175,9 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Cells that play through VST3 plugins are prepared at the song's first tempo and sound higher or lower at another one.
+Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
+Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 
 If the [tempo of the song changes](time.md), loops that follow it change with the song and stay on its beats. With more than
 four tempos in a song, recorded loops sound a little higher or lower at some of them.
