@@ -58,7 +58,7 @@ on that edge. For a click in the middle of a recording, see [Repair a click by d
 and keep the page in view while recording.
 
 If it breaks up in many places, the computer may have too much to do.
-Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
+Press **Play**, then right-click a track and choose **Freeze and flatten** › [What is heavy?](app).
 You can also click the message about fewer voices or [effects](words.md#effect) being turned off.
 
 - **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
