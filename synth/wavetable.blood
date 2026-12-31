@@ -4,10 +4,11 @@ namespace synth
 // A cycle is stored as the amplitudes of its first sixteen sine harmonics. Matching
 // their phase makes it possible to move between cycles without cancelling the pitch.
 priv const PARTIALS: u64 = 16
-priv const RECORDED: u64 = 20
+priv const RECORDED: u64 = catalog.WT_RECORDING.to_u64()
+priv const TABLES: u64 = catalog.WT_TABLES.len()
 
 priv struct WaveBank {
-    cycles: [[[f32; 16]; 4]; 21]
+    cycles: [[[f32; 16]; 4]; 33]
 }
 
 // The bright end of each table. n is the harmonic number starting at one.
@@ -46,7 +47,7 @@ priv fn scale_cycle(mut cycle: [f32]) {
 }
 
 priv fn new_wave_bank() -> WaveBank {
-    let bank = WaveBank { cycles: [[[0.0; 16]; 4]; 21] }
+    let bank = WaveBank { cycles: [[[0.0; 16]; 4]; 33] }
     let roll = [2.0f64, 0.5, 0.12, 0.0]
     for table in 0..RECORDED {
         // Open the spectrum from the bottom up. The four cycles progressively lift
@@ -60,6 +61,13 @@ priv fn new_wave_bank() -> WaveBank {
         for cycle in mut bank.cycles[table] { scale_cycle(mut cycle) }
     }
     for cycle in mut bank.cycles[RECORDED] { cycle[0] = 1.0 }
+    for table in RECORDED + 1..TABLES {
+        for frame in 0..4u64 {
+            let cycle = catalog.later_cycle(table - RECORDED - 1, frame)
+            for h in 0..PARTIALS { bank.cycles[table][frame][h] = cycle[h].to_f32() }
+            scale_cycle(mut bank.cycles[table][frame])
+        }
+    }
     bank
 }
 
@@ -114,7 +122,7 @@ priv struct WaveOsc {
 }
 
 priv fn osc_spectrum(bank: WaveBank, table: f64, position: f64, warp: f64) -> [f32; 16] {
-    let a = std.num.min(table.to_u64(), RECORDED - 1)
+    let a = std.num.min(table.to_u64(), TABLES - 2)
     let b = std.num.min((3.0 * position).to_u64(), 2)
     let u = (table - a.to_f64()).to_f32()
     let v = (3.0 * position - b.to_f64()).to_f32()
@@ -136,7 +144,8 @@ priv fn osc_spectrum(bank: WaveBank, table: f64, position: f64, warp: f64) -> [f
     spec
 }
 
-priv fn aim_wave(mut o: WaveOsc, spec: [f32; 16], speed: f64, jump: bool) {
+// `part` is how much of the way to go in this tick.
+priv fn aim_wave(mut o: WaveOsc, spec: [f32; 16], speed: f64, jump: bool, part: f32 = 1.0) {
     let top: u64 = 0
     let moving = false
     for h in 0..PARTIALS {
@@ -145,7 +154,7 @@ priv fn aim_wave(mut o: WaveOsc, spec: [f32; 16], speed: f64, jump: bool) {
         let target = spec[h] * band
         // A sudden pitch jump must not carry old harmonics past Nyquist even for a tick.
         if jump || band == 0.0 { o.amp[h] = target }
-        let st = (target - o.amp[h]) / TICK.to_f32()
+        let st = (target - o.amp[h]) / TICK.to_f32() * part
         o.step[h] = st
         if o.amp[h] != 0.0 || st != 0.0 {
             top = h + 1
@@ -296,12 +305,30 @@ priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
     }
 }
 
+priv const TABLE_A: u64 = catalog.WT_TABLE_A.to_u64()
+priv const TABLE_B: u64 = catalog.WT_TABLE_B.to_u64()
+
+// A connection moves a table among those up to the recording, as it did when there were no others, or among those behind it.
+priv fn table_range(table: f64) -> ControlRange {
+    let recorded = RECORDED.to_f64()
+    if table <= recorded { ControlRange { low: 0.0, high: recorded } } else { ControlRange { low: recorded + 1.0, high: (TABLES - 1).to_f64() } }
+}
+
+// The table that a setting stands for now, and how much of the way there to go in this tick. A change among the first tables
+// passes all that lie between, as it always did. One to or from a later table goes straight there: they differ too much.
+priv fn Values.table(v: Values, k: u64) -> (f64, f32) {
+    let s = v.all[k]
+    let from = s.target - s.step * v.ticks.to_f64()
+    if s.left == 0 || std.f64.max(from, s.target) < RECORDED.to_f64() + 0.5 { (s.now, 1.0) } else { (s.target, 1.0 / (s.left + 1).to_f32()) }
+}
+
 /// Read all sources before applying any connection. Feedback into a source takes effect on the next tick.
 priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values, n: Note) -> [f64; 39] {
     let source = [n.envelope.level, v.env[0].level, v.env[1].level, 0.0, 0.0, 0.0]
     let lfo_ready = [false; 3]
     let p: [f64; 39] = [0.0; 39]
     for k in 0..catalog.WT_SOURCE.to_u64() { p[k] = values.all[k].now }
+    for k in [TABLE_A, TABLE_B] { p[k] = values.table(k).0 }
     let copies = p[catalog.WT_UNISON.to_u64()]
     for r in 0..6u64 {
         let base = catalog.WT_SOURCE.to_u64() + 3 * r
@@ -313,7 +340,12 @@ priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values,
             lfo_ready[from - 3] = true
         }
         let to = values.all[base + 1].target.to_u64()
-        p[to] += source[from] * amount * (ranges[to].high - ranges[to].low)
+        let range = if to == TABLE_A || to == TABLE_B { table_range(values.table(to).0) } else { ranges[to] }
+        p[to] += source[from] * amount * (range.high - range.low)
+    }
+    for k in [TABLE_A, TABLE_B] {
+        let range = table_range(values.table(k).0)
+        p[k] = std.f64.clamp(p[k], range.low, range.high)
     }
     for k in 0..WT_PLACES { p[k] = std.f64.clamp(p[k], ranges[k].low, if k == catalog.WT_UNISON.to_u64() { std.f64.max(ranges[k].high, copies) } else { ranges[k].high }) }
     p
@@ -340,6 +372,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
         let base = 4 * o
         let first = COPIES * o
         let part = if o == 0 { 1.0 - mix } else { mix }
+        let (_, way) = values.table(base)
         let spec = osc_spectrum(bank, p[base], p[base + 1], p[base + 2])
         for lane in 0..COPIES {
             let k = first + lane
@@ -353,7 +386,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
             if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
             let offset = away * p[catalog.WT_DETUNE.to_u64()]
             let speed = hz * std.f64.exp2((p[base + 3] + offset) / 1200.0) / rate
-            aim_wave(mut v.lanes[k], spec, speed, jump || silent)
+            aim_wave(mut v.lanes[k], spec, speed, jump || silent, way)
         }
     }
     v.sub_step = hz * 0.5 / rate
