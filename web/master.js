@@ -128,9 +128,11 @@ async function heardAs(module, channels, rate, ceiling) {
   const { loudness, peak } = await measure(new Engine(module, rate), blocksOf(channels), new AbortController().signal)
   if (!(loudness > UNHEARD)) return { words: '' }
   const over = peak > ceiling + OVER_DB
+  // A browser may cut off what is over full scale while it reads the file, so how far it went is not known.
+  const cut = channels.some((side) => side.some((x) => Math.abs(x) > 0.999))
   return {
     over,
-    words: `: ${number(loudness)} LUFS, peaks up to ${number(peak)} dBTP.${over ? `\nThat is over the limit of ${number(ceiling)} dBTP. A higher bit rate gets closer, WAV or FLAC keeps it.` : ''}`,
+    words: `: ${number(loudness)} LUFS, peaks ${cut ? 'over 0' : `up to ${number(peak)}`} dBTP.${over ? `\nThat is over the limit of ${number(ceiling)} dBTP. A higher bit rate gets closer, WAV or FLAC keeps it.` : ''}`,
   }
 }
 

@@ -204,7 +204,7 @@ test('an MP3 of the finished song has the loudness that was chosen, and the deta
 test('a compressed file with peaks over the limit says so, and one that cannot be read back too', async () => {
   // As if the encoder had made it three times as loud.
   const loud = song(1.5).channels
-  for (const [decode, over, words] of [[async () => loud, 1, /over the limit of −1\.0 dBTP/], [async () => { throw Error('no') }, 0, /cannot read it back/]]) {
+  for (const [decode, over, words] of [[async () => loud, 1, /peaks over 0 dBTP\.\nThat is over the limit of −1\.0 dBTP/], [async () => { throw Error('no') }, 0, /cannot read it back/]]) {
     const { finish, sent, saved, ended } = panel(0.1, { format: 'mp3', bitrate: 128000 }, { decode })
     const end = ended()
     finish.perform(148, 100)
