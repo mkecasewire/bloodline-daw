@@ -46,6 +46,8 @@ pub fn Session.replace_plugins(mut s: Session, devices: [u32], by: StandIn) -> b
         if kind_listens(new.kind) && !catalog.takes_notes(new.kind) && !plays { new.key = old.key; new.key_before = old.key_before }
         // It answers to the same keys as before.
         new.key_names = old.key_names.clone()
+        new.styles = old.styles.clone()
+        new.style_lead = old.style_lead
         swap_device(mut s.p, new)
     }
     finish_swap(mut s, devices, move before)
@@ -60,8 +62,9 @@ pub fn Session.use_original(mut s: Session, devices: [u32]) -> bool {
         let old = if s.device(id) is .Some(d) { d.original.clone() } else { Option<Original>.None }
         let .Some(x) = move old else { s.p = before; return false }
         let key_names: Vec<KeyName> = if s.device(id) is .Some(d) { d.key_names.clone() } else { [] }
+        let (styles, style_lead): (Vec<Style>, Option<f64>) = if s.device(id) is .Some(d) { (d.styles.clone(), d.style_lead) } else { ([], .None) }
         let _ = take_lanes(mut s.p, id)
-        swap_device(mut s.p, Device { id, kind: PLUGIN, on: x.on, params: [], plugin: .Some(x.plugin.clone()), key: x.key, key_before: x.key_before, key_names })
+        swap_device(mut s.p, Device { id, kind: PLUGIN, on: x.on, params: [], plugin: .Some(x.plugin.clone()), key: x.key, key_before: x.key_before, key_names, styles, style_lead })
         if !keys_fit(s.p) { edit_key(mut s.p, id) }
         let owner = owner_of(s.p, id)
         let lanes = [Lane { target: id, ..l.clone() } for l in x.lanes]

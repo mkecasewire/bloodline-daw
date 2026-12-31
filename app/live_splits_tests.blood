@@ -1,0 +1,114 @@
+/// Tests for effect racks of a Live set that become a Split. The sets are written by hand, as in `live_devices_tests`.
+namespace app
+
+// A chain with its volume, pan and switch in Live's units.
+priv fn branch_xml(volume: str, pan: str, on: str, more: str, devices: str) -> str {
+    "<AudioEffectBranch>$more<DeviceChain><AudioToAudioDeviceChain><Devices>$devices</Devices></AudioToAudioDeviceChain></DeviceChain><MixerDevice>${knob_xml("Volume", volume, "")}${knob_xml("Panorama", pan, "")}${knob_xml("Speaker", on, "")}</MixerDevice></AudioEffectBranch>"
+}
+
+priv fn zone(low: str, high: str) -> str { "<BranchSelectorRange>${el("Min", low)}${el("Max", high)}</BranchSelectorRange>" }
+
+priv fn plain_xml(devices: str) -> str { branch_xml("1", "0", "true", "", devices) }
+
+priv fn several(chains: Vec<str>) -> str { rack_xml("AudioEffectGroupDevice", std.text.join(chains, "")) }
+
+priv fn split_set(devices: str, envelopes: str) -> ableton.Set {
+    let set = set_with("Keys", devices, envelopes, "")
+    keep_splits(mut set)
+    set.unpack_racks(256)
+    set
+}
+
+// Kinds and branches on the first track.
+priv fn chain_rows(x: LiveDevices) -> Vec<(u32, u32)> { [(d.kind, d.branch) for d in x.effects] }
+
+priv fn branch_settings(d: session.Device, branch: u64) -> Vec<f64> {
+    [std.f64.round(d.params[catalog.split_param_of(branch, k)] * 100.0) / 100.0 for k in 0..catalog.SPLIT_EACH]
+}
+
+test "a rack with a clean and a distorted chain becomes a Split with both levels" {
+    let chains: Vec<str> = [branch_xml("0.5", "-0.5", "true", "", ""), branch_xml("0.25", "0.25", "false", "", "${device_xml("Saturator", [], "")}${device_xml("Limiter", [], "")}")]
+    let set = split_set("${device_xml("Compressor2", [], "")}${several(chains)}${device_xml("Reverb", [], "")}", "")
+    assert set.tracks.len() == 1 && set.groups.is_empty() && set.returns.is_empty()
+    assert told(set.changed, "became a Split: an effect rack on Keys.")
+    let x = live_devices_of(set, [])
+    assert chain_rows(x) == [(catalog.COMPRESSOR, 0u32), (catalog.SPLIT, 0), (catalog.SATURATOR, 2), (catalog.LIMITER, 2), (catalog.REVERB, 0)]
+    let d = x.effects[1].clone()
+    assert d.on && d.params[catalog.SPLIT_BY] == catalog.BY_COPY && catalog.split_branches(d.params) == 2
+    assert branch_settings(d, 0) == [-6.02, -50.0, 0.0, 0.0] && branch_settings(d, 1) == [-12.04, 25.0, 1.0, 0.0]
+    // The song takes it, and opens again with it.
+    let (s, _) = imported(set)?
+    assert [e.branch for e in s.project().tracks[0].effects] == [0u32, 0, 2, 2, 0]
+}
+
+test "solo stays solo, and chains that the selector passes over are named" {
+    let solo = split_set(several([branch_xml("1", "0", "true", el("IsSoloed", "true"), ""), plain_xml(""), branch_xml("1", "0", "false", "", "")]), "")
+    let d = live_devices_of(solo, []).effects[0].clone()
+    assert branch_settings(d, 0) == [0.0, 0.0, 0.0, 1.0] && branch_settings(d, 1) == [0.0, 0.0, 0.0, 0.0] && branch_settings(d, 2) == [0.0, 0.0, 1.0, 0.0]
+    let far = "<Name>${el("UserName", "Far")}</Name>${zone("9", "20")}"
+    let rack = several([plain_xml(""), branch_xml("1", "0", "true", zone("0", "5"), ""), branch_xml("1", "0", "true", far, "")])
+    let set = split_set(rack.replace("<Branches>", "${knob_xml("ChainSelector", "3", "")}<Branches>"), "")
+    assert catalog.split_branches(live_devices_of(set, []).effects[0].params) == 2 && told(set.left_out, "“Far” on Keys")
+}
+
+test "automation and macros reach the chains and what is in them" {
+    let knob = "<Volume><KeyMidi>${el("Channel", "16")}${el("NoteOrController", "0")}</KeyMidi>${el("Manual", "1")}<MidiControllerRange>${el("Min", "0.5")}${el("Max", "1")}</MidiControllerRange></Volume>"
+    let first = plain_xml(device_xml("Compressor2", [], turned_xml("Release", "30", "10", "500"))).replace(knob_xml("Volume", "1", ""), knob)
+    let rack = several([first, plain_xml("").replace("at-Pan", "at-Other").replace("at-Sp", "at-Our")]).replace("<Branches>", "${knob_xml("MacroControls.0", "127", "")}${el("MacroDisplayNames.0", "Dirt")}<Branches>")
+    let moves = "${moves_xml("Other", [("0", "0"), ("4", "0")])}${moves_xml("Otherorama", [("0", "-1"), ("4", "1")])}${moves_xml("Oureaker", [("0", "true"), ("4", "false")])}"
+    let x = live_devices_of(split_set(rack, moves), [])
+    assert x.macros.len() == 1 && [m.effect for m in x.macros[0].moves].len() == 2 && x.macros[0].name == "Dirt"
+    let volume = [m for m in x.macros[0].moves if m.effect == .Some(0)]
+    assert volume.len() == 1 && volume[0].param == catalog.split_param_of(0, catalog.SPLIT_VOLUME).to_u32() && volume[0].low < volume[0].high
+    let pan = [l.points.clone() for l in x.lanes if l.effect == .Some(0) && l.param == catalog.split_param_of(1, catalog.SPLIT_PAN).to_u32()]
+    assert pan == [[session.Point { beat: 0.0, value: -100.0 }, session.Point { beat: 4.0, value: 100.0 }]]
+    let mute = [l.clone() for l in x.lanes if l.param == catalog.split_param_of(1, catalog.SPLIT_MUTE).to_u32()]
+    assert mute.len() == 1 && mute[0].points[0].value == 0.0 && mute[0].points[mute[0].points.len() - 1].value == 1.0
+}
+
+test "racks that do not fit come in as before, and the list says why" {
+    let effect = device_xml("Reverb", [], "")
+    let one = plain_xml(effect)
+    let eight = std.text.join([effect.clone() for _ in 0..8], "")
+    let moving = several([one.clone(), one.clone()]).replace("<Branches>", "${knob_xml("ChainSelector", "0", "")}<Branches>")
+    let sweep = moves_xml("ChainSelector", [("0", "0"), ("4", "127")])
+    for (rack, moves, why) in [
+        (several([one.clone() for _ in 0..5]), "", "more than 4 chains")
+        (several([one.clone(), plain_xml("<PluginDevice>${knob_xml("On", "true", "")}</PluginDevice>")]), "", "a plugin in it")
+        (several([plain_xml(eight), plain_xml(eight)]), "", "more than 16 effects in a row")
+        (moving, sweep.clone(), "its chain selector moves")
+    ] {
+        let set = split_set(rack, moves)
+        let old = set_with("Keys", rack, moves, "")
+        old.unpack_racks(256)
+        assert told(set.changed, "(${why})") && !told(set.changed, "became a Split")
+        assert set.tracks.len() == old.tracks.len() && set.tracks.len() > 1 && set.groups.len() == 1
+        for i in 0..set.tracks.len() { assert chain_rows(live_devices(set, set.tracks[i].strip, [], [])) == chain_rows(live_devices(old, old.tracks[i].strip, [], [])) }
+    }
+    // The inner one still fits.
+    let nested = split_set(several([one.clone(), plain_xml(several([one.clone(), one.clone()]))]), "")
+    assert told(nested.changed, "another rack with several chains in it") && told(nested.changed, "became a Split") && nested.tracks[1].strip.devices[0].kept
+}
+
+test "a rack inside one chain leaves room for effects after the wrapper" {
+    let reverb = device_xml("Reverb", [], "")
+    let eight = std.text.join([reverb.clone() for _ in 0..8], "")
+    let seven = std.text.join([reverb.clone() for _ in 0..7], "")
+    let wrapper = several([plain_xml(several([plain_xml(eight), plain_xml(seven)]))])
+    let exact = split_set(wrapper, "")
+    assert told(exact.changed, "became a Split") && live_devices_of(exact, []).effects.len() == session.MAX_EFFECTS
+
+    let full = split_set("$wrapper${device_xml("Limiter", [], "")}", "")
+    assert told(full.changed, "more than 16 effects in a row") && full.groups.len() == 1
+    assert chain_rows(live_devices(full, full.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+}
+
+test "a muted sibling in an inner rack does not cost the strip its trailing limiter" {
+    let reverb = device_xml("Reverb", [], "")
+    let fifteen = std.text.join([reverb.clone() for _ in 0..15], "")
+    let inner = several([branch_xml("1", "0", "false", "", ""), plain_xml(fifteen)])
+    let outer = several([plain_xml(""), plain_xml(inner)])
+    let set = split_set("$outer${device_xml("Limiter", [], "")}", "")
+    assert told(set.changed, "more than 16 effects in a row") && set.groups.len() == 1
+    assert chain_rows(live_devices(set, set.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+}

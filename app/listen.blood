@@ -3,13 +3,16 @@ namespace app
 
 /// Commands for the two listening panels.
 @derive(Copy, Eq)
-pub enum ListenAction { Choose, Harmony, Hits, Centre, Repeat, Four, Audition { part: u32 }, Accept, Earlier, Later, Ignore }
+pub enum ListenAction { Choose, Harmony, Hits, Centre, Repeat, Four, AI, ConfirmAI, DownloadAI, ShowAI, StopAI, RemoveAI, Audition { part: u32 }, Accept, Earlier, Later, Ignore }
 
-/// Only the visible panel owns a job. Its source must still match when the worker replies.
+/// A desktop split can run in the background. Its source must still match when the worker replies.
 pub struct Listening {
     source: Option<session.Clip> = .None
     action: ListenAction = .Choose
     preview: bool = false
+    reviewing: bool = false
+    seconds: f64 = 0.0
+    more: Vec<session.Clip> = []
     progress: f64 = 0.0
     answer: str = ""
     spans: Vec<str> = []
@@ -26,14 +29,18 @@ priv fn listenable(m: Model) -> bool {
     m.song.sample(c.sample).is_some()
 }
 
-priv fn listen_valid(m: Model) -> bool {
+priv fn same_listen_clip(m: Model) -> bool {
     let .Some(original) = m.listening.source else { return false }
     let .Some(c) = m.song.clip(original.id) else { return false }
-    m.menu == .Listen && c == original
+    c == original
+}
+
+priv fn listen_valid(m: Model) -> bool {
+    (m.menu == .Listen || (m.listening.action == .AI && !m.listening.reviewing)) && same_listen_clip(m)
 }
 
 priv fn close_listen(mut m: Model) {
-    if m.listening.source.is_some() && m.listening.action != .Choose && m.listening.answer.is_empty() {
+    if m.listening.source.is_some() && m.listening.action != .Choose && m.listening.action != .ConfirmAI && m.listening.answer.is_empty() {
         m.ask(64, 0.0)
     }
     m.listening = Listening {}
@@ -43,7 +50,20 @@ priv fn close_listen(mut m: Model) {
 
 priv fn listen_action(mut m: Model, action: ListenAction) {
     match action {
-        .Ignore => return
+        .Ignore | .ConfirmAI => return
+        .RemoveAI => {
+            if m.unmix.available && m.unmix.have > 0.0 && m.listening.action != .AI { m.ask(UNMIX_FETCH, 0.0) }
+            return
+        }
+        .StopAI => { if m.listening.action == .AI { close_listen(mut m) }; return }
+        .ShowAI => {
+            if m.listening.action == .AI && m.listening.preview && m.drag.is_none() {
+                m.listening.reviewing = true
+                m.menu = .Listen
+            }
+            return
+        }
+        .AI | .DownloadAI => { begin_unmix(mut m, action == .DownloadAI); return }
         .Audition { part } => {
             if m.listening.preview { m.ask(64, -part.to_f64()) }
             return
@@ -51,6 +71,7 @@ priv fn listen_action(mut m: Model, action: ListenAction) {
         .Accept => {
             if m.listening.preview {
                 m.listening.preview = false
+                if m.listening.action == .AI { m.listening.reviewing = false; m.menu = .None }
                 m.ask(64, -6.0)
             }
             return
@@ -65,7 +86,10 @@ priv fn listen_action(mut m: Model, action: ListenAction) {
         }
         _ => ()
     }
-    if !listenable(m) || m.drag.is_some() { return }
+    if m.drag.is_some() { return }
+    if m.listening.action == .AI { m.notice = "Finish the current split first."; return }
+    if action == .Choose && m.unmix.available { choose_unmix(mut m); return }
+    if !listenable(m) { return }
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
     let .Some(sample) = m.song.sample(c.sample) else { return }
     if action == .Centre && sample.channels != 2 { return }
@@ -158,17 +182,22 @@ priv fn listen_reply(mut m: Model, clip: u32, progress: f64, data: [f64]) -> boo
     if progress < 0.0 { close_listen(mut m); return true }
     if progress < 1.0 {
         m.listening.progress = progress
-        m.listening.preview = m.listening.action == .Four && data.len() == 1 && data[0] == 4.0
+        m.listening.preview = (m.listening.action == .Four || m.listening.action == .AI) && data.len() == 1 && data[0] == 4.0
+        if m.listening.action == .AI {
+            m.listening.seconds = if data.len() == 2 && data[0] > 0.0 && data[0] < 864000.0 { data[0] } else { 0.0 }
+        }
         return true
     }
     if m.listening.action == .Harmony { return read_harmony(mut m.listening, data) }
-    let count: u64 = match m.listening.action { .Four => 4, .Hits => 3, _ => 2 }
+    let count: u64 = match m.listening.action { .Four | .AI => 4, .Hits => 3, _ => 2 }
     if data.len() != count || m.drag.is_some() || m.song.in_gesture() || !m.song.recording().is_empty() { return false }
     m.song.begin()
     if !place_parts(mut m.song, c, data) { m.song.cancel(); return false }
     m.song.commit()
-    m.listening = Listening {}
-    m.menu = .None
+    if m.listening.action == .AI { next_unmix(mut m) } else {
+        m.listening = Listening {}
+        m.menu = .None
+    }
     m.list_files()
     m.clamp_view()
     true
@@ -191,7 +220,10 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
     let w = 422.0
     // Only a split makes new recordings.
     let lined = choosing && !c.line.is_empty()
-    let h = if choosing { if lined { 342.0 } else { 320.0 } } else if job.preview { 191.0 } else if done { 278.0 } else { 158.0 }
+    let many = !job.more.is_empty()
+    let h = if job.action == .ConfirmAI { 246.0 } else if choosing && many { 182.0 }
+        else if choosing { (if lined { 342.0 } else { 320.0 }) + if m.unmix.available { 54.0 } else { 0.0 } }
+        else if job.preview { if job.action == .AI { 215.0 } else { 191.0 } } else if done { 278.0 } else { 158.0 }
     let title = if job.action == .Harmony { "Find key and chords" } else { "Split into parts" }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("listen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -201,7 +233,13 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
             v.col("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
                 whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-                if choosing {
+                if job.action == .ConfirmAI {
+                    unmix_consent(mut v, m.unmix)
+                } else if choosing && many {
+                    unmix_choice(mut v, m.unmix)
+                    line(mut v, "batch", "${job.more.len() + 1} clips, one at a time.", 11.0, 0, DIM_TEXT)
+                } else if choosing {
+                    if m.unmix.available { unmix_choice(mut v, m.unmix) }
                     for (action, label, hint) in [
                         (ListenAction.Four, "Drums, bass, voice, rest", "Estimates only. Other sounds can leak into the voice, especially in mono."),
                         (.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),
@@ -215,6 +253,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                     }
                     if lined { line(mut v, "lined", "Each part gets the level line of this clip.", 11.0, 0, DIM_TEXT) }
                 } else if job.preview {
+                    if job.action == .AI { line(mut v, "credit", "Stem Fission by Meta", 11.0, 0, DIM_TEXT) }
                     audition_parts(mut v)
                 } else if done {
                     line(mut v, "answer", job.answer, 13.0, ui.FACE_SEMIBOLD, TEXT)
@@ -236,7 +275,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                     v.space()
                     if job.preview { button(mut v, "accept", "Use four tracks", .On, 118.0, 24.0, false, Msg.Listen { action: .Accept }) }
                     if job.heard.any({ x => x.2 >= 0 }) { button(mut v, "use", "Use as chords of the song", .On, 160.0, 24.0, false, Msg.Chords { msg: .UseHeard }) }
-                    button(mut v, "close", if choosing || job.preview { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
+                    button(mut v, "close", if choosing || job.preview || job.action == .ConfirmAI { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
                 }
             }
         }

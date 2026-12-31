@@ -33,7 +33,7 @@ export function warmUp(module, rate) {
 }
 
 // What the audio thread asks in each block or report. Asking for nothing changes nothing.
-const OFTEN = ['bl_room_step', 'bl_position', 'bl_playing', 'bl_latency', 'bl_ringing', 'bl_mixes_live']
+const OFTEN = ['bl_room_step', 'bl_warm_step', 'bl_position', 'bl_playing', 'bl_latency', 'bl_ringing', 'bl_mixes_live']
 const LISTS = ['bl_launches', 'bl_switches', 'bl_cuts', 'bl_loops']
 // Chrome prepares a quicker way into a function of WebAssembly after this many calls. That takes as long as twenty blocks of a small
 // song and falls into the block with the last of them.

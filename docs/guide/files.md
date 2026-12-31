@@ -49,6 +49,25 @@ Hold **Ctrl** (**Cmd** on a Mac) and click more names to select several, or **Sh
 **Shift** and use the up and down arrows. The triangle then plays them one after the other, and below it **To tracks** puts each on a new
 track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove** asks and then removes those that the song does not need.
 
+## Replace a recording everywhere
+
+A better snare, a voice cleaned in another program or a new mix of the band can take the place of a recording in the whole song at once.
+Click it in **Project audio** and choose **Replace…** below the list, or right-click it. For a selected clip, use
+[Replace a recording everywhere…](app), and for the recordings of an instrument with zones, **Replace…** in its zone panel.
+
+- Choose a file, or click another recording of the song. All clips, cells of the launcher, samplers, drum pads with their layers, zones
+  and rooms that play the old one get it, and so do settings that wait in **B** or in a kept mix.
+- Edges, fades, stretch marks and level lines stay. The panel lists what does not fit: clips that become shorter, that go off the beat
+  because the new one has another tempo, or that have nothing to play in it. The last ones keep the old recording.
+- If the new one has the same content but begins earlier or later, **Line them up** keeps every sound at its place.
+- **Listen in the song** plays the first place with the new one. Nothing is kept before you click **Replace**.
+- A frozen track that plays the old recording is no longer frozen. The panel names it, so that you can freeze it again.
+- What was made from the old recording stays as it is: covered words, split parts, waves for the wavetable and tracks turned into audio.
+
+One **Undo** brings back every place. The old recording stays in the song until you remove it with **Remove unused**.
+
+## Remove files that nothing uses
+
 A blue bar marks files used by audio clips. **Remove unused** asks before clearing unused
 audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
 stay. This does not delete the originals on your computer.

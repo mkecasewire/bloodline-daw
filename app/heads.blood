@@ -168,8 +168,11 @@ priv fn draw_main(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, m.heads_w(), 1.0, rgb(RULE))
         block(mut v, 0.0, 1.0, 7.0, MAIN_H - 1.0, rgb(DIM_TEXT))
         write(mut v, "Main", 14.0, 15.0, 34.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        let pad = ui.Insets { left: 50.0, top: 1.0, right: 0.0, bottom: 0.0 }
+        let pad = ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 }
         v.row("controls", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("main-menu", "Main volume menu", px(42.0), .Fill, clear, Msg.Context { area: .Knob { knob: .Master }, x: m.w - m.heads_w(), y: m.h - MAIN_H })
+            v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Knob { knob: .Master }) } else { .Pass } })
             if m.reduced() { slider(mut v, m, "volume", "Main volume", .Master, 54.0); meter(mut v, m, 0, MAIN_H - 1.0); return }
             effects_button(mut v, m, 0, "Main")
             if m.heads_w() < HEADS_W { slider(mut v, m, "volume", "Main volume", .Master, 78.0); meter(mut v, m, 0, MAIN_H - 1.0); return }

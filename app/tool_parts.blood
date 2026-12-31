@@ -213,7 +213,7 @@ priv fn next_part(mut m: Model) -> bool {
     let c = (m.song.clip(p.clip) ?? return false).to_owned()
     let settings = if p.under == m.tool_parts.parts[0].sample { original_settings(m, p) } else { m.tool_parts.rest.clone() }
     let request = part_request(m, i, m.tool_parts.tool, settings)
-    m.tool = ToolPanel { menu: m.tool.menu, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, applying: true }
+    m.tool = ToolPanel { menu: m.tool.menu, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, applying: true, at_once: m.tool.at_once, say: m.tool.say.clone() }
     m.tool_parts.running = true
     m.tool_parts.heard = false
     m.tool_parts.placing = false
@@ -241,6 +241,8 @@ priv fn part_progress(mut m: Model, progress: f64) -> bool {
 
 // One recording failed, so nothing changes. The panel is as before Apply, but without a result.
 priv fn stop_parts(mut m: Model) {
+    // Without a panel there is nothing to go back to.
+    if m.tool.at_once { cancel_tool(mut m); return }
     m.ask(68, 0.0)
     for i in 0..m.tool_parts.parts.len() {
         let made = std.mem.replace(mut m.tool_parts.parts[i].made, 0)

@@ -62,6 +62,8 @@ public:
 	void turn (const float* const* in, float* const* out);
 	/** Another thread: the next inputs as a message for the page, or false if there are not enough yet. */
 	bool take (Bytes& message);
+	/** The same thread: how many frames of the inputs were lost right before the message that it took last. */
+	int64_t missing {0};
 	/** A third: an answer of the page, whose first frame is `at`. False if it has the wrong size. */
 	bool put (const Head& head, const Bytes& message);
 	/** The same thread as `put`. */

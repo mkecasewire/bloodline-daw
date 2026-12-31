@@ -81,6 +81,8 @@ priv struct Voice {
     /// The semitones of tuning in `speed`, and the envelope in the filter's factors.
     tuned: Option<f64> = .None
     swept: Option<f64> = .None
+    /// The dB of resonance that were added then.
+    peak: f64 = 0.0
     gain: f64 = 0.0
     amp: Contour = Contour {}
     attack: f64 = 1.0
@@ -167,7 +169,7 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
         let moves = !z.lfos.is_empty() || !z.routes.is_empty() || !z.gates.is_empty() || z.pitch_depth != 0.0
             || z.filter is .Some(f) && (f.key_track != 0.0 || f.velocity != 0.0)
         let low = z.filter is .Some(f) && f.kind is .Low1 | .Low2 | .Low4 | .Low6
-        let steered = z.lfos.any({ l => l.cutoff != 0.0 }) || z.routes.any({ x => x.target is .Cutoff | .LfoCutoff })
+        let steered = z.lfos.any({ l => l.cutoff != 0.0 }) || z.routes.any({ x => x.target is .Cutoff | .Resonance | .LfoCutoff })
             || z.filter is .Some(f) && (f.key_track != 0.0 || f.velocity != 0.0)
         let open = if z.filter is .Some(f) { low && !steered && f.cutoff >= 20_000.0 && f.depth >= 0.0 && f.resonance == 0.0 } else { true }
         let turn = std.f64.PI / 4.0 * (z.pan + 1.0)
@@ -500,11 +502,12 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     let .Some(f) = p.zone.filter else { return }
     let cents = f.depth * v.sweep.level + moved.cutoff
     // The delay of a comb is on its way for one tick.
-    if p.open || (v.swept == .Some(cents) && f.kind != .Comb) { return }
+    if p.open || (v.swept == .Some(cents) && v.peak == moved.peak && f.kind != .Comb) { return }
     v.swept = .Some(cents)
+    v.peak = moved.peak
     let hz = std.f64.clamp(f.cutoff * std.f64.exp2(std.f64.clamp(cents, -24000.0, 24000.0) / 1200.0), 10.0, 0.45 * s.rate)
     let g = std.f64.tan(std.f64.PI * hz / s.rate)
-    let k = p.damping
+    let k = if moved.peak == 0.0 { p.damping } else { p.damping / std.f64.pow(10.0, std.f64.clamp(moved.peak, -100.0, 100.0) / 20.0) }
     if f.kind == .Comb { v.stages.tune_comb(hz, k / 1.4142135623730951, s.rate); return }
     if p.staged { v.stages.tune(f.kind, g, k / 1.4142135623730951, f.gain); return }
     let a = 1.0 / (1.0 + g * (g + k))

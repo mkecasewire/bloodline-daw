@@ -89,6 +89,9 @@ request or another document that asks for more, unless a brief says why its chan
 | where things lie on the whole page | also `node tools/page_check.mjs` (two minutes) |
 
 - **Never all of `blood test app/`.** It needs more than 16 GB of memory and gets killed.
+- **One large compile at a time.** `blood test app/…` and `node tools/build.mjs` each take 10 to 11 GB, whatever `BLOOD_JOBS` is, and
+  `blood check` up to 5 GB. If other sessions or checkouts share the computer, put `flock /tmp/bloodline-compile` in front of these three:
+  they then wait for each other. macOS has no `flock`; look first whether one is running. [Why](docs/faster-checks.md).
 - **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
   `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
   repair. The maintainer runs the long ones once, on finished pull requests joined together.

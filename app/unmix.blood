@@ -1,0 +1,116 @@
+/// Splitting with Stem Fission in the installed program. Only the host knows where its model lives.
+namespace app
+
+priv const UNMIX_RUN: u32 = 471
+priv const UNMIX_FETCH: u32 = 472
+priv const AI_PARTS: str = "Drums, bass, voice, rest with AI"
+
+/// Absent until the installed program reports the model and available disk space.
+@derive(Copy)
+pub struct Unmix {
+    available: bool = false
+    ready: bool = false
+    bytes: f64 = 0.0
+    have: f64 = 0.0
+    room: f64 = 0.0
+}
+
+/// The download is never started by a status update.
+@export("app_unmix_state")
+pub fn app_unmix_state(handle: u64, ready: bool, bytes: f64, have: f64, room: f64) -> bool {
+    if !bytes.is_finite() || !have.is_finite() || !room.is_finite() || bytes <= 0.0 || have < 0.0 || have > bytes || room < 0.0 { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.unmix = Unmix { available: true, ready, bytes, have, room }
+    s.model.stale = true
+    true
+}
+
+priv fn Unmix.fits(u: Unmix) -> bool { u.ready || u.room >= u.bytes - u.have }
+
+// Keep a snapshot of each clip. Changing the selection while the worker is busy must not redirect the job.
+priv fn choose_unmix(mut m: Model) {
+    let ids = picked_audio_clips(m)
+    if ids.is_empty() { return }
+    let queue: Vec<session.Clip> = []
+    for id in ids { if m.song.clip(id) is .Some(c) { queue.push(c.to_owned()) } }
+    queue.reverse()
+    let c = queue.pop() catch { std.NotFound { .. } => return }
+    m.listening = Listening { source: .Some(move c), more: move queue }
+    m.menu = .Listen
+}
+
+priv fn begin_unmix(mut m: Model, consent: bool) {
+    if !m.unmix.available || m.menu != .Listen || !listen_valid(m) { return }
+    let .Some(c) = m.listening.source else { return }
+    if !m.unmix.ready {
+        if !consent { m.listening.action = .ConfirmAI; return }
+        if m.listening.action != .ConfirmAI || !m.unmix.fits() { return }
+    }
+    let id = c.id
+    m.listening.action = .AI
+    m.menu = .None
+    m.ask(if m.unmix.ready { UNMIX_RUN } else { UNMIX_FETCH }, id.to_f64())
+}
+
+// Each accepted group is one edit. No gesture is held open while the person works on the song.
+priv fn next_unmix(mut m: Model) {
+    let more = std.mem.replace(mut m.listening.more, [])
+    m.listening = Listening {}
+    if more.is_empty() { return }
+    let c = more.pop() catch { std.NotFound { .. } => return }
+    if !(m.song.clip(c.id) is .Some(now) && now == c) {
+        m.notice = "The next clip changed or was deleted. Split its parts again."
+        return
+    }
+    let id = c.id
+    m.listening = Listening { action: .AI, source: .Some(move c), more: move more }
+    m.ask(UNMIX_RUN, id.to_f64())
+}
+
+priv fn unmix_choice(mut v: ui.View<Msg>, u: Unmix) {
+    button(mut v, "unmix", AI_PARTS, .Plain, 240.0, 24.0, false, Msg.Listen { action: .AI })
+    line(mut v, "credit", if u.ready { "Stem Fission by Meta · runs on this computer" } else { "Stem Fission by Meta · one download of about 850 MB" }, 11.0, 0, DIM_TEXT)
+}
+
+priv fn unmix_consent(mut v: ui.View<Msg>, u: Unmix) {
+    line(mut v, "credit", "Stem Fission by Meta", 12.0, ui.FACE_SEMIBOLD, TEXT)
+    line(mut v, "size", "Download about 850 MB once from Hugging Face?", 12.0, 0, TEXT)
+    line(mut v, "room", "${size_text(u.have)} of ${size_text(u.bytes)} on disk · ${size_text(u.room)} free", 11.0, 0, DIM_TEXT)
+    line(mut v, "local", "No audio leaves this computer. You can keep working.", 11.0, 0, DIM_TEXT)
+    if u.fits() {
+        button(mut v, "consent", if u.have > 0.0 { "Yes, resume download" } else { "Yes, download" }, .On, 168.0, 24.0, false, Msg.Listen { action: .DownloadAI })
+    } else { line(mut v, "space", "Free some disk space before downloading.", 12.0, 0, TEXT) }
+}
+
+priv fn draw_unmix_progress(mut v: ui.View<Msg>, m: Model) {
+    let job = m.listening
+    let .Some(c) = job.source else { return }
+    let left = if job.seconds > 0.0 { " · about ${clock_text(job.seconds, 0)} left" } else { "" }
+    let waiting = if job.more.is_empty() { "" } else { " · ${job.more.len()} more" }
+    let state = if job.preview { "Parts ready" } else if !m.unmix.ready {
+        "Downloading · ${size_text(m.unmix.have)} of ${size_text(m.unmix.bytes)}"
+    } else if job.progress >= 0.9 { "Adding four tracks" } else {
+        "Splitting · ${short_number(job.progress * 100.0 / 0.9, 0)}%$left"
+    }
+    v.row("unmix-progress", ui.Box { h: px(m.status_h()), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 12.0 } }) { mut v =>
+        let style = v.style(ui.Style { color: .Some(rgb(DARK)), font: ui.Font.sized(11.0, 0) })
+        v.text_box("progress", "$state$waiting · ${c.name}", .Fill, px(16.0), style)
+        if job.preview { button(mut v, "hear", "Hear parts", .On, 92.0, 20.0, false, Msg.Listen { action: .ShowAI }) }
+        button(mut v, "stop", "Stop split", .Plain, 86.0, 20.0, false, Msg.Listen { action: .StopAI })
+    }
+}
+
+priv fn unmix_preferences(mut v: ui.View<Msg>, m: Model, x: f64) {
+    let u = m.unmix
+    if !u.available { return }
+    let top = if m.prefs.settings_kept { 383.0 } else { 351.0 }
+    placed(mut v, "unmix", x, top) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "space", "Stem Fission · ${size_text(u.have)} on disk", 11.0, 0, TEXT)
+            if u.have > 0.0 && m.listening.action != .AI {
+                button(mut v, "remove", "Delete model", .Plain, 105.0, 24.0, false, Msg.Listen { action: .RemoveAI })
+            }
+        }
+    }
+}

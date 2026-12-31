@@ -16,7 +16,7 @@ struct ZoneMotion {
 
 /// Where the movements are now.
 @derive(Copy)
-struct Moved { cents: f64 = 0.0, cutoff: f64 = 0.0, db: f64 = 0.0, factor: f64 = 1.0, pan: f64 = 0.0 }
+struct Moved { cents: f64 = 0.0, cutoff: f64 = 0.0, db: f64 = 0.0, factor: f64 = 1.0, pan: f64 = 0.0, peak: f64 = 0.0 }
 
 /// An envelope at its first moment, without the tick that an attack of no time would take.
 priv fn opened(e: multisample.Envelope, rate: f64) -> Contour {
@@ -51,6 +51,7 @@ fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 33]
             .Amplitude => { out.factor *= x }
             .Pan => { out.pan += x }
             .Cutoff => { out.cutoff += x }
+            .Resonance => { out.peak += x }
             .LfoPitch => { depths[k][0] += x }
             .LfoCutoff => { depths[k][1] += x }
             .LfoVolume => { depths[k][2] += x }

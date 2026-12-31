@@ -317,3 +317,17 @@ test "nothing that is being recorded is let go: not by R, a selection, a control
         assert r.m.finish_render([1]) == 2
     }
 }
+
+test "driver inputs are named individually and recording needs no delay measurement" {
+    let (r, ids) = band()
+    r.m.input_names("Desk\nMic A\nMic B\nLine L\nLine R", std.u32.MAX)
+    r.m.input_state(INPUT_OPEN, 4)
+    assert r.m.rec.names == ["Desk"] && r.m.pick_name(Pick { first: 2 }) == "Mic B"
+    r.m.pick_input(ids[0], Pick { first: 3, pair: true })
+    assert r.m.pick_name(r.m.rec.armed[0].pick) == "Line L + Line R"
+    assert r.m.input_routes()[..4] == [ids[0], 3, 2, 0]
+    r.m.measure_delay()
+    assert r.m.notice.contains("No measurement")
+    r.m.input_names("Browser", 0)
+    assert r.m.pick_name(Pick { first: 2 }) == "Input 2"
+}

@@ -11,3 +11,10 @@ Copyright (c) 2023 Steven Atkinson, MIT licence
 https://github.com/sdatkinson/NeuralAmpModelerCore
   Read for the newer forms of `.nam` files: groups, FiLM, `bottleneck`, `head1x1` and `slimmable`, with the order of their weights and their
   arithmetic. `captures/` contains no code, weights or captures of it.
+
+Stem Fission (version 5f4ab8b5 of 30 December 2026)
+Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence
+https://github.com/facebookresearch/stem-fission
+  `unmix/` was written for Bloodline from its code around the model (`encoder.py`, `separator.py`, `pipeline.py`): how a song is cut,
+  mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
+  it are here.
