@@ -148,7 +148,7 @@ const EFFECT = {
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
-  keepEars: 297,
+  keepEars: 385,
   watch: 227,
   lendSound: 280,
   viewMix: 232,

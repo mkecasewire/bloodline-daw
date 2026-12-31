@@ -59,7 +59,7 @@ priv const EAR_GAMES: [(EarGame, str, str); 6] = [
     (.Notes, "Which interval or chord?", "Notes played together, without the song."),
 ]
 /// Keeps the best results, as `EarBest.packed` writes them.
-priv const KEEP_EARS: u32 = 297
+priv const KEEP_EARS: u32 = 385
 /// One result is less than this: right answers times six and the level.
 priv const EAR_BASE: f64 = 66.0
 priv const EAR_LOOP: f64 = 32.0
