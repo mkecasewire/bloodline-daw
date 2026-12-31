@@ -69,6 +69,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.list_files()
     m.sync_sample_view()
     m.place_builtins()
+    m.place_folder_kit()
     m.list_grid()
     m.sync_cell_lane()
     m.sync_notes()
@@ -82,9 +83,11 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_hint()
     m.turn_rotor(passed)
     tick_practice(mut m)
+    m.check_ears()
     m.check_lyrics()
     m.check_heavy()
     m.check_tour()
+    m.check_fill()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
     if !m.clock.playing { return }
     m.stale = true

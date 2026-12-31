@@ -235,6 +235,8 @@ struct Tone4 {
     parts: [audio.CytomicSvf; 4] = [audio.CytomicSvf {}; 4]
     mode: audio.SvfMode = .LowPass
     steep: bool = false
+    /// What the two filters in a row take along at a fine rate if they are low passes, see `rates.low_pass`.
+    low: [LowShares; 2] = [LowShares {}; 2]
 }
 
 /// `kind` is 0 low pass, 1 band pass, 2 high pass, 3 notch.
@@ -243,9 +245,15 @@ fn Tone4.new(kind: f64, steep: f64) -> Tone4 {
 }
 
 /// Two filters in a row share the resonance as in a Butterworth filter of fourth order. The right side is left out unless `wide`.
-fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32, wide: bool) {
-    t.parts[0].set_params_at_sr(hz, if t.steep { q * 0.7654 } else { q }, rate)
-    if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32, wide: bool, match_low: bool) {
+    let first = if t.steep { q * 0.7654 } else { q }
+    if match_low && t.mode == .LowPass {
+        t.low[0] = tune_low(mut t.parts[0], hz, first, rate)
+        if t.steep { t.low[1] = tune_low(mut t.parts[1], hz, 1.3066, rate) }
+    } else {
+        t.parts[0].set_params_at_sr(hz, first, rate)
+        if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+    }
     if !wide { return }
     for i in 0..2 {
         let p = t.parts[i]
@@ -259,8 +267,34 @@ fn Tone4.split(mut t: Tone4) {
     t.parts[3] = t.parts[1]
 }
 
+/// The shares of the band pass and of the high pass in a low pass. Both are 0 up to 48,000 Hz.
+@derive(Copy)
+struct LowShares { band: f32 = 0.0, high: f32 = 0.0 }
+
+/// Tunes a low pass that sounds the same at 96,000 Hz as at 48,000 Hz.
+fn tune_low(mut f: audio.CytomicSvf, hz: f32, q: f32, rate: f32) -> LowShares {
+    if rate.to_f64() < rates.FINE_RATE {
+        f.set_params_at_sr(hz, q, rate)
+        return LowShares {}
+    }
+    let low = rates.low_pass(hz.to_f64(), q.to_f64(), rate.to_f64())
+    f.set_params_at_sr(low.hz.to_f32(), low.q.to_f32(), rate)
+    LowShares { band: low.band.to_f32(), high: low.high.to_f32() }
+}
+
+/// A step of such a low pass.
+@inline
+fn step_low(mut f: audio.CytomicSvf, x: f32, shares: LowShares) -> f32 {
+    let (low, high) = f.step_lp_hp(x)
+    low + shares.band * (x - low - high) + shares.high * high
+}
+
 @inline
 fn Tone4.step(mut t: Tone4, side: u64, x: f32) -> f32 {
+    if t.low[0].band + t.low[0].high > 0.0 {
+        let y = step_low(mut t.parts[2 * side], x, t.low[0])
+        return if t.steep { step_low(mut t.parts[2 * side + 1], soften(y), t.low[1]) } else { y }
+    }
     let y = t.parts[2 * side].step(t.mode, x)
     if t.steep { t.parts[2 * side + 1].step(t.mode, soften(y)) } else { y }
 }

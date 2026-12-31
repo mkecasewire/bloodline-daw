@@ -1,0 +1,81 @@
+/// The large view of the song for the stage, with real keys.
+namespace app
+
+// Beats 0 to 12 hold clips. The verse is two bars of 4/4 and one of 3/4, and the chorus is in 3/4.
+priv fn stage_rig() -> Rig {
+    let r = Rig.new()
+    assert r.m.song.put_signature(session.Signature { bar: 2, beats: 3 })
+    for (beat, name) in [(0.0f64, "Verse"), (11.0, "Chorus"), (17.0, "Outro")] { assert r.m.song.add_marker(beat, name).is_some() }
+    for (beat, root) in [(0.0f64, 0u32), (4.0, 5), (11.0, 7)] { assert r.m.song.put_chord(session.SongChord { beat, length: 4.0, root, kind: 0, bass: root }) }
+    let _ = on(mut r.m, .Stage { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    r
+}
+
+priv fn stage_at(mut r: Rig, beat: f64) -> str {
+    r.m.marker = beat
+    let x = r.m.stage_now()
+    "${x.part} ${x.bars} ${x.next} ${x.chord} ${x.chord_next}"
+}
+
+test "the bars left count every bar as long as it is, over a change of signature" {
+    let r = stage_rig()
+    for (beat, says) in [(0.0f64, "Verse 3 Chorus C F"), (3.9, "Verse 3 Chorus C F"), (4.0, "Verse 2 Chorus F G"), (8.0, "Verse 1 Chorus  G"), (10.9, "Verse 1 Chorus  G"), (11.0, "Chorus 2 Outro G "), (14.0, "Chorus 1 Outro G ")] {
+        let got = stage_at(mut r, beat)
+        assert got == says
+    }
+    r.m.marker = 9.5
+    assert r.m.stage_count() == (1, 3, false)
+}
+
+test "Space starts, then goes on to the next part, whose name and chord show at once" {
+    let r = stage_rig()
+    r.key(0, 32.0)
+    assert r.m.clock.playing && r.m.stage_now().part == "Verse"
+    r.key(0, 32.0)
+    let now = r.m.stage_now()
+    assert r.m.clock.playing && now.part == "Chorus" && now.chord == "G" && now.next == "Outro"
+    r.key(0, 32.0)
+    r.key(0, 32.0)
+    assert r.m.clock.playing && r.m.stage_now().part == "Outro" && r.m.notice == "There is no part after this one."
+}
+
+test "a loop says what comes when it goes round" {
+    let r = stage_rig()
+    assert r.m.song.set_loop(0.0, 8.0)
+    if !r.m.song.project().loop_on { let _ = r.m.song.set_loop_on(true) }
+    let got = stage_at(mut r, 5.0)
+    assert got == "Verse 1 Verse F C"
+}
+
+test "only Space, Escape and its own buttons work, and the song stays as it is" {
+    let r = stage_rig()
+    let before = r.m.song.revision()
+    assert r.controls("Mixer").is_empty() && r.controls("Close (Esc)").len() == 1
+    r.key(CTRL, 122.0)
+    r.key(0, 109.0)
+    assert r.m.wheel(700.0, 400.0, 0.0, 100.0, 0)
+    r.click(0, 700.0, 400.0)
+    assert r.m.song.revision() == before && !r.m.mixer && r.m.stage.on
+    r.key(0, 27.0)
+    assert !r.m.stage.on && r.m.effects.contains((STAGE_VIEW, 1.0)) && r.m.effects.contains((STAGE_VIEW, 0.0))
+}
+
+test "the beat flashes unless it is turned off, motion is reduced or the song is too fast" {
+    let r = stage_rig()
+    r.key(0, 32.0)
+    r.m.place(0.0, true)
+    assert r.m.stage_count() == (0, 4, true)
+    r.click_on(0, "Flash on the beat")
+    r.m.place(0.0, true)
+    assert r.m.stage_count() == (0, 4, false)
+    r.m.stage.flash = true
+    r.m.prefs.calm = true
+    assert !r.m.stage_count().2
+    r.m.prefs.calm = false
+    assert r.m.song.set_time([session.TempoPoint { beat: 0.0, bpm: 240.0 }], [session.Signature { bar: 0, beats: 4 }])
+    r.m.place(session.beats_to_seconds(1.0, r.m.bpm()), true)
+    assert r.m.stage_count() == (1, 4, false)
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), true)
+    assert r.m.stage_count() == (0, 4, true)
+}
