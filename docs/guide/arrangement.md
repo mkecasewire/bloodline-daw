@@ -157,6 +157,21 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Find the parts of a finished song
+
+A song that you imported as one long recording has no names yet. Select its clip, right-click it and choose
+**Edit audio › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
+has. Where that changes for good, a new part begins, and parts that sound alike get the same letter.
+
+- Borders that are clear become named parts at once. One **Undo** takes them all away.
+- Paler names with a question mark are guesses. Click one, in the panel or over the ruler, to agree with it. With the keyboard,
+  **Delete** takes it away. The percentage under a border says how sure it is.
+- **Verse, chorus** turns the letters into words. It guesses them: the loudest part that comes back becomes the chorus.
+- **Cut there** cuts the clip at the names. A guess that you did not agree with is left out.
+
+A part needs at least four bars. Two parts with the same sound and other words count as alike. If the recording has no clear
+beat, the bars of your song are used and every border is a guess. The guesses are not saved with the song.
+
 ## Try another order of the parts
 
 Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
@@ -306,7 +321,7 @@ as they were. Use **Undo** to go back.
 
 ## More for one audio clip
 
-Right-click the clip and look under **Sound**, **Time** or **Notes** for these. Each leaves the original recording in the project.
+Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
@@ -320,6 +335,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
+| **Find its parts…** | Names the intro, verse and chorus of a finished song. See **Find the parts of a finished song** above. |
 | **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Turn into drums…** | Makes a drum clip from beatboxing or taps on a table. See [Beatbox a rhythm](ideas.md). |
@@ -389,7 +405,7 @@ that begins or ends under the noise cannot be brought back, so keep shapes as sh
 
 ## Tidy a voice
 
-**Edit audio › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
+**Takes › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
 air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voice…](app)
 
 1. Set how far each kind is turned down. Breaths only become quieter, because a voice without any sounds odd. Move a slider all the way

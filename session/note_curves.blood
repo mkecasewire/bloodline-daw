@@ -155,7 +155,7 @@ priv fn curves_overflow(mut s: Session) -> bool {
     if held_points(s.curves) <= MAX_HISTORY_POINTS { return false }
     let used = Set.new<u32>()
     for l in s.lists { for n in l.notes { if n.curve != 0 { used.insert(n.curve) } } }
-    if s.tried is .Some(t) { for n in t.1 { if n.curve != 0 { used.insert(n.curve) } } }
+    for t in s.tried { for n in t.1 { if n.curve != 0 { used.insert(n.curve) } } }
     s.curves.retain { x => used.contains(x.id) }
     held_points(s.curves) > MAX_HISTORY_POINTS
 }

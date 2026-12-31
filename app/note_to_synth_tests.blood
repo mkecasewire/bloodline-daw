@@ -30,7 +30,7 @@ test "a note goes to the Wavetable on a new track, in one undo step, with its wa
     let clip = second(r)
     let before = r.m.song.save()
     r.tones_menu()
-    assert asked(mut r) == "312:$clip" && r.m.tones.offset == 0.5 && r.m.tones.dur == 1.0
+    assert asked(mut r) == "337:$clip" && r.m.tones.offset == 0.5 && r.m.tones.dur == 1.0
     r.tones_heard(note_words(223.0, false))
     assert r.m.menu is .NoteTones && r.m.song.save() == before
     r.press_button("Wavetable")

@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -112,7 +112,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
         .NoteTones { msg: asked } => if m.drag.is_none() { m.on_note_tones(asked) }
+        .Alike { msg: asked } => if m.drag.is_none() { m.on_alike(asked) }
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
+        .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
+        .TuneDrums { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_tune_drums(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
@@ -257,6 +260,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
+        .Fill { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_fill(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
@@ -275,7 +279,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.trying_levels() || m.browse.open
+                || m.menu is .Room && other is .PlayStop | .Undo | .Redo
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -308,6 +313,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_tour()
     m.check_copy()
     m.check_levels()
+    m.check_alike()
+    m.check_drums()
     m.check_chords()
     m.check_lyrics()
     m.check_mix()
@@ -316,6 +323,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.follow_song_key()
     check_slices(mut m)
     check_cut_pauses(mut m)
+    m.check_find_parts()
     check_idea(mut m)
     m.check_capture()
     check_builtin(mut m)
@@ -517,8 +525,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
+        .FindParts { msg: asked } => m.on_find_parts(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .Drum { msg: asked } => m.on_drum(asked)
+        .FolderKit { msg: asked } => m.on_folder_kit(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .Swell { msg: asked } => m.on_swell(asked)
@@ -1097,6 +1107,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     m.range = .None
     if m.grab_lane(x, y) is .TakeLane { track, .. } { pick_piece(mut m, track, m.beat_at(x)); return }
     if m.grab_lane(x, y).clip() is .Some(id) {
+        m.alike.before = if m.is_picked(id) { [] } else { m.picked.clone() }
         if !m.is_picked(id) { m.picked = m.with_twins([id]) }
     } else {
         m.picked.clear()

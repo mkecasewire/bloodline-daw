@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the host to take the note of this clip apart.
-priv const TAKE_APART: u32 = 312
+priv const TAKE_APART: u32 = 337
 priv const TONES_W: f64 = 470.0
 priv const TONES_H: f64 = 372.0
 priv const TONES_PICTURE_H: f64 = 130.0
