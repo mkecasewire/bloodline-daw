@@ -228,6 +228,23 @@ test "a frozen layer plays live for a cell of its source or a hand, unless a plu
     assert s.is_awake(2) && read_words(s, 0.0)[16] == 8.0
 }
 
+test "a frozen layer with an own instrument and a plugin effect has the instrument for the hand beside its frozen sound" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1 }))
+    let made = tone(mut s, 12.0)
+    s.add_plugin(2, ID, "Reverb", "Xfer", 0)
+    assert s.freeze([(2, made)])
+    let devices = read_words(s, 0.0)[9]
+    s.wake_for([], [2])
+    let own = s.project().tracks[1].instrument.clone()
+    let w = read_words(s, 0.0)
+    assert w[9] == devices + 1.0 && plan_notes(s, 2).is_empty()
+    // The device is on the second track, and so is the only clip.
+    let at = 20 + 6 * w[8].to_u64()
+    assert own is .Some(d) && [w[at + 6 * i] for i in 0..w[9].to_u64()].contains(d.id.to_f64())
+    assert s.plugin_list() == "[]"
+}
+
 test "exports get the notes that a layer plays, in beats" {
     let s = keyed()
     s.set_layer(2, .Some(Layer { of: 1, low: 60, high: 72, transpose: -12 }))
