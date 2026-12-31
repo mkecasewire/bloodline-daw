@@ -1,0 +1,349 @@
+name: Windows release
+
+# Builds one signed Windows program of main, by hand only. It publishes nothing: the maintainer takes the files from here.
+# Pull requests and tests use companion.yml and desktop.yml, which sign nothing and cannot reach Azure.
+# What has to be set up first is in docs/design/windows-signing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Which program to build and sign
+        type: choice
+        options: [companion, desktop]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  # A job whose environment has an empty name runs without any environment. So stop everything first.
+  ready:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stop unless the repository names its signing environment
+        env:
+          ENVIRONMENT: ${{ vars.WINDOWS_SIGNING_ENVIRONMENT }}
+        run: |
+          if [ -z "${ENVIRONMENT//[[:space:]]/}" ]; then
+            echo '::error::Set the repository variable WINDOWS_SIGNING_ENVIRONMENT. See docs/design/windows-signing.md'
+            exit 1
+          fi
+
+  # Both programs need it. The jobs that build cannot sign, and the jobs that sign the companion or check a result build nothing.
+  companion:
+    needs: ready
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion -DTEST_PLUGIN=ON
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/companion --config Release --parallel
+      # The program, and beside it the plugins and the driver that only the check uses.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-companion
+          path: |
+            out/companion/Release/*.exe
+            out/companion/Release/*.dll
+            out/companion/Release/*.vst3
+            out/companion/Release/*.clap
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-companion:
+    needs: companion
+    if: github.ref == 'refs/heads/main' && vars.WINDOWS_SIGNING_ENVIRONMENT && inputs.product == 'companion'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    environment: ${{ vars.WINDOWS_SIGNING_ENVIRONMENT }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      publisher: ${{ steps.settings.outputs.publisher }}
+    steps:
+      - name: Stop unless signing is set up
+        id: settings
+        env:
+          ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+          CLIENT: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          TENANT: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+        run: |
+          foreach ($name in 'ENDPOINT', 'ACCOUNT', 'PROFILE', 'PUBLISHER', 'CLIENT', 'TENANT') {
+            if (![Environment]::GetEnvironmentVariable($name)) { throw "The signing environment lacks the setting for $name" }
+          }
+          "publisher=$env:PUBLISHER" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-companion
+          path: out
+      # Everything that signing needs comes before the login. After it, tools/windows_sign.ps1 only checks that it is still there.
+      - name: Fetch and check the tools for signing
+        run: |
+          Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_* -ErrorAction SilentlyContinue
+          tools/windows_signing_tools.ps1 -Install
+      # GitHub vouches for this job, so no password is stored. Its word counts for minutes only: sign in just before signing,
+      # and fetch the token for signing at once. Azure's command line keeps that one for about an hour.
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Get the token for signing
+        run: |
+          az account get-access-token --resource https://codesigning.azure.net --output none
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Sign
+        env:
+          WINDOWS_SIGNING_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          WINDOWS_SIGNING_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          WINDOWS_SIGNING_PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+        run: |
+          Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_* -ErrorAction SilentlyContinue
+          tools/windows_sign.ps1 -File (Resolve-Path out/BloodlineCompanion.exe).Path
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: companion-signed
+          path: out/BloodlineCompanion.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The signed file itself goes through the checks of companion.yml, on a computer that cannot sign.
+  check-companion:
+    needs: sign-companion
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-companion
+          path: out/check
+      - run: Remove-Item out/check/BloodlineCompanion.exe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: companion-signed
+          path: out/check
+      - name: Check the signature
+        env:
+          PUBLISHER: ${{ needs.sign-companion.outputs.publisher }}
+        run: tools/windows_signature.ps1 -Publisher $env:PUBLISHER -Files out/check/BloodlineCompanion.exe
+      - name: Check
+        run: |
+          $folder = 'out/check'
+          New-Item -ItemType Directory "$folder/VST3" | Out-Null
+          Copy-Item "$folder/Rude.vst3" "$folder/VST3/"
+          Set-Content "$folder/VST3/Broken.vst3" 'not a plugin'
+          node companion/check.mjs "$folder/BloodlineCompanion.exe"
+      - name: Use CLAP plugins
+        run: node companion/test/clap.mjs out/check/BloodlineCompanion.exe out/check/RudeClap.clap
+      - name: Use a made-up sound driver
+        run: out/check/DriverTest.exe
+      - name: Say the SHA-256 for the release text
+        run: |
+          $sum = (Get-FileHash out/check/BloodlineCompanion.exe).Hash.ToLower()
+          "BloodlineCompanion.exe, signed and checked, commit $env:GITHUB_SHA, SHA-256 ``$sum``" >> $env:GITHUB_STEP_SUMMARY
+
+  site:
+    needs: ready
+    if: inputs.product == 'desktop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the site's toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          archive=blood-0.0.28-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.28
+          curl -fsSL --retry 3 "$url/$archive" -o "$archive"
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o SHA256SUMS.txt
+          awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # The app compiler needs over 11 GB. Like the Mac site build, allow for an 8 GB runner.
+      - name: Give the site compiler room on smaller runners
+        run: |
+          if [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 12582912 ]; then
+            # Free space on this disposable GitHub runner for swap and compiler output.
+            sudo rm -rf /usr/local/lib/android
+            sudo fallocate -l 8G /more-memory
+            sudo chmod 600 /more-memory
+            sudo mkswap /more-memory
+            sudo swapon /more-memory
+          fi
+      - run: |
+          blood pkg fetch
+          node tools/build.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # electron-builder signs while it packs: the programs, the uninstaller, the setup, and only then the hashes for the updater.
+  sign-desktop:
+    needs: [companion, site]
+    if: github.ref == 'refs/heads/main' && vars.WINDOWS_SIGNING_ENVIRONMENT && inputs.product == 'desktop'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    environment: ${{ vars.WINDOWS_SIGNING_ENVIRONMENT }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      publisher: ${{ steps.settings.outputs.publisher }}
+    steps:
+      - name: Stop unless signing is set up
+        id: settings
+        env:
+          ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+          CLIENT: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          TENANT: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+        run: |
+          foreach ($name in 'ENDPOINT', 'ACCOUNT', 'PROFILE', 'PUBLISHER', 'CLIENT', 'TENANT') {
+            if (![Environment]::GetEnvironmentVariable($name)) { throw "The signing environment lacks the setting for $name" }
+          }
+          "publisher=$env:PUBLISHER" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-site
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-companion
+          path: out/companion/Release
+      # The permission to ask GitHub for a sign-in counts for the whole job, not for one step. So no package may run a script here,
+      # and what npm and electron-builder start does not get the address and the key for asking.
+      # The only package with such a script is electron-winstaller, for a kind of setup that is not built.
+      - name: Install without running the packages' scripts
+        run: |
+          Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_* -ErrorAction SilentlyContinue
+          npm ci --ignore-scripts
+        working-directory: desktop
+      # Everything that signing needs comes before the login. After it, tools/windows_sign.ps1 only checks that it is still there.
+      - name: Fetch and check the tools for signing
+        run: |
+          Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_* -ErrorAction SilentlyContinue
+          tools/windows_signing_tools.ps1 -Install
+      # GitHub vouches for this job, so no password is stored. Its word counts for minutes only: sign in just before signing,
+      # and fetch the token for signing at once. Azure's command line keeps that one for about an hour.
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Get the token for signing
+        run: |
+          az account get-access-token --resource https://codesigning.azure.net --output none
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Build and sign the wizard without publishing
+        env:
+          WINDOWS_SIGNING_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          WINDOWS_SIGNING_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          WINDOWS_SIGNING_PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
+        run: |
+          Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_* -ErrorAction SilentlyContinue
+          npm run setup:win:signed
+        working-directory: desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Bloodline-Setup-signed
+          path: |
+            out/desktop/Bloodline-Setup-*.exe
+            out/desktop/Bloodline-Setup-*.exe.blockmap
+            out/desktop/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  check-desktop:
+    needs: sign-desktop
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Bloodline-Setup-signed
+          path: out/desktop
+      - name: Compare the updater's hash with the signed setup
+        run: node desktop/windows/check-update.cjs out/desktop
+      # Updating and uninstalling over an open window are tried in desktop.yml, unsigned.
+      - name: Install and check who signed what
+        env:
+          PUBLISHER: ${{ needs.sign-desktop.outputs.publisher }}
+        run: |
+          $setup = Get-Item out/desktop/Bloodline-Setup-*.exe
+          tools/windows_signature.ps1 -Publisher $env:PUBLISHER -Files $setup.FullName
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw 'Installation failed' }
+          $folder = "$env:LOCALAPPDATA\Programs\Bloodline"
+          $ours = 'Bloodline.exe', 'Uninstall Bloodline.exe', 'resources\companion\BloodlineCompanion.exe' | ForEach-Object { "$folder\$_" }
+          tools/windows_signature.ps1 -Publisher $env:PUBLISHER -Files $ours
+          $maker = (Get-AuthenticodeSignature $ours[0]).SignerCertificate.Subject
+          foreach ($file in Get-ChildItem $folder -Recurse -Include *.exe, *.dll) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($file.FullName -notin $ours -and $signature.SignerCertificate.Subject -eq $maker) { throw "Signed a file that is not ours: $file" }
+          }
+          # Without this line an installed copy would take an update from anybody.
+          if (!(Select-String -Quiet '^publisherName:' "$folder\resources\app-update.yml")) { throw 'The updater does not know the publisher' }
+          $app = Start-Process "$folder\Bloodline.exe" -PassThru
+          $until = (Get-Date).AddMinutes(1)
+          while (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+          }
+          if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Window did not open' }
+          "$($setup.Name), signed and checked, commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
