@@ -104,7 +104,7 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 
 ## Save as DAWproject
 
-Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers.
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, gates, limiters, audio and note clips, tempo and time signature changes, and markers.
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
