@@ -286,8 +286,20 @@ there is room you see the last three seconds as well: grey is before, the line i
 line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In a narrow
 window only the bars are left, and an effect with many columns of settings leaves them out too.
 
-**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
-move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+
+Beside the settings, a picture shows what they do. It changes while you drag:
+
+- **Compressor**, **Gate**, **Limiter** and **De-esser** draw level in against level out, and the dark square is the sound now. The
+  de-esser shows it only while it turns something down. Drag the black line sideways for the threshold or the ceiling. Drag the
+  white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
+  changes, double-click to type a value and right-click for automation, as on the sliders.
+- **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
+- **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
+- **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
+- **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
+
+In a narrow window the pictures go first and all settings stay.
 In a narrow window some of the numbers are left out.
 
 ## Choose a built-in effect
@@ -331,6 +343,7 @@ In a narrow window some of the numbers are left out.
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
@@ -359,6 +372,17 @@ noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a
 
 **Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
 clearer and more electric. If it is too much, turn down **Mix**.
+
+## Draw the volume of every beat
+
+**Volume shape** turns the sound down and up along a **Curve**, again and again in time with the song. **Every** sets how long the
+curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth**.
+
+- **Part** moves only the lows or only the highs, with the border at **Split at**. With **Lows** and **Short dip** the bass makes room
+  for the kick and the rest stays.
+- **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
+- Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
+  are; each has a place in the curve and a level.
 
 ## Take the whistle out of a sound
 

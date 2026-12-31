@@ -17,6 +17,7 @@ pub const MEASURE_FILE: u32 = 15
 priv const SAVE_FILE: u32 = 24
 priv const CHOOSE_FILE: u32 = 25
 priv const OPEN_FILE: u32 = 26
+// With 0 for MIDI files or 1 for Guitar Pro files.
 priv const CHOOSE_MIDI: u32 = 138
 priv const SAVE_MIDI: u32 = 139
 priv const PREFERENCES: u32 = 40
@@ -117,6 +118,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Sampled { m.sampled.loading = .None; m.gathering = .None }
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
+            if m.menu is .Audacity { m.audacity = .None; m.ask(AUDACITY_FILE, -1.0) }
             if m.menu is .Tracker { m.tracker = .None; m.ask(TRACKER_FILE, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
@@ -137,7 +139,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.mixing.open { m.mixing.open = false }
+            else if m.take_panel.open { m.take_panel.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.drummer.open { m.drummer.open = false }
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
@@ -512,7 +516,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Audacity { msg: action } => audacity_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
+        .ReaperSave { msg: action } => m.on_reaper_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
@@ -520,6 +526,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ImportGuitarPro => m.ask(CHOOSE_MIDI, 1.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
@@ -529,6 +536,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Guide => m.ask(136, 0.0)
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
+        .Drummer { msg: asked } => m.on_drummer(asked)
         .Live { msg: asked } => m.on_live(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Finger { key } => m.press_key(key)
@@ -828,6 +836,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Delay { id } => shift_text(m.delay_of(id))
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
+        .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
@@ -873,6 +882,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
         }
         .Tidy { id } => m.set_tidy_name(id, text)
+        .TakeName { clip, take } => { let _ = m.song.name_take(clip, take, text) }
         .Mix { id } => if !m.song.rename_mix(id, text) { m.notice = "Enter a name for this mix." }
         .Delay { id } => if text.trim() != shift_text(m.delay_of(id)) { m.type_delay(id, text) }
         .Tempo => {
@@ -956,6 +966,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        .Curve => if m.grab_band(x, y) is .PictureHandle { id, index } { .Some(m.setting_control(id, index)) } else { .None }
         .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
         _ => .None
     }

@@ -1,0 +1,6 @@
+/// Reads Guitar Pro files into the plain song that `midi` also makes. No UI, no host access.
+Package {
+    name: "guitarpro"
+    caps: []
+    deps: [Dep { name: "midi", caps: [] }]
+}

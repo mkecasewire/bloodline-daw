@@ -1,0 +1,104 @@
+/// The envelopes of the instruments that keep their settings in columns: a picture on the right, on every page, in the place of
+/// its sliders. Chip, Harmonics and Accordion use the shared envelope, and Phase synth has six steps for each of its three.
+namespace app;
+
+priv const SIDE_ENVELOPE_W: f64 = 216.0
+priv const PHASE_SHAPE_W: f64 = 348.0
+priv const PHASE_STEPS: u32 = 6
+
+/// The attack, decay, sustain and release that stand beside the columns of an instrument.
+priv fn side_envelope(kind: u32) -> Option<Envelope> {
+    if kind == catalog.CHIP {
+        return .Some(Envelope { attack: .Some(catalog.CHIP_ATTACK), decay: .Some(catalog.CHIP_DECAY), sustain: .Some(catalog.CHIP_SUSTAIN), release: .Some(catalog.CHIP_RELEASE) })
+    }
+    if kind == catalog.ADDITIVE { return .Some(Envelope { attack: .Some(catalog.ADDITIVE_ATTACK), release: .Some(catalog.ADDITIVE_RELEASE) }) }
+    if kind == catalog.REEDBOX { return .Some(Envelope { attack: .Some(catalog.REEDBOX_ATTACK), release: .Some(catalog.REEDBOX_RELEASE) }) }
+    .None
+}
+
+/// The width that the picture takes from the columns, with the gaps on both sides.
+priv fn side_envelope_w(kind: u32) -> f64 {
+    if kind == catalog.PHASEBEND { PHASE_SHAPE_W + 24.0 } else if side_envelope(kind).is_some() { section_w(SIDE_ENVELOPE_W) + 24.0 } else { 0.0 }
+}
+
+/// The settings that stay in the columns, in the order of the pages.
+priv fn column_settings(kind: u32) -> Vec<u32> {
+    let all = paged_settings(kind)
+    if kind == catalog.PHASEBEND { return [i for i in all if i < catalog.PHASE_VOLUME_ENV] }
+    let .Some(e) = side_envelope(kind) else { return all }
+    [i for i in all if e.attack != .Some(i) && e.decay != .Some(i) && e.sustain != .Some(i) && e.release != .Some(i)]
+}
+
+priv fn draw_side_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if side_envelope_w(x.kind) == 0.0 { return }
+    v.stack("side", ui.Box { w: px(side_envelope_w(x.kind) - 12.0), h: .Fill }) { mut v =>
+        if side_envelope(x.kind) is .Some(e) {
+            section(mut v, 0, "Envelope", section_w(SIDE_ENVELOPE_W), m.section_h()) { mut v => envelope_box(mut v, m, x, e, SIDE_ENVELOPE_W, std.f64.min(240.0, m.section_room())) }
+        } else { draw_phase_shape(mut v, m, x) }
+    }
+}
+
+// Phase synth
+
+// The first setting of the open shape: `Dock.layer` holds which, as it holds the layer of a drum pad.
+priv fn Model.phase_shape(m: Model) -> u64 { if m.dock is .Some(d) { std.num.min(d.layer.to_u64(), 2) } else { 0 } }
+
+priv fn phase_shape_first(shape: u64) -> u32 { [catalog.PHASE_VOLUME_ENV, catalog.PHASE_BEND_ENV, catalog.PHASE_PITCH_ENV][shape] }
+
+// The level that a step goes to. The last one of the volume is always silence.
+priv fn phase_step_level(first: u32, step: u32) -> Option<u32> {
+    if first == catalog.PHASE_VOLUME_ENV && step + 1 == PHASE_STEPS { .None } else { .Some(first + 2 * step + 1) }
+}
+
+// The corners of a shape on its picture, and how far a time can reach. The seventh is where the key is let go.
+fn Model.phase_line(m: Model, x: session.Device, first: u32, w: f64, h: f64) -> (Vec<(f64, f64)>, f64) {
+    let each = (w - 20.0) / (PHASE_STEPS.to_f64() + 0.4)
+    let zero = if catalog.param(x.kind, first + 1) is .Some(p) { travel_of(p, 0.0) } else { 0.0 }
+    let line: Vec<(f64, f64)> = [(10.0, envelope_y(zero, h))]
+    let at = 10.0
+    for step in 0..PHASE_STEPS {
+        if step + 1 == PHASE_STEPS {
+            at += 0.4 * each
+            line.push((at, line[line.len() - 1].1))
+        }
+        at += each * m.travel_now(x, first + 2 * step)
+        line.push((at, envelope_y(if phase_step_level(first, step) is .Some(i) { m.travel_now(x, i) } else { zero }, h)))
+    }
+    (move line, each)
+}
+
+// The height of the picture above its two rows of numbers.
+fn Model.phase_picture_h(m: Model) -> f64 { std.f64.min(200.0, m.section_h() - CHOICE_H - 2.0 * NUMBERED_H - 12.0) }
+
+priv fn draw_phase_shape(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let shape = m.phase_shape()
+    let first = phase_shape_first(shape)
+    let h = m.phase_picture_h()
+    let (line, each) = m.phase_line(x, first, PHASE_SHAPE_W, h)
+    v.col("shape", ui.Box { w: px(PHASE_SHAPE_W), h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("shapes", ui.Box { h: px(CHOICE_H), gap: 6.0 }) { mut v =>
+            for i in 0..3 {
+                button(mut v, "shape $i", ["Volume shape", "Bend shape", "Pitch shape"][i], if i == shape { .On } else { .Plain }, 112.0, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i.to_u32() } })
+                v.describe(if i == shape { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+        v.stack_at("picture", shape, ui.Box { w: px(PHASE_SHAPE_W), h: px(h) }) { mut v =>
+            paper(mut v, PHASE_SHAPE_W, h)
+            // Zero, and where the key is let go.
+            block(mut v, 1.0, std.f64.round(line[0].1), PHASE_SHAPE_W - 2.0, 1.0, rgb(MAP_VIEW))
+            block(mut v, std.f64.round(line[6].0), 1.0, 1.0, h - 2.0, rgb(MAP_VIEW))
+            v.canvas_static("line", ui.Size { w: PHASE_SHAPE_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) })
+            // The first one lies on top, so that short times can be pulled apart.
+            for k in 0..PHASE_STEPS {
+                let step = PHASE_STEPS - 1 - k
+                let at = line[(if step + 1 == PHASE_STEPS { 7 } else { step + 1 }).to_u64()]
+                picture_handle(mut v, m, x.id, step.to_u64(), at.0, at.1, .Some(first + 2 * step), phase_step_level(first, step), each, h - 20.0)
+            }
+        }
+        let w = PHASE_SHAPE_W / PHASE_STEPS.to_f64()
+        v.row("times", ui.Box { h: px(NUMBERED_H) }) { mut v => for step in 0..PHASE_STEPS { readout(mut v, m, x, first + 2 * step, "Time ${step + 1}", w) } }
+        v.row("levels", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+            for step in 0..PHASE_STEPS { if phase_step_level(first, step) is .Some(i) { readout(mut v, m, x, i, "${["Volume", "Bend", "Pitch"][shape]} ${step + 1}", w) } }
+        }
+    }
+}

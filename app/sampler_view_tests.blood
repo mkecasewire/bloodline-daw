@@ -1,7 +1,7 @@
 /// Drives the pictures of the Sampler and Granular with pointer, wheel and keys.
 namespace app;
 
-priv const SAMPLE_PICTURE_W: f64 = 1048.0
+priv const SAMPLE_PICTURE_W: f64 = 840.0
 
 // An instrument with a recording of two seconds at 8000 Hz.
 priv fn sample_rig(kind: u32) -> Rig {
@@ -320,7 +320,7 @@ test "lines show where the engine plays, for the open instrument only, and nothi
     assert r.m.measured_effect(0, []) && !r.m.stale
     assert r.m.measured_effect(id, [0.25f32, 0.5]) && r.m.stale && r.m.sample_view.heads == [0.25f32, 0.5]
     r.redraw()
-    assert head_lines(r) == [220.0f32 + 262.0, 220.0 + 524.0]
+    assert head_lines(r) == [220.0f32 + 210.0, 220.0 + 420.0]
     assert !r.m.measured_effect(id, [2.0f32]) && !r.m.measured_effect(id, [std.f32.NAN])
     r.m.stale = false
     assert r.m.measured_effect(0, []) && r.m.stale && r.m.sample_view.heads.is_empty()
@@ -358,4 +358,23 @@ test "a macro moves a handle, and has the say over it" {
     assert std.f64.abs(led.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * (r.m.song.control_value(of) ?? 0.0))) <= SAMPLE_GRIP_W / 2.0 + 1.0
     r.drag(0, led, (led.0 + 100.0, led.1))
     assert r.m.song.save() == kept && r.m.notice.contains("Macro 1")
+}
+
+test "the first page of the Sampler and Granular has the envelope beside the recording, also in a low window" {
+    for (kind, first) in [(catalog.SAMPLER, catalog.SAMPLER_ATTACK), (catalog.GRANULAR, GRANULAR_ATTACK)] {
+        let r = sample_rig(kind)
+        assert r.m.sample_pages(kind) > 1
+        let .Some(f) = r.m.sample_picture() else { assert false; return }
+        let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+        let x = d.to_owned()
+        let (ax, ay, _, _) = r.control("Attack")
+        assert ax >= f.x + f.w
+        let tall = std.f64.min(240.0, r.m.section_room()) - NUMBERED_H - 2.0
+        let (line, _) = r.m.envelope_line(x, sample_stages(first), SAMPLE_ENVELOPE_W, tall)
+        let at = (ax + line[4].0, ay - 2.0 - tall + line[4].1)
+        let before = r.m.song.save()
+        r.drag(0, at, (at.0 + 20.0, at.1))
+        assert turned_to(r, first + 3) > x.params[(first + 3).to_u64()]
+        one_step(mut r, before)
+    }
 }

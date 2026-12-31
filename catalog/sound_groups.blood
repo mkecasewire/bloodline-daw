@@ -14,6 +14,17 @@ priv const IN_WINDS: [str; 18] = [
     "Brass", "Brass", "Brass", "Brass", "Brass", "Winds", "Brass",
 ]
 
+priv const IN_ADDITIVE: [str; 16] = [
+    "Pad", "Winds", "Winds", "Keys", "Keys", "Pluck", "Bells", "Bells", "Pad", "Bells", "Bells", "Voice", "Effect", "Effect", "Brass", "Bass",
+]
+priv const IN_CHIP: [str; 20] = [
+    "Lead", "Lead", "Pluck", "Pluck", "Pluck", "Lead", "Bass", "Bass", "Lead", "Lead", "Pad", "Lead", "Keys", "Pluck", "Drums", "Drums", "Drums",
+    "Effect", "Effect", "Effect",
+]
+priv const IN_PHASEBEND: [str; 16] = [
+    "Keys", "Bells", "Brass", "Pluck", "Bass", "Bass", "Pad", "Pad", "Keys", "Winds", "Lead", "Effect", "Bells", "Keys", "Pluck", "Lead",
+]
+
 /// The group of a factory sound by its place in `preset`: one of `SOUND_GROUPS`. An instrument whose sounds come with a
 /// function that groups them, such as `synth_group(index)`, calls it here instead of using a list.
 pub fn sound_group(kind: u32, index: u32) -> str {
@@ -28,7 +39,13 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         GRANULAR => granular_group(index)
         CHOIR => placed(IN_CHOIR, index)
         WINDS => placed(IN_WINDS, index)
-        DRUMS | DRUM_SYNTH => "Drums"
+        ADDITIVE => placed(IN_ADDITIVE, index)
+        CHIP => placed(IN_CHIP, index)
+        PHASEBEND => placed(IN_PHASEBEND, index)
+        TRANSITIONS => if index < preset_count(TRANSITIONS) { "Effect" } else { "" }
+        DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
+        REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
+        DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => ""
     }
     for g in SOUND_GROUPS { if g == group { return group } }

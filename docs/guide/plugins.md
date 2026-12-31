@@ -50,6 +50,8 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
 
 - Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
+  jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
 - **Stop** or **Escape** ends the waiting.
 - A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
@@ -102,6 +104,14 @@ instruments, get the newest one.
 
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
+
+## Keep and share plugin sounds
+
+1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
+2. Type part of a name in **Find a sound**. Open the list or use **Previous** and **Next**. The up and down arrows step through matches while you are in the search box. Try sounds while the song plays. **Undo** brings back the previous settings.
+3. In **My sounds…**, tick the sounds you want to share and save them to a file. On the other computer, choose **Add from a file…**. Backups include these sounds too.
+
+Only sounds for the same VST3 class appear on a plugin. Two versions with the same name can have different classes. The file contains the settings. The other computer needs the matching plugin and its own copies of any recordings the plugin uses.
 
 ## Replace plugins that you do not have
 

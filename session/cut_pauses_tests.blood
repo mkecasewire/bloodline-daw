@@ -99,14 +99,15 @@ test "cut_pauses preserves takes and recording-relative level line" {
     let id = made_takes[0]
     let .Some(orig) = s.clip(id) else { assert false; return }
     let start_off = orig.offset
+    let kept = orig.takes
     assert s.add_level_point(id, start_off + 0.25, 0.4) is .Some(_)
     assert s.add_level_point(id, start_off + 1.5, 1.5) is .Some(_)
     let made = s.cut_pauses([PauseCut { clip: id, spans: [SoundSpan { start: start_off, end: start_off + 0.75 }, SoundSpan { start: start_off + 1.0, end: start_off + 2.0 }] }], true, false)
     assert made.len() == 2
     let .Some(a) = s.clip(made[0]) else { assert false; return }
     let .Some(b) = s.clip(made[1]) else { assert false; return }
-    assert a.takes == .Some(Takes { count: 4, take: 2, pass: 2.0 })
-    assert b.takes == .Some(Takes { count: 4, take: 2, pass: 2.0 })
+    assert a.takes == kept && a.takes.is_some()
+    assert b.takes == kept
     assert a.line.len() == 2 && b.line.len() == 2
     assert std.f64.abs(a.level_at(start_off + 0.25) - 0.4) < 0.000000001
     assert std.f64.abs(b.level_at(start_off + 1.5) - 1.5) < 0.000000001

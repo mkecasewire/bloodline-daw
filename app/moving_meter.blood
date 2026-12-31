@@ -6,17 +6,13 @@ namespace app;
 @derive(Copy)
 pub struct Passed { pub before: f64, pub after: f64, pub cut: f64 }
 
-/// What a drawing beside the settings gets at least where there is a meter too.
-pub const METER_DRAWING_W: f64 = 164.0
-
 // With its gap on the left and at the edge.
 priv const METER_BARS_W: f64 = 126.0
 priv const METER_WIDE_LEAST: f64 = 250.0
 priv const METER_WIDE_MOST: f64 = 460.0
-// How narrow the settings may get for the bars with their scale, for the bars alone, and beside a drawing.
+// How narrow the settings may get for the bars with their scale, and for the bars alone.
 priv const METER_CELL: f64 = 135.0
 priv const METER_CELL_SLIM: f64 = 118.0
-priv const METER_CELL_DRAWING: f64 = 190.0
 priv const METER_CURVE_W: f64 = 340.0
 
 priv const METER_TOP_DB: f64 = 6.0
@@ -36,25 +32,21 @@ pub fn Model.moving_meter_w(m: Model) -> f64 {
     if !catalog.is_effect(found.kind) { return 0.0 }
     let room = m.w - FILES_W - 24.0
     if found.kind == catalog.EQUALISER { return if room - BAND_W - METER_BARS_W >= METER_CURVE_W { METER_BARS_W } else { 0.0 } }
-    let x = found.to_owned()
-    let n = m.column_count(x).to_f64()
-    let drawing: f64 = if x.kind == catalog.DUCKER { 492.0 } else if has_drawing(x.kind) { TRANSFER_W + 12.0 } else { 0.0 }
+    let kind = found.kind
+    let n = m.column_count(found.to_owned()).to_f64()
+    let wide = room - n * (CELL_W + CELL_GAP)
+    let slim = meter_bars(kind) * METER_SLIM_BAR + 20.0
+    // A picture comes first: the meter gets what is left beside it.
+    let beside = room - n * (PICTURE_CELL + CELL_GAP) - PICTURE_LEAST
+    if has_drawing(kind) && beside >= 0.0 {
+        let free = wide - picture_most(kind) - 12.0
+        if free >= METER_WIDE_LEAST { return std.f64.min(METER_WIDE_MOST, free) }
+        return if beside >= METER_BARS_W { METER_BARS_W } else if beside >= slim { slim } else { 0.0 }
+    }
     // The steps go across the whole panel.
-    let free = if x.kind == catalog.STEP_FX { 0.0 } else { room - n * (CELL_W + CELL_GAP) - drawing }
-    if free >= METER_WIDE_LEAST { return std.f64.min(METER_WIDE_MOST, free) }
-    if m.drawing_beside_meter(x) || (room - METER_BARS_W) / n - CELL_GAP >= METER_CELL && !m.drawing_alone(x) { return METER_BARS_W }
-    let slim = meter_bars(x.kind) * METER_SLIM_BAR + 20.0
-    if (room - slim) / n - CELL_GAP >= METER_CELL_SLIM && !m.drawing_alone(x) { slim } else { 0.0 }
-}
-
-/// Whether the drawing beside the settings has room together with the meter.
-pub fn Model.drawing_beside_meter(m: Model, x: session.Device) -> bool {
-    has_drawing(x.kind) && (m.w - FILES_W - 24.0 - METER_BARS_W - METER_DRAWING_W) / m.column_count(x).to_f64() - CELL_GAP >= METER_CELL_DRAWING
-}
-
-// Whether the drawing has room only without a meter. It comes first.
-priv fn Model.drawing_alone(m: Model, x: session.Device) -> bool {
-    has_drawing(x.kind) && !m.drawing_beside_meter(x) && m.w - FILES_W - 24.0 - m.column_count(x).to_f64() * (CELL_W + CELL_GAP) >= 120.0
+    if wide >= METER_WIDE_LEAST && kind != catalog.STEP_FX { return std.f64.min(METER_WIDE_MOST, wide) }
+    if (room - METER_BARS_W) / n - CELL_GAP >= METER_CELL { return METER_BARS_W }
+    if (room - slim) / n - CELL_GAP >= METER_CELL_SLIM { slim } else { 0.0 }
 }
 
 // In and out, and how much is turned down.

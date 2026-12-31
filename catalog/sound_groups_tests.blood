@@ -1,10 +1,12 @@
 namespace catalog
 
 test "every factory sound has a group, and unknown ones stand under More" {
-    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID] {
+    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID, ADDITIVE, CHIP, PHASEBEND, TRANSITIONS, DRONE, REEDBOX] {
         for i in 0..preset_count(kind) { assert sound_group(kind, i) != "More" }
         assert sound_group(kind, preset_count(kind)) == "More" && sound_group(kind, std.u32.MAX) == "More"
     }
+    // An instrument that comes later needs a line in `sound_group`.
+    for kind in INSTRUMENTS { if kind != SAMPLER && preset_count(kind) > 0 { assert sound_group(kind, 0) != "More" } }
     assert sound_group(0, 0) == "More" && sound_group(SAMPLER, 0) == "More" && sound_group(DRUMS, 1) == "Drums" && sound_group(DRUM_SYNTH, 0) == "Drums"
 }
 
@@ -13,6 +15,7 @@ test "each list of groups belongs to its sounds" {
         (SYNTH, 12u32, "Wobble bass", "Bass"), (SYNTH, 18, "Round house bass", "Bass"), (FM, 10, "Crystal pluck", "Pluck"), (WAVETABLE, 19, "Choir", "Voice"), (WAVETABLE, 34, "Swaying keys", "Keys"), (WAVETABLE, 35, "Vowel bass", "Bass"),
         (PIANO, 1, "Bell attack", "Bells"), (STRINGS, 9, "Bright electric piano", "Keys"), (GRANULAR, 5, "Folded bass", "Bass"),
         (CHOIR, 19, "Glass android", "Pad"), (CHOIR, 15, "Sung bass", "Bass"), (WINDS, 17, "Brass section", "Brass"), (WINDS, 16, "Woodwind section", "Winds"),
+        (ADDITIVE, 15, "Round bass", "Bass"), (CHIP, 14, "Kick", "Drums"), (PHASEBEND, 2, "Bent brass", "Brass"),
     ] {
         assert preset(kind, index) is .Some(p) && p.name == name && sound_group(kind, index) == group
     }
