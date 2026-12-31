@@ -330,7 +330,7 @@ pub fn draw_aaf_save(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - AAF_SAVE_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), AAF_SAVE_W, h) { mut v =>
         v.col("save", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
             line(mut v, "title", "Save as AAF session", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "what", "One file for Pro Tools, Media Composer, Resolve and others, with the audio inside.", 11.0, 0, DIM_TEXT)
+            line(mut v, "what", "One file with the audio inside, for Pro Tools and others.", 11.0, 0, DIM_TEXT)
             v.row("choices", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 line(mut v, "label", "As finished sound", 11.0, 0, DIM_TEXT)
                 export_toggle(mut v, "effects", "Tracks with effects", s.effects, running, 126.0, Msg.AafSave { msg: .Effects })
