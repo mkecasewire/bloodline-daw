@@ -201,6 +201,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Off the crossfader", "Take track off the crossfader")
     (.Track, "", "Group", "Group track")
     (.Track, "", "Ungroup", "Ungroup")
+    (.Track, "", "Link to a fader…", "Link to a fader…")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")

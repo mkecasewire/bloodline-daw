@@ -1,0 +1,81 @@
+/// Tests for the strips of linked faders in the mixer.
+namespace app
+
+// The mixer with the first two tracks on a link, whose name is not being typed any more.
+priv fn linked_desk() -> (Rig, u32) {
+    let r = Rig.new()
+    let ids = [t.id for t in r.m.song.project().tracks[0..2]]
+    r.m.track = .Some(ids[0])
+    r.m.on_track = true
+    r.m.tracks_picked = ids
+    r.run("Link to a fader")
+    let typed = ui.TextField {}
+    typed.set("Voices")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+    let id = r.m.song.project().links[0].id
+    (r, id)
+}
+
+test "a command links the selected tracks, asks for a name and opens the mixer" {
+    let (r, _) = linked_desk()
+    let l = r.m.song.project().links[0].clone()
+    assert r.m.mixer && l.name == "Voices" && l.tracks.len() == 2
+    // The strip lies between the tracks and Main, and no track lies under it.
+    let (x, _, w, _) = r.control("Mute Voices")
+    let (s, _, _, _) = r.control("Voices level")
+    assert x + w <= 1440.0 - MAIN_W && s >= 1440.0 - MAIN_W - r.m.links_w() && r.m.spots().view_of().all({ q => q.x + q.w <= s })
+}
+
+test "its fader leaves those of the tracks alone, which show what it adds" {
+    let (r, id) = linked_desk()
+    let track = r.m.song.project().tracks[0].id
+    let gain = r.m.song.project().tracks[0].gain
+    let steps = r.m.song.step_counts().0
+    let (x, y, w, h) = r.control("Voices level")
+    r.drag(0, (x + w / 2.0, y + fader_y(h - 2.0 * FADER_PAD, 1.0)), (x + w / 2.0, y + fader_y(h - 2.0 * FADER_PAD, 0.5)))
+    let now = r.m.song.project().links[0].gain
+    assert std.f64.abs(now - 0.5) < 0.02 && r.m.song.step_counts().0 == steps + 1 && r.m.song.project().tracks[0].gain == gain
+    assert r.m.link_shift(track) is .Some((shift, _)) && shift == now && r.m.link_text(track).contains("linked faders add")
+    assert r.m.link_shift(r.m.song.project().tracks[2].id).is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().links[0].gain == 1.0
+    for name in ["Mute Voices", "Solo Voices"] { r.click_on(0, name) }
+    assert r.m.song.project().links[0].mute && r.m.any_solo()
+    r.click_on(0, "Clear solo")
+    assert !r.m.any_solo() && r.m.link(id) is .Some(l) && l.mute
+}
+
+test "its menu selects its tracks, takes some out, and deletes it with the levels kept" {
+    let (r, id) = linked_desk()
+    assert r.m.song.set_link_gain(id, 0.5)
+    r.click_on(0, "Voices, linked fader, menu")
+    r.click_on(0, "Select its tracks")
+    assert r.m.chosen_tracks().len() == 2
+    choose_track(mut r.m, r.m.song.project().tracks[1].id)
+    r.m.on_track = true
+    r.click_on(0, "Voices, linked fader, menu")
+    r.click_on(0, "Take out the selected tracks")
+    assert r.m.song.project().links[0].tracks.len() == 1
+    let gain = r.m.song.project().tracks[0].gain
+    r.click_on(0, "Voices, linked fader, menu")
+    r.click_on(0, "Delete, keep the levels")
+    assert r.m.song.project().links.is_empty() && r.m.song.project().tracks[0].gain == gain * 0.5 && r.m.links_w() == 0.0
+}
+
+test "it has an automation lane and a controller moves it in one step" {
+    let (r, id) = linked_desk()
+    let steps = r.m.song.step_counts().0
+    assert r.m.control_snapshot().contains("\nL\t$id\t") && r.m.control_gesture(0, LINK_KIND, id, 0.0)
+    for x in [0.2f64, 0.0] { assert r.m.control_gesture(1, LINK_KIND, id, x) }
+    assert r.m.control_gesture(2, LINK_KIND, id, 0.0) && r.m.song.project().links[0].gain == 0.0 && r.m.song.step_counts().0 == steps + 1
+    assert !r.m.control_gesture(0, LINK_KIND, 999, 0.0)
+    r.click_on(0, "Voices, linked fader, menu")
+    r.click_on(0, "Show automation lane")
+    assert !r.m.mixer && r.m.autos.open.view_of().any({ o => o.of == session.link_fader(id) })
+}
+
+test "what links add is short enough for a strip" {
+    for (gain, text) in [(1.0f64, "0"), (0.5, "\u{2212}6"), (2.0, "+6"), (0.7, "\u{2212}3.1"), (0.01, "\u{2212}40"), (0.0, "\u{2212}\u{221E}")] { assert shift_mark(gain) == text }
+}

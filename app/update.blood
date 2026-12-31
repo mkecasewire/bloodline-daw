@@ -521,6 +521,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
+            for id in [l.id for l in m.song.project().links] { m.song.set_link_solo(id, false) }
             m.song.commit()
         }
         .Nudge { knob, up } => m.nudge(knob, up)
@@ -632,6 +633,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
+        .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
         .SpreadTracks => { let _ = m.spread_tracks() }
@@ -866,6 +868,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+        .Link { id } => if m.link(id) is .Some(l) { l.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
             else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { m.cell_text(x, field) } else { return }
@@ -909,6 +912,7 @@ pub fn Model.finish_edit(mut m: Model) {
             m.song.commit()
             if !named { m.notice = "Enter a track name." }
         }
+        .Link { id } => if !m.song.rename_link(id, text) { m.notice = "Enter a name for this fader." }
         .Part { id } => if !m.song.rename_marker(id, text) { m.notice = "Enter a name for this part." }
         .ClipName { id } => {
             let place: Option<Place> = if m.song.cell_of(id) is .Some(c) { .Some(Place { row: c.row, track: c.track }) } else { .None }

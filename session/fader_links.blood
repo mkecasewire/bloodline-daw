@@ -1,0 +1,240 @@
+/// One fader for several tracks that lie apart: a link moves the volume of its tracks by the same number of dB.
+///
+/// No sound runs through a link, and the faders of the tracks stay where they are. A plan multiplies the gain of each track with
+/// that of its links, the way it does with a side of the crossfader. The fader is a control of the main track whose `target` is the
+/// id of the link, so lanes, writing and undo treat it like a volume. It has no motions, and no macro moves it.
+namespace session
+
+/// Most links in a song.
+pub const MAX_LINKS: u64 = 32
+// The most that links raise a track, which with its own fader stays within what the engine takes.
+priv const MOST_LINKED: f64 = 25.0
+// How far a straight piece may be off where two curves are multiplied.
+priv const PRODUCT_ERROR: f64 = 0.002
+priv const PRODUCT_PIECES: f64 = 32.0
+
+/// A fader for several tracks, groups or returns.
+@derive(Eq, std.Json)
+pub struct FaderLink {
+    pub id: u32
+    pub name: str
+    pub colour: u32
+    /// What it moves, in the order of the song when it was made. Never empty.
+    pub tracks: Vec<u32>
+    pub gain: f64 = 1.0
+    pub mute: bool = false
+    pub solo: bool = false
+}
+
+/// The control of a link's fader.
+pub fn link_fader(id: u32) -> Control { Control { track: 0, target: id, param: VOLUME } }
+
+/// The link whose fader a control is.
+pub fn Project.link_of(p: Project, of: Control) -> Option<view FaderLink> {
+    if of.track != 0 || of.target == 0 || of.param != VOLUME { return .None }
+    p.links.get_view(p.links.find_index({ l => l.id == of.target }) ?? std.u64.MAX)
+}
+
+/// Whether a link moves a track itself. In a linked group a track only follows the group.
+pub fn Project.is_linked(p: Project, l: FaderLink, track: u32) -> bool {
+    if !has(l.tracks, track) { return false }
+    let at = track_index(p, track)
+    while at is .Some(i) {
+        if has(l.tracks, p.tracks[i].group) { return false }
+        at = track_index(p, p.tracks[i].group)
+    }
+    true
+}
+
+// Edits
+
+/// Links tracks, groups or returns to a new fader at 0 dB and returns its id. `.None` without a known track and beyond `MAX_LINKS`.
+pub fn Session.link_tracks(mut s: Session, tracks: [u32]) -> Option<u32> {
+    let known = [t.id for t in s.p.tracks if tracks.any({ id => id == t.id })]
+    if known.is_empty() || s.p.links.len() >= MAX_LINKS { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    let n = s.p.links.len() + 1
+    while s.p.links.view_of().any({ l => l.name == "Link $n" }) { n += 1 }
+    let colour = s.p.tracks[track_index(s.p, known[0]) ?? 0].colour
+    s.p.links.push(FaderLink { id, name: "Link $n", colour, tracks: known })
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+priv fn edit_link(mut s: Session, id: u32, f: (mut FaderLink) -> ()) -> bool {
+    let .Some(i) = s.p.links.find_index({ l => l.id == id }) else { return false }
+    let before = s.p.clone()
+    f(mut s.p.links[i])
+    finish(mut s, move before)
+}
+
+/// Moves the fader of a link. False for an unknown one and a number that is not finite.
+pub fn Session.set_link_gain(mut s: Session, id: u32, gain: f64) -> bool {
+    gain.is_finite() && edit_link(mut s, id, { mut l => l.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
+}
+
+/// Mutes the tracks of a link, without touching their own buttons.
+pub fn Session.set_link_mute(mut s: Session, id: u32, on: bool) -> bool { edit_link(mut s, id, { mut l => l.mute = on }) }
+
+/// Solos the tracks of a link, without touching their own buttons.
+pub fn Session.set_link_solo(mut s: Session, id: u32, on: bool) -> bool { edit_link(mut s, id, { mut l => l.solo = on }) }
+
+/// Renames a link. False for a blank name.
+pub fn Session.rename_link(mut s: Session, id: u32, name: str) -> bool {
+    let .Some(n) = clean_name(name) else { return false }
+    edit_link(mut s, id, { mut l => l.name = n.clone() })
+}
+
+/// Colours a link. False beyond the palette.
+pub fn Session.set_link_colour(mut s: Session, id: u32, colour: u32) -> bool {
+    colour < PALETTE_SIZE && edit_link(mut s, id, { mut l => l.colour = colour })
+}
+
+/// Adds a track to a link or takes it out. A link goes with its last track. False for an unknown link or track.
+pub fn Session.set_linked(mut s: Session, id: u32, track: u32, on: bool) -> bool {
+    track_index(s.p, track).is_some() && edit_link(mut s, id) { mut l =>
+        l.tracks.retain { x => x != track }
+        if on { l.tracks.push(track) }
+    }
+}
+
+/// Deletes a link and its automation. With `keep` its tracks take over its level, automation and mute, so that the song sounds
+/// the same, as far as their faders reach.
+pub fn Session.delete_link(mut s: Session, id: u32, keep: bool) -> bool {
+    let .Some(i) = s.p.links.find_index({ l => l.id == id }) else { return false }
+    let before = s.p.clone()
+    if keep { hand_over(mut s.p, before.links[i]) }
+    s.p.links.retain { l => l.id != id }
+    finish(mut s, move before)
+}
+
+/// The song without links, with their levels, automation and mutes on their tracks, for files of programs that have no links.
+pub fn Project.unlinked(p: Project) -> Project {
+    let out = p.clone()
+    for l in p.links {
+        hand_over(mut out, l)
+        if l.solo { for t in mut out.tracks { if t.kind != RETURN && p.is_linked(l, t.id) { t.solo = true } } }
+    }
+    out.links = []
+    prune_lanes(mut out)
+    out
+}
+
+// Gives the tracks of a link what it does to them.
+priv fn hand_over(mut p: Project, l: FaderLink) {
+    let course = link_course(p, l.id)
+    let volume = ControlRange { min: 0.0, max: MAX_GAIN, whole: false }
+    let own = [t.id for t in p.tracks if p.is_linked(l, t.id)]
+    for t in mut p.tracks {
+        if !has(own, t.id) { continue }
+        if l.mute { t.mute = true }
+        let id = Control { track: t.id, target: 0, param: VOLUME }
+        if course is .Some(xs) {
+            let heard = track_heard_lanes(t)
+            let base: Vec<Point> = if lane_index(heard, id) is .Some(k) { straightened(heard[k].points) } else { [Point { beat: 0.0, value: t.gain }] }
+            put_lane(mut t.lanes, id, tidy_points(volume, product(base, xs)))
+            continue
+        }
+        if l.gain == 1.0 { continue }
+        t.gain = std.f64.clamp(t.gain * l.gain, 0.0, MAX_GAIN)
+        if lane_index(t.lanes, id) is .Some(k) { for x in mut t.lanes[k].points { x.value = std.f64.clamp(x.value * l.gain, 0.0, MAX_GAIN) } }
+        // The slider of a volume runs with the root of the level.
+        let root = std.f64.sqrt(l.gain)
+        for m in mut t.macros {
+            for x in mut m.moves { if x.target == 0 && x.param == VOLUME { x.low = std.f64.min(1.0, x.low * root); x.high = std.f64.min(1.0, x.high * root) } }
+        }
+    }
+}
+
+// Links go with their last track.
+priv fn prune_links(mut p: Project) {
+    if p.links.is_empty() { return }
+    let ids = [t.id for t in p.tracks]
+    for l in mut p.links { l.tracks.retain { x => has(ids, x) } }
+    p.links.retain { l => !l.tracks.is_empty() }
+}
+
+// The copy of a track belongs to the same links.
+priv fn copy_links(mut p: Project, old: [u32], new: [u32]) {
+    for l in mut p.links { for k in 0..old.len() { if has(l.tracks, old[k]) { l.tracks.push(new[k]) } } }
+}
+
+// What is heard
+
+// The automation of a link's fader, without bends.
+priv fn link_course(p: Project, id: u32) -> Option<Vec<Point>> {
+    if lane_index(p.main_lanes, link_fader(id)) is .Some(k) { .Some(straightened(p.main_lanes[k].points)) } else { .None }
+}
+
+// Two curves multiplied, in straight pieces.
+priv fn product(a: [Point], b: [Point]) -> Vec<Point> {
+    let beats = [x.beat for x in a]
+    for x in b { beats.push(x.beat) }
+    beats.sort_by { x, y => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+    let out: Vec<Point> = []
+    for beat in beats {
+        let (x, y) = (arriving(a, beat), arriving(b, beat))
+        if !out.is_empty() {
+            let from = out[out.len() - 1].beat
+            if from == beat { continue }
+            let (u, v) = (leaving(a, from), leaving(b, from))
+            let n = std.f64.clamp(std.f64.ceil(std.f64.sqrt(std.f64.abs((x - u) * (y - v)) / 4.0 / PRODUCT_ERROR)), 1.0, PRODUCT_PIECES)
+            for k in 1..n.to_u64() {
+                let part = k.to_f64() / n
+                let at = from + (beat - from) * part
+                if at > out[out.len() - 1].beat && at < beat { out.push(Point { beat: at, value: (u + (x - u) * part) * (v + (y - v) * part) }) }
+            }
+        }
+        out.push(Point { beat, value: x * y })
+        let next = leaving(a, beat) * leaving(b, beat)
+        if next != x * y { out.push(Point { beat, value: next }) }
+    }
+    out
+}
+
+// The links of some tracks, for a project that was made of them. Without `switches` their mute and solo are in the tracks already.
+priv fn links_among(p: Project, tracks: [u32], switches: bool) -> Vec<FaderLink> {
+    let out: Vec<FaderLink> = []
+    for l in p.links {
+        let own = [id for id in tracks if p.is_linked(l, id)]
+        if !own.is_empty() { out.push(FaderLink { tracks: own, mute: l.mute && switches, solo: l.solo && switches, ..l.clone() }) }
+    }
+    out
+}
+
+// Links in a mark of a song, in which ids, names and colours do not count.
+priv fn mark_links(mut song: Project, rows: [(u32, u32)]) {
+    for i in 0..song.links.len() {
+        let (old, new) = (song.links[i].id, i.to_u32() + 1)
+        for l in mut song.main_lanes { if l.target == old && l.param == VOLUME { l.target = new } }
+        let tracks = [renamed(rows, x) for x in song.links[i].tracks]
+        tracks.sort()
+        song.links[i] = FaderLink { id: new, name: "", colour: 0, tracks, ..song.links[i].clone() }
+    }
+}
+
+priv fn check_links(p: Project) fails { LoadError } {
+    check(p.links.len() <= MAX_LINKS, "too many linked faders")?
+    for l in p.links {
+        check(valid_name(l.name) && l.colour < PALETTE_SIZE && within(l.gain, 0.0, MAX_GAIN), "invalid linked fader")?
+        check(!l.tracks.is_empty() && l.tracks.len() <= MAX_TRACKS && unique(l.tracks.clone()), "invalid linked fader")?
+        check(l.tracks.view_of().all({ x => track_index(p, x).is_some() }), "a linked fader moves a missing track")?
+    }
+}
+
+// What an undo step did to the links.
+priv fn compare_links(a: [FaderLink], b: [FaderLink]) -> Option<str> {
+    for y in b {
+        let .Some(i) = a.find_index({ x => x.id == y.id }) else { return .Some("Link ${some(y.tracks.len(), "a track", "tracks")} to a fader") }
+        let x: view FaderLink = a[i]
+        if x == y { continue }
+        return .Some(if x.name != y.name { "Rename linked fader “${y.name}”" }
+            else if x.gain != y.gain { "Change linked fader “${y.name}”" }
+            else if x.mute != y.mute { if y.mute { "Mute linked fader “${y.name}”" } else { "Unmute linked fader “${y.name}”" } }
+            else if x.solo != y.solo { if y.solo { "Solo linked fader “${y.name}”" } else { "End the solo of linked fader “${y.name}”" } }
+            else if x.colour != y.colour { "Colour linked fader “${y.name}”" }
+            else { "Change the tracks of “${y.name}”" })
+    }
+    for x in a { if !b.any({ y => y.id == x.id }) { return .Some("Delete linked fader “${x.name}”") } }
+    .None
+}
