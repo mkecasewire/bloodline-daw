@@ -1,6 +1,7 @@
 // The person's own folders of sounds beside the built-in ones: reads their names, keeps them for the next start, and opens a
 // file only when somebody listens to it or places it. See "Own sample folders" in docs/architecture.md.
 import { AUDIO_NAME, SYSTEM, readSound } from './gather.js'
+import { whyNotStored, written } from './song-space.js'
 import { factsFromName } from './tags.js'
 
 // As `SampleRoot` in app/sample_folders.blood has them.
@@ -46,8 +47,16 @@ export function openSampleStore() {
       const [keys, values] = await Promise.all([done(store.getAllKeys()), done(store.getAll())])
       return new Map(keys.map((key, i) => [key, values[i]]))
     },
-    put: async (key, value) => done((await items('readwrite')).put(value, key)),
-    remove: async (key) => done((await items('readwrite')).delete(key)),
+    async put(key, value) {
+      const store = await items('readwrite')
+      store.put(value, key)
+      await written(store.transaction)
+    },
+    async remove(key) {
+      const store = await items('readwrite')
+      store.delete(key)
+      await written(store.transaction)
+    },
   }
 }
 
@@ -173,7 +182,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
 
   const keep = ({ id, name, kind, handle, key, listing }) =>
     storage.put(`folder ${id}`, { id, name, kind, handle, key, listing }).catch((error) =>
-      report(`“${name}” is there until you close the page. The browser could not keep it: ${error.message}.`))
+      report(`“${name}” is there until you close the page. It could not be kept: ${whyNotStored(error)}.`))
 
   /** Reads the names again. Those that are known stay visible until then, and stay if nothing changed. */
   async function read(root, top) {
@@ -411,7 +420,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       await storage.remove(`folder ${id}`)
       if (root.kind === 'companion') await companion()?.forgetFolder?.(root.key).catch(() => {})
     },
-    keepMarks: () => storage.put('marks', app.marks()).catch((error) => report(`Your stars could not be kept: ${error.message}.`)),
+    keepMarks: () => storage.put('marks', app.marks()).catch((error) => report(`Your stars could not be kept: ${whyNotStored(error)}.`)),
     /** The audio files in the list, for `similar.js`: `ready` if one can be read now, and `turn` changes when its folder is read again.
      * Those of the companion app come whole, so asking for one only to see whether it has changed is `costly`. */
     async files() {
