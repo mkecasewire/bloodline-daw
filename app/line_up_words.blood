@@ -350,10 +350,10 @@ priv fn words_step(mut v: ui.View<Msg>, name: str, value: str, label_w: f64, w: 
     v.row(name, ui.Box { w: px(label_w + w + 56.0), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
         let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
         v.text_box("name", name, px(label_w), px(16.0), label)
-        value_button(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Words { msg: down })
+        value_button_with(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Words { msg: down }) { mut v => v.describe(0, value) }
         let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
         v.text_box("value", value, px(w), px(16.0), shown)
-        value_button(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Words { msg: up })
+        value_button_with(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Words { msg: up }) { mut v => v.describe(0, value) }
     }
 }
 

@@ -238,9 +238,7 @@ priv fn transition_kinds(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 let on = i.to_f64() == now
                 button(mut v, "press", catalog.TRANSITION_KINDS[i], if on { .On } else { .Plain }, TRANSITION_KIND_W, CHOICE_H, false, Msg.Device { msg: .Set { index, value: i.to_f64() } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Kind")
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             } }
         } }
     }

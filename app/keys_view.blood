@@ -257,9 +257,7 @@ priv fn rotor_switch(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let style = button_style(mut v, if on { .On } else { .Plain }, true, ui.Font.aligned(13.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
             v.button_box(key, name, .Fill, px(high), style, Msg.Device { msg: .Set { index, value } })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
         }
     }
 }
@@ -377,9 +375,7 @@ priv fn style_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
                 let on = now == i.to_f64()
                 button(mut v, "style", all[i].1, if on { .On } else { .Plain }, STYLE_W - 4.0, STYLE_H - 4.0, false, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Playing style, also with the key ${pitch_text(all[i].0)}")
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.SAMPLED_STYLE) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.SAMPLED_STYLE }) })
             } }
         } }
     }

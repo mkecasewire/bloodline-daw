@@ -43,6 +43,15 @@ test "the same session in the samples of version 6" {
     ardour_layers(s)
 }
 
+test "a track of version 5 names its playlist inside, also for MIDI" {
+    let routes = "<Route id=\"20\" name=\"Voice\" default-type=\"audio\"><Diskstream playlist=\"Voice.2\"/></Route><Route id=\"21\" name=\"Keys\" default-type=\"midi\"><Diskstream playlist=\"Keys.1\"/></Route>"
+    let s = ardour_read(ardour_text("3002", ARDOUR_SOURCES, routes, """
+        <Playlist id="5" name="Voice.1"/><Playlist id="6" name="Voice.2"><Region name="Low" start="0" position="48000" length="96000" channels="1" source-0="1"/></Playlist>
+        <Playlist id="7" name="Keys.1"/>
+""", ""))?
+    assert s.set.tracks.len() == 2 && s.set.tracks[0].clips.len() == 1 && s.set.tracks[0].clips[0].start == 2.0 && s.set.tracks[1].clips.is_empty()
+}
+
 test "beats of version 7 follow the tempo map" {
     let s = ardour_read(ardour_text("7003", ARDOUR_SOURCES, ARDOUR_TRACK, """
         <Playlist id="5" name="Voice.1"><Region name="Low" start="b0" length="b3840@b3840" channels="1" source-0="1"/></Playlist>
@@ -108,6 +117,13 @@ test "a stereo recording of two files, and MIDI with its notes or without" {
     assert s.set.tracks[1].effects[0].kind is .Plugin { plugin } && plugin.instrument && plugin.id == "0123456789abcdef0123456789ABCDEF"
     let without = ardour_read(text)?
     assert without.set.tracks[1].parts.is_empty() && without.set.left_out.view_of().any({ x => x.starts_with("The notes in K.mid") })
+}
+
+test "a combined region is left out by name" {
+    let s = ardour_read(ardour_text("3002", ARDOUR_SOURCES, ARDOUR_TRACK, """
+        <Playlist id="5"><Region name="Both" start="0" position="0" length="48000" channels="1" source-0="9"/><Region name="Low" layer="1" start="0" position="12000" length="12000" channels="1" source-0="1"/></Playlist>
+""", "<Regions><Region name=\"Both\" source-0=\"9\"><NestedSource><Source name=\"Both\" type=\"audio\" id=\"9\" playlist=\"8\"/></NestedSource></Region></Regions>"))?
+    assert s.set.tracks[0].clips.len() == 1 && s.set.left_out.view_of().any({ x => x.starts_with("1 combined region.") })
 }
 
 test "what is not a session is refused" {
