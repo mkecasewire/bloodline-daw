@@ -105,8 +105,8 @@ test "throw with mix at zero passes sound unchanged and stays finite with extrem
     let dry = make_throw(48_000.0, [(catalog.THROW_THROW, 1.0), (catalog.THROW_MIX, 0.0)])
     let l0 = [0.25f32, -0.5, 0.75, -0.125, 0.33, 0.0, -0.9, 0.4]
     let r0 = [-0.25f32, 0.5, -0.75, 0.125, -0.33, 0.0, 0.9, -0.4]
-    let l = l0.clone()
-    let r = r0.clone()
+    let l = l0
+    let r = r0
     dry.process_at(mut l, mut r, 0.0, 120.0)
     assert l == l0 && r == r0
 
@@ -162,6 +162,29 @@ test "throw keeps a short word through the longest pause" {
     let d = make_throw(48_000.0, [(catalog.THROW_AUTO, 1.0), (catalog.THROW_PAUSE, 2.0), (catalog.THROW_ECHO_TIME, 8.0), (catalog.THROW_FREE_MS, 100.0), (catalog.THROW_ROOM, 0.0)])
     let out = throw_burst(mut d, 48_000.0, 2.6, 120.0)
     assert throw_peak(out[5_000..100_000]) < 1.0e-5 && throw_peak(out[104_000..112_000]) > 0.1
+}
+
+test "throw forgets a pending word when By itself is switched off" {
+    let d = make_throw(48_000.0, [
+        (catalog.THROW_AUTO, 1.0), (catalog.THROW_PAUSE, 0.2),
+        (catalog.THROW_ECHO_TIME, 8.0), (catalog.THROW_FREE_MS, 100.0),
+        (catalog.THROW_ROOM, 0.0), (catalog.THROW_FEEDBACK, 0.0),
+    ])
+    // In 10 ms blocks, interrupt the first word before its pause. A second word overwrites it in the ring at 2.6 s.
+    let l = Vec.filled(196_800u64, 0.0f32)
+    for start in [0u64, 260, 350] {
+        for i in 0..4_800u64 { l[start * 480 + i] = if start == 260 { -0.5 } else { 0.5 } }
+    }
+    let r = l.clone()
+    for block in 0..410u64 {
+        if block == 10 || block == 385 { assert d.set(catalog.THROW_AUTO, 0.0) }
+        if block == 300 { assert d.set(catalog.THROW_AUTO, 1.0) }
+        let at = block * 480
+        d.process_at(mut l[at..at + 480], mut r[at..at + 480], block.to_f64() / 50.0, 120.0)
+    }
+    assert throw_peak(l[144_000..168_000]) < 1.0e-5
+    // The third word triggered before detection stopped again. Its last half must still ring out.
+    assert throw_peak(l[190_000..192_000]) > 0.1
 }
 
 test "throw keeps four beats of echo at the slowest tempo" {
