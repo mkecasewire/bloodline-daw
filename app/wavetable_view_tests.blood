@@ -123,7 +123,7 @@ test "a table is chosen by its name from a list with every table, as one undo st
 test "a source dropped on a control moves it with the next free connection, as one undo step" {
     let r = table_rig(1280.0, 720.0)
     let before = r.m.song.save()
-    let (lx, ly) = middle(r.control("LFO 2"))
+    let (lx, ly) = knob_middle(r.control("LFO 2"))
     let from = (lx, ly - 25.0)
     let (x, y) = r.wave_find("Osc A warp")
     r.press(0, from.0, from.1)

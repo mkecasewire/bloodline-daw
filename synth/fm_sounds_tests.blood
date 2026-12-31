@@ -1,0 +1,103 @@
+/// The forty FM sounds of `catalog/fm_sounds.blood`, measured.
+namespace synth
+
+priv const FIRST_FM_SOUND: u32 = 11
+
+priv fn fm_sound(index: u32) -> Instrument {
+    let i = make(FM, 48_000.0)
+    if fm_preset(index) is .Some(p) { for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) } } else { assert false }
+    i
+}
+
+priv fn both_sides(sound: (Vec<f32>, Vec<f32>)) -> Vec<f32> {
+    let both: Vec<f32> = Vec.with_capacity(sound.0.len() * 2)
+    for k in 0..sound.0.len() { both.push(sound.0[k]); both.push(sound.1[k]) }
+    both
+}
+
+test "the FM sounds are about as loud as each other and stay below full scale" {
+    for index in FIRST_FM_SOUND..fm_preset_count() {
+        let keys: Vec<u32> = if catalog.fm_group(index) == .Some("Bass") { [33, 36, 40] } else { [57, 60, 64, 69] }
+        let soft = fm_sound(index)
+        let hard = fm_sound(index)
+        for key in keys { assert soft.note_on(key, 0.8) && hard.note_on(key, 1.0) }
+        let loud = audio.measure_lufs(both_sides(play_stereo(mut soft, [], 96_000)), 48_000).integrated_lufs
+        assert loud > -21.5 && loud < -18.0
+        assert peak(both_sides(play_stereo(mut hard, [], 96_000))) < 0.95
+    }
+}
+
+test "the FM sounds end with their release" {
+    for index in FIRST_FM_SOUND..fm_preset_count() {
+        let i = fm_sound(index)
+        let .Some(p) = fm_preset(index) else { assert false; return }
+        assert i.note_on(48, 1.0)
+        let full = peak(both_sides(play_stereo(mut i, [], 24_000)))
+        i.release_all()
+        // The release is the time to −60 dB, and the last of it fades until twice that.
+        let release = (p.values[FM_RELEASE.to_u64()] * 48_000.0).to_u64()
+        let _ = play_stereo(mut i, [], release)
+        assert peak(both_sides(play_stereo(mut i, [], 480))) < full * 0.002
+        let _ = play_stereo(mut i, [], release)
+        assert !i.active()
+    }
+}
+
+/// How bright a sound is: the frequency of a sine with the same power and the same steps.
+priv fn brightness(sound: (Vec<f32>, Vec<f32>)) -> f64 {
+    let steps = 0.0f64
+    let power = 0.0f64
+    for side in [sound.0[..], sound.1[..]] {
+        for k in 1..side.len() {
+            let step = (side[k] - side[k - 1]).to_f64()
+            steps += step * step
+            power += (side[k] * side[k]).to_f64()
+        }
+    }
+    std.f64.sqrt(steps / power) * 48_000.0 / std.f64.TAU
+}
+
+test "each FM sound is heard at three pitches, and a harder key is louder and brighter" {
+    for index in FIRST_FM_SOUND..fm_preset_count() {
+        for (key, more) in [(36u32, 1.03f64), (60, 1.03), (84, 1.0)] {
+            let soft = fm_sound(index)
+            let hard = fm_sound(index)
+            assert soft.note_on(key, 0.4) && hard.note_on(key, 1.0)
+            let quiet = play_stereo(mut soft, [], 24_000)
+            let loud = play_stereo(mut hard, [], 24_000)
+            assert loud.0.all({ x => x.is_finite() }) && loud.1.all({ x => x.is_finite() })
+            assert peak(quiet.0) > 0.01 && peak(loud.0) > 1.15 * peak(quiet.0)
+            assert brightness(loud) > more * brightness(quiet)
+        }
+    }
+}
+
+/// The part of the power that lies above 10 kHz, in dB. The sides are the two parts of complex numbers, so both count.
+priv fn above_10k(move sound: (Vec<f32>, Vec<f32>)) -> f64 {
+    let (re, im) = sound
+    let n = re.len()
+    for k in 0..n {
+        let window = (0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / n.to_f64())).to_f32()
+        re[k] *= window
+        im[k] *= window
+    }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let high = 0.0f64
+    let all = 0.0f64
+    for bin in 1..n {
+        let power = (re[bin] * re[bin] + im[bin] * im[bin]).to_f64()
+        all += power
+        if std.num.min(bin, n - bin) * 48_000 > 10_000 * n { high += power }
+    }
+    0.5 * decibels(high / all)
+}
+
+test "high FM notes do not hiss" {
+    for index in FIRST_FM_SOUND..fm_preset_count() {
+        for (key, most) in [(84u32, -30.0f64), (96, -17.0)] {
+            let i = fm_sound(index)
+            assert i.note_on(key, 1.0)
+            assert above_10k(move play_stereo(mut i, [], 16_384)) < most
+        }
+    }
+}

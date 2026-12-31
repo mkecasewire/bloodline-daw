@@ -12,14 +12,14 @@ pub const LANES_Y: f64 = RULER_Y + RULER_H
 
 pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - m.files_w() - m.heads_w()) }
 
-pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.main_autos_h() - m.detail_h() - m.status_h()) }
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.main_autos_h() - m.detail_h() - m.status_h()) }
 
 /// The tallest an instrument gets, where the window has room.
 priv const TALL_INSTRUMENT_H: f64 = 480.0
 
 // One track stays in view above it.
 priv fn Model.tallest_instrument(m: Model) -> f64 {
-    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - LANES_Y - ROW_H - MAIN_H - m.status_h() - m.macros_h()))
+    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h() - m.macros_h()))
 }
 
 /// The height of an instrument's panel, without the macros.
@@ -81,7 +81,7 @@ pub fn Model.fold(mut m: Model, id: u32, all: bool) {
 
 /// The row at a surface y; it may lie outside the tracks, where rows count as `ROW_H` high.
 pub fn Model.row_at(m: Model, y: f64) -> i64 {
-    let left = std.f64.clamp(y - LANES_Y + std.f64.floor(m.top), -100000.0, 1000000.0)
+    let left = std.f64.clamp(y - m.lanes_y() + std.f64.floor(m.top), -100000.0, 1000000.0)
     if left < 0.0 { return std.f64.floor(left / ROW_H).to_i64() }
     for row in track_rows(m) {
         if left < row.h + row.lanes { return row.ix.to_i64() }
@@ -190,7 +190,7 @@ pub fn Model.fine_lines(m: Model) -> session.Lines {
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
-    !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+    !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
@@ -300,7 +300,7 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     let tracks = [t.id for t in m.song.project().tracks]
     let under: Option<(u64, f64)> = if row < 0 || row >= tracks.len().to_i64() { .None } else {
         let ix = row.to_u64()
-        .Some((ix, std.f64.min(1.0, (y - LANES_Y - m.row_y(ix)) / m.height(tracks[ix]))))
+        .Some((ix, std.f64.min(1.0, (y - m.lanes_y() - m.row_y(ix)) / m.height(tracks[ix]))))
     }
     for id in tracks {
         let now = if m.heights.get_view(id) is .Some(x) { x.now } else { ROW_H }
@@ -309,7 +309,7 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     if under is .Some((ix, part)) {
         let rows = track_rows(m)
         let shown = rows[rows[ix].folded_by ?? ix]
-        m.top += shown.y + part * shown.h - (y - LANES_Y)
+        m.top += shown.y + part * shown.h - (y - m.lanes_y())
     }
     m.clamp_view()
 }

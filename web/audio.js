@@ -114,11 +114,14 @@ export function planSender(read, post, now = () => performance.now(), later = se
     }
     const words = read(material)
     if (!words.length) return // The page has closed.
+    const nextMaterial = planMaterial(words)
+    const whole = wholePlan(words)
+    const length = words.length
     post(words, ++serial)
-    material = planMaterial(words)
-    if (wholePlan(words)) {
+    material = nextMaterial
+    if (whole) {
       lastWhole = serial
-      earliest = now() + words.length / 2000
+      earliest = now() + length / 2000
     }
   }
 
@@ -176,6 +179,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let played = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let layering = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -294,6 +298,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
@@ -426,15 +431,21 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function sendPlan(plan, serial) {
-    const waitForRooms = wholePlan(plan) && plan[11] > 0
-    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
-    if (!wholePlan(plan)) return
-    if (cells !== plan[19] > 0) {
+    const whole = wholePlan(plan)
+    const waitForRooms = whole && plan[11] > 0
+    const hasCells = whole ? plan[19] > 0 : false
+    const samples = whole ? planSamples(plan) : null
+    const transfer = plan && plan.buffer instanceof ArrayBuffer && plan.byteOffset === 0 && plan.byteLength === plan.buffer.byteLength
+      ? [plan.buffer]
+      : []
+    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
+    if (!whole) return
+    if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
       queueMicrotask(() => onCells(cells))
     }
-    used = new Set(planSamples(plan))
+    used = new Set(samples)
     for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
@@ -570,8 +581,24 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
+    layers(track, words) {
+      layering = { type: 'layers', track, words }
+      port?.postMessage(layering)
+    },
+
+    /** Moves the finger on one key. See `bl_express`. */
+    express(track, pitch, bend, brightness, pressure) {
+      sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
+    },
+
+    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
+    pedal(track, value) {
+      sendLive({ type: 'pedal', track, value })
     },
 
     /**
@@ -760,7 +787,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
-    async bounce(words) {
+    async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
         const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
@@ -779,7 +806,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
             await breathe()
           }
         }
-        const mix = await renderMix(engine, words, rate)
+        const mix = await renderMix(engine, words, rate, span)
         return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
       } catch (error) {
         // This engine is separate from playback. Keep the live worklet running.

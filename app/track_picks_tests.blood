@@ -101,3 +101,230 @@ test "a group and a track in it are copied and deleted once" {
     r.key(0, DELETE)
     assert [t.name.clone() for t in r.m.song.project().tracks] == ["A", "C", "D"]
 }
+
+priv fn track_gain(r: Rig, id: u32) -> f64 { if r.m.song.track(id) is .Some(t) { t.gain } else { -1.0 } }
+priv fn track_pan(r: Rig, id: u32) -> f64 { if r.m.song.track(id) is .Some(t) { t.pan } else { -9.0 } }
+
+test "gain, pan and send preserve distances after hitting an end and returning, and undo in one step" {
+    let r = four()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let c = r.m.song.project().tracks[2].id
+    let ret = r.m.song.add_return("Verb") ?? 0
+    assert r.m.song.set_track_gain(a, 0.5)
+    assert r.m.song.set_track_gain(b, 1.0)
+    assert r.m.song.set_track_gain(c, 2.0)
+    assert r.m.song.set_track_pan(a, -0.5)
+    assert r.m.song.set_track_pan(b, 0.0)
+    assert r.m.song.set_track_pan(c, 0.5)
+    assert r.m.song.set_send(a, ret, 0.25)
+    assert r.m.song.set_send(b, ret, 0.5)
+    assert r.m.song.set_send(c, ret, 1.0)
+
+    r.head(0, "A")
+    r.head(SHIFT, "C")
+
+    // Gain gesture: hit max end, then return to anchor start (1.0).
+    let before_gain = r.m.song.save()
+    r.m.song.begin()
+    assert r.m.gain_along(b, session.MAX_GAIN, false) == 3
+    assert std.f64.abs(track_gain(r, c) - session.MAX_GAIN) < 0.0001
+    r.m.song.restart()
+    assert r.m.gain_along(b, 1.0, false) == 3
+    assert std.f64.abs(track_gain(r, a) - 0.5) < 0.0001
+    assert std.f64.abs(track_gain(r, b) - 1.0) < 0.0001
+    assert std.f64.abs(track_gain(r, c) - 2.0) < 0.0001
+    r.m.song.restart()
+    assert r.m.gain_along(b, 2.0, false) == 3
+    r.m.song.commit()
+    assert std.f64.abs(track_gain(r, a) - 1.0) < 0.001
+    assert std.f64.abs(track_gain(r, b) - 2.0) < 0.001
+    assert std.f64.abs(track_gain(r, c) - 4.0) < 0.001
+    assert r.m.song.undo() && r.m.song.save() == before_gain
+
+    // Pan gesture: hit +1.0 end, then return to anchor start (0.0).
+    let before_pan = r.m.song.save()
+    r.m.song.begin()
+    assert r.m.pan_along(b, 1.0, false) == 3
+    assert std.f64.abs(track_pan(r, c) - 1.0) < 0.0001
+    r.m.song.restart()
+    assert r.m.pan_along(b, 0.0, false) == 3
+    assert std.f64.abs(track_pan(r, a) - (-0.5)) < 0.0001
+    assert std.f64.abs(track_pan(r, c) - 0.5) < 0.0001
+    r.m.song.restart()
+    assert r.m.pan_along(b, -0.25, false) == 3
+    r.m.song.commit()
+    assert std.f64.abs(track_pan(r, a) - (-0.75)) < 0.0001
+    assert std.f64.abs(track_pan(r, b) - (-0.25)) < 0.0001
+    assert std.f64.abs(track_pan(r, c) - 0.25) < 0.0001
+    assert r.m.song.undo() && r.m.song.save() == before_pan
+
+    // Send gesture: hit max end, then return to anchor start (0.5).
+    let before_send = r.m.song.save()
+    r.m.song.begin()
+    assert r.m.send_along(b, ret, session.MAX_GAIN, false) == 3
+    assert std.f64.abs((r.m.send(c, ret) ?? 0.0) - session.MAX_GAIN) < 0.0001
+    r.m.song.restart()
+    assert r.m.send_along(b, ret, 0.5, false) == 3
+    assert std.f64.abs((r.m.send(a, ret) ?? 0.0) - 0.25) < 0.0001
+    assert std.f64.abs((r.m.send(c, ret) ?? 0.0) - 1.0) < 0.0001
+    r.m.song.restart()
+    assert r.m.send_along(b, ret, 1.0, false) == 3
+    r.m.song.commit()
+    assert std.f64.abs((r.m.send(a, ret) ?? 0.0) - 0.5) < 0.001
+    assert std.f64.abs((r.m.send(b, ret) ?? 0.0) - 1.0) < 0.001
+    assert std.f64.abs((r.m.send(c, ret) ?? 0.0) - 2.0) < 0.001
+    assert r.m.song.undo() && r.m.song.save() == before_send
+}
+
+test "solo flag moves only one track and groups with members chosen are not doubled" {
+    let r = four()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let c = r.m.song.project().tracks[2].id
+    r.head(0, "A")
+    r.head(SHIFT, "C")
+
+    assert r.m.gain_along(b, 0.5, true) == 1
+    assert std.f64.abs(track_gain(r, a) - 1.0) < 0.0001
+    assert std.f64.abs(track_gain(r, b) - 0.5) < 0.0001
+    assert std.f64.abs(track_gain(r, c) - 1.0) < 0.0001
+
+    // Group B, then choose both Group 1 and its member B.
+    r.head(0, "B")
+    r.m.add_group()
+    r.redraw()
+    let group = r.m.song.project().tracks[1].id
+    r.head(0, "Group 1")
+    r.head(SHIFT, "B")
+    assert r.m.gain_along(group, 2.0, false) == 1
+    assert std.f64.abs(track_gain(r, group) - 2.0) < 0.0001
+    assert std.f64.abs(track_gain(r, b) - 0.5) < 0.0001
+}
+
+test "gain_along handles automation lanes per track without aborting the others" {
+    let r = four()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let c = r.m.song.project().tracks[2].id
+    let _ = r.m.song.add_point(session.Control { track: a, target: 0, param: session.VOLUME }, 0.0, 1.0)
+    r.head(0, "A")
+    r.head(SHIFT, "C")
+    let changed = r.m.gain_along(b, 0.5, false)
+    assert changed >= 2
+    assert std.f64.abs(track_gain(r, b) - 0.5) < 0.0001
+    assert std.f64.abs(track_gain(r, c) - 0.5) < 0.0001
+}
+
+test "move_tracks_along preserves relative order in one undo step" {
+    let r = four()
+    let a = r.m.song.project().tracks[0].id
+    let before = r.m.song.save()
+    r.head(0, "A")
+    r.head(CTRL, "B")
+    assert r.m.move_tracks_along(a, 3) == 2
+    assert all_names(r) == "C D A B"
+    assert r.m.song.undo() && r.m.song.save() == before
+
+    r.head(0, "C")
+    r.head(CTRL, "D")
+    let c = r.m.song.project().tracks[2].id
+    assert r.m.move_tracks_along(c, 0) == 2
+    assert all_names(r) == "C D A B"
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "spread_tracks spreads pans evenly, undoes in one step and announces count" {
+    let r = four()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let c = r.m.song.project().tracks[2].id
+    r.head(0, "A")
+    assert r.m.spread_tracks() == 0
+    assert r.m.access.said == "Choose at least two tracks to spread."
+
+    let before = r.m.song.save()
+    r.head(SHIFT, "C")
+    assert r.m.spread_tracks() == 3
+    assert std.f64.abs(track_pan(r, a) - (-1.0)) < 0.0001
+    assert std.f64.abs(track_pan(r, b) - 0.0) < 0.0001
+    assert std.f64.abs(track_pan(r, c) - 1.0) < 0.0001
+    assert r.m.access.said == "Spread pan across 3 tracks."
+    assert r.m.song.undo() && r.m.song.save() == before
+
+    r.m.say_tracks_changed("Volume", 3)
+    assert r.m.access.said == "Volume changed on 3 tracks."
+}
+
+test "a slider that starts at silence leaves the others where they are, and one that is silent too follows" {
+    let r = four()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    let ret = r.m.song.add_return("Verb") ?? 0
+    assert r.m.song.set_send(ids[1], ret, 1.0) && r.m.song.set_track_gain(ids[0], 0.0) && r.m.song.set_track_gain(ids[2], 0.0)
+    r.head(0, "A")
+    r.head(SHIFT, "C")
+    let _ = r.m.send_along(ids[0], ret, 0.1, false)
+    assert [r.m.send(id, ret) ?? 0.0 for id in ids[..3]] == [0.1, 1.0, 0.1]
+    let _ = r.m.gain_along(ids[0], 0.1, false)
+    assert [track_gain(r, id) for id in ids[..3]] == [0.1, 1.0, 0.1]
+    // The other way round, silence stays silence.
+    assert r.m.song.set_track_gain(ids[0], 0.0)
+    let _ = r.m.gain_along(ids[1], 4.0, false)
+    assert track_gain(r, ids[0]) == 0.0 && track_gain(r, ids[1]) == 4.0
+}
+
+test "a member of a chosen group is the one that moves when it is dragged" {
+    let r = four()
+    r.head(0, "B")
+    r.m.add_group()
+    r.redraw()
+    r.head(0, "Group 1")
+    r.head(SHIFT, "B")
+    let group = r.m.song.project().tracks[1].id
+    let b = r.m.song.project().tracks[2].id
+    let ret = r.m.song.add_return("Verb") ?? 0
+    let _ = r.m.gain_along(b, 0.5, false)
+    let _ = r.m.pan_along(b, 0.5, false)
+    let _ = r.m.send_along(b, ret, 0.5, false)
+    assert track_gain(r, b) == 0.5 && track_pan(r, b) == 0.5 && r.m.send(b, ret) == .Some(0.5)
+    assert track_gain(r, group) == 1.0 && track_pan(r, group) == 0.0 && (r.m.send(group, ret) ?? 0.0) == 0.0
+}
+
+test "dragged tracks that are not side by side keep their order, whichever way they go" {
+    let r = four()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    r.head(0, "A")
+    r.head(CTRL, "D")
+    let before = r.m.song.save()
+    assert r.m.move_tracks_along(ids[0], 1) == 2
+    assert all_names(r) == "B A D C"
+    assert r.m.song.undo() && r.m.song.save() == before
+    assert r.m.move_tracks_along(ids[3], 2) == 2
+    assert all_names(r) == "B A D C"
+}
+
+test "a drag of a header or a pan says once what changed, and on how many tracks" {
+    let r = four()
+    r.head(0, "A")
+    r.head(SHIFT, "B")
+    let (x, y, _, _) = r.control("A menu")
+    let (_, below, _, _) = r.control("D menu")
+    r.drag(0, (x - 20.0, y + 12.0), (x - 20.0, below + 30.0))
+    assert all_names(r) == "C D A B" && r.m.access.said == "Moved 2 tracks."
+    let (px, py, w, h) = r.control("A volume")
+    r.drag(0, (px + w * 0.5, py + h / 2.0), (px + w * 0.3, py + h / 2.0))
+    assert r.m.access.said == "Volume changed on 2 tracks."
+}
+
+test "Shift and the arrows select strip after strip, and take them back" {
+    let r = four()
+    r.head(0, "B")
+    r.m.step_strip_more(true, mut ui.Cmds.new())
+    r.m.step_strip_more(true, mut ui.Cmds.new())
+    assert chosen(r) == "BCD"
+    r.m.step_strip_more(false, mut ui.Cmds.new())
+    assert chosen(r) == "BC"
+    r.m.step_strip_more(false, mut ui.Cmds.new())
+    r.m.step_strip_more(false, mut ui.Cmds.new())
+    assert chosen(r) == "AB"
+}
