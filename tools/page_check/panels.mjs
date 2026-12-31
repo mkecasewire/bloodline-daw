@@ -1,4 +1,5 @@
 // Every panel and dialog, and how to open it. A new panel is one line in PANELS.
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -42,6 +43,17 @@ const midiPorts = `(() => {
 const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
+
+// Answers the next file window with voices that were made up for the tests.
+const voices = `(() => {
+  const click = HTMLInputElement.prototype.click
+  HTMLInputElement.prototype.click = function () {
+    HTMLInputElement.prototype.click = click
+    const bytes = Uint8Array.from(atob('${readFileSync(new URL('../fuzz/sample.syx', import.meta.url)).toString('base64')}'), (c) => c.charCodeAt(0))
+    Object.defineProperty(this, 'files', { value: [new File([bytes], 'Made up.syx')] })
+    this.onchange()
+  }
+})()`
 
 export const PANELS = [
   panel('arrangement'),
@@ -197,8 +209,10 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Bloodsynth', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Bloodsynth', 'Six operators', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
+  { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
+  { name: 'instrument Six operators, algorithms', open: [...instrument('Six operators').open, { click: 'Algorithm 6' }] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
@@ -239,7 +253,7 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'sounds made for Vital', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.vital', import.meta.url)) }], after: [] },
@@ -273,6 +287,7 @@ export const LEFT_OUT = {
   'Import Renoise song…': 'the file dialog of the browser',
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
   'Import LMMS project…': 'the file dialog of the browser',
+  'Open a .syx file for Six operators…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
   'Lyrics: Import a file…': 'the file dialog of the browser',
   'Import Guitar Pro…': 'the file dialog of the browser',
