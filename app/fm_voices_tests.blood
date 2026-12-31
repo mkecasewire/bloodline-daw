@@ -12,7 +12,7 @@ priv fn dx_op(level: u32, coarse: u32) -> sysex.Operator {
 priv fn dx_voice(algorithm: u32, on: [(u64, sysex.Operator)]) -> sysex.Voice {
     let v = sysex.Voice {
         name: "MADE UP", ops: [dx_op(0, 1); 6], pitch_rates: [99; 4], pitch_levels: [50; 4], algorithm: algorithm - 1, feedback: 0
-        lfo_speed: 35, lfo_delay: 0, lfo_pitch: 0, lfo_level: 0, lfo_wave: 0, lfo_sense: 3, transpose: 24
+        lfo_speed: 35, lfo_delay: 0, lfo_pitch: 0, lfo_level: 0, lfo_wave: 0, lfo_sense: 3, transpose: 24, key_sync: false, lfo_sync: false
     }
     for (k, o) in on { v.ops[k - 1] = o }
     v
