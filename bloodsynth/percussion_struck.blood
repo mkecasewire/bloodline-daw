@@ -1,0 +1,149 @@
+/// Drums, hand drums and cymbals: which tones and bands of noise a hit starts.
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_struck_drums.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+priv fn Percussion.shell(mut g: Percussion, mut s: Strike, k: u64, scale: f64) {
+    let d = s.decay
+    let h = s.hard
+    if k == 20 {
+        let f = 54.0*scale
+        g.head(s, f, 1.37, 0.133, 2.9, 0.013)
+        g.mode(s, f*1.972, 0.35, 0.048*d, 0.0011, 0.0, 0.25)
+        g.mode(s, 494.0*scale, 0.32*h, 0.008, 0.00031, 0.04, 0.24)
+        g.contact(s, 3620.0, 0.73, 0.00014, 0.0038, 0.16)
+    } else if k == 21 {
+        g.snare(mut s, scale)
+    } else if k == 22 {
+        let f = 97.0*scale
+        g.head(s, f, 0.94, 0.196, 0.42, 0.019)
+        g.mode(s, f*1.56, 0.53, 0.117*d, 0.00081, -0.14, 0.61)
+        g.mode(s, f*2.07, 0.32, 0.098*d, 0.0011, 0.13, 0.31)
+        g.mode(s, f*2.46, 0.26, 0.042*d, 0.00042, 0.22, 0.87)
+        g.contact(s, 1900.0, 1.3, 0.00026, 0.014, 0.06)
+    } else {
+        let f = 65.0*scale
+        g.head(s, f, 0.93, 0.30, 0.23, 0.025)
+        g.mode(s, f*1.432, 0.53, 0.26*d, 0.0033, -0.22, 1.79)
+        g.mode(s, f*1.937, 0.35, 0.146*d, 0.0018, 0.23, 2.41)
+        g.mode(s, f*2.27, 0.33, 0.106*d, 0.0029, 0.3, 0.18)
+        g.mode(s, f*3.91, 0.41, 0.065*d, 0.0011, -0.19, 0.31)
+        g.mode(s, f*6.31, 0.31*h, 0.024*d, 0.0007, 0.12, 0.43)
+        g.contact(s, 670.0, 1.82, 0.0004, 0.053, -0.25)
+        g.contact(s, 2060.0, 1.36, 0.0002, 0.011, 0.28)
+    }
+}
+
+priv fn Percussion.hand(mut g: Percussion, mut s: Strike, k: u64, scale: f64) {
+    let d = s.decay
+    let h = s.hard
+    if k == 24 {
+        let f = 275.0*scale
+        g.head(s, f, 0.71, 0.262, 0.12, 0.011)
+        g.mode(s, f*1.997, 0.53, 0.179*d, 0.00098, 0.12, 0.81)
+        g.mode(s, f*3.011, 0.37*h, 0.16*d, 0.00041, -0.18, 2.3)
+        g.mode(s, f*3.94, 0.21*h, 0.074*d, 0.00051, 0.15, 0.03)
+        g.mode(s, f*4.81, 0.17*h, 0.041*d, 0.00034, -0.21, 0.41)
+        g.contact(s, 3570.0, 0.99, 0.00011, 0.009, -0.13)
+    } else if k == 25 {
+        let f = 162.0*scale
+        g.head(s, f, 0.79, 0.085, 0.44, 0.018)
+        g.mode(s, f*0.563, 0.62, 0.131*d, 0.0041, 0.0, 0.67)
+        g.mode(s, f*1.663, 0.43, 0.062*d, 0.0012, -0.25, 0.41)
+        g.mode(s, f*2.115, 0.32*h, 0.048*d, 0.00021, 0.23, 1.9)
+        g.mode(s, f*2.49, 0.28*h, 0.074*d, 0.00082, -0.11, 1.1)
+        g.contact(s, 1010.0, 1.74, 0.00024, 0.024, -0.17)
+        g.contact(s, 4410.0, 0.81, 0.00015, 0.012, 0.21)
+    } else {
+        let f = 207.0*scale
+        g.head(s, f, 0.89, 0.15, 0.29, 0.017)
+        g.mode(s, f*1.496, 0.54, 0.099*d, 0.00079, -0.11, 1.08)
+        g.mode(s, f*1.883, 0.19, 0.053*d, 0.0012, 0.21, 1.72)
+        g.mode(s, f*2.54, 0.26*h, 0.044*d, 0.00031, 0.06, 0.16)
+        g.contact(s, 1630.0, 1.07, 0.00043, 0.015, 0.02)
+    }
+}
+
+fn Percussion.strike(mut g: Percussion, mut s: Strike, k: u64) {
+    // MIDI 57 is the neutral tuning used by the score grid.
+    let scale = std.num.clamp(std.f64.pow(s.hz/220.0, 0.37), 0.54, 2.10)
+    g.now.release = 0.098
+    if k < 24 { g.shell(mut s, k, scale) }
+    else if k < 27 { g.hand(mut s, k, scale) }
+    else if k == 27 { g.shaker(s, scale) }
+    else { g.cymbal(mut s, k == 28, scale) }
+}
+
+priv fn Percussion.snare(mut g: Percussion, mut s: Strike, scale: f64) {
+    let f = 189.0*std.f64.pow(scale, 0.66)
+    let d = s.decay
+    let h = 0.48 + 0.62*s.hard
+    // Stick, batter, sympathetic lower head, then shell and rim.
+    g.head(s, f, 0.95, 0.074, 0.19, 0.012)
+    g.mode(s, f*1.057, 0.24, 0.114*d, 0.0037, -0.08, 0.38)
+    g.mode(s, f*1.52, 0.47, 0.077*d, 0.00038, -0.14, 0.84)
+    g.mode(s, f*1.88, 0.27, 0.061*d, 0.00032, 0.08, 1.39)
+    g.mode(s, f*2.21, 0.27, 0.125*d, 0.00069, 0.12, 1.92)
+    g.mode(s, f*2.57, 0.24, 0.032*d, 0.00024, -0.13, 0.75)
+    g.mode(s, f*3.83, 0.11, 0.072*d, 0.00032, 0.18, 0.19)
+    g.band(s, 770.0, 2.5, 0.72, 0.00024, 0.019, 0.06, false, false)
+    g.band(s, 2750.0*h, 1.3, 1.32, 0.00012, 0.009, -0.06, false, false)
+    g.band(s, 1510.0, 2.1, 0.53, 0.0035, 0.102*d, 0.29, true, false)
+    g.band(s, 3560.0*h, 1.4, 0.59*h, 0.0021, 0.123*d, -0.26, true, false)
+    g.band(s, 6820.0*h, 1.3, 0.54*h, 0.0035, 0.151*d, 0.39, true, false)
+    g.band(s, 10240.0*h, 1.6, 0.44*h, 0.0053, 0.177*d, -0.41, true, false)
+    g.paths(0.24)
+    s.drive *= 0.78
+    g.now.release = 0.19
+}
+
+priv fn Percussion.cymbal(mut g: Percussion, mut s: Strike, ride: bool, scale: f64) {
+    let d = s.decay
+    let pitch = std.f64.pow(scale, 0.46)
+    let h = 0.52 + 0.54*s.hard
+    // Balance the bell and bow without retuning the cymbal itself.
+    let bow = (if ride { 0.69 } else { 1.16 }) * (1.0+0.096*s.position)
+    // The stick point and its first return are short. A ride excites
+    // the raised bell, a crash drives an early broad edge vibration.
+    if ride {
+        g.band(s, 1520.0*pitch, 9.0, 0.55, 0.00016, 0.033, 0.04, false, true)
+        g.band(s, 3610.0*pitch, 7.6, 0.82, 0.00011, 0.014, -0.08, false, true)
+        g.band(s, 8320.0*h, 2.3, 1.12, 0.00012, 0.011, 0.05, false, false)
+        g.mode(s, 1324.0*pitch, 0.097, 0.146*d, 0.00027, -0.12, 0.13)
+        g.mode(s, 1464.0*pitch, 0.084, 0.119*d, 0.00025, 0.19, 1.32)
+        g.mode(s, 2637.0*pitch, 0.093, 0.097*d, 0.00031, 0.04, 1.17)
+    } else {
+        g.band(s, 630.0*pitch, 1.1, 0.29, 0.00044, 0.031, 0.13, false, true)
+        g.band(s, 2380.0*pitch, 1.4, 0.53, 0.00019, 0.077, -0.07, false, true)
+        g.band(s, 7850.0*h, 1.7, 0.76, 0.00049, 0.071, 0.02, false, false)
+    }
+    // The wash builds from out-of-phase mode groups rather than holding
+    // a single note. A harder strike pushes energy out to the edge.
+    let count = if ride { 20u64 } else { 32u64 }
+    for i in 0..count {
+        let j = i.to_f64()
+        let detune = std.f64.sin(4.351*j + 0.195*j*j + 1.29)
+        let hz = if ride { 560.0 + 141.0*j + 73.0*detune } else { 500.0 + 109.0*j + 1.8*j*j + 93.0*detune }
+        let level = if ride { 0.044 / (1.0 + 0.042*j) } else { 0.025 }
+        let tau = if ride { 0.38 - 0.009*j } else { 0.45 - 0.008*j }
+        let start = if ride { 0.0011 } else { 0.013 }
+        g.mode(s, hz*pitch, level*h, tau*d, start, 0.37*std.f64.cos(j*2.16), 3.1*audio.rng_bipolar(mut g.now.seed).to_f64())
+    }
+    let rise = if ride { 0.021 } else { 0.016 }
+    for i in 0..14 {
+        let j = i.to_f64()
+        let v = audio.rng_bipolar(mut g.now.seed).to_f64()
+        let hz = 620.0 * std.f64.pow(1.216, j) * pitch * (1.0+0.063*v)
+        let q = 15.0 + 12.0*std.f64.sin(j*2.19)
+        let level = bow * (0.036+0.013*j) * (1.0+0.12*v)
+        let tau = d * (0.68-0.029*j + 0.08*v)
+        let pan = 0.44 * std.f64.cos(j*2.41)
+        g.band(s, hz, q, level, rise*(1.14-0.49*v), tau, pan, false, true)
+    }
+    let wash = bow*h*(if ride { 0.72 } else { 1.0 })
+    g.band(s, 4920.0*h, 1.3, 0.30*wash, 0.017, 0.44*d, 0.39, false, false)
+    g.band(s, 8610.0*h, 1.5, 0.42*wash, 0.013, 0.37*d, -0.29, false, false)
+    g.band(s, 12500.0*h, 1.7, 0.51*wash, 0.007, 0.27*d, 0.17, false, false)
+    g.paths(0.16)
+    g.now.release = 0.31
+}
