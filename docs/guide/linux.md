@@ -8,7 +8,7 @@ You need a 64-bit PC with Ubuntu 22.04 or newer, or another recent Linux system.
 from the Bloodline release. Both let you work without the internet.
 
 - **Ubuntu, Linux Mint, Debian or Pop! OS** — choose the `.deb`. It adds Bloodline to your
-  applications menu and lets you open song files with a double-click.
+  applications menu and lets you open song files and Ableton Live sets with a double-click.
 - **Fedora, Arch, openSUSE or another distribution** — choose the `.AppImage`. The whole
   program is in that file.
 
@@ -58,7 +58,8 @@ Bloodline checks when it starts and once a day. You can turn off the checks in *
 - **.deb** — Bloodline offers to open the download page. Download the new `.deb` and install
   it as above. Only the installer needs an administrator’s permission.
 - **AppImage** — choose whether to download the update. Bloodline replaces the file when you
-  close the program.
+  close the program. The new file has the new version in its name. If you made a shortcut to it,
+  first rename the file to `Bloodline.AppImage`: a name without a version stays the same.
 
 In the guide, open **Pages** and choose **About** to see the version and licences.
 

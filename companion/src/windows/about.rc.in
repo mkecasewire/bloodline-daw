@@ -1,0 +1,31 @@
+// What Windows shows about the file: its icon, and the details in its properties.
+#include <windows.h>
+
+1 ICON "@CMAKE_SOURCE_DIR@/src/windows/companion.ico"
+
+1 VERSIONINFO
+FILEVERSION @VERSION_MAJOR@,@VERSION_MINOR@,0,0
+PRODUCTVERSION @VERSION_MAJOR@,@VERSION_MINOR@,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904B0"
+		BEGIN
+			VALUE "CompanyName", "Bloodline contributors"
+			VALUE "FileDescription", "Bloodline Companion"
+			VALUE "FileVersion", "@VERSION_MAJOR@.@VERSION_MINOR@"
+			VALUE "InternalName", "BloodlineCompanion"
+			VALUE "LegalCopyright", "Copyright (c) 2026 Bloodline contributors. MIT licence."
+			VALUE "OriginalFilename", "BloodlineCompanion.exe"
+			VALUE "ProductName", "Bloodline"
+			VALUE "ProductVersion", "@VERSION_MAJOR@.@VERSION_MINOR@"
+			VALUE "Comments", "Lets Bloodline use the plugins on this computer. https://github.com/mkecasewire/bloodline-daw"
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1200
+	END
+END
