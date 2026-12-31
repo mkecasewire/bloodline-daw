@@ -34,7 +34,7 @@ priv fn draw_choir(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                 knob_row(mut v, m, x, [(catalog.VOICES_DELAY, "Delay"), (catalog.VOICES_DRIFT, "Drift")], BREATH_KNOB_W)
             }
             4 => {
-                knob_row(mut v, m, x, [(catalog.VOICES_VELOCITY, "Velocity"), (catalog.VOICES_VELOCITY_VOWEL, "To vowel"), (catalog.VOICES_WHEEL_VOWEL, "Wheel to vowel")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.VOICES_VELOCITY, "Velocity"), (catalog.VOICES_VELOCITY_VOWEL, "To vowel"), (catalog.VOICES_WHEEL_VOWEL, "Wheel vowel")], BREATH_KNOB_W)
                 v.row("slide", ui.Box { h: px(KNOB_H) }) { mut v =>
                     knob(mut v, m, x, catalog.VOICES_SLIDE, "Vowel slide", BREATH_KNOB_W)
                     knob(mut v, m, x, catalog.VOICES_GLIDE, "Glide", BREATH_KNOB_W)
