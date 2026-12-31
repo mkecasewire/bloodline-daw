@@ -29,6 +29,8 @@ priv struct QuickPart { sample: u32, offset: f64, dur: f64 }
 pub struct QuickWork {
     clips: Vec<session.Clip> = []
     made: Vec<QuickPart> = []
+    tool: str = ""
+    settings: str = ""
     // Whether the host has begun with the present clip.
     heard: bool = false
 }
@@ -175,7 +177,7 @@ priv fn quick_edit(mut m: Model, tool: str, settings: str, notice: str) {
     if clips.is_empty() { m.notice = "Select audio clips first."; return }
     start_tool_on(mut m, clips[0].id, .None, tool, settings)
     m.tool.at_once = m.tool.clip != 0
-    m.quick = QuickWork { clips: move clips }
+    m.quick = QuickWork { clips: move clips, tool: tool.clone(), settings: settings.clone() }
     m.notice = notice.clone()
 }
 
@@ -231,12 +233,10 @@ priv fn next_quick(mut m: Model) -> bool {
     let i = m.quick.made.len()
     if i == 0 || i >= m.quick.clips.len() { return false }
     let work = std.mem.replace(mut m.quick, QuickWork {})
-    let (was, id) = (m.tool.clip, work.clips[i].id)
-    // Only the number of the clip and the name of its track differ.
-    let request = m.tool.request.replace("\"clip\":$was,", "\"clip\":$id,")
     let c: view session.Clip = work.clips[i]
-    m.tool = ToolPanel { clip: id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, at_once: true }
-    m.quick = QuickWork { clips: work.clips.clone(), made: work.made.clone() }
+    let request = tool_request(m, c, work.tool, work.settings)
+    m.tool = ToolPanel { clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, at_once: true }
+    m.quick = QuickWork { clips: work.clips.clone(), made: work.made.clone(), tool: work.tool.clone(), settings: work.settings.clone() }
     m.ask(67, 0.0)
     true
 }

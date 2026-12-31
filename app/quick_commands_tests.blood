@@ -113,6 +113,11 @@ test "reverse works through all chosen clips and is one step, and leaves nothing
     // The host's end of the work on the first, and then the second fails.
     job_progress(mut r.m, -1.0)
     assert r.m.tool.clip == r.m.picked[1]
+    // The last clip is on track B, whose name its new recording gets.
+    job_progress(mut r.m, 0.0)
+    quick_result(mut r)
+    assert job_request(r.m).contains("\"track\":\"B\"")
+    job_progress(mut r.m, -1.0)
     job_progress(mut r.m, 0.0)
     job_progress(mut r.m, -1.0)
     assert r.m.tool.clip == 0 && r.m.song.project() == old && r.m.song.samples().len() == files
