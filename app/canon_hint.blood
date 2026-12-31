@@ -23,7 +23,7 @@ pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind == catalog.NOTE_CANON
 }
 
-// The beats since the line began that is under a beat, if it still goes on there. `xs` are starts and ends of notes.
+// How many beats the line under a beat has gone on for, 0 if there is none. `all` are starts and ends of notes.
 priv fn canon_along(all: Vec<(f64, f64)>, at: f64) -> f64 {
     let xs = all.clone()
     xs.sort_by { a, b => a.0.cmp(b.0) }

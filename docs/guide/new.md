@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden** in the panel for
+  takes work on all of them, as one step to undo. Read more in [Recording](recording.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
