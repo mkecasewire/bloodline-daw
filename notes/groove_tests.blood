@@ -115,3 +115,13 @@ test "thirty grooves move notes and accents by half or all in three and seven be
         }
     }
 }
+
+test "a kick and a hat played by hand a hair apart swing together" {
+    let kick = Note { start: 1.49, length: 0.1, pitch: 36, velocity: 0.8 }
+    let hat = Note { start: 1.51, length: 0.1, pitch: 42, velocity: 0.5 }
+    let xs = [pulse(1.0, 0.8), kick, hat, pulse(2.0, 0.8)]
+    let made = apply_groove(xs, groove_preset(1, 4.0, 8)?, strength: 0.0)?
+    assert std.f64.abs(made[2].start - made[1].start - 0.02) < 0.000001
+    // The swing of eighths is a third of an eighth late.
+    assert std.f64.abs((made[1].start + made[2].start) / 2.0 - 1.5 - 0.5 / 3.0) < 0.000001
+}
