@@ -297,8 +297,9 @@ reload.onclick = () => perform(EFFECT.reload)
 notice.after(reload)
 // Beside the warning that little space is left.
 const seeSpace = document.createElement('button')
+seeSpace.id = 'make-space'
 seeSpace.type = 'button'
-seeSpace.textContent = 'See what takes space'
+seeSpace.textContent = 'Make space…'
 seeSpace.hidden = true
 seeSpace.onclick = () => {
   takeBack(LITTLE_SPACE)
@@ -368,7 +369,14 @@ function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
   notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
   notice.hidden = !notice.textContent
-  seeSpace.hidden = !lines.has(LITTLE_SPACE)
+  // Not every browser says how full the disk is. Then the first word comes from the store.
+  seeSpace.hidden = ![...lines].some((text) => text === LITTLE_SPACE || /no storage space left|Storage is running low/.test(text))
+}
+/** Shows a sentence in the app's status bar until something else is done. */
+function say(text) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports.app_notice(ui.handle, ptr, length))
+  ui.wake()
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
@@ -445,7 +453,7 @@ const store = await openStore((text, error) => {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac: createFlacStorage(loadEngine), askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: inform }) })
+}, Date.now, tab.song, { flac: createFlacStorage(loadEngine), askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }) })
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({

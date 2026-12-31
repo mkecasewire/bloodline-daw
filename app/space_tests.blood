@@ -70,3 +70,17 @@ test "damaged sums are refused" {
     r.redraw()
     assert r.controls("Details…").len() == 2
 }
+
+test "no file is removed while something is recorded" {
+    let r = ready()
+    let loose = r.m.song.begin_sample("Loose", 48000.0, 1, 480) ?? 0
+    let silence: [f32; 480] = [0.0; 480]
+    assert r.m.song.feed_sample(loose, silence[..], silence[..])
+    r.press_button("Record")
+    r.m.transport(1.5, true)
+    assert r.m.taking() && !r.m.clear_unused() && r.m.song.sample(loose).is_some()
+    r.m.finish_take()
+    assert !r.m.clear_unused()
+    let _ = r.m.take([], 0.0, 0.0, 1, 0)
+    assert !r.m.taking() && r.m.clear_unused() && r.m.song.sample(loose).is_none()
+}

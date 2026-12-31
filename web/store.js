@@ -678,8 +678,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
   async function save(json) {
     if (!writable) return false
-    if (!asked) askToKeep().catch((error) => console.warn('Storage may be cleared by the browser', error))
-    asked = true
+    const ask = !asked && !isBlank(json)
+    if (ask) askToKeep().catch((error) => console.warn('Storage may be cleared by the browser', error))
+    asked ||= ask
     try {
       const listed = savedAudioIds(json)
       if (!listed) throw Error('Invalid sample list')

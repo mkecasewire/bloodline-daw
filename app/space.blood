@@ -92,6 +92,14 @@ pub fn Model.show_space(mut m: Model, json: [u8]) -> bool {
     true
 }
 
+/// Removes the unused files that undo and redo do not need. False, removing nothing, while something is recorded or dragged.
+pub fn Model.clear_unused(mut m: Model) -> bool {
+    if m.taking() || m.cell_taking() || m.drag.is_some() { return false }
+    m.remove_unused()
+    m.stale = true
+    true
+}
+
 /// Hands the open panel "Space" what everything takes.
 @export("app_space")
 pub fn app_space(handle: u64, json: [u8]) -> bool {
@@ -100,16 +108,12 @@ pub fn app_space(handle: u64, json: [u8]) -> bool {
     s.model.show_space(json)
 }
 
-/// Removes the unused files of the open song, except those that undo or redo needs. False, removing nothing, while something
-/// is being recorded or dragged.
+/// Removes the unused files of the open song, as `Model.clear_unused` does.
 @export("app_space_unused")
 pub fn app_space_unused(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.taking() || s.model.drag.is_some() { return false }
-    s.model.remove_unused()
-    s.model.stale = true
-    true
+    s.model.clear_unused()
 }
 
 // Drawing

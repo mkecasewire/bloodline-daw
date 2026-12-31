@@ -36,16 +36,15 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 
 ## See what takes space, and make some
 
-1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type *space*.
+1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type **space**.
    The largest song is at the top. Recordings that several songs share are counted once, in a line of their own.
-2. Click **Details…** beside a song to see what it uses, and make room with the buttons:
+2. Click **Details…** beside a song to see what it uses. The buttons make room:
 
-| What | What you lose |
-|---|---|
-| **Unused files** | Recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first. |
-| **Earlier versions** | The versions without a name, and recordings that only they use. Those you named stay. |
-| **Stretched sound** | Nothing. Bloodline makes it again from your recordings. The open song keeps what it plays. |
-| **Sound from plugins** | Tracks play without their plugins until the companion app has made it again. It needs all of those plugins. |
+- **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
+- **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay.
+- **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
+- **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
+  those plugins. This one is in the list of all songs.
 
 Unused files, versions and plugin sound ask first, and you cannot undo it. A recording stays as long as one song needs
 it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.

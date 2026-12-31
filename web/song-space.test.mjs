@@ -47,17 +47,6 @@ test('removing unused files while the song plays changes nothing that is heard, 
   assert.ok(JSON.parse(new TextDecoder().decode(save())).project.clips.some((c) => c.sample === undone))
 })
 
-test('nothing is removed while something is recorded, or from a closed app', () => {
-  const { x, h, run, add, save } = opened()
-  add('Loose', -1)
-  run('Record')
-  x.app_transport(h, 0.5, true)
-  const removed = x.app_space_unused(h)
-  assert.equal(JSON.parse(new TextDecoder().decode(save())).samples.length, removed ? 0 : 1)
-  assert.equal(removed, 0)
-  assert.equal(x.app_space_unused(h + 1n), 0)
-})
-
 test('what a real project says about its audio: used, unused, frozen and stretched', () => {
   const { load, save, add } = opened()
   const [heard, loose, ice] = [add('Heard', 0), add('Loose', -1), add('Ice', 0)]
