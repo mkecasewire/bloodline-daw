@@ -1,0 +1,53 @@
+/// The field in the menu of effects.
+namespace app;
+
+priv fn found_menu() -> (Rig, u32) {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.key(0, 109.0)
+    r.click_on(0, "Add an effect to A")
+    assert r.m.menu is .AddEffect
+    (move r, a)
+}
+
+priv fn look_for_effect(mut r: Rig, text: str) {
+    r.m.grouped.find.set(text)
+    r.m.grouped.line = .Some(0)
+    r.redraw()
+}
+
+test "comp and Enter add the compressor, and the arrows choose another" {
+    let (r, a) = found_menu()
+    look_for_effect(mut r, "comp")
+    let names = [e.label.clone() for e in r.m.effects_found()]
+    assert names[0] == "Compressor" && names.contains("Multiband compressor")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && [d.kind for d in r.m.chain(a)] == [catalog.COMPRESSOR]
+    r.click_on(0, "Add an effect to A")
+    assert r.m.grouped.find.value.is_empty()
+    look_for_effect(mut r, "comp")
+    let at = names.find_index({ n => n == "Multiband compressor" }) ?? 0
+    for _ in 0..at { r.key(0, 63233.0) }
+    r.key(0, 13.0)
+    assert r.m.chain(a).view_of().any({ d => d.kind == catalog.MULTIBAND })
+}
+
+test "the field finds plugins and own chains, and says when nothing is there" {
+    let (r, a) = found_menu()
+    assert r.m.set_plugins(std.bytes.of_str("[{\"id\":\"0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Comp One\",\"vendor\":\"Maker\",\"instrument\":false},{\"id\":\"1123456789ABCDEF0123456789ABCDEF\",\"name\":\"Comp Keys\",\"vendor\":\"Maker\",\"instrument\":true}]"))
+    r.m.own.book.sounds.push(OwnSound { id: 7, name: "My comp chain", chain: true, devices: [new_device(catalog.COMPRESSOR), new_device(catalog.DELAY)] })
+    look_for_effect(mut r, "comp")
+    let names = [e.label.clone() for e in r.m.effects_found()]
+    assert names.contains("Comp One") && names.contains("My comp chain") && !names.contains("Comp Keys")
+    look_for_effect(mut r, "my comp")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && [d.kind for d in r.m.chain(a)] == [catalog.COMPRESSOR, catalog.DELAY]
+    r.click_on(0, "Add an effect to A")
+    look_for_effect(mut r, "comp one")
+    r.key(0, 13.0)
+    assert r.m.chain(a).view_of().any({ d => d.plugin is .Some(p) && p.name == "Comp One" })
+    r.click_on(0, "Add an effect to A")
+    look_for_effect(mut r, "zzz")
+    r.key(0, 13.0)
+    assert r.m.menu is .AddEffect && r.m.effects_found().is_empty()
+}

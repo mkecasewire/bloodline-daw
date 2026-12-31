@@ -1,18 +1,20 @@
-/// Tests for the list of an import that a song keeps.
+/// Tests for the lists of imports that a song keeps.
 namespace session
 
 priv fn said(text: str, tracks: [u32]) -> ImportLine { ImportLine { part: .LeftOut, text: text.clone(), tracks: tracks.to_vec() } }
 
+priv fn list(name: str, lines: Vec<ImportLine>) -> ImportList { ImportList { name: name.clone(), lines: lines.clone(), date: "2026-12-31" } }
+
 test "a song keeps the list of its import, and one without it does not grow" {
     let s = Session.new()
-    assert !s.save().contains("imported")
+    assert !s.save().contains("imports")
     let rev = s.revision()
-    s.keep_import("Room", [ImportLine { part: .Came, text: "2 tracks." }, said("Keys: “Fold”.", [1, 2, 3, 4])])
+    s.keep_import(list("Room", [ImportLine { part: .Came, text: "2 tracks." }, said("Keys: “Fold”.", [1, 2, 3, 4])]))
     assert s.revision() > rev && !s.can_undo()
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
-    let .Some(x) = copy.imported() else { assert false; return }
-    assert copy.imported() == s.imported() && x.name == "Room" && x.cut == 0 && x.lines[1].tracks == [1, 2, 3]
+    let x = copy.imports()[0].clone()
+    assert copy.imports().len == 1 && x == s.imports()[0] && x.date == "2026-12-31" && x.name == "Room" && x.cut == 0 && x.lines[1].tracks == [1, 2, 3]
     assert copy.save() == s.save()
 
     // A song from before there was a list takes the place of one with it.
@@ -22,25 +24,74 @@ test "a song keeps the list of its import, and one without it does not grow" {
 
 test "a long list is kept up to its limit and the rest is counted" {
     let s = Session.new()
-    s.keep_import("Room", [said("Line $i", []) for i in 0..500u32])
-    assert s.imported() is .Some(x) && x.lines.len() == 500 && x.cut == 0
+    s.keep_import(list("Room", [said("Line $i", []) for i in 0..500u32]))
+    assert s.imports()[0].lines.len() == 500 && s.imports()[0].cut == 0
     let long = "é".repeat(500)
-    s.keep_import("Room", [said(long, []) for _ in 0..500])
-    assert s.imported() is .Some(x) && x.lines.len() == 65 && x.cut == 435
+    s.keep_import(list("Room", [said(long, []) for _ in 0..500]))
+    assert s.imports()[0].lines.len() == 65 && s.imports()[0].cut == 435
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
-    assert copy.imported() == s.imported()
+    assert copy.imports()[0] == s.imports()[0]
 }
 
 test "a damaged or much too long list is refused and changes nothing" {
     let s = Session.new()
-    s.keep_import("Room", [said("Keys: gone.", [1])])
+    s.keep_import(list("Room", [said("Keys: gone.", [1])]))
     let good = s.save()
     for (from, to) in [
-        ("Keys: gone.", "a".repeat(MAX_IMPORT_TEXT + 1)), ("Keys: gone.", ""), ("[1]", "[1,2,3,4]"), ("[1]", "[-1]"), ("\"LeftOut\"", "\"Lost\""), ("\"Room\"", "\"\"")
+        ("Keys: gone.", "a".repeat(MAX_IMPORT_TEXT + 1)), ("Keys: gone.", ""), ("[1]", "[1,2,3,4]"), ("[1]", "[-1]"), ("\"LeftOut\"", "\"Lost\""), ("\"Room\"", "\"\""), ("2026-12-31", "2026-12-3x")
     ] {
         assert good.contains(from)
         let bad = good.replace(from, to)
         assert (try s.load(std.bytes.of_str(bad))).is_err() && s.save() == good
     }
+}
+
+test "a song with one list in the old form opens as before" {
+    let s = Session.new()
+    let old = "\"imported\":{\"name\":\"Room\",\"lines\":[{\"part\":\"LeftOut\",\"text\":\"Keys: gone.\",\"tracks\":[1]}],\"cut\":2},\"version\":128"
+    let json = s.save().replace("\"version\":$VERSION", old)
+    assert json.contains("Room")
+    s.load(std.bytes.of_str(json))?
+    let x = s.imports()[0].clone()
+    assert s.imports().len == 1 && x.name == "Room" && x.lines == [said("Keys: gone.", [1])] && x.cut == 2 && x.date.is_empty() && x.lost.is_empty()
+}
+
+test "an import takes its list along with undo and redo, and a removed list comes back with undo" {
+    let s = Session.new()
+    s.keep_import(list("Room", [said("One", [])]))
+    assert s.add_track("Added").is_some()
+    s.add_import(list("Hall", [said("Two", [])]), true)
+    assert [x.name.clone() for x in s.imports()] == ["Room", "Hall"]
+    assert s.undo() && s.imports().len == 1 && s.imports()[0].name == "Room" && s.project().tracks.is_empty() && !s.can_undo()
+    assert s.redo() && s.imports().len == 2 && s.project().tracks.len() == 1
+    assert !s.remove_import(2) && s.remove_import(0)
+    assert s.imports().len == 1 && s.imports()[0].name == "Hall" && s.project().tracks.len() == 1
+    assert s.undo() && s.imports().len == 2 && s.imports()[0].name == "Room"
+}
+
+priv fn sound(mut s: Session, frames: u64) -> u32 {
+    let id = s.begin_sample("a", 8000.0, 1, frames) ?? 0
+    assert s.feed_sample(id, Vec.filled<f32>(frames, 0.1), [])
+    id
+}
+
+test "a clip whose found recording is shorter ends with it, and one that would begin later goes" {
+    let s = Session.new()
+    let track = s.add_track("One") ?? 0
+    let silent = sound(mut s, 32000)
+    let first = s.add_clip(track, silent, 0.0) ?? 0
+    let later = s.add_clip(track, silent, 20.0) ?? 0
+    assert s.replace_audio(later, silent, 3.0, 1.0)
+    let x = list("Room", [])
+    x.lost = [LostFile { sample: silent, path: "D:/a.wav" }]
+    s.keep_import(move x)
+    let found = sound(mut s, 16000)
+    assert s.still_lost(s.imports()[0]).len() == 1 && !s.fill_lost([(found, silent)], { d => d.clone() })
+    assert s.fill_lost([(silent, found)], { d => d.clone() })
+    let clips = s.project().clips.clone()
+    assert clips.len() == 1 && clips[0].id == first && clips[0].sample == found && clips[0].dur == 2.0 && s.imports()[0].lost.is_empty()
+    assert s.undo() && s.project().clips.len() == 2 && s.still_lost(s.imports()[0]).len() == 1
+    // Nothing plays it any more.
+    assert s.delete_track(track) && s.still_lost(s.imports()[0]).is_empty()
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import { createControls } from './controls.js'
-import { createGamepad, GAMEPAD, QUIET, stickAt } from './gamepad.js'
+import { createGamepad, createGamepadChoices, GAMEPAD, QUIET, stickAt } from './gamepad.js'
 import { createLivePlay } from './live-play.js'
 
 globalThis.window ??= new EventTarget()
@@ -271,4 +271,122 @@ test('MIDI devices stay as they were beside it', async (t) => {
   await r.controls.learn('pad.loop')
   down(r, 8)
   assert.deepEqual(r.controls.assignments().map(({ input }) => input), ['box', GAMEPAD])
+})
+
+const learnedList = (r) => r.settings.get('controllers').assignments.map(({ type, number, parameter, mode }) => [type, number, parameter, mode])
+
+test('pushing a stick one way learns a button, and the other ways stay as they were', async (t) => {
+  const r = rig(t)
+  r.gamepad.want(true)
+  r.plug()
+  await r.controls.learn('pad.play')
+  r.pad.axes = [-1, 0, 0, 0]
+  r.run()
+  assert.deepEqual(learnedList(r), [['note', 17, 'pad.play', 'button']])
+  r.pad.axes = [0, 0, 0, 0]
+  r.run()
+  r.pad.axes = [-1, 0, 0, 0]
+  r.run()
+  r.run()
+  assert.deepEqual(r.gestures, [[3, 4, 0]])
+  assert.deepEqual(r.wheels, [])
+  r.pad.axes = [1, 0, 0, 0]
+  r.run()
+  assert.deepEqual(r.wheels.at(-1), [1, 0])
+})
+
+test('a stick learns a volume and moves it for as long as it is pushed', async (t) => {
+  const r = rig(t)
+  r.gamepad.want(true)
+  r.plug()
+  await r.controls.learn('master.gain')
+  r.pad.axes = [0, 0, 0, -1]
+  r.run()
+  assert.deepEqual(learnedList(r), [['cc', 3, 'master.gain', 'twos-complement']])
+  r.gestures.length = 0
+  r.run()
+  // 16 of 2000 ms, from the middle.
+  const [, , value] = r.gestures.find(([op]) => op === 1)
+  assert.ok(Math.abs(value - 0.508) < 1e-9, `${value}`)
+  assert.ok(r.gestures.every(([op]) => op !== 5), 'it no longer moves the open instrument')
+  // Down again takes away parts of a step, too.
+  r.pad.axes = [0, 0, 0, 0.3]
+  r.gestures.length = 0
+  r.run()
+  assert.ok(r.gestures.find(([op]) => op === 1)[2] < 0.5)
+})
+
+test('a learned way of a stick works from the first push and bends nothing', async (t) => {
+  const saved = { assignments: [{ input: GAMEPAD, channel: 15, type: 'note', number: 18, parameter: 'pad.record', mode: 'button' }] }
+  const r = rig(t, { saved })
+  r.pad.axes = [1, 0, 0, 0]
+  r.gamepad.want(true)
+  r.plug()
+  r.run()
+  await pause(1)
+  assert.deepEqual(r.gestures, [[3, 7, 0]])
+  assert.deepEqual(r.wheels, [])
+})
+
+test('the right stick moves a setting by less than one step of 127', (t) => {
+  const r = rig(t)
+  r.gamepad.want(true)
+  r.plug()
+  r.pad.axes = [0, 0, QUIET + 0.05, 0]
+  r.run()
+  const [, , value] = r.gestures.find(([op]) => op === 5)
+  assert.ok(value > 0.5 && value < 0.501, `${value}`)
+})
+
+test('a second controller plays notes of its own and shares what was learned', async (t) => {
+  const r = rig(t)
+  const heard = []
+  const second = createGamepad({
+    hear: ([status, pitch]) => heard.push([status, pitch]), gone() {}, button: () => 40, stick: assert.fail, moved() {}, first: r.gamepad,
+    takes: (bytes) => r.controls.takes(GAMEPAD, bytes), navigator: { getGamepads: () => r.pads }, window: r.window, frame: (run) => r.frames.push(run), cancel() {}, now: () => 1000,
+  })
+  r.gamepad.want(true)
+  second.want(true)
+  r.plug()
+  r.pads[1] = { ...r.pad, index: 1, buttons: r.pad.buttons.map((_, i) => ({ pressed: i === 13, value: 0 })) }
+  r.window.dispatchEvent(new Event('gamepadconnected'))
+  down(r, 0)
+  assert.deepEqual(heard, [[0x90, 40]])
+  assert.deepEqual(r.take(), ['+67 88'])
+  down(r)
+  await r.controls.learn('pad.play')
+  down(r, 9)
+  r.gestures.length = 0
+  down(r)
+  r.pads[1].buttons[9] = { pressed: true, value: 1 }
+  r.run()
+  assert.deepEqual(r.gestures, [[3, 4, 0]])
+  // The one that stays becomes the first.
+  r.pads[0] = null
+  r.run()
+  r.run()
+  assert.deepEqual([r.gamepad.place(), second.place()], [1, null])
+})
+
+test('the switches are kept for each kind of controller', () => {
+  const settings = new Map()
+  const page = () => {
+    const app = [2, 2]
+    return { app, choices: createGamepadChoices({ settings, read: () => app[0], use: (player, choices) => (app[player] = choices) }) }
+  }
+  const first = page()
+  first.choices.found(0, 'Box')
+  first.app[0] = 13
+  first.choices.keep()
+  first.choices.found(0, 'Pad')
+  assert.equal(first.app[0], 13)
+  first.app[0] = 0
+  first.choices.keep()
+  // After a reload, before any controller is there.
+  const again = page()
+  again.choices.keep()
+  assert.equal(again.app[0], 0)
+  again.choices.found(0, 'Box')
+  again.choices.found(1, 'Pad')
+  assert.deepEqual(again.app, [13, 0])
 })

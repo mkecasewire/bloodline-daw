@@ -118,12 +118,19 @@ fn Doc.name(d: Doc, n: u32) -> str {
 
 // Follows names separated by `/`, taking the first of each. 0 when a step is missing.
 fn Doc.find(d: Doc, n: u32, path: str) -> u32 {
+    // Most paths are one name, and a large score asks for very many of them.
+    if !path.contains("/") { return d.child(n, path) }
     let at = n
     for name in path.split("/") {
-        at = d.first(at)
-        while at != 0 && !d.is(at, name) { at = d.next(at) }
+        at = d.child(at, name)
         if at == 0 { return 0 }
     }
+    at
+}
+
+fn Doc.child(d: Doc, n: u32, name: str) -> u32 {
+    let at = d.first(n)
+    while at != 0 && !d.is(at, name) { at = d.next(at) }
     at
 }
 
@@ -185,6 +192,7 @@ priv fn number(text: str) -> Option<f64> {
 // Text as it is shown: entities replaced, and white space at the ends and between words as one space.
 priv fn plain(bytes: [u8]) -> str {
     let raw = std.text.from_utf8_lossy(bytes)
+    if !bytes.any({ x => x == '&' || x == ' ' || x == '\n' || x == '\r' || x == '\t' }) { return raw }
     if raw.contains("&") {
         raw = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
         // Last, so that an escaped ampersand cannot form a new entity.

@@ -63,3 +63,12 @@ test('nothing is taken without an open wavetable, and a table is saved with its 
   assert.equal(saved[0].name, 'Table.wav')
   assert.deepEqual(await readTable(saved[0].blob), { rate: 44100, wave: 2048 })
 })
+
+test('the recording of a sound for Vital is kept at its own rate, not that of a table', async () => {
+  const x = await load('app')
+  const kept = []
+  const exports = { ...x, app_table_made: () => 4, app_table_rate: (handle, id) => (id === 7 ? 22050 : 0) }
+  const tables = createOwnTables({ ui: () => ({ exports, handle: 1, wake() {} }), keep: async (id, { rate, channels }) => kept.push([id, rate, channels[0].length]), report: assert.fail })
+  await tables.perform(7)
+  assert.deepEqual(kept, [[7, 22050, 4]])
+})

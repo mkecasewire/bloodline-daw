@@ -2,5 +2,5 @@
 Package {
     name: "abc"
     caps: []
-    deps: [Dep { name: "midi", caps: [] }]
+    deps: [Dep { name: "midi", caps: [] }, Dep { name: "ornaments", caps: [] }]
 }
