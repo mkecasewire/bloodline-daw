@@ -1,7 +1,7 @@
 // Page geometry in CSS pixels at a fixed staff space of 8. All SVG outlines are original.
 const WIDTH = 840, LEFT = 111, RIGHT = WIDTH - 42, SPACE = RIGHT - LEFT
 const ink = '#17191c'
-const escape = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+export const escape = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const text = (x, y, s, size = 13, attrs = '') => `<text x="${x}" y="${y}" font-size="${size}" ${attrs}>${escape(s)}</text>`
 const line = (x, y, x2, y2, width = 1) => `<path stroke="${ink}" stroke-width="${width}" d="M${x} ${y}L${x2} ${y2}"/>`
 const path = (d) => `<path d="${d}"/>`
@@ -220,7 +220,7 @@ export function markSheet(position, playing) {
 }
 
 // A separate print document keeps the app canvas, modal backdrop and the playing bar off the paper.
-function printPages(pages, paper, title) {
+export function printPages(pages, paper, title) {
   const frame = document.createElement('iframe')
   frame.title = 'Score for printing'
   frame.style.cssText = 'position:fixed;left:-200vw;top:0;width:1px;height:1px;border:0'
@@ -273,7 +273,7 @@ export function showSheet(song) {
     pages = sheetPages(song, paper.value, Number(part.value))
     scroll.innerHTML = pages.join('')
     scroll.scrollTop = 0
-    footer.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} · To save a PDF, choose Save as PDF in the print dialog.`
+    footer.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} · To save a PDF, choose Save as PDF in the print dialog.${song.note ? ` ${song.note}` : ''}`
     viewer.index = -1
   }
   part.onchange = paper.onchange = draw

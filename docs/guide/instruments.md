@@ -125,6 +125,7 @@ last until you copy something else or close the page.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
+- **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -204,6 +205,29 @@ Drums ring on after a short note and fade when you press Stop.
 Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com/LordEmonad/bloodsynth), under the
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
+
+## Play six operators and open .syx files
+
+Choose **Six operators** and start with one of its eight sounds, such as **Lantern piano**, **Harbour bell** or **Chapel organ**.
+Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
+
+- **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
+  open as a list. Click one and play to hear it. Press **Enter** to keep it or **Esc** to go back. **Sounds of** below
+  the button opens the list again.
+- The boxes show how the operators are wired. Click one to change its numbers beside the picture. An operator over another
+  changes it, and those on the line at the bottom are heard.
+- Click **Algorithm** on the left for another of the 32 ways to wire them.
+- **Level** of a lower operator sets how loud it is. **Level** of an upper one sets how bright the sound gets.
+- **Ratio** sets how many times faster an operator swings than the note. Whole numbers sound like strings and pipes. **Fine**
+  moves it in between, for bells. With **Fixed pitch** on, the operator keeps one pitch on all keys.
+- **Feedback** lets one operator change itself, for a rougher sound.
+- **Rate** and **Level** 1 to 4 under **Envelope** shape each note. A higher rate is faster. The note stays at level 3 until you let go.
+
+The song keeps the numbers of the voice, so it plays without the file. The name is not kept: choose **Save sound…** to have
+the voice under its name in other songs. A voice may sound a little different here than on the old keyboards.
+
+The sound engine comes from Music Synthesizer for Android by Google and the authors of Dexed, by way of Drip Synth. It is used
+under the Apache License 2.0.
 
 ## Play accordion, harmonica and melodica
 
@@ -320,6 +344,33 @@ WAV files of tables made for other synths, with 2,048 samples for each wave, com
 
 The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
 The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
+
+## Open sounds made for Vital
+
+Drop up to 32 `.vital` files, or choose [Import sounds made for Vital…](app). A list shows each sound, what comes in and what is
+left out. **Import** puts one sound on the track where you dropped it, or on a new track. Several get a track each. One undo takes all of it back.
+
+The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
+tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
+own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
+the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+where you miss them.
+
+## Make an instrument of one note
+
+Hum a note, or cut one out of a record, and play it over the whole keyboard. High keys last as long as low ones and change as slowly.
+
+1. Trim an audio clip to one note, or drag across the note to select its time.
+2. Right-click it and choose **Edit audio › Instrument of its tones…**. Bloodline finds the pitch and follows up to 128 multiples of it, for up to 8 seconds.
+3. The panel shows how strong each multiple is and says what fits. Press **Wavetable** or **Harmonics** for a new track that plays it.
+   One **Undo** takes the track away.
+
+- The **Wavetable** plays each multiple as strong as it was, and changes and dies away as the recording did.
+- **Harmonics** comes near with a few knobs that you can go on turning. It suits plain sounds, and a held note stays as loud as it began.
+- The **Sampler** plays the recording itself. Take it for bells, whose tones are no multiples, and where breath or a hard strike matters.
+
+Vibrato is taken out, and the Wavetable leaves out breath and noise. A vowel shifts with the keys, so a voice sounds like a smaller person far
+above its own pitch and like a larger one far below. Noise, drums, chords, slides and melodies are refused with the reason.
 
 ## Let voices sing
 
@@ -559,10 +610,13 @@ gives its notes. Two tracks cannot play each other's notes.
 
 Layers play in the song, with what you play live, with launcher cells of the source, and in frozen and exported tracks. A few things differ:
 
-- While you play live, effects on notes that stand on the layer itself do nothing, and a VST3 plugin or a frozen track as a layer is silent.
-- In the launcher, a layer with a cell of its own in a row plays that one. VST3 plugins and frozen tracks do not play the cells of their
-  source, and a cell that goes on by chance does not take its layers along.
-- MIDI, sheet music and DAWproject files contain only the notes on the track itself.
+- A VST3 plugin as a layer needs the companion while you play it. A plugin takes a few milliseconds longer to answer than a built-in
+  instrument. If it stands on a frozen track, you hear it live without the Bloodline effects on that track.
+- A frozen layer with a built-in instrument plays live while computer keys or chord pads are on, or a MIDI keyboard is connected.
+  If it also has a VST3 effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
+- In the launcher, a layer with a cell of its own in a row plays that one. A cell that goes on by chance does not take its layers along.
+- MIDI and DAWproject files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
+  line below the score says so. REAPER and Ableton files contain only the notes on the track itself.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 

@@ -110,6 +110,17 @@ At the beginning of an empty arrangement the song takes the beat’s meter. In a
 
 To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
 
+## Find a sound by typing
+
+Press **Ctrl+K** and type a word such as **lead**, **warm** or the name of an instrument. Below the commands, tracks, clips and files
+stand up to eight sounds, with the instrument of each beside its name. Your own sounds from **My sounds** are among them.
+
+- **Enter** or a click puts the sound on the chosen instrument track. If you changed the settings there or put in files, you
+  hear the new sound first and are asked before anything is lost.
+- If no instrument track is chosen, the sound comes on a new track. **Undo** takes the whole step back.
+- The last line, such as **All sounds with "lead"…**, opens **Find a sound** with your word typed in, so that you can
+  hear one after another. Read more in [Instruments](instruments.md).
+
 ## Save your own sounds
 
 Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in

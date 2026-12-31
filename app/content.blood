@@ -10,6 +10,7 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
     m.finish_edit()
     m.cancel_drag()
+    cancel_other_key(mut m)
     let first = m.song.project().clips.is_empty() && m.song.project().cells.is_empty()
     if m.on_grid_area(x, y) {
         if !m.import_in_grid(sample, x, y) { return false }
@@ -149,6 +150,7 @@ pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f6
     // Groups and returns hold no clips.
     let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
     let track = lane ?? m.song.add_track(name) ?? 0
+    if lane.is_none() { m.row_added(track) }
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     let mode = suggested_stretch(m, sample)
     if mode != session.STRETCH_FULL { let _ = m.song.set_clip_mode(id, mode) }

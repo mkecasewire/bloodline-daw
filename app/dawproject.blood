@@ -118,6 +118,7 @@ pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.notice = ""
     let files = collect_dawproject_files(project)
     for warning in dawproject_limits(project) { project.left_out.push(warning.clone()) }
+    if project.tracks.view_of().any({ t => !t.note_clips.is_empty() }) { project.left_out.push("Tracks with notes play our Synth. Choose other instruments after the import.") }
     let found = [false for _ in files]
     let display = if name.trim().is_empty() { project.title.clone() } else { name.clone() }
     m.dawproject = .Some(DawprojectImport { name: display, project, files, found })
@@ -525,8 +526,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             let g = clamp_gain(c.gain)
             if g != 1.0 { let _ = m.song.set_clip_gain(cid, g) }
             if c.offset.is_finite() && c.offset > 0.0 {
-                let off_beat = m.song.project().bpm.after(c.start, c.offset)
-                if off_beat > c.start { let _ = m.song.trim_start(cid, off_beat) }
+                hide_dawproject_start(mut m, cid, c.start, m.song.project().bpm.after(c.start, c.offset))
             }
             if c.dur.is_finite() && c.dur > 0.0 {
                 let end_beat = m.song.project().bpm.after(c.start, c.dur)
@@ -549,7 +549,13 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
                 let vel = if n.vel.is_finite() { std.f64.clamp(n.vel, 0.01, 1.0) } else { 0.8 }
                 xs.push(notes.Note { start: n.time, length: n.duration, pitch: n.key.to_i32(), velocity: vel })
             }
-            let _ = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, nc.dur, xs)
+            let hidden = if nc.offset.is_finite() { std.f64.clamp(nc.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
+            let .Some(cid) = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, hidden + nc.dur, xs) else { continue }
+            if hidden > 0.0 { hide_dawproject_start(mut m, cid, nc.start, nc.start + hidden) }
+        }
+        // Without an instrument the notes would be silent.
+        if !t.note_clips.is_empty() && m.song.track(tid) is .Some(made) && made.instrument.is_none() {
+            let _ = m.song.set_instrument(tid, catalog.SYNTH)
         }
     }
 
@@ -563,6 +569,12 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     m.song.commit()
     m.fit()
     true
+}
+
+// The clip plays from what lies at `beat`, and stays at `start`.
+priv fn hide_dawproject_start(mut m: Model, id: u32, start: f64, beat: f64) {
+    if beat <= start || !m.song.trim_start(id, beat) { return }
+    if m.song.clip(id) is .Some(c) { let _ = m.song.move_clips([id], start - c.start, 0) }
 }
 
 priv fn dawproject_end_beat(p: session.Project) -> f64 {
@@ -653,8 +665,26 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen, mut lost)
     }
 
+    // A layer has one clip with all that it plays, from the plan.
+    let layered: Vec<u32> = []
+    for i in 0..p.tracks.len() {
+        let t: view session.Track = p.tracks[i]
+        if frozen_ids.any({ id => id == t.id }) { continue }
+        if t.layer.is_none() { continue }
+        layered.push(t.id)
+        let xs = song.layer_notes(t.id)
+        if xs.is_empty() { continue }
+        let start = std.f64.floor(xs[0].start)
+        let end = start
+        for n in xs { end = std.f64.max(end, n.start + n.length) }
+        tracks[i].note_clips.push(dawproject.NoteClip {
+            name: t.name.clone(), start, offset: 0.0, dur: end - start
+            notes: [dawproject.Note { time: n.start - start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in xs]
+        })
+    }
+
     for c in p.clips {
-        if frozen_ids.any({ id => id == c.track }) { continue }
+        if frozen_ids.any({ id => id == c.track }) || layered.contains(c.track) && song.clip_notes(c.id).is_some() { continue }
         let idx = track_ids.len()
         for j in 0..track_ids.len() {
             if track_ids[j] == c.track { idx = j }

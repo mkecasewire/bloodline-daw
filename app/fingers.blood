@@ -25,6 +25,10 @@ pub const ZONE_SCROLL: u32 = 1
 pub const ZONE_SIDEWAYS: u32 = 2
 /// Takes hold at once, for keys that sound.
 pub const ZONE_PRESS: u32 = 4
+/// The same, and held still it opens the menu, as on the pads of a drum kit.
+pub const ZONE_PAD: u32 = 5
+/// How near a finger takes hold of a handle, in pixels. The handle looks as small as it is for the mouse.
+pub const FINGER_PX: f64 = 22.0
 
 @derive(Copy)
 pub struct Fingers {
@@ -103,10 +107,10 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
         .LevelLine { .. } => !(m.menu is .CellDetails)
         .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
-        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .BeatMarks { .. } | .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Pencil { .. } | .Harmony { .. } | .Swell { .. } | .PartOrder { .. } | .LoopSong { .. } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Pencil { .. } | .Harmony { .. } | .Swell { .. } | .Words { .. } | .PartOrder { .. } | .FitLength { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false
@@ -143,7 +147,9 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
 /// The same for each kind of pointer of `app_pointer`. A pen takes hold of everything, and like a finger holds down the keys that sound.
 pub fn Model.zone_for(m: Model, kind: u32, x: f64, y: f64) -> u32 {
     let zone = if kind == 1 || kind == 2 { m.zone(x, y) } else { ZONE_HOLD }
-    if kind == 2 && zone != ZONE_PRESS { ZONE_HOLD } else { zone }
+    if kind == 2 && zone != ZONE_PRESS { return ZONE_HOLD }
+    // Pads have a menu, piano keys have none.
+    if kind == 1 && zone == ZONE_PRESS && m.notes_h() == 0.0 && m.key_here(x, y).is_none() && m.on_pad(x, y) { ZONE_PAD } else { zone }
 }
 
 priv fn Model.notes_zone(m: Model, x: f64, y: f64) -> u32 {
@@ -251,14 +257,16 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
     true
 }
 
-/// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen and 3 a finger that was just lifted, and where it is on the surface. Returns what a
-/// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
+/// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen, 3 a finger that was just lifted and 4 one that was held still, after
+/// the page moved the pointer there and before it opens the menu, and where it is on the surface. Returns what a
+/// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once,
+/// 5 the same with a menu when it is held still.
 @export("app_pointer")
 pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !x.is_finite() || !y.is_finite() || x.abs() > 100000.0 || y.abs() > 100000.0 { return 0 }
-    let now = kind == 1 || kind == 3
+    let now = kind == 1 || kind == 3 || kind == 4
     // The buttons move what is above them, so they wait until nothing is being pressed.
     if kind == 3 && !s.model.fingers.on {
         s.model.fingers.on = true
@@ -271,6 +279,15 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
         s.model.fingers.now = now
         if s.model.notes is .Some(_) { s.model.with_notes { mut n => { n.roll.finger = now; n.roll.curve.finger = now } } }
         for o in mut s.model.autos.open { o.auto.finger = now }
+        s.model.stale = true
+    }
+    if kind == 4 {
+        // Somebody who asks what is here has read the last message.
+        s.model.notice = ""
+        s.model.finger_hint = s.model.explaining() ?? status_text(s.model)
+        s.model.stale = true
+    } else if kind != 3 && !s.model.finger_hint.is_empty() {
+        s.model.finger_hint = ""
         s.model.stale = true
     }
     s.model.fingers.x = x.to_f64()

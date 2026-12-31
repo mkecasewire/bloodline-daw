@@ -142,7 +142,8 @@ test "a drawn wave leaves linked copies of the clip alone" {
     let old = r.m.tool.sample
     on(mut r.m, .Escape, ui.Cmds.new())
     // Three copies, so that the others stay linked to each other.
-    let copies = [r.m.song.duplicate_linked([clip])[0], r.m.song.duplicate_linked([clip])[0]]
+    let next = r.m.song.duplicate_linked([clip])[0]
+    let copies = [next, r.m.song.duplicate_linked([next])[0]]
     let before = r.m.song.project().clips.clone()
     r.m.picked = [clip]
     on(mut r.m, .Pencil { msg: .Open }, ui.Cmds.new())

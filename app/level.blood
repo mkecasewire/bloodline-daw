@@ -28,7 +28,7 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
         return if std.f64.abs(down - level_y(level, tall)) <= LINE_PX { .Some(.AddLevel { clip: c.id }) } else { .None }
     }
     let best: Option<Grab> = .None
-    let least = m.reach(DOT_PX, 18.0)
+    let least = m.reach(DOT_PX, FINGER_PX)
     for i in 0..c.line.len() {
         let (at, level) = (c.line[i].at - c.offset, c.line[i].level)
         if at < 0.0 || at > c.dur { continue }
@@ -39,7 +39,7 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
         }
     }
     if best.is_some() { return best }
-    let near = m.reach(REACH_PX, 18.0)
+    let near = m.reach(REACH_PX, FINGER_PX)
     for i in 0..c.line.len() {
         if m.bow_at(c, i) is .Some((hx, hy)) && std.f64.abs(hx - x) <= near && std.f64.abs(hy - down) <= near { return .Some(.BendLevel { clip: c.id, point: i }) }
     }

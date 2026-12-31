@@ -60,7 +60,7 @@ fn Reedbox.tick(mut box: Reedbox, mut notes: Notes, mut v: Values) {
     for slot in 0..box.voices.len() {
         let n = notes.slots[slot]
         if !n.used { continue }
-        v.enter(REEDBOX, n.pitch, notes.ages[slot])
+        v.enter(REEDBOX, n.pitch, n.hit, notes.ages[slot])
         let air = reedbox_aim(mut box.voices[slot], n, v, box.rate, false)
         notes.slots[slot].gain = air * v.now(catalog.REEDBOX_LEVEL)
         v.leave()
@@ -138,7 +138,7 @@ fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], 
             let noise = lift * audio.rng_bipolar(mut key.random)
             let sum = (noise - key.last[gap - 1]) * (key.air + key.click)
             key.last = [noise, key.last[0], key.last[1], key.last[2]]
-            key.click *= box.click_fall
+            key.click = dying(key.click, box.click_fall)
             for reed in mut key.reeds { if reed.step > 0.0 { sum += reedbox_sample(mut reed) } }
             let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()
             left[k] += x

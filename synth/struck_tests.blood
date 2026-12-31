@@ -223,6 +223,17 @@ test "struck fades the quietest body over five milliseconds when all sixteen pla
     assert inst.voices() == 16
 }
 
+test "a struck body begins from rest, without a jump that clicks" {
+    for index in 0..catalog.preset_count(STRUCK) {
+        let .Some(p) = catalog.preset(STRUCK, index) else { assert false; return }
+        let i = make(STRUCK, 48_000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        assert i.note_on(60, 0.8)
+        let xs = play(mut i, [], 4800)
+        assert peak(xs) > 0.05 && xs[0].abs() < 0.7 * peak(xs)
+    }
+}
+
 test "the level of Struck jumps without a click" {
     let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
     assert inst.note_on(48, 0.8)

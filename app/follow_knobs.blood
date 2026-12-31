@@ -152,10 +152,11 @@ priv fn Model.knob_page(m: Model) -> u64 { if m.in_front() == .Some((m.knobs.tra
 
 /// What each knob moves now, the first knob first.
 pub fn Model.followed(m: Model) -> Vec<session.Control> {
-    if m.knobs.count == 0 { return [] }
+    let count = m.knobs_reached()
+    if count == 0 { return [] }
     let all = m.knob_controls()
     let from = std.num.min(m.knob_page() * m.knobs.count, all.len())
-    all[from..std.num.min(all.len(), from + m.knobs.count)].to_vec()
+    all[from..std.num.min(all.len(), from + count)].to_vec()
 }
 
 /// The number of the knob that moves a control now, counted from 1.
