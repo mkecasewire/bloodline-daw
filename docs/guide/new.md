@@ -6,6 +6,9 @@ After an update, a line at the bottom left names what was added. The buttons on 
 need a clip or a track first, and the line at the bottom then says which. To return here, open the project menu, choose
 **Guide** and then **Pages › What is new**.
 
+Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
+takes the marks away.
+
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
 ## Ten good ones to start with
@@ -57,7 +60,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood.
   Drag one to a track or the launcher, and it fits the key of the song. [Phrases: chords, bass lines, melodies and
   drums](app) See [Ideas, drummer and drum steps](ideas.md).
-- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to
+- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Edit audio › Turn into drums…**. Listen to
   each sound and choose its drum. See [Ideas, drummer and drum steps](ideas.md).
 - **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion
   beats](app) adds a rhythm as notes you can edit. See [Drums](drums.md).
@@ -103,7 +106,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
   **Change all…** and **Quantise all** take every open clip, the strip under the notes shows them all, and one undo
-  takes a change back. [Edit notes](app) See [Writing notes](notes.md).
+  takes a change back. Takes that do not show stay as they are. [Edit notes](app) See [Writing notes](notes.md).
 - **Stretch and shape notes by hand.** Drag the right edge of selected notes to play them in half or twice the time.
   The buttons above draw a crescendo or a swell, and split and join notes. [Stretch notes…](app) See [Writing
   notes](notes.md).
@@ -197,6 +200,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
+  sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
+  readable. Read more in [Lyrics](lyrics.md).
+- **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
+  you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
 - **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the
@@ -234,6 +242,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
+  thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
+  come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
@@ -427,7 +438,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at
   the same moments. See [The arrangement](arrangement.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose
-  **Colour…**. Ableton sets bring theirs. [Colour of the clips…](app) See [The arrangement](arrangement.md).
+  **Edit › Colour…**. Ableton sets bring theirs. [Colour of the clips…](app) See [The arrangement](arrangement.md).
 - **Shape the level inside a clip.** Turn down a single word with a line over the waveform. Select the clip first.
   [Level line over selected clips on or off](app) See [The arrangement](arrangement.md).
 - **Cut a loop at its hits.** Then mute, move or repeat each piece. [Cut at hits…](app) See [The
@@ -457,7 +468,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   signature changes…](app) See [Time and tempo](time.md).
 - **Move loops across a change of tempo.** Audio that follows the tempo plays through jumps and slides in one piece,
   on the beat and at its own pitch. For a slide, right-click the ruler and choose **Tempo and time signature…**, then
-  **Glide to…**. See [Time and tempo](time.md).
+  **Glide to** with the new tempo. See [Time and tempo](time.md).
 - **Move one hit in a recording.** Double-click the large waveform and drag the mark, or move clear hits towards the
   grid. [Edit beat marks](app) See [Time and tempo](time.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. See [Time and
@@ -558,7 +569,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   compressor and a limiter that bring it closer. [Match a song…](app) See [Measure, check and compare a
   mix](check-mix.md).
 - **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen
-  radio, in a car or a large room, or with one ear. It is only for listening and never in an export. [Meters](app) See
+  radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
+  line says what to listen for. It is only for listening and never in an export. [Meters](app) See
   [Measure, check and compare a mix](check-mix.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum and the loudness of the last minutes.
   Put a second track beside it to see where the two fight. [Meters](app) See [Measure, check and compare a
@@ -726,6 +738,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
   quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
   for that. See [Launching loops](launcher.md).
+- **Reverse a loop while it plays.** Right-click a cell of audio and open **Sound**: reverse, clean up, normalise, correct
+  the pitch or add an effect. The cell goes on at the same place. See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
 - **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
@@ -773,16 +787,23 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
+- **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
+  which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
+- **Keep the bends of an Ardour session.** Volume and pan that Ardour bends sound as they did there, and two tracks for the left and the
+  right side become one, also from AAF. Read more in [Open songs from other programs](import.md).
 - **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
   chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
+- **Keep muted clips from other programs.** Clips that are switched off in an AAF session, an Ardour session or a DAWproject come in muted,
+  so **Alt+M** makes them heard. Saved as AAF or DAWproject, muted clips stay muted there too. Read more in
+  [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics
@@ -868,6 +889,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   Live](ableton.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on
   every key. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
+- **Hit drum pads from Ableton softly or hard.** Layers of a Drum Rack pad now play at the strengths they have in Live,
+  with their soft edges. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Open Ableton sets that use old plugins.** A VST2 plugin finds its VST3 version on your computer, and its
   automation follows if both call the setting the same. See [From Ableton Live](ableton.md).
 - **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of
@@ -878,9 +901,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
+  takes, sound beyond the clips, notes to yourself and the names of your files. [Save a copy for somebody else…](app)
+  See [Swap tracks with a friend](sharing.md).
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
+- **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
+  [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
   Markers and loops now stay in WAV files, and the list names what a new file has lost. Read more in [Export](export.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
@@ -1002,6 +1030,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find your way
 
+- **See at once what an update added.** On this page, **New** stands before what came since you last read it, and
+  **Only these** hides the rest. See [Your first song](README.md).
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).

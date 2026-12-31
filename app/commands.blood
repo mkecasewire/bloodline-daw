@@ -132,6 +132,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
         Command { name: "Show the recording panel", msg: .ShowRecorder },
         Command { name: "Record only the selection, or everything", msg: .Between { msg: .Toggle } },
+        Command { name: "Wait for sound…", msg: .WaitSound { msg: .Open }, words: "record automatically voice level threshold hands" },
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
@@ -188,6 +189,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save my settings…", msg: .SettingsFile { bring: false } },
         Command { name: "Bring in settings…", msg: .SettingsFile { bring: true } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
+        Command { name: "Save a copy for somebody else…", msg: .GiveAway },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export in finer quality…", msg: .ExportAct { act: .Finer } },
@@ -227,6 +229,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Listen as in a car, or to the mix again", msg: .MixView { msg: .Listen { ears: 8 } } },
         Command { name: "Listen as in a large room, or to the mix again", msg: .MixView { msg: .Listen { ears: 9 } } },
         Command { name: "Listen with one ear, or to the mix again", msg: .MixView { msg: .Listen { ears: 10 } } },
+        Command { name: "Listen as on earphones, or to the mix again", msg: .MixView { msg: .Listen { ears: 11 } } },
+        Command { name: "Listen as in a club, or to the mix again", msg: .MixView { msg: .Listen { ears: 12 } } },
+        Command { name: NEXT_PLACE, keys: "Shift+Q", msg: .MixView { msg: .NextPlace }, words: "kitchen radio club earphones speakers" },
         Command { name: "Check your room…", msg: .EarRoom { msg: .Check } },
         Command { name: "Even out the room while listening, or not", msg: .EarRoom { msg: .Switch } },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
@@ -554,6 +559,16 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Launcher: Reverse the notes of the cell", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 7 } } }, needs: .Launcher },
         Command { name: "Launcher: Notes of the cell twice as fast", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 4 } } }, needs: .Launcher },
         Command { name: "Launcher: Notes of the cell twice as slow", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 5 } } }, needs: .Launcher },
+        Command { name: "Launcher: Effect on the cell…", msg: .CellSound { tool: .Effect }, needs: .Launcher },
+        Command { name: "Launcher: Clean up the cell…", msg: .CellSound { tool: .Cleanup }, needs: .Launcher },
+        Command { name: "Launcher: Correct the pitch of the cell…", msg: .CellSound { tool: .Tune }, needs: .Launcher },
+        Command { name: "Launcher: Reverse the sound of the cell", msg: .CellSound { tool: .Edit { edit: .Reverse } }, needs: .Launcher },
+        Command { name: "Launcher: Normalise the cell…", msg: .CellSound { tool: .Edit { edit: .Normalise } }, needs: .Launcher },
+        Command { name: "Launcher: Remove silence at the ends of the cell", msg: .CellSound { tool: .Edit { edit: .Silence } }, needs: .Launcher },
+        Command { name: "Launcher: Make the cell mono", msg: .CellSound { tool: .Edit { edit: .Mono } }, needs: .Launcher },
+        Command { name: "Launcher: Swap left and right of the cell", msg: .CellSound { tool: .Edit { edit: .Swap } }, needs: .Launcher },
+        Command { name: "Launcher: Remove the offset of the cell", msg: .CellSound { tool: .Edit { edit: .Offset } }, needs: .Launcher },
+        Command { name: "Launcher: Turn the cell upside down…", msg: .CellSound { tool: .Invert }, needs: .Launcher },
         Command { name: "Fit the clips to the key of the song", msg: .Builtin { msg: .Fit { msg: .Clips { fit: true } } }, needs: .Clips, lanes: true },
         Command { name: "Give the clips their own key back", msg: .Builtin { msg: .Fit { msg: .Clips { fit: false } } }, needs: .Clips, lanes: true },
         Command { name: "Correct pitch…", msg: .Tune { edit: .Open }, needs: .AudioClips, lanes: true },
@@ -715,6 +730,12 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })
+    }
+    for i in 0..catalog.CHAIN_JOBS.len() {
+        let job: view catalog.ChainJob = catalog.CHAIN_JOBS[i]
+        let index = catalog.FIRST_JOB + i.to_u32()
+        let main = job.group == "Main"
+        all.push(Command { name: "Ready chain: ${job.name}", msg: .MySound { msg: .Ready { msg: .Job { index } } }, needs: if main { .Nothing } else { .Track }, track: !main, words: job.words.clone() })
     }
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true, words: catalog.search_words(kind) })
@@ -1067,7 +1088,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
     let h = 62.0 + ITEM_H * FIND_ROWS.to_f64()
     panel(mut v, m, (m.w - FIND_W) / 2.0, std.f64.min(80.0, m.h / 8.0), FIND_W, h) { mut v =>
         v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
             let spec = ui.FieldSpec { h: px(34.0), style, font: .Some(ui.Font.sized(14.0, 0)) }
             v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
             v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
@@ -1095,6 +1116,7 @@ priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
         let pad = ui.Insets { left: 10.0, top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad
         })
         v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })

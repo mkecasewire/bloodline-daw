@@ -65,6 +65,10 @@ pub struct Key { pub beat: f64, pub sharps: i8, pub minor: bool }
 @derive(Eq)
 pub struct Text { pub beat: f64, pub text: str }
 
+/// What one singer sings, syllable by syllable.
+@derive(Eq)
+pub struct Singer { pub name: str, pub lyrics: Vec<Text> }
+
 /// Tracks and the shared timeline.
 @derive(Eq)
 pub struct Song {
@@ -79,6 +83,8 @@ pub struct Song {
     /// What a karaoke file calls the song and its language. Not written.
     pub title: str = ""
     pub language: str = ""
+    /// Everyone who sings, if there are several with different words; `lyrics` then has those of one. Not written.
+    pub singers: Vec<Singer> = []
     /// How many tracks have other words, which are left out. Not written.
     pub other_words: u64 = 0
 }

@@ -170,3 +170,40 @@ test "a second voice over clips of two tracks makes a new track for each, in one
     r.key(CTRL, 122.0)
     assert r.m.song.save() == saved
 }
+
+// Three takes of a part with two notes each, and a linked copy eight beats later. The first shows take 1, the copy take 2, and both
+// are open. `late` moves the notes off the grid.
+priv fn hidden_takes(late: f64) -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Keys") ?? 0
+    let xs = [notes.Note { start: n.start + late, ..n } for n in [
+        roll_note(0.0, 1.0, 60), roll_note(1.0, 2.0, 64), roll_note(4.0, 1.0, 62), roll_note(5.0, 2.0, 65), roll_note(8.0, 1.0, 67), roll_note(9.0, 2.0, 71)
+    ]]
+    assert r.m.song.begin_takes([], track, 16.0)
+    let one = r.m.song.end_takes([], 0.0, session.PlayedNotes { start: 16.0, dur: 4.0, notes: xs, takes: .Some(session.Takes { count: 3, take: 0, pass: 4.0 }) })[0]
+    let two = r.m.song.duplicate_linked([one])[0]
+    assert r.m.song.choose_take(two, 1)
+    r.open([one, two])
+    (r, one, two)
+}
+
+test "Quantise all moves the notes of the takes that show, in linked copies too, and no others" {
+    let (r, one, two) = hidden_takes(0.1)
+    let before = r.m.song.save()
+    r.press_button("Quantise all")
+    r.press_button("Apply")
+    for id in [one, two] { assert listing(r, [id]) == "C4:0+1 E4:1+2 D4:4+1 F4:5+2 G4:8.1+1 B4:9.1+2" }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "Reverse turns each take around that a linked copy shows" {
+    let (r, one, two) = hidden_takes(0.0)
+    let before = r.m.song.save()
+    r.pick("Change all…")
+    r.pick("Reverse")
+    r.pick("Apply")
+    for id in [one, two] { assert listing(r, [id]) == "E4:0+2 C4:2+1 F4:4+2 D4:6+1 G4:8+1 B4:9+2" }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

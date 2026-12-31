@@ -74,6 +74,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
         draw_together(mut v, t, indent, tall)
+        if chosen { block(mut v, m.heads_w() - 2.0, 0.0, 2.0, tall, rgb(LINK)) }
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
         // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
         let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)

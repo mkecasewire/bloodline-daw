@@ -412,7 +412,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 v.decorative()
                 paint_scales(mut v, p, pw, ph, false)
                 block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
-                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
+                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(LINK)) }
                 paint_scales(mut v, p, pw, ph, true)
                 write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
