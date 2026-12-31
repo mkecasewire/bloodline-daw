@@ -708,7 +708,12 @@ priv fn sample_grip(mut v: ui.View<Msg>, m: Model, x: session.Device, frames: u6
     let value = x.params[index.to_u64()]
     let wide = if tag.is_empty() { SAMPLE_GRIP_W } else { SAMPLE_TAG_W }
     let ink = m.control_ink(.Some(m.setting_control(id, index)), ON)
-    if here >= 0.0 && here < w && !tag.is_empty() { block(mut v, std.f64.min(here, w - 2.0), 1.0, 1.0, h - 2.0, rgb(ink)) }
+    if here >= 0.0 && here < w && !tag.is_empty() {
+        v.stack_at("line", index.to_u64(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, std.f64.min(here, w - 2.0), 1.0, 1.0, h - 2.0, rgb(ink))
+        }
+    }
     // Out of sight it waits at the edge, where the keyboard still finds it.
     let left = std.f64.clamp(std.f64.floor(here - wide / 2.0), 0.0, w - wide)
     v.stack_at("point", index.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
