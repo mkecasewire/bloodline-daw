@@ -277,7 +277,10 @@ priv fn put_words(mut m: Model) -> u64 {
     for i in 0..std.num.min(doubles.len(), made.len()) {
         let c = doubles[i].clone()
         let x = made[i].clone()
-        if x.sample == 0 || !m.song.replace_audio(c.id, x.sample, x.before, c.dur) { continue }
+        if x.sample == 0 { continue }
+        // Copies that show another part cannot have the new sound. They stay linked, and this one changes on its own.
+        if words_part_differs(m, c) && !m.song.unlink_clips([c.id]) { continue }
+        if !m.song.replace_audio(c.id, x.sample, x.before, c.dur) { continue }
         let line = words_line(m, c, x)
         if !line.is_empty() { let _ = m.song.set_level_line(c.id, line) }
         if x.before > 0.0 { let _ = m.song.trim_start(c.id, c.beat_at(-x.before, bpm)) }
@@ -286,6 +289,15 @@ priv fn put_words(mut m: Model) -> u64 {
     }
     count
 }
+
+// Whether a linked copy of a clip, in the song or in a cell, shows another part of the recording.
+priv fn words_part_differs(m: Model, c: session.Clip) -> bool {
+    if c.link.is_none() { return false }
+    m.song.project().clips.any({ x => x.link == c.link && !words_same_part(c, x.offset, x.dur) })
+        || m.song.project().cells.any({ x => x.clip is .Some(y) && y.link == c.link && !words_same_part(c, y.offset, y.dur) })
+}
+
+priv fn words_same_part(c: session.Clip, offset: f64, dur: f64) -> bool { (offset - c.offset).abs() < 0.000001 && (dur - c.dur).abs() < 0.000001 }
 
 // The level line of a double with its points where their words went. Those that come together stay apart as far as they must.
 priv fn words_line(m: Model, c: session.Clip, x: WordsMade) -> Vec<session.LevelPoint> {
