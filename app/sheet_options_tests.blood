@@ -31,3 +31,23 @@ test "the sheet music dialog stays open while its buttons change the track" {
     assert r.m.sheet_file.contains("<sign>TAB</sign>") && r.m.sheet_file.contains("<fret>4</fret>")
     assert r.m.menu is .None
 }
+
+test "a song opens again with its notation, and undo takes a choice back" {
+    let r = Rig.empty()
+    let (track, _) = sheet_track(mut r, "Guitar", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 40, 0.8)])
+    on_sheet(mut r.m, .Open { id: track })
+    on_sheet(mut r.m, .Style { which: 1 })
+    let saved = r.m.song.save()
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_load(h, std.bytes.of_str(saved)) && app_sheet_paper(h, true) && !app_sheet_paper(0, true)
+    let none: [u8; 0] = []
+    let out = Vec.filled<u8>(app_save(h, mut none[..]).to_u64(), 0)
+    let _ = app_save(h, mut out)
+    let text = std.text.from_utf8_slice(out)?
+    assert text.contains("\"staff\":\"Tab\"") && text.contains("\"letter\":true")
+    assert close_surface(h)
+    r.m.export_sheet(.Song)
+    assert r.m.sheet_file.contains("<sign>TAB</sign>") && r.m.song.undo()
+    r.m.export_sheet(.Song)
+    assert !r.m.sheet_file.contains("<sign>TAB</sign>")
+}
