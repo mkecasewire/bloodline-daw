@@ -237,3 +237,12 @@ pub fn app_hardware(handle: u64, mut out: [u8]) -> u32 {
     let len = out.len()
     copy_text(s.model.song.hardware(), mut out[0..len])
 }
+
+/// Writes what goes out before a key that is pressed by hand on a track, as `Session.hand_style`; returns the bytes it needs.
+@export("app_hand_style")
+pub fn app_hand_style(handle: u64, track: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.hand_style(track), mut out[0..len])
+}

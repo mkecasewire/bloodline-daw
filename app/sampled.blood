@@ -486,6 +486,7 @@ fn settings_in_use(x: session.Device) -> u32 {
 }
 
 priv fn slider_name(x: session.Device, index: u32) -> Option<str> {
+    if x.kind == catalog.PATCHWORK { return patch_name(x, index) }
     if x.kind != catalog.SAMPLED || index < catalog.SAMPLED_SLIDER { return .None }
     let sliders = multisample.choices_of(x.zones()).sliders
     let i = (index - catalog.SAMPLED_SLIDER).to_u64()

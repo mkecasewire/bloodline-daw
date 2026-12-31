@@ -139,6 +139,12 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an [arpeggiator](words.md#arpeggiator).
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
+- **Patchwork** is built by you, from up to sixteen boxes such as an oscillator, a filter or a step row. Drag from the socket on the right
+  of a box to the left side of another to draw a cable. Drag a cable away by its end on the left to pull it out. Click a box for its
+  knobs, or an empty one to choose what it becomes; **Delete** empties it. **Amount** says how much comes through a cable, and below 0 it
+  works the other way round. Under **Start from** are eight small patches with a word on what to try: begin with **One oscillator** and
+  **A filter that opens**. A cable may lead back to an earlier box, as in **Echo through a filter**. A patch without an **Output** box
+  makes no sound.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips.
 - **Chip** has the plain beeps, hisses and quick chords of early computers.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
