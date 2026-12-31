@@ -1,0 +1,144 @@
+namespace fx
+
+/// The bus compressor without colour, with these settings.
+priv fn glue(rate: f64, settings: [(u64, f64)]) -> Device {
+    let d = device(BUS_GLUE, rate.to_f32(), [(catalog.GLUE_COLOUR, 0.0)])
+    for (index, value) in settings { assert d.set(index.to_u32(), value) }
+    d
+}
+
+test "steady levels follow the calculated curve at each ratio, up to the most it may do" {
+    for ratio in 0..3u64 { for threshold in [-40.0f64, -20.0, -6.0] { for most in [40.0f64, 5.0] {
+        for input in [-50.0f64, -30.0, -22.0, -20.0, -18.0, -10.0, -4.0, 0.0, 12.0] {
+            let d = glue(48_000.0, [
+                (catalog.GLUE_THRESHOLD, threshold), (catalog.GLUE_RATIO, ratio.to_f64()), (catalog.GLUE_MOST, most), (catalog.GLUE_ATTACK, 0.0),
+            ])
+            let (l, r) = both(mut d, square(4800, std.f64.pow(10.0, input / 20.0)))
+            let want = std.num.max(input - most, textbook(input, threshold, [2.0f64, 4.0, 10.0][ratio], 6.0))
+            assert (db(peak(l[4000..]).to_f64()) - want).abs() < 0.001 && l == r
+            assert (d.reduction().to_f64() - (input - want)).abs() < 0.001
+        }
+    } } }
+}
+
+test "each attack and release takes the time that its name says" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for i in 0..6u64 {
+            let ms = [0.1f64, 0.3, 1.0, 3.0, 10.0, 30.0][i]
+            let d = glue(rate, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_ATTACK, i.to_f64()), (catalog.GLUE_RELEASE, 5.0)])
+            // Full scale is 20 dB over, so 10 dB come off.
+            assert (frames_to_63(mut d, 1.0, 0.0, 10.0).to_f64() - ms * rate / 1000.0).abs() <= 1.0
+
+            let back = [50.0f64, 100.0, 200.0, 400.0, 800.0, 1600.0][i]
+            let e = glue(rate, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_ATTACK, 0.0), (catalog.GLUE_RELEASE, i.to_f64())])
+            let _ = both(mut e, square(9600, 1.0))
+            // The attack follows 0.1 ms behind.
+            assert (frames_to_63(mut e, 0.0, 10.0, 0.0).to_f64() - (back + 0.1) * rate / 1000.0).abs() <= 2.0
+        }
+    }
+}
+
+test "the adaptive release is quick after a short peak and slow after a long loud part, as calculated" {
+    for rate in [44_100.0f64, 96_000.0] {
+        // Loud for this long, then the seconds until 63% of the 10 dB are back.
+        let took: Vec<f64> = []
+        for loud in [0.01f64, 0.3, 5.0] {
+            let d = glue(rate, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_ATTACK, 0.0)])
+            let _ = both(mut d, square((loud * rate).to_u64(), 1.0))
+            took.push(frames_to_63(mut d, 0.0, 10.0, 0.0).to_f64() / rate)
+        }
+        assert took[0] < 0.09 && took[1] > took[0] && took[2] > took[1]
+        // After a long time the average is full. From there the reduction h and the average s follow h' = (0.7 s - h) / 0.08
+        // and s' = (h - s) / 0.6, which gives two exponentials: h / 10 = 0.7515 exp(-0.4559 t) + 0.2485 exp(-13.71 t).
+        assert (took[2] - 1.566).abs() < 0.02
+    }
+}
+
+test "left and right stay in place, also with colour" {
+    let (left, right) = (noise(20_000, 0.9, 5), noise(20_000, 0.2, 6))
+    let (l, r) = (left.clone(), right.clone())
+    let d = glue(48_000.0, [(catalog.GLUE_THRESHOLD, -30.0), (catalog.GLUE_RATIO, 2.0), (catalog.GLUE_COLOUR, 100.0)])
+    play(mut d, mut l, mut r, 128)
+    assert d.reduction() > 10.0
+    for i in 0..l.len() {
+        if left[i].abs() < 0.001 || right[i].abs() < 0.001 { continue }
+        let (a, b) = (l[i] / left[i], r[i] / right[i])
+        assert (a / b - 1.0).abs() < 1.0e-5
+    }
+}
+
+test "a loud middle leaves the sides alone when they are apart" {
+    // A loud middle at 100 Hz and quiet sides at 1000 Hz.
+    let (middle, sides) = (sine(48_000, 100.0, 0.8, 48_000.0), sine(48_000, 1000.0, 0.02, 48_000.0))
+    for apart in [false, true] {
+        let left = [middle[i] + sides[i] for i in 0..middle.len()]
+        let right = [middle[i] - sides[i] for i in 0..middle.len()]
+        let d = glue(48_000.0, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_RELEASE, 5.0), (catalog.GLUE_APART, if apart { 1.0 } else { 0.0 })])
+        play(mut d, mut left, mut right, 128)
+        let m = [0.5 * (left[i] + right[i]) for i in 24_000..48_000u64]
+        let s = [0.5 * (left[i] - right[i]) for i in 24_000..48_000u64]
+        assert db(peak(m).to_f64() / 0.8) < -12.0
+        let change = db(peak(s).to_f64() / 0.02)
+        assert if apart { change.abs() < 0.01 } else { change < -12.0 }
+    }
+}
+
+test "with less bass it hears the rest, and it can follow another track" {
+    for (hz, low, high) in [(40.0f64, 0.0f64, 0.1f64), (3000.0, 9.0, 10.1)] {
+        let d = glue(48_000.0, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_LOW_CUT, 500.0)])
+        let _ = both(mut d, sine(48_000, hz, 1.0, 48_000.0))
+        assert d.reduction().to_f64() >= low && d.reduction().to_f64() <= high
+    }
+    // A steady 0.5 under a key that begins at frame 1000.
+    let d = glue(48_000.0, [(catalog.GLUE_THRESHOLD, -20.0), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_ATTACK, 0.0)])
+    let key = silence(4000)
+    for i in 1000..4000u64 { key[i] = 1.0 }
+    let left: Vec<f32> = Vec.filled(4000, 0.5)
+    let right = left.clone()
+    d.process_keyed(mut left, mut right, key, key)
+    for x in left[..1000] { assert x == 0.5 }
+    assert left[1000] < 0.5 && (db(left[3999].to_f64() / 0.5) + 15.0).abs() < 0.001 && left == right
+}
+
+test "colour comes only when it turns down, as a third overtone" {
+    let tone = sine(48_000, 1000.0, 0.7, 48_000.0)
+    let calm = glue(48_000.0, [(catalog.GLUE_THRESHOLD, 0.0), (catalog.GLUE_COLOUR, 100.0)])
+    assert both(mut calm, tone).0 == tone
+    let thirds: Vec<f64> = []
+    for colour in [0.0f64, 50.0, 100.0] {
+        let d = glue(48_000.0, [(catalog.GLUE_THRESHOLD, -12.0), (catalog.GLUE_RELEASE, 5.0), (catalog.GLUE_COLOUR, colour)])
+        let x = both(mut d, tone).0[24_000..].to_vec()
+        thirds.push(db(spectrum_at(x, 3000.0, 48_000.0) / spectrum_at(x, 1000.0, 48_000.0)))
+        assert db(spectrum_at(x, 2000.0, 48_000.0) / spectrum_at(x, 1000.0, 48_000.0)) < -80.0
+    }
+    assert thirds[0] < -60.0 && thirds[1] > -50.0 && thirds[2] > thirds[1] + 5.0 && thirds[2] < -25.0
+}
+
+test "no choice and no switch of the bus compressor clicks when it jumps under a low tone" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let quieter = sine(48_000, 70.0, 0.2, 48_000.0)
+    let list = params(BUS_GLUE)
+    for i in 0..list.len() { for up in [true, false] {
+        let (from, to) = if up { (list[i].min, list[i].max) } else { (list[i].max, list[i].min) }
+        let d = device(BUS_GLUE, RATE, lively(BUS_GLUE))
+        assert d.set(i.to_u32(), from)
+        let (left, right) = (tone.clone(), quieter.clone())
+        play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+        assert d.set(i.to_u32(), to)
+        play(mut d, mut left[24_000..], mut right[24_000..], 128)
+        for x in [left[23_000..30_000], right[23_000..30_000]] { assert sharpest(x) / std.num.max(peak(x), 0.5) < 0.006 }
+    } }
+}
+
+test "ten seconds of full noise at both ends of every setting of the bus compressor stay finite and bounded" {
+    let (left, right) = (noise(48_000, 1.0, 41), noise(48_000, 1.0, 42))
+    let d = device(BUS_GLUE, RATE, [])
+    let list = params(BUS_GLUE)
+    // Ten mixtures, in which each setting is at both ends.
+    for round in 0..10u64 {
+        for i in 0..list.len() { assert d.set(i.to_u32(), if (round * 7 + i * 3) % 4 < 2 { list[i].max } else { list[i].min }) }
+        let (l, r) = (left.clone(), right.clone())
+        play(mut d, mut l, mut r, 4096)
+        assert peak(l) < 15.9 && peak(r) < 15.9
+    }
+}

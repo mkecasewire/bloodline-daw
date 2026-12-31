@@ -1,0 +1,79 @@
+namespace phrases
+
+priv const SCALES: [notes.Scale; 12] = [
+    .Major, .NaturalMinor, .HarmonicMinor, .MelodicMinor, .Dorian, .Phrygian, .Lydian, .Mixolydian, .Locrian, .MajorPentatonic
+    .MinorPentatonic, .Blues,
+]
+
+// These leave the scale on purpose: a leading note in minor, or a step in between on the way to the next chord.
+priv const OUTSIDE: [str; 4] = ["Old cathedral", "Slow chase", "Walk home", "Crypt"]
+
+test "all phrases stay in the scale in every key and mode, but for the few that are meant to leave it" {
+    let left: Vec<str> = []
+    for p in PHRASES {
+        if p.kind is .Drums { continue }
+        for scale in SCALES {
+            // C major pentatonic is part of C major, and so on: the steps come from there.
+            let steps = steps_of(scale)
+            assert steps.len() == 7 && scale.intervals().view_of().all({ x => x == 6 && scale is .Blues || steps.view_of().any({ s => s == x }) })
+            for tonic in 0..12u32 {
+                for n in p.notes(tonic, scale) {
+                    let above = (n.pitch - tonic.to_i32() + 120) % 12
+                    if !steps.view_of().any({ s => s == above }) && !left.view_of().any({ x => x == p.name }) { left.push(p.name.clone()) }
+                }
+            }
+        }
+    }
+    assert left == [x.clone() for x in OUTSIDE]
+}
+
+test "every phrase has two to eight whole bars and stays in the range of its part" {
+    for p in PHRASES {
+        let bars = p.beats() / 4.0
+        assert std.f64.abs(bars - std.f64.round(bars)) < 0.000001 && bars > 1.9 && bars < 8.1
+        let (low, high): (i32, i32) = match p.kind { .Chords => (36, 90), .Bass => (24, 64), .Arpeggio => (38, 91), .Melody => (60, 96), .Drums => (36, 51) }
+        for tonic in 0..12u32 {
+            for scale in SCALES {
+                let xs = p.notes(tonic, scale)
+                assert xs.len() >= 4
+                let last: f64 = 0.0
+                let off: [f64; 128] = [0.0; 128]
+                for n in xs {
+                    assert n.pitch >= low && n.pitch <= high && n.velocity > 0.0 && n.velocity <= 1.0
+                    assert n.start >= last && n.length > 0.05 && n.start + n.length <= p.beats() + 0.000001
+                    // No key is struck while it is held.
+                    assert n.start >= off[n.pitch.to_u64()] - 0.000001
+                    off[n.pitch.to_u64()] = n.start + n.length
+                    last = n.start
+                }
+            }
+        }
+    }
+}
+
+test "a score becomes the notes it names" {
+    let walk = PHRASES.find_index({ p => p.name == "Walk home" }) ?? 0
+    let xs = PHRASES[walk].notes(0, .Major)
+    // C, E, G, then G sharp on the way to A.
+    assert [n.pitch for n in xs[0..5]] == [36, 40, 43, 44, 45] && std.f64.abs(xs[1].start - 1.0) < 0.000001
+    assert xs[0].velocity == 0.95 && xs[1].velocity == 0.75 && std.f64.abs(PHRASES[walk].beats() - 16.0) < 0.000001
+    let slow = PHRASES.find_index({ p => p.name == "Slow tide" }) ?? 0
+    // In A minor, from the A below middle C.
+    assert [n.pitch for n in PHRASES[slow].notes(9, .NaturalMinor)[0..6]] == [57, 60, 64, 55, 60, 64]
+}
+
+test "no two phrases are alike" {
+    // Drums share more: most beats have a kick on one and even hats.
+    let (pitched, drums) = (0.0f64, 0.0f64)
+    for i in 0..PHRASES.len() {
+        assert likeness(PHRASES[i], PHRASES[i]) == 1.0
+        for j in 0..i {
+            assert PHRASES[i].name != PHRASES[j].name
+            let same = likeness(PHRASES[i], PHRASES[j])
+            if PHRASES[i].kind is .Drums { drums = std.f64.max(drums, same) } else { pitched = std.f64.max(pitched, same) }
+        }
+    }
+    dbg(pitched)
+    dbg(drums)
+    assert pitched <= 0.6 && drums < 0.7
+}

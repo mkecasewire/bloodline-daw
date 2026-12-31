@@ -40,9 +40,13 @@ silent until you choose an instrument again.
   has what does not fit beside it. Double-click the strip above the panel to see more at once.
   Its 78 sounds begin with a mixed set of 18. After those come basses, leads, pads, plucks, keys, strings and brass,
   then four that move in time with the song and four effects, such as **Noise riser** and **Long fall**.
+- **Phase synth** makes glassy keys, whistling leads and hollow basses by bending a sine. See below.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
-  mixes the four directly. Try changing one operator’s ratio for a different tone.
+  mixes the four directly. The panel shows them as boxes: those at the bottom are heard, and each line goes to the operator that is
+  changed. A thicker line changes it more. Click a box for its ratio, level and envelope. On the left are the wave and the first 32
+  overtones, for a note near the middle of the keyboard as it begins, struck as hard as possible. The filter and **Sub** are not in
+  these pictures. Try changing one operator’s ratio for a different tone. **More** has the filter, voices, pitch envelope and LFOs.
   It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
   two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
   **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
@@ -52,6 +56,13 @@ silent until you choose an instrument again.
   voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
   Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
   tempo of the song.
+- **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
+  to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
+  with **Speed**. Try **Glass tide** for a slow change.
+  For either colour, raise **Brightness** to hear the upper tones. Move **Odd to even**
+  left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
+  **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
+  Raise **Damping** to make the highest tones fade first.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
@@ -64,6 +75,7 @@ silent until you choose an instrument again.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -72,6 +84,20 @@ silent until you choose an instrument again.
   and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
   **End** bound the part they stay in while **Loop** is on.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Transitions** fills a note with a sweep or drum roll.
+
+## Lead into the next part with Transitions
+
+Draw one note that ends where the next part starts. The sound fits that note, even across a tempo slide.
+Make the note longer for a slower build. To try a sound from the keyboard, set **Live length** in seconds.
+Lift the key to stop it early or use the pedal to keep it going.
+
+- Choose **Climb**, **Noise rise** or **Fall** under **Kind**. The key sets the pitch and **Sweep** sets the
+  distance in semitones. Try 12 for an octave.
+- **Impact** starts with a hit and leaves a low rumble. **Reverse impact** builds towards the hit.
+  **Swish** rushes past in the middle of the note. **Snare roll** starts slowly and gets faster.
+- Set **Start bright** low and **End bright** high to open up the sound. Add **Roughness** for a noisier
+  sound or **Width** to spread it across the speakers. **Tail** changes the decay inside the note.
 
 ## Shape how a note begins and ends
 
@@ -83,6 +109,40 @@ Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a not
 
 Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
 numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
+
+## Bend a wave with Phase synth
+
+Start with **Pearl keys**. Turn **Mix** left to hear A alone, or right to hear B. Choose **Wave A** and
+**Wave B** before playing. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
+square, pulse, double sine or one of three whistles. The whistles squeeze several waves into a single cycle.
+They can sound like a moving filter. High notes get smoother to keep high overtones from folding back.
+
+Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **Ring** multiplies the two
+lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
+The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
+
+Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
+value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
+For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
+
+## Play accordion, harmonica and melodica
+
+Choose **Accordion**. Try **Village dance** for two reeds that beat against each other.
+Turn **Beating** up for a faster shimmer. It sets the distance between the middle reeds in cents.
+
+- **Register** chooses the reeds for each new note. **Clarinet** plays one middle reed and **Violin** plays both.
+  **Bassoon** plays an octave below, **Piccolo** an octave above. **Bandoneon** pairs low and middle,
+  **Organ** low and high, **Musette** both middle reeds and high. **Master** plays all four.
+- **Bellows** sets how hard the air pushes. Lower it for a slower, softer start, then press a key harder
+  or use a breath controller to swell and brighten the note. Raise **Velocity** to hear more of how hard
+  you strike the key. **Key click** and **Air** add the mechanism and the hiss of breath.
+- **Shake** pulses the bellows in time with the song. **Per beat** sets the number of pulses in a beat.
+- Try **Open harmonica** and use the modulation wheel to bend down by up to two semitones.
+  Try **Cupped hands** to open your hands with the wheel instead. **Hands open** and **Bend down**
+  also work without a wheel. For a lighter, hollow tone, try **School melodica**.
+- **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
+  The pitch wheel bends either way as usual.
 
 ## Play winds and brass
 
@@ -123,7 +183,7 @@ Press **More** for the other settings:
 ## Make a synth wide or let it move
 
 The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and
-**Voices and output**, where **Unison detune** and **Unison width** are called **Detune** and **Width**. The FM synth shows the ten most useful first, and **More** has the rest. In Wavetable they stand in sections.
+**Voices and output**, where **Unison detune** and **Unison width** are called **Detune** and **Width**. The FM synth has a section for each, on the pages of **More**. In Wavetable they stand in sections.
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays

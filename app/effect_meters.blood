@@ -103,6 +103,7 @@ pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {
 // The settings that change the level after everything else in an effect.
 priv fn output_settings(x: session.Device) -> Vec<u32> {
     if x.kind == catalog.COMPRESSOR { return [catalog.COMP_MAKEUP.to_u32()] }
+    if x.kind == catalog.BUS_GLUE { return [catalog.GLUE_MAKEUP.to_u32()] }
     if x.kind == catalog.MULTIBAND {
         // The gain of each band in use.
         return [(catalog.MULTIBAND_GLOBALS + b * catalog.MULTIBAND_BAND_PARAMS + 5).to_u32() for b in 0..x.params[0].to_u64()]
