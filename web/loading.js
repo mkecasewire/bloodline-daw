@@ -6,8 +6,8 @@ const drawn = () => new Promise((resolve) => {
   setTimeout(resolve, 200)
 })
 
-/** `card` is the element to show, and `detail` the line in it that says what is being done. */
-export function createLoading(card, detail) {
+/** `card` is the element to show, `detail` the line in it that says what is being done, and `button` stops what can be stopped. */
+export function createLoading(card, detail, button) {
   let running = 0
 
   /** Shows the card until the returned function is called. With several at once, it stays until the last one ends. */
@@ -32,6 +32,17 @@ export function createLoading(card, detail) {
         } finally {
           end()
         }
+      }
+    },
+    /** Shows the button for as long as `stop` can end the work: until the returned function is called. */
+    cancellable(stop) {
+      button.onclick = () => {
+        button.hidden = true
+        stop()
+      }
+      button.hidden = false
+      return () => {
+        button.hidden = true
       }
     },
     /** Says what is being done. The last text stays until there is another. */
