@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
+  change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

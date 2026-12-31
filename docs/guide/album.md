@@ -39,8 +39,10 @@ Choose **Project** then **Save and send** then [Mix songs into a set…](app).
 
 In a blend and a bass swap the bass of the new song waits until the middle, and then takes over from the other one.
 Both songs play at the tempo of the first during the join. Afterwards the new one slides to its own. After a cut it keeps
-the tempo of the song before for as many bars as you chose.
+the tempo of the song before for as many bars as you chose. As soon as a song has reached its own tempo, you hear it as it was
+made, without any stretching. That is why it has two clips in the new song, with a short crossfade between them.
 
-Songs are evened out to about −16 LUFS, and a limiter at −1 dB on Main catches the peaks where two of them play. A song needs one tempo and
-one time signature from beginning to end, and all songs of a set need bars of the same length. As for an album, export a song
+Songs are evened out to about −16 LUFS, and a limiter at −1 dB on Main catches the peaks where two of them play. A saved song may
+change its tempo and its time signature, but not where it joins another one or slides to its own tempo. Where two songs meet,
+they need bars of the same length. A finished file needs one tempo from beginning to end. As for an album, export a song
 with live plugins or stretched clips as a WAV first. A set of more than 90 minutes can only be downloaded, not opened as a song.

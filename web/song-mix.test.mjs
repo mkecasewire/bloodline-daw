@@ -6,7 +6,7 @@ import { Engine } from './engine.js'
 import { clock, finishedFiles, gridOf, keepSound, keysFit, makeSet, problem, renderSet, songDetails } from './song-mix.js'
 import { openStretch } from './stretch-loop.js'
 import { beatSeconds } from './tempo.js'
-import { instantiate } from './wasm.js'
+import { instantiate, planPlaces } from './wasm.js'
 
 const compile = async (name) => WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
 const engineModule = await compile('engine')
@@ -79,6 +79,79 @@ test('bars of 120 and 126 beats a minute lie on each other within 5 ms through t
   console.log(`join: ${(worst * 1000).toFixed(2)} ms apart at most, after it: ${(off * 1000).toFixed(2)} ms`)
 })
 
+// Two tones that go on all the time, with a drum on each beat or without.
+function toned(bpm, bars, drums, tones = [[220, 0.2], [331.7, 0.1]]) {
+  const out = drums ? song(bpm, bars) : new Float32Array(Math.round((bars * 240 / bpm + 0.5) * RATE))
+  for (const [hz, level] of tones) for (let i = 0; i < out.length; i++) out[i] += level * Math.sin(2 * Math.PI * hz * i / RATE)
+  return out
+}
+
+// What is heard around the place where the second song reaches its own tempo, and the same of the song itself.
+async function afterSlide(tracks, sounds, beat, before, after) {
+  const set = await makeSet(app, 'Set', tracks, sounds.map(sound), options)
+  const { project } = JSON.parse(new TextDecoder().decode(set.json))
+  const seam = project.clips.find((clip) => clip.start === beat)
+  const from = Math.round(beatSeconds(beat, project.bpm) * RATE)
+  const at = Math.round(seam.offset * RATE)
+  const heard = await render(set, (from - before) / RATE, (from + after) / RATE)
+  return { heard, own: sounds[1].slice(at - before, at + after), set, project }
+}
+
+// The largest of these samples in dB.
+const peakDb = (data) => 20 * Math.log10(data.reduce((most, v) => Math.max(most, Math.abs(v)), 1e-12))
+
+test('after the slide of the tempo a tone with drums is the original below -100 dB, and there is no step at the seam', async () => {
+  for (const [bpm, drums] of [[126, true], [126, false], [97.3, true], [97.3, false]]) {
+    const tracks = [track('One', 120, 24), track('Two', bpm, 40)]
+    const around = RATE / 5
+    const { heard, own, set } = await afterSlide(tracks, [song(120, 24), toned(bpm, 40, drums)], 64 + 64, around, 20 * RATE)
+    // The blend ends 10 ms after the seam.
+    const from = around + RATE / 100 + 1
+    const off = peakDb(heard.subarray(from).map((v, i) => v - own[from + i]))
+    assert.ok(off < -100, `${bpm}: ${off} dB from the original`)
+    // A step would bend the wave more than the wave itself does anywhere near.
+    const bend = (data) => data.subarray(1, -1).reduce((most, v, i) => Math.max(most, Math.abs(data[i] - 2 * v + data[i + 2])), 0)
+    const near = [around - RATE / 20, around + RATE / 20]
+    const [made, usual] = [heard, own].map((data) => bend(data.subarray(...near)))
+    console.log(`${bpm}${drums ? ' with drums' : ''}: ${off.toFixed(1)} dB from the original after the slide, bend at the seam ${made.toFixed(5)}, in the song ${usual.toFixed(5)}`)
+    assert.ok(made < 1.25 * usual, `${bpm}: bends by ${made} at the seam, and by ${usual} in the song`)
+    // Only the way there is stretched: up to 8 seconds of the song more than the join and the slide.
+    const stretched = [...planPlaces(set.plan).keys()].filter((id) => !set.samples.has(id))
+    assert.equal(stretched.length, 1)
+    assert.ok((await set.sample(stretched[0])).channels[0].length / RATE < 16 + 64 * 60 / Math.min(bpm, 120) + 12)
+  }
+})
+
+test('a song that changes its tempo and its bars between the joins is heard as it is, and the next one lies on its last bars', async () => {
+  // Two goes from 126 to 100 in its bar 21, and has two bars of 3/4 after that.
+  const project = { bpm: [{ beat: 0, bpm: 126 }, { beat: 80, bpm: 126 }, { beat: 84, bpm: 100, ramp: true }], beats_per_bar: [{ bar: 0, beats: 4 }, { bar: 21, beats: 3 }, { bar: 23, beats: 4 }] }
+  const long = beatSeconds(84 + 6 + 36, project.bpm)
+  const two = { ...track('Two', 126, 32), tempos: project.bpm, meters: project.beats_per_bar }
+  const data = Float32Array.from({ length: Math.round((long + 0.5) * RATE) }, (_, i) => 0.2 * Math.sin(2 * Math.PI * 220 * i / RATE))
+  // A drum on every beat, wherever its tempo has it.
+  for (let beat = 0; beat < 126; beat++) {
+    const from = Math.round(beatSeconds(beat, project.bpm) * RATE)
+    for (let i = 0; i < 0.05 * RATE; i++) data[from + i] += Math.exp(-i / (0.01 * RATE)) * 0.4 * Math.sin(2 * Math.PI * 1000 * i / RATE)
+  }
+  const tracks = [track('One', 120, 24), two, track('Three', 100, 24)]
+  assert.equal(problem(tracks), undefined)
+  const { heard, own, set, project: made } = await afterSlide(tracks, [song(120, 24), data, song(100, 24)], 64 + 64, 0, 18 * RATE)
+  const from = RATE / 100 + 1
+  const off = peakDb(heard.subarray(from).map((v, i) => v - own[from + i]))
+  assert.ok(off < -100, `${off} dB from the original`)
+  // Three comes 94 beats after Two.
+  assert.ok(Math.abs(set.starts[2] - beatSeconds(64 + 94, made.bpm)) < 1e-9)
+  assert.ok(Math.abs(beatSeconds(64 + 126, made.bpm) - beatSeconds(64 + 94, made.bpm) - 32 * 0.6) < 1e-9)
+  // It need not be stretched: Two ends at its tempo.
+  assert.equal(made.clips.length, 4)
+
+  const moved = (bpm) => problem([tracks[0], { ...two, tempos: bpm }, tracks[2]])
+  assert.match(moved([{ beat: 0, bpm: 126 }, { beat: 16, bpm: 100 }]), /“Two” changes .* begins/)
+  assert.match(moved([{ beat: 0, bpm: 126 }, { beat: 110, bpm: 100 }]), /“Two” changes .* joins the next/)
+  assert.match(problem([tracks[0], { ...two, bars: 28 }, tracks[2]]), /“Two” changes .* joins the next/)
+  assert.match(problem([tracks[0], { ...two, kind: 2, bars: 21, tempos: [{ beat: 0, bpm: 126 }, { beat: 80, bpm: 126 }, { beat: 88, bpm: 100, ramp: true }] }, tracks[2]]), /“Two” changes .* ends/)
+})
+
 test('the basses change over at one moment, and both songs are loud beside it', async () => {
   const tone = (hz, bpm, bars) => Float32Array.from({ length: Math.round(bars * 240 / bpm * RATE) }, (_, i) => 0.2 * Math.sin(2 * Math.PI * hz * i / RATE))
   const tracks = [track('One', 120, 17, 1), track('Two', 120, 17)]
@@ -123,6 +196,10 @@ test('each song is heard from its first drum, wherever the cut lies', async () =
     const peak = all.subarray(start * RATE, (start + 0.05) * RATE).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
     assert.ok(peak > 0.3, `${peak} at ${start}`)
   }
+  // As a saved song this plan of 82 seconds would have 21 bars of 4/4 at 120, two of 3/4 at 60 and 8.5 of 4/4.
+  const project = { bpm: [{ beat: 0, bpm: 120 }, { beat: 84, bpm: 60 }], beats_per_bar: [{ bar: 0, beats: 4 }, { bar: 21, beats: 3 }, { bar: 23, beats: 4 }] }
+  const saved = songDetails(new TextEncoder().encode(JSON.stringify({ project })), set.plan)
+  assert.deepEqual([saved.bpm, saved.bars, saved.tempos, saved.meters], [120, 32, project.bpm, project.beats_per_bar])
 })
 
 test('the grid of a finished file: its tempo and where its first bar begins', async () => {
@@ -139,7 +216,7 @@ test('the grid of a finished file: its tempo and where its first bar begins', as
   }
 })
 
-test('keys that go together, songs that are too short, and songs without one tempo', () => {
+test('keys that go together, and songs that are too short', () => {
   const key = (tonic, scale) => ({ tonic, scale })
   assert.ok(keysFit(key(0, 0), key(9, 1)) && keysFit(key(0, 0), key(7, 0)) && keysFit(key(9, 1), key(4, 1)) && keysFit(null, key(1, 0)))
   assert.ok(!keysFit(key(0, 0), key(1, 0)) && !keysFit(key(0, 0), key(0, 1)))
@@ -147,7 +224,5 @@ test('keys that go together, songs that are too short, and songs without one tem
   assert.match(problem([track('One', 120, 8), track('Two', 126, 9)]), /“One” has 8 bars/)
   assert.match(problem([track('One', 120, 9), track('Two', 126, 16), track('Three', 126, 16)]), /“Two” has 16 bars/)
   assert.match(problem([track('One', 120, 9), { ...track('Two', 126, 9), beats: 3 }]), /3\/4/)
-  const json = (project) => new TextEncoder().encode(JSON.stringify({ project }))
-  assert.throws(() => songDetails(json({ bpm: [{ beat: 0, bpm: 100 }, { beat: 8, bpm: 120 }], beats_per_bar: 4 }), new Float64Array(20)), /changes its tempo/)
   assert.deepEqual([clock(0), clock(59.9999), clock(245), clock(3845)], ['0:00', '1:00', '4:05', '1:04:05'])
 })
