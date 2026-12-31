@@ -189,7 +189,9 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
     let choosing = job.action == .Choose
     let done = !job.answer.is_empty()
     let w = 422.0
-    let h = if choosing { 320.0 } else if job.preview { 191.0 } else if done { 278.0 } else { 158.0 }
+    // Only a split makes new recordings.
+    let lined = choosing && !c.line.is_empty()
+    let h = if choosing { if lined { 342.0 } else { 320.0 } } else if job.preview { 191.0 } else if done { 278.0 } else { 158.0 }
     let title = if job.action == .Harmony { "Find key and chords" } else { "Split into parts" }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("listen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -211,6 +213,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                         if off { v.describe(ui.DISABLED, "") }
                         line(mut v, hint, if off { "Centre and sides needs a stereo clip." } else { hint }, 11.0, 0, DIM_TEXT)
                     }
+                    if lined { line(mut v, "lined", "Each part gets the level line of this clip.", 11.0, 0, DIM_TEXT) }
                 } else if job.preview {
                     audition_parts(mut v)
                 } else if done {

@@ -58,7 +58,7 @@ priv fn cell_lane_rows(p: Project, take: Take, devices: [(u32, u32)]) -> Vec<([f
             }
             let xs: Vec<Point> = [Point { beat: l.period ?? 0.0, value: i.to_f64() }]
             xs.append_move(straightened(l.points))
-            rows.push(([(8 + 3 * (place - 1) + what).to_f64(), index.to_f64(), l.param.to_f64()], move xs))
+            rows.push(([(9 + 3 * (place - 1) + what).to_f64(), index.to_f64(), l.param.to_f64()], move xs))
         }
     }
     rows

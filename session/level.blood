@@ -6,6 +6,8 @@ namespace session
 
 /// Most points on the line of a clip.
 pub const MAX_LEVEL_POINTS: u64 = 32
+/// Most straight pieces of a line over a cell, as in the engine, which refuses a plan with more.
+priv const MAX_CELL_LINE: u64 = 128
 /// Highest level of a point, about +6 dB.
 pub const MAX_LEVEL: f64 = 2.0
 /// Least distance between two points, in seconds of the recording.
@@ -58,37 +60,33 @@ priv fn valid_line(line: [LevelPoint], length: f64) -> bool {
 }
 
 priv fn put_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
+    let .Some(c) = s.lined(id) else { return false }
     let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
-    valid_line(line, length) && edit_audio(mut s, id, { mut x => x.line = line.to_vec() })
+    if !valid_line(line, length) { return false }
+    let .Some(i) = cell_of(s.p, id) else { return edit_audio(mut s, id, { mut x => x.line = line.to_vec() }) }
+    let (row, track) = (s.p.cells[i].row, s.p.cells[i].track)
+    edit_sound(mut s, row, track, { mut x => x.line = line.to_vec() })
 }
 
-/// Gives an audio clip a new line, or none. False for any other clip, and for points that are out of order, too close, outside
-/// the recording or more than `MAX_LEVEL_POINTS`.
-pub fn Session.set_level_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
-    if c.line.view_of() == line { return true }
-    put_line(mut s, id, line)
+/// A clip of the song, or that of a cell as if it played once from beat 0, on track 0.
+pub fn Session.lined(s: Session, id: u32) -> Option<Clip> {
+    if s.clip(id) is .Some(c) { return .Some(c.to_owned()) }
+    if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { .Some(Clip { id, ..clip_of(x, 0, 0.0) }) } else { .None }
 }
 
-/// Adds a point to the line of an audio clip and returns its place on it. `.None` for any other clip, outside the recording,
-/// too close to another point, and when there are `MAX_LEVEL_POINTS`. On a bent line both parts keep their course.
-pub fn Session.add_level_point(mut s: Session, id: u32, at: f64, level: f64) -> Option<u64> {
-    let .Some(c) = s.clip(id) else { return .None }
-    if !at.is_finite() || !level.is_finite() { return .None }
+/// The line of a clip with one more point, and the place of that. On a bent line both parts keep their course.
+pub fn Clip.line_with(c: Clip, at: f64, level: f64) -> (Vec<LevelPoint>, u64) {
     let k = c.line.find_index({ x => x.at > at }) ?? c.line.len()
     let line = c.line[0..k].to_vec()
     let (left, right) = cut_bends(level_points(c.line), at)
     if k > 0 { line[k - 1].bend = left }
     line.push(LevelPoint { at, level: std.f64.clamp(level, 0.0, MAX_LEVEL), bend: right })
     line.append_move(c.line[k..].to_vec())
-    if put_line(mut s, id, line) { .Some(k) } else { .None }
+    (line, k)
 }
 
-/// Moves a point of the line. It stops at the points next to it, at the clip's edges and at the ends of the scale.
-pub fn Session.move_level_point(mut s: Session, id: u32, point: u64, at: f64, level: f64) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
-    if point >= c.line.len() || !at.is_finite() || !level.is_finite() { return false }
+/// The line of a clip with a point moved as far as it can go: to the points next to it, the clip's edges and the ends of the scale.
+pub fn Clip.line_moved(c: Clip, point: u64, at: f64, level: f64) -> Vec<LevelPoint> {
     let line = c.line.clone()
     let old = line[point].at
     let from = std.f64.min(old, c.offset)
@@ -96,21 +94,45 @@ pub fn Session.move_level_point(mut s: Session, id: u32, point: u64, at: f64, le
     if point > 0 { from = std.f64.max(from, line[point - 1].at + LEVEL_GAP_S) }
     if point + 1 < line.len() { to = std.f64.min(to, line[point + 1].at - LEVEL_GAP_S) }
     line[point] = LevelPoint { at: if from <= to { std.f64.clamp(at, from, to) } else { old }, level: std.f64.clamp(level, 0.0, MAX_LEVEL), bend: line[point].bend }
+    line
+}
+
+/// Gives an audio clip, in the song or in a cell, a new line, or none. False for any other clip, and for points that are out of
+/// order, too close, outside the recording or more than `MAX_LEVEL_POINTS`.
+pub fn Session.set_level_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
+    let .Some(c) = s.lined(id) else { return false }
+    if c.line.view_of() == line { return true }
     put_line(mut s, id, line)
 }
 
 /// Bends the line from a point to the next, or makes it straight with 0. False where it goes neither up nor down.
 pub fn Session.bend_level_line(mut s: Session, id: u32, point: u64, bend: f64) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
+    let .Some(c) = s.lined(id) else { return false }
     if point + 1 >= c.line.len() || !bend.is_finite() || c.line[point].level == c.line[point + 1].level { return false }
     let line = c.line.clone()
     line[point].bend = std.f64.clamp(bend, -1.0, 1.0)
     put_line(mut s, id, line)
 }
 
+/// Adds a point to the line of an audio clip, in the song or in a cell, and returns its place on it. `.None` for any other clip, outside the recording,
+/// too close to another point, and when there are `MAX_LEVEL_POINTS`.
+pub fn Session.add_level_point(mut s: Session, id: u32, at: f64, level: f64) -> Option<u64> {
+    let .Some(c) = s.lined(id) else { return .None }
+    if !at.is_finite() || !level.is_finite() { return .None }
+    let (line, k) = c.line_with(at, level)
+    if put_line(mut s, id, line) { .Some(k) } else { .None }
+}
+
+/// Moves a point of the line. It stops at the points next to it, at the clip's edges and at the ends of the scale.
+pub fn Session.move_level_point(mut s: Session, id: u32, point: u64, at: f64, level: f64) -> bool {
+    let .Some(c) = s.lined(id) else { return false }
+    if point >= c.line.len() || !at.is_finite() || !level.is_finite() { return false }
+    put_line(mut s, id, c.line_moved(point, at, level))
+}
+
 /// Takes a point off the line. The last one takes the line with it.
 pub fn Session.remove_level_point(mut s: Session, id: u32, point: u64) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
+    let .Some(c) = s.lined(id) else { return false }
     if point >= c.line.len() { return false }
     let line = [c.line[i] for i in 0..c.line.len() if i != point]
     if point > 0 {
@@ -162,10 +184,29 @@ priv fn moved_line(c: Clip, offset: f64, dur: f64) -> Vec<LevelPoint> {
     out
 }
 
+priv fn line_count(line: [LevelPoint]) -> u64 { if line.is_empty() { 0 } else { straight_count(level_points(line)) } }
+
 priv fn line_points(p: Project) -> u64 {
     let n: u64 = 0
-    for c in p.clips { n += if c.line.is_empty() { 0 } else { straight_count(level_points(c.line)) } }
+    for c in p.clips { n += line_count(c.line) }
+    for c in p.cells { if c.clip is .Some(x) { n += line_count(x.line) } }
     n
+}
+
+// The line over a round of a cell: beats or seconds from its beginning, as its length counts in the plan, and levels.
+priv fn cell_line(x: CellClip) -> Vec<(f64, f64)> {
+    let per_second = if x.tempo != 0.0 { x.tempo / 60.0 } else { 1.0 }
+    let whole = clip_of(x, 0, 0.0)
+    whole.line = window_line(whole)
+    let line = level_points(whole.straight_line())
+    // The engine takes no more. What matters least goes first.
+    let points = line.clone()
+    let most = BEND_ERROR
+    while points.len() > MAX_CELL_LINE {
+        points = thin_points(line, most)
+        most *= 1.2
+    }
+    [((p.beat - x.offset) * per_second, p.value) for p in points]
 }
 
 // The line of a clip between two times of the song, in seconds, with a point at both. `begin` is when the clip starts.

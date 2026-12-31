@@ -1,0 +1,114 @@
+/// Edit the joins of consecutive pieces of one recording in the clip detail.
+namespace app
+
+priv const MARK_LIMIT: str = "Each piece needs a steady tempo from 20 to 400 BPM and a speed from a quarter to four times the original."
+
+priv fn mark_zoom(m: Model, xs: [session.Clip]) -> f64 {
+    std.f64.max(1.0, m.w - DETAIL_X) / (xs[xs.len() - 1].end(m.bpm()) - xs[0].start)
+}
+
+priv fn near_join(xs: [session.Clip], beat: f64, zoom: f64) -> Option<u64> {
+    let best = 7.0
+    let index: Option<u64> = .None
+    for i in 1..xs.len() {
+        let gap = (xs[i].start - beat).abs() * zoom
+        if gap <= best { best = gap; index = .Some(i) }
+    }
+    index
+}
+
+/// A double click adds a mark. A second double click on the mark removes it.
+pub fn Model.edit_mark(mut m: Model, clip: u32, x: f64) -> bool {
+    let xs = m.song.beat_strip(clip)
+    if xs.is_empty() { return false }
+    let zoom = mark_zoom(m, xs)
+    let beat = if m.beat_marks { xs[0].start + (x - DETAIL_X) / zoom } else { m.detail_beat(x) }
+    if m.beat_marks && near_join(xs, beat, zoom) is .Some(i) {
+        if !m.song.beat_mark(xs[i - 1].id, xs[i].id, .None) { m.notice = MARK_LIMIT; return true }
+        m.picked = [xs[i - 1].id]
+        m.say("Removed the beat mark.")
+        return true
+    }
+    m.beat_marks = true
+    for c in xs {
+        if beat <= c.start || beat >= c.end(m.bpm()) { continue }
+        let at = beat
+        let gap = session.MAX_BEATS
+        for hit in m.song.clear_hits(c) {
+            if (hit - beat).abs() < gap { at = hit; gap = (hit - beat).abs() }
+        }
+        if m.song.put_beat_marks(c.id, [at], [at]) { m.notice = "Drag the mark to move the hit. Double-click it to remove it." }
+        else { m.notice = "Place the mark outside fades and away from the ends." }
+        break
+    }
+    true
+}
+
+/// The gesture has already restored the original pieces, even after the pointer crosses a neighbour.
+pub fn Model.drag_mark(mut m: Model, clip: u32, d: Drag, t: Touch) {
+    let xs = m.song.beat_strip(clip)
+    if xs.len() < 2 { return }
+    let zoom = mark_zoom(m, xs)
+    let .Some(i) = near_join(xs, xs[0].start + (d.x - DETAIL_X) / zoom, zoom) else { return }
+    let beat = m.snapped(xs[i].start + (t.x - d.x) / zoom, t.alt)
+    if !m.song.beat_mark(xs[i - 1].id, xs[i].id, .Some(beat)) { m.notice = MARK_LIMIT }
+}
+
+priv fn nearly_as_long(a: f64, b: f64) -> bool { a > 0.0 && b > 0.0 && a <= 2.0 * b && b <= 2.0 * a }
+
+// The hits that get a mark, with where they go. Of those nearest to one line only the closest moves, and none that would play
+// what lies before or after it at less than half or more than twice its speed. The others go along between the marks.
+priv fn hit_moves(clip: (f64, f64), hits: [(f64, f64)], amount: f64) -> Vec<(f64, f64)> {
+    let kept: Vec<(f64, f64)> = []
+    for i in 0..hits.len() {
+        let (hit, line) = hits[i]
+        if hits.any({ x => x.1 == line && (x.0 - line).abs() < (hit - line).abs() }) { continue }
+        let to = hit + (line - hit) * amount
+        let last = if kept.is_empty() { (clip.0, clip.0) } else { kept[kept.len() - 1] }
+        if nearly_as_long(hit - last.0, to - last.1) && nearly_as_long(clip.1 - hit, clip.1 - to) { kept.push((hit, to)) }
+    }
+    kept
+}
+
+/// Keep the split points in source order and move their joins together as one undo step.
+pub fn Model.mark_hits(mut m: Model, amount: u32) {
+    let .Some(id) = m.detail_clip() else { m.say("Select a recording first."); return }
+    let xs = m.song.beat_strip(id)
+    if amount == 0 && m.beat_marks { m.beat_marks = false; return }
+    if xs.is_empty() { m.say("Select an unlinked recording without takes."); return }
+    if amount == 0 { m.beat_marks = !m.beat_marks; return }
+    let .Some(c) = m.song.clip(id) else { return }
+    let hits = m.song.clear_hits(c)
+    if hits.is_empty() { m.say("No clear hits in this piece."); return }
+    if hits.len() > 256 { m.say("Split the clip first to move at most 256 hits at once."); return }
+    let grid = m.lines()
+    let moves = hit_moves((c.start, c.end(m.bpm())), [(hit, grid.near(hit)) for hit in hits], amount.to_f64() / 100.0)
+    if moves.is_empty() { m.say("The hits are too close together for this grid. Choose a finer one."); return }
+    let (from, to) = ([x.0 for x in moves], [x.1 for x in moves])
+    if !m.song.put_beat_marks(id, from.view_of(), to.view_of()) { m.notice = MARK_LIMIT; return }
+    m.beat_marks = true
+    m.say("Moved the hits ${amount}% towards the grid.")
+}
+
+/// Draw every piece in the same time scale. Its own speed maps the waveform columns to the source.
+pub fn paint_marks(mut v: ui.View<Msg>, m: Model, id: u32, ink: ui.Color) -> bool {
+    let xs = m.song.beat_strip(id)
+    if xs.is_empty() { return false }
+    let zoom = mark_zoom(m, xs)
+    let h = DETAIL_H - 1.0
+    let peaks: Vec<session.Peak> = []
+    let end = xs[xs.len() - 1].end(m.bpm())
+    for (beat, named) in ruler_lines(m.song.project().beats_per_bar, zoom, xs[0].start, end) {
+        if beat >= xs[0].start { block(mut v, (beat - xs[0].start) * zoom, 0.0, 1.0, h, if named { rgb(RULE) } else { rgb(SOFT_RULE) }) }
+    }
+    for c in xs {
+        let x = (c.start - xs[0].start) * zoom
+        let n = (c.end(m.bpm()) - c.start) * zoom
+        paint_wave(mut v, m, c, x, n.to_u64(), c.start, zoom, h / 2.0, h / 2.0 - 10.0, ink, mut peaks)
+        if c.id != xs[0].id {
+            block(mut v, x - 1.0, 0.0, 2.0, h, rgb(TEXT))
+            block(mut v, x - 4.0, 0.0, 8.0, 8.0, rgb(TEXT))
+        }
+    }
+    true
+}
