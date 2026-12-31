@@ -132,6 +132,26 @@ cancel. Double-clicking a note opens **Pitch**.
 With several notes selected, changing pitch or start moves them together.
 Typing a length or velocity gives them all that value.
 
+## Find wrong notes
+
+Imported and recorded notes often hold mistakes that are hard to see. Right-click a note clip and choose
+**Notes › Check the notes…**, or find it with **Ctrl+K**. Choose **Clip**, **Track** or **Song** at the top.
+
+| Kind | What it lists |
+| --- | --- |
+| Doubles | Two notes on one key at almost the same time |
+| Overlaps on one key | A note that still sounds when the next one on its key begins |
+| Tiny notes | Notes shorter than 15 ms, but not drums |
+| Without a sound | Notes on keys that the instrument, or the tuning of the song, leaves silent |
+| Nearly silent | A velocity of 5 or less |
+| Off the beat | A few notes beside the beat, where nearly all others are on it |
+| Outside key or chord | Notes outside the key of the song, or long ones that rub against its [chord](chords.md) |
+
+Click a kind, then a note. The note editor opens at that note and plays it.
+
+**Repair** takes out doubles and tiny notes and ends overlaps, all in one undo step. The other kinds are only
+shown, because they can be right. Choose **Is meant so** for those, and they stay out of the list while the clip is open.
+
 ## Set the timing and key
 
 Open the grid menu beside **Draw**. Choose quarters, eighths, sixteenths or
@@ -200,6 +220,27 @@ what you play, before any instrument. The clips keep all their notes.
 
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a loop, or of a clip in the launcher, plays the same notes.
+
+## Strum chords and play like a person
+
+Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes
+small differences in time, strength and length. The notes in your clips stay as they are.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Human touch**.
+2. Set **Strum**, the time from the first to the last note of a chord. At 0 the notes start together.
+3. Choose a **Stroke**: **Upwards** from the lowest note, **Downwards** from the highest, or **In turn**.
+4. **Getting faster** brings the later notes closer together. **Getting louder** lets a strum begin softer, or end softer below 0.
+
+These settings make the small differences:
+
+- **Later by chance**, **Strength by chance** and **Length by chance** say how much a note may differ. Notes only come later, never
+  earlier, because a key that you play live cannot sound before you press it.
+- **Softer left hand** makes every second hit on the same key softer, as with drums and shakers. After a rest of more than a beat
+  the right hand begins again.
+- **Seed** picks other differences. With the same one, a song sounds the same each time you play or export it.
+
+Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
+ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
 
 ## Swing, or the feel of another clip
 

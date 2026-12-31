@@ -61,6 +61,7 @@ pub enum ExportAct {
     /// Save the song as a DAWproject archive.
     Dawproject { on: bool }
     ToggleDawprojectInstruments
+    ToggleDawprojectReplace
     ToggleEffects
     ToggleGroups
     Start
@@ -90,6 +91,8 @@ pub struct ExportState {
     pub dawproject: bool = false
     /// Export instrument tracks as audio beside their notes in DAWproject.
     pub dawproject_instruments: bool = false
+    /// Replace note clips with rendered audio instead of keeping both in DAWproject.
+    pub dawproject_replace: bool = false
     /// Leaves the effects out of the tracks.
     pub plain: bool = false
     /// Adds a file for each group.
@@ -355,7 +358,10 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 m.export_ui.run = .Running
                 m.export_ui.progress = 0.0
                 m.export_ui.note = "Preparing DAWproject…"
-                m.ask(EFF_DAWPROJECT_EXPORT, if m.export_ui.dawproject_instruments { 1.0 } else { 0.0 })
+                let mode = if !m.export_ui.dawproject_instruments { 0.0 }
+                    else if m.export_ui.dawproject_replace { 2.0 }
+                    else { 1.0 }
+                m.ask(EFF_DAWPROJECT_EXPORT, mode)
                 return
             }
             let (start_s, end_s) = m.export_bounds_s()
@@ -418,6 +424,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
                 .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
+                .ToggleDawprojectReplace => { m.export_ui.dawproject_replace = !m.export_ui.dawproject_replace }
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
                 .TogglePlace => { m.export_ui.no_place = !m.export_ui.no_place }
@@ -784,7 +791,10 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             if e.dawproject {
                 v.row("dawproj-opts", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "Instruments", px(LABEL_W), px(16.0), label_style)
-                    export_toggle(mut v, "inst-audio", "Export audio beside notes", e.dawproject_instruments, running, 180.0, Msg.ExportAct { act: .ToggleDawprojectInstruments })
+                    export_toggle(mut v, "inst-audio", "Also as sound", e.dawproject_instruments, running, 118.0, Msg.ExportAct { act: .ToggleDawprojectInstruments })
+                    if e.dawproject_instruments {
+                        export_toggle(mut v, "inst-replace", "Replace notes", e.dawproject_replace, running, 112.0, Msg.ExportAct { act: .ToggleDawprojectReplace })
+                    }
                 }
             }
             if e.stems {

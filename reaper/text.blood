@@ -10,7 +10,10 @@ priv fn field(bytes: [u8]) -> str fails { Refused } {
     std.text.from_utf8_slice(bytes) catch { std.Malformed => fail refuse("the project text is not UTF-8") }
 }
 
-priv fn words(line: [u8]) -> Vec<str> fails { Refused } {
+priv fn words(line: [u8]) -> Vec<str> fails { Refused } { split_line(line, false)? }
+
+// The settings of a plug-in are base64, where two slashes begin no comment: with `data`, only fields count.
+priv fn split_line(line: [u8], data: bool) -> Vec<str> fails { Refused } {
     let end = line.len()
     if end > 0 && line[end - 1] == '\n' { end -= 1 }
     if end > 0 && line[end - 1] == '\r' { end -= 1 }
@@ -21,7 +24,7 @@ priv fn words(line: [u8]) -> Vec<str> fails { Refused } {
     let out: Vec<str> = []
     while at < end {
         if space(line[at]) { at += 1; continue }
-        if out.is_empty() {
+        if out.is_empty() && !data {
             if line[at] == ';' || line[at] == '#' || (line[at] == '/' && at + 1 < end && line[at + 1] == '/') {
                 let _ = field(line[at..end])?
                 return []
