@@ -151,7 +151,7 @@ priv fn build_abc(mut m: Model, a: AbcImport) {
     let .Some(t) = a.tune else { return }
     if m.taking() { m.notice = stop_first("import a tune"); return }
     let song = t.song.clone()
-    for i in 0..song.tracks.len() { song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: TUNE_SOUND }) }
+    for i in 0..song.tracks.len() { if song.tracks[i].channel != DRUM_CHANNEL { song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: TUNE_SOUND }) } }
     if a.play { for x in accompany(t, a.chords) { song.tracks.push(x.clone()) } }
     let key: Option<session.SongKey> = .None
     if t.key is .Some(k) { key = .Some(abc_key(k)) }
@@ -253,7 +253,7 @@ priv fn ask_abc(move msg: AbcMsg) -> Msg { Msg.Abc { msg: move msg } }
 // Two columns: what it is, and what comes in. The last ones are what is left out.
 priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for x in t.song.tracks { out.push((x.name.clone(), "${general_name(TUNE_SOUND)}, ${counted(x.notes.len(), "note")}")) }
+    for x in t.song.tracks { out.push((x.name.clone(), "${if x.channel == DRUM_CHANNEL { "Drums" } else { general_name(TUNE_SOUND) }}, ${counted(x.notes.len(), "note")}")) }
     if !a.chords.is_empty() {
         let over = if m.song.chords().is_empty() { "" } else { ", if the song has none there" }
         out.push(("Chord track", "${counted(a.chords.len(), "chord")}$over"))

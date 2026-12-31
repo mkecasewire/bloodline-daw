@@ -25,6 +25,10 @@ priv const STRINGS: u64 = 64
 priv const STEP: f64 = 0.0416666666666667
 priv const VIBRATO_BEATS: f64 = 0.3333333333333333
 priv const VIBRATO_DEPTH: f64 = 0.25
+// How long a strum takes if the file does not say it, in beats.
+priv const STRUM: f64 = 0.0625
+// The longest of the quick notes in an ornament, in beats.
+priv const ORNAMENT_STEP: f64 = 0.125
 priv const TINY: f64 = 0.000001
 
 /// Why a file could not be read, as a sentence for the user.
@@ -54,6 +58,8 @@ pub struct Bar {
     part: str = ""
     signs: u32 = 0
     feel: u32 = 0
+    // Sharps of the key, or flats below 0.
+    sharps: i32 = 0
 }
 
 /// A written note. `at` counts from the start of its bar; before 0 it is a grace note.
@@ -74,6 +80,12 @@ priv struct Hit {
     // The time from stroke to stroke of a trill or fast picking, or 0, and the key of every second stroke.
     rapid: f64 = 0.0
     other: i32 = 0
+    // How much later a strum reaches its string.
+    late: f64 = 0.0
+    // The place of its ornament in `ORNAMENTS`, or 0, and the semitones to the notes above and below it.
+    ornament: u64 = 0
+    above: i32 = 0
+    below: i32 = 0
     // Its bend within `Part.points`.
     bend: u64 = 0
     bends: u64 = 0
@@ -249,7 +261,7 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
             let x = hits[h]
             let gate = x.length / x.whole
             if x.rapid > 0.0 { x.length = x.whole }
-            let at = std.f64.max(0.0, start + x.at)
+            let at = std.f64.max(0.0, start + x.at + x.late)
             let end = start + x.at + x.length
             // A voice with more beats than the bar has stops at its end.
             if start + x.at >= after - TINY || end <= at + TINY { continue }
@@ -282,6 +294,16 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
                     at += (n - 1).to_f64() * x.rapid
                     if n % 2 == 0 { x.key = x.other }
                     long = if x.ring { after - at } else { (end - at) * gate }
+                } else if x.ornament > 0 {
+                    let quick: Vec<i32> = match x.ornament { 1 => [x.above, 0, x.below], 2 => [x.below, 0, x.above], 3 => [0, x.above], _ => [0, x.below] }
+                    let brief = std.f64.min(ORNAMENT_STEP, (end - at) / (quick.len() + 1).to_f64())
+                    for by in quick {
+                        if room.notes < 2 { break }
+                        room.notes -= 1
+                        t.notes.push(midi.Note { start: at, length: std.f64.max(brief, 0.01), pitch: std.num.clamp(x.key + by, 0, 127).to_u8(), velocity })
+                        at += brief
+                        long -= brief
+                    }
                 }
                 room.notes -= 1
                 last[x.string] = .Some(t.notes.len())
@@ -405,6 +427,18 @@ priv fn set_strokes(mut x: Hit, rapid: f64, other: i32) -> bool {
     x.rapid = rapid
     x.other = other
     true
+}
+
+/// Has the notes from `from` on that begin at a beat sound one string after the other. The last one comes `time` later, but not after half
+/// the note. A tied note sounds already.
+priv fn strum(mut hits: Vec<Hit>, from: u64, at: f64, time: f64, rising: bool) {
+    let places: Vec<u64> = [k for k in from..hits.len() if hits[k].at == at && !hits[k].tie]
+    if places.len() < 2 { return }
+    let half: f64 = std.f64.INFINITY
+    for k in places { half = std.f64.min(half, hits[k].length / 2.0) }
+    let step = std.f64.min(time, half) / (places.len() - 1).to_f64()
+    places.sort_by { a, b => if rising { hits[a].string.cmp(hits[b].string) } else { hits[b].string.cmp(hits[a].string) } }
+    for i in 0..places.len() { hits[places[i]].late = step * i.to_f64() }
 }
 
 /// Semitones above the open string of the natural harmonic at a fret.
