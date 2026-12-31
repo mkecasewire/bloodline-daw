@@ -53,7 +53,7 @@ fn Model.open_bloodsynth(m: Model) -> Option<(Dock, u32)> {
 }
 
 // Between two sounds of a lane the nearer one is heard.
-priv fn Model.bloodsynth_sound(m: Model, x: session.Device) -> u32 {
+fn Model.bloodsynth_sound(m: Model, x: session.Device) -> u32 {
     std.f64.clamp(std.f64.round(m.value_now(x, catalog.BLOODSYNTH_SOUND)), 0.0, catalog.BLOODSYNTH_SOUNDS.len().to_f64() - 1.0).to_u32()
 }
 
