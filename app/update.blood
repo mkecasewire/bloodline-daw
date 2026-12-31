@@ -582,6 +582,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
+        .MuteClips => m.mute_clips()
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()

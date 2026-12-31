@@ -129,9 +129,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "", "Duplicate", "Duplicate the selection")
     (.Clip, "", "Delete", "Delete the selection")
     (.Clip, "Edit", "Rename", "Rename clip")
+    (.Clip, "Edit", "Mute", "Mute clips, or let them sound again")
     (.Clip, "Edit", "Duplicate linked", "Duplicate linked")
     (.Clip, "Edit", "Make independent", "Make linked clips independent")
-    (.Clip, "Edit", "Repeat…", "Repeat the selection…")
     (.Clip, "Edit", "Join", "Join clips")
     (.Clip, "Edit", "Crossfade", "Crossfade, or remove the crossfade")
     (.Clip, "Edit", "Bounce in place", "Bounce in place")
@@ -165,7 +165,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Turn upside down…", "Turn upside down…")
     (.Clip, "Edit audio", "Turn into drums…", "Turn into drums…")
     (.Clip, "Time", "Loop selection", "Loop selection")
-    (.Clip, "Time", "Beats…", "Beats…")
     (.Clip, "Time", "Groove…", "Groove…")
     (.Clip, "Time", "Line up", "Line up")
     (.Clip, "Time", "Split", "Split clips")
@@ -176,12 +175,14 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
+    (.Clip, "Time", "Repeat…", "Repeat the selection…")
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Stretch", "Full", "Stretch: Full")
     (.Clip, "Stretch", "Drums", "Stretch: Drums")
     (.Clip, "Stretch", "Voice", "Stretch: Voice")
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
+    (.Clip, "Stretch", "Beats…", "Beats…")
     (.Clip, "Stretch", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Stretch", "Correct pitch…", "Correct pitch…")
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
@@ -269,6 +270,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
     (.Cell, "Row and track", "Next and tempo…", "Launcher: Row: next and tempo…")
     (.Cell, "Row and track", "Add row", "Launcher: Add row")
+    (.Cell, "Row and track", "Rename row", "Launcher: Rename row")
     (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
@@ -279,12 +281,12 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
     (.Cell, "Edit", "Rename", "Launcher: Rename the cell")
-    (.Cell, "Edit", "Rename row", "Launcher: Rename row")
     (.Cell, "Edit", "Duplicate row", "Launcher: Duplicate row")
     (.Cell, "Edit", "Move row up", "Launcher: Move row up")
     (.Cell, "Edit", "Move row down", "Launcher: Move row down")
     (.Cell, "Edit", "Listen first", "Launcher: Listen first to the cell")
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
+    (.Cell, "Edit", "Mute", "Launcher: Mute the cell, or let it sound again")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
     (.Cell, "Edit", "Assign to a controller…", "Launcher: Assign to a controller…")
@@ -381,6 +383,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Rename" => if count != 1 && m.picked_box().is_none() { e.why = "Select one clip first." }
         "Put into a box" => if m.picked_box().is_some() { e.label = "Take the box away" } else if count < 2 { e.why = "Select two or more clips first." }
         "Make independent" => if e.why.is_empty() && !m.has_link(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() }) { e.why = "Select a clip with linked copies first." }
+        "Mute" => if m.clips_muted() { e.label = "Unmute" }
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
@@ -454,8 +457,9 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     let noted = if clip is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
     if place.is_none() { if e.label != "Add row" { e.why = "Add a row and a track first." }; return }
     if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
+    if e.label == "Mute" && m.clips_muted() { e.label = "Unmute" }
     match e.label {
-        "Launch" | "Details…" | "What follows…" | "Rename" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Launch" | "Details…" | "What follows…" | "Rename" | "Mute" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
         "Paste onto the track" => if m.desk.held.is_empty() { e.why = NOTHING_HELD }
         "Make independent" => if !(clip is .Some(id) && m.has_link([id])) { e.why = "This cell has no linked copies." }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
