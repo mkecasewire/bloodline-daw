@@ -288,8 +288,9 @@ top to bottom, and always before the effects on the sound.
 Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
 and VST3 instruments play the same pattern.
 
-- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
-  there too.
+- **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
+  with the instrument of the track, over two chords in the key of the song, before you choose it. They fit any chord you
+  hold, because they play only its notes. Your own can be kept there too, under **My patterns**.
 - **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
   keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
   key above the last one. Drag to draw a line.
