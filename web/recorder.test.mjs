@@ -733,6 +733,20 @@ test('refuses to record when it cannot', async () => {
   await assert.rejects(recorder.inputs(), /secure address/)
 })
 
+test('a secure page without microphone support offers to import a recording', async (t) => {
+  globalThis.isSecureContext = true
+  t.after(() => { delete globalThis.isSecureContext })
+  const help = /microphone.*Import audio/
+  refuse = new DOMException('', 'NotSupportedError')
+  await assert.rejects(recorder.open(), help)
+  navigator.mediaDevices = {}
+  await assert.rejects(recorder.open(), help)
+  assert.deepEqual(await recorder.inputs(), [])
+  navigator.mediaDevices = undefined
+  await assert.rejects(recorder.open(), help)
+  await assert.rejects(recorder.inputs(), help)
+})
+
 test('closing while the browser asks for permission lets go of the input', async () => {
   const opening = recorder.open()
   recorder.close()
