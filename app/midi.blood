@@ -21,7 +21,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
         .Ok(d) => move d.song
         .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
     }
-    place_read_song(mut m, name, move song, [], x, y)
+    m.bring_song(name, move song, x, y)
 }
 
 /// Ends what is under way before notes come in. False if they cannot now.
@@ -44,11 +44,11 @@ fn place_read_song(mut m: Model, name: str, move read: midi.Song, lost_before: [
 /// Adds the parts of a song as `import_midi` does. `fingers` are the curves its notes name, `words` are its lyrics, `key` is for a project without clips and without
 /// a key, `chords` are its chord symbols, and `left_out` is what the reader of the file did not keep.
 fn Model.place_song(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, key: Option<session.SongKey>, chords: [session.SongChord], move left_out: Vec<str>, x: f64, y: f64) -> bool {
-    m.place_sung(name, song, fingers, words, [], key, chords, move left_out, x, y)
+    m.place_sung(name, song, fingers, words, [], false, key, chords, move left_out, x, y)
 }
 
-/// The same with lines for the lyrics, in beats from the start of the song, in the same undo step.
-fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, lines: [session.LyricLine], key: Option<session.SongKey>, chords: [session.SongChord], move left_out: Vec<str>, x: f64, y: f64) -> bool {
+/// The same with lines for the lyrics, in beats from the start of the song, in the same undo step. Only with `replace` do they take the place of others.
+fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, lines: [session.LyricLine], replace: bool, key: Option<session.SongKey>, chords: [session.SongChord], move left_out: Vec<str>, x: f64, y: f64) -> bool {
     let parts = sound_parts(song)
     if parts.is_empty() { m.notice = "$name was not imported: it has no notes."; return false }
 
@@ -89,7 +89,7 @@ fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
         m.notice = "$name was not imported: there is no room for it in the project."
         return false
     }
-    place_lines(mut m, lines, at, mut left_out)
+    place_lines(mut m, lines, replace, at, mut left_out)
     m.song.commit()
 
     if made.len() < parts.len() { left_out.push("${counted(parts.len() - made.len(), "part")} without room") }
@@ -356,6 +356,7 @@ pub fn Model.chance_note(m: Model, scope: MidiScope) -> str {
 pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
     let song = spread_fingers(m.song, m.midi_song(scope, false))
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
+    let words = if scope is .Song { m.write_words(mut song) } else { "" }
     match midi.write(song) {
         .Ok(file) => {
             m.notice = m.chance_note(scope)
@@ -363,6 +364,7 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
             if file.repairs.view_of().any({ r => r == .Overlap }) {
                 m.notice = "Some notes were shortened: a MIDI file has 16 channels, and tracks that share one also share its keys."
             }
+            m.notice = "${m.notice}$words".trim().clone()
             m.midi_file = move file.bytes
             m.ask(SAVE_MIDI, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })
         }

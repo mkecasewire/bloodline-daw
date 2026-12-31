@@ -3511,6 +3511,9 @@ shares tracks, instruments, mixer, tempos and named parts with MIDI files (`plac
   drawn together, and slides under clips that follow the tempo become steps with every beat within 5 ms.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
+- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `word_lines` joins the syllables of one
+  track to lines. `Song.lyrics` has the syllables, which are Latin-1 (with the letters of Windows) unless all of them are UTF-8. `app/midi_words.blood`
+  makes them the lyrics of the song, asks first if it has some, and exports lines that have a time as one lyric event each.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
 - `app/midi_fingers.blood` reads and writes MPE: a source track that begins with the announcement of a zone (registered parameter 6) and has

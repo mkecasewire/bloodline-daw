@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
+  so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).

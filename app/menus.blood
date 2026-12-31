@@ -113,6 +113,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
+        .Karaoke => if m.karaoke is .Some(x) { draw_karaoke(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)

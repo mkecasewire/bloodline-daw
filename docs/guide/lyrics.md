@@ -43,7 +43,7 @@ during a take, but words and times cannot be changed until you stop. Press **Esc
 ## Open and save files
 
 **Import…** opens an `.lrc` or `.srt` file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. The buttons beside **Save as** make a file. They are also in the **Export…** window.
+the song, and **Undo** brings the old ones back. Karaoke files come in [with their notes](#sing-to-a-karaoke-file). The buttons beside **Save as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |
@@ -51,8 +51,19 @@ the song, and **Undo** brings the old ones back. The buttons beside **Save as** 
 | **SRT** | Subtitles for a video. Only lines with a time are in it. If the song has a [video](files.md), times count from its first picture. |
 | **Text** | Reading and playing along. The [chords of the song](chords.md) stand above the words, about where they change. |
 
+## Sing to a karaoke file
+
+A `.kar` file is a MIDI file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
+tracks, and the words become the lyrics, line by line, with their times. Ordinary `.mid` files with words work the same way.
+[Import MIDI](app)
+
+- If the song has lyrics already, a preview shows what is in the file. The song keeps its own words unless you tick **Replace the words**.
+- Some files have words but do not say where a line ends. Then lines end after about 40 letters or in a rest.
+- If a file has other words for a second singer, you get those of the part that has the most. The line at the bottom says so.
+- **Save and send › Export MIDI** puts the words into the file of the whole song. A line without a time stays out.
+
 ## Good to know
 
 - Times belong to whole lines. A file with a time for every single word opens, but those times stay in the text as they are.
-- Files must be in UTF-8, which nearly all programs write. Others are refused, and nothing changes.
+- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write. Others are refused, and nothing changes.
 - Lyrics are plain text. Bold or colours in a subtitle file show as the signs they are written with.
