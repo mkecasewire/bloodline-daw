@@ -99,6 +99,9 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     if m.dock is .Some(d) && d.instrument && m.plugin_runs(d.device) {
         all.push(Command { name: "Plugin outputs…", msg: .Plugin { msg: .Outputs { device: d.device } } })
     }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.plugin is .Some(p) && !p.vst2 && plugin_format(p.id) == "VST3" {
+        all.push(Command { name: "Save the sound as a file", msg: .Plugin { msg: .SaveFile { device: d.device } }, words: "vstpreset" })
+    }
     all.append_move(track_commands(id))
     all.append_move(macro_commands(m, id))
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
@@ -364,8 +367,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
+        Command { name: "Track colours: Usual", msg: .UseTheme { theme: 9 } },
+        Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
+        Command { name: "Plugin list…", msg: .PluginList, words: "failures crashes formats" },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "My sounds…", msg: .MySound { msg: .ShowAll } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
@@ -660,6 +666,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
         Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Track, track: true },
+        Command { name: "Sing along…", msg: .Sing { id }, needs: .Track, track: true },
         Command { name: "Put track on side A of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.A) } }, needs: .Track, track: true },
         Command { name: "Put track on side B of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.B) } }, needs: .Track, track: true },
         Command { name: "Take track off the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .None } }, needs: .Track, track: true },
