@@ -917,6 +917,7 @@ const CALLS = {
     app_space: ['h', 'json'],
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
+    app_move_songs: ['h', 'channel'],
     app_song_name: ['h', 'out8'],
     app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],

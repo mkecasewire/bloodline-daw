@@ -51,3 +51,6 @@ export async function besideProject(project, companion, wanted) {
     if (file) return { ...file, webkitRelativePath: name }
   }))
 }
+
+// Set this to the HTTPS release page when the installer is available.
+export const download = null

@@ -1056,6 +1056,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
+  choose what to bring back. See [Saving and backups](storage.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list

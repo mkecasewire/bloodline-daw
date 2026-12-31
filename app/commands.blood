@@ -88,6 +88,7 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 /// The table with the commands for tracks aimed at one of them.
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
+    if m.move_songs != .Off { all.push(Command { name: m.move_songs.label(), msg: .Song { action: .MoveSongs } }) }
     all.append_move(tour_commands())
     if m.ideas.open { idea_commands(mut all, m.ideas) }
     if m.prefs.settings_kept { all.push(Command { name: "Go back to the settings from before a file…", msg: .SettingsBack }) }

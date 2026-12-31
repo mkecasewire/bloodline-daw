@@ -76,6 +76,18 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Move songs to the installed program
+
+1. Open the project menu in the browser where you made the songs. Under **Other programs**, choose **Move to the Bloodline app…**
+   and **Back up**. This takes earlier versions and available plugin sound along. If there is no download link yet,
+   use **Project › Back up all songs…** and tick both choices as described above. Your songs stay in the browser.
+2. In the installed program choose **Bring songs from your browser…** on the empty screen or under **Other programs**
+   in the project menu. Backups in Downloads appear newest first. Open one to take all its parts together.
+   If you saved it elsewhere, choose all its files together. Check for missing files before going on.
+3. Tick what you want and choose **Bring back**. Settings can include your shortcuts, grooves and lists of key names.
+   Repeat for each web address where you have songs. Songs with names already here start unticked. If two different
+   songs have the same name, tick the second one and choose **Keep both**.
+
 ## Take your settings to another computer
 
 Shortcuts, colours and the like belong to one browser. Take them along in a file.

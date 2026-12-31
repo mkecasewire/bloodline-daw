@@ -35,12 +35,13 @@ pub struct Songs {
 
 /// Controls of the songs panel.
 pub enum SongAction {
-    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp
+    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp, MoveSongs
     Filter { change: ui.FieldChange }, Clear, Take { id: u64 }
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
 pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .MoveSongs { m.move_songs_request(); return }
     if action is .BackUp {
         m.menu = .None
         m.ask(BACK_UP, 0.0)
@@ -95,7 +96,7 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Ask { id } => if id != open { m.songs.asking = .Delete { id } }
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
-        .Show | .BackUp => ()
+        .Show | .BackUp | .MoveSongs => ()
     }
 }
 

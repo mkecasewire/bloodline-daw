@@ -350,7 +350,9 @@ pub fn entries(m: Model) -> Vec<Entry> {
     let id = if m.menu is .Track { id } { id } else if kind is .Cell && m.cursor_place() is .Some(p) { p.track } else { chosen_track(m) ?? 0 }
     let all = commands_on(m, id)
     let out: Vec<Entry> = []
-    for (of, group, label, name) in menu_places() {
+    let places = menu_places()
+    if kind is .Project && m.move_songs != .Off { places.push((.Project, "Other programs", m.move_songs.label(), m.move_songs.label())) }
+    for (of, group, label, name) in places {
         if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
         for c in all {
             if c.name != name { continue }
