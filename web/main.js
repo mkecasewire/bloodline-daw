@@ -54,7 +54,7 @@ import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
-import { isArdour, joined, readArdour } from './ardour.js'
+import { isArdour, joined, readArdour, withMidi } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -307,6 +307,7 @@ const EFFECT = {
   midiIn: 332,
   groove: 279,
   keyNames: 306,
+  keepLoop: 354,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -1122,6 +1123,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('pencil', new URL('./pencil-worker.js', import.meta.url), true)
+clipJobs.register('cover', new URL('./cover-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
@@ -2302,6 +2304,7 @@ function perform(effect, argument) {
     case EFFECT.findBeats: return beats.find(argument)
     case EFFECT.hearBeats: return beats.hear(argument)
     case EFFECT.adaptBeats: return beats.adapt(argument)
+    case EFFECT.keepLoop: return keepLoop(argument).catch((error) => show(`The loop was not kept: ${error.message}.`))
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
@@ -3006,7 +3009,7 @@ const gaps = createGapLog()
 const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -3043,6 +3046,7 @@ function onState(state) {
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
+  lend(exports, [loops], (ptr, length) => exports.app_loops(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
   if (hasNews(state)) ui.wake()
 }
@@ -3075,6 +3079,20 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
     throw error
   }
   return id
+}
+
+/** Puts what a looper plays into the song. For 0 it only gets the sound ready. */
+async function keepLoop(device) {
+  const sample = await audio.readLoop(device)
+  if (!device) return
+  if (!sample) throw Error('it is gone or changed meanwhile. Try again')
+  const id = await importSample('Loop', sample)
+  if (!ui.exports.app_loop_kept(ui.handle, device, id)) {
+    ui.exports.app_import_cancel(ui.handle, id)
+    throw Error('there is no room for it, or a recording is running')
+  }
+  await store.putSample(id, sample)
+  ui.wake()
 }
 
 function addSteps({ steps, bars, meter, swing, grid }) {
@@ -3825,7 +3843,7 @@ function chooseReaperFiles(add, folder, open = openReaper) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(() => add ? addReaperAudio(files) : open(files))
+    if (files.length) enqueue(() => add ? addReaperFiles(files) : open(files))
   }
   input.click()
 }
@@ -3863,16 +3881,33 @@ async function openArdour(selection) {
   status('Reading Ardour session…')
   const { exports, handle } = ui
   try {
-    const { name, bytes, midi, files } = await readArdour(selection)
+    const { files, ...session } = await readArdour(selection)
     status('')
-    const encode = (text) => new TextEncoder().encode(text)
-    if (lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))) {
+    if (previewArdour(session)) {
       const rights = pull(exports, Uint8Array, (ptr, size) => exports.app_ardour_rights(handle, ptr, size))
-      showReaper(name, files, JSON.parse(new TextDecoder().decode(rights)))
+      showReaper(session.name, files, JSON.parse(new TextDecoder().decode(rights)))
+      reaperSet.session = session
     } else ui.wake()
   } finally {
     status('')
   }
+}
+
+function previewArdour({ name, bytes, midi }) {
+  const { exports, handle } = ui
+  const encode = (text) => new TextEncoder().encode(text)
+  return lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))
+}
+
+/** Files that the user adds to the preview. New MIDI files belong to the session itself, so the app reads that once more. */
+async function addReaperFiles(files) {
+  const set = reaperSet
+  if (set?.session) {
+    const midi = await withMidi(set.session.midi, files)
+    if (set !== reaperSet) return
+    if (midi !== set.session.midi && previewArdour({ ...set.session, midi })) set.session.midi = midi
+  }
+  addReaperAudio(files)
 }
 
 function addReaperAudio(files) {
@@ -4010,7 +4045,6 @@ async function openAafSession(files) {
       state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
       if (!state) return
     }
-    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
     aafSession = session
     findAafAudio([])
   } finally {
@@ -4019,10 +4053,12 @@ async function openAafSession(files) {
   }
 }
 
+const aafSounds = () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, size) => ui.exports.app_aaf_needs(ui.handle, ptr, size))))
+
 function findAafAudio(files) {
   if (!aafSession) return
   aafSession.add(files)
-  const { count, missing } = aafSession.count(aafSession.sounds)
+  const { count, missing } = aafSession.count(aafSounds())
   ui.exports.app_aaf_found(ui.handle, count, missing)
   ui.wake()
 }
@@ -4031,7 +4067,8 @@ async function importAaf(session) {
   if (!session || session !== aafSession) return
   problems.step('import')
   const { exports, handle } = ui
-  const { sounds } = session
+  // Tracks for single channels have recordings of their own.
+  const sounds = aafSounds()
   const ids = new Uint32Array(sounds.length)
   const lost = new Uint32Array(sounds.length)
   const samples = new Map()

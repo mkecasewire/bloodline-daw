@@ -240,3 +240,38 @@ test "a copy has room for all its grains before the first one starts" {
     copy.reserve()
     assert copy.voices.all({ v => v.grains.cap() >= MAX_GRAINS })
 }
+
+/// The sharpest corner of a held tone in the 30 ms after a setting has changed.
+priv fn corner_after(settings: [(u32, f64)], index: u32, value: f64) -> f64 {
+    let i = instrument(48_000.0)
+    let sample = sine(110.0)
+    apply(mut i, settings)
+    assert i.note_on(60, 0.5)
+    let _ = play(mut i, sample, [], 24_000, 128)
+    let (x, _) = play(mut i, sample, [], 2, 2)
+    assert i.set(index, value)
+    for y in play(mut i, sample, [], 1440, 128).0 { x.push(y) }
+    corner_of(x)
+}
+
+priv fn corner_of(x: [f32]) -> f64 {
+    let most = 0.0f64
+    for k in 2..x.len() { most = std.num.max(most, (x[k] - 2.0 * x[k - 1] + x[k - 2]).to_f64().abs()) }
+    most
+}
+
+test "a moved loop and a higher sustain come in without a click" {
+    for (index, value) in [(LOOP_START, 0.503f64), (LOOP_START, 0.107), (LOOP_END, 0.7), (LOOP_END, 0.1), (LOOP, 0.0)] {
+        assert corner_after([(LOOP_START, 0.3), (LOOP_END, 0.9)], index, value) < 0.002
+    }
+    assert corner_after([(SUSTAIN, 0.2), (DECAY, 0.05)], SUSTAIN, 0.8) < 0.002
+}
+
+test "a grain that crosses the ends of a loop makes no click" {
+    let i = instrument(48_000.0)
+    // The tone is cut in the middle of a wave.
+    apply(mut i, [(LOOP_START, 0.1), (LOOP_END, 0.153), (DENSITY, 1.0), (LENGTH, 200.0)])
+    assert i.note_on(60, 0.5)
+    let (l, _) = play(mut i, sine(110.0), [], 24_000, 128)
+    assert rms(l[9_600..]) > 0.05 && corner_of(l[9_600..]) < 0.002
+}

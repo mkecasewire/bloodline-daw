@@ -1,0 +1,138 @@
+namespace synth
+
+// The key itself, as loud for almost four seconds, without a click or drive.
+priv fn held_kick() -> [(u32, f64); 10] {
+    [
+        (catalog.KICK_FOLLOW, 1.0), (catalog.KICK_LENGTH, 4.0), (catalog.KICK_FROM, 0.0), (catalog.KICK_DRIVE, 0.0), (catalog.KICK_CLICK, 0.0)
+        (catalog.KICK_SHAPE + 1, 1.0), (catalog.KICK_SHAPE + 2, 1.0), (catalog.KICK_SHAPE + 3, 1.0), (catalog.KICK_STOP, 1.0), (catalog.KICK_LEVEL, 0.2)
+    ]
+}
+
+priv fn drawn_kick(rate: f64) -> Instrument {
+    let i = make(KICK, rate)
+    set_all(mut i, held_kick())
+    set_all(mut i, [(catalog.KICK_FOLLOW, 0.0), (catalog.KICK_STOP, 0.0), (catalog.KICK_TAIL, 33.0)])
+    i
+}
+
+// The mean pitch in hertz between the rising zero crossings around a place.
+priv fn kick_hertz(xs: [f32], from: u64, to: u64, rate: f64) -> f64 {
+    let first = -1.0f64
+    let last = 0.0f64
+    let count = 0.0f64
+    for k in from + 1..to {
+        if xs[k - 1] < 0.0 && xs[k] >= 0.0 {
+            last = k.to_f64() - (xs[k] / (xs[k] - xs[k - 1])).to_f64()
+            if first < 0.0 { first = last } else { count += 1.0 }
+        }
+    }
+    count * rate / (last - first)
+}
+
+test "the pitch passes the drawn points and the tail is in tune at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = drawn_kick(rate)
+        // A slow fall of three octaves, so that a few waves fit around each moment.
+        set_all(mut i, [
+            (catalog.KICK_FROM, 36.0), (catalog.KICK_FALL, 1.0), (catalog.KICK_PITCH_CURVE, 0.0)
+            (catalog.KICK_PITCH, 0.2), (catalog.KICK_PITCH + 1, 0.5), (catalog.KICK_PITCH + 2, 0.6), (catalog.KICK_PITCH + 3, 0.25)
+        ])
+        assert i.note_on(60, 1.0)
+        let xs = play(mut i, [], (3.0 * rate).to_u64())
+        for (seconds, height) in [(0.1f64, 0.75f64), (0.4, 0.375), (0.8, 0.125)] {
+            let hz = kick_hertz(xs, ((seconds - 0.03) * rate).to_u64(), ((seconds + 0.03) * rate).to_u64(), rate)
+            assert std.f64.abs(12.0 * std.f64.log2(hz / hertz(33.0 + 36.0 * height))) < 0.35
+        }
+        assert cents_off(xs[(1.2 * rate).to_u64()..], hertz(33.0), rate).abs() < 5.0
+    }
+}
+
+priv fn raised(by: f64) -> Option<[f64; 128]> {
+    let table: [f64; 128] = [0.0; 128]
+    for k in 0..128u64 { table[k] = k.to_f64() + by }
+    .Some(table)
+}
+
+test "the low key decides only when asked, and the tail follows the tuning of the song" {
+    for (follow, key, table, place) in [(0.0f64, 50u32, Option<[f64; 128]>.None, 33.0f64), (1.0, 50, .None, 50.0), (0.0, 50, raised(0.4), 33.4)] {
+        let i = drawn_kick(48_000.0)
+        assert i.set(catalog.KICK_FOLLOW, follow)
+        i.tune_keys(table)
+        assert i.note_on(key, 1.0)
+        assert cents_off(play(mut i, [], 48_000)[4800..], hertz(place), 48_000.0).abs() < 1.0
+    }
+}
+
+test "two hits in a row do not click, and a kick rings on after its key unless it stops with it" {
+    let i = drawn_kick(48_000.0)
+    assert i.note_on(36, 1.0)
+    let one = largest_step(play(mut i, [], 4850))
+    i.note_off(36)
+    assert i.note_on(36, 1.0) && i.voices() == 1
+    let two = play(mut i, [], 4800)
+    assert largest_step(two) < 1.8 * one
+    i.note_off(36)
+    assert peak(play(mut i, [], 9600)[4800..]) > 0.1
+    // A voice taken away ends smoothly too.
+    i.fade_voice((i.quietest() ?? (0, 0.0)).0)
+    assert largest_step(play(mut i, [], 4800)) < 1.8 * one && !i.active()
+    assert i.set(catalog.KICK_STOP, 1.0) && i.note_on(36, 1.0)
+    let _ = play(mut i, [], 4800)
+    i.note_off(36)
+    let _ = play(mut i, [], 9600)
+    assert !i.active()
+}
+
+test "a kick is the same in any block, twice in a row and at every rate, and allocates nothing" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let takes: Vec<Vec<f32>> = []
+        for block in [64u64, 128, 4096] {
+            let i = make(KICK, rate)
+            assert i.note_on(36, 0.8) && i.note_on(43, 0.6)
+            let l = Vec.filled(12_288, 0.0f32)
+            let r = l.clone()
+            let before = std.perf.heap_allocs()
+            for at in 0..l.len() / block { assert i.render(mut l[at * block..(at + 1) * block], mut r[at * block..(at + 1) * block], [], []) }
+            assert std.perf.heap_allocs() == before && l == r
+            takes.push(move l)
+        }
+        assert takes[0] == takes[1] && takes[1] == takes[2] && peak(takes[0]) > 0.1
+    }
+}
+
+// Their levels are those of the drum kits, or of the Synth for the long ones: see `tools/sound_levels.mjs`.
+test "every kick is heard, stays below full scale and ends" {
+    let far: Vec<str> = []
+    for index in 0..catalog.preset_count(KICK) {
+        let .Some(sound) = catalog.preset(KICK, index) else { assert false; return }
+        let i = make(KICK, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        // Four hits at 120 bpm.
+        let both: Vec<f32> = []
+        for _ in 0..4 {
+            assert i.note_on(33, 0.8)
+            let (l, r) = play_stereo(mut i, [], 24_000)
+            for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
+        }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        let top = peak(both)
+        if !(loud > -32.0 && loud < -14.0 && top < 0.95) { far.push("${sound.name}: $loud, $top") }
+        let _ = play(mut i, [], 4 * 48_000)
+        assert !i.active()
+    }
+    assert far == []
+}
+
+test "the time for a full chord of kicks beside the Synth" {
+    for kind in [SYNTH, KICK] {
+        let i = make(kind, 48_000.0)
+        for key in [33u32, 36, 40, 43, 45, 48, 52, 55] { assert i.note_on(key, 0.8) }
+        let a = [0.0f32; 128]
+        let b = a
+        let start = std.perf.now_ns()
+        for _ in 0..100 { assert i.render(mut a, mut b, [], []) }
+        let each = (std.perf.now_ns() - start) / 100
+        let _ = dbg("kind $kind: $each ns for 128 frames of 8 notes")
+        assert i.voices() == 8
+    }
+}
