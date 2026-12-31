@@ -1,0 +1,464 @@
+/// Reads the files of MuseScore 3 and 4 by writing the same music as MusicXML, which then goes the usual way. What each element
+/// means was learned from the shape of such files and MuseScore's handbook; no code of MuseScore was used.
+namespace scoreread
+
+// The staves of a part, by their number among all staves, and what holds for the whole part.
+priv struct MusePart {
+    head: u32
+    name: str
+    staves: Vec<MuseStaff> = []
+    // Semitones from written to sounding pitch.
+    shift: f64 = 0.0
+    drums: bool = false
+}
+
+priv struct MuseStaff {
+    bars: Vec<u32> = []
+    // Lines above or below that move notes by octaves, and those of trills.
+    octaves: Vec<MuseSpan> = []
+    trills: Vec<MuseSpan> = []
+}
+
+// From a bar and a beat in it to another. `value` is in semitones.
+@derive(Copy)
+priv struct MuseSpan { bar: u64, at: f64, to_bar: u64 = 18446744073709551615, to: f64 = 0.0, value: i32 = 0 }
+
+priv fn MuseSpan.has(s: MuseSpan, bar: u64, at: f64) -> bool {
+    (bar > s.bar || bar == s.bar && at >= s.at - NEAR) && (bar < s.to_bar || bar == s.to_bar && at < s.to - NEAR)
+}
+
+// The place in a voice, and how much shorter the tuplets around it make a note.
+priv struct MuseClock { at: f64 = 0.0, tuplets: Vec<f64> = [] }
+
+priv struct MuseWriter { out: str = "", instruments: u64 = 0, copies: u64 = 0 }
+
+priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+// The text of an element without the marks for its letters.
+priv fn muse_text(d: Doc, n: u32) -> str {
+    if n == 0 { return "" }
+    let at = d.nodes[n.to_u64()].end.to_u64() + 1
+    if d.data[at - 2] == '/' { return "" }
+    plain(without_marks(d.data[at..end_of(d.data, at, "</${d.name(n)}")]))
+}
+
+priv fn end_of(data: [u8], from: u64, mark: str) -> u64 {
+    for to in from..std.num.min(data.len(), from + MAX_TEXT) { if starts(data, to, mark) { return to } }
+    std.num.min(data.len(), from + MAX_TEXT)
+}
+
+priv fn without_marks(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let inside = false
+    for x in data {
+        if x == '<' { inside = true }
+        if !inside { out.push(x) }
+        if x == '>' { inside = false }
+    }
+    out
+}
+
+// "3/8" as beats. A length can also be negative, on the way back.
+priv fn muse_beats(text: str) -> Option<f64> {
+    let parts = text.split("/")
+    let over = number(parts[0])?
+    let under = if parts.len() > 1 { number(parts[1])? } else { 1.0 }
+    let beats = 4.0 * over / under
+    if beats.is_finite() && beats.abs() <= MAX_BAR { .Some(beats) } else { .None }
+}
+
+priv fn muse_length(d: Doc, n: u32) -> f64 {
+    let base = match d.text(n, "durationType") {
+        "longa" => 16.0, "breve" => 8.0, "whole" => 4.0, "half" => 2.0, "quarter" => 1.0, "eighth" => 0.5, "16th" => 0.25, "32nd" => 0.125
+        "64th" => 0.0625, "128th" => 0.03125, "256th" => 0.015625, "512th" => 0.0078125, "1024th" => 0.00390625
+        _ => return muse_beats(d.text(n, "duration")) ?? 4.0
+    }
+    let dots = std.f64.clamp(d.num(n, "dots") ?? 0.0, 0.0, 4.0)
+    base * (2.0 - std.f64.exp2(-std.f64.floor(dots)))
+}
+
+priv fn is_early_grace(d: Doc, n: u32) -> bool { ["acciaccatura", "appoggiatura", "grace4", "grace16", "grace32"].any({ x => d.has(n, x) }) }
+priv fn is_late_grace(d: Doc, n: u32) -> bool { ["grace8after", "grace16after", "grace32after"].any({ x => d.has(n, x) }) }
+
+// Moves on by an element of a voice, and returns how long it is. 0 for one that takes no time.
+priv fn MuseClock.step(mut k: MuseClock, d: Doc, c: u32) -> f64 {
+    let length: f64 = 0.0
+    if d.is(c, "Chord") || d.is(c, "Rest") || d.is(c, "MeasureRepeat") || d.is(c, "RepeatMeasure") {
+        if is_early_grace(d, c) || is_late_grace(d, c) { return 0.0 }
+        length = muse_length(d, c)
+        for x in k.tuplets { length *= x }
+        k.at += length
+    } else if d.is(c, "Tuplet") {
+        let share = (d.num(c, "normalNotes") ?? 2.0) / (d.num(c, "actualNotes") ?? 3.0)
+        if k.tuplets.len() < 16 { k.tuplets.push(if share > 0.01 && share < 100.0 { share } else { 1.0 }) }
+    } else if d.is(c, "endTuplet") {
+        if !k.tuplets.is_empty() { k.tuplets.truncate(k.tuplets.len() - 1) }
+    } else if d.is(c, "location") {
+        k.at = std.f64.max(0.0, k.at + (muse_beats(d.text(c, "fractions")) ?? 0.0))
+    }
+    k.at = std.f64.min(k.at, MAX_BAR)
+    length
+}
+
+/// Writes the first score of a MuseScore file as MusicXML. `more` names what that cannot hold.
+fn musescore_text(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } {
+    if (number(d.attr(root, "version")) ?? 0.0) < 3.0 { fail refuse("it was saved by MuseScore 1 or 2. Open it in a newer MuseScore and save it again") }
+    let score = d.find(root, "Score")
+    let written = d.text(score, "Style/concertPitch") != "1"
+    let parts = muse_parts(d, score, written)?
+    let count: u64 = 0
+    for p in parts { for s in p.staves { count = std.num.max(count, s.bars.len()) } }
+    if parts.len() * count > MAX_CELLS { fail refuse("it has too many parts and bars") }
+
+    let w = MuseWriter {}
+    let title = ""
+    for m in d.all(score, "metaTag") { if d.attr(m, "name") == "workTitle" { title = d.inside(m) } }
+    w.out.push("<score-partwise><work><work-title>${escaped(title)}</work-title></work><part-list>")
+    for p in 0..parts.len() { muse_head(d, parts[p], p, mut w) }
+    w.out.push("</part-list>")
+    let endings = if parts.is_empty() || parts[0].staves.is_empty() { [] } else { muse_endings(d, parts[0].staves[0].bars) }
+    for p in 0..parts.len() {
+        w.out.push("<part id=\"P$p\">")
+        for i in 0..count {
+            muse_bar(d, parts[p], p == 0, i, endings, mut w)
+            if w.out.len() > MAX_BYTES { fail refuse("it is too long") }
+        }
+        w.out.push("</part>")
+    }
+    w.out.push("</score-partwise>")
+    if w.instruments > 0 { more.push("${w.instruments} ${if w.instruments == 1 { "change" } else { "changes" }} of instrument") }
+    if w.copies > 0 { more.push("${w.copies} ${if w.copies == 1 { "sign" } else { "signs" }} that repeat several bars") }
+    w.out
+}
+
+priv fn muse_parts(d: Doc, score: u32, written: bool) -> Vec<MusePart> fails { Refused } {
+    let bodies = d.all(score, "Staff")
+    let parts: Vec<MusePart> = []
+    let k: u64 = 0
+    for n in d.all(score, "Part") {
+        if parts.len() == MAX_PARTS { fail refuse("it has more than $MAX_PARTS parts") }
+        let p = MusePart { head: n, name: muse_text(d, d.find(n, "trackName")), drums: d.text(n, "Instrument/useDrumset") == "1" }
+        if p.name.is_empty() { p.name = muse_text(d, d.find(n, "Instrument/longName")) }
+        if written && !p.drums { p.shift = std.f64.clamp(std.f64.round(d.num(n, "Instrument/transposeChromatic") ?? 0.0), -48.0, 48.0) }
+        // The staves lie beside the parts, in the same order. A second look at the same notes, such as a tablature, plays nothing.
+        for s in d.all(n, "Staff") {
+            if k < bodies.len() && !(d.has(s, "linkedTo") && !p.staves.is_empty()) { p.staves.push(muse_staff(d, bodies[k])) }
+            k += 1
+        }
+        parts.push(move p)
+    }
+    parts
+}
+
+priv fn muse_staff(d: Doc, body: u32) -> MuseStaff {
+    // Several bars of rest in one are written beside the bars themselves.
+    let s = MuseStaff { bars: [m for m in d.all(body, "Measure") if !d.has(m, "multiMeasureRest")] }
+    for i in 0..s.bars.len() {
+        for voice in d.all(s.bars[i], "voice") {
+            let k = MuseClock {}
+            let c = d.first(voice)
+            while c != 0 {
+                let kind = if d.is(c, "Spanner") { d.attr(c, "type") } else { "" }
+                if kind == "Ottava" || kind == "Trill" {
+                    let begins = d.has(c, "next")
+                    let ends = d.has(c, "prev")
+                    let spans = if kind == "Trill" { std.mem.replace(mut s.trills, []) } else { std.mem.replace(mut s.octaves, []) }
+                    // The end is that of the last line that is still open.
+                    let n = spans.len()
+                    if ends && n > 0 && spans[n - 1].to_bar == std.u64.MAX { spans[n - 1].to_bar = i; spans[n - 1].to = k.at }
+                    if begins {
+                        let value: i32 = match d.text(c, "Ottava/subtype") { "8va" => 12, "8vb" => -12, "15ma" => 24, "15mb" => -24, "22ma" => 36, "22mb" => -36, _ => 0 }
+                        spans.push(MuseSpan { bar: i, at: k.at, value })
+                    }
+                    if kind == "Trill" { s.trills = spans } else { s.octaves = spans }
+                }
+                let _ = k.step(d, c)
+                c = d.next(c)
+            }
+        }
+    }
+    s
+}
+
+priv fn muse_head(d: Doc, p: MusePart, place: u64, mut w: MuseWriter) {
+    w.out.push("<score-part id=\"P$place\"><part-name>${escaped(p.name)}</part-name>")
+    w.out.push("<score-instrument id=\"I\"><instrument-sound>${escaped(d.text(p.head, "Instrument/instrumentId"))}</instrument-sound></score-instrument>")
+    if p.drums {
+        for key in 0..128u64 { w.out.push("<midi-instrument id=\"D$key\"><midi-channel>10</midi-channel><midi-unpitched>${key + 1}</midi-unpitched></midi-instrument>") }
+    } else {
+        let channel = d.find(p.head, "Instrument/Channel")
+        w.out.push("<midi-instrument id=\"I\">")
+        if number(d.attr(d.find(channel, "program"), "value")) is .Some(x) { w.out.push("<midi-program>${x + 1.0}</midi-program>") }
+        for c in d.all(channel, "controller") {
+            let value = number(d.attr(c, "value")) ?? 0.0
+            if d.attr(c, "ctrl") == "7" { w.out.push("<volume>${value / 1.27}</volume>") }
+            if d.attr(c, "ctrl") == "10" { w.out.push("<pan>${(value - 64.0) / 63.0 * 90.0}</pan>") }
+        }
+        w.out.push("</midi-instrument>")
+    }
+    w.out.push("</score-part>")
+}
+
+// The first and the last bar of each ending, and its rounds.
+priv fn muse_endings(d: Doc, bars: [u32]) -> Vec<(u64, u64, str)> {
+    let out: Vec<(u64, u64, str)> = []
+    for i in 0..bars.len() {
+        let places = d.all(bars[i], "voice")
+        places.push(bars[i])
+        for v in places {
+            for s in d.all(v, "Spanner") {
+                if d.attr(s, "type") != "Volta" || !d.has(s, "next") { continue }
+                let size = std.f64.clamp(d.num(s, "next/location/measures") ?? 1.0, 1.0, 20000.0).to_u64()
+                out.push((i, std.num.min(i + size, bars.len()) - 1, d.text(s, "Volta/endings")))
+            }
+        }
+    }
+    out
+}
+
+// Bar `i` of a part, with all staves and voices from its beginning.
+priv fn muse_bar(d: Doc, p: MusePart, first: bool, i: u64, endings: [(u64, u64, str)], mut w: MuseWriter) {
+    w.out.push("<measure>")
+    if i == 0 { w.out.push("<attributes><divisions>1</divisions></attributes>") }
+    let bar = if first && !p.staves.is_empty() && i < p.staves[0].bars.len() { p.staves[0].bars[i] } else { 0u32 }
+    if d.has(bar, "startRepeat") { w.out.push("<barline><repeat direction=\"forward\"/></barline>") }
+    if first {
+        for (from, _, rounds) in endings { if from == i { w.out.push("<barline><ending type=\"start\" number=\"${escaped(rounds)}\"/></barline>") } }
+        for m in d.all(bar, "Marker") {
+            let what = match d.text(m, "label") {
+                "segno" | "varsegno" => "segno", "codab" | "varcoda" | "codetta" => "coda", "coda" | "toCodaSym" | "tocodasym" => "tocoda", "fine" => "fine", _ => continue
+            }
+            w.out.push("<sound $what=\"yes\"/>")
+        }
+        for j in d.all(bar, "Jump") {
+            let until = d.text(j, "playUntil")
+            w.out.push("<direction><direction-type><words>${if d.text(j, "jumpTo") == "start" { "D.C." } else { "D.S." }}${if until == "coda" || d.has(j, "continueAt") && !d.text(j, "continueAt").is_empty() { " al Coda" } else if until == "fine" { " al Fine" } else { "" }}</words></direction-type></direction>")
+        }
+    }
+    for s in p.staves {
+        if i >= s.bars.len() { continue }
+        // A sign can say to play the bar before once more.
+        let from = i
+        while from > 0 && repeats_last(d, s.bars[from]) { from -= 1 }
+        for v in d.all(s.bars[from], "voice") { muse_voice(d, p, s, from, v, from != i, mut w) }
+    }
+    if first { for (_, to, rounds) in endings { if to == i { w.out.push("<barline><ending type=\"stop\" number=\"${escaped(rounds)}\"/></barline>") } } }
+    if d.has(bar, "endRepeat") { w.out.push("<barline><repeat direction=\"backward\" times=\"${d.num(bar, "endRepeat") ?? 2.0}\"/></barline>") }
+    w.out.push("</measure>")
+}
+
+priv fn repeats_last(d: Doc, bar: u32) -> bool {
+    for v in d.all(bar, "voice") {
+        if d.has(v, "RepeatMeasure") { return true }
+        let sign = d.find(v, "MeasureRepeat")
+        if sign != 0 && (d.num(sign, "subtype") ?? 1.0) == 1.0 { return true }
+    }
+    false
+}
+
+priv fn muse_words(text: str) -> str { "<direction><direction-type><words>${escaped(text)}</words></direction-type></direction>" }
+
+// One voice of a bar, and back to where the bar begins. `again` plays its notes only.
+priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, again: bool, mut w: MuseWriter) {
+    let k = MuseClock {}
+    // Notes that hurry after a chord wait for it, and a fermata stands before its note.
+    let late = ""
+    let held = false
+    let c = d.first(voice)
+    while c != 0 {
+        let at = k.at
+        let length = k.step(d, c)
+        if d.is(c, "Chord") {
+            let notes = muse_chord(d, p, s, c, bar, at, length, held, !k.tuplets.is_empty())
+            if is_late_grace(d, c) { late.push(notes) } else {
+                w.out.push(notes)
+                if length > 0.0 { w.out.push(late); late = ""; held = false }
+            }
+        } else if d.is(c, "Rest") {
+            w.out.push("<note><rest/><duration>$length</duration>${if held { "<notations><fermata/></notations>" } else { "" }}</note>")
+            held = false
+        } else if k.at > at { w.out.push("<forward><duration>${k.at - at}</duration></forward>") }
+        else if k.at < at { w.out.push("<backup><duration>${at - k.at}</duration></backup>") }
+        else if !again { muse_sign(d, p, c, mut held, mut w) }
+        if d.is(c, "MeasureRepeat") && !again { w.copies += 1 }
+        c = d.next(c)
+    }
+    if held { w.out.push("<barline><fermata/></barline>") }
+    if k.at > 0.0 { w.out.push("<backup><duration>${k.at}</duration></backup>") }
+}
+
+priv fn plain_letters(text: str) -> bool {
+    for x in text.chars() { if x < 'a' || x > 'z' { return false } }
+    true
+}
+
+// What stands between the notes.
+priv fn muse_sign(d: Doc, p: MusePart, c: u32, mut held: bool, mut w: MuseWriter) {
+    match d.name(c) {
+        "Fermata" => held = true
+        "KeySig" => {
+            let own = d.num(c, "concertKey")
+            // As written, seven fifths for each semitone and twelve fifths for the same key again.
+            let key = own ?? (d.num(c, "accidental") ?? d.num(c, "actualKey") ?? 0.0) + 7.0 * p.shift
+            let near = key - 12.0 * std.f64.round(key / 12.0)
+            w.out.push("<attributes><key><fifths>${std.f64.round(near)}</fifths><mode>${escaped(d.text(c, "mode"))}</mode></key></attributes>")
+        }
+        "TimeSig" => w.out.push("<attributes><time><beats>${escaped(d.text(c, "sigN"))}</beats><beat-type>${escaped(d.text(c, "sigD"))}</beat-type></time></attributes>")
+        "Tempo" => if d.num(c, "tempo") is .Some(x) { w.out.push("<sound tempo=\"${x * 60.0}\"/>") }
+        "Dynamic" => {
+            let mark = d.text(c, "subtype")
+            if mark.len() < 8 && !mark.is_empty() && plain_letters(mark) { w.out.push("<direction><direction-type><dynamics><$mark/></dynamics></direction-type></direction>") }
+        }
+        "RehearsalMark" => w.out.push("<direction><direction-type><rehearsal>${escaped(muse_text(d, d.find(c, "text")))}</rehearsal></direction-type></direction>")
+        "StaffText" | "SystemText" | "Expression" | "PlayTechAnnotation" => {
+            let swing = d.find(c, "swing")
+            if number(d.attr(swing, "ratio")) is .Some(x) && x >= 1.0 && x < 100.0 {
+                w.out.push("<sound><swing><first>$x</first><second>${100.0 - x}</second><swing-type>${if d.attr(swing, "unit") == "120" { "16th" } else { "eighth" }}</swing-type></swing></sound>")
+            } else { w.out.push(muse_words(muse_text(d, d.find(c, "text")))) }
+        }
+        "Harmony" => w.out.push(muse_harmony(d, p, c))
+        "FretDiagram" => if d.has(c, "Harmony") { w.out.push(muse_harmony(d, p, d.find(c, "Harmony"))) }
+        "FiguredBass" => w.out.push("<figured-bass/>")
+        "InstrumentChange" => w.instruments += 1
+        "Spanner" => {
+            let begins = d.has(c, "next")
+            match d.attr(c, "type") {
+                "HairPin" => {
+                    // One can end where the next begins.
+                    if d.has(c, "prev") { w.out.push("<direction><direction-type><wedge type=\"stop\"/></direction-type></direction>") }
+                    let falls = (d.num(c, "HairPin/subtype") ?? 0.0) % 2.0 == 1.0
+                    if begins { w.out.push("<direction><direction-type><wedge type=\"${if falls { "diminuendo" } else { "crescendo" }}\"/></direction-type></direction>") }
+                }
+                "Pedal" => {
+                    if d.has(c, "prev") { w.out.push("<direction><direction-type><pedal type=\"stop\"/></direction-type></direction>") }
+                    if begins { w.out.push("<direction><direction-type><pedal type=\"start\"/></direction-type></direction>") }
+                }
+                "GradualTempoChange" => if begins { {
+                    let own = muse_text(d, d.find(c, "GradualTempoChange/beginText"))
+                    w.out.push(muse_words(if own.is_empty() { "rit." } else { own }))
+                } }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+// A chord with all that belongs to it.
+priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64, length: f64, held: bool, tuplet: bool) -> str {
+    let early = is_early_grace(d, c)
+    let grace = early || is_late_grace(d, c)
+    if !grace && length <= 0.0 { return "" }
+    let (signs, shape) = ("", "")
+    let child = d.first(c)
+    while child != 0 {
+        let kind = d.text(child, "subtype")
+        if d.is(child, "Articulation") || d.is(child, "Ornament") {
+            if kind.starts_with("ornament") {
+                signs.push(match kind {
+                    "ornamentTrill" => "<trill-mark/>", "ornamentTurn" => "<turn/>", "ornamentTurnInverted" => "<inverted-turn/>"
+                    "ornamentMordent" => "<mordent/>", "ornamentShortTrill" => "<inverted-mordent/>", _ => "<other-ornament/>"
+                })
+            }
+            if kind.contains("Accent") { shape.push("<accent/>") }
+            if kind.contains("Marcato") { shape.push("<strong-accent/>") }
+            if kind.contains("taccat") { shape.push("<staccato/>") }
+        } else if d.name(child).starts_with("Tremolo") { signs.push("<tremolo/>") }
+        child = d.next(child)
+    }
+    if !grace && signs.is_empty() && s.trills.view_of().any({ x => x.has(bar, at) }) { signs = "<trill-mark/>" }
+    let octave = 0i32
+    for x in s.octaves { if x.has(bar, at) { octave = x.value } }
+    let roll = d.find(c, "Arpeggio")
+    let rolled = if roll == 0 { "" } else {
+        match d.text(roll, "subtype") { "3" => "", "2" | "5" => "<arpeggiate direction=\"down\"/>", _ => "<arpeggiate/>" }
+    }
+    let out = ""
+    let index: u64 = 0
+    for n in d.all(c, "Note") {
+        let height = d.num(n, "pitch") ?? -1.0
+        if height < 0.0 || height > 127.0 { continue }
+        let pitch = height.to_i32()
+        let loud = if d.text(n, "veloType") == "user" && d.num(n, "velocity") is .Some(x) { " dynamics=\"${x / 0.9}\"" } else { "" }
+        out.push("<note$loud>${if index > 0 { "<chord/>" } else { "" }}${if grace { "<grace/>" } else { "<duration>$length</duration>" }}")
+        if p.drums { out.push("<unpitched/><instrument id=\"D$pitch\"/>") } else { out.push(muse_pitch(pitch, d.num(n, "tpc"), octave)) }
+        let slides = ""
+        for x in d.all(n, "Spanner") {
+            let kind = d.attr(x, "type")
+            if kind == "Tie" {
+                if d.has(x, "prev") { out.push("<tie type=\"stop\"/>") }
+                if d.has(x, "next") { out.push("<tie type=\"start\"/>") }
+            } else if kind == "Glissando" && d.has(x, "next") { slides = "<slide/>" }
+        }
+        if tuplet { out.push("<time-modification/>") }
+        let own = if index == 0 { "${if signs.is_empty() { "" } else { "<ornaments>$signs</ornaments>" }}${if held && !grace { "<fermata/>" } else { "" }}" } else { "" }
+        out.push("<notations>$own$rolled$slides${if shape.is_empty() { "" } else { "<articulations>$shape</articulations>" }}</notations>")
+        if index == 0 {
+            for x in d.all(c, "Lyrics") {
+                let verse = std.f64.clamp(d.num(x, "no") ?? 0.0, 0.0, 99.0).to_u64() + 1
+                out.push("<lyric number=\"$verse\"><syllabic>${escaped(d.text(x, "syllabic"))}</syllabic><text>${escaped(muse_text(d, d.find(x, "text")))}</text></lyric>")
+            }
+        }
+        out.push("</note>")
+        index += 1
+    }
+    // Without a note that can be played, the time still passes.
+    if index == 0 && !grace { out.push("<forward><duration>$length</duration></forward>") }
+    out
+}
+
+// Notes are counted in fifths, where F is 13, C is 14 and F sharp is 20.
+priv fn muse_step(fifths: f64) -> Option<(str, i32)> {
+    if !(fifths >= -1.0 && fifths <= 33.0) { return .None }
+    let n = fifths.to_i32() + 1
+    let k = (n % 7).to_u64()
+    .Some(("FCGDAEB"[k..k + 1].clone(), n / 7 - 2))
+}
+
+priv fn muse_pitch(pitch: i32, fifths: Option<f64>, octave: i32) -> str {
+    let (step, alter) = muse_step(fifths ?? 99.0) ?? ("", 0)
+    let base = if step.is_empty() { 0i32 } else { LETTERS["CDEFGAB".find(step) ?? 0] }
+    if step.is_empty() || (pitch - base - alter + 24) % 12 != 0 {
+        // Without a name that fits the pitch, it is the natural note or the sharp.
+        let k = (pitch % 12).to_u64()
+        step = "CCDDEFFGGAAB"[k..k + 1].clone()
+        base = LETTERS["CDEFGAB".find(step) ?? 0]
+        alter = pitch % 12 - base
+    }
+    "<pitch><step>$step</step><alter>$alter</alter><octave>${(pitch - base - alter + 24) / 12 - 3 + octave / 12}</octave></pitch>"
+}
+
+// The names of chords in MuseScore's own spelling, and the kind in MusicXML. The longest that begins a name counts, and what is
+// left of it is something that our chords cannot hold.
+priv const MUSE_CHORDS: [(str, str); 62] = [
+    ("", "major"), ("Maj", "major"), ("maj", "major"), ("M", "major"), ("Ma", "major"), ("ma", "major"), ("m", "minor"), ("min", "minor"), ("mi", "minor"), ("-", "minor")
+    ("7", "dominant"), ("Maj7", "major-seventh"), ("maj7", "major-seventh"), ("M7", "major-seventh"), ("Ma7", "major-seventh"), ("ma7", "major-seventh")
+    ("j7", "major-seventh"), ("^7", "major-seventh"), ("^", "major-seventh"), ("t7", "major-seventh"), ("m7", "minor-seventh"), ("min7", "minor-seventh")
+    ("mi7", "minor-seventh"), ("-7", "minor-seventh"), ("dim", "diminished"), ("o", "diminished"), ("dim7", "diminished-seventh"), ("o7", "diminished-seventh")
+    ("0", "half-diminished"), ("07", "half-diminished"), ("m7b5", "half-diminished"), ("min7b5", "half-diminished"), ("mi7b5", "half-diminished"), ("-7b5", "half-diminished")
+    ("aug", "augmented"), ("+", "augmented"), ("aug7", "augmented-seventh"), ("+7", "augmented-seventh"), ("mMaj7", "major-minor"), ("mmaj7", "major-minor"), ("mM7", "major-minor")
+    ("6", "major-sixth"), ("m6", "minor-sixth"), ("-6", "minor-sixth"), ("9", "dominant-ninth"), ("Maj9", "major-ninth"), ("maj9", "major-ninth"), ("M9", "major-ninth")
+    ("m9", "minor-ninth"), ("-9", "minor-ninth"), ("11", "dominant-11th"), ("13", "dominant-13th"), ("m11", "minor-11th"), ("sus", "suspended-fourth"), ("sus4", "suspended-fourth")
+    ("sus2", "suspended-second"), ("5", "power"), ("7sus4", "7sus"), ("7sus", "7sus"), ("add9", "add9"), ("add2", "add9"), ("2", "add9")
+]
+
+priv fn muse_harmony(d: Doc, p: MusePart, n: u32) -> str {
+    // Newer files have one more element around the chord.
+    let own = if d.has(n, "harmonyInfo") { d.find(n, "harmonyInfo") } else { n }
+    let name = d.text(own, "name").replace("(", "").replace(")", "").replace(" ", "").replace("△", "^").replace("ø", "0").replace("°", "o")
+    let low = name.lower()
+    let root = muse_step(d.num(own, "root") ?? 99.0)
+    if root.is_none() { return if low == "n.c." || low == "nc" { "<harmony><kind>none</kind></harmony>" } else { "<harmony/>" } }
+    let (step, alter) = root ?? ("C", 0)
+    let (kind, used) = ("major", 0u64)
+    for (word, what) in MUSE_CHORDS { if word.len() > used && name.starts_with(word) { kind = what.clone(); used = word.len() } }
+    let extra = if used < name.len() { "<degree><degree-value>1</degree-value></degree>" } else { "" }
+    if kind == "7sus" { kind = "suspended-fourth"; extra.push("<degree><degree-value>7</degree-value><degree-type>add</degree-type></degree>") }
+    if kind == "add9" { kind = "major"; extra.push("<degree><degree-value>9</degree-value><degree-type>add</degree-type></degree>") }
+    let out = "<harmony><root><root-step>$step</root-step><root-alter>${alter.to_f64() + p.shift}</root-alter></root><kind>$kind</kind>$extra"
+    if muse_step(d.num(own, "base") ?? d.num(own, "bass") ?? 99.0) is .Some((low_step, low_alter)) {
+        out.push("<bass><bass-step>$low_step</bass-step><bass-alter>${low_alter.to_f64() + p.shift}</bass-alter></bass>")
+    }
+    out.push("</harmony>")
+    out
+}
