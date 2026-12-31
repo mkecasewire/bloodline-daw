@@ -104,6 +104,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -258,6 +259,7 @@ pub fn search_words(kind: u32) -> str {
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
+        PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
@@ -937,6 +939,26 @@ priv const STRUCK_TEXTS: [str; 16] = [
     LEVEL_TEXT,
 ]
 
+priv const PIANOFORTE_TEXTS: [str; 18] = [
+    "How large the instrument is, from a small upright to a concert grand. A large one has a deeper and purer bass; start at 0.75.",
+    "How hard the hammers are. Soft ones sound round and warm, hard ones clear and biting; start at 0.5.",
+    "Puts a strip of cloth between hammers and strings, for a close and muffled sound. Leave it at 0 for an ordinary piano, try 0.75 for a quiet one.",
+    "How far the top is open. Closed takes away the highs, open lets them out; start at 0.8.",
+    "How far away you listen from. At 0 you sit at the strings, further back you hear more of the room; start at 0.25.",
+    "How far low keys lie to the left and high keys to the right. At 0 both sides are the same; start at 0.6.",
+    "How long nobody has tuned it. A little sounds alive, a lot like a saloon; start at 0 to 0.1.",
+    "Lifts the dampers, so that notes ring on after the key and all strings join in. In the middle they only ring a little longer. Move it in the song like a foot.",
+    "The left foot: softer, rounder and a little quieter. Leave it at 0 and use it for quiet parts.",
+    "How much the strings that nobody plays join in while the dampers are off. Start at 0.5.",
+    "How loud the wood, the dampers and the feet are. A little makes it real, a lot suits a close and quiet piano; start at 0.25.",
+    "How much of the wooden board behind the strings you hear. More is fuller and boxier, less is drier; start at 0.5.",
+    "Where on the string the hammer hits. Near its end sounds thin and bright, further in round and a bit hollow; start at 0.12.",
+    "How long a held note lasts, compared with a real piano. Lower it for short notes that leave room; start at 1.",
+    "How long a string goes on after you let go of its key. Short is tidy, long is soft; start at 0.25 s.",
+    "Tunes low keys a little lower and high keys a little higher, as piano tuners do. At 0 all octaves are exact; start at 1.",
+    "How much softly played notes are quieter. At 0 all are equally loud, but soft ones still sound rounder; start at 0.8.",
+    "How loud the piano is. Set it so that the track does not go into the red.",
+]
 priv const KICK_TEXTS: [str; 25] = [
     "The note that the kick ends on. Choose the first note of the key of your song so that kick and bass agree; start between E1 and A1.",
     "Moves that note a little, in hundredths of a semitone. Leave it at 0 unless something beside the kick is out of tune.",

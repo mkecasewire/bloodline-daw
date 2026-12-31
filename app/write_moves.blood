@@ -134,7 +134,7 @@ pub fn Model.rests(m: Model, of: session.Control) -> bool { m.moves.held.view_of
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
     let .Some(x) = of else { return plain }
-    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { ON } else { plain }
+    if m.held_value(x).is_some() { SIGNAL } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { LINK } else { plain }
 }
 
 // Touching

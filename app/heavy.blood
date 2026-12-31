@@ -149,7 +149,7 @@ pub fn Model.on_heavy(mut m: Model, msg: HeavyMsg) {
 
 priv fn heavy_bar(mut v: ui.View<Msg>, y: f64, part: f64) {
     block(mut v, 216.0, y + 7.0, 102.0, 8.0, rgb(BUTTON))
-    if part > 0.0 { block(mut v, 216.0, y + 7.0, std.f64.clamp(part * 102.0, 1.0, 102.0), 8.0, rgb(ON)) }
+    if part > 0.0 { block(mut v, 216.0, y + 7.0, std.f64.clamp(part * 102.0, 1.0, 102.0), 8.0, rgb(LINK)) }
     let text = if part < 0.0 { "—" } else { "${short_number(part * 100.0, 1)}%" }
     write(mut v, text, 324.0, y, 62.0, 22.0, TEXT, ui.Font.sized(11.0, 0))
 }

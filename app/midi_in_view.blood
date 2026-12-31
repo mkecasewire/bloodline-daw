@@ -187,16 +187,16 @@ priv fn take_midi_in(mut m: Model, words: [f64]) -> bool {
     }
     for i in 0..words.len() / 5 {
         let one = words[i * 5..i * 5 + 5]
-        hear_midi_in(mut m.midi_in, one[0].to_u64(), one[1], one[2].to_i32(), one[3].to_i32() % 128, one[4].to_i32() % 128)
+        hear_midi_in(mut m.midi_in, m.prefs.notes, one[0].to_u64(), one[1], one[2].to_i32(), one[3].to_i32() % 128, one[4].to_i32() % 128)
     }
     m.stale = true
     true
 }
 
-priv fn hear_midi_in(mut x: MidiInView, device: u64, time: f64, status: i32, a: i32, b: i32) {
+priv fn hear_midi_in(mut x: MidiInView, names: NoteNames, device: u64, time: f64, status: i32, a: i32, b: i32) {
     if status < 128 { return }
     if status == 248 { tick_midi_in(mut x, device, time); return }
-    say_midi_in(mut x, device, midi_in_words(status, a, b), false)
+    say_midi_in(mut x, device, midi_in_words(names, status, a, b), false)
     let kind = status / 16
     if kind == 9 && b > 0 { if !x.keys.contains(a) { x.keys.push(a) } }
     else if kind == 8 || kind == 9 { x.keys.retain({ k => k != a }) }
@@ -223,17 +223,16 @@ priv fn tick_midi_in(mut x: MidiInView, device: u64, time: f64) {
     else { say_midi_in(mut x, device, move text, true) }
 }
 
-priv fn midi_in_key(pitch: i32) -> str { "${PITCH_NAMES[(pitch % 12).to_u64()]}${pitch / 12 - 1}" }
 
 /// A message in plain words. The first channel is not named.
-priv fn midi_in_words(status: i32, a: i32, b: i32) -> str {
+priv fn midi_in_words(names: NoteNames, status: i32, a: i32, b: i32) -> str {
     if status >= 240 {
         return match status { 250 => "Start", 251 => "Go on", 252 => "Stop", 242 => "Place in the song", 255 => "Reset", _ => "Another message" }
     }
     let said = match status / 16 {
-        8 => "${midi_in_key(a)} let go"
-        9 => if b == 0 { "${midi_in_key(a)} let go" } else { "${midi_in_key(a)}, strength $b" }
-        10 => "${midi_in_key(a)} pressed, $b"
+        8 => "${names.pitch(a)} let go"
+        9 => if b == 0 { "${names.pitch(a)} let go" } else { "${names.pitch(a)}, strength $b" }
+        10 => "${names.pitch(a)} pressed, $b"
         11 => match a {
             64 => if b == 0 { "Pedal up" } else if b == 127 { "Pedal down" } else { "Pedal at $b" }
             1 => "Modulation wheel at $b"
@@ -317,8 +316,8 @@ priv fn paint_midi_in_keys(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
             let pitch = 12 + ((i + 5) / 7).to_i32() * 12 + PIANO_STEPS[(i + 5) % 7].to_i32() + if black { 1 } else { 0 }
             let on = keys.any({ k => k == pitch })
             let left = i.to_f64() * one
-            if black { block(mut v, left + one * 0.68, 0.0, one * 0.64, h * 0.62, rgb(if on { ON } else { EBONY })) }
-            else { block(mut v, left + 0.5, 1.0, one - 1.0, h - 2.0, rgb(if on { ON } else { IVORY })) }
+            if black { block(mut v, left + one * 0.68, 0.0, one * 0.64, h * 0.62, rgb(if on { KEY_DOWN } else { EBONY })) }
+            else { block(mut v, left + 0.5, 1.0, one - 1.0, h - 2.0, rgb(if on { LINK } else { IVORY })) }
         }
     }
 }

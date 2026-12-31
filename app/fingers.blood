@@ -27,7 +27,7 @@ pub const ZONE_SIDEWAYS: u32 = 2
 pub const ZONE_PRESS: u32 = 4
 /// The same, and held still it opens the menu, as on the pads of a drum kit.
 pub const ZONE_PAD: u32 = 5
-/// Added to a zone where one finger is on a handle of the lanes, which no button beside it may take from it.
+/// Added to a zone where one finger is on a handle of the lanes or on a note, which no button beside it may take from it.
 pub const ON_HANDLE: u32 = 8
 /// How near a finger takes hold of a handle, in pixels. The handle looks as small as it is for the mouse.
 pub const FINGER_PX: f64 = 22.0
@@ -142,9 +142,12 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     if y < m.lanes_y() || m.on_handle(x, y) { ZONE_HOLD } else { ZONE_SCROLL }
 }
 
-/// Whether something to take hold of lies at a place of the lanes or of the track headers beside them.
+/// Whether something to take hold of lies at a place of the lanes, of the track headers beside them or of the note editor.
 pub fn Model.on_handle(m: Model, x: f64, y: f64) -> bool {
-    if m.reduced() || !(m.menu is .None) || m.launch.open || m.mixer || x < m.timeline_x() || y < m.lanes_y() { return false }
+    if m.reduced() || !(m.menu is .None) { return false }
+    let top = m.h - m.status_h() - m.notes_h() + 1.0 + TABS_H
+    if m.notes_h() > 0.0 && y >= top { return y < m.h - m.status_h() && m.notes is .Some(n) && n.roll.on_note(x - FILES_W - KEYS_W, y - top) }
+    if m.launch.open || m.mixer || x < m.timeline_x() || y < m.lanes_y() { return false }
     if y >= m.h - m.status_h() - std.f64.max(m.detail_h(), std.f64.max(m.notes_h(), m.dock_h())) { return false }
     if x >= m.w - m.heads_w() { return y < m.lanes_y() + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. } }
     m.lane_at(x, y) ?? !(m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. })
@@ -266,7 +269,7 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
 /// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen, 3 a finger that was just lifted and 4 one that was held still, after
 /// the page moved the pointer there and before it opens the menu, and where it is on the surface. Returns what a
 /// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once,
-/// 5 the same with a menu when it is held still. `ON_HANDLE` is added where a finger is on a handle of the lanes.
+/// 5 the same with a menu when it is held still. `ON_HANDLE` is added where a finger is on a handle of the lanes or on a note.
 @export("app_pointer")
 pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

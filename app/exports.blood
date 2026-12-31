@@ -425,6 +425,7 @@ pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, tak
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let kept = s.model.take(ids, offset, pass, takes, take)
+    s.model.end_sound_wait(kept)
     s.model.catch_end()
     kept
 }
@@ -553,6 +554,15 @@ pub fn app_language(handle: u64, code: u32) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let _ = s.model.set_language(code)
     language_to_code(s.model.prefs.lang)
+}
+
+/// Gets or sets how notes are called, as `NoteNames.code` numbers it. Other values query without changing.
+@export("app_note_names")
+pub fn app_note_names(handle: u64, code: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = s.model.set_note_names(code)
+    s.model.prefs.notes.code()
 }
 
 /// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,

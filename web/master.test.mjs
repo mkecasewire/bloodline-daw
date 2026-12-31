@@ -3,38 +3,12 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
-import { Worker as Thread } from 'node:worker_threads'
+import { active } from './thread-worker.mjs'
 import { createFinish, fairGains, finishedFile, finishMix, longest } from './master.js'
 import { readTags } from './tags.js'
 import { alloc, chunks, instantiate, lend, pull } from './wasm.js'
 import { encodeWav } from './wav.js'
 
-// Runs the browser worker in its own thread, with real transfers and the built modules.
-const adapter = new URL('data:text/javascript,' + encodeURIComponent(`
-  import { parentPort, workerData } from 'node:worker_threads'
-  import { readFile } from 'node:fs/promises'
-  globalThis.fetch = async (url) => {
-    const name = /\\/(engine|master)\\.wasm$/.exec(url.href)[0]
-    return new Response(await readFile(new URL('../dist' + name, workerData)))
-  }
-  globalThis.postMessage = (data, transfers) => parentPort.postMessage(data, transfers)
-  await import(workerData)
-  parentPort.on('message', (data) => globalThis.onmessage({ data }))
-`))
-
-const active = new Set()
-globalThis.Worker = class extends Thread {
-  constructor(url) {
-    super(adapter, { workerData: url.href })
-    active.add(this)
-    this.on('message', (data) => this.onmessage?.({ data }))
-    this.on('error', (error) => this.onerror?.(error))
-  }
-  terminate() {
-    active.delete(this)
-    return super.terminate()
-  }
-}
 afterEach(() => {
   const count = active.size
   for (const worker of active) worker.terminate()

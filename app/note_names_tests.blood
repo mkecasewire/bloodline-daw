@@ -1,0 +1,60 @@
+namespace app;
+
+priv const DE: NoteNames = NoteNames { way: .German }
+priv const DO: NoteNames = NoteNames { way: .Syllables }
+
+priv fn all_twelve(x: NoteNames) -> str { std.text.join([x.tone(i) for i in 0..12i32], " ") }
+priv fn read_chord(x: NoteNames, typed: str) -> str { if x.parse_chord(typed) is .Some(c) { c.text() } else { "?" } }
+
+test "all twelve notes have their names in each way, and every key is understood as it is shown" {
+    assert all_twelve(NoteNames {}) == "C C# D D# E F F# G G# A A# B"
+    assert all_twelve(DE) == "C C# D D# E F F# G G# A B H"
+    assert all_twelve(DO) == "do do# re re# mi fa fa# sol sol# la la# si"
+    for code in 0..9u32 {
+        let x = note_names_of(code) ?? NoteNames {}
+        assert x.code() == code && x.pitch(60) == "${x.tone(0)}${x.middle}"
+        for p in 0..128i32 { assert x.parse_pitch(x.pitch(p)) == .Some(p) }
+    }
+    assert note_names_of(9).is_none()
+}
+
+test "chords are read as they are shown, and the German B is a half tone lower" {
+    for way in NOTE_WAYS {
+        let x = NoteNames { way }
+        for root in 0..12u32 { for kind in 0..session.CHORD_KINDS.len().to_u32() {
+            let c = session.SongChord { beat: 0.0, length: 1.0, root, kind, bass: (root + 4) % 12 }
+            assert x.parse_chord(x.chord(c)) == .Some(c)
+        } }
+    }
+    assert read_chord(DE, "Bm7") == "A#m7" && read_chord(DE, "hm/f#") == "Bm/F#" && read_chord(DE, "Bb") == "A#" && read_chord(NoteNames {}, "Bm7") == "Bm7" && read_chord(NoteNames {}, "Hm") == "?"
+    assert read_chord(DO, "sol#m7") == "G#m7" && read_chord(DO, "Ré/fa#") == "D/F#" && read_chord(DO, "Sib") == "A#" && read_chord(DO, "Am") == "Am"
+    assert DE.shown("Bbm7/B") == "Bm7/H" && DO.shown("Ebmaj7/Bb") == "mibmaj7/sib"
+}
+
+test "a chord is typed in the German way, and the files stay the same in all three" {
+    let r = Rig.new()
+    r.m.set_note_names(4)
+    r.m.on_chords(.Open { beat: .Some(0.0) })
+    r.m.chords.field.set("H7/F#")
+    r.m.on_chords(.Enter)
+    assert r.m.song.chord_at(0.0) is .Some(c) && c.root == 11 && c.bass == 6 && r.m.chords.field.value == "H7/F#"
+    let files: Vec<str> = []
+    let pages: Vec<str> = []
+    for code in [1u32, 4, 7] {
+        assert r.m.set_note_names(code)
+        files.push("${r.m.write_chordpro(0, 0)}${r.m.shapes_line()}")
+        pages.push(std.json.encode(r.m.sheet_page(0)))
+    }
+    assert files[0].contains("[B7/F#]") && files[1] == files[0] && files[2] == files[0]
+    assert pages[0].contains("B7/F#") && pages[1].contains("H7/F#") && pages[2].contains("si7/fa#")
+}
+
+test "the choice in Preferences is told to the host and shown everywhere" {
+    let r = Rig.new()
+    r.click_on(0, "Open preferences")
+    r.click_on(0, "Appearance")
+    r.click_on(0, "do re mi")
+    assert [e for e in r.m.effects if e.0 == 981] == [(981, 7.0)]
+    assert !r.controls("do3").is_empty()
+    assert r.m.prefs.notes.code() == 7 && r.m.pitch_text(60) == "do4" && r.m.key_words(session.SongKey { tonic: 8, scale: 1 }) == "sol# minor"
+}
