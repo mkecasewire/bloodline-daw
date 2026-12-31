@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 // A name is taken only from here, so that the page cannot reach anything else.
-const ASKS = ['about']
+const ASKS = ['about', 'checkUpdate', 'downloadUpdate']
 const EVENTS = []
 
 contextBridge.exposeInMainWorld('bloodlineDesktop', {
@@ -15,4 +15,5 @@ contextBridge.exposeInMainWorld('bloodlineDesktop', {
   },
   /** Where a file lies that was dropped or chosen, or an empty text. */
   pathOf: (file) => webUtils.getPathForFile(file),
+  updateOnClose: () => ipcRenderer.sendSync('updateOnClose'),
 })

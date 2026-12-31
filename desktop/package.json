@@ -7,6 +7,7 @@
   "license": "MIT",
   "private": true,
   "main": "main.cjs",
+  "updaterCacheDirName": "bloodline-updater",
   "scripts": {
     "start": "electron .",
     "check": "electron check.cjs",
@@ -16,5 +17,8 @@
   "devDependencies": {
     "electron": "45.8.3",
     "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

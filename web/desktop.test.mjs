@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
+  const calls = [], messages = [], prefs = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      calls.push(name)
+      if (name === 'about') return { version: '0.1.0' }
+      throw Error('offline')
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  const { desktopUpdates } = await import('./desktop.js?daily')
+  let daily
+  t.mock.method(globalThis, 'setInterval', (work, period) => {
+    assert.equal(period, 86_400_000)
+    daily = work
+  })
+  const settings = new Map()
+  const actions = desktopUpdates({
+    settings, inform: text => messages.push(text),
+    preferences: (version, on) => prefs.push([version, on]),
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['about', 'checkUpdate'])
+  await daily()
+  assert.deepEqual(messages, [])
+  actions.toggle()
+  await daily()
+  assert.equal(calls.length, 3)
+  assert.equal(settings.get('lookForUpdates'), false)
+  assert.deepEqual(prefs.at(-1), ['0.1.0', false])
+  await actions.check()
+  assert.equal(calls.length, 4)
+  assert.match(messages.at(-1), /connection/)
+})
