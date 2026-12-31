@@ -107,6 +107,8 @@ priv struct DeviceSpec {
     slots: u64
     /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
     key: u64
+    /// The branch of the Split before it, from 1, or 0.
+    branch: u64
 }
 
 /// Fastest a clip can play its sample; the slowest is one over it. A clip at a quarter to four times its own tempo can
@@ -350,7 +352,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let d = words[devices_at + i * DEVICE_WORDS..]
         let .Some(id) = whole(d[0], 9_007_199_254_740_991) else { return .Err(PLAN_DEVICE) }
         let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
-        let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
+        let .Some(place) = whole(d[2], (catalog.SPLIT_MOST + 1) * BRANCH - 1) else { return .Err(PLAN_DEVICE) }
+        let (role, branch) = (place % BRANCH, place / BRANCH)
+        if role > 1 + 2 * track_count { return .Err(PLAN_DEVICE) }
         let instrument = role == 1
         let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
         let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
@@ -362,12 +366,14 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         if first { in_chain = 0 }
         if instrument {
             let plays = owner < track_count && tracks[owner].kind == 0
-            if !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
+            if branch != 0 || !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
         } else {
             in_chain += 1
             let leaves = kind == OUTSIDE && role == 0 && (owner == track_count || tracks[owner].kind != 0)
             if in_chain > MAX_CHAIN || !(leaves || catalog.is_effect(kind)) { return .Err(PLAN_DEVICE) }
             if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
+            // Branch by branch behind a Split, without another one or a plugin.
+            if branch != 0 && (first || kind == catalog.SPLIT || kind == OUTSIDE || (devices[i - 1].kind != catalog.SPLIT && (devices[i - 1].branch == 0 || devices[i - 1].branch > branch))) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()
         let sampled = kind == catalog.SAMPLED
@@ -392,7 +398,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
-        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
+        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1, branch })
         param_at += count
         taken += total
         sample_at += slots
