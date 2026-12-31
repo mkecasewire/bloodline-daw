@@ -115,6 +115,7 @@ test "a frozen track is named before and after" {
     assert r.m.song.freeze([(1, render)])
     r.m.on_swap(.Open { sample: 1 })
     r.redraw()
+    let _ = asked(mut r)
     let new = file_read(mut r, "clean", 2.0)
     assert !swap_choices(r.m).contains(render) && swap_troubles(r.m) == ["“A” is frozen. It plays live until you freeze it again."]
     r.press_button("Replace")

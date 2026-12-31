@@ -1078,6 +1078,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.forget_words()
     m.forget_swells()
     m.forget_song_sides()
+    if m.menu is .SwapSound { m.menu = .None }
     m.forget_swap()
     close_ideas(mut m)
     reset_drummer(mut m)
