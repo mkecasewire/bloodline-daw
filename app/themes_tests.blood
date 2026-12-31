@@ -278,11 +278,11 @@ test "a slider that a lane moves has a line along it, and one that the hand writ
     assert slider_pixels(r, 3.5).view_of().all({ c => c == FILL })
     assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 1.0 }])
     r.redraw()
-    assert slider_pixels(r, 3.5).view_of().all({ c => c == CHALK }) && slider_pixels(r, 1.5).view_of().all({ c => c == LINK })
+    assert slider_pixels(r, 3.5).view_of().all({ c => c == ON_LINK }) && slider_pixels(r, 1.5).view_of().all({ c => c == LINK })
     r.write_from(1.0)
     r.m.set_knob(.Volume { id: a }, 0.8)
     r.redraw()
-    assert slider_pixels(r, 1.5).contains(SIGNAL) && slider_pixels(r, 1.5).contains(CHALK)
+    assert slider_pixels(r, 1.5).contains(SIGNAL) && slider_pixels(r, 1.5).contains(ON_LINK)
 }
 
 test "a muted clip has a letter and a muted note a line through it" {

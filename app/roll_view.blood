@@ -427,7 +427,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             }
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(if n.chance > 0.5 && n.chance < 1.0 { ON_LINK } else { ON_EDGE }) } else { edge }) }
             // A muted note is struck through.
-            if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(ON_LINK) } else { edge }) }
+            if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(if n.chance == 1.0 { CHALK } else if n.chance > 0.5 { ON_LINK } else { TEXT }) } else { edge }) }
             let name = r.name_on(n)
             let left = std.f64.max(0.0, x0) + 4.0
             if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }

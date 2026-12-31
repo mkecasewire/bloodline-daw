@@ -147,12 +147,12 @@ pub fn moved_bar(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, ink: u32) 
     if thick < 3.0 { return }
     if ink == LINK {
         let at = std.f64.floor(thick / 2.0)
-        if across { block(mut v, x, y + at, w, 1.0, rgb(CHALK)) } else { block(mut v, x + at, y, 1.0, h, rgb(CHALK)) }
+        if across { block(mut v, x, y + at, w, 1.0, rgb(ON_LINK)) } else { block(mut v, x + at, y, 1.0, h, rgb(ON_LINK)) }
         return
     }
     for i in 0..std.f64.floor(long / 6.0).to_u64() {
         let at = 4.0 + 6.0 * i.to_f64()
-        if across { block(mut v, x + at, y, 2.0, h, rgb(CHALK)) } else { block(mut v, x, y + at, w, 2.0, rgb(CHALK)) }
+        if across { block(mut v, x + at, y, 2.0, h, rgb(ON_LINK)) } else { block(mut v, x, y + at, w, 2.0, rgb(ON_LINK)) }
     }
 }
 

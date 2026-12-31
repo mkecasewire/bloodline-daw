@@ -244,8 +244,8 @@ test('all pairs of track colours stay apart with common colour blindness', (t) =
 const STATES = [
   ['RED', 'BUTTON', 5], ['MUTE', 'BUTTON', 10], ['ON', 'BUTTON', 10], // R, M and S, on and off
   ['METER_PEAK', 'METER', 10], ['METER_PEAK', 'METER_LEVEL', 10], ['METER_LEVEL', 'METER', 10], // the line at 0 dB and the level
-  ['SIGNAL', 'METER_PEAK', 10], ['CHALK', 'ON', 10], ['CHALK', 'RED', 10], ['ON', 'FILL', 7], // a peak; the marks in a slider
-  ['ON', 'OFF_TEXT', 9], ['SIGNAL', 'LINK', 10], ['METER_OTHER', 'METER_PEAK', 10], // a muted hit; cuts; two sounds in one picture
+  ['SIGNAL', 'METER_PEAK', 10], ['ON_LINK', 'LINK', 10], ['ON_LINK', 'SIGNAL', 10], ['LINK', 'FILL', 7], // a peak; the marks in a slider
+  ['LINK', 'OFF_TEXT', 9], ['SIGNAL', 'LINK', 10], ['METER_OTHER', 'METER_PEAK', 10], // a muted hit; cuts; two sounds in one picture
 ]
 
 test('states that belong together stay apart with each kind of colour blindness', () => {
