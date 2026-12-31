@@ -2367,7 +2367,7 @@ function useCompanion(companion, list = []) {
   if (!ui) return
   if (companion) trouble('companion', '')
   if (companion?.folders) settle(sampleFolders.connected())
-  else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
+  else if (!companion && had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = pickerNames(list)
   const json = new TextEncoder().encode(JSON.stringify(names))
   pluginNames = list.length ? json : new Uint8Array(0)
