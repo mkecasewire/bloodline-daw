@@ -55,10 +55,10 @@ function drumDefaults() {
   return out
 }
 
-function sampledZone(sampleId, filterCutoff = 0) {
+function sampledZone(sampleSlot, filterCutoff = 0) {
   // 38-word zone matching multisample/words.blood: Always loop across all keys.
   return [
-    sampleId, 0, 127, 0, 127,
+    sampleSlot, 0, 127, 0, 127,
     60, 0, 100,
     0, 0,
     2, 0, 2.0,
@@ -120,7 +120,7 @@ const GRANULAR_DEFAULT = [
   0, 0, 0, 0, 0, 60, 0,
   0.01, 0.2, 1, 0.15, 0, 0.4, 42,
 ]
-const SAMPLED_DEFAULT = [0, 1, 1, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const SAMPLED_DEFAULT = [0, 1, 1, 0.5, 0, ...Array(32).fill(0)]
 
 const SPECS = {
   SYNTH: {
@@ -171,7 +171,8 @@ const SPECS = {
   },
   WAVETABLE: {
     name: 'Wavetable',
-    slots: 0,
+    slots: 2,
+    samples: [0, 0],
     first: () => WT_DEFAULT,
     heavy: () => withEdits(WT_DEFAULT, {
       0: 4, 2: 1.0, 4: 7, 6: 1.0, 9: 7, 10: 25, 11: 0.5,

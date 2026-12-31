@@ -276,7 +276,7 @@ The notes are thrown again each time the loop goes round, in every copy of the c
 launcher starts over. From the start, a song always plays the same, and an export sounds like the first time through. If
 you don't like what came, click **New throw** beside the strip.
 
-On a track with effects on notes or a VST3 instrument, every round of the loop plays the same notes. **Change notes…**
+On a track with effects on notes or a plugin instrument, every round of the loop plays the same notes. **Change notes…**
 turns notes into ones that always play if you choose an effect such as **Arpeggiator**. MIDI files and sheet music get the notes with a
 chance above 50% and the likeliest of each group.
 

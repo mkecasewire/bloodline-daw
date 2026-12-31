@@ -32,6 +32,7 @@ pub enum ExportRun { Idle, Running, Done, Failed }
 /// One change or button click in the export dialog.
 @derive(Copy, Eq)
 pub enum ExportAct {
+    IncludeMarked
     Range { range: ExportRange }
     Format { format: ExportFormat }
     /// Writes this format too, or no longer.
@@ -96,6 +97,7 @@ pub enum ExportDetail { Title, Artist, Album, Year, Key, Episode, Number, Compos
 
 /// Dialog choices, browser codec support and the latest progress or result.
 pub struct ExportState {
+    pub include_marked: bool = false
     pub range: ExportRange = .Song
     pub format: ExportFormat = .Wav
     pub bits: u32 = 24
@@ -172,6 +174,8 @@ pub struct ExportState {
     priv typed: bool = false
     // The state of the song that the fields show.
     priv details_seen: u64 = 0
+    /// Whether the open panel has kept something with the song already, so that all of it is one undo step.
+    priv details_kept: bool = false
     // What is remembered on this computer for songs without details, never what only the open song says.
     priv last_artist: str = ""
     priv last_album: str = ""
@@ -229,6 +233,9 @@ priv struct ExportMarker { name: str, s: f64 }
 
 @derive(std.Json)
 priv struct ExportRequest {
+    include_marked: bool
+    finish_marked: bool
+    omissions: ExportOmissions
     range: str
     start_s: f64
     end_s: f64
@@ -301,6 +308,7 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.note = ""
     }
     m.begin_details()
+    if !m.export_ui.is_running() { m.export_ui.include_marked = false }
     m.export_ui.ableton = false
     m.release.open = m.release.running
     m.export_ui.details = false
@@ -610,6 +618,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 .ToggleAbletonSound => { m.export_ui.ableton_sound = !m.export_ui.ableton_sound }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleDawprojectReplace => { m.export_ui.dawproject_replace = !m.export_ui.dawproject_replace }
+                .IncludeMarked => m.export_ui.include_marked = !m.export_ui.include_marked
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
                 .TogglePlace => { m.export_ui.no_place = !m.export_ui.no_place }
@@ -901,6 +910,9 @@ pub fn Model.export_settings_json(m: Model) -> str {
     let parts = if range == "parts" || (range == "song" && !m.export_ui.stems) { m.timed_parts() } else { [] }
     let first = session.seconds_to_beats(start_s, m.bpm())
     std.json.encode(ExportRequest {
+        include_marked: m.export_ui.include_marked
+        finish_marked: m.finish.include_marked
+        omissions: m.export_omissions()
         range
         start_s
         end_s
@@ -1012,7 +1024,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
     let as_is = if m.export_finer() { m.as_they_are() } else { "" }
     let unfinished = m.finish.ever && !e.stems && !e.dawproject
-    let h = film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let omissions = if mix { m.export_omissions() } else { ExportOmissions {} }
+    let extra = if omissions.height() > 0.0 { omissions.height() + 8.0 } else { 0.0 }
+    let h = extra + film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -1030,6 +1044,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 if mix { v.text_box("span", "${clock_text(start_s, 1)} \u{2013} ${clock_text(end_s, 1)} (${clock_text(dur, 1)})", px(220.0), px(16.0), mono_right) }
             }
 
+            draw_omissions(mut v, omissions, e.include_marked, running, false)
             if !silent.is_empty() {
                 v.row("returns", ui.Box { h: px(20.0), align: .Center, gap: 6.0 }) { mut v =>
                     v.text_box("silent", silent, .Fill, px(16.0), err_style)
@@ -1311,7 +1326,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 if !running { button(mut v, "live", "Ableton Live…", .Plain, 104.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
                 if !running { button(mut v, "post", "Video for posting…", .Plain, 128.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
-                if !running { button(mut v, "versions", "Versions…", .Plain, 88.0, 26.0, false, Msg.ExportAct { act: .Versions { msg: .Open } }) }
+                if !running { button(mut v, "versions", "Versions…", .Plain, 88.0, 26.0, false, Msg.ExportAct { act: .Versions { msg: .FromExport } }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
