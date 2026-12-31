@@ -876,6 +876,8 @@ pub struct Model {
     pub own: OwnSounds = OwnSounds {}
     pub browse: SoundBrowser = SoundBrowser {}
     pub templates: OwnTemplates = OwnTemplates {}
+    /// All tracks were folded when a template was chosen, so its tracks come folded too.
+    pub template_folded: bool = false
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
     /// Whether the last whole plan had as many notes as it may have.

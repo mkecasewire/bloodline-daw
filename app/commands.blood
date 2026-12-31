@@ -962,6 +962,19 @@ pub fn Model.look_up(mut m: Model) {
     m.find.top = 0
 }
 
+/// Makes the list of an open search again after the sounds have changed. The chosen line stays chosen if it is still there.
+pub fn Model.find_again(mut m: Model) {
+    if !(m.menu is .Find) { return }
+    let (at, top) = (m.find.at, m.find.top)
+    let chosen: Option<Target> = if at < m.find.found.len() { .Some(m.find.found[at].target.clone()) } else { .None }
+    m.sounds_for_search()
+    m.look_up()
+    let .Some(target) = chosen else { return }
+    let .Some(now) = m.find.found.find_index({ f => f.target == target }) else { return }
+    m.find.at = now
+    m.find.top = std.num.clamp(top, now + 1 - std.num.min(now + 1, FIND_ROWS), now)
+}
+
 priv fn findable(m: Model) -> Vec<Found> {
     let p = m.song.project()
     let all: Vec<Found> = []
