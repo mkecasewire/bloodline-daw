@@ -1,0 +1,437 @@
+/// Deep end: a pure tone under a kick or a bass, at its pitch or an octave below.
+///
+/// The sound itself passes at once and unchanged. What is added is one sine for both sides, made from three things that are
+/// heard in the lows of their middle, all of them once in every few frames:
+///
+/// - How loud the lows are. The level of the sine follows it, or falls by itself if the sound falls faster.
+/// - The pitch of a bass: the shortest time after which the sound repeats itself, from a correlation of its last moments with what
+///   came just before (the normalised difference of McLeod and Wyvill, 2005). So the lowest tone counts, also where its overtones
+///   are louder. A kick falls too fast for that; the lows of one are a single tone, whose frequency is how fast its phase moves.
+/// - The phase of that tone. A bass is multiplied with a turning pointer of about the same frequency, and three low passes leave
+///   what turns slowly. A kick goes through two chains of all-pass filters whose outputs are a quarter of a cycle apart. How far
+///   the filters lag behind at this frequency is known and taken back.
+///
+/// The sine is pulled to that phase, so it does not cancel a tone of the same pitch. If a kick shall end on another note, the sine
+/// goes there once it is about twice as loud as the kick, which then cannot take anything away from it. For a new hit or note the
+/// old tone makes way in a few milliseconds, and the next one starts in its own phase.
+namespace fx
+
+/// About how many times a second the sound is looked at.
+priv const DEEP_LOOKS_HZ: f64 = 2400.0
+/// What counts as lows, for the level and for the pitch.
+priv const DEEP_LOWS_HZ: f64 = 300.0
+/// Quality of one of two filters that make a fourth-order Butterworth, and of the other.
+priv const DEEP_Q1: f64 = 0.541196100146197
+priv const DEEP_Q2: f64 = 1.306562964876377
+/// The pitches that a bass may have.
+priv const DEEP_LOWEST_HZ: f64 = 25.0
+priv const DEEP_HIGHEST_HZ: f64 = 330.0
+/// How long the correlation remembers, and how often the pitch is read from it.
+priv const DEEP_HEAR_S: f64 = 0.03
+priv const DEEP_READ_EVERY: u64 = 8
+/// How alike two periods must be for a new tone, and for one that sounds already.
+priv const DEEP_SURE: f64 = 0.85
+priv const DEEP_STILL_SURE: f64 = 0.72
+/// The first period that is nearly as good as the best is the right one; later ones are twice or three times as long.
+priv const DEEP_FIRST_GOOD: f64 = 0.92
+/// How far from the pitch that was read the phase may pull the frequency.
+priv const DEEP_BEND: f64 = 0.04
+/// How fast the sine turns to its place, in radians a second for each radian, if the sound has the same pitch, and an octave above.
+priv const DEEP_PULL: f64 = 157.0
+priv const DEEP_PULL_OCTAVE: f64 = 30.0
+/// How wide the low passes behind the pointer are, as a share of the pitch.
+priv const DEEP_WIDTH: f64 = 0.25
+/// How long the frequency of the tone is averaged for kicks and for a bass.
+priv const DEEP_KICK_SEEN_S: f64 = 0.003
+priv const DEEP_BASS_SEEN_S: f64 = 0.015
+/// A kick still falls while its frequency is below the average of about this long.
+priv const DEEP_FALLING_S: f64 = 0.015
+/// How fast the level of the sine follows, and how fast it makes way for a hit.
+priv const DEEP_EASE_S: f64 = 0.003
+priv const DEEP_HIT_EASE_S: f64 = 0.0015
+/// A sound that gets this many times stronger than it was in the last moments, as a power, is a new hit or note. The old tone makes
+/// way for it, and a new one waits until its pitch and phase are clear.
+priv const DEEP_HIT: f64 = 3.0
+priv const DEEP_USUAL_S: f64 = 0.06
+priv const DEEP_WAIT_S: f64 = 0.01
+/// Below this the added tone counts as over.
+priv const DEEP_GONE: f64 = 1.0e-8
+
+priv struct DeepEnd {
+    rate: f64
+    /// Frames from one look to the next.
+    hop: u64
+    way: f64 = 0.0
+    fall_s: f64 = 0.2
+    note: f64 = 0.0
+    from: f64 = 30.0
+    to: f64 = 80.0
+    floor: f64 = 0.0
+    level: Glide = Glide {}
+    listen: Glide = Glide {}
+    mix: Glide = Glide {}
+    low1: Svf64
+    low2: Svf64
+    count: u64 = 0
+    /// The last sounds of the lows, the newest at `at`, and for each distance how much they are alike and how strong they are.
+    past: Vec<f64>
+    alike: Vec<f64>
+    strong: Vec<f64>
+    at: u64 = 0
+    reads: u64 = 0
+    /// Something is left in the correlation.
+    heard: bool = false
+    read_hz: f64 = 0.0
+    sure: bool = false
+    /// The frequency and the angle of the turning pointer, and what the three low passes hold.
+    hz: f64 = 60.0
+    turn: f64 = 0.0
+    re: [f64; 3] = [0.0, 0.0, 0.0]
+    im: [f64; 3] = [0.0, 0.0, 0.0]
+    /// Two chains of all-pass filters, whose outputs are a quarter of a cycle apart: what they hold, and how much of a new value
+    /// each filter takes in.
+    quarters: [[f64; 3]; 2] = [[0.0; 3]; 2]
+    quarter_steps: [[f64; 3]; 2]
+    pair: [f64; 2] = [0.0, 0.0]
+    /// The angle of the tone behind the filters, and its frequency.
+    angle: f64 = 0.0
+    seen: f64 = 60.0
+    /// The same, averaged for longer.
+    came: f64 = 60.0
+    power: [f64; 2] = [0.0, 0.0]
+    /// The power of the last moments, whether a new hit may come, and how many looks the new tone still waits.
+    usual: f64 = 0.0
+    armed: bool = true
+    wait: u64 = 0
+    /// The level that the sine follows, and the two steps on its way there.
+    hold: f64 = 0.0
+    soft: f64 = 0.0
+    now: f64 = 0.0
+    step: f64 = 0.0
+    /// The sine: its angle, and how far it goes in a frame.
+    sine: f64 = 0.0
+    sine_step: f64 = 0.0
+}
+
+priv fn new_deep_end(rate: f64) -> DeepEnd {
+    let hop = std.num.max(1, std.f64.floor(rate / DEEP_LOOKS_HZ).to_u64())
+    let most = std.f64.ceil(rate / hop.to_f64() / DEEP_LOWEST_HZ).to_u64() + 2
+    let still = Vec.filled(most, 0.0f64)
+    let quarter_steps: [[f64; 3]; 2] = [[0.0; 3]; 2]
+    for k in 0..2u64 { for i in 0..3u64 {
+        let g = std.f64.tan(PI_F64 * WARM_QUARTERS[k][i] / rate)
+        quarter_steps[k][i] = g / (1.0 + g)
+    } }
+    let u = DeepEnd { rate, hop, quarter_steps, low1: svf64_new(), low2: svf64_new(), past: still.clone(), alike: still.clone(), strong: move still }
+    svf64_tune(mut u.low1, rate, DEEP_LOWS_HZ, DEEP_Q1)
+    svf64_tune(mut u.low2, rate, DEEP_LOWS_HZ, DEEP_Q2)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn deep_end_set(mut u: DeepEnd, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.DEEP_WAY => { u.way = value }
+        catalog.DEEP_LEVEL => glide_to(mut u.level, value / 100.0, n)
+        catalog.DEEP_FALL => { u.fall_s = value }
+        catalog.DEEP_NOTE => { u.note = value }
+        catalog.DEEP_FROM => { u.from = value }
+        catalog.DEEP_TO => { u.to = value }
+        catalog.DEEP_ABOVE => { u.floor = db_to_gain(value) }
+        catalog.DEEP_LISTEN => glide_to(mut u.listen, value, n)
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn deep_end_reset(mut u: DeepEnd) {
+    glide_to(mut u.level, u.level.target, 0)
+    glide_to(mut u.listen, u.listen.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    svf64_reset(mut u.low1)
+    svf64_reset(mut u.low2)
+    u.count = 0
+    u.heard = true
+    deep_forget(mut u)
+    u.hz = 60.0
+    u.turn = 0.0
+    u.re = [0.0; 3]
+    u.im = [0.0; 3]
+    u.angle = 0.0
+    u.seen = 60.0
+    u.came = 60.0
+    u.quarters = [[0.0; 3]; 2]
+    u.pair = [0.0; 2]
+    u.power = [0.0; 2]
+    u.usual = 0.0
+    u.armed = true
+    u.wait = 0
+    u.hold = 0.0
+    u.soft = 0.0
+    u.now = 0.0
+    u.step = 0.0
+    u.sine = 0.0
+    u.sine_step = 0.0
+}
+
+/// Empties the correlation.
+@budget(max_heap_allocs: 0)
+priv fn deep_forget(mut u: DeepEnd) {
+    if !u.heard { return }
+    for i in 0..u.past.len() {
+        u.past[i] = 0.0
+        u.alike[i] = 0.0
+        u.strong[i] = 0.0
+    }
+    u.at = 0
+    u.reads = 0
+    u.heard = false
+    u.read_hz = 0.0
+    u.sure = false
+}
+
+/// An angle between -pi and pi.
+@inline
+priv fn deep_wrap(x: f64) -> f64 { x - TAU_F64 * std.f64.round(x / TAU_F64) }
+
+/// The share of the way that a value makes from one look to the next, if it forgets in `seconds`.
+@inline
+priv fn DeepEnd.share(u: DeepEnd, seconds: f64) -> f64 { 1.0 - std.f64.exp(-u.hop.to_f64() / (u.rate * seconds)) }
+
+/// Takes one more sound into the correlation, and now and then reads the pitch from it.
+@budget(max_heap_allocs: 0)
+priv fn deep_hear(mut u: DeepEnd, x: f64) {
+    if !(u.power[1] > 1.0e-20) { deep_forget(mut u); return }
+    u.heard = true
+    let size = u.past.len()
+    u.at = if u.at + 1 == size { 0 } else { u.at + 1 }
+    u.past[u.at] = x
+    let keep = 1.0 - u.share(DEEP_HEAR_S)
+    let k = u.at
+    for i in 0..size {
+        let y = u.past[k]
+        u.alike[i] = u.alike[i] * keep + 2.0 * x * y
+        u.strong[i] = u.strong[i] * keep + x * x + y * y
+        k = if k == 0 { size - 1 } else { k - 1 }
+    }
+    u.reads += 1
+    if u.reads < DEEP_READ_EVERY { return }
+    u.reads = 0
+    deep_read(mut u)
+}
+
+@inline
+priv fn DeepEnd.likeness(u: DeepEnd, i: u64) -> f64 { if u.strong[i] > 1.0e-24 { u.alike[i] / u.strong[i] } else { 0.0 } }
+
+@budget(max_heap_allocs: 0)
+priv fn deep_read(mut u: DeepEnd) {
+    let size = u.past.len()
+    let looks = u.rate / u.hop.to_f64()
+    // Every sound is like itself, so the search begins where the likeness has been below 0.
+    let first = 1u64
+    while first < size && u.likeness(first) > 0.0 { first += 1 }
+    let best = 0.0f64
+    for i in first..size { best = std.num.max(best, u.likeness(i)) }
+    let was = u.read_hz
+    u.read_hz = 0.0
+    if best >= DEEP_STILL_SURE {
+        for i in std.num.max(first, 1)..size - 1 {
+            let (a, b, c) = (u.likeness(i - 1), u.likeness(i), u.likeness(i + 1))
+            if b < DEEP_FIRST_GOOD * best || b < a || b < c { continue }
+            // The top of a parabola through three points.
+            let bend = a - 2.0 * b + c
+            let hz = looks / (i.to_f64() + if bend < 0.0 { std.num.clamp(0.5 * (a - c) / bend, -0.5, 0.5) } else { 0.0 })
+            if hz <= DEEP_HIGHEST_HZ { u.read_hz = hz }
+            break
+        }
+    }
+    // Two readings in a row must agree.
+    let same = u.read_hz > 0.0 && was > 0.0 && std.f64.abs(u.read_hz - was) < 0.03 * was
+    u.sure = same && best >= if u.sure { DEEP_STILL_SURE } else { DEEP_SURE }
+    if u.sure && std.f64.abs(u.hz - u.read_hz) > DEEP_BEND * u.read_hz {
+        u.hz = u.read_hz
+        u.seen = u.read_hz
+        // The pointer was wrong until now, so the last sounds go past the right one.
+        u.re = [0.0; 3]
+        u.im = [0.0; 3]
+        for i in 1..size {
+            let ago = size - i
+            deep_point(mut u, u.past[(u.at + i) % size], u.turn - TAU_F64 * u.hz * ago.to_f64() / looks, DEEP_WIDTH * u.hz)
+        }
+        u.angle = std.f64.atan2(u.im[2], u.re[2])
+    }
+}
+
+/// Multiplies a sound with the pointer and sends it through the three low passes.
+@inline
+priv fn deep_point(mut u: DeepEnd, x: f64, turn: f64, width: f64) {
+    let take = 1.0 - std.f64.exp(-TAU_F64 * width * u.hop.to_f64() / u.rate)
+    let (sin, cos) = std.f64.sin_cos(turn)
+    let (a, b) = (2.0 * x * cos, -2.0 * x * sin)
+    for i in 0..3u64 {
+        u.re[i] = settle_f64(u.re[i] + take * (a - u.re[i]))
+        u.im[i] = settle_f64(u.im[i] + take * (b - u.im[i]))
+        a = u.re[i]
+        b = u.im[i]
+    }
+}
+
+/// Whether a tone lies in the range: 1, 0 outside, and something between just inside its ends.
+@inline
+priv fn DeepEnd.inside(u: DeepEnd, hz: f64) -> f64 { std.num.clamp((hz / u.from - 1.0) / 0.03, 0.0, 1.0) * std.num.clamp((1.0 - hz / u.to) / 0.03, 0.0, 1.0) }
+
+/// How far the filter of the lows lags behind at a frequency.
+priv fn DeepEnd.lag(u: DeepEnd, hz: f64) -> f64 {
+    let w = std.f64.tan(PI_F64 * std.num.min(hz, 0.45 * u.rate) / u.rate) / std.f64.tan(PI_F64 * DEEP_LOWS_HZ / u.rate)
+    std.f64.atan2(w / DEEP_Q1, 1.0 - w * w) + std.f64.atan2(w / DEEP_Q2, 1.0 - w * w)
+}
+
+/// Sends the lows of a frame through both chains.
+@inline
+priv fn deep_quarters(mut u: DeepEnd, x: f64) {
+    u.pair = [x, x]
+    for k in 0..2u64 { for i in 0..3u64 {
+        let step = (u.pair[k] - u.quarters[k][i]) * u.quarter_steps[k][i]
+        let slow = u.quarters[k][i] + step
+        u.quarters[k][i] = slow + step
+        u.pair[k] = 2.0 * slow - u.pair[k]
+    } }
+}
+
+/// The strength of the lowest tone of a bass and its angle in the sound itself.
+@budget(max_heap_allocs: 0)
+priv fn deep_bass_tone(mut u: DeepEnd, x: f64, awake: bool) -> (f64, f64) {
+    let look_s = u.hop.to_f64() / u.rate
+    let width = DEEP_WIDTH * u.hz
+    let turn = u.turn
+    deep_point(mut u, x, turn, width)
+    let tone = std.f64.hypot(u.re[2], u.im[2])
+    let off = u.seen - u.hz
+    if awake && tone > 0.0 {
+        let angle = std.f64.atan2(u.im[2], u.re[2])
+        let now = u.hz + deep_wrap(angle - u.angle) / (TAU_F64 * look_s)
+        u.angle = angle
+        u.seen = std.num.clamp(u.seen + u.share(DEEP_BASS_SEEN_S) * (now - u.seen), DEEP_LOWEST_HZ, DEEP_HIGHEST_HZ)
+        off = u.seen - u.hz
+        // The pointer goes after the tone, but stays near the pitch that was read.
+        if u.sure { u.hz = std.num.clamp(u.hz + u.share(0.03) * off, (1.0 - DEEP_BEND) * u.read_hz, (1.0 + DEEP_BEND) * u.read_hz) }
+    }
+    u.turn = deep_wrap(turn + TAU_F64 * u.hz * look_s)
+    (tone, u.angle + turn + u.lag(u.seen) + 3.0 * std.f64.atan(off / width))
+}
+
+/// The same for a kick, of which the lows are one tone that falls: too fast for the pointer.
+@budget(max_heap_allocs: 0)
+priv fn deep_kick_tone(mut u: DeepEnd, awake: bool) -> (f64, f64) {
+    for k in 0..2u64 { for i in 0..3u64 { u.quarters[k][i] = settle_f64(u.quarters[k][i]) } }
+    let tone = std.f64.hypot(u.pair[0], u.pair[1])
+    if awake && tone > 0.0 {
+        let angle = std.f64.atan2(-u.pair[1], u.pair[0])
+        let now = deep_wrap(angle - u.angle) * u.rate / (TAU_F64 * u.hop.to_f64())
+        u.angle = angle
+        u.seen = std.num.clamp(u.seen + u.share(DEEP_KICK_SEEN_S) * (now - u.seen), DEEP_LOWEST_HZ, DEEP_HIGHEST_HZ)
+    }
+    // How far the first chain lags behind.
+    let w = std.f64.tan(PI_F64 * u.seen / u.rate)
+    let behind = 0.0f64
+    for g in u.quarter_steps[0] { behind += 2.0 * std.f64.atan(w * (1.0 - g) / g) }
+    (tone, u.angle + u.lag(u.seen) + behind)
+}
+
+/// Looks at the lows of this frame and says how the sine goes on until the next look.
+@budget(max_heap_allocs: 0)
+priv fn deep_look(mut u: DeepEnd, x: f64, level: f64) {
+    svf64_flush(mut u.low1)
+    svf64_flush(mut u.low2)
+    let kicks = u.way == catalog.DEEP_KICKS
+    let octave = u.way == catalog.DEEP_OCTAVE
+    let look_s = u.hop.to_f64() / u.rate
+
+    let share = u.share(if kicks { 0.004 } else { 0.01 })
+    u.power[0] = settle_f64(u.power[0] + share * (2.0 * x * x - u.power[0]))
+    u.power[1] = settle_f64(u.power[1] + share * (u.power[0] - u.power[1]))
+    let loud = std.f64.sqrt(u.power[1])
+    if u.power[0] < 1.5 * u.usual { u.armed = true }
+    if u.armed && u.power[0] > DEEP_HIT * u.usual && std.f64.sqrt(u.power[0]) > std.num.max(u.floor, 0.5 * u.now) {
+        u.armed = false
+        u.wait = frames_in(DEEP_WAIT_S, 1.0 / look_s)
+        u.hold = 0.0
+        deep_forget(mut u)
+    }
+    u.usual = settle_f64(u.usual + u.share(DEEP_USUAL_S) * (u.power[0] - u.usual))
+    if !kicks { deep_hear(mut u, x) } else { deep_forget(mut u) }
+
+    let awake = loud > u.floor
+    let (tone, turned) = if kicks { deep_kick_tone(mut u, awake) } else { deep_bass_tone(mut u, x, awake) }
+    let heard = u.seen
+    u.came = std.num.max(heard, u.came + u.share(DEEP_FALLING_S) * (heard - u.came))
+
+    // How far the sound itself has a say in the pitch: a sine more than twice as loud as its tone cannot be cancelled by it, and
+    // neither can one far from it.
+    let own = if octave { 0.5 * heard } else { heard }
+    let bound = if octave { 1.0 } else if !awake { 0.0 }
+        else { u.inside(own) * std.num.clamp((tone / std.num.max(std.num.max(u.now, loud * level), 1.0e-12) - 0.5) / 0.25, 0.0, 1.0) }
+    let last = 440.0 * std.f64.pow(2.0, (u.note + catalog.DEEP_FIRST_KEY.to_f64() - 70.0) / 12.0)
+    let goal = if kicks && u.note > 0.0 { last + bound * (own - last) } else { own }
+
+    // How much is added: nothing outside the range, for what has no pitch, or for hits without a low tone.
+    let clear = if !awake || u.wait > 0 { 0.0 } else if kicks { 
+        // A kick that still falls may come into the range, and until then its phase is not known.
+        std.num.clamp((2.0 * u.to - heard) / (0.3 * u.to), 0.0, 1.0) * std.num.max(bound, std.num.clamp((heard / u.came - 0.92) / 0.05, 0.0, 1.0))
+    } else if u.sure { 1.0 } else { 0.0 }
+    let open = u.inside(goal) * clear
+    if u.wait > 0 { u.wait -= 1 }
+    u.hold = std.num.max(open * loud * level, u.hold * std.f64.pow(10.0, -3.0 * look_s / u.fall_s))
+    if u.hold < DEEP_GONE { u.hold = 0.0 }
+
+    // Where the sine goes. Outside the range an old tone ends at its own pitch.
+    let speed = if open > 0.0 || (kicks && u.note > 0.0) { TAU_F64 * goal } else { u.sine_step * u.rate }
+    let quiet = 1.0f64
+    if octave {
+        // Either half of a cycle of the bass will do for the start.
+        if open > 0.0 {
+            let away = 0.5 * turned - u.sine
+            speed += DEEP_PULL_OCTAVE * (away - PI_F64 * std.f64.round(away / PI_F64))
+        }
+    } else if bound > 0.0 {
+        let away = deep_wrap(turned - u.sine)
+        if u.now < 0.01 * tone { u.sine += away; away = 0.0 }
+        speed += DEEP_PULL * bound * std.num.clamp(away, -1.0, 1.0)
+        quiet = 1.0 - bound * std.num.clamp((std.f64.abs(away) - 1.0) / 0.4, 0.0, 1.0)
+    }
+    u.sine = deep_wrap(u.sine)
+    u.sine_step = speed / u.rate
+
+    let ease = u.share(if u.wait > 0 { DEEP_HIT_EASE_S } else { DEEP_EASE_S })
+    u.soft += ease * (u.hold * quiet - u.soft)
+    let next = u.now + ease * (u.soft - u.now)
+    if u.hold == 0.0 && u.soft < DEEP_GONE && next < DEEP_GONE {
+        u.soft = 0.0
+        next = 0.0
+    }
+    u.step = (next - u.now) / u.hop.to_f64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn deep_end_process(mut u: DeepEnd, mut left: [f32], mut right: [f32]) {
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let x = 0.5 * (within(left[i], LOUDEST).to_f64() + within(right[i], LOUDEST).to_f64())
+        let (once, _, _) = svf64_step(mut u.low1, x)
+        let (low, _, _) = svf64_step(mut u.low2, once)
+        if u.way == catalog.DEEP_KICKS { deep_quarters(mut u, low) }
+        let level = glide_next(mut u.level)
+        let listen = glide_next(mut u.listen)
+        let mix = glide_next(mut u.mix)
+        if u.count == 0 { deep_look(mut u, low, level) }
+        u.count = if u.count + 1 == u.hop { 0 } else { u.count + 1 }
+        let tone = u.now * std.f64.cos(u.sine)
+        u.sine += u.sine_step
+        u.now = std.num.max(0.0, u.now + u.step)
+        // Without a tone, or at a mix of 0, this is the sound bit for bit.
+        let kept = 1.0 - mix * listen
+        left[i] = std.num.clamp(kept * left[i].to_f64() + mix * tone, -limit, limit).to_f32()
+        right[i] = std.num.clamp(kept * right[i].to_f64() + mix * tone, -limit, limit).to_f32()
+    }
+}
