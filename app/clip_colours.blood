@@ -22,11 +22,27 @@ pub fn Model.clips_muted(m: Model) -> bool {
     !ids.is_empty() && ids.view_of().all({ id => m.song.clip(id) is .Some(c) && c.mute.is_some() || m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.mute.is_some() })
 }
 
+// Each selected link counts once, with all its copies in both views.
+priv fn Model.with_copies_count(m: Model, ids: [u32]) -> u64 {
+    let links = Set.new<u32>()
+    let n: u64 = 0
+    for id in ids {
+        if m.song.link_of(id) is .Some(link) {
+            if link is .Some(k) { let _ = links.insert(k) } else { n += 1 }
+        }
+    }
+    if n == ids.len() { return n }
+    let p = m.song.project()
+    for c in p.clips { if c.link is .Some(k) && links.contains(k) { n += 1 } }
+    for c in p.cells { if c.clip is .Some(x) && x.link is .Some(k) && links.contains(k) { n += 1 } }
+    n
+}
+
 /// Mutes the selected clips, or the chosen cell, as one undo step. If all of them are muted, they sound again.
 pub fn Model.mute_clips(mut m: Model) {
     let (ids, mute) = (m.to_colour(), !m.clips_muted())
     if ids.is_empty() { m.notice = "There is no clip in this cell." }
-    else if m.song.set_clip_mute(ids, mute) { m.notice = "${counted(ids.len(), "clip")} ${if mute { "muted" } else { "no longer muted" }}." }
+    else if m.song.set_clip_mute(ids, mute) { m.notice = "${counted(m.with_copies_count(ids), "clip")} ${if mute { "muted" } else { "no longer muted" }}." }
     m.launch.focus = m.launch.open
 }
 

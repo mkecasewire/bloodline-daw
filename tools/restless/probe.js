@@ -23,6 +23,21 @@
       robot.status = new TextDecoder().decode(new Uint8Array(app.memory.buffer, ptr, length))
       return notice(handle, ptr, length)
     }
+    // Recovery can add tracks, replace an empty track or put notes in an existing clip.
+    // Observe that exact edit instead of guessing from track names.
+    for (const name of ['app_rescue', 'app_rescue_notes', 'app_rescue_added']) {
+      const rescue = app[name]
+      app[name] = (handle, ...args) => {
+        if (handle !== robot.handle || !ready) return rescue(handle, ...args)
+        const before = snapshot()
+        const ok = rescue(handle, ...args)
+        if (ok) {
+          if (!recovery || recovery.after !== before) recovery = { before }
+          recovery.after = snapshot()
+        }
+        return ok
+      }
+    }
     robot.app = app
     return made === instance ? { exports: app } : { module: made.module, instance: { exports: app } }
   }
@@ -103,6 +118,17 @@
   }
 
   robot.song = async () => JSON.parse(await read())
+
+  let recovery
+  const snapshot = () => {
+    const { project, notes } = JSON.parse(new TextDecoder().decode(bytes(robot.handle, ready.pull)))
+    return JSON.stringify({ project, notes })
+  }
+  // Only the reload comparison may discount recovery. Later steps use the whole song.
+  robot.reloaded = () => {
+    const current = snapshot()
+    return JSON.parse(recovery?.after === current ? recovery.before : current)
+  }
 
   /** The song in the browser's storage, or null. */
   robot.stored = () => new Promise((resolve, reject) => {

@@ -45,6 +45,9 @@ there are some, the tempo and the beat. [Large view for the stage](app)
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
   right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
+- Copy one whole clip or cell with **Ctrl+C**, then switch views with **G**. Choose a cell or set the
+  start marker on the destination track and press **Ctrl+V**. Keep the original until you paste.
+- Press **Alt+M** to mute the selected cell or let it sound again.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
@@ -118,9 +121,9 @@ notes takes its feel.
 
 ## Plugins
 
-Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
+Cells play through the plugins of their track, instruments included. Bloodline prepares them
 ahead, so a cell launches without a wait. Until then it says **Not ready**: a recording plays without
-the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
+the plugins, and notes for a plugin instrument are silent. Changing a knob prepares the cells again.
 Prepared cells are kept in this browser and also play without the companion app.
 
 Plugins on groups, returns and the main track are heard with cells too, if the companion app runs. The sound then goes
@@ -295,7 +298,7 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+Bloodline prepares cells with plugins at the tempo of the row and at changes in the song. The plugin receives that tempo too.
 While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
 Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 

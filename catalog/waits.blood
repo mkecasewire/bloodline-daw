@@ -130,6 +130,9 @@ priv const LINES: [Line; 159] = [
     Line { kind: SOFTEN, settings: "Sticks out by, Widest peak, Works from, Works up to, Lows, Mids, Highs, Attack, Release", other: "Strength", need: .Not(0.0) }
     Line { kind: SURROUND_WIDTH, settings: "Pitch difference", other: "Wide by pitch", need: .Not(0.0) }
     Line { kind: SURROUND_WIDTH, settings: "Time difference", other: "Wide by time", need: .Not(0.0) }
+    Line { kind: ENDLESS, settings: "One turn, Turn time", other: "Direction", need: .Not(2.0) }
+    Line { kind: ENDLESS, settings: "Turn time", other: "One turn", need: .Is(0.0) }
+    Line { kind: ENDLESS, settings: "Middle, Sharpness", other: "What moves", need: .Not(0.0) }
     Line { kind: STOPPER, settings: "Stop time", other: "Stop length", need: .Is(0.0) }
     Line { kind: STOPPER, settings: "Start time", other: "Start length", need: .Is(0.0) }
     Line { kind: STOPPER, settings: "Catch-up speed", other: "Afterwards", need: .Is(2.0) }
@@ -175,6 +178,8 @@ priv const LINES: [Line; 159] = [
     Line { kind: CHOIR, settings: "Vibrato rate, Vibrato delay", other: "Vibrato", need: .Not(0.0) }
     Line { kind: WINDS, settings: "Vibrato delay, Vibrato speed", other: "Vibrato", need: .Not(0.0) }
     Line { kind: WINDS, settings: "Slur", other: "Voices", need: .Is(1.0) }
+    Line { kind: EKEYS, settings: "Speed, Width", other: "Tremolo", need: .Is(1.0) }
+    Line { kind: EKEYS, settings: "Warmth", other: "Drive", need: .Is(1.0) }
     Line { kind: WINDS, settings: "Width", other: "Voices", need: .Not(1.0) }
     Line { kind: ADDITIVE, settings: "Speed", other: "Movement", need: .Not(0.0) }
     Line { kind: CHIP, settings: "Vibrato speed, Vibrato delay", other: "Vibrato", need: .Not(0.0) }

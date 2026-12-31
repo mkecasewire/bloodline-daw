@@ -83,7 +83,7 @@ Click **Look for new plugins** after you have installed one. It finds them in th
 - Mac: `/Library/Audio/Plug-Ins/CLAP`, or the same folder inside your own **Library**.
 - Linux: `.clap` in your home folder, and the folders `clap` beside the folders `vst3` above.
 
-If you have an older companion, get the newest one. CLAP plugins on a Mac have not been tried yet.
+If you have an older companion, get the newest one. On a Mac, CLAP has only been tried with a test plugin so far.
 
 If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
 knobs in the window of a CLAP plugin move a little ahead of what you hear.
@@ -181,11 +181,11 @@ pair. Update it to hear separate outputs. Notes played by hand and launcher cell
 
 ## Keep and share plugin sounds
 
-1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
+1. Open a plugin instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
 2. Type part of a name in **Find a sound**. Open the list or use **Previous** and **Next**. The up and down arrows step through matches while you are in the search box. Try sounds while the song plays. **Undo** brings back the previous settings.
 3. In **My sounds…**, tick the sounds you want to share and save them to a file. On the other computer, choose **Add from a file…**. Backups include these sounds too.
 
-Only sounds for the same VST3 class appear on a plugin. Two versions with the same name can have different classes. The file contains the settings. The other computer needs the matching plugin and its own copies of any recordings the plugin uses.
+A plugin shows only sounds saved for its own identifier. Two editions with the same name can have different identifiers. The file contains the settings. The other computer needs the matching plugin and its own copies of any recordings the plugin uses.
 
 ## Replace plugins that you do not have
 
@@ -203,15 +203,24 @@ after you have installed it. Undo takes back each choice in one step.
 Bloodline remembers your choices on this computer and offers them in the next song, but uses them only when you click.
 **Earlier choices…** lists and removes them. Plugins on frozen tracks are not in the list. Unfreeze the track first.
 
+## When a plugin stops answering
+
+The latest companion ends a plugin that takes more than **8 seconds** to return sound. It waits up to **10 minutes** for
+a plugin to open, show its window or load settings, since it may be reading a large library or asking about a licence.
+Other requests, including saving settings, get **one minute**. Look behind the song for a window asking for an answer.
+
+The song goes on without the plugin. Your last saved settings stay in the song. Changes the plugin never finished
+saving can be lost. Choose **Try again** to reopen it with those saved settings or **Leave it off** to keep playing.
+After two failures this browser skips it in other songs too. Click **Open its window** in the plugin panel to retry.
+
+In **Preferences**, choose **Plugins** and [Plugin list…](app) to see the format of each plugin and when this browser
+last saw it fail. A scan gives each file **30 seconds**. Click **Look for new plugins** to try failed files again.
+The companion keeps old scan failures without dates, so the list can show **Time unknown**.
+
 ## Check the sound before exporting
 
 The companion processes the track ahead of playback. While it works you may hear
 the track without the plugin. Wait for the panel to say the track plays through it.
-If a plugin stops unexpectedly, the song goes on without it. The notice names it. Click **Try again** to
-restart it with the last settings it gave Bloodline, or **Leave it off** to keep playing without it.
-You can still click **Open its window** in the plugin panel later. After two crashes this browser
-skips the plugin in other songs too until you ask for it again. Your song still keeps its settings.
-A knob movement that the plugin never finished saving may be lost.
 An effect that rings on for more than ten seconds after the last clip gets cut off.
 
 Without the companion, Bloodline can play a matching result stored in this browser.
@@ -236,3 +245,11 @@ listen to and keep the same tempo. A whole song is the safest way to keep a grou
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
+
+## Open or save a plugin sound
+
+With the companion connected, drop one **.vstpreset** file on a track. Bloodline checks the plugin ID and uses the first active copy of that plugin on the track. If it is missing from the track, you can add it. Adding an instrument replaces the previous instrument. **Undo** takes back the whole change.
+
+A **.fxp** sound or **.fxb** bank from VST2 needs a VST3 version that identifies itself as the replacement for that exact plugin. Bloodline passes the saved block of settings to it. Some plugins refuse old settings. Files that list individual parameter values instead of a block are unsupported.
+
+To keep a sound outside Bloodline, open the VST3 plugin and click **Save file…** beside **Keep…**, or search for **Save the sound as a file**. Your download is a **.vstpreset** with the settings that make the sound. It does not include the plugin, its window layout or any recordings it uses.
