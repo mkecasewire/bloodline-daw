@@ -28,7 +28,7 @@ For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Podcasts and audiobooks
 
-Start with [New from Conversation template](app). Record the host and guest on their own tracks. Each has
+Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has
 an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
 
 Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.

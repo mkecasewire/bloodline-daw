@@ -12,6 +12,8 @@ const PIECE_SECONDS = 0.5
 // Rounds of a loop: the most a clip can have, and the shortest last one that counts.
 const MAX_TAKES = 999
 const LEAST_TAKE_SECONDS = 0.25
+// What is kept after the second mark, so that the end of the take can be moved.
+const AFTER_MARK_SECONDS = 1
 // The page goes on without the end of a recording once this many checks in a row, this far apart, saw nothing arrive.
 // One long wait would not do: after a freeze its timer can run before the sound that is waiting for the page.
 const QUIET_CHECKS = 4
@@ -779,10 +781,14 @@ const engineFrame = (seconds, rate) => Math.floor(seconds * rate + 0.5001)
  * frame `played`. `loop` is `{ start, end }` in seconds if the song went round it, each round being a take. Returns what
  * `app_take` needs, `{ offset, pass, takes, take }`, and as `end` where the recording should end: after a whole round.
  * `take` is the last round that was played to its end. With one take, `pass` is 0.
+ * `marks` is `{ start, end }` in seconds from the start of the song if the take is only what lies between them: then a round
+ * counts if it came past the first mark, and is played to its end at the second. A recording that never came there ends where it starts.
  */
-export function findTakes({ from, end, played, loop, rate }) {
+export function findTakes({ from, end, played, loop, rate, marks = null }) {
   const one = { offset: (played - from) / rate, pass: 0, takes: 1, take: 0, end }
-  if (!loop || !Number.isFinite(played)) return one
+  if (!Number.isFinite(played)) return one
+  if (marks) return findMarked(one, { end, played, loop, rate, marks })
+  if (!loop) return one
   const pass = engineFrame(loop.end, rate) - engineFrame(loop.start, rate)
   const full = Math.floor((end - played) / pass)
   if (full < 1) return one
@@ -794,14 +800,36 @@ export function findTakes({ from, end, played, loop, rate }) {
   return { ...fitted, offset: one.offset + (gone * pass) / rate, pass: pass / rate, takes: takes - gone, take: full - 1 - gone }
 }
 
+function findMarked(one, { end, played, loop, rate, marks }) {
+  const least = Math.min(marks.start + LEAST_TAKE_SECONDS, marks.end) * rate
+  const tail = AFTER_MARK_SECONDS * rate
+  const pass = loop ? engineFrame(loop.end, rate) - engineFrame(loop.start, rate) : Infinity
+  const full = Math.floor((end - played) / pass)
+  const rest = end - played - (full && full * pass)
+  const takes = full + (rest >= least ? 1 : 0)
+  if (!takes) return { ...one, end: Math.floor(played) }
+  if (takes === 1) return { ...one, end: Math.floor(Math.min(end, played + marks.end * rate + tail)) }
+  const last = rest >= marks.end * rate ? takes - 1 : full - 1
+  const gone = Math.max(0, takes - MAX_TAKES)
+  // The last round is whole, and a little of the next one follows if there is any.
+  const whole = Math.ceil(played + takes * pass)
+  return {
+    end: Math.max(whole, Math.floor(Math.min(end, whole + tail))),
+    offset: one.offset + (gone * pass) / rate,
+    pass: pass / rate,
+    takes: takes - gone,
+    take: last - gone,
+  }
+}
+
 /**
  * Records a take of the song: starts `recorder` at once, then the song through `count()`, which resolves to the context's
  * `{ frame, latency }` of its first frame (see `count` in audio.js). `delay()` is the time in seconds from playing a sound
- * to having it recorded. `loop` is as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
+ * to having it recorded. `loop` and `marks` are as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
  * gets `{ rate, played, loop }` once the song is counted in, and `piece(frame, channels)` the sound. `use` lists the channels to
  * record, as in `start` of the recorder. With `sound`, the song is left alone and the take starts with its first sound.
  */
-export function startTake(recorder, rate, count, delay, { loop = null, keep = null, use, sound = false } = {}) {
+export function startTake(recorder, rate, count, delay, { loop = null, marks = null, keep = null, use, sound = false } = {}) {
   // Pieces that came before the song was counted in.
   let early = []
   // The song is recorded in the frame in which it sounds, so it must not begin before the recording has.
@@ -832,7 +860,7 @@ export function startTake(recorder, rate, count, delay, { loop = null, keep = nu
     async stop() {
       const { channels, startTime } = await recorder.stop(undefined, (end) => {
         // Only once: after a failure this is asked again with the end it gave.
-        found ??= findTakes({ from: 0, end, played, loop, rate })
+        found ??= findTakes({ from: 0, end, played, loop, rate, marks })
         return found.end
       })
       const { pass, takes, take, offset } = found

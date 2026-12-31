@@ -80,6 +80,8 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
     if macro_turn(a.main_macros, b.main_macros, "Main") is .Some(x) { return step(x) }
+    if a.fader().place != b.fader().place { return step("Move the crossfader") }
+    if a.crossfader != b.crossfader { return step("Change the curve of the crossfader") }
     if a.master_gain != b.master_gain { return step("Change the main volume") }
     if compare_chain(a.main_effects, b.main_effects, "Main") is .Some(name) { return step(name) }
     if a.main_lanes != b.main_lanes { return compare_lanes(a.main_lanes, b.main_lanes, "Main") }
@@ -284,8 +286,8 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.offset != b.offset { return "Slide the sound inside a clip" }
     if a.gain != b.gain { return "Change the clip gain" }
     if a.line != b.line { return "Shape the level of a clip" }
-    if a.cross_in != b.cross_in || a.cross_out != b.cross_out { return "Change a crossfade" }
-    if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
+    if a.cross_in != b.cross_in || a.cross_out != b.cross_out || (a.cross_in > 0.0 && a.curve_in != b.curve_in) || (a.cross_out > 0.0 && a.curve_out != b.curve_out) { return "Change a crossfade" }
+    if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
     if a.link != b.link { return "Make a clip independent" }
@@ -350,6 +352,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         return step(if into.is_empty() { "Take $name out of its group" } else { "Move $name into “${into[0]}”" })
     }
     if macro_turn(a.macros, b.macros, name) is .Some(x) { return step(x) }
+    if a.side != b.side { return step(if b.side is .Some(x) { "Put $name on side ${if x == .A { "A" } else { "B" }}" } else { "Take $name off the crossfader" }) }
     if a.name != b.name { return step("Rename “${a.name}” to $name") }
     if a.colour != b.colour { return step("Colour $name") }
     if a.instrument != b.instrument {

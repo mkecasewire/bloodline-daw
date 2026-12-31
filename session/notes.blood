@@ -309,7 +309,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     let rows: Vec<Vec<[f64; 6]>> = [[] for _ in p.tracks]
     if lists.is_empty() { return rows }
     let bpm = p.bpm.clone()
-    let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
+    let clips = [i for i in 0..p.clips.len() if !take.silences(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
     // These tracks have effects on notes, which count in beats.
     let turned = [changes_notes(t.effects) for t in p.tracks]

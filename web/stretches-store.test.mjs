@@ -234,6 +234,7 @@ test('fallback: store without sampleRange reads store.sample() once per job, not
   const kept = new Map()
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -271,6 +272,7 @@ test('FLAC-packed recording with sampleInfo format=flac unpacks store.sample() o
   }]
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started() {},
@@ -435,6 +437,7 @@ test('end-to-end with real openStore and openRenders on a 5-min stereo recording
     // Exact arguments web/main.js passes: { app, store, audio, cache: renders, report, room, wasm }
     const stretches = createStretches({
       app: {
+        map: () => [],
         ready: () => ready,
         next: () => rows,
         started() {},
@@ -527,6 +530,7 @@ test('autosave during putSampleChunks preserves the finished audio', async () =>
     const provided = []
     const stretches = createStretches({
       app: {
+        map: () => [],
         ready: () => ready,
         next: () => rows,
         started() {},
@@ -670,7 +674,7 @@ test('progress from song A does not leak into song B with the same sample id and
     from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
   }]
   const stretchesA = createStretches({
-    app: { ready: () => [], next: () => rowsA, started() {}, done: () => true, drop() {} },
+    app: { map: () => [], ready: () => [], next: () => rowsA, started() {}, done: () => true, drop() {} },
     store: {
       song: () => 1,
       has: () => true,
@@ -710,7 +714,7 @@ test('progress from song A does not leak into song B with the same sample id and
     from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
   }]
   const stretchesB = createStretches({
-    app: { ready: () => [], next: () => rowsB, started() {}, done: () => { rowsB.length = 0; return true }, drop() {} },
+    app: { map: () => [], ready: () => [], next: () => rowsB, started() {}, done: () => { rowsB.length = 0; return true }, drop() {} },
     store: {
       song: () => 2,
       has: () => true,
@@ -751,6 +755,7 @@ test('a 5-minute recording larger than maxBytes still calls started early before
   }]
   const stretches = createStretches({
     app: {
+      map: () => [],
       ready: () => [],
       next: () => rows,
       started: (id, total) => {

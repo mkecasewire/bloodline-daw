@@ -1,27 +1,5 @@
-/// Spoken-word export choices and a song set up for two speakers.
+/// Spoken-word export choices.
 namespace app
-
-priv fn conversation_song(mut m: Model) {
-    m.song.set_name("Conversation")
-    let voices = m.song.add_group("Voices") ?? 0
-    let host = add_voice(mut m)
-    let guest = add_voice(mut m)
-    m.song.rename_track(host, "Host")
-    m.song.rename_track(guest, "Guest")
-    m.song.set_track_colour(guest, 5)
-    for track in [host, guest] { m.song.set_track_group(track, voices) }
-    let music = m.song.add_track("Music") ?? 0
-    m.song.set_track_gain(music, 0.45)
-    add_device(mut m, music, catalog.COMPRESSOR, [
-        (catalog.COMP_THRESHOLD, -32.0), (catalog.COMP_RATIO, 5.0),
-        (catalog.COMP_ATTACK, 8.0), (catalog.COMP_RELEASE, 400.0),
-    ])
-    if m.song.track(music) is .Some(t) && !t.effects.is_empty() {
-        let id = t.effects[0].id
-        m.song.set_device_key(id, voices, false)
-    }
-    choose_track(mut m, host)
-}
 
 /// A level to aim for on a complete mix of speech.
 @derive(Copy, Eq)

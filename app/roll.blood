@@ -41,7 +41,7 @@ pub enum RollPart { Grid, Velocity }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 } }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool } }
 
 @derive(Copy, Eq)
 pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
@@ -216,6 +216,11 @@ pub struct Roll {
     // New lists of the other clips, and all clips as they were before a drag or a quantising that shows; see `roll_clips.blood`.
     priv made_rest: Vec<(u32, Vec<notes.Note>)> = []
     priv rest: Vec<RollClip> = []
+    // What the notes that show were stretched by, the wheels that go with `made`, and what the drag of a handle says.
+    priv stretched: Option<Stretched> = .None
+    priv made_wheels: Option<session.Wheels> = .None
+    priv made_factor: Option<f64> = .None
+    priv shape_text: str = ""
     priv zoom: f64 = 0.0
     priv left: f64 = 0.0
     // Pixels between the top of the highest pitch and that of the grid.
@@ -351,6 +356,9 @@ pub fn Roll.shows(r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) 
 /// The new list after a finished gesture, once.
 pub fn Roll.take(mut r: Roll) -> Option<Vec<notes.Note>> { std.mem.replace(mut r.made, .None) }
 
+/// The wheels to store with it, if they changed too.
+pub fn Roll.take_wheels(mut r: Roll) -> Option<session.Wheels> { std.mem.replace(mut r.made_wheels, .None) }
+
 /// The pitch and velocity that should sound now, while something is held.
 pub fn Roll.sounding(r: Roll) -> Option<(i32, f64)> {
     if r.key is .Some(p) { return .Some((p, NEW_VELOCITY)) }
@@ -371,6 +379,7 @@ pub fn Roll.hint(r: Roll) -> str {
     match if r.drag is .Some(d) { d.grab } else { r.hover } {
         .Note { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more notes. Alt ignores the grid."
         .End { .. } => "Drag to change the length. Alt ignores the grid."
+        .Shape { tool } => if r.drag is .Some(d) && d.moved { r.shape_text.clone() } else { tool.hint() }
         .Velocity { .. } => match r.lane {
             .Chance => "Drag up or down to change how often the note plays."
             .Range => "Drag to where the velocity may go. Each round takes one between there and the note's own."
@@ -385,7 +394,7 @@ pub fn Roll.hint(r: Roll) -> str {
 /// The mouse cursor, as `app_cursor` numbers them.
 pub fn Roll.cursor(r: Roll) -> u32 {
     if r.on_curve() && r.curve.touched() { return r.curve.cursor() }
-    match if r.drag is .Some(d) { d.grab } else { r.hover } { .Note { .. } => 1, .End { .. } => 2, .Velocity { .. } | .Ramp | .Line { .. } => 7, _ => 0 }
+    match if r.drag is .Some(d) { d.grab } else { r.hover } { .Note { .. } => 1, .End { .. } | .Shape { tool: .Stretch } => 2, .Velocity { .. } | .Ramp | .Line { .. } => 7, .Shape { .. } => 1, _ => 0 }
 }
 
 /// Where a beat is, from the grid's left edge.
@@ -487,7 +496,7 @@ pub fn Roll.wheel(mut r: Roll, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> b
 // The left and top of the view after a drag past the edge of the grid has scrolled it for `s` seconds.
 priv fn Roll.drag_scrolled(r: Roll, s: f64) -> (f64, f64) {
     let .Some(d) = r.drag else { return (r.left, r.top) }
-    let (sideways, updown) = match d.grab { .Empty => (true, !d.drawing), .Note { .. } => (true, true), .End { .. } => (true, false), _ => (false, false) }
+    let (sideways, updown) = match d.grab { .Empty => (true, !d.drawing), .Note { .. } => (true, true), .End { .. } | .Shape { tool: .Stretch } => (true, false), _ => (false, false) }
     let (left, top) = (r.left, r.top)
     // The grid ends with the window, which the pointer may not be able to leave.
     if sideways && std.f64.abs(d.at.x - d.from.x) >= CLICK_PX {
@@ -539,6 +548,7 @@ priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
         return if best is .Some(ix) { .Velocity { ix } } else { .Ramp }
     }
     if r.bending { return if r.line_under(x, y) is .Some(ix) { .Line { ix } } else { .Empty } }
+    if r.shape_at(x, y) is .Some(tool) { return .Shape { tool } }
     r.hit_note(r.list, r.origin, x, y)
 }
 
@@ -692,7 +702,7 @@ priv fn Roll.lines(r: Roll, step: f64) -> Option<session.Lines> {
     if step <= 0.0 || r.meter.in_quarters() { .None } else { .Some(session.Lines { meter: r.meter.clone(), every: step }) }
 }
 
-priv fn Roll.near(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.near(beat) } else { session.snap(beat, step) } }
+fn Roll.near(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.near(beat) } else { session.snap(beat, step) } }
 
 priv fn Roll.before(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.before(beat) } else { line_before(beat, step) } }
 
@@ -738,10 +748,15 @@ fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
 
 // Hands the shown list over if it differs from the one before.
 fn Roll.finish(mut r: Roll, before: Vec<notes.Note>) {
+    let stretched = std.mem.replace(mut r.stretched, .None)
     if r.list == before { return }
     if r.made_clip != r.clip && r.made.is_some() { r.made_rest = r.take_rest() }
     r.made = .Some(r.list.clone())
     r.made_clip = r.clip
+    if stretched is .Some(s) {
+        r.made_wheels = .Some(r.wheels_along(s))
+        if !s.keep && s.factor > 0.0 { r.made_factor = .Some(s.factor) }
+    }
 }
 
 // Replaces the selected notes, or adds to them, as one change.
@@ -807,9 +822,11 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
             r.picked[ix] = true
         }
         if grab is .Line { .. } { r.press_line(ix, t) }
-    } else if !t.shift && !(grab is .Ramp) {
+    } else if !t.shift && !(grab is .Ramp | .Shape { .. }) {
         r.pick_none()
     }
+    // What happens to the velocities is to be seen.
+    if grab is .Shape { tool: .Line | .Curve | .Wave | .Spread } { r.show_lane(.Velocity) }
     if drawing || (r.drawing && grab is .Ramp) { drag_roll(mut r, t) }
 }
 
@@ -825,7 +842,7 @@ priv fn drag_roll(mut r: Roll, t: Touch) {
     d.at = t
     d.moved = d.moved || std.f64.abs(t.x - d.from.x) >= CLICK_PX || std.f64.abs(t.y - d.from.y) >= CLICK_PX
     // What is held stops at the edge of the grid, which scrolls instead.
-    let seen = if d.grab is .Velocity { .. } | .Ramp | .Line { .. } { t } else {
+    let seen = if d.grab is .Velocity { .. } | .Ramp | .Line { .. } || (d.grab is .Shape { tool } && !(tool is .Stretch)) { t } else {
         Touch { x: std.f64.clamp(t.x, 0.0, r.grid_w()), y: std.f64.clamp(t.y, 0.0, r.grid_h() - 1.0), ..t }
     }
     if d.grab is .Line { .. } {
@@ -901,6 +918,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.list = [if owns(d, i, ix) { r.levelled(d.list[i], r.level(d.list[i]) + up) } else { d.list[i] } for i in 0..d.list.len()]
             r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
+        .Shape { tool } => r.shape(tool, d, t)
         .Ramp | .Line { .. } | .None => true
     }
 }
@@ -929,6 +947,7 @@ priv fn release_roll(mut r: Roll) {
     if d.moved {
         if d.clash {
             r.restore_rest()
+            r.stretched = .None
             r.list = d.list
             r.picked = d.picked
             r.notice = TAKEN
@@ -942,6 +961,7 @@ priv fn release_roll(mut r: Roll) {
     }
     r.rest = []
     if d.grab is .Ramp && !d.from.shift { r.pick_none() }
+    if d.grab is .Shape { tool } { r.click_shape(tool, d) }
     if d.was_picked {
         let ix: u64 = match d.grab { .Note { ix } => ix, .End { ix } => ix, _ => return }
         if d.from.shift { r.picked[ix] = false } else { r.pick_none(); r.picked[ix] = true }
@@ -953,6 +973,7 @@ priv fn cancel_roll(mut r: Roll) {
     r.line = .None
     let .Some(d) = move held else { return }
     r.restore_rest()
+    r.stretched = .None
     r.list = d.list
     r.picked = d.picked
 }
@@ -1016,6 +1037,7 @@ priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64)
 priv fn drop_quantise(mut r: Roll) {
     let changing = std.mem.replace(mut r.changing, .None)
     if move changing is .Some(c) {
+        r.stretched = .None
         r.list = c.list
         r.picked = c.picked
     }

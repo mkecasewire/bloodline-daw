@@ -17,16 +17,3 @@ test "spoken export sends chapter times for the whole song and the selected goal
     r.m.on_export(.Range { range: .Parts })
     assert r.m.spoken_goal() is .Off
 }
-
-test "spoken conversation has two processed voices, both ducking the music" {
-    let r = laptop()
-    r.click_on(0, "Conversation")
-    answer(mut r)
-    assert track_names(r) == "Voices Host Guest Music"
-    let tracks = r.m.song.project().tracks.view_of()
-    for i in 1..3u64 {
-        assert tracks[i].group == tracks[0].id
-        assert [d.kind for d in tracks[i].effects] == [catalog.EQUALISER, catalog.COMPRESSOR, catalog.DE_ESSER]
-    }
-    assert tracks[3].effects[0].kind == catalog.COMPRESSOR && tracks[3].effects[0].key == tracks[0].id
-}

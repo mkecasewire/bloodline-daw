@@ -243,6 +243,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     }
     m.hear_written = n.roll.hear
     n.roll.keep_lines(mut m.song)
+    n.roll.stretch_lines(mut m.song)
     if folding { m.keep_fold(n.roll, n.clip) }
     if tell { m.say(n.roll.spoken_notes()) }
     m.keep_notes(mut n)
@@ -252,9 +253,20 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
 
 // Stores what the last gesture made.
 fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
+    let wheels = n.roll.take_wheels()
     let made = n.roll.take_rest()
     if n.roll.take() is .Some(xs) { made.push((n.clip, xs)) }
-    if !made.is_empty() && !m.song.set_notes_of(made) {
+    if made.is_empty() { return }
+    // Stretched notes take the wheels along, in the same step.
+    if wheels.is_some() { m.song.begin() }
+    let ok = m.song.set_notes_of(made)
+    if wheels is .Some(w) {
+        if ok && m.song.set_clip_wheels(n.clip, w) { m.song.commit() } else {
+            m.song.cancel()
+            ok = false
+        }
+    }
+    if !ok {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes and ${session.MAX_CURVE_POINTS} points in their curves."
         // Shows the stored notes again.
         n.seen = 0
