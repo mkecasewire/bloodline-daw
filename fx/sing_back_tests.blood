@@ -249,3 +249,34 @@ test "no setting of a held note clicks when it jumps" {
         }
     }
 }
+
+test "the first three presets keep a decaying harmonic within 6 dB" {
+    let rate: f64 = 48_000.0
+    let len: u64 = 144_000
+    let input = Vec.from_fn(len) { i =>
+        let t = i.to_f64() / rate
+        let fade = std.f64.min(1.0, t * 200.0) * std.f64.exp(-t * 1.4)
+        (0.5 * fade * std.f64.sin(TAU * 492.0 * t)).to_f32()
+    }
+    let dry = db(std.f64.sqrt(power(input) / len.to_f64()))
+    let down = (0.8 * rate).to_u64()
+    let up = (2.6 * rate).to_u64()
+    for index in 0..3u32 {
+        let .Some(sound) = catalog.preset(SINGBACK, index) else { assert false; return }
+        let d = device(SINGBACK, RATE, [])
+        for i in 0..sound.values.len() { assert d.set(i.to_u32(), sound.values[i]) }
+        let (l, r) = (input.clone(), input.clone())
+        if index == 0 {
+            play(mut d, mut l, mut r, 128)
+        } else {
+            play(mut d, mut l[..down], mut r[..down], 128)
+            assert d.set(catalog.SING_BACK_PEDAL, 1.0)
+            play(mut d, mut l[down..up], mut r[down..up], 128)
+            assert d.set(catalog.SING_BACK_PEDAL, 0.0)
+            play(mut d, mut l[up..], mut r[up..], 128)
+        }
+        let change = db(std.f64.sqrt(power(l) / len.to_f64())) - dry
+        assert change <= 6.0 && peak(l) <= SB_BOUND * 0.5
+    }
+}
+
