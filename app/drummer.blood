@@ -191,8 +191,7 @@ priv fn write_drums(mut m: Model, only: Option<u32>) {
     m.song.begin()
     let old: Option<u32> = if drum_track(m) is .Some(t) { .Some(t.id) } else { .None }
     let track = if old is .Some(id) { id } else { add_part(mut m, "Drums", PART_COLOURS[0], PART_GAIN, catalog.DRUMS, 0) }
-    // An undone track may have had the same id.
-    if old.is_none() { m.heights.remove(track) }
+    if old.is_none() { m.row_added(track) }
     for (name, start, long, list) in work {
         if m.song.add_note_clip(track, name, start, long, list).is_none() {
             m.song.cancel()
