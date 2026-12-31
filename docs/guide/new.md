@@ -105,6 +105,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   the tempo and the key of the music. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
+- **Hidden takes stay as they are.** **Quantise all** and **Change all…** change only the takes that show, also where linked copies show
+  different ones. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
 - **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in

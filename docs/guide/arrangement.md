@@ -433,7 +433,7 @@ clips that sing along, up to eight. Right-click one of them and choose **Takes â
 4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
 5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
 6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
-   project.
+   project. A piece of a split linked clip then changes on its own, and its other copies stay linked.
 
 The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.

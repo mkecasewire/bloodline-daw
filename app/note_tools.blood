@@ -230,17 +230,18 @@ priv fn show_change(mut r: Roll) {
     c.before = 0
     c.after = 0
     c.left_out = 0
-    r.stretched = .None
+    r.stretched = []
     r.list = c.list.clone()
     r.picked = c.picked.clone()
     if c.over.here { show_change_here(mut r, mut c) }
     let factors: Vec<(u64, f64)> = []
     for k in c.over.beside.clone() { r.in_clip(k) { mut x =>
-        let mine = x.stretched
-        x.stretched = .None
+        let mine = x.stretched.clone()
+        x.stretched = []
         show_change_here(mut x, mut c)
-        if x.stretched is .Some(s) {
-            x.wheels = x.wheels_along(s)
+        if !x.stretched.is_empty() {
+            x.wheels = x.wheels_along(x.stretched)
+            let s = x.stretched[0]
             if !s.keep && s.factor > 0.0 { factors.push((k, s.factor)) }
         }
         x.stretched = mine
@@ -249,12 +250,14 @@ priv fn show_change(mut r: Roll) {
     r.notice = left_alone(c.over.frozen)
     let own = c.stays_in_clip()
     r.changing = .Some(move c)
-    if own { show_copies(mut r) }
+    if own {
+        let made = r.tried_lists()
+        show_copies(mut r, made)
+    }
 }
 
 // Shows the open linked copies of the changed clips as they will be.
-priv fn show_copies(mut r: Roll) {
-    let made = r.tried_lists()
+priv fn show_copies(mut r: Roll, made: Vec<(u32, Vec<notes.Note>)>) {
     for (id, list) in made {
         let .Some(x) = r.clips.find_index({ c => c.id == id }) else { continue }
         let link = r.clips[x].link
@@ -277,26 +280,37 @@ priv fn show_copies(mut r: Roll) {
 // Whether the result replaces the notes of the clip. A second voice can go to a track of its own.
 fn Changing.stays_in_clip(c: Changing) -> bool { !(c.tool == .Second && c.values[VOICE_TRACK] == 1.0) }
 
-// The same for the clip in the place of the active one, which has its old notes.
+// The same for the clip in the place of the active one, which has its old notes. Where its open linked copies show other takes, those
+// change too, each for itself.
 priv fn show_change_here(mut r: Roll, mut c: Changing) {
     let all = c.over.whole
     let effect = c.tool is .Effect { .. }
-    let mine: Vec<notes.Note> = []
+    let second = c.tool == .Second
+    // A track of its own gets only the voice of this clip.
+    let parts: Vec<(f64, f64, f64)> = if c.stays_in_clip() { r.windows() } else { [(r.from, r.to, r.origin)] }
+    let mine: Vec<Vec<notes.Note>> = [[] for _ in parts]
     let xs: Vec<(notes.Note, bool)> = []
     for i in 0..r.list.len() {
         let n = r.list[i]
-        let at = n.start + r.origin
         // Key switches stay in front of the notes they are for.
         if r.is_switch(n.pitch) { xs.push((n, r.picked[i])); continue }
         // An effect would forget that a note is muted.
-        if (all || r.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
+        if (all || r.picked[i]) && !(effect && n.mute) && window_with(parts, n.start) is .Some(k) { mine[k].push(n) } else { xs.push((n, false)) }
     }
-    let second = c.tool == .Second
-    let (made, lost) = if second { (second_notes(mine, r.list, c.values, r.origin, r.chords, r.key_named, .Some(r.meter.clone())), 0u64) } else { c.tool.run(mine, c.values, r.origin, r.from, r.to) }
-    // A second voice joins the melody, and only its notes are selected.
-    if second { for n in mine { xs.push((n, false)) } }
-    c.before += mine.len()
-    r.stretched = if c.tool is .Shape { tool: .Stretch } && !mine.is_empty() { .Some(Stretched { from: first_start(mine), to: last_end(mine), factor: c.values[0] / 100.0, keep: c.values[1] == 1.0 }) } else { .None }
+    r.stretched = []
+    let made: Vec<notes.Note> = []
+    let lost: u64 = 0
+    for k in 0..parts.len() {
+        if mine[k].is_empty() { continue }
+        let (from, to, origin) = parts[k]
+        let (new, gone) = if second { (second_notes(mine[k], r.list, c.values, origin, r.chords, r.key_named, .Some(r.meter.clone())), 0u64) } else { c.tool.run(mine[k], c.values, origin, from, to) }
+        made.append_move(new)
+        lost += gone
+        // A second voice joins the melody, and only its notes are selected.
+        if second { for n in mine[k] { xs.push((n, false)) } }
+        c.before += mine[k].len()
+        if c.tool is .Shape { tool: .Stretch } { r.stretched.push(Stretched { from: first_start(mine[k]), to: last_end(mine[k]), factor: c.values[0] / 100.0, keep: c.values[1] == 1.0 }) }
+    }
     let rest = xs.len()
     for n in made { xs.push((n, !all || second)) }
     if settled(move xs) is .Some((list, picked, dropped)) {

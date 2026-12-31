@@ -165,3 +165,40 @@ test "linked copies that stay keep their level, and those that all change stay l
         assert (sits(r, two).1 - if all { 1.5849 } else { 1.0 }).abs() < 0.001
     }
 }
+
+// A verse with a chorus on one microphone, the same two on another that is edited together with it, and a good clip on a third track.
+priv fn tied_verses() -> (Rig, [u32; 5]) {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Voice", 4.0)
+    let tracks = [r.m.song.add_track(name) ?? 0 for name in ["Near", "Far", "Good"]]
+    let ids: [u32; 5] = [0; 5]
+    for i in 0..4u64 { ids[i] = r.m.song.add_clip(tracks[i / 2], audio, 8.0 * (i % 2).to_f64()) ?? 0 }
+    ids[4] = r.m.song.add_clip(tracks[2], audio, 16.0) ?? 0
+    assert r.m.song.join_tracks(tracks[0..2])
+    r.m.zoom = 24.0
+    r.redraw()
+    (move r, ids)
+}
+
+test "a matched clip stays tied to the other microphones" {
+    let (r, ids) = tied_verses()
+    let before = r.m.song.save()
+    r.click(ALT, at(1.0), strip(0.0))
+    alike(mut r, .Open { good: ids[4] })
+    assert r.m.alike_found(voices_report(0.2, 0.2))
+    alike(mut r, .Apply)
+    assert r.m.song.twins(ids[0])[..] == [ids[2]] && r.m.with_twins([ids[2]]).contains(ids[0]) && r.m.notice.contains("edited together")
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "on tied tracks the match names Alt+click, which then works also for a good clip on them" {
+    let (r, ids) = tied_verses()
+    r.click(0, at(1.0), strip(0.0))
+    assert r.m.picked.len() == 2
+    alike(mut r, .Open { good: ids[4] })
+    assert r.m.menu is .None && r.m.notice.contains("Alt")
+    r.click(ALT, at(1.0), strip(0.0))
+    r.click(RIGHT_BUTTON, at(9.0), strip(0.0))
+    alike(mut r, .Open { good: ids[1] })
+    assert r.m.menu is .Alike && [c.id for c in r.m.alike.of][..] == [ids[0]]
+}
