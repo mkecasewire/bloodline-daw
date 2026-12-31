@@ -123,10 +123,12 @@ pub const ACID: u32 = 112
 pub const DRUM_SYNTH: u32 = 114
 /// The plain waves of early computers, moved by quick lists.
 pub const CHIP: u32 = 117
+/// Two lines with a variable phase curve.
+pub const PHASEBEND: u32 = 122
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 15] = [
+pub const INSTRUMENTS: [u32; 16] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
-    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS, CHIP,
+    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS, CHIP, PHASEBEND,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -213,6 +215,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
         HARDWARE => .Some("Hardware synth")
+        PHASEBEND => .Some("Phase synth")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         ACID => .Some("Bass line")
@@ -276,6 +279,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        PHASEBEND => if index.to_u64() < PHASE_PARAMS.len() { .Some(PHASE_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)

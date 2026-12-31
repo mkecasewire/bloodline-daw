@@ -38,6 +38,7 @@ silent until you choose an instrument again.
   over time. The amplitude envelope changes the loudness.
   Its 78 sounds begin with a mixed set of 18. After those come basses, leads, pads, plucks, keys, strings and brass,
   then four that move in time with the song and four effects, such as **Noise riser** and **Long fall**.
+- **Phase synth** makes glassy keys, whistling leads and hollow basses by bending a sine. See below.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
@@ -75,6 +76,22 @@ Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a not
 
 Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
 numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
+
+## Bend a wave with Phase synth
+
+Start with **Pearl keys**. Turn **Mix** left to hear A alone, or right to hear B. Choose **Wave A** and
+**Wave B** before playing. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
+square, pulse, double sine or one of three whistles. The whistles squeeze several waves into a single cycle.
+They can sound like a moving filter. High notes get smoother to keep high overtones from folding back.
+
+Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **Ring** multiplies the two
+lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
+The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
+
+Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
+value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
+For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
 
 ## Play winds and brass
 
