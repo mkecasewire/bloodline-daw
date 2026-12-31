@@ -1177,6 +1177,9 @@ pub fn Model.reset_view(mut m: Model) {
     m.autos = Autos.new()
     m.takes_open.clear()
     m.gaps.clear()
+    for x in m.song.samples() {
+        for g in x.gaps { m.gaps.push(RecordingGap { sample: x.id, at: g.at, long: g.long }) }
+    }
     m.kept_folds = .None
     m.files_picked.clear()
     m.views = TrackViews {}

@@ -985,6 +985,7 @@ const CALLS = {
     app_folded: ['h', 'outu32'],
     app_use_folded: ['h', 'ids'],
     app_use_gaps: ['h', 'map'],
+    app_sample_gaps: ['h', 'id', 'out64'],
     app_files_to_save: ['h', 'out8'],
     app_plugin_writes: ['h'],
     app_plugin_stays: ['h', 'id', 'id'],
