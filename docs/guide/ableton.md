@@ -20,6 +20,13 @@ and the one you had open stays under **Project › Songs…** in the project men
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
    **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
+Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
+right takes one away; what was imported stays. **Undo** of an import takes its list along.
+
+If you imported without some files, their clips, pads and samplers wait silently in the song. When you have the files, open the
+list, click **Find missing audio…** and choose one folder: it is searched for the files of all imports in the song. A clip
+that is longer than its recording then ends with it. Files of a removed list are not looked for. A track that is frozen must be unfrozen first.
+
 Locators become the parts of the song above the ruler.
 
 Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes
@@ -85,7 +92,8 @@ project first, so that one folder is enough.
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
-| Pitch bend, modulation and pressure inside note clips | The same, under the notes |
+| Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 semitones |
+| Bends of single notes (MPE) | Bends of the same notes. An instrument that bends all notes together keeps them but does not play them |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
@@ -219,7 +227,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
   fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
   12 dB. Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
-- Bends of more than two semitones stop there.
+- Bends of more than 24 semitones, which stop there, and more than 48 for a single note.
+- Slide and pressure of single notes (MPE).
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting

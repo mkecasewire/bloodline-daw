@@ -281,11 +281,10 @@ test "the report of an import can be read to its end, long sentences too" {
     let r = Rig.empty()
     let long = std.text.join(["word$i" for i in 0..60u32], " ")
     let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
-    r.m.song.keep_import("Song", report.lines([]))
-    let .Some(kept) = r.m.song.imported() else { assert false; return }
-    let lines = report_lines(kept)
-    assert lines[0].title && lines[0].text == "Imported" && lines[82].title && lines[82].text == "Left out"
-    let told = std.text.join([x.text.trim().clone() for x in lines[83..]], " ")
+    r.m.keep_import("Song", report.lines([]))
+    let lines = report_lines(r.m)
+    assert lines[2].title && lines[2].text == "Imported" && lines[84].title && lines[84].text == "Left out"
+    let told = std.text.join([x.text.trim().clone() for x in lines[85..]], " ")
     assert told == long && !lines.view_of().any({ x => x.text.len() > 104 })
     r.m.open_imported()
     r.redraw()

@@ -57,6 +57,8 @@ pub struct Device {
     pub switches: Vec<Point> = []
     /// How far the pitch wheel bends an instrument, in semitones, if the file says.
     pub bend: Option<f64> = .None
+    /// The same for the bends of single notes.
+    pub finger_bend: Option<f64> = .None
     /// The `Strip.id` of the track its sidechain listens to, empty for none, and whether before that track's effects.
     pub side: str = ""
     pub side_before: bool = false
@@ -222,11 +224,17 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         made.push(Device {
             selector: r.changing_racks.get_cloned(d) ?? 0
             kind, name, on: r.doc.text(d, "On/Manual") != "false", params, harmonics, matrix, chains, plugin, side, side_before
-            switches: r.switches(r.doc.child(d, "On")), bend: r.doc.num(d, "Globals/PitchBendRange")
+            switches: r.switches(r.doc.child(d, "On")), bend: r.either(d, "Globals/PitchBendRange", "PitchBendRange/Manual")
+            finger_bend: r.either(d, "Globals/MpePitchBendRange", "PerNotePitchBendRange/Manual")
         })
         d = r.doc.next(d)
     }
     made
+}
+
+// The number at the first of two places that has one.
+fn Reader.either(r: Reader, device: u32, one: str, other: str) -> Option<f64> {
+    if r.doc.num(device, one) is .Some(x) { .Some(x) } else { r.doc.num(device, other) }
 }
 
 // The envelope that automates a setting.
