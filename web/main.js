@@ -99,6 +99,7 @@ import { openSetList, onStage } from './setlist.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
+import { openCredits, pageCredits, readCredits } from './credits.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
@@ -246,6 +247,7 @@ const EFFECT = {
   saveZones: 244,
   tuner: 90,
   album: 261,
+  credits: 383,
   micCheck: 271,
   video: 80,
   drumSteps: 121,
@@ -1738,7 +1740,8 @@ function perform(effect, argument) {
     case EFFECT.listeningPage: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (...out) => exports.app_listening_info(handle, ...out))
-      return openListening(JSON.parse(new TextDecoder().decode(bytes)), store.song(), startExport, cancelExport, (seconds) => {
+      const info = { ...JSON.parse(new TextDecoder().decode(bytes)), credits: pageCredits(readCredits(ui).credits) }
+      return openListening(info, store.song(), startExport, cancelExport, (seconds) => {
         const ok = exports.app_listening_jump(handle, seconds)
         ui.wake()
         return ok
@@ -1928,6 +1931,7 @@ function perform(effect, argument) {
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
+    case EFFECT.credits: return openCredits(ui, download)
     case EFFECT.checkMix: return mixCheck.start()
     case EFFECT.stopCheck: return mixCheck.stop()
     case EFFECT.listenLevels: return levelCheck.start()
@@ -4232,8 +4236,10 @@ async function saveProjectFile(whole, saved) {
   status('Saving a copy…')
   try {
     let unused = 0
+    let nameless = false
     const json = withHiddenApp((app) => {
       if (!loadInto(app, whole)) throw Error('The project could not be saved to a file.')
+      nameless = ui.exports.app_credits_leave(app)
       // The app forgets only audio that no clip uses.
       for (const id of savedSampleIds(whole)) unused += ui.exports.app_import_cancel(app, id)
       return projectJson(app)
@@ -4254,8 +4260,9 @@ async function saveProjectFile(whole, saved) {
     const missing = ids.length - samples.size
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
-    if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
+    if (!missing && !unused && !nameless) ui.exports.app_file_saved(ui.handle, saved)
     done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
+    if (nameless) done += ' The credits stayed out: tick “Keep the credits” under Credits to send them along.'
   } finally {
     status(done)
   }

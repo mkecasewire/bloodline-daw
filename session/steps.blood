@@ -115,6 +115,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
     if a.name != b.name { return step("Rename the song") }
     if a.tuning != b.tuning { return step("Change the tuning") }
+    if a.credits != b.credits { return step("Change the credits") }
     if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
