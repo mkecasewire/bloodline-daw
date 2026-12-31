@@ -1,19 +1,39 @@
 /// REAPER item and take fields, following ReaTeam's State Chunk Definitions.
 namespace reaper
 
+/// A curve of a fade: `shape` is REAPER's number for it, from 0 to 6, and `curve` bends it further, from -1 to 1.
+@derive(Copy, Eq, Show)
+pub struct FadeShape { pub shape: u32 = 0, pub curve: f64 = 0.0 }
+
+/// A part of a file that an item plays in place of all of it, in seconds.
+@derive(Copy, Eq, Show)
+pub struct Section { pub start: f64, pub length: f64 }
+
 // Keep only the candidate that will play. A TAKE line starts a new group of fields inside ITEM.
-priv struct Item {
+struct Item {
     start: f64 = 0.0
     dur: f64 = 0.0
     fade_in: f64 = 0.0
     fade_out: f64 = 0.0
+    shape_in: FadeShape = FadeShape {}
+    shape_out: FadeShape = FadeShape {}
     trim: f64 = 1.0
     mute: bool = false
+    loops: bool = false
+    colour: u32 = 0
+    lane: f64 = 0.0
+    lanes: f64 = 0.0
     multiple: bool = false
     selected: bool = false
     active: bool = true
     source: str = ""
     path: str = ""
+    // Of a section: its mode, and where it lies.
+    mode: u32 = 0
+    section: Section = Section { start: 0.0, length: 0.0 }
+    // The slip of a MIDI take in quarter notes, if the file has it.
+    slip: Option<f64> = .None
+    score: Option<Score> = .None
     take: Clip = Clip {}
 }
 
@@ -23,60 +43,118 @@ priv fn item_time(fields: [str], at: u64) -> f64 fails { Refused } {
     x
 }
 
-priv fn item_line(mut item: Item, parents: [str], fields: [str]) fails { Refused } {
+// The length of a fade, its shape, and the length of the crossfade that REAPER made by itself, which then counts.
+priv fn fade_line(fields: [str], mut length: f64, mut shape: FadeShape) fails { Refused } {
+    length = item_time(fields, 2)?
+    if fields.len > 3 {
+        let own = number(fields, 3)?
+        if own > 0.0 { length = std.f64.min(own, 1000000.0) }
+    }
+    let kind = number(fields, 1)?
+    shape = FadeShape { shape: if kind >= 0.0 && kind <= 6.0 { kind.to_u32() } else { 0 } }
+    if fields.len > 6 { shape.curve = std.f64.clamp(number(fields, 6)?, -1.0, 1.0) } else if shape.shape >= 2 && shape.shape <= 4 {
+        // Older files have no such field. These three are nothing but curves.
+        shape.curve = if shape.shape == 3 { -1.0 } else { 1.0 }
+    }
+}
+
+priv fn item_line(mut r: Reader, parents: [str], fields: [str]) fails { Refused } {
     let key = fields[0]
     if parents.len() > 0 {
-        // An effect or a section can have its own file. Only take a direct child of the take source.
-        if item.active && parents.len() == 1 && parents[0] == "<SOURCE" && key == "FILE" {
+        if !r.item.active || parents[0] != "<SOURCE" { return }
+        // The file of a section is one level deeper.
+        let inner = parents.len() == 2 && parents[1] == "<SOURCE" && r.item.mode != 0
+        if parents.len() == 1 && r.item.score is .Some(_) {
+            let s = std.mem.replace(mut r.item.score, .None) ?? Score {}
+            s.line(fields, mut r.events, mut r.set)?
+            r.item.score = .Some(move s)
+        } else if parents.len() == 1 && r.item.mode != 0 {
+            match key {
+                "MODE" => r.item.mode = 8 + std.num.min(whole(fields, 1)?, 100)
+                "STARTPOS" => r.item.section.start = item_time(fields, 1)?
+                "LENGTH" => r.item.section.length = item_time(fields, 1)?
+                "<SOURCE" => {
+                    if fields.len() < 2 || fields[1].is_empty() || r.item.source != "SECTION" { fail refuse("missing or duplicate item source type") }
+                    r.item.source = fields[1].clone()
+                }
+                _ => ()
+            }
+        } else if (parents.len() == 1 || inner) && key == "FILE" {
             if fields.len() < 2 || fields[1].trim().is_empty() { fail refuse("an item file has no path") }
-            if !item.path.is_empty() { fail refuse("an item source has more than one file") }
-            item.path = fields[1].clone()
+            if !r.item.path.is_empty() { fail refuse("an item source has more than one file") }
+            r.item.path = fields[1].clone()
         }
         return
     }
     if key == "TAKE" {
-        item.multiple = true
+        r.item.multiple = true
         // SEL on its own selects an item in the editor. Only SEL on a TAKE line switches takes.
         let selected = fields[1..].any { flag => flag == "SEL" }
         if selected {
-            if item.selected { fail refuse("more than one take is selected in an item") }
-            item.selected = true
-            item.take = Clip {}
-            item.source = ""
-            item.path = ""
+            if r.item.selected { fail refuse("more than one take is selected in an item") }
+            r.item.selected = true
+            r.item.take = Clip {}
+            r.item.source = ""
+            r.item.path = ""
+            r.item.mode = 0
+            r.item.score = .None
+            r.item.slip = .None
         }
-        item.active = selected && !(fields[1..].any { flag => flag == "NULL" })
+        r.item.active = selected && !(fields[1..].any { flag => flag == "NULL" })
         return
     }
-    if !item.active { return }
+    if !r.item.active { return }
     match key {
         "<SOURCE" => {
-            if fields.len() < 2 || fields[1].is_empty() || !item.source.is_empty() {
+            if fields.len() < 2 || fields[1].is_empty() || !r.item.source.is_empty() {
                 fail refuse("missing or duplicate item source type")
             }
-            item.source = fields[1].clone()
+            r.item.source = fields[1].clone()
+            if fields[1] == "SECTION" { r.item.mode = 8 }
+            if fields[1] == "MIDI" || fields[1] == "MIDIPOOL" { r.item.score = .Some(Score {}) }
         }
-        "POSITION" => item.start = item_time(fields, 1)?
-        "LENGTH" => item.dur = item_time(fields, 1)?
-        "FADEIN" => item.fade_in = item_time(fields, 2)?
-        "FADEOUT" => item.fade_out = item_time(fields, 2)?
-        "MUTE" => item.mute = number(fields, 1)? != 0.0
+        "<TAKEFX" => omit(mut r.set, "Effects on items.")
+        "<VOLENV" | "<PANENV" | "<MUTEENV" | "<PITCHENV" => omit(mut r.set, "Envelopes of items.")
+        "SM" => omit(mut r.set, "Stretch markers. Those items play evenly.")
+        "POSITION" => r.item.start = item_time(fields, 1)?
+        "LENGTH" => r.item.dur = item_time(fields, 1)?
+        "FADEIN" => fade_line(fields, mut r.item.fade_in, mut r.item.shape_in)?
+        "FADEOUT" => fade_line(fields, mut r.item.fade_out, mut r.item.shape_out)?
+        "MUTE" => r.item.mute = number(fields, 1)? != 0.0
+        "LOOP" => r.item.loops = number(fields, 1)? != 0.0
+        "ALLTAKES" => if number(fields, 1)? != 0.0 { r.item.multiple = true }
+        "COLOR" => r.item.colour = whole(fields, 1)?
+        "YPOS" => if fields.len() > 2 {
+            r.item.lane = number(fields, 1)?
+            r.item.lanes = number(fields, 2)?
+        }
         "NAME" => {
             if fields.len() < 2 { fail refuse("a take name is missing") }
-            item.take.name = fields[1].clone()
+            r.item.take.name = fields[1].clone()
         }
         "VOLPAN" => {
             // Item trim, first take pan, first take gain. Only the trim survives a take change.
-            item.trim = number(fields, 1)?
-            if fields.len() > 3 { item.take.gain = number(fields, 3)? }
+            r.item.trim = number(fields, 1)?
+            if fields.len() > 2 { r.item.take.pan = std.f64.clamp(number(fields, 2)?, -1.0, 1.0) }
+            if fields.len() > 3 { r.item.take.gain = number(fields, 3)? }
         }
-        "TAKEVOLPAN" => item.take.gain = number(fields, 2)?
-        "SOFFS" => item.take.offset = item_time(fields, 1)?
+        "TAKEVOLPAN" => {
+            r.item.take.pan = std.f64.clamp(number(fields, 1)?, -1.0, 1.0)
+            r.item.take.gain = number(fields, 2)?
+        }
+        "CHANMODE" => r.item.take.channels = whole(fields, 1)?
+        "SOFFS" => {
+            // Below 0 is silence before the recording.
+            let x = number(fields, 1)?
+            if x.abs() > 1000000.0 { fail refuse("item time is outside the supported range") }
+            r.item.take.offset = x
+            if fields.len() > 2 { r.item.slip = .Some(std.f64.clamp(number(fields, 2)?, -1.0e6, 1.0e6)) }
+        }
         "PLAYRATE" => {
-            item.take.rate = number(fields, 1)?
-            if fields.len() > 2 { item.take.preserve_pitch = number(fields, 2)? != 0.0 }
-            if fields.len() > 3 { item.take.semitones = number(fields, 3)? }
-            if item.take.rate <= 0.0 || item.take.rate > 1000.0 || item.take.semitones.abs() > 1200.0 {
+            r.item.take.rate = number(fields, 1)?
+            if fields.len() > 2 { r.item.take.preserve_pitch = number(fields, 2)? != 0.0 }
+            if fields.len() > 3 { r.item.take.semitones = number(fields, 3)? }
+            if r.item.take.rate <= 0.0 || r.item.take.rate > 1000.0 || r.item.take.semitones.abs() > 1200.0 {
                 fail refuse("invalid playback rate or pitch")
             }
         }
@@ -84,29 +162,71 @@ priv fn item_line(mut item: Item, parents: [str], fields: [str]) fails { Refused
     }
 }
 
-priv fn finish_item(move item: Item, mut set: Set) -> Option<Clip> fails { Refused } {
-    if item.multiple { omit(mut set, "Unselected takes.") }
+// Adds the item to the last track.
+priv fn finish_item(mut r: Reader) fails { Refused } {
+    let item = std.mem.replace(mut r.item, Item {})
+    if item.multiple { omit(mut r.set, "Unselected takes.") }
+    let row = r.set.tracks.len() - 1
+    // The lanes that play are the bits of a number.
+    if r.lanes is .Some(playing) && item.lanes > 0.0 {
+        let lane = std.f64.round(item.lane / item.lanes)
+        if lane >= 0.0 && lane < 32.0 && (playing >> lane.to_u32()) & 1 == 0 {
+            omit(mut r.set, "Items on lanes that do not play.")
+            return
+        }
+    }
     let source = item.source
-    if source is "MIDI" | "MIDIPOOL" {
-        omit(mut set, "MIDI items.")
-        return .None
+    let clip = move item.take
+    if move item.score is .Some(s) {
+        if s.notes.is_empty() && s.controls.is_empty() && s.pool.is_empty() && s.length == 0.0 {
+            omit(mut r.set, "MIDI items without notes in the project itself.")
+            return
+        }
+        if item.dur == 0.0 { fail refuse("a MIDI item has no positive length") }
+        let (gain, pitch) = (item.trim * clip.gain, clip.semitones)
+        if gain != 1.0 || pitch != 0.0 { omit(mut r.set, "Volume and pitch of MIDI items.") }
+        let score = s
+        score.finish()
+        r.set.tracks[row].parts.push(Part {
+            name: clip.name.clone(), score: r.set.scores.len(), start: item.start, length: item.dur, rate: clip.rate
+            // Without a number of its own, marked by one that cannot be, the slip in seconds counts.
+            offset: item.slip ?? std.f64.NAN, loops: item.loops, mute: item.mute, colour: item.colour
+        })
+        r.slips.push(clip.offset)
+        r.set.scores.push(move score)
+        return
     }
     let audio = source is "WAVE" | "FLAC" | "AIFF" | "MP3" | "VORBIS" | "OGG" | "WAVPACK"
+    // 2 is a section backwards and 3 all of it. Without either it is a section.
+    let backwards = item.mode == 8 + 2 || item.mode == 8 + 3
     if !audio || item.path.is_empty() {
-        omit(mut set, "Items with no audio file or an unsupported source.")
-        return .None
+        omit(mut r.set, "Items with no audio file or an unsupported source.")
+        return
     }
     if item.dur == 0.0 { fail refuse("an audio item has no positive length") }
-    let clip = move item.take
     if item.trim.abs() > 1000.0 || clip.gain.abs() > 1000.0 { fail refuse("item gain is too large") }
     let gain = item.trim * clip.gain
-    if gain < 0.0 { omit(mut set, "Inverted take polarity.") }
-    clip.file = file_index(mut set, item.path)?
+    if gain < 0.0 { omit(mut r.set, "Inverted take polarity.") }
+    clip.file = file_index(mut r.set, item.path, backwards)?
+    if item.mode != 0 && item.mode != 8 + 3 && item.section.length > 0.0 { clip.section = .Some(item.section) }
     clip.start = item.start
     clip.dur = item.dur
     clip.fade_in = item.fade_in
     clip.fade_out = item.fade_out
+    clip.shape_in = item.shape_in
+    clip.shape_out = item.shape_out
     clip.mute = item.mute
+    clip.loops = item.loops
+    clip.colour = item.colour
     clip.gain = gain.abs()
-    .Some(move clip)
+    // A recording that begins later than its item leaves silence before it, unless it loops.
+    if clip.offset < 0.0 && !clip.loops {
+        let silent = -clip.offset / clip.rate
+        clip.offset = 0.0
+        if silent >= clip.dur { return }
+        clip.start += silent
+        clip.dur -= silent
+        clip.fade_in = std.f64.max(0.0, clip.fade_in - silent)
+    }
+    r.set.tracks[row].clips.push(move clip)
 }
