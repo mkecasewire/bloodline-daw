@@ -80,6 +80,7 @@ import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
+import { createWhatChanged } from './what-changed.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { openSongSheet } from './song-sheet.js'
@@ -162,6 +163,7 @@ const EFFECT = {
   addReaperAudio: 152,
   buildReaper: 153,
   saveReaper: 287,
+  saveAaf: 335,
   audacity: 290,
   aaf: 402,
   ardour: 403,
@@ -336,6 +338,8 @@ const EFFECT = {
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
+  compareFile: 423,
+  bringTrack: 424,
   render: 181,
   reload: 147,
   takeNotes: 171,
@@ -423,6 +427,7 @@ const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
+const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
@@ -856,6 +861,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const whatChanged = createWhatChanged({ ui: () => ui, store, readSong: readSongFile, offer: offerTracks })
 const lineUpWords = createLineUpWords({ ui: () => ui, store, importSample, report: show })
 const swells = createSwells({ ui: () => ui, store, strays, report: show })
 const twoSongs = createTwoSongs({
@@ -2019,6 +2025,8 @@ function perform(effect, argument) {
     case EFFECT.hydrogen: return hydrogen.ask(argument)
     case EFFECT.saveReaper:
       return argument < 0 ? reaperSave?.abort() : saveReaperProject()
+    case EFFECT.saveAaf:
+      return argument < 0 ? aafSave?.abort() : saveAafSession()
     case EFFECT.chooseDawproject:
       if (argument < 0) {
         dawprojectSet?.abort?.abort()
@@ -2136,7 +2144,10 @@ function perform(effect, argument) {
     case EFFECT.showSheet: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
-      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)))
+      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)), (letter) => {
+        exports.app_sheet_paper(handle, letter)
+        ui.wake()
+      })
       return
     }
     case EFFECT.saveSheet:
@@ -2298,6 +2309,12 @@ function perform(effect, argument) {
       const { samples } = friend
       const json = tracksJson()
       return enqueue(() => addFriendsTracks({ json, samples }))
+    }
+    case EFFECT.compareFile:
+      return comparePicker.click()
+    case EFFECT.bringTrack: {
+      const json = tracksJson()
+      return enqueue(() => whatChanged.bring(argument, json))
     }
     case EFFECT.copySound:
       return argument ? settle(capture.start()) : capture.stop()
@@ -4048,6 +4065,47 @@ async function saveReaperProject() {
   }
 }
 
+// The controller of the AAF session that is being saved.
+let aafSave = null
+
+async function saveAafSession() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  aafSave = abort
+  const read = (name, Type, ...args) => pull(exports, Type, (ptr, length) => exports[name](handle, ...args, ptr, length))
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_aaf_save_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A render that has begun cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const [{ saveAaf }, { savedNote }] = await Promise.all([import('./aaf-export.js'), import('./reaper-export.js')])
+    syncPlugins()
+    await Promise.race([stopped, pluginTracks.settled()])
+    const { file, name, missing } = await Promise.race([stopped, saveAaf({
+      app: {
+        plan: (rate) => JSON.parse(new TextDecoder().decode(read('app_aaf_save_plan', Uint8Array, rate)) || 'null'),
+        input: (place) => read('app_aaf_save_input', Float64Array, place),
+        made: (facts) => lend(exports, [Float64Array.from(facts)], (ptr, length) => exports.app_aaf_save_made(handle, ptr, length)),
+        file: (tail) => read('app_aaf_save_file', Uint8Array, tail),
+      },
+      rate: audio.sampleRate(),
+      load: (id) => audio.load(id),
+      make: renderPart,
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    download(file, name)
+    say(2, 1, savedNote(name, missing))
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was saved.')
+    else say(3, 0, error.message && `The AAF session was not saved: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    aafSave = null
+  }
+}
+
 // DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
 let dawprojectSet = null
 
@@ -4780,14 +4838,23 @@ function checkProject(name, unpacked) {
   return { json, ids, plugins: unpacked.plugins, samples: new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)])) }
 }
 
-async function openProjectFile(file) {
-  cancelDemo()
+/** Reads a song file and checks it in an app of its own. */
+async function readSongFile(file) {
   status(`Reading ${file.name}…`)
   try {
     const unpacked = await unpackProject(file).catch((error) => {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
-    if (await openChecked(file.name, checkProject(file.name, unpacked))) {
+    return checkProject(file.name, unpacked)
+  } finally {
+    status('')
+  }
+}
+
+async function openProjectFile(file) {
+  cancelDemo()
+  try {
+    if (await openChecked(file.name, await readSongFile(file))) {
       ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     }
   } finally {
@@ -5295,6 +5362,12 @@ setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
   if (file) enqueue(trackCard.around(() => openLiveSet(file, undefined, /\.alc$/i.test(file.name) ? [-1, -1] : undefined)))
+})
+
+comparePicker.addEventListener('change', () => {
+  const [file] = comparePicker.files
+  comparePicker.value = ''
+  if (file) enqueue(() => whatChanged.compare(file))
 })
 
 projectPicker.addEventListener('change', () => {

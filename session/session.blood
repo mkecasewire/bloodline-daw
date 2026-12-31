@@ -212,6 +212,9 @@ pub struct Project {
     priv mix_devices: Vec<Device> = []
     @std.Json(omit_empty)
     priv last_mix: Option<LastMix> = .None
+    /// See `sheet.blood`; none as long as nothing was chosen.
+    @std.Json(omit_empty)
+    pub sheet: Option<Sheet> = .None
     // See `take_marks.blood`.
     @std.Json(omit_empty)
     priv take_books: Vec<TakeBook> = []
@@ -602,6 +605,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
+    prune_sheet(mut s.p)
     prune_joined(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
@@ -1002,6 +1006,7 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     crossfader: std.FieldPatch<Crossfader> = .Unchanged
     @std.Json(omit_empty)
+    sheet: Option<Option<Sheet>> = .None
     links: Option<Vec<FaderLink>> = .None
     @std.Json(omit_empty)
     next_id: Option<u32> = .None
@@ -1038,6 +1043,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
         crossfader: diff_patch(a.crossfader, b.crossfader)
+        sheet: diff_opt(a.sheet, b.sheet)
         links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
@@ -1073,6 +1079,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
     swap_patch(mut p.crossfader, mut d.crossfader)
+    swap_opt(mut p.sheet, mut d.sheet)
     swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }

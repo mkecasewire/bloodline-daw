@@ -30,6 +30,7 @@ fn Engine.ring(mut e: Engine) {
     e.tailing = true
     e.tail = 0
     e.tail_from = 0
+    e.tail_place = e.pos
     e.fade = ramp_at(1.0)
 }
 
