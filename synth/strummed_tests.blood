@@ -88,7 +88,7 @@ test "the other lower keys strike some strings, single ones and damped ones" {
 }
 
 test "a change of chord squeaks and does not click" {
-    let steps: Vec<f64> = []
+    let steps: Vec<f32> = []
     for noise in [0.0f64, 1.0] {
         // Only the grip changes, so that nothing is struck.
         let i = strummed([(catalog.STRUM_AT_ONCE, 0.0), (catalog.STRUM_FINGERS, noise)])
@@ -98,11 +98,11 @@ test "a change of chord squeaks and does not click" {
         for k in [48u32, 52, 55] { i.note_off(k) }
         for k in [55u32, 59, 62] { assert i.note_on(k, 0.9) }
         let (after, _) = play_stereo(mut i, [], 12_000)
-        assert (after[0] - before[11_999]).abs().to_f64() <= rings
+        assert (after[0] - before[11_999]).abs() <= rings
         steps.push(largest_step(after[0..4800]))
         assert steps[0] <= 1.05 * rings
         // The old notes are gone soon.
-        assert rms(after[6000..]) < 0.2 * rms(before[6000..])
+        assert level_at(after[6000..], hertz(52.0), 48_000.0) < 0.05 * level_at(before[6000..], hertz(52.0), 48_000.0)
     }
     assert steps[1] > 1.05 * steps[0]
 }
@@ -201,7 +201,9 @@ test "a pattern plays what is held rather than the song, and alone while that st
 
 test "the strings are in tune with the song and with the wheels" {
     let i = strummed([(catalog.STRUM_BODY, 0.0), (catalog.STRUM_FINGERS, 0.0)])
-    i.tune_keys(.Some([k.to_f64() + 0.5 for k in 0..128u64]))
+    let keys = [0.0f64; 128]
+    for k in 0..128u64 { keys[k] = k.to_f64() + 0.5 }
+    i.tune_keys(.Some(keys))
     assert i.note_on(57, 0.8)
     let (l, _) = play_stereo(mut i, [], 24_000)
     assert level_at(l[4800..], hertz(57.5), 48_000.0) > 10.0 * level_at(l[4800..], hertz(57.0), 48_000.0)
@@ -219,6 +221,19 @@ test "every strummed sound is finite, below full level on a chord, and ends" {
         let _ = play_stereo(mut i, [], 240_000)
         assert !i.active()
     }
+}
+
+test "too many voices take the quietest strings first, without a click" {
+    let i = strummed([(catalog.STRUM_FINGERS, 0.0)])
+    for k in [52u32, 55, 59] { assert i.note_on(k, 0.9) }
+    let (before, _) = play_stereo(mut i, [], 12_000)
+    assert i.voices() == 6
+    let .Some((first, least)) = i.quietest() else { assert false; return }
+    for v in i.strummed[0].voices { assert v.gain == 0.0 || v.gain >= least }
+    i.fade_voice(first)
+    assert i.voices() == 5
+    let (after, _) = play_stereo(mut i, [], 4800)
+    assert (after[0] - before[11_999]).abs() <= largest_step(before[6000..]) && largest_step(after) <= 1.2 * largest_step(before[6000..])
 }
 
 priv fn loudest(xs: [f32]) -> f32 {

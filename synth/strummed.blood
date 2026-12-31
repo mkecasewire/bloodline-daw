@@ -26,7 +26,9 @@ priv const DAMPED_S: f64 = 0.09
 /// Strokes that keys can ask for in one frame.
 priv const MAX_STROKES: u64 = 12
 /// What is quieter has ended.
-priv const STRUM_SILENT: f64 = 0.000001
+priv const STRUM_SILENT: f64 = 0.00001
+/// Seconds in which the body fades after the last string, by 80 dB at its lowest tone.
+priv const STRUM_TAIL_S: f64 = 0.1
 /// Share of the out-of-tune setting that each string gets, the second ones of twelve last.
 priv const STRUM_TUNES: [f64; 12] = [-0.6, 0.8, -0.2, 0.5, -1.0, 0.7, 0.9, -0.7, 1.0, -0.4, 0.6, -0.9]
 /// The tones of the body beside its lowest, as ratios, and how loud each is.
@@ -101,7 +103,7 @@ priv fn StrumVoice.run(mut v: StrumVoice, ratio: f64, fade_step: f64, mut out: [
 priv struct Due { on: bool = false, left: u64 = 0, strength: f64 = 0.0, damped: bool = false, live: bool = false }
 
 @derive(Copy)
-priv struct Stroke { what: u32 = 0, strength: f64 = 0.0, live: bool = false, luck: u64 = 0 }
+priv struct Stroke { what: u32 = 0, strength: f64 = 0.0, live: bool = false, luck: u64 = 0, by_itself: bool = false }
 
 // A noise that rises fast and falls by itself.
 @derive(Copy)
@@ -113,7 +115,7 @@ priv fn hush(rate: f64, rise_s: f64, fall_s: f64) -> Hush { Hush { rise: 1.0 - s
 priv fn Hush.next(mut h: Hush) -> f64 {
     h.now += (h.aim - h.now) * h.rise
     h.aim *= h.fall
-    if h.aim + h.now < 1.0e-9 { h.aim = 0.0; h.now = 0.0 }
+    if h.aim + h.now < 1.0e-5 { h.aim = 0.0; h.now = 0.0 }
     h.now
 }
 
@@ -487,12 +489,14 @@ priv fn Strummed.stroke(mut s: Strummed, x: Stroke) {
     let loose = s.value(catalog.STRUM_LOOSE)
     // Hard strokes cross the strings faster.
     let gap = s.value(catalog.STRUM_TIME) * std.f64.exp2(1.0 - 2.0 * x.strength) / (strings_here - 1).to_f64()
-    let late = 0.012 * loose * chance(x.luck, 7) * if x.live { 0.0 } else { 1.0 }
-    let hard = x.strength * (1.0 - 0.3 * loose * chance(x.luck, 8)) * if up { 0.88 } else { 1.0 }
+    // A stroke that somebody plays begins when and as hard as it was asked for.
+    let free = if x.by_itself { loose } else { 0.0 }
+    let late = 0.012 * free * chance(x.luck, 7)
+    let hard = x.strength * (1.0 - 0.3 * free * chance(x.luck, 8)) * if up { 0.88 } else { 1.0 }
     for n in from..to {
         let k = if up { to - 1 - n } else { n - from }
         let away = gap * (k.to_f64() + if k > 0 { 0.6 * loose * (chance(x.luck, k) - 0.5) } else { 0.0 })
-        let strength = hard * (1.0 - 0.05 * k.to_f64()) * (1.0 - 0.25 * loose * chance(x.luck, k + 16))
+        let strength = hard * (1.0 - 0.05 * k.to_f64()) * (1.0 - if k > 0 { 0.25 * loose * chance(x.luck, k + 16) } else { 0.0 })
         s.strike(on[n], ((late + away) * s.rate).to_u64(), std.f64.max(0.01, strength), damped, x.live)
     }
 }
@@ -611,7 +615,7 @@ priv fn Strummed.begin_due(mut s: Strummed) -> u64 {
         let (left, k) = s.next_step()
         next = left
         if left == 0 {
-            if catalog.strum_step_at(s.value(catalog.STRUM_PATTERN).to_u32(), k) is .Some(step) { s.stroke(Stroke { what: step.stroke, strength: step.strength, live: s.hand_leads(), luck: std.f64.round(s.beat * 48.0).to_u64() }) }
+            if catalog.strum_step_at(s.value(catalog.STRUM_PATTERN).to_u32(), k) is .Some(step) { s.stroke(Stroke { what: step.stroke, strength: step.strength, live: s.hand_leads(), luck: std.f64.round(s.beat * 48.0).to_u64(), by_itself: true }) }
             next = 1
         }
     }
@@ -721,13 +725,13 @@ priv fn Strummed.render_run(mut s: Strummed, mut left: [f32], mut right: [f32]) 
         let wood = 0.0f64
         for k in 0..4u64 { wood += BODY_MODES[k].2 * s.body[k].next(step) }
         s.open = if s.silencing { std.f64.max(0.0, s.open - open_step) } else { std.f64.min(1.0, s.open + open_step) }
+        if s.silencing && s.open == 0.0 { s.squeak.aim = 0.0; s.squeak.now = 0.0; s.click.aim = 0.0; s.click.now = 0.0 }
         let whole = x * (1.0 - 0.25 * s.body_level) + s.open * (1.7 * s.body_level * wood + noise)
         let wide = s.width * side[i]
         s.crowd.add((s.level * (whole - wide)).to_f32(), (s.level * (whole + wide)).to_f32(), mut left[i], mut right[i])
     }
     if s.silencing && s.open == 0.0 && !s.voices.any({ v => v.gain > 0.0 }) {
-        s.squeak.aim = 0.0; s.squeak.now = 0.0; s.click.aim = 0.0; s.click.now = 0.0
         s.tail = 0
         s.rest()
-    } else if sounded > 0 { s.tail = (0.3 * s.rate).to_u64() - (n - sounded) } else { s.tail -= std.num.min(s.tail, n) }
+    } else if sounded > 0 { s.tail = (STRUM_TAIL_S * s.rate).to_u64() - (n - sounded) } else { s.tail -= std.num.min(s.tail, n) }
 }
