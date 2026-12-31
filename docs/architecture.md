@@ -1328,7 +1328,7 @@ app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of w
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
-app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
+app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
@@ -2632,6 +2632,7 @@ The [collection notes](design/web-plugins-collection.md) give the exact build re
 files. `session/loops.blood` writes the plan of one loop: a clip, a cell or a named part, moved to the start of the song with the
 tempo, bars, chords and automation of its place. `loop_span` rounds it up to whole bars, or to whole beats below one bar; a cell that repeats
 keeps its cycle. `loop_trouble` refuses what has no sound of its own yet: VST3 plugins, hardware synths and audio that is still being stretched.
+The pack leaves out loops with VST3 plugins and names them; the others stop it before it begins.
 
 `savePack` in `web/loop-pack.js` takes all plans and notes at once and then makes one loop after the other in a worker, while the ZIP is
 written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
