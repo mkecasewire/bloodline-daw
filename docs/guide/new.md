@@ -15,8 +15,13 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
+- **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
+  menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
+  Read more in [The arrangement](arrangement.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
+  [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
   stay where they are. Read more in [Mixing](mixing.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
@@ -52,6 +57,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
   answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
+- **Start from forty more rhythms and melodies.** The effect on notes **Step pattern** now has 52 bass lines, arpeggios, chord rhythms
+  and melodies, each with a **Listen** button. They follow the chord you hold. [Effects of the track](app) Read more in
+  [Play and record](playing.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
 - **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see
@@ -307,7 +315,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   makes small differences in time, strength and length, the same each time the song plays.
   Read more in [Writing notes](notes.md).
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
-  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  rolls, before any instrument. Start from a ready pattern or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
   fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a
