@@ -54,6 +54,8 @@ pub struct SoundBrowser {
     pub all: bool = false
     pub group: u64 = 0
     pub rows: Vec<ListedSound> = []
+    // The sounds of every instrument, made once: they never change.
+    factory: Vec<ListedSound> = []
     /// Places in `rows` that fit the group and the search, and how many fit the search in each group.
     pub found: Vec<u64> = []
     pub counts: [u64; 18] = [0; 18]
@@ -370,7 +372,7 @@ fn Model.open_sounds_on(mut m: Model, d: Dock) {
 
 // All sounds: the own ones, those of the instrument that is open, then those of the others. A sampler and Granular are silent
 // without a recording, so their sounds are listed only for themselves.
-priv fn Model.list_sounds(mut m: Model) {
+fn Model.list_sounds(mut m: Model) {
     let rows: Vec<ListedSound> = []
     if m.browse.from_bank {
         for i in 0..m.browse.bank.len() { rows.push(listed_sound(.File { index: i.to_u32() }, m.browse.bank[i].name, catalog.SIX, GROUP_COUNT - 1)) }
@@ -385,10 +387,16 @@ priv fn Model.list_sounds(mut m: Model) {
             rows.push(row)
         }
     }
-    let kinds: Vec<u32> = [m.browse.kind]
-    for k in catalog.INSTRUMENTS { if k != m.browse.kind && k != catalog.SAMPLER && k != catalog.GRANULAR { kinds.push(k) } }
-    for kind in kinds {
-        if !catalog.is_instrument(kind) { continue }
+    if m.browse.factory.is_empty() { m.browse.factory = factory_sounds() }
+    let own = m.browse.kind
+    for r in m.browse.factory { if r.kind == own { rows.push(r.clone()) } }
+    for r in m.browse.factory { if r.kind != own && r.kind != catalog.SAMPLER && r.kind != catalog.GRANULAR { rows.push(r.clone()) } }
+    m.browse.rows = move rows
+}
+
+priv fn factory_sounds() -> Vec<ListedSound> {
+    let rows: Vec<ListedSound> = []
+    for kind in catalog.INSTRUMENTS {
         for index in 0..sound_count(kind) {
             let .Some(p) = sound(kind, index) else { continue }
             let name = catalog.sound_group(kind, index)
@@ -396,7 +404,7 @@ priv fn Model.list_sounds(mut m: Model) {
             rows.push(listed_sound(.Factory { kind, index }, p.name, kind, FIRST_GROUPS.len() + group))
         }
     }
-    m.browse.rows = move rows
+    rows
 }
 
 // Without a sound of the instrument that is open there is nothing else to show.
