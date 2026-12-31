@@ -18,8 +18,10 @@ DriverRing::DriverRing (int inputs, int outputs, int buffer, int margin)
 
 void DriverRing::turn (const float* const* in, float* const* out) {
 	auto from = now.load (std::memory_order_relaxed);
+	// Who reads what is written from here on also sees `now` as it is, and `take` then knows that it was too slow.
+	std::atomic_thread_fence (std::memory_order_release);
 	for (int c = 0; c < inputs; c++)
-		for (int i = 0; i < buffer; i++) heard[static_cast<size_t> (c * ROOM + (from + i) % ROOM)] = in[c][i];
+		for (int i = 0; i < buffer; i++) heard[static_cast<size_t> (c * ROOM + (from + i) % ROOM)].store (in[c][i], std::memory_order_relaxed);
 	for (int i = 0; i < buffer; i++) {
 		auto at = from + i;
 		auto slot = static_cast<size_t> (at % ROOM);
@@ -44,18 +46,26 @@ void DriverRing::turn (const float* const* in, float* const* out) {
 }
 
 bool DriverRing::take (Bytes& message) {
-	auto ready = now.load (std::memory_order_acquire);
-	if (ready - sent < step) return false;
-	// The companion stood still for so long that the oldest are gone.
-	if (ready - sent > ROOM / 2) sent += (ready - sent - step) / step * step;
-	Head head {FROM_DRIVER, 0, 0, static_cast<uint32_t> (step), static_cast<double> (sent), 0, 0, static_cast<uint32_t> (inputs), 0};
-	message.resize (sizeof head + static_cast<size_t> (inputs * step) * sizeof (float));
-	memcpy (message.data (), &head, sizeof head);
-	auto* to = message.data () + sizeof head;
-	for (int c = 0; c < inputs; c++)
-		for (int i = 0; i < step; i++, to += sizeof (float)) memcpy (to, &heard[static_cast<size_t> (c * ROOM + (sent + i) % ROOM)], sizeof (float));
-	sent += step;
-	return true;
+	for (;;) {
+		auto ready = now.load (std::memory_order_acquire);
+		if (ready - sent < step) return false;
+		// The companion stood still for so long that the oldest are gone, or will be in a moment.
+		if (ready - sent > ROOM / 2) sent += (ready - sent - step) / step * step;
+		Head head {FROM_DRIVER, 0, 0, static_cast<uint32_t> (step), static_cast<double> (sent), 0, 0, static_cast<uint32_t> (inputs), 0};
+		message.resize (sizeof head + static_cast<size_t> (inputs * step) * sizeof (float));
+		memcpy (message.data (), &head, sizeof head);
+		auto* to = message.data () + sizeof head;
+		for (int c = 0; c < inputs; c++)
+			for (int i = 0; i < step; i++, to += sizeof (float)) {
+				float value = heard[static_cast<size_t> (c * ROOM + (sent + i) % ROOM)].load (std::memory_order_relaxed);
+				memcpy (to, &value, sizeof value);
+			}
+		std::atomic_thread_fence (std::memory_order_acquire);
+		// The driver may have written over them meanwhile, with the buffer that it fills now at the furthest.
+		if (now.load (std::memory_order_relaxed) + buffer - sent > ROOM) continue;
+		sent += step;
+		return true;
+	}
 }
 
 bool DriverRing::put (const Head& head, const Bytes& message) {
@@ -237,14 +247,22 @@ void Held::run (DriverRing& from) {
 int run_driver (Pipe& pipe, const std::vector<std::string>& arguments) {
 	auto& re = arguments[2];
 	std::string why;
-	// A driver may ask several times for one change.
-	std::atomic<bool> told {false};
-	auto driver = open_driver (arguments[1], [&] {
-		if (!told.exchange (true)) post_to_main ([&] {
-			told = false;
-			pipe.send ("{\"event\":\"driver\",\"reset\":true}");
-		});
-	}, why);
+	// The driver may ask for a restart on the thread of its sound, and several times for one change. So another thread tells the page.
+	std::atomic<bool> reset {false}, over {false};
+	auto bell = Bell::make ();
+	std::thread teller ([&] {
+		while (!over) {
+			bell->wait (1000);
+			if (reset.exchange (false)) pipe.send ("{\"event\":\"driver\",\"reset\":true}");
+		}
+	});
+	auto end = [&] {
+		over = true;
+		bell->ring ();
+		teller.join ();
+		return 0;
+	};
+	auto driver = open_driver (arguments[1], [&] { reset = true; bell->ring (); }, why);
 	if (driver) {
 		auto offer = driver->offer ();
 		if (offer.buffers.empty ()) why = "The driver only has buffers that are too large";
@@ -256,23 +274,25 @@ int run_driver (Pipe& pipe, const std::vector<std::string>& arguments) {
 	if (!why.empty ()) {
 		auto text = failure (re, why);
 		pipe.send (Pipe::REFUSED, text.data (), text.size ());
-		return 0;
+		driver = nullptr;
+		return end ();
 	}
-	Held held (pipe, std::move (driver));
+	auto held = std::make_unique<Held> (pipe, std::move (driver));
 	std::thread ([&] {
 		prepare_sound_thread ();
 		Pipe::Type type;
 		Bytes data;
 		while (pipe.receive (type, data)) {
-			if (type == Pipe::BINARY) { held.play (data); continue; }
+			if (type == Pipe::BINARY) { held->play (data); continue; }
 			std::string message (data.begin (), data.end ());
 			if (message == "0 close") break;
-			post_to_main ([&held, message] { held.request (message); });
+			post_to_main ([&held, message] { held->request (message); });
 		}
 		stop_main ();
 	}).detach ();
 	run_main ();
-	return 0;
+	held = nullptr;
+	return end ();
 }
 
 // ---- In the companion
@@ -280,7 +300,7 @@ int run_driver (Pipe& pipe, const std::vector<std::string>& arguments) {
 std::unique_ptr<DriverProcess> DriverProcess::open (const std::string& id, const std::string& re, bool listening, Receive receive) {
 	std::unique_ptr<DriverProcess> made (new DriverProcess);
 	made->receive = std::move (receive);
-	made->asked.push_back ({re, false});
+	made->asked.push_back ({re, "open"});
 	made->since = Clock::now ();
 	made->process = Process::start ({"driver", id, re, listening ? "1" : "0"}, made->pipe.in, made->pipe.out);
 	if (!made->process) return nullptr;
@@ -314,9 +334,7 @@ void DriverProcess::ask (const std::string& re, const std::string& words) {
 		gone = ended;
 		if (!gone) {
 			if (asked.empty ()) since = Clock::now ();
-			auto word = words.substr (0, words.find (' '));
-			if (word == "start" || word == "stop") sounding = false;
-			asked.push_back ({re, word == "start"});
+			asked.push_back ({re, words.substr (0, words.find (' '))});
 		}
 	}
 	if (gone) return text (failure (re, "The driver is not open"));
@@ -342,7 +360,9 @@ void DriverProcess::read () {
 				if (!message.compare (0, head.size (), head)) {
 					opened = opened || type == Pipe::TEXT;
 					refused = type == Pipe::REFUSED;
-					if (asked.front ().start && message.find ("\"error\":") == std::string::npos) { sounding = true; sounded = Clock::now (); }
+					// Answers come in order, and a later request may be waiting already.
+					if (asked.front ().word == "start") { sounding = message.find ("\"error\":") == std::string::npos; sounded = Clock::now (); }
+					if (asked.front ().word == "stop") sounding = false;
 					asked.pop_front ();
 					since = Clock::now ();
 				}
