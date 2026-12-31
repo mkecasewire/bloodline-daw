@@ -6,7 +6,7 @@ test "a clip, a cell and a frozen track lay smooth chords alike, also after they
     let s = fixture()
     s.set_instrument(1, catalog.SYNTH)
     s.add_note_clip(1, "", 0.0, 2.0, tune(xs))
-    let id = s.add_effect(1, catalog.NOTE_SMOOTH, 0) ?? 0
+    assert s.add_effect(1, catalog.NOTE_SMOOTH, 0).is_some()
     let want = "60:0.0-1.0 64:0.0-1.0 67:0.0-1.0 60:1.0-2.0 65:1.0-2.0 69:1.0-2.0"
     assert heard_notes(s, 1) == want
     let part = part_plan(s, Part.Track { id: 1 })
