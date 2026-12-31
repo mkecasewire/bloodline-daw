@@ -1783,7 +1783,7 @@ test('steps that an interrupted save left behind do not hide unused recordings',
   assert.equal((await s.space()).songs[0].unused, 4)
 })
 
-test('the song is written before its steps, and closing after any request leaves both, one or neither, never a wrong pair', async () => {
+test('closing after any request leaves a song with its own steps, the new ones or those from before', async () => {
   let seen = new Set()
   for (let step = 1; step < 40; step++) {
     const env = browser()
@@ -1800,12 +1800,12 @@ test('the song is written before its steps, and closing after any request leaves
     const [json, steps] = [await next.project(), await next.steps()]
     const name = JSON.parse(new TextDecoder().decode(json)).project.name
     assert.equal(name, saved ? 'second' : 'first', `step ${step}`)
-    if (steps) assert.deepEqual(steps.json, kept(name), `step ${step}`)
+    assert.deepEqual(steps?.json, kept(name), `step ${step}`)
     assert.deepEqual(await next.sample(2), audio(2))
     seen.add(`${name} ${!!steps}`)
     if (!crashed) break
   }
-  assert.deepEqual(seen, new Set(['first true', 'second false', 'second true']))
+  assert.deepEqual(seen, new Set(['first true', 'second true']))
 })
 
 test('without room, steps go before anything else, and failing to keep them is no error', async () => {
@@ -1828,6 +1828,36 @@ test('without room, steps go before anything else, and failing to keep them is n
   assert.equal((await s.versions()).length, 1)
   assert.deepEqual([await s.project(), env.messages], [song('third'), []])
 })
+
+test('steps come along when a page closes before its last change is stored, the nearest ones if there is little room', async () => {
+  const stored = new Map()
+  let most = Infinity
+  globalThis.localStorage = {
+    getItem: (key) => stored.get(key) ?? null, removeItem: (key) => stored.delete(key),
+    setItem(key, text) {
+      if (text.length > most) throw new DOMException('full', 'QuotaExceededError')
+      stored.set(key, text)
+    },
+  }
+  const many = (n) => encodeSteps({ version: 1, undos: Array.from({ length: n }, (_, i) => ({ name: `step ${i}` })), redos: [], lists: [], texts: [] })
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('first'), undefined, many(1))
+  s.leave(song('last'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json, stored.size], [song('last'), many(40), 0])
+  most = 400
+  s.leave(song('later'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json], [song('later'), many(10)])
+  // Those of another song, as an older page would leave them, are not used.
+  s.leave(song('mine'), undefined, many(2))
+  stored.set('bloodline.left', new TextDecoder().decode(song('other')))
+  s = await env.open()
+  assert.deepEqual([await s.project(), await s.steps()], [song('other'), undefined])
+  delete globalThis.localStorage
+})
+const encodeSteps = (value) => new TextEncoder().encode(JSON.stringify(value))
 
 test('what can be made again makes room for a recording under way, the videos last', async () => {
   const env = browser()
@@ -1902,4 +1932,70 @@ test('a refused name says so, and undo steps give way to a new song and to a swi
   env.quota = 1
   const [{ id }] = (await s.variants()).others
   assert.equal(await s.switchVariant(id), true)
+})
+
+test('the same sound takes its space once, also in pieces, and each id keeps it without the other', async () => {
+  for (const frames of [1, (1 << 19) + 77]) {
+    const env = browser()
+    let s = await env.open()
+    const sound = () => tone(0.1, frames, 2)
+    await s.putSample(1, sound())
+    assert.equal(await s.isSame(1, sound()), true)
+    const before = env.audioCount()
+    assert.equal(await s.putSample(2, sound(), 1), true)
+    assert.equal(env.audioCount(), before)
+    const other = sound()
+    other.channels[1][frames - 1] += 0.001
+    assert.equal(await s.isSame(1, other), false, 'only its last sample differs')
+    for (const not of [{ ...sound(), rate: 44100 }, tone(0.1, frames), tone(0.1, frames + 1, 2), { ...sound(), recorded: 5 }]) assert.equal(await s.isSame(1, not), false)
+    assert.equal(await s.isSame(9, sound()), false)
+    await s.saveProject(song('both', [{ id: 1 }, { id: 2 }]))
+    // Without the first, also for the next page.
+    await s.saveProject(song('one', [{ id: 2 }]))
+    s = await env.open()
+    for (const { id } of await s.versions()) await s.deleteVersion(id)
+    assert.deepEqual([await s.sample(1), await s.sample(2)], [undefined, sound()])
+    assert.equal(env.audioCount(), before)
+    // One that is gone meanwhile is no help.
+    await s.putSample(3, sound(), 1)
+    assert.deepEqual(await s.sample(3), sound())
+    await s.saveProject(song('none'))
+    for (const { id } of await s.versions()) await s.deleteVersion(id)
+    assert.equal(env.audioCount(), 0)
+  }
+})
+
+test('doubles that are there already are joined within a song, open or not, and its versions and undo steps stay', async () => {
+  const env = browser()
+  const s = await env.open()
+  const fill = async () => {
+    for (const [id, value] of [[1, 0.1], [2, 0.2], [3, 0.1]]) await s.putSample(id, tone(value))
+    await s.putSample(4, { ...tone(0.1), recorded: 5 })
+    await s.saveProject(song('all', [1, 2, 3, 4].map((id) => ({ id }))), undefined, kept('all'))
+    await s.keepVersion('mine')
+    await s.steps()
+  }
+  const check = async () => {
+    assert.deepEqual(await Promise.all([1, 2, 3, 4].map((id) => s.sample(id).then(({ channels }) => channels))), [0.1, 0.2, 0.1, 0.1].map((value) => tone(value).channels))
+    assert.deepEqual((await s.steps()).json, kept('all'))
+    const [version] = await s.versions()
+    assert.deepEqual(await s.sample(3, version.id), tone(0.1))
+    assert.deepEqual(s.recorded(), [[4, 5]])
+  }
+  await fill()
+  assert.equal((await s.space()).songs[0].alike, 3, 'one was recorded at another time')
+  await s.makeRoom(1, 'doubles')
+  assert.equal(env.audioCount(), 3)
+  await check()
+  await s.newSong()
+  const second = s.song()
+  await fill()
+  assert.equal(env.audioCount(), 7)
+  await s.openSong(1)
+  await s.makeRoom(second, 'doubles')
+  assert.equal(env.audioCount(), 6)
+  assert.equal((await s.space()).songs.find(({ id }) => id === second).alike, 2)
+  await check()
+  await s.openSong(second)
+  await check()
 })

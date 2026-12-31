@@ -51,7 +51,7 @@ pub struct SongVersions {
 }
 
 /// Whether the song holds the mutes of a version.
-pub fn Model.making_versions(m: Model) -> bool { m.release.running && m.song.in_gesture() }
+pub fn Model.making_versions(m: Model) -> bool { m.release.running && m.song.in_trial() }
 
 /// Comes before every message, as `end_mix`. Playing goes on, and anything that could change the song finds it as it was.
 pub fn Model.end_versions(mut m: Model, msg: Msg) -> bool {
@@ -67,14 +67,14 @@ pub fn Model.end_versions(mut m: Model, msg: Msg) -> bool {
 pub fn Model.stop_versions(mut m: Model) {
     if !m.release.running { return }
     m.release.running = false
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     m.prune()
     m.stale = true
 }
 
 /// Something else, such as an import, may have closed the gesture.
 pub fn Model.check_versions(mut m: Model) {
-    if m.release.running && !m.song.in_gesture() { m.stop_versions(); m.ask(CANCEL_EXPORT, 0.0) }
+    if m.release.running && !m.song.in_trial() { m.stop_versions(); m.ask(CANCEL_EXPORT, 0.0) }
 }
 
 /// Handles a message of the panel. A running export takes none.
@@ -184,7 +184,7 @@ priv fn Model.start_versions(mut m: Model) {
     clear_export_result(mut m.export_ui)
     if m.taking() || m.cell_taking() { m.notice = stop_first("export the song"); return }
     if m.chosen_versions().is_empty() { m.export_ui.note = "Tick at least one version."; return }
-    m.song.begin()
+    m.song.begin_trial()
     m.release.running = true
     m.release.turn = std.u32.wrapping_add(m.release.turn, 1)
     m.export_ui.run = .Running
@@ -363,8 +363,9 @@ priv fn voice_row(mut v: ui.View<Msg>, m: Model, id: u32, role: VoiceRole, w: f6
         v.stack("name", ui.Box { w: px(w - 232.0), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 1.0, w - 232.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
         group(mut v, "roles") { mut v =>
             for (key, label, to, wide) in [("music", "Music", VoiceRole.Music, 60.0f64), ("lead", "Lead voice", .Lead, 80.0), ("backing", "Backing", .Backing, 72.0)] {
-                value_button(mut v, key, "$label: $name", label, if role == to { .On } else if running { .Off } else { .Plain }, wide, 21.0, ui.Font.aligned(11.0, 0, .Center), ask_version(.Role { track: id, role: to }))
-                v.describe(ui.SELECTABLE | if role == to { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, "")
+                value_button_with(mut v, key, "$label: $name", label, if role == to { .On } else if running { .Off } else { .Plain }, wide, 21.0, ui.Font.aligned(11.0, 0, .Center), ask_version(.Role { track: id, role: to })) { mut v =>
+                    v.describe(ui.SELECTABLE | if role == to { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, "")
+                }
             }
         }
     }

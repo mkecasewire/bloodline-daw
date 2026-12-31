@@ -387,21 +387,21 @@ priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
                 }
                 v.row("row1", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "thr_lbl", "Threshold ${x.threshold_db} dB", 11.0, 0, TEXT)
-                    button(mut v, "thr_dn", "−", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: false } })
-                    button(mut v, "thr_up", "+", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: true } })
+                    change_button(mut v, "thr_dn", "Threshold down", "−", "${x.threshold_db} dB", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: false } })
+                    change_button(mut v, "thr_up", "Threshold up", "+", "${x.threshold_db} dB", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: true } })
                     v.space()
                     line(mut v, "gap_lbl", "Shortest pause ${x.min_pause_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "gap_dn", "−", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: false } })
-                    button(mut v, "gap_up", "+", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: true } })
+                    change_button(mut v, "gap_dn", "Shortest pause down", "−", "${x.min_pause_ms} ms", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: false } })
+                    change_button(mut v, "gap_up", "Shortest pause up", "+", "${x.min_pause_ms} ms", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: true } })
                 }
                 v.row("row2", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "pb_lbl", "Before ${x.pad_before_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pb_dn", "−", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: false } })
-                    button(mut v, "pb_up", "+", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: true } })
+                    change_button(mut v, "pb_dn", "Time before down", "−", "${x.pad_before_ms} ms", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: false } })
+                    change_button(mut v, "pb_up", "Time before up", "+", "${x.pad_before_ms} ms", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: true } })
                     v.space()
                     line(mut v, "pa_lbl", "After ${x.pad_after_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pa_dn", "−", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: false } })
-                    button(mut v, "pa_up", "+", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: true } })
+                    change_button(mut v, "pa_dn", "Time after down", "−", "${x.pad_after_ms} ms", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: false } })
+                    change_button(mut v, "pa_up", "Time after up", "+", "${x.pad_after_ms} ms", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: true } })
                 }
                 v.row("opts", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)

@@ -14,13 +14,13 @@ pub fn Ripple.map_beat(edit: Ripple, beat: f64, from: f64, to: f64) -> f64 {
     }
 }
 
-/// Edits [from, to) on every track, with all automation, markers, lyrics, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
+/// Edits [from, to) on every track, with all automation, markers, lyrics, notes to oneself, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
 pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool { ripple_but(mut s, edit, from, to, []) }
 
 /// Whether the time from a beat on can be moved on some tracks only: with another tempo behind it, their clips would no longer fit together.
 pub fn Session.closes_beside(s: Session, from: f64) -> bool { s.p.bpm.holds(from, MAX_BEATS) }
 
-/// Closes the gap [from, to) on every track but those in `stay` and the returns, in one undo step. Markers and lyrics go along; what belongs to the
+/// Closes the gap [from, to) on every track but those in `stay` and the returns, in one undo step. Markers, lyrics and notes to oneself go along; what belongs to the
 /// music stays: the main track, the loop, chords, the video, tempos and time signatures. False where `closes_beside` is.
 pub fn Session.remove_beside(mut s: Session, from: f64, to: f64, stay: [u32]) -> bool {
     if stay.is_empty() || !s.closes_beside(from) { return false }
@@ -29,7 +29,7 @@ pub fn Session.remove_beside(mut s: Session, from: f64, to: f64, stay: [u32]) ->
     ripple_but(mut s, .Remove, from, to, all)
 }
 
-// With tracks in `stay` it leaves those alone, and all that belongs to the whole song but markers and lyrics.
+// With tracks in `stay` it leaves those alone, and all that belongs to the whole song but markers, lyrics and notes to oneself.
 priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]) -> bool {
     if s.take.is_some() || !is_range(from, to) { return false }
     let start = edit.map_beat(s.p.loop_start, from, to)
@@ -48,12 +48,12 @@ priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]
 
     s.p.bpm = before.bpm.rippled(edit, from, to)
     s.p.beats_per_bar = before.beats_per_bar.rippled(edit, from, to)
-    if !s.p.bpm.is_valid() || !s.p.beats_per_bar.is_valid() || !ripple_lanes(mut s.p, before, edit, from, to) || !ripple_markers(mut s.p, before, edit, from, to) || !ripple_chords(mut s.p, before, edit, from, to) || !ripple_lyrics(mut s.p, before, edit, from, to) || !ripple_video(mut s.p, edit, from, to) {
+    if !s.p.bpm.is_valid() || !s.p.beats_per_bar.is_valid() || !ripple_lanes(mut s.p, before, edit, from, to) || !ripple_markers(mut s.p, before, edit, from, to) || !ripple_chords(mut s.p, before, edit, from, to) || !ripple_lyrics(mut s.p, before, edit, from, to) || !ripple_to_dos(mut s.p, before, edit, from, to) || !ripple_video(mut s.p, edit, from, to) {
         s.p = move before
         return false
     }
     if !stay.is_empty() {
-        s.p = Project { tracks: s.p.tracks.clone(), markers: s.p.markers.clone(), lyrics: s.p.lyrics.clone(), next_id: s.p.next_id, ..before.clone() }
+        s.p = Project { tracks: s.p.tracks.clone(), markers: s.p.markers.clone(), lyrics: s.p.lyrics.clone(), to_dos: s.p.to_dos.clone(), next_id: s.p.next_id, ..before.clone() }
         for i in 0..before.tracks.len() { if has(stay, before.tracks[i].id) { s.p.tracks[i] = before.tracks[i].clone() } }
     }
 
@@ -93,6 +93,7 @@ priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]
             c.id = new_id(mut s.p)
             c.start = to + (c.start - from)
         }
+        own_boxes(mut s.p, mut copies)
         s.p.clips.append_move(move copies)
     }
     thaw_changed(mut s.p, before)

@@ -4,7 +4,7 @@ import { relativeStep } from './controllers.js'
 
 /** How many knobs can follow. */
 export const KNOBS = 8
-const MODES = ['absolute', 'absolute14', 'twos-complement', 'binary-offset', 'signed-bit', 'signed-bit-inverted']
+export const MODES = ['absolute', 'absolute14', 'twos-complement', 'binary-offset', 'signed-bit', 'signed-bit-inverted']
 // Messages that are kept to see how a knob counts, and that settle it at the latest.
 const ENOUGH = 12
 // A knob with ends sends only what is new. This many times the same small number is a knob without.
@@ -182,6 +182,12 @@ export function createFollowKnobs({ list = [], read, turn, waits, here, changed 
       knobs.forEach((knob, place) => {
         if (knob.input === input) states.delete(place)
       })
+    },
+    /** Follows with other knobs. */
+    use(others) {
+      search = null
+      knobs = others.map((knob) => ({ ...knob }))
+      states = new Map()
     },
     list: () => knobs.map((knob) => ({ ...knob })),
   }

@@ -151,3 +151,17 @@ test "another gesture never keeps what was only tried" {
     r.m.check_alike()
     assert r.m.menu is .None && r.m.song.save() == before && r.m.song.in_gesture() == false
 }
+
+test "linked copies that stay keep their level, and those that all change stay linked" {
+    for all in [false, true] {
+        let (r, ids) = verses()
+        let (one, good) = (ids[0], ids[2])
+        let two = r.m.song.duplicate_linked([one])[0]
+        r.m.picked = if all { [one, two] } else { [one] }
+        alike(mut r, .Open { good })
+        assert r.m.alike_found(voices_report(0.2, 0.2))
+        alike(mut r, .Apply)
+        assert (sits(r, one).1 - 1.5849).abs() < 0.001 && r.m.has_link([one]) == all
+        assert (sits(r, two).1 - if all { 1.5849 } else { 1.0 }).abs() < 0.001
+    }
+}

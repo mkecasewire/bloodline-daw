@@ -143,6 +143,7 @@ last until you copy something else or close the page.
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
+- **Kick maker** draws a kick from two curves and a click. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files. See below.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them. See below.
@@ -552,12 +553,28 @@ another one or **clear** it. Copies and swaps take the automation of the pad alo
 Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
 Fill every layer in use to avoid silent hits.
-Normally harder hits choose higher layers. Turn on **Round robin** to cycle
-through them instead. Give two pads the same **Choke group** to let
+Normally harder hits choose higher layers. At first all share the strengths evenly. The bar below the strip goes from the softest hit, 1, to
+the hardest, 127: drag a border in it to say from which strength the next layer plays. **From loudness** measures the
+recordings instead, puts them in order from quiet to loud and sets the borders to fit. With **Soft blend** on, two layers sound together
+near their border, so that a roll that grows louder does not jump from one to the other. **Evenly**, or a double-click on a border, brings the even shares back.
+Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
+through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
 **Cut previous** stops an earlier hit on the same pad.
 
 Press **All pads** to set the level and pan of all of them side by side.
+
+## Draw a kick
+
+Choose **Kick maker**. The picture shows the wave of the kick. Drag the two squares of **Pitch curve** to change how it falls to its
+last note, and those of **Level curve** to change how it fades. **Length** and **Fall time** are below the picture.
+
+- **Tail in …** ends the kick on the first note of the key of the song. Without a key you are asked for one.
+- Every key plays the same kick. Turn on **Follow the keys** to play bass lines with it, and **Stop with the key** to end each note
+  when you let go.
+- **Click** is the knock at the beginning, made of noise, a short tone or both. **Drive** makes the kick heard on small speakers.
+- **To Sampler…** makes a recording of the kick and puts it into a Sampler, on the next free pad of a drum machine or into
+  **My sounds**. The Kick maker stays as it is.
 
 ## Make electronic drums
 
@@ -667,8 +684,8 @@ Layers play in the song, with what you play live, with launcher cells of the sou
 - A frozen layer with a built-in instrument plays live while computer keys or chord pads are on, or a MIDI keyboard is connected.
   If it also has a VST3 effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
 - In the launcher, a layer with a cell of its own in a row plays that one. A cell that goes on by chance does not take its layers along.
-- MIDI and DAWproject files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
-  line below the score says so. REAPER and Ableton files contain only the notes on the track itself.
+- MIDI, DAWproject, REAPER and Ableton files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
+  line below the score says so. An AAF file has the finished sound of each layer on its own track.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 

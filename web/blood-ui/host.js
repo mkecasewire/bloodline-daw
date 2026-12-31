@@ -316,7 +316,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 // Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = {
   ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
-  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, Insert: 63271, '\u2212': 45,
 }
 const KEY_TEXT = {
   ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
@@ -366,8 +366,8 @@ const isControlKey = (mods, code, key) =>
 export function shortcutCode(e, shortcuts) {
   const mods = modBits(e)
   const key = baseKey(e)
-  // On a button, Enter presses it.
-  if (key === 'Enter') return mods === 0 && e.target?.tagName !== 'BUTTON' ? 13 : 0
+  // On a button, Enter presses it. Shift and Enter is a command of its own.
+  if (key === 'Enter') return (mods === 0 || (mods === 2 && shortcuts.has('2:13'))) && e.target?.tagName !== 'BUTTON' ? 13 : 0
   const code = codeOf(key)
   return code && (shortcuts.has(`${mods}:${code}`) || isControlKey(mods, code, key)) ? code : 0
 }
@@ -384,6 +384,11 @@ export function controlRole(value) {
   const [, kind, now, text, about] = value.split('\u0001')
   return { kind, now, value: text, ...(about && { about }) }
 }
+// Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
+// keyboard and screen readers would stop at them for nothing.
+export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
+// Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
+export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
   if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
   else if (node.getAttribute(name) !== value) node.setAttribute(name, value)
@@ -1049,7 +1054,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1104,6 +1109,7 @@ export async function start(opts = {}) {
     throw startupLoss
   }
   runtimeReady = true
+  let shownTitle = '' // Bloodline
 
   function clearSchedule() {
     if (raf) { cancelAnimationFrame(raf); raf = 0 }
@@ -1210,7 +1216,15 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
+      sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus) }, type === ev.down) // Bloodline
+      // Bloodline: a panel is a group with its title as the name, and is announced when it opens.
+      const title = panelTitle(frame.runs)
+      if (title !== shownTitle) {
+        shownTitle = title
+        setAttr(accessOverlay, 'role', title ? 'group' : undefined)
+        setAttr(accessOverlay, 'aria-label', title || undefined)
+        if (title) announcer.announce(title)
+      }
     } catch (err) {
       failRuntime(err, serial === 0)
       return null

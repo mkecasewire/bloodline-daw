@@ -116,10 +116,10 @@ test "every track can be reached, and recordings without a pitch stay until they
     other_key(mut r, .Open)
     other_key(mut r, .Step { by: 2 })
     r.redraw()
-    assert !r.m.other_key.tracks.contains(last) && r.controls("Unpitched stay").is_empty()
+    assert !r.m.other_key.tracks.contains(last) && r.controls("Move the unpitched sounds of Track 11").is_empty()
     other_key(mut r, .Turn { later: true })
     r.redraw()
-    assert !r.controls("Unpitched stay").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
+    assert !r.controls("Move the unpitched sounds of Track 11").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
     other_key(mut r, .ToggleTrack { id: last })
     assert r.m.song.clip(id) is .Some(c) && c.pitch == 2.0
 }
@@ -132,4 +132,17 @@ test "the dialog names tracks with notes that leave the keyboard" {
     assert r.m.other_key.warnings.is_empty()
     other_key(mut r, .Step { by: 1 })
     assert r.m.other_key.warnings == ["1 note would leave the keyboard and will move by another octave: Bells."]
+}
+
+test "without a key of the song the panel says how to choose a target" {
+    let r = other_key_rig()
+    assert r.m.song.set_song_key(.None)
+    open_other_key(mut r.m)
+    r.redraw()
+    assert painted_text(r).contains("Key of the song…")
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    open_other_key(mut r.m)
+    r.redraw()
+    assert !painted_text(r).contains("Key of the song…")
 }

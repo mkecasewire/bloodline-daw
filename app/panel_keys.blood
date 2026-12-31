@@ -150,12 +150,12 @@ pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
 
 // Drawing
 
-/// Whether the row above an instrument has room for the switch. Two buttons and a sentence stand there too while there are two versions of the settings.
-pub fn Model.shows_keys_button(m: Model, d: Dock) -> bool { m.w >= if m.song.compared(d.device).0 { 1380.0 } else { 1120.0 } }
+// Two buttons and a sentence stand there too while there are two versions of the settings.
+fn Model.keys_button_fits(m: Model, d: Dock) -> bool { m.w >= if m.song.compared(d.device).0 { 1380.0 } else { 1120.0 } }
 
 /// The switch for the keys, where the row above an instrument has room. The command search always has it, and the keys can be hidden beside them.
 priv fn panel_keys_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
-    if !m.shows_keys_button(d) { return }
+    if !m.keys_button_fits(d) { return }
     let on = m.panel_keys.on
     button(mut v, "keys", "Keyboard", if on { .On } else { .Plain }, 72.0, 23.0, false, Msg.PanelKeys { msg: .Toggle })
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on && !m.panel_keys_fit() { "The window is too low for the keys." } else { "Two octaves of keys below the instrument" })

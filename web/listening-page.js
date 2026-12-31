@@ -253,7 +253,11 @@ function player() {
   for (const part of parts) {
     const button = document.createElement('button')
     button.textContent = part.name
-    button.onclick = () => jump(part.at)
+    button.onclick = () => {
+      const resume = wanted
+      jump(part.at)
+      if (resume) return listen()
+    }
     get('#parts').append(button)
   }
   if (credits) {
@@ -356,10 +360,10 @@ export function readNotes(text, seconds) {
   })
 }
 
-// Feedback belongs to the open song in this window and never changes the saved mix.
+// The list of this window for each song. The notes also go into the song, where nothing but To do changes.
 const bySong = new Map()
 
-export function openListening(info, song, start, stop, jump) {
+export function openListening(info, song, start, stop, jump, keep) {
   const panel = document.createElement('dialog')
   panel.id = 'listening-page'
   panel.setAttribute('aria-labelledby', 'listening-title')
@@ -464,13 +468,14 @@ export function openListening(info, song, start, stop, jump) {
   }
   get('.read').onclick = () => {
     try {
-      for (const row of readNotes(reply.value.trim(), info.seconds)) {
-        if (!notes.some(x => x.ms === row.ms && x.name === row.name && x.note === row.note)) notes.push(row)
-      }
+      const fresh = readNotes(reply.value.trim(), info.seconds)
+        .filter(row => !notes.some(x => x.ms === row.ms && x.name === row.name && x.note === row.note))
+      notes.push(...fresh)
       notes.sort((a, b) => a.ms - b.ms)
       bySong.set(song, notes)
+      const kept = keep(fresh.map(x => ({ seconds: x.ms / 1000, text: x.name + ': ' + x.note })))
       reply.value = ''
-      status.textContent = 'Choose a time to go there. Keep the text for when you reopen Bloodline.'
+      status.textContent = 'Choose a time to go there. ' + (kept ? 'The notes are also in To do, and stay with the song.' : 'Keep the text for when you reopen Bloodline.')
       showNotes()
     } catch (e) { status.textContent = e.message }
   }
