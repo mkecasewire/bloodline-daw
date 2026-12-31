@@ -52,6 +52,7 @@ const encoder = new TextEncoder()
  * - `format` is that of `encodeFile`, and `rate` one that it can have. `bitrate` is for MP3, Opus and AAC. Files that are not WAV are
  *   encoded whole, a few at a time, because their size is only known afterwards.
  * - `bits` is 16 (with dither), 24 or 32 (float, only in WAV and AIFF). `range` is 'song', 'loop' or `[from, to]` in seconds.
+ * - `clipsEnd` is the second where the last clip ends, which a plan does not say of frozen tracks.
  * - `tracks` is 'heard', which leaves out what mute and solo silence, or 'all'.
  * - `effects` false leaves out all effects, and the returns with them. Instruments, levels and automation stay.
  * - `groups` true adds a file for each group, in a folder of its own.
@@ -69,7 +70,7 @@ const encoder = new TextEncoder()
  */
 export async function exportStems(
   {
-    module, rate, plan, saved, sample, format = 'wav', bits: wanted = 24, bitrate = 192000, range = 'song', tracks = 'heard', effects = true, groups = false, place = null,
+    module, rate, plan, saved, sample, format = 'wav', bits: wanted = 24, bitrate = 192000, range = 'song', clipsEnd = 0, tracks = 'heard', effects = true, groups = false, place = null,
     room = () => 1, budget = 0, start, scratch, workerTimeoutMs = WORKER_TIMEOUT_MS,
   },
   onProgress = () => {},
@@ -120,7 +121,7 @@ export async function exportStems(
     return wavHead({ rate, bits, size, frames, before }).length + size + (after?.length ?? 0)
   }
   // Effects and notes may ring on after the end of a whole song. The first pass finds out for how long.
-  let frames = base
+  let frames = range === 'song' && clipsEnd > 0 ? Math.min(base, Math.max(1, Math.round(clipsEnd * rate))) : base
   // Refused before any work. The names and the note, which hardly weigh anything, are counted below.
   if ((format === 'wav' || format === 'aiff') && stems.length * fileSize() > MAX_ZIP_BYTES) throw Error(TOO_LARGE)
   if (format !== 'wav' && frames > MAX_EXPORT_FRAMES) throw Error('The arrangement is too long to export')
