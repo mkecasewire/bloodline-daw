@@ -293,8 +293,12 @@ fn Effect.play_bass(mut e: Effect, step: f64, frame: u64) {
         e.bass_start_held(start, frame)
         return
     }
-    // The chord that has just begun has this note already.
-    if e.voices.any({ v => v.used && v.by == BASS_VOICE && v.start == e.bass_since && start - v.start < BASS_NEAR }) { return }
+    // The chord that has just begun has this note already, unless the song goes on to another root here.
+    let since = e.bass_since
+    if e.voices.any({ v => v.used && v.by == BASS_VOICE && v.start >= since && v.start - since <= BASS_NEAR && start - v.start < BASS_NEAR }) {
+        if !e.courses.is_empty() { e.refresh(start) }
+        if e.bass_roots(start) is .Some((root, _)) && root == e.bass_root { return }
+    }
     e.bass_play_step(step, frame, start)
 }
 
