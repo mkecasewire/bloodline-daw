@@ -44,12 +44,14 @@ priv fn strings_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: Woo
     v.stack("play", ui.Box { w: px(LONG_W), h: px(LONG_H), style: over }) { mut v =>
         v.decorative()
         v.canvas_static("strings", ui.Size { w: LONG_W.to_f32(), h: LONG_H.to_f32() }, |mut c| { strings_swing(mut c, m, x, look, model, hit) })
-        write(mut v, if model == 0 { "Plucked here" } else { "Struck here" }, std.f64.min(hit + 30.0, LONG_W - 100.0), 12.0, 90.0, 15.0, 0xffffff, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        wood_box(mut v, std.f64.min(hit + 24.0, LONG_W - 106.0), 9.0, 86.0, 21.0, 5.0, rgb(0x120c08).with_alpha(0.82))
-        if model == 0 {
-            // A pick, its tip on the string that it holds.
-            for k in 0..13u64 { let t = k.to_f64() / 12.0; wood_box(mut v, hit - 15.0 + 13.0 * t * t, 36.0 + 3.4 * k.to_f64(), 30.0 - 26.0 * t * t, 5.0, 2.0, rgb(0xb5342c)) }
-        } else { picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, 2) * 7.0).to_u32(), hit - 24.0, 62.0, 48.0, 48.0) }
+        wood_sheet(mut v, 0.0, 0.0, LONG_W, LONG_H) { mut v =>
+            write(mut v, if model == 0 { "Plucked here" } else { "Struck here" }, std.f64.min(hit + 30.0, LONG_W - 100.0), 12.0, 90.0, 15.0, 0xffffff, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            wood_box(mut v, std.f64.min(hit + 24.0, LONG_W - 106.0), 9.0, 86.0, 21.0, 5.0, rgb(0x120c08).with_alpha(0.82))
+            if model == 0 {
+                // A pick, its tip on the string that it holds.
+                for k in 0..13u64 { let t = k.to_f64() / 12.0; wood_box(mut v, hit - 15.0 + 13.0 * t * t, 36.0 + 3.4 * k.to_f64(), 30.0 - 26.0 * t * t, 5.0, 2.0, rgb(0xb5342c)) }
+            } else { picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, 2) * 7.0).to_u32(), hit - 24.0, 62.0, 48.0, 48.0) }
+        }
         v.on_input(|move e| {
             e.rect.w = (way * 0.9).to_f32()
             e.rect.h = 200.0
@@ -123,9 +125,16 @@ priv fn wood_box(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, radius: f6
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: colour, radius: radius.to_f32() })
 }
 
+/// A place of its own for what is painted, because a container paints nothing any more once something stands in it. No two begin at one point.
+priv fn wood_sheet(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    at_place(mut v, 1000000 + 1000 * x.to_u64() + y.to_u64(), x, y) { mut v => v.stack("sheet", ui.Box { w: px(w), h: px(h) }) { mut v => v.decorative(); body(mut v) } }
+}
+
 priv fn wood_panel(mut v: ui.View<Msg>, look: WoodLook, x: f64, y: f64, w: f64, h: f64, title: str) {
-    wood_box(mut v, x, y, w, h, 8.0, rgb(look.panel))
-    write(mut v, title, x + 12.0, y + 9.0, w - 24.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    wood_sheet(mut v, x, y, w, h) { mut v =>
+        wood_box(mut v, 0.0, 0.0, w, h, 8.0, rgb(look.panel))
+        write(mut v, title, 12.0, 9.0, w - 24.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    }
 }
 
 /// Knobs side by side, `each` pixels apart.
