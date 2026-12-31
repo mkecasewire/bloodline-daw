@@ -20,7 +20,7 @@ async function onStage(page) {
   await stage.getByRole('button', { name: 'Stage view' }).click()
   await expect(stage.locator('.status')).toContainText('to start', { timeout: 30_000 })
   await page.keyboard.press('Space')
-  await expect(stage.locator('.now')).not.toHaveText('Ready to play')
+  await expect(stage.locator('#set-title')).toHaveText('Playing')
   return stage
 }
 
@@ -42,7 +42,7 @@ test('a locked stage stays open however often Escape is pressed', async ({ page 
   for (let i = 0; i < 4; i++) await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   await expect(stage).toBeVisible()
-  await expect(stage.locator('.now')).not.toHaveText('Ready to play')
+  await expect(stage.locator('#set-title')).toHaveText('Playing')
   await stage.getByRole('button', { name: 'Unlock' }).click()
   await page.keyboard.press('Escape')
   await expect(stage).toHaveCount(0)
