@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
+  **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

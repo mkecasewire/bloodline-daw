@@ -1,0 +1,364 @@
+/// Six templates that begin with the newest sounds. They work as those in `more_templates.blood` and share its helpers.
+namespace app;
+
+// Sounds by their place in the lists in catalog/bloodsynth.blood, phase_bend.blood, drum_synth.blood and the other instruments.
+priv const BLOOD_FELT: u32 = 1
+priv const BLOOD_MARIMBA: u32 = 10
+priv const BLOOD_VIBES: u32 = 12
+priv const BLOOD_TAIKO: u32 = 23
+priv const BLOOD_VIOLIN: u32 = 30
+priv const BLOOD_CELLO: u32 = 32
+priv const BLOOD_LOW_STRINGS: u32 = 33
+priv const BLOOD_PIZZICATO: u32 = 34
+priv const BLOOD_HARP: u32 = 38
+priv const BLOOD_MUTED_HORN: u32 = 51
+priv const BLOOD_HORN: u32 = 53
+priv const BLOOD_SOPRANO: u32 = 56
+priv const BLOOD_TENOR: u32 = 58
+priv const BLOOD_FRETLESS: u32 = 64
+priv const BLOOD_PULSE: u32 = 68
+priv const BLOOD_LEAD: u32 = 70
+priv const BLOOD_STRINGS: u32 = 81
+priv const BLOOD_WARM_PAD: u32 = 84
+priv const PHASE_GLASS: u32 = 1
+priv const PHASE_BRASS: u32 = 2
+priv const PHASE_STAB: u32 = 23
+priv const BEATS_HARD: u32 = 3
+priv const BEATS_CRISP: u32 = 10
+priv const BEATS_CORNER: u32 = 11
+priv const ACID_WAREHOUSE: u32 = 4
+priv const DRONE_ENGINES: u32 = 20
+priv const KIT_STUDIO: u32 = 0
+priv const KIT_BRUSHES: u32 = 4
+priv const KIT_DUSTY: u32 = 16
+
+// Puts an effect with one of its factory sounds at the end of a track, or of the main track for 0. Returns its id, or 0.
+priv fn add_ready(mut m: Model, track: u32, kind: u32, name: str) -> u32 {
+    for i in 0..catalog.preset_count(kind) {
+        if catalog.preset(kind, i) is .Some(p) && p.name == name { return add_device(mut m, track, kind, [(k, p.values[k]) for k in 0..p.values.len()]) }
+    }
+    0
+}
+
+// Chords as broken notes: each lasts `bars`, and `steps` says when each note comes, how long it is and which one of the chord.
+priv fn broken(chords: [[i32; 4]], bars: u32, steps: [(u32, u32, u64)], velocity: f64) -> Vec<notes.Note> {
+    let xs: Vec<(u32, u32, i32)> = []
+    for i in 0..chords.len() { for (at, n, k) in steps { xs.push((16 * bars * i.to_u32() + at, n, chords[i][k])) } }
+    in_steps(xs, velocity)
+}
+
+priv fn film_song(mut m: Model) {
+    start_style(mut m, "New film music", 84.0, 2, .NaturalMinor)
+    let strings = add_bus(mut m, "Strings", 7)
+    let violins = add_member(mut m, strings, "Violin melody", 7, 0.62, catalog.BLOODSYNTH, BLOOD_VIOLIN)
+    let section = add_member(mut m, strings, "String chords", 6, 0.28, catalog.BLOODSYNTH, BLOOD_STRINGS)
+    let short = add_member(mut m, strings, "Plucked strings", 8, 0.8, catalog.BLOODSYNTH, BLOOD_PIZZICATO)
+    let cellos = add_member(mut m, strings, "Cellos", 5, 0.5, catalog.BLOODSYNTH, BLOOD_CELLO)
+    let basses = add_member(mut m, strings, "Double basses", 5, 0.6, catalog.BLOODSYNTH, BLOOD_LOW_STRINGS)
+    let choir = add_bus(mut m, "Choir", 3)
+    let high = add_member(mut m, choir, "High voices", 3, 0.4, catalog.BLOODSYNTH, BLOOD_SOPRANO)
+    let low = add_member(mut m, choir, "Low voices", 2, 0.4, catalog.BLOODSYNTH, BLOOD_TENOR)
+    let others = add_bus(mut m, "Orchestra", 1)
+    let horns = add_member(mut m, others, "Horns", 1, 0.5, catalog.BLOODSYNTH, BLOOD_HORN)
+    let harp = add_member(mut m, others, "Harp", 4, 0.5, catalog.BLOODSYNTH, BLOOD_HARP)
+    let piano = add_member(mut m, others, "Soft piano", 8, 1.0, catalog.BLOODSYNTH, BLOOD_FELT)
+    let drums = add_member(mut m, others, "Big drums", 0, 0.65, catalog.BLOODSYNTH, BLOOD_TAIKO)
+    let hall = m.song.add_return("Hall") ?? 0
+    m.song.set_track_colour(hall, 6)
+    add_device(mut m, hall, catalog.REVERB, [(catalog.REVERB_SIZE, 140.0), (catalog.REVERB_DECAY, 3.2), (catalog.REVERB_PRE_DELAY, 30.0), (catalog.REVERB_LOW_CUT, 180.0), (catalog.REVERB_MIX, 100.0)])
+    for (track, gain) in [(violins, 0.35f64), (section, 0.25), (short, 0.3), (cellos, 0.2), (high, 0.45), (low, 0.35), (horns, 0.35), (harp, 0.3), (piano, 0.3), (drums, 0.25)] {
+        m.song.set_send(track, hall, gain)
+    }
+    for bus in [strings, choir, others] { m.song.set_track_gain(bus, 0.8) }
+    // Where the players sit, from the first row of the hall: violins on the left, cellos and basses on the right.
+    for (track, pan) in [(violins, -0.3f64), (short, -0.15), (cellos, 0.25), (basses, 0.35), (high, -0.15), (low, 0.15), (horns, -0.1), (harp, -0.4), (drums, 0.1)] { m.song.set_track_pan(track, pan) }
+
+    // D minor, B flat, F and C, then G minor, B flat, C and D minor, two bars each.
+    let opening = [[62i32, 65, 69, 74], [62, 65, 70, 74], [60, 65, 69, 72], [60, 64, 67, 72]]
+    let rise = [[62i32, 67, 70, 74], [62, 65, 70, 77], [64, 67, 72, 76], [62, 65, 69, 74]]
+    put_clips(mut m, piano, "Motif", 0, 8, 1, broken(opening, 2, [(0, 6, 0), (6, 6, 1), (12, 4, 2), (16, 6, 3), (22, 10, 2)], 0.6))
+    put_clips(mut m, section, "Chords", 0, 8, 1, chord_steps(opening, 2, [(0, 32)], 0.5))
+    put_clips(mut m, section, "Full chords", 8, 8, 1, chord_steps(rise, 2, [(0, 32)], 0.7))
+    put_clips(mut m, basses, "Low notes", 0, 8, 1, root_steps([38, 34, 41, 36], 2, [(0, 31, 0)], 0.6))
+    put_clips(mut m, basses, "Low notes", 8, 8, 1, root_steps([43, 34, 36, 38], 2, [(0, 16, 0), (16, 15, 0)], 0.75))
+    put_clips(mut m, cellos, "Answer", 4, 4, 1, in_steps([(0, 12, 53), (12, 4, 55), (16, 16, 57), (32, 12, 55), (44, 4, 52), (48, 16, 48)], 0.65))
+    put_clips(mut m, cellos, "Cellos", 8, 8, 1, in_steps([
+        (0, 16, 50), (16, 16, 55), (32, 16, 53), (48, 16, 58), (64, 16, 55), (80, 16, 52), (96, 31, 57),
+    ], 0.7))
+    put_clips(mut m, low, "Low voices", 4, 4, 1, in_steps([(0, 32, 48), (0, 32, 53), (32, 32, 48), (32, 32, 52)], 0.5))
+    put_clips(mut m, low, "Low voices", 8, 8, 1, in_steps([(0, 32, 50), (0, 32, 55), (32, 32, 50), (32, 32, 53), (64, 32, 48), (64, 32, 55), (96, 31, 50), (96, 31, 57)], 0.65))
+    put_clips(mut m, high, "High voices", 4, 4, 1, in_steps([(8, 24, 72), (32, 24, 74), (56, 8, 72)], 0.5))
+    put_clips(mut m, high, "High voices", 8, 8, 1, in_steps([(0, 32, 74), (32, 32, 77), (64, 16, 76), (80, 16, 79), (96, 31, 77), (96, 31, 74)], 0.65))
+    put_clips(mut m, harp, "Harp", 4, 4, 1, broken(opening[2..4], 2, [(0, 4, 0), (4, 4, 1), (8, 4, 2), (12, 4, 3), (16, 4, 2), (20, 4, 1), (24, 8, 2)], 0.55))
+    let run = broken(rise[0..3], 2, [(0, 2, 0), (2, 2, 1), (4, 2, 2), (6, 2, 3), (8, 2, 2), (10, 2, 1), (12, 4, 2), (16, 2, 0), (18, 2, 1), (20, 2, 2), (22, 2, 3), (24, 8, 2)], 0.6)
+    put_clips(mut m, harp, "Harp runs", 8, 6, 1, run)
+    let pulse = root_steps([55, 58, 60], 2, [(0, 1, 0), (2, 1, 0), (4, 1, 7), (6, 1, 0), (8, 1, 0), (10, 1, 0), (12, 1, 7), (14, 1, 0), (16, 1, 0), (18, 1, 0), (20, 1, 7), (22, 1, 0), (24, 1, 12), (26, 1, 7), (28, 1, 0), (30, 1, 7)], 0.75)
+    put_clips(mut m, short, "Pulse", 8, 6, 1, pulse)
+    put_clips(mut m, horns, "Horns", 8, 8, 1, in_steps([
+        (0, 16, 55), (16, 16, 58), (32, 16, 58), (48, 16, 62), (64, 16, 60), (80, 16, 64), (96, 31, 57), (96, 31, 62),
+    ], 0.75))
+    put_clips(mut m, violins, "Melody", 8, 8, 1, in_steps([
+        (0, 12, 74), (12, 4, 76), (16, 12, 77), (28, 4, 79), (32, 12, 77), (44, 4, 74), (48, 16, 82), (64, 12, 79), (76, 4, 76), (80, 12, 79), (92, 4, 84), (96, 31, 81),
+    ], 0.75))
+    let hits = in_steps([(0, 4, 50), (6, 2, 50), (8, 4, 57), (14, 2, 57), (16, 4, 50), (24, 2, 57), (26, 2, 57), (28, 2, 50), (30, 2, 50)], 0.8)
+    put_clips(mut m, drums, "Big drums", 8, 2, 3, hits)
+    put_clips(mut m, drums, "Last hit", 14, 2, 1, in_steps([(0, 8, 50)], 0.95))
+    // The whole orchestra grows into its loud part and fades with the last chord.
+    move_over(mut m, strings, 0, session.VOLUME, [(0, 0.55), (4, 0.65), (8, 0.8), (14, 0.8), (16, 0.45)])
+    name_parts(mut m, [(0, "Quiet opening"), (4, "Choir comes in"), (8, "Whole orchestra"), (14, "Last chord")], (8, 16))
+    choose_track(mut m, violins)
+}
+
+priv fn synth_pop_song(mut m: Model) {
+    start_style(mut m, "New synth pop song", 118.0, 11, .NaturalMinor)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let beat = add_member(mut m, rhythm, "Drum computer", 0, 0.75, catalog.DRUM_SYNTH, BEATS_CRISP)
+    let extra = add_member(mut m, rhythm, "Small percussion", 10, 0.7, catalog.DRUM_SYNTH, BEATS_CORNER)
+    let bass = add_part(mut m, "Pulsing bass", 5, 0.45, catalog.BLOODSYNTH, BLOOD_PULSE)
+    let synths = add_bus(mut m, "Synths", 7)
+    let pad = add_member(mut m, synths, "Warm pad", 7, 0.34, catalog.BLOODSYNTH, BLOOD_WARM_PAD)
+    let stabs = add_member(mut m, synths, "Synth brass", 1, 0.6, catalog.PHASEBEND, PHASE_BRASS)
+    let glass = add_member(mut m, synths, "Glass pattern", 8, 0.6, catalog.PHASEBEND, PHASE_GLASS)
+    let lead = add_member(mut m, synths, "Lead melody", 3, 0.5, catalog.BLOODSYNTH, BLOOD_LEAD)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 35.0)
+    for (track, gain) in [(beat, 0.08f64), (pad, 0.25), (stabs, 0.2), (glass, 0.2), (lead, 0.2)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(glass, 0.25f64), (lead, 0.25)] { m.song.set_send(track, echo, gain) }
+    for (track, pan) in [(extra, 0.3f64), (glass, 0.3), (stabs, -0.2)] { m.song.set_track_pan(track, pan) }
+    add_ready(mut m, synths, catalog.BUS_GLUE, "Guitars and keys")
+    for bus in [rhythm, synths] { m.song.set_track_gain(bus, 0.9) }
+
+    let bar = [(36u32, "X---X---X---X---"), (38, "----X-------X---"), (42, "x-o-x-o-x-o-x-o-"), (46, "--------------x-")]
+    let bar_end = [(36u32, "X---X---X---X---"), (38, "----X-------X-xX"), (42, "x-o-x-o-x-o-----")]
+    let light = [(36u32, "X-------X-------"), (42, "x-o-x-o-x-o-x-o-")]
+    let light_end = [(36u32, "X-------X-------"), (42, "x-o-x-o-x-o-----"), (38, "--------o-x-xxXX")]
+    put_clips(mut m, beat, "Light beat", 0, 4, 1, drum_bars([light, light, light, light_end], 0.0))
+    put_clips(mut m, beat, "Beat", 4, 4, 3, drum_bars([bar, bar, bar, bar_end], 0.0))
+    let click = [(39u32, "----x-------x---"), (37, "--x--x----x--x--")]
+    put_clips(mut m, extra, "Small percussion", 8, 4, 2, drum_bars([click, click, click, click], 0.0))
+    // B minor, G, D and A.
+    let four_chords = [[59i32, 62, 66, 71], [59, 62, 67, 71], [57, 62, 66, 69], [57, 61, 64, 69]]
+    let line = [(0u32, 2u32, 0i32), (2, 1, 12), (4, 2, 0), (6, 1, 12), (8, 2, 0), (10, 1, 12), (12, 2, 0), (14, 1, 12)]
+    put_clips(mut m, bass, "Bass line", 4, 4, 3, root_steps([35, 31, 38, 33], 1, line, 0.85))
+    put_clips(mut m, pad, "Pad", 0, 4, 4, chord_steps(four_chords, 1, [(0, 16)], 0.55))
+    put_clips(mut m, glass, "Pattern", 0, 4, 2, broken(four_chords, 1, [(0, 2, 0), (3, 2, 2), (6, 2, 3), (8, 2, 1), (11, 2, 2), (14, 2, 3)], 0.7))
+    put_clips(mut m, glass, "Fast pattern", 8, 4, 2, broken(four_chords, 1, [(0, 1, 0), (2, 1, 1), (4, 1, 2), (6, 1, 3), (8, 1, 2), (10, 1, 1), (12, 1, 2), (14, 1, 3)], 0.6))
+    put_clips(mut m, stabs, "Brass", 8, 4, 2, chord_steps([[66, 71, 74, 78], [67, 71, 74, 79], [66, 69, 74, 78], [64, 69, 73, 76]], 1, [(0, 3), (6, 2), (10, 4)], 0.7))
+    put_clips(mut m, lead, "Melody", 8, 4, 2, in_steps([
+        (0, 3, 78), (3, 3, 76), (6, 4, 74), (12, 4, 73), (16, 3, 74), (19, 3, 71), (22, 8, 67),
+        (32, 3, 69), (35, 3, 71), (38, 4, 74), (44, 4, 78), (48, 6, 76), (54, 6, 73), (60, 3, 69),
+    ], 0.8))
+    name_parts(mut m, [(0, "Intro"), (4, "Verse"), (8, "Chorus")], (8, 16))
+    choose_track(mut m, lead)
+}
+
+// A track for a microphone or a cable, with a channel strip that suits it.
+priv fn add_input(mut m: Model, group: u32, name: str, colour: u32, strip: str) -> u32 {
+    let id = m.song.add_track(name) ?? 0
+    m.song.set_track_colour(id, colour)
+    m.song.set_track_group(id, group)
+    add_ready(mut m, id, catalog.STRIP, strip)
+    id
+}
+
+priv fn session_song(mut m: Model) {
+    start_style(mut m, "New band recording", 100.0, 2, .Major)
+    let guide = add_bus(mut m, "Guide", 1)
+    let drums = add_member(mut m, guide, "Guide drums", 0, 0.95, catalog.ACOUSTIC_KIT, KIT_STUDIO)
+    let bass = add_member(mut m, guide, "Guide bass", 5, 0.5, catalog.BLOODSYNTH, BLOOD_FRETLESS)
+    let keys = add_member(mut m, guide, "Guide piano", 8, 0.2, catalog.PIANO, PIANO_FELT)
+    let band = add_bus(mut m, "Band", 3)
+    // The voice and the guitar have the first inputs, because many devices have only two.
+    let voice = add_input(mut m, band, "Lead voice", 3, "Clear voice")
+    let guitar = add_input(mut m, band, "Electric guitar", 2, "Guitar in its place")
+    let low = add_input(mut m, band, "Bass guitar", 5, "Even bass")
+    let kick = add_input(mut m, band, "Kick microphone", 0, "Tight kick")
+    let snare = add_input(mut m, band, "Snare microphone", 1, "Full snare")
+    let above = add_input(mut m, band, "Microphones above", 10, "Smooth overheads")
+    let room = add_reverb(mut m)
+    for (track, gain) in [(keys, 0.15f64), (voice, 0.2), (guitar, 0.1), (snare, 0.12), (above, 0.05)] { m.song.set_send(track, room, gain) }
+    m.song.set_track_pan(keys, -0.15)
+    m.song.set_track_pan(guitar, 0.2)
+    add_ready(mut m, band, catalog.BUS_GLUE, "Whole mix, gently")
+
+    let count = [(37u32, "X---X---X---X---")]
+    let verse = [(36u32, "X-----x-X-------"), (38, "----X-------X---"), (42, "x-o-x-o-x-o-x-o-")]
+    let verse_2 = [(36u32, "X-----x---x-----"), (38, "----X--o----X---"), (42, "x-o-x-o-x-o-x---"), (46, "--------------x-")]
+    let fill = [(36u32, "X-----x-X-------"), (38, "----X-----x-X-xX"), (42, "x-o-x-o-x-------"), (45, "-------------x--")]
+    let loud = [(36u32, "X-----x-X-x-----"), (38, "----X-------X---"), (51, "x-x-x-x-x-x-x-x-")]
+    let loud_1 = [(36u32, "X-----x-X-x-----"), (38, "----X-------X---"), (49, "X---------------"), (51, "--x-x-x-x-x-x-x-")]
+    let last = [(36u32, "X---------------"), (49, "X---------------")]
+    put_clips(mut m, drums, "Count and intro", 0, 4, 1, drum_bars([count, verse, verse_2, fill], 0.0))
+    put_clips(mut m, drums, "Verse", 4, 4, 1, drum_bars([verse, verse_2, verse, fill], 0.0))
+    put_clips(mut m, drums, "Chorus", 8, 4, 1, drum_bars([loud_1, loud, loud, fill], 0.0))
+    put_clips(mut m, drums, "Chorus and end", 12, 4, 1, drum_bars([loud_1, loud, fill, last], 0.0))
+    // D, B minor, G and A in the verse, and G, A, B minor and D in the chorus.
+    let walk = [(0u32, 3u32, 0i32), (4, 2, 0), (6, 2, 7), (8, 4, 0), (12, 2, 7), (14, 2, 0)]
+    put_clips(mut m, bass, "Intro", 1, 3, 1, root_steps([35, 31, 33], 1, walk, 0.8))
+    put_clips(mut m, bass, "Verse", 4, 4, 1, root_steps([38, 35, 31, 33], 1, walk, 0.8))
+    put_clips(mut m, bass, "Chorus", 8, 4, 1, root_steps([31, 33, 35, 38], 1, [(0, 2, 0), (2, 2, 0), (4, 2, 0), (6, 2, 0), (8, 2, 0), (10, 2, 0), (12, 2, 0), (14, 2, 0)], 0.8))
+    put_clips(mut m, bass, "Chorus and end", 12, 4, 1, root_steps([31, 33, 31, 38], 1, [(0, 4, 0), (4, 4, 0), (8, 7, 0)], 0.8))
+    let verse_chords = [[57i32, 62, 66, 69], [59, 62, 66, 71], [59, 62, 67, 71], [57, 61, 64, 69]]
+    put_clips(mut m, keys, "Intro", 1, 3, 1, chord_steps(verse_chords[1..4], 1, [(0, 7), (8, 6)], 0.6))
+    put_clips(mut m, keys, "Verse", 4, 4, 1, chord_steps(verse_chords, 1, [(0, 7), (8, 6)], 0.6))
+    put_clips(mut m, keys, "Chorus", 8, 4, 1, chord_steps([[59, 62, 67, 71], [57, 61, 64, 69], [59, 62, 66, 71], [57, 62, 66, 69]], 1, [(0, 4), (4, 4), (8, 4), (12, 3)], 0.7))
+    put_clips(mut m, keys, "Chorus and end", 12, 4, 1, chord_steps([[59, 62, 67, 71], [57, 61, 64, 69], [59, 62, 67, 71], [57, 62, 66, 69]], 1, [(0, 8), (8, 7)], 0.7))
+    name_parts(mut m, [(0, "Count and intro"), (4, "Verse"), (8, "Chorus")], (4, 16))
+    // Two mixes to switch between: one to play to, with a loud guide and more reverb for the singer, and one to listen back to.
+    m.song.set_track_gain(guide, 0.25)
+    m.song.keep_mix("Listen back")
+    m.song.set_track_gain(guide, 1.0)
+    m.song.set_send(voice, room, 0.35)
+    m.song.keep_mix("Headphones")
+    for track in [voice, guitar, low, kick, snare, above] { m.arm(track) }
+    m.pick_input(above, Pick { first: 6, pair: true })
+    choose_track(mut m, voice)
+}
+
+priv fn rainy_song(mut m: Model) {
+    start_style(mut m, "New rainy beat", 82.0, 5, .Major)
+    let rhythm = add_bus(mut m, "Beat", 1)
+    let drums = add_member(mut m, rhythm, "Dusty drums", 0, 0.8, catalog.ACOUSTIC_KIT, KIT_DUSTY)
+    let bass = add_member(mut m, rhythm, "Soft bass", 5, 0.6, catalog.BLOODSYNTH, BLOOD_FRETLESS)
+    let tape = add_bus(mut m, "Old record", 7)
+    let piano = add_member(mut m, tape, "Upright piano", 8, 0.48, catalog.BLOODSYNTH, BLOOD_FELT)
+    let vibes = add_member(mut m, tape, "Vibraphone", 4, 0.65, catalog.BLOODSYNTH, BLOOD_VIBES)
+    let horn = add_member(mut m, tape, "Muted trumpet", 2, 0.7, catalog.BLOODSYNTH, BLOOD_MUTED_HORN)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 1.0, 30.0)
+    for (track, gain) in [(drums, 0.06f64), (piano, 0.12), (vibes, 0.25), (horn, 0.25)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(vibes, 0.15f64), (horn, 0.15)] { m.song.set_send(track, echo, gain) }
+    for (track, pan) in [(piano, -0.12f64), (vibes, 0.25), (horn, 0.1)] { m.song.set_track_pan(track, pan) }
+    // Crackle, a slow waver and less treble, as from a record that was played often.
+    let worn = add_ready(mut m, tape, catalog.WORN, "Lo-fi chords")
+    m.song.set_device_param(worn, catalog.WORN_CRACKLE.to_u32(), 35.0)
+    add_ready(mut m, drums, catalog.DRUM_BUS, "Dark and dusty break")
+
+    let bar_1 = [(36u32, "X------x--X-----"), (38, "----X--o----X---"), (42, "x-o-x-o-x-o-x-oo")]
+    let bar_2 = [(36u32, "X--x------X-----"), (38, "----X-------X--o"), (42, "x-o-x-o-x-o-x-o-")]
+    let turn = [(36u32, "X------x--X--x--"), (38, "----X--o----X-o-"), (42, "x-o-x-o-x-o-x---"), (46, "--------------o-")]
+    put_clips(mut m, drums, "Beat", 4, 4, 3, drum_bars([bar_1, bar_2, bar_1, turn], 0.07))
+    // G minor 9, C 9, F major 9 and D minor 9.
+    let four_chords = [[58i32, 62, 65, 69], [58, 62, 64, 67], [57, 60, 64, 67], [57, 60, 64, 65]]
+    put_clips(mut m, piano, "Chords", 0, 4, 4, chord_steps(four_chords, 1, [(0, 6), (7, 3), (10, 5)], 0.6))
+    let low = in_steps([
+        (0, 6, 43), (7, 2, 43), (10, 4, 38), (16, 6, 36), (23, 2, 43), (26, 4, 40), (32, 6, 41), (39, 2, 41), (42, 4, 36), (48, 6, 38), (55, 2, 45), (58, 3, 41), (61, 3, 40),
+    ], 0.8)
+    put_clips(mut m, bass, "Bass line", 4, 4, 3, low)
+    put_clips(mut m, vibes, "Drops", 0, 4, 2, in_steps([(4, 4, 77), (14, 6, 74), (22, 6, 76), (36, 4, 72), (44, 6, 79), (54, 6, 77)], 0.55))
+    put_clips(mut m, horn, "Melody", 8, 4, 2, in_steps([
+        (2, 2, 70), (4, 5, 74), (10, 3, 72), (14, 2, 69), (16, 8, 67), (28, 2, 67), (30, 2, 69), (34, 2, 72), (36, 6, 76), (44, 4, 72), (50, 8, 69), (60, 3, 65),
+    ], 0.65))
+    name_parts(mut m, [(0, "Rain on the window"), (4, "Beat"), (8, "Melody")], (4, 16))
+    choose_track(mut m, piano)
+}
+
+priv fn live_techno_song(mut m: Model) {
+    start_style(mut m, "New live techno", 130.0, 9, .NaturalMinor)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let kick = add_member(mut m, rhythm, "Hard kick", 0, 0.95, catalog.DRUM_SYNTH, BEATS_HARD)
+    let hats = add_member(mut m, rhythm, "Hats and clap", 10, 0.55, catalog.DRUM_SYNTH, BEATS_HARD)
+    let small = add_member(mut m, rhythm, "Small drums", 2, 0.6, catalog.DRUM_SYNTH, BEATS_CORNER)
+    let machines = add_bus(mut m, "Machines", 6)
+    let bass = add_member(mut m, machines, "Bass machine", 5, 0.95, catalog.ACID, ACID_WAREHOUSE)
+    let stab = add_member(mut m, machines, "Chord hit", 8, 0.45, catalog.PHASEBEND, PHASE_STAB)
+    let drone = add_member(mut m, machines, "Dark floor", 7, 0.4, catalog.DRONE, DRONE_ENGINES)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 45.0)
+    for (track, gain) in [(hats, 0.06f64), (small, 0.15), (stab, 0.25)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(small, 0.12f64), (stab, 0.35)] { m.song.set_send(track, echo, gain) }
+    for (track, pan) in [(small, -0.25f64), (stab, 0.15)] { m.song.set_track_pan(track, pan) }
+    add_pump(mut m, machines, 60.0)
+
+    let four = [(36u32, "X---X---X---X---")]
+    let four_end = [(36u32, "X---X---X---X-x-")]
+    let kicks = drum_bars([four, four, four, four_end], 0.0)
+    let light = [(42u32, "--x---x---x---x-")]
+    let open = [(46u32, "--X---X---X---X-"), (42, "oo-ooo-ooo-ooo-o")]
+    let clap = [(46u32, "--X---X---X---X-"), (42, "oo-ooo-ooo-ooo-o"), (39, "----X-------X---")]
+    let light_bars = drum_bars([light, light, light, light], 0.0)
+    let open_bars = drum_bars([open, open, open, open], 0.0)
+    let clap_bars = drum_bars([clap, clap, clap, clap], 0.0)
+    let small_bars = drum_bars([[(37u32, "x--x--x--x--x--x")], [(37, "--x--x--x--x--x-"), (45, "----------x-----")], [(37, "-x--x--x--x--x--")], [(37, "x--x--x-----x---"), (45, "---------x----x-")]], 0.0)
+    // Notes that overlap the next one slide into it.
+    let line = in_steps([
+        (0, 1, 33), (2, 1, 33), (3, 2, 45), (4, 1, 33), (6, 1, 36), (7, 1, 33), (10, 2, 33), (11, 1, 40), (12, 1, 33), (14, 1, 43), (15, 1, 45),
+        (16, 1, 33), (18, 1, 33), (19, 2, 45), (20, 1, 33), (22, 1, 38), (23, 1, 36), (26, 2, 33), (27, 1, 41), (28, 1, 40), (30, 1, 36), (31, 1, 31),
+    ], 0.85)
+    let calm = in_steps([(0, 1, 33), (3, 1, 33), (6, 1, 33), (10, 1, 33), (14, 1, 36), (16, 1, 33), (19, 1, 33), (22, 1, 33), (26, 1, 33), (30, 1, 31)], 0.7)
+    let hits = chord_steps([[57, 60, 64, 67], [57, 60, 64, 67], [57, 60, 65, 69], [55, 59, 62, 67]], 1, [(3, 1), (10, 2)], 0.8)
+    let floor = in_steps([(0, 64, 33), (0, 64, 40)], 0.6)
+
+    // The song has what the rows have, so that it can be heard before anybody launches a row.
+    put_clips(mut m, kick, "Kick", 0, 4, 4, kicks)
+    put_clips(mut m, hats, "Light hats", 0, 4, 1, light_bars)
+    put_clips(mut m, hats, "Open hats", 4, 4, 1, open_bars)
+    put_clips(mut m, hats, "Hats and clap", 8, 4, 2, clap_bars)
+    put_clips(mut m, small, "Small drums", 4, 4, 3, small_bars)
+    put_clips(mut m, bass, "Calm bass", 4, 2, 2, calm)
+    put_clips(mut m, bass, "Bass line", 8, 2, 4, line)
+    put_clips(mut m, stab, "Chord hit", 8, 4, 2, hits)
+    put_clips(mut m, drone, "Dark floor", 0, 4, 4, floor)
+    name_parts(mut m, [(0, "Start"), (4, "Groove"), (8, "Drive")], (8, 16))
+
+    let rows = [m.song.add_row(name) ?? 0 for name in ["Start", "Groove", "Drive", "Break", "Everything"]]
+    let cells: [(u64, u32, str, f64, [notes.Note])] = [
+        (0, kick, "Kick", 16.0, kicks), (0, hats, "Light hats", 16.0, light_bars), (0, drone, "Dark floor", 16.0, floor)
+        (1, kick, "Kick", 16.0, kicks), (1, hats, "Open hats", 16.0, open_bars), (1, small, "Small drums", 16.0, small_bars), (1, bass, "Calm bass", 8.0, calm)
+        (2, kick, "Kick", 16.0, kicks), (2, hats, "Hats and clap", 16.0, clap_bars), (2, bass, "Bass line", 8.0, line), (2, stab, "Chord hit", 16.0, hits)
+        (3, hats, "Light hats", 16.0, light_bars), (3, stab, "Chord hit", 16.0, hits), (3, drone, "Dark floor", 16.0, floor)
+        (4, kick, "Kick", 16.0, kicks), (4, hats, "Hats and clap", 16.0, clap_bars), (4, small, "Small drums", 16.0, small_bars)
+        (4, bass, "Bass line", 8.0, line), (4, stab, "Chord hit", 16.0, hits), (4, drone, "Dark floor", 16.0, floor),
+    ]
+    for (row, track, name, beats, xs) in cells { m.song.set_cell_notes(rows[row], track, name, beats, xs) }
+    // A row stops the tracks that it leaves out.
+    for row in rows { for track in [kick, hats, small, bass, stab, drone] { if m.song.cell(row, track).is_none() { m.song.set_cell_stop(row, track) } } }
+    choose_track(mut m, bass)
+}
+
+// A track for somebody who speaks: cleaned by a channel strip and then held at one level.
+priv fn add_talker(mut m: Model, group: u32, name: str, colour: u32, pan: f64) -> u32 {
+    let id = add_input(mut m, group, name, colour, "Clear voice")
+    m.song.set_track_pan(id, pan)
+    add_ready(mut m, id, catalog.LEVELLER, "Several people talking")
+    id
+}
+
+priv fn interview_song(mut m: Model) {
+    start_style(mut m, "New interview", 100.0, 7, .Major)
+    let voices = add_bus(mut m, "Conversation", 3)
+    // Brings the voices, which the channels hold at one level, to about -16 LUFS.
+    m.song.set_track_gain(voices, 1.3)
+    let host = add_talker(mut m, voices, "You", 3, -0.1)
+    add_talker(mut m, voices, "Your guest", 2, 0.1)
+    add_talker(mut m, voices, "Guest on the phone", 4, 0.0)
+    let music = add_bus(mut m, "Theme", 7)
+    let marimba = add_member(mut m, music, "Marimba", 8, 0.65, catalog.BLOODSYNTH, BLOOD_MARIMBA)
+    let plucked = add_member(mut m, music, "Plucked chords", 4, 0.6, catalog.BLOODSYNTH, BLOOD_PIZZICATO)
+    let bass = add_member(mut m, music, "Round bass", 5, 0.6, catalog.BLOODSYNTH, BLOOD_FRETLESS)
+    let drums = add_member(mut m, music, "Brushes", 0, 0.7, catalog.ACOUSTIC_KIT, KIT_BRUSHES)
+    let room = add_reverb(mut m)
+    for (track, gain) in [(marimba, 0.2f64), (plucked, 0.2)] { m.song.set_send(track, room, gain) }
+    for (track, pan) in [(marimba, 0.2f64), (plucked, -0.25)] { m.song.set_track_pan(track, pan) }
+    // The theme goes down as soon as somebody speaks, and comes back slowly.
+    let duck = add_device(mut m, music, catalog.COMPRESSOR, [
+        (catalog.COMP_THRESHOLD, -42.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 60.0), (catalog.COMP_RELEASE, 900.0), (catalog.COMP_KNEE, 12.0)
+    ])
+    m.song.set_device_key(duck, voices, false)
+    add_device(mut m, 0, catalog.LIMITER, [(catalog.LIMIT_CEILING, -1.5), (catalog.LIMIT_RELEASE, 150.0)])
+
+    // G, E minor 7, C and D.
+    let four_chords = [[62i32, 67, 71, 74], [62, 64, 67, 71], [60, 64, 67, 72], [62, 66, 69, 74]]
+    put_clips(mut m, plucked, "Chords", 0, 4, 4, chord_steps(four_chords, 1, [(2, 1), (6, 1), (10, 1), (14, 1)], 0.7))
+    put_clips(mut m, bass, "Bass line", 0, 4, 4, root_steps([43, 40, 36, 38], 1, [(0, 3, 0), (4, 2, 7), (8, 3, 0), (12, 2, 7)], 0.8))
+    let bar = [(36u32, "X-------x-------"), (38, "----x--o----x--o"), (42, "x-o-x-o-x-o-x-o-")]
+    put_clips(mut m, drums, "Beat", 0, 4, 4, drum_bars([bar, bar, bar, bar], 0.04))
+    let tune = in_steps([
+        (0, 2, 79), (2, 2, 78), (4, 2, 79), (7, 3, 74), (12, 2, 71), (14, 2, 74), (16, 2, 76), (18, 2, 74), (20, 2, 71), (23, 5, 67),
+        (32, 2, 72), (34, 2, 74), (36, 2, 76), (39, 3, 79), (44, 2, 76), (46, 2, 72), (48, 2, 74), (50, 2, 78), (52, 2, 81), (55, 6, 78),
+    ], 0.8)
+    put_clips(mut m, marimba, "Tune", 0, 4, 2, tune)
+    move_over(mut m, music, 0, session.VOLUME, [(0, 1.0), (12, 1.0), (16, 0.0)])
+    name_parts(mut m, [(0, "Theme"), (4, "Welcome"), (12, "First question"), (16, "Conversation")], (0, 8))
+    choose_track(mut m, host)
+}

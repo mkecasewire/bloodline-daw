@@ -26,6 +26,7 @@ const load = ({ exports: x, handle }, json) => lend(x, [new TextEncoder().encode
 const TEMPLATES = [
   ['Beat', 2, true], ['Song', 7, true], ['Voice', 1, false], ['Loops', 6, false], ['House', 12, true], ['Techno', 12, true],
   ['Trap', 11, true], ['Drum and bass', 11, true], ['Lo-fi', 7, true], ['Ambient', 9, true], ['Band', 8, true], ['Podcast', 8, true],
+  ['Film', 15, true], ['Synth pop', 11, true], ['Band session', 12, true], ['Rainy lo-fi', 9, true], ['Live techno', 10, true], ['Interview', 10, true],
 ]
 // The loudness of those that play, in LUFS. They are heard one after the other in the list.
 const loudness = new Map()
@@ -89,8 +90,8 @@ function speech(seconds, level) {
   return out.map((v) => v * gain)
 }
 
-test('a voice in the podcast is as loud as podcasts are, and the music makes room for it', async () => {
-  const ui = await start(12)
+for (const [name, which, speaker, group] of [['podcast', 12, 'Host', 'Voices'], ['interview', 18, 'You', 'Conversation']]) test(`a voice in the ${name} is as loud as podcasts are, and the music makes room for it`, async () => {
+  const ui = await start(which)
   const x = ui.exports
   // Recorded with some room: an average of -26 dBFS, and peaks at -13.
   const voice = speech(30, 0.05)
@@ -101,14 +102,14 @@ test('a voice in the podcast is as loud as podcasts are, and the music makes roo
   const { project } = song
   const track = (called) => project.tracks.find((t) => t.name === called)
   const others = project.clips
-  const level = track('Voices').gain
+  const level = track(group).gain
   const clip = {
-    ...others[0], id: project.next_id++, track: track('Host').id, sample: id, name: 'Voice', start: 0, offset: 0, dur: 30, tempo: 0,
+    ...others[0], id: project.next_id++, track: track(speaker).id, sample: id, name: 'Voice', start: 0, offset: 0, dur: 30, tempo: 0,
   }
   async function render({ music = true, talk = true }) {
     project.clips = [...(music ? others : []), ...(talk ? [clip] : [])]
     // The music follows the voices before the volume of their group, so it goes down under a voice that is not heard.
-    track('Voices').gain = talk === 'silently' ? 0 : level
+    track(group).gain = talk === 'silently' ? 0 : level
     assert.ok(load(ui, JSON.stringify(song)))
     const engine = new Engine(engineModule, RATE)
     if (talk) {

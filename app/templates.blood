@@ -2,7 +2,7 @@
 namespace app;
 
 @derive(Copy, Eq)
-pub enum Template { Beat, Song, Voice, Loops, House, Techno, Trap, DrumAndBass, LoFi, Ambient, Band, Podcast }
+pub enum Template { Beat, Song, Voice, Loops, House, Techno, Trap, DrumAndBass, LoFi, Ambient, Band, Podcast, Film, SynthPop, Session, Rainy, LiveTechno, Interview }
 
 @derive(Copy, Eq)
 pub enum TemplateMsg {
@@ -17,7 +17,10 @@ pub enum TemplateMsg {
 }
 
 // The host asks for a template by its place here, counted from 1.
-priv const TEMPLATES: [Template; 12] = [.Beat, .Song, .Voice, .Loops, .House, .Techno, .Trap, .DrumAndBass, .LoFi, .Ambient, .Band, .Podcast]
+priv const TEMPLATES: [Template; 18] = [
+    .Beat, .Song, .Voice, .Loops, .House, .Techno, .Trap, .DrumAndBass, .LoFi, .Ambient, .Band, .Podcast
+    .Film, .SynthPop, .Session, .Rainy, .LiveTechno, .Interview,
+]
 
 // The name, the tempo and what is in it.
 priv fn about(t: Template) -> (str, f64, str) {
@@ -34,6 +37,12 @@ priv fn about(t: Template) -> (str, f64, str) {
         .Ambient => ("Ambient", 72.0, "Slow pads, a deep drone and drops of glass")
         .Band => ("Band", 112.0, "Drums, bass and organ to sing and play along to")
         .Podcast => ("Podcast", 88.0, "Two voices, and music that ducks under them")
+        .Film => ("Film", 84.0, "Strings, choir, horns and drums that grow")
+        .SynthPop => ("Synth pop", 118.0, "A pulsing bass, glassy synths and a bright tune")
+        .Session => ("Band session", 100.0, "Six tracks ready to record, and a guide to play to")
+        .Rainy => ("Rainy lo-fi", 82.0, "Piano, vibraphone and trumpet on a worn record")
+        .LiveTechno => ("Live techno", 130.0, "Five rows of the clip launcher, ready to play")
+        .Interview => ("Interview", 100.0, "Three voices at one level, and a short theme")
     }
 }
 
@@ -110,10 +119,17 @@ pub fn Model.make_template(mut m: Model, which: Template) {
         .Ambient => ambient_song(mut m)
         .Band => band_song(mut m)
         .Podcast => podcast_song(mut m)
+        .Film => film_song(mut m)
+        .SynthPop => synth_pop_song(mut m)
+        .Session => session_song(mut m)
+        .Rainy => rainy_song(mut m)
+        .LiveTechno => live_techno_song(mut m)
+        .Interview => interview_song(mut m)
     }
     m.song.commit()
     m.mixer = false
-    if m.launch.open != (which is .Loops) { m.show_launcher(which is .Loops) }
+    let grid = which is .Loops | .LiveTechno
+    if m.launch.open != grid { m.show_launcher(grid) }
     m.fit()
 }
 
@@ -277,23 +293,28 @@ priv fn drum_bars(bars: [[(u32, str)]], swing: f64) -> Vec<notes.Note> {
     out
 }
 
-// Two cards side by side.
+// Cards side by side: three in a wide window, two in others.
 priv const CARD_W: f64 = 340.0
 priv const CARD_H: f64 = 48.0
+// Without the line that says what is in it, for a window that is not high enough.
+priv const LOW_CARD_H: f64 = 28.0
 priv const LISTEN_W: f64 = 58.0
 
 /// The templates in the middle of the screen.
 priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
-    let rows = (TEMPLATES.len() + 1) / 2
-    let w = 2.0 * CARD_W + 36.0
-    let own_w = w - 28.0
-    let h = 88.0 + (CARD_H + 6.0) * rows.to_f64() + m.own_templates_h(own_w)
+    let across: u64 = if m.w >= 3.0 * CARD_W + 46.0 { 3 } else { 2 }
+    let rows = (TEMPLATES.len() + across - 1) / across
+    let own_w = CARD_W * across.to_f64() + 8.0 * (across - 1).to_f64()
+    let w = own_w + 28.0
+    let rest = 88.0 + m.own_templates_h(own_w)
+    let card_h = if rest + (CARD_H + 6.0) * rows.to_f64() <= m.h { CARD_H } else { LOW_CARD_H }
+    let h = rest + (card_h + 6.0) * rows.to_f64()
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(0.0, (m.h - h) / 3.0), w, h) { mut v =>
         v.col("templates", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             line(mut v, "title", "New song from a template", 13.0, ui.FACE_SEMIBOLD, TEXT)
             for y in 0..rows {
                 v.row_ix(y, ui.Box { gap: 8.0 }) { mut v =>
-                    for i in 2 * y..std.num.min(2 * y + 2, TEMPLATES.len()) { v.col_ix(i, ui.Box { w: px(CARD_W) }) { mut v => template_card(mut v, m, TEMPLATES[i]) } }
+                    for i in across * y..std.num.min(across * (y + 1), TEMPLATES.len()) { v.col_ix(i, ui.Box { w: px(CARD_W) }) { mut v => template_card(mut v, m, TEMPLATES[i], card_h) } }
                 }
             }
             draw_own_templates(mut v, m, own_w)
@@ -307,14 +328,14 @@ priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn template_card(mut v: ui.View<Msg>, m: Model, t: Template) {
+priv fn template_card(mut v: ui.View<Msg>, m: Model, t: Template, card_h: f64) {
     let (name, bpm, text) = about(t)
     let tempo = "${bpm.to_u32()} BPM"
     // Nothing plays in these before somebody has recorded or added a loop.
     let silent = t is .Voice | .Loops
-    v.row("card", ui.Box { w: px(CARD_W), h: px(CARD_H), gap: 4.0 }) { mut v =>
+    v.row("card", ui.Box { w: px(CARD_W), h: px(card_h), gap: 4.0 }) { mut v =>
         let w = if silent { CARD_W } else { CARD_W - LISTEN_W - 4.0 }
-        v.stack("choose", ui.Box { w: px(w), h: px(CARD_H) }) { mut v =>
+        v.stack("choose", ui.Box { w: px(w), h: px(card_h) }) { mut v =>
             let style = v.style(ui.Style {
                 bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
             })
@@ -324,12 +345,12 @@ priv fn template_card(mut v: ui.View<Msg>, m: Model, t: Template) {
                 v.decorative()
                 write(mut v, name, 10.0, 7.0, 180.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
                 write(mut v, tempo, CARD_W - LISTEN_W - 78.0, 7.0, 64.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
-                write(mut v, text, 10.0, 26.0, CARD_W - LISTEN_W - 24.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                if card_h == CARD_H { write(mut v, text, 10.0, 26.0, CARD_W - LISTEN_W - 24.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
             }
         }
         if !silent {
             let on = m.template_heard == .Some(t)
-            value_button(mut v, "listen", if on { "Stop $name" } else { "Listen to $name" }, if on { "Stop" } else { "Listen" }, if on { .On } else { .Plain }, LISTEN_W, CARD_H
+            value_button(mut v, "listen", if on { "Stop $name" } else { "Listen to $name" }, if on { "Stop" } else { "Listen" }, if on { .On } else { .Plain }, LISTEN_W, card_h
                 ui.Font.aligned(11.0, 0, .Center), Msg.Template { msg: .Listen { which: t } })
         }
     }

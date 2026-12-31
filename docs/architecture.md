@@ -2476,7 +2476,8 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 ## Templates
 
-`app/templates.blood` holds the list and the first four templates, and `app/more_templates.blood` those by style. Each is a function
+`app/templates.blood` holds the list and the first four templates, and `app/more_templates.blood` and
+`app/newest_templates.blood` those by style. Each is a function
 that fills an empty song through `session`, in one undo step after a reset, so the host treats it as a new project (effect 7,
 whose argument is the place in `TEMPLATES`, counted from 1) and needs no part of its own. They hold no audio. Levels are set so
 that the mix stays below full scale and all are about as loud, which `tools/templates.test.mjs` checks with the built engine.
