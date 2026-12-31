@@ -28,7 +28,7 @@ Check the status line for anything left out.
 
 ## Import sheet music
 
-Scores of MuseScore 3 and 4 open as they are. Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet
+Scores of MuseScore 1 to 4 open as they are. Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet
 music…**, or drop a `.mscz`, `.mscx`, `.musicxml`, `.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
 click **Import**, or **Cancel** to leave the song as it is.
 
@@ -37,19 +37,21 @@ click **Import**, or **Cancel** to leave the song as it is.
   A chord with more notes than ours have, such as a thirteenth, comes in as the nearest simpler one.
 - Repeats, endings and jumps such as D.C. al Fine or Dal Segno al Coda are played out, also when they stand only as words in
   English or Italian. After a jump, repeats are played once. A jump to a sign that is missing ends the piece.
-- Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
+- Ties and triplets keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
   **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
-- Arpeggios are rolled, and trills, mordents and turns become notes. At a fermata the tempo halves, so that the note lasts longer
+- Grace notes, trills, mordents, turns, tremolos and slides become notes, as fast as a player would play them at this tempo. They
+  take their time from their own note, so the beat stays. **Play the ornaments** in the preview turns them off.
+- Arpeggios are rolled. At a fermata the tempo halves, so that the note lasts longer
   and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
 - A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
   lyrics go to the notes beside the song.
 
-Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
+Scores from before MuseScore 1 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
 repeats several bars at once, stay out, and so do notes that are set not to play.
 
 Words such as "rit." and "rall." slow the tempo down to three quarters until "a tempo" or the next tempo, in a song without clips.
-Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
+Tremolos between two notes, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Paste a tune in ABC notation
@@ -64,7 +66,14 @@ can also drop an `.abc` file, or choose one with **Import sheet music…**.
   into the lyrics. An empty song also takes the tempo, time signature and key.
 - **Play the chords too** adds a guitar and a bass that follow the chord names.
 
-Grace notes, ornaments, jumps such as D.C. and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
+- Grace notes `{ga}`, rolls `~`, trills `T`, mordents, turns, slides and tremolos are played as notes of the key. Click **Play the
+  ornaments** to have the plain tune.
+- Jumps such as `!D.C.alfine!` and `!D.S.alcoda!` are played out, with the last ending of each repeat. Only the first jump counts, and
+  none in a tune whose sections have an order of their own.
+
+Other signs, such as those for bows and staccato, and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
+A tempo that is only a number, such as `Q:60`, counts quarter notes, or the beat of 6/8 and its like. A voice with `%%MIDI channel 10`
+plays the drum machine.
 
 ## Import from Ableton Live
 
@@ -82,7 +91,7 @@ along as from a MIDI file, and section names become named parts of the song.
 Bends, slides and vibrato become [pitch bend](notes.md), on a track whose wheel bends as far as they need. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
-Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
+Strummed chords and rasgueado are rolled, once for each chord. Turns, trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
 comes without its repeats, with the last ending. The status line names what does not carry over.
 
 ## Import a REAPER project
@@ -103,7 +112,8 @@ What comes along:
 
 - Audio items with their name, volume, pan, fades, loops, playback rate and pitch, also when they play backwards or
   only a part of a file. Where two items overlap at their ends, they cross over.
-- MIDI items with their notes, bend, modulation, pressure and pedal. They play on the plugin of the track. Without
+- MIDI items with their notes, bend, modulation, pressure and pedal. Bends keep their range of up to 24 semitones, if the item says
+  how far they go; without a word it is two. Notes with a channel each (MPE) keep their own bends, slide and pressure. They play on the plugin of the track. Without
   one, a track with drums gets the drum machine and any other the Synth.
 - The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
 - Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
@@ -135,7 +145,9 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
 - A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
 - Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
   four times as fast or as slow as it was made keeps its own speed.
-- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
+- Clips lie right also in songs that change tempo, and where the file gives their places in seconds.
+- Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
+- If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
@@ -182,6 +194,7 @@ The preview lists the recordings, which of them are missing, and what stays behi
   layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
 - A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
   with others over or under it.
+- Combined regions, as the parts they were made of. A fade that goes over several parts stays behind.
 - MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
 - Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
 

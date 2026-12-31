@@ -2,5 +2,5 @@
 Package {
     name: "scoreread"
     caps: []
-    deps: [Dep { name: "midi" }]
+    deps: [Dep { name: "midi" }, Dep { name: "ornaments", caps: [] }]
 }

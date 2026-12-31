@@ -57,7 +57,8 @@ left out. **Import** puts one sound on the track where you dropped it, or on a n
 The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
-the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
+noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Phase synth: bend a wave
@@ -78,7 +79,7 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 
 ## Six operators, and .syx files
 
-Choose **Six operators** and start with one of its eight sounds, such as **Lantern piano**, **Harbour bell** or **Chapel organ**.
+Choose **Six operators** and start with one of its 22 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
 Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
 
 - **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
@@ -194,7 +195,8 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 - **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
 - **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
 
-Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
+Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
+plucked notes.
 
 ## Winds and brass
 

@@ -390,6 +390,42 @@ test "swing moves the second eighth, and leaves triplets and sixteenths alone" {
     assert swung([(0.0, 0.5), (0.5, 0.5)], 5) == [(0, 25), (25, 75)]
 }
 
+test "a strum reaches one string after the other" {
+    let chord = [Pluck { string: 0, fret: 0 }, Pluck { string: 1, fret: 0 }, Pluck { string: 2, fret: 0 }]
+    for version in [300u32, 406, 510] {
+        let f = begin(version, 1, 1)
+        f.bars([Head {}])
+        f.track(0, "Lead", 1, GUITAR, 0)
+        if version == 510 { f.zeros(1) }
+        f.int(1)
+        f.out.append_copy([8u8, 0, 64])
+        if version > 300 { f.out.push(0) }
+        // Down, a quarter of a beat long. Version 5 has the stroke up first.
+        f.out.append_copy(if version == 510 { [0u8, 5] } else { [5u8, 0] })
+        f.out.push(64 | 32 | 16)
+        for p in chord { f.out.append_copy([32u8 | 16, p.kind, 6, p.fret]); if version == 510 { f.zeros(1) } }
+        if version == 510 { f.zeros(2); f.int(0); f.zeros(1) }
+        assert show(read(f.out)?.song.tracks[0]) == "55:0+100 59:13+88 64:25+75"
+    }
+}
+
+test "strums, rasgueado and turns in a newer file are played" {
+    let text = std.text.from_utf8(gpif())?
+    let both = std.text.replace(text, "<Rhythm ref=\"0\"/><Notes>0</Notes>", "<Rhythm ref=\"0\"/><Notes>0 1</Notes>MORE")
+    let speed = "<XProperties><XProperty id=\"687935489\"><Int>240</Int></XProperty></XProperties>"
+    let up = std.text.replace(both, "MORE", "<Properties><Property name=\"Brush\"><Direction>Up</Direction></Property></Properties>$speed")
+    assert show(read(std.bytes.of_str(up))?.song.tracks[0]).starts_with("67:0+150 41:13+")
+    let down = std.text.replace(both, "MORE", "<Arpeggio>Down</Arpeggio>$speed")
+    assert show(read(std.bytes.of_str(down))?.song.tracks[0]).starts_with("41:0+25 67:13+138")
+    let rasgueado = std.text.replace(both, "MORE", "<Properties><Property name=\"Rasgueado\"><Rasgueado>ii_1</Rasgueado></Property></Properties>")
+    assert show(read(std.bytes.of_str(rasgueado))?.song.tracks[0]).starts_with("41:0+25 67:6+144")
+    // In D major the notes beside G are A and F sharp.
+    let key = std.text.replace(text, "<MasterBar><Time>4/4</Time><Bars>0 1", "<MasterBar><Key><AccidentalCount>2</AccidentalCount></Key><Time>4/4</Time><Bars>0 1")
+    let turn = std.text.replace(key, "<Note id=\"0\">", "<Note id=\"0\"><Ornament>Turn</Ornament>")
+    let got = read(std.bytes.of_str(turn))?
+    assert show(got.song.tracks[0]).starts_with("69:0+13 67:13+13 66:25+13 67:38+113") && got.left_out.is_empty()
+}
+
 /// Four quarters on each of the open strings that are named by the bars, one after the other: `bars` are the contents of `<Bar>`.
 priv fn open_strings(track: str, bars: [str], places: [str], master: str) -> Vec<u8> {
     let out = "<GPIF><MasterTrack><Tracks>0</Tracks>$master</MasterTrack><Tracks>$track</Tracks><MasterBars>"
@@ -466,4 +502,6 @@ test "a repeat ends in a bar that its round leaves out, and an ending without a 
     // The bar with the repeat sign is for rounds 2 and 3.
     assert played([plain(true, 0, 0), plain(false, 0, 1), plain(false, 3, 6), plain(false, 0, 0)]) == [0, 1, 0, 2, 0, 2, 3]
     assert played([plain(false, 0, 0), plain(false, 0, 8), plain(false, 0, 0)]) == [0, 1, 2]
+    // Three rounds with an ending only for the first: the bar before it is not played once more.
+    assert played([plain(true, 0, 0), plain(false, 3, 1), plain(false, 0, 0)]) == [0, 1, 0, 2]
 }

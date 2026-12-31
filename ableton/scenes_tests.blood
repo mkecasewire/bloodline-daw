@@ -46,7 +46,7 @@ test "scenes and the clips in their slots" {
     assert [x.stops for x in s.tracks[0].slots] == [true, true, false, false, true, true, true]
     let (a, once, plain) = heard(s, 0)
     assert a.offset == 0.5 && a.dur == 1.0 && a.gain == 0.5 && a.name == "Kick & <snare>" && a.tempo == 120.0 && !once && plain.map.is_empty()
-    assert s.tracks[0].slots[1].held is .Nothing && s.tracks[0].slots[6].held is .Nothing
+    assert s.tracks[0].slots[1].held is .Nothing
     // It plays the recording itself and follows the song.
     let (b, _, moved) = heard(s, 2)
     assert (b.dur - 2.4).abs() < 0.000001 && b.tempo == 100.0 && moved.map.is_empty()
@@ -58,7 +58,8 @@ test "scenes and the clips in their slots" {
     for text in ["1 clip with a launch mode", "1 clip of the Session View that Live starts"] {
         assert s.changed.view_of().any({ x => x.contains(text) })
     }
-    for text in ["follow actions of 1 clip or scene", "1 audio clip that is switched off"] { assert says(s, text) }
+    assert says(s, "follow actions of 1 clip or scene") && !says(s, "switched off")
+    assert heard(s, 6).0.off && !d.off
 }
 
 priv fn newer(linked: str, a: str, b: str, on: str) -> str { "<FollowAction>${follow(linked, "3", a, b, on)}</FollowAction>" }

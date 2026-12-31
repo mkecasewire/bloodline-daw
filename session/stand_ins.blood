@@ -16,7 +16,7 @@ pub struct Original {
 /// What can take the place of a plugin.
 pub enum StandIn {
     Plugin { id: str, name: str, vendor: str }
-    /// An effect or an instrument of `catalog`, with its usual settings.
+    /// An effect or an instrument of `catalog`, with its usual settings. An instrument has the level of a factory sound.
     Own { kind: u32 }
 }
 
@@ -90,7 +90,7 @@ priv fn new_stand_in(id: u32, by: StandIn, plays: bool) -> Option<Device> {
         }
         .Own { kind } => {
             if !(if plays { catalog.is_instrument(kind) } else { catalog.is_effect(kind) }) { return .None }
-            let params = [x.default for x in catalog.params(kind)]
+            let params = catalog.stand_in_params(kind)
             .Some(Device { id, kind, on: true, params, samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0) })
         }
     }
