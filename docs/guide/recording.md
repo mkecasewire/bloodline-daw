@@ -18,8 +18,24 @@ each from its own input.
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
    input on your device. The track volume changes playback, not the recording.
 
+![Click Audio track beside the plus sign below the last track.](recording.png)
+
 Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
+
+## Check the microphone
+
+Arm the audio track you want to use and click **Check microphone** under the device name.
+With several tracks armed, select the one to check. Put on headphones and click **Start 10 seconds**.
+Stay quiet for four seconds while three soft sounds check for leaks. When the message changes,
+sing or play as loudly as you will during the take.
+
+Read the advice and try again after changing the input or its gain. If only one side of a pair has sound,
+record that side in mono. For a voice with a low hum, try **Cut below 80 Hz on the armed track**.
+It adds an equaliser that you can undo. It leaves the recording itself alone.
+
+**Listen once** plays the check back. The check stays on this computer and is discarded after playback,
+when you start another check or when you close the window. The input stays open while the track is armed.
 
 ## If inputs are missing
 
@@ -89,6 +105,25 @@ Microphones and the song can be recorded in the same take, on different tracks.
 
 To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
 Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+
+## Repair one line
+
+Sing one bad line again without touching the rest. The song starts a little earlier, you hear what is on the track, and your
+new recording takes over only in the part you selected. It works for sound and for notes.
+
+1. Arm the track with **R**. In the Recording panel, turn on **Only the selection**.
+2. Drag across the lanes to select the part. Two red marks in the ruler show where the recording begins and ends.
+3. Choose a **Lead-in** of 1 to 4 bars. If the song has not that many bars before the part, a count-in takes the place of those missing.
+4. Press **Record** and sing along. After the second mark the old recording goes on. Press **Space** when you are done.
+
+- With the **loop** on, the song goes back to the lead-in after the part, and each round is a take to choose from. The
+  loop you have set stays as it is.
+- The new clip is blended into the old one at both ends. A little more than the part was recorded, so you can drag the edges.
+- Not happy? Press **Record** again: the marks stay until you select something else. **Undo** brings the old line back in one step.
+- Stop during the lead-in and nothing changes. Stop in the middle, and the old recording goes on from there.
+- What you play or sing along during the lead-in is not kept in the clip.
+
+Turn **Only the selection** off to record from the start marker again. The command search has it too.
 
 ## Record into the launcher
 

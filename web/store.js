@@ -4,6 +4,7 @@
 // before there were several, so that nothing had to move.
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
+import { forgetIndex, indexRows, keepIndex } from './song-search.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
@@ -196,6 +197,115 @@ function getSample(samples, key, rawOnly = false) {
   return found
 }
 
+function sampleInfoOf(head) {
+  if (!head) return undefined
+  if (head.format === 'flac') return { rate: head.rate, channels: head.count, frames: head.frames, format: 'flac' }
+  if (head.frames) return { rate: head.rate, channels: head.count, frames: head.frames }
+  return { rate: head.rate, channels: head.channels.length, frames: head.channels[0]?.length ?? 0 }
+}
+
+function sliceSample(sample, from, count) {
+  const total = sample.channels[0]?.length ?? 0
+  const start = Number.isFinite(from) ? Math.max(0, Math.min(total, Math.floor(from))) : 0
+  const want = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  const end = Math.min(total, start + want)
+  return { rate: sample.rate, channels: sample.channels.map((data) => data.slice(start, end)) }
+}
+
+/** Reads only the stored pieces covering `[from, from + count)`, or the FLAC record to decode. */
+function getSampleRange(samples, key, from, count) {
+  const found = {}
+  samples.get(key).onsuccess = ({ target: { result: head } }) => {
+    if (!head) {
+      found.result = undefined
+      return
+    }
+    if (head.format === 'flac') {
+      if (!head.bytes || !head.piece) {
+        found.result = head
+        return
+      }
+      const pieces = Math.ceil(head.bytes / head.piece)
+      const parts = new Array(pieces)
+      let missing = false
+      for (let i = 0, at = 0; i < pieces; i++, at += head.piece) {
+        samples.get([key, 'flac', at]).onsuccess = ({ target }) => {
+          if (!target.result) {
+            missing = true
+            found.result = undefined
+            return
+          }
+          if (!missing) parts[i] = target.result
+        }
+      }
+      found.result = { ...head, parts }
+      return
+    }
+    if (!head.frames) {
+      found.result = sliceSample(head, from, count)
+      return
+    }
+    const total = head.frames
+    const start = Number.isFinite(from) ? Math.max(0, Math.min(total, Math.floor(from))) : 0
+    const want = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+    const end = Math.min(total, start + want)
+    const len = end - start
+    const channels = Array.from({ length: head.count }, () => new Float32Array(len))
+    if (len === 0) {
+      found.result = { rate: head.rate, channels }
+      return
+    }
+    const firstPiece = Math.floor(start / PIECE) * PIECE
+    const lastPiece = Math.floor((end - 1) / PIECE) * PIECE
+    let missing = false
+    for (let at = firstPiece; at <= lastPiece; at += PIECE) {
+      samples.get([key, at]).onsuccess = ({ target }) => {
+        const piece = target.result
+        if (!piece) {
+          missing = true
+          found.result = undefined
+          return
+        }
+        if (missing) return
+        const copyFrom = Math.max(start, at)
+        const copyTo = Math.min(end, at + PIECE)
+        const srcOff = copyFrom - at
+        const dstOff = copyFrom - start
+        channels.forEach((data, channel) => {
+          const src = piece[channel]
+          const srcEnd = Math.min(copyTo - at, src.length)
+          if (srcEnd > srcOff) data.set(src.subarray(srcOff, srcEnd), dstOff)
+        })
+      }
+    }
+    found.result = { rate: head.rate, channels }
+  }
+  return found
+}
+
+async function assemblePiece(sides, frames, chunkFrames, readChunk, start, len) {
+  const out = Array.from({ length: sides }, () => new Float32Array(len))
+  if (len <= 0) return out
+  const end = start + len
+  const firstIdx = Math.floor(start / chunkFrames)
+  const lastIdx = Math.floor((end - 1) / chunkFrames)
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const chunk = await readChunk(idx)
+    const chunkStart = idx * chunkFrames
+    const chunkLen = Math.min(chunkFrames, Math.max(0, frames - chunkStart))
+    if (!chunk || chunk.length !== sides) throw Error('A stretch chunk is missing')
+    const copyFrom = Math.max(start, chunkStart)
+    const copyTo = Math.min(end, chunkStart + chunkLen)
+    const srcOff = copyFrom - chunkStart
+    const srcEnd = copyTo - chunkStart
+    const dstOff = copyFrom - start
+    for (let side = 0; side < sides; side++) {
+      out[side].set(chunk[side].subarray(srcOff, srcEnd), dstOff)
+    }
+  }
+  return out
+}
+
 const blankHistory = () => ({ revision: 0, links: new Map(), staged: new Map(), versions: [] })
 
 const songKey = (key, song) => (song === FIRST ? key : `${key}:${song}`)
@@ -243,11 +353,13 @@ function collect(projects, samples, others, used, gone) {
 const otherSongs = (list, song) => [...new Set([FIRST, ...list.songs.map(({ id }) => id)])].filter((id) => id !== song)
 
 /** What the list of songs says about a saved one. */
-function describe(json) {
+function describe(json, projects, id) {
   try {
-    const { project, samples } = JSON.parse(new TextDecoder().decode(json))
+    const saved = JSON.parse(new TextDecoder().decode(json))
+    const { project, samples } = saved
+    const search = keepIndex(projects, id, saved)
     const bytes = samples.reduce((sum, { frames, channels }) => sum + (frames * channels * 4 || 0), json.length)
-    return { name: project.name, seconds: summary(json).seconds, bytes }
+    return { name: project.name, seconds: search.seconds ?? 0, bytes }
   } catch {
     return { name: 'Untitled', seconds: 0, bytes: json?.length ?? 0 }
   }
@@ -430,7 +542,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         id = list.next++
         // One that could never be saved is not in the list yet.
         if (current && !list.songs.some((x) => x.id === song)) {
-          list.songs.push({ id: song, changed: now(), ...describe(current) })
+          list.songs.push({ id: song, changed: now(), ...describe(current, projects, song) })
         }
         projects.put(list, SONGS_KEY)
       }
@@ -461,7 +573,9 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
             const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
             const old = list.songs.find(({ id }) => id === song)
             const changed = json === current && old ? old.changed : now()
-            list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json) }]
+            if (json !== current || !old) {
+              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json, projects, song) }]
+            }
             list.last = song
             projects.put(list, SONGS_KEY)
             const used = usedKeys(next)
@@ -499,7 +613,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
   // autosaves. Compare both the bytes and the recordings behind the sample ids.
   async function matchingSnapshot() {
     if (!current || history.snapshot) return history.snapshot
-    const latest = history.versions[0]
+    const latest = history.versions.find((v) => !v.variant)
     if (!latest || latest.links.size !== history.links.size) return
     for (const [id, key] of history.links) if (latest.links.get(id) !== key) return
     if (sameBytes(await readVersion(latest.id), current)) return latest.id
@@ -715,20 +829,30 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
   }
 
   // Save the outgoing project, then replace the bytes and links together.
-  async function restore(id) {
+  async function restore(id, variant = false) {
     if (!writable) return false
     try {
+      const target = history.versions.find((v) => v.id === id)
+      if (!target || !!target.variant !== variant) return false
       const json = await readVersion(id)
       if (!json) return false
       const time = now()
-      const match = await matchingSnapshot()
-      await write((next, versions, projects) => {
-        keep(next, versions, song, current, time, match)
+      const match = variant ? undefined : await matchingSnapshot()
+      const replace = (next, versions, projects) => {
+        // Exchange the open text and its audio links with one named version in the same transaction.
+        if (variant) {
+          keep(next, versions, song, current, time, undefined, next.activeVariant)
+          next.versions[0].variant = true
+          next.activeVariant = target.name
+          remove(next, versions, [id], song)
+        } else keep(next, versions, song, current, time, match)
         next.staged.clear()
-        next.links = next.versions.find((v) => v.id === id).links
-        next.snapshot = id
+        next.links = target.links
+        next.snapshot = variant ? undefined : id
         projects.put(json, songKey(PROJECT_KEY, song))
-      }, id, json)
+      }
+      if (variant) await commit(replace, json)
+      else await write(replace, id, json)
       current = json
       dropLeft(song)
       unsaved.clear()
@@ -796,7 +920,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       projects.get(SONGS_KEY).onsuccess = ({ target }) => {
         const row = target.result?.songs.find((x) => x.id === from)
         if (!row) return
-        Object.assign(row, { changed: now(), ...describe(late) })
+        Object.assign(row, { changed: now(), ...describe(late, projects, from) })
         projects.put(target.result, SONGS_KEY)
       }
     })
@@ -957,6 +1081,33 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       return flac.decode(record)
     },
 
+    /** Metadata of a sample in the active project or a version, without reading its audio pieces. */
+    sampleInfo: (id, version) => enqueue(async () => {
+      if (version === undefined && unsaved.has(id)) return sampleInfoOf(unsaved.get(id))
+      const key = version === undefined
+        ? history?.staged.get(id) ?? history?.links.get(id)
+        : history?.versions.find((v) => v.id === version)?.links.get(id)
+      if (key === undefined) return
+      const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
+      const info = sampleInfoOf(head)
+      return info ? { ...info, key } : undefined
+    }),
+
+    /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
+    sampleRange: async (id, from, count, version) => {
+      const record = await enqueue(() => {
+        if (version === undefined && unsaved.has(id)) return sliceSample(unsaved.get(id), from, count)
+        const key = version === undefined
+          ? history?.staged.get(id) ?? history?.links.get(id)
+          : history?.versions.find((v) => v.id === version)?.links.get(id)
+        if (key === undefined) return
+        return transaction(db, 'readonly', (_, samples) => getSampleRange(samples, key, from, count))
+      })
+      if (!record || record.format !== 'flac') return record
+      if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
+      return sliceSample(await flac.decode(record), from, count)
+    },
+
     /** Whether there is audio for an id in the active project, without reading it. */
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
@@ -998,6 +1149,61 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
     cutOff: () => cut,
 
+    /** Stage a sample from chunks without assembling the whole recording in memory. */
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+      const mine = turn
+      return enqueue(async () => {
+        if (mine !== turn) return false
+        if (!writable || !db) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          unsaved.set(id, { rate, channels })
+          return true
+        }
+        if (frames <= PIECE) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          try {
+            const key = await write((next, versions, projects, samples) => stage(next, samples, id, { rate, channels }))
+            unsaved.delete(id)
+            converter?.schedule([key])
+          } catch (error) {
+            unsaved.set(id, { rate, channels })
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          }
+          return true
+        }
+        const key = audioKey({ revision: history.revision + 1 }, id)
+        const written = []
+        try {
+          for (let at = 0; at < frames; at += PIECE) {
+            const piece = await assemblePiece(sides, frames, chunkFrames, readChunk, at, Math.min(PIECE, frames - at))
+            await transaction(db, 'readwrite', (_, samples) => {
+              samples.put(piece, [key, at])
+            })
+            written.push(at)
+          }
+          await write((next, versions, projects, samples) => {
+            samples.put({ rate, frames, count: sides }, key)
+            next.staged.set(id, key)
+            return key
+          })
+          unsaved.delete(id)
+          return true
+        } catch (error) {
+          if (written.length) {
+            await transaction(db, 'readwrite', (_, samples) => {
+              for (const at of written) samples.delete([key, at])
+            }).catch(() => {})
+          }
+          try {
+            const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+            unsaved.set(id, { rate, channels })
+          } catch {}
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          return unsaved.has(id)
+        }
+      })
+    },
+
     writable: () => writable,
     protect() { writable = false },
 
@@ -1005,9 +1211,17 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     song: () => song,
 
     /** The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. */
-    songs: () => enqueue(async () => {
+    songs: (search = false) => enqueue(async () => {
       if (!db) return []
       const { songs } = await readList()
+      if (search && songs.length) {
+        try {
+          await transaction(db, 'readwrite', (projects) => indexRows(projects, songs, (id) => songKey(PROJECT_KEY, id)))
+        } catch (error) {
+          report(`Some songs can only be found by name: ${explain(error)}.`)
+        }
+        for (const row of songs) if (row.search?.seconds !== undefined) row.seconds = row.search.seconds
+      }
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
     }),
 
@@ -1015,14 +1229,16 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
      * Any song as it was last saved, `{ json, samples, missing }` with the number of recordings that are not there. Read at
      * once, so that another tab cannot change it halfway. Undefined if there is no such song.
      */
-    wholeSong: (id) => enqueue(async () => {
-      let json, history
+    wholeSong: (id, version, name) => enqueue(async () => {
+      let json
       const reads = new Map()
-      await transaction(db, 'readonly', (projects, samples) => {
-        projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
+      await transaction(db, 'readonly', (projects, samples, versions) => {
+        const text = version ? versions.get(versionKey(version, id)) : projects.get(songKey(PROJECT_KEY, id))
         projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+          json = text.result
           if (!json) return
-          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
+          const row = version ? target.result?.versions.find((v) => v.id === version) : target.result
+          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, row?.links.get(sample) ?? sample))
         }
       })
       if (!json) return
@@ -1032,7 +1248,13 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         const sample = result?.format === 'flac' ? await flac?.decode(result).catch(() => undefined) : result
         if (sample) samples.set(key, sample)
       }
-      return { json, samples, missing: reads.size - samples.size }
+      return { json: name ? renamed(json, name) : json, samples, missing: reads.size - samples.size }
+    }),
+
+    /** Inactive variants to include as ordinary songs in a backup. */
+    backupVariants: (id) => enqueue(async () => {
+      const index = await transaction(db, 'readonly', (projects) => projects.get(songKey(HISTORY_KEY, id)))
+      return (index?.versions ?? []).filter((v) => v.variant).map(({ id, name, time, seconds }) => ({ id, name, changed: time, seconds }))
     }),
 
     /** The saved JSON of any song. */
@@ -1070,7 +1292,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
             const json = renamed(saved.result, `${row.name} copy`)
             projects.put(json, songKey(PROJECT_KEY, to))
             projects.put({ ...blankHistory(), links: target.result.links }, songKey(HISTORY_KEY, to))
-            list.songs.push({ id: to, changed: now(), ...describe(json) })
+            list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
           }
         }
@@ -1091,6 +1313,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
         for (const version of target.result?.versions ?? []) versions.delete(versionKey(version.id, id))
         projects.delete(songKey(PROJECT_KEY, id))
+        forgetIndex(projects, id)
         projects.delete(songKey(HISTORY_KEY, id))
         projects.delete(songKey(FLAC_KEY, id))
         if (id === FIRST) projects.delete(BACKUP_KEY)
@@ -1152,13 +1375,42 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       }
     }),
 
+    // Inactive variants are named versions. They share the same recording links and cannot be pruned.
+    variants: () => enqueue(() => ({
+      active: history.activeVariant ?? 'Original',
+      others: history.versions.filter((v) => v.variant).map(({ id, name }) => ({ id, name })),
+    })),
+    tryVariant: (label) => enqueue(async () => {
+      const name = label.trim()
+      if (!writable || !current) throw Error('Save this song first.')
+      const others = history.versions.filter((v) => v.variant)
+      if (others.length >= 3) throw Error('Four variants are already in use.')
+      if (!name || new TextEncoder().encode(name).length > 80) throw Error('Choose a short name for this variant.')
+      const active = history.activeVariant ?? 'Original'
+      if (active === name || others.some((v) => v.name === name)) throw Error('Choose a different name.')
+      await commit((next, versions) => {
+        keep(next, versions, song, current, now(), undefined, active)
+        next.versions[0].variant = true
+        next.activeVariant = name
+        next.snapshot = undefined
+      })
+    }),
+    switchVariant: (id) => swap(() => restore(id, true)),
+    finishVariants: () => enqueue(async () => {
+      if (!writable) throw Error('This song is read-only.')
+      await commit((next) => {
+        for (const v of next.versions) delete v.variant
+        delete next.activeVariant
+      })
+    }),
+
     /** Newest first. Metadata only, without loading project JSON or audio. */
-    versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
+    versions: () => enqueue(() => history?.versions.filter((v) => !v.variant).map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),
     readVersion: (id) => enqueue(() => readVersion(id)),
     restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {
-      if (!writable || !history.versions.some((v) => v.id === id)) return false
+      if (!writable || !history.versions.some((v) => !v.variant && v.id === id)) return false
       try {
         await commit((next, versions) => remove(next, versions, [id], song))
         return true

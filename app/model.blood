@@ -15,6 +15,8 @@ pub enum Area {
     Detail
     File { sample: u32 }
     Builtin { index: u64 }
+    /// A pad that plays a chord.
+    ChordPad { index: u64 }
     Head { id: u32 }
     /// The triangle that folds a track.
     Fold { id: u32 }
@@ -43,13 +45,15 @@ pub enum Area {
     InstrumentEdge
     /// A knob, or a handle on a picture: what it changes sideways and what up and down.
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    /// An envelope or LFO of the wavetable, on its way to a control.
+    Source { from: u32 }
     /// The line with the chords.
     Chords
 }
 
 /// A value set by a slider.
 @derive(Copy, Eq)
-pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 }, Cell { row: u32, track: u32 }, Macro { track: u32, slot: u32 }, Way { track: u32, target: u32, param: u32, high: bool } }
+pub enum Knob { Master, Crossfader, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 }, Cell { row: u32, track: u32 }, Macro { track: u32, slot: u32 }, Way { track: u32, target: u32, param: u32, high: bool } }
 
 /// What a press took hold of, or what the pointer is over.
 @derive(Copy, Eq)
@@ -60,6 +64,8 @@ pub enum Grab {
     Header { clip: u32 }
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
+    /// The line of a fade, which bends.
+    FadeCurve { clip: u32, right: bool }
     Body { clip: u32 }
     /// The body of a clip, held with Ctrl and Alt.
     Slip { clip: u32 }
@@ -73,6 +79,7 @@ pub enum Grab {
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
     Builtin { index: u64 }
+    ChordPad { index: u64 }
     /// A cell of the launcher on its way into the song.
     Cell { row: u32, track: u32 }
     Lane
@@ -89,6 +96,7 @@ pub enum Grab {
     /// The strip above an instrument, which sets its height.
     InstrumentEdge
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    Source { from: u32 }
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -158,10 +166,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Songs, Chord, ChordNotes, Dawproject, UndoSteps, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound }
+pub enum Menu { None, Songs, Chord, ChordNotes, Dawproject, UndoSteps, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 } }
+pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 }, Tidy { id: u32 } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -239,6 +247,7 @@ pub enum Msg {
     OpenRepeat
     RepeatCount { change: ui.FieldChange }
     Repeat { how: session.Repeat }
+    Layout { msg: LayoutMsg }
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
     /// Makes an audio clip follow the song's tempo, or keep its own speed again.
@@ -257,6 +266,7 @@ pub enum Msg {
     StepFile { down: bool }
     /// For the built-in sounds; see `on_builtin`.
     Builtin { msg: BuiltinMsg }
+    ChordPads { msg: PadsMsg }
     TogglePreview
     Listen { action: ListenAction }
     Web { action: WebAction }
@@ -278,16 +288,21 @@ pub enum Msg {
     LoopSong { msg: LoopSongMsg }
     /// For the panel that adds backing voices; see `on_harmony`.
     Harmony { msg: HarmonyMsg }
+    /// For the panel that puts the parts of the song in another order; see `on_order`.
+    PartOrder { msg: OrderMsg }
     /// For the panel that gives clips a groove; see `on_groove`.
     Groove { msg: GrooveMsg }
     /// For the chords of the song; see `on_chords`.
     Chords { msg: ChordMsg }
     CheckMix { action: CheckAction }
+    Clashes { action: ClashAction }
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
     ClipSound { msg: ClipSoundMsg }
     Cleanup { msg: CleanupMsg }
+    Ride { msg: RideMsg }
     PaintOut { msg: PaintMsg }
+    Voice { msg: VoiceMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -295,6 +310,7 @@ pub enum Msg {
     Colour { id: u32, colour: u32 }
     /// Colours the selected clips or the chosen cell; `.None` is the colour of the track.
     ClipColour { colour: Option<u32> }
+    Fade { msg: FadeMsg }
     ToggleMute { id: u32 }
     /// Opens or closes the effects of a track, or of the main track for 0.
     ShowEffects { track: u32 }
@@ -332,7 +348,9 @@ pub enum Msg {
     LiveSets { msg: LiveSetsMsg }
     Reaper { msg: ReaperMsg }
     Dawproject { msg: DawprojectMsg }
+    Lmms { msg: LmmsMsg }
     Score { msg: ScoreMsg }
+    Tracker { msg: TrackerMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
     Zones { msg: ZonesMsg }
@@ -357,6 +375,7 @@ pub enum Msg {
     /// Moves the report of an import by lines.
     ScrollReport { by: i64 }
     Tuner
+    Mic { action: MicAction }
     Video
     DrumSteps
     Arm { id: u32 }
@@ -371,6 +390,8 @@ pub enum Msg {
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
     StartOnSound
+    /// For recording only the selection; see `on_between`.
+    Between { msg: BetweenMsg }
     HearInput
     LeaveLate
     /// Opens or closes the loudness panel.
@@ -383,6 +404,7 @@ pub enum Msg {
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
     Match { action: MatchAction }
+    References { action: ReferenceAction }
     Guide
     /// Opens the page What is new, or only takes its line away.
     News { read: bool }
@@ -421,6 +443,8 @@ pub enum Msg {
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }
+    /// For showing only some tracks; see `on_views`.
+    Views { msg: ViewsMsg }
     /// For the parts behind the notes; see `on_parts`.
     Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
@@ -460,8 +484,10 @@ pub enum Msg {
     Launcher { act: LauncherAct }
     Capture { act: CaptureAct }
     CopySound { msg: CopySoundMsg }
+    Crossfader { msg: CrossfaderMsg }
     KeepPlayed { act: KeepAct }
     UndoSteps { msg: StepMsg }
+    Tidy { msg: TidyMsg }
     /// For "Check the notes…".
     NoteCheck { msg: NoteCheckMsg }
     /// For the panel with the mixes of the song; see `on_mixes`.
@@ -537,6 +563,8 @@ pub struct Model {
     pub heights: Map<u32, Height>
     /// The open automation lanes.
     pub autos: Autos
+    /// Which tracks are left out.
+    pub views: TrackViews = TrackViews {}
     /// The tracks that show a lane for each take.
     pub takes_open: Vec<u32> = []
     /// Wheel movement over the audio list not yet amounting to a whole row.
@@ -562,6 +590,7 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    pub copied_from: Vec<u32> = []
     /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
     pub hear_written: bool = true
     /// The height given to the note editor; 0 leaves it to the window.
@@ -600,8 +629,10 @@ pub struct Model {
     /// The clip launcher, which covers the arrangement as the mixer does.
     pub launch: Launcher = Launcher {}
     pub capture: Capture = Capture {}
+    pub fade: FadeBar = FadeBar {}
     pub last: LastPlayed = LastPlayed {}
     pub undo_steps: UndoSteps = UndoSteps {}
+    pub tidy: Tidy = Tidy {}
     pub note_check: NoteCheck = NoteCheck {}
     pub fingers: Fingers = Fingers {}
     pub mixing: Mixing = Mixing {}
@@ -618,6 +649,7 @@ pub struct Model {
     pub menu: Menu
     pub listening: Listening = Listening {}
     pub check: MixCheck = MixCheck {}
+    pub clashes: Clashes = Clashes {}
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
@@ -630,22 +662,28 @@ pub struct Model {
     pub slicing: Slicing = Slicing {}
     pub cut_pauses: CutPauses = CutPauses {}
     pub cleanup: Cleanup = Cleanup {}
+    pub riding: Riding = Riding {}
     pub paint: PaintOut = PaintOut {}
+    pub voice: VoicePanel = VoicePanel {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
     pub harmony: Harmonies = Harmonies {}
+    pub part_order: PartOrder = PartOrder {}
     pub groove: Grooving = Grooving {}
     pub chords: ChordLine = ChordLine {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub tune: TunePanel = TunePanel {}
     pub repeat_count: ui.TextField = ui.TextField {}
+    /// The first of two places that change places, once chosen.
+    pub swap_from: Option<SwapFrom> = .None
     pub edit: Option<Edit>
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub cell_take: CellTake = CellTake {}
     pub prefs: Prefs
     pub controllers: Controllers = Controllers {}
+    pub knobs: FollowKnobs = FollowKnobs {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub midi_out: MidiOut = MidiOut {}
@@ -668,7 +706,9 @@ pub struct Model {
     pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None
     pub dawproject: Option<DawprojectImport> = .None
+    pub lmms: Option<LmmsImport> = .None
     pub score: Option<ScoreImport> = .None
+    pub tracker: Option<TrackerImport> = .None
     pub sampled: SampledState = SampledState {}
     /// Recordings on their way into a new instrument, and the zones of the one whose panel is open.
     pub gathering: Option<Gathering> = .None
@@ -683,18 +723,25 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The picture of the open Sampler or Granular.
+    pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub layers: LayerPanel = LayerPanel {}
     pub notepad: Notepad = Notepad {}
     pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
+    /// The template that plays in the list of templates.
+    pub template_heard: Option<Template> = .None
     pub match_song: MatchSong = MatchSong {}
+    pub references: References = References {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
     /// How many clips and cells wait for their stretched audio.
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
+    pub chord_pads: ChordPads = ChordPads {}
+    pub loading: SongLoading = SongLoading {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}
     pub tours: FirstSteps = FirstSteps {}
@@ -739,17 +786,21 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    m.loading = SongLoading {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.restart_tour()
     m.disarm()
+    m.rec.between = Between {}
     m.capture = Capture {}
+    m.fade = FadeBar { beats: m.fade.beats }
     m.forget_played()
     // Another song has other curves of notes.
     for n in mut m.copied_notes { n.curve = 0 }
     close_listen(mut m)
     cancel_tool(mut m)
     cancel_align(mut m)
+    end_ride(mut m)
     m.forget_harmony()
     close_ideas(mut m)
     reset_notepad(mut m)
@@ -766,8 +817,10 @@ pub fn Model.reset_view(mut m: Model) {
     m.builtin.parked.clear()
     m.builtin.known.clear()
     m.builtin.fit.forget()
+    m.builtin.phrases = PhraseList {}
     m.render = .None
     clear_check(mut m)
+    m.clashes = Clashes {}
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.desk = EffectDesk {}
@@ -793,6 +846,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.heights = Map.new()
     m.autos = Autos.new()
     m.takes_open.clear()
+    m.views = TrackViews {}
     m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
     m.left = 0.0
     m.before_zoom = .None
@@ -817,6 +871,7 @@ pub fn Model.prune(mut m: Model) {
         m.track = .None
         m.on_track = false
     }
+    m.drop_unseen()
     let gone = [a.track for a in m.rec.armed if m.song.track(a.track).is_none()]
     for id in gone { m.drop_track(id) }
     if m.records_song() { m.settle_sources() }

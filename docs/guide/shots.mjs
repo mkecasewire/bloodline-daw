@@ -6,18 +6,21 @@
 // Set CHROMIUM to use an existing Chromium executable instead.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { serve } from '../../tools/serve.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--disable-gpu'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--disable-gpu', '--use-fake-device-for-media-stream'] })
 const server = serve(fileURLToPath(new URL('../../dist/', import.meta.url)))
 try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1,
+    colorScheme: 'light', locale: 'en-US', hasTouch: true,
+  })
   const button = name => page.getByRole('button', { name, exact: true })
   // The canvas processes pointer events on the next animation frame.
   const frame = () => page.evaluate(() => new Promise(done => {
@@ -32,19 +35,75 @@ try {
     await page.keyboard.press(key)
     await frame()
   }
-  async function shot(name, clip) {
-    await page.mouse.move(350, 42)
-    await page.waitForTimeout(900) // Let the half-second autosave finish.
+  const pictures = new Set()
+  // Draw on a separate layer. The app paints its controls on a canvas, but exposes
+  // their bounds to screen readers. Follow the named control when the layout changes.
+  async function shot(name, target, clip) {
+    const box = typeof target === 'string' ? await button(target).boundingBox() : target
+    assert(box, name)
+    const { x, y, width, height } = box
+    assert(x >= clip.x && x + width <= clip.x + clip.width &&
+      y >= clip.y && y + height <= clip.y + clip.height, name + ': control outside picture')
     assert.equal(await page.locator('#error').textContent(), '')
-    await page.screenshot({ clip, path: fileURLToPath(new URL(name + '.png', import.meta.url)) })
+    const ring = await page.evaluateHandle(({ x, y, width, height }) => {
+      const mark = document.createElement('div')
+      mark.style.cssText = `position: fixed; z-index: 9999; pointer-events: none;
+        left: ${x}px; top: ${y}px; width: ${width}px; height: ${height}px;
+        border-radius: 5px; box-shadow: 0 0 0 1px white, 0 0 0 4px #b3174d, 0 0 0 5px white`
+      document.body.append(mark)
+      return mark
+    }, box)
+    const png = await page.screenshot({ clip, path: fileURLToPath(new URL(name + '.png', import.meta.url)) })
+    await ring.evaluate(mark => mark.remove())
+    assert(png.length < 80000, name + ': picture must be under 80 KB')
+    pictures.add(name + '.png')
   }
 
   await page.goto('http://127.0.0.1:' + server.address().port)
   await button('Load the demo song').waitFor({ state: 'attached' })
+  await page.evaluate(() => document.fonts.ready)
+  await shot('time', 'Tap', { x: 315, y: 0, width: 190, height: 42 })
+  const tools = { x: 1120, y: 0, width: 320, height: 42 }
+  await shot('launcher', 'Launch', tools)
+  await shot('playing', 'Keyboard: play an instrument', tools)
+  await shot('sound', 'Open preferences', tools)
+  await shot('shortcuts', '?', tools)
+  await click('Open preferences')
+  const plugins = await button('Plugins').boundingBox()
+  await shot('plugins', plugins, { x: plugins.x - 12, y: plugins.y - 144, width: 154, height: 230 })
+  await press('Escape')
+  await press('Control+k')
+  await page.keyboard.type('tuning')
+  await frame()
+  await shot('tunings', 'Tuning of the song…', { x: 440, y: 70, width: 560, height: 94 })
+  await press('Escape')
+
+  // Keep both names of a menu path in view.
+  const menu = { x: 70, y: 0, width: 400, height: 340 }
   await click('Project menu')
+  await shot('new', 'Guide', { ...menu, width: 200 })
+  await shot('from-ableton', 'Clip launcher', { ...menu, width: 200 })
+  await click('Project')
+  await shot('templates', 'New from template…', menu)
+  await shot('storage', 'Songs…', menu)
+  await click('Import')
+  await shot('files', 'Import audio', { ...menu, height: 418 })
+  await shot('ableton', 'Import from Ableton…', { ...menu, height: 418 })
   await click('Play and write')
+  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 342 })
+  await shot('chords', 'Chord track', { ...menu, height: 342 })
+  await shot('ideas-menu', 'Ideas', { ...menu, height: 342 })
+  // Ideas uses the clock when its panel opens to choose the first pattern.
+  // Give that click a fixed time and let the clock run from there afterwards.
+  await page.evaluate(() => { performance.now = () => 60000 })
   await click('Ideas')
-  await shot('ideas', { x: 218, y: 496, width: 340, height: 330 })
+  await page.evaluate(() => {
+    const now = Performance.prototype.now.bind(performance)
+    const start = now()
+    performance.now = () => 60000 + now() - start
+  })
+  const listen = await button('Listen').boundingBox()
+  await shot('ideas', listen, { x: listen.x - 16, y: listen.y - 324, width: 340, height: 360 })
   await click('Listen')
   await button('Stop').waitFor()
   await click('Stop')
@@ -54,15 +113,37 @@ try {
   await press('Control+d')
   await press('w')
   assert.equal(await button('Start').getAttribute('aria-description'), '5.1.1')
-  await shot('arranged', { x: 0, y: 0, width: 1440, height: 406 })
+  await page.mouse.move(350, 42)
+  await page.waitForTimeout(900) // Let the half-second autosave finish.
+  const tracks = { x: 1186, y: 40, width: 254, height: 370 }
+  await shot('automation', 'Automation', tracks)
+  await shot('mixing', await page.getByRole('slider', { name: 'Drums volume' }).boundingBox(), tracks)
+  await shot('instruments', 'Instrument of Bass', tracks)
+  await shot('notes', 'Instrument track', tracks)
+  await shot('recording', 'Audio track', tracks)
+  const song = { x: 0, y: 0, width: 1440, height: 406 }
+  const melody = await page.getByRole('button', { name: /note clip on Melody, bar 1 / }).boundingBox()
+  const strip = { ...melody, height: 15 }
+  await shot('arranged', strip, song)
+  await shot('arrangement', strip, { x: 197, y: 220, width: 504, height: 150 })
 
   // The name strip in the first four bars of the Melody row.
-  await page.mouse.click(310, 304, { delay: 50 })
+  await page.mouse.click(strip.x + 100, strip.y + 8, { delay: 50 })
   await frame()
   assert.equal(await button('Start').getAttribute('aria-description'), '1.1.1')
   await press('Delete')
   await press('Home')
-  await shot('ending', { x: 0, y: 0, width: 1440, height: 406 })
+  await page.mouse.move(350, 42)
+  await page.waitForTimeout(900)
+  await shot('ending', 'Play (Space)', song)
+  await page.mouse.click(310, 105, { delay: 50 })
+  await frame()
+  await click('Project menu')
+  await click('Finish and share')
+  await shot('finish', 'Finish for release…', { ...menu, height: 386 })
+  await shot('sharing', 'Send tracks…', { ...menu, height: 386 })
+  await press('Escape')
+  await press('Home')
   await press('Space')
   await button('Pause (Space)').waitFor()
   await press('Space')
@@ -77,9 +158,13 @@ try {
   await click('Save a copy')
   assert.equal((await copy).suggestedFilename(), 'First song.bloodline')
 
-  const download = page.waitForEvent('download')
   await click('Export…')
   await button('Export').waitFor()
+  await page.mouse.move(350, 42)
+  await frame()
+  const save = await button('Export').boundingBox()
+  await shot('export', save, { x: save.x - 354, y: save.y - 78, width: 464, height: 118 })
+  const download = page.waitForEvent('download')
   await click('Export')
   const mix = await download
   assert.equal(mix.suggestedFilename(), 'First song.wav')
@@ -90,7 +175,21 @@ try {
   const seconds = (wav.length - 44) / wav.readUInt32LE(28)
   assert(seconds >= 16 && seconds < 17)
   assert(wav.subarray(44).some(byte => byte !== 0))
-  console.log('Exported a stereo mix of about 16 seconds.')
+  await press('Escape')
+  await page.touchscreen.tap(350, 120)
+  await frame()
+  const edit = await button('Edit').boundingBox()
+  await shot('touch', edit, { x: edit.x - 10, y: 862, width: 310, height: 38 })
+  for (const file of await readdir(new URL('.', import.meta.url))) {
+    if (!file.endsWith('.md')) continue
+    const text = await readFile(new URL(file, import.meta.url), 'utf8')
+    const images = [...text.matchAll(/^!\[([^\]\n]+)\]\(([^)]+\.png)\)$/gm)]
+    assert(images.length, file + ': add a picture with a description')
+    for (const [, alt, image] of images) {
+      assert(alt.trim() && pictures.has(image), file + ': missing description or picture for ' + image)
+    }
+  }
+  console.log(`Made ${pictures.size} guide pictures and exported a stereo mix of about 16 seconds.`)
 } finally {
   await browser.close()
   server.close()

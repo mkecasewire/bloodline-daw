@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
 import {
   isSafeArchivePath,
+  parseProjectXml,
   readDawproject,
   serializeDawprojectXml,
   serializeMetadataXml,
@@ -316,4 +317,31 @@ test('refuses damaged and hostile archives', async () => {
   for (const [label, blob] of cases) {
     await assert.rejects(() => readDawproject(blob), undefined, `Expected refusal for: ${label}`)
   }
+})
+
+test('automation and effects go through, also when a track is put in and when the effects are in the sound', () => {
+  const xml = `<Project version="1.0"><Structure>
+    <Track id="tr_0" name="Bass"><Channel id="ch_0"><Devices>
+      <Compressor deviceName="A &amp; B" deviceRole="audioFX"><Threshold id="fx_0_0_1" unit="decibel" value="-20"/></Compressor>
+      <Vst3Plugin deviceName="Other" deviceRole="audioFX"/></Devices>
+      <Sends><Send destination="ch_1"><Volume id="send_0_0" unit="linear" value="0.5"/></Send></Sends><Volume id="vol_0" unit="linear" value="1"/></Channel></Track>
+    <Channel id="ch_1" name="Echo" role="effect"><Volume id="vol_1" unit="linear" value="1"/></Channel>
+  </Structure><Arrangement><Lanes timeUnit="beats">
+    ${['vol_0', 'send_0_0', 'fx_0_0_1', 'vol_1', 'nobody'].map((id) => `<Points unit="linear"><Target parameter="${id}"/><RealPoint time="1" value="0.25" interpolation="linear"/></Points>`).join('')}
+  </Lanes></Arrangement></Project>`
+  const { project, leftOut } = parseProjectXml(enc.encode(xml))
+  assert.equal(leftOut.length, 2)
+  const [bass, echo] = project.tracks
+  const again = (tracks) => serializeDawprojectXml({ ...project, tracks })
+  const targets = (text) => [...text.matchAll(/<Target parameter="([^"]+)"/g)].map((m) => m[1])
+
+  // The new track has a copy of the send, whose id may stand only once.
+  const sound = { ...bass, name: 'Sound', ids: undefined, devices: [], lanes: undefined }
+  const beside = again([{ ...bass, sends: [{ ...bass.sends[0], to: 2 }] }, sound, echo])
+  assert.deepEqual(targets(beside), ['vol_0', 'send_0_0', 'fx_0_0_1', 'vol_1'])
+  for (const id of targets(beside)) assert.equal(beside.split(` id="${id}"`).length, 2, id)
+  assert.match(beside, /deviceName="A &amp; B"/)
+  assert.match(beside, /<RealPoint time="1" value="0.25" interpolation="linear"\/>/)
+
+  assert.deepEqual(targets(again([{ ...bass, devices: [] }, echo])), ['vol_0', 'send_0_0', 'vol_1'])
 })

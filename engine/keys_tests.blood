@@ -36,6 +36,17 @@ test "a muted kick ducks the bass from its first frame, however late either of t
     } } }
 }
 
+test "the bus compressor follows a muted kick from its first frame, at every block size" {
+    let words = duck_plan(false, false, false)
+    let own = with_devices(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)]), [(13.0, 1.0, catalog.BUS_GLUE)])
+    own[23] = 0.0
+    own[34] = words[34]
+    let (l, _) = render(mut duck_engine(own), 6000, 128)
+    for i in 40..1000u64 { assert near(l[i], 0.5) }
+    assert l[1000] < l[999] && l[3500] < 0.4 && l[3999] < l[5500]
+    for block in [7u64, 64, 4096] { assert render(mut duck_engine(own), 6000, block).0 == l }
+}
+
 test "a key reaches the main track, and comes from groups and returns" {
     // The kick plays into a group, sends to a return, and the compressor is on the main track.
     for key in 0..3u64 {

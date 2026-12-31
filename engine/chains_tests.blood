@@ -1,0 +1,71 @@
+/// The ready chains of effects, each on a built-in sound that suits it.
+namespace engine
+
+priv const CHAIN_RATE: f32 = 48_000.0
+priv const CHAIN_S: f64 = 2.0
+
+// Two seconds of an instrument with one of its sounds, or of a loop.
+priv fn source_for(group: str) -> (Vec<f32>, Vec<f32>) {
+    if group is "Drums" | "Special" | "Main" {
+        let left = Vec.filled<f32>((CHAIN_S * 48_000.0).to_u64(), 0.0)
+        let right = left.clone()
+        for id in if group == "Drums" { ["attic-drums"].to_vec() } else { ["harbour-drums", "harbour-bass", "harbour-chords"].to_vec() } {
+            let .Some(a) = sounds.render(id, 112.0, 48_000.0) else { assert false; return (left, right) }
+            for i in 0..left.len() {
+                left[i] += a.left[i]
+                right[i] += if a.right.is_empty() { a.left[i] } else { a.right[i] }
+            }
+        }
+        return (left, right)
+    }
+    let (kind, sound, keys) = match group {
+        "Voice" => (catalog.WAVETABLE, 19u32, [57u32, 60, 62, 64])
+        "Bass" => (catalog.SYNTH, 0u32, [33u32, 33, 40, 36])
+        "Guitar" => (catalog.STRINGS, 1u32, [52u32, 59, 64, 67])
+        _ => (catalog.PIANO, 1u32, [52u32, 59, 64, 67])
+    }
+    let words = with_devices(with_notes(plan([1.0], []), [note(i * 4000, i * 4000 + 3600, keys[i]) for i in 0..4]), [(9.0, 0.0, kind)])
+    let values = if catalog.preset(kind, sound) is .Some(p) { p.values.clone() } else { [] }
+    for i in 0..values.len() { words[settings_at(1) + i] = values[i] }
+    let .Some(e) = Engine.new(CHAIN_RATE) else { assert false; return ([], []) }
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, (CHAIN_S * 48_000.0).to_u64(), 512)
+}
+
+priv fn loudness_of(left: [f32], right: [f32]) -> f64 {
+    let .Some(m) = meter.Meter.new(CHAIN_RATE) else { assert false; return 0.0 }
+    for i in 0..left.len() / 480 { assert m.feed(left[i * 480..(i + 1) * 480], right[i * 480..(i + 1) * 480]) }
+    m.read().integrated_lufs.to_f64()
+}
+
+// What comes out of the engine with a chain on the track, or on Main.
+priv fn through(c: catalog.Chain, left: [f32], right: [f32]) -> (Vec<f32>, Vec<f32>) {
+    let .Some(e) = Engine.new(CHAIN_RATE) else { assert false; return ([], []) }
+    assert e.begin_sample(1, 2, left.len().to_u32()) && e.write_sample(1, 0, 0, left) && e.write_sample(1, 1, 0, right)
+    let owner = if c.group == "Main" { 1.0f64 } else { 0.0 }
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, CHAIN_S * RATE)]), [(10.0 + i.to_f64(), owner, c.effects[i].kind) for i in 0..c.effects.len()])
+    let at = settings_at(c.effects.len())
+    for x in c.effects { for value in x.values { words[at] = value; at += 1 } }
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, left.len(), 512)
+}
+
+test "no ready chain makes a usual recording more than 3 dB louder, and none on Main goes over -1 dBFS" {
+    for group in catalog.CHAIN_GROUPS {
+        let (left, right) = source_for(group)
+        let dry = loudness_of(left, right)
+        // From a quiet recording to a loud one.
+        for level in [-26.0f64, -14.0] {
+            let gain = std.f64.pow(10.0, (level - dry) / 20.0).to_f32()
+            let (l, r) = ([x * gain for x in left], [x * gain for x in right])
+            for index in 0..catalog.CHAIN_COUNT {
+                let .Some(c) = catalog.chain(index) else { assert false; return }
+                if c.group != group { continue }
+                let (a, b) = through(c, l, r)
+                let now = loudness_of(a, b)
+                assert now <= level + 3.0 && now >= level - 16.0
+                if group == "Main" { assert std.num.max(loudest(a), loudest(b)) <= 0.8913 }
+            }
+        }
+    }
+}

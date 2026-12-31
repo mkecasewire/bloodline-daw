@@ -1,0 +1,144 @@
+/// Follow the chords: has every note fit the chord that the song has there, or its key where it has no chord.
+///
+/// What the song has comes as a course with the number `SONG_HARMONY`. Its values are made by `harmony` and hold until the next point.
+namespace notefx
+
+/// The number of the course that tells `FollowChords` the chords and the key of the song. It is no setting.
+pub const SONG_HARMONY: u32 = 1000
+/// Above every value of that course.
+priv const HARMONIES: f64 = 68_719_476_736.0
+
+/// What the song has at a place. `chord` and `scale` hold a bit for each pitch class, C = 1, and 0 stands for none. The others are
+/// pitch classes, C = 0.
+@derive(Copy, Eq, Show)
+pub struct Harmony { pub chord: u32 = 0, pub root: u32 = 0, pub bass: u32 = 0, pub scale: u32 = 0, pub tonic: u32 = 0 }
+
+/// One number for it, as a value of the course.
+pub fn Harmony.word(h: Harmony) -> f64 {
+    ((h.chord & 0xfff).to_u64() | (h.root & 15).to_u64() << 12 | (h.bass & 15).to_u64() << 16 | (h.scale & 0xfff).to_u64() << 20 | (h.tonic & 15).to_u64() << 32).to_f64()
+}
+
+/// The pitch classes of a scale as bits, C = 1. `scale` is a place in `SCALE_NAMES`.
+pub fn scale_bits(tonic: u32, scale: u32) -> u32 {
+    if tonic > 11 || scale.to_u64() >= SCALES.len { return 0 }
+    round_octave(SCALES[scale.to_u64()] << tonic)
+}
+
+priv fn harmony_of(word: u64) -> Harmony {
+    Harmony {
+        chord: part_of(word, 0, 0xfff), root: part_of(word, 12, 15) % 12, bass: part_of(word, 16, 15) % 12, scale: part_of(word, 20, 0xfff)
+        tonic: part_of(word, 32, 15) % 12
+    }
+}
+
+priv fn part_of(word: u64, from: u32, mask: u64) -> u32 { ((word >> from) & mask).to_u32() }
+
+priv fn round_octave(bits: u32) -> u32 { (bits | bits >> 12) & 0xfff }
+
+priv fn has_class(bits: u32, pitch: i64) -> bool { (bits >> ((pitch + 24) % 12).to_u32()) & 1 == 1 }
+
+// The nearest key among some pitch classes, the lower one of two that are as near.
+priv fn nearest_of(bits: u32, pitch: i64) -> i64 {
+    for away in 0..12i64 {
+        if pitch - away >= 0 && pitch - away <= 127 && has_class(bits, pitch - away) { return pitch - away }
+        if pitch + away >= 0 && pitch + away <= 127 && has_class(bits, pitch + away) { return pitch + away }
+    }
+    std.num.max(0, std.num.min(127, pitch))
+}
+
+// The scale over a chord: that of the key, or without one a common scale on the root. A note of the chord beside it pushes out its
+// neighbours that are not in the chord.
+priv fn scale_over(h: Harmony) -> u32 {
+    if h.chord == 0 { return h.scale }
+    let from_root = round_octave(h.chord << (12 - h.root))
+    let scale = if h.scale != 0 { h.scale } else {
+        // Locrian, natural minor, Mixolydian and major.
+        scale_bits(h.root, if has_class(from_root, 3) && !has_class(from_root, 4) { if has_class(from_root, 6) && !has_class(from_root, 7) { 8 } else { 1 } }
+            else if has_class(from_root, 10) { 7 } else { 0 })
+    }
+    let out = h.chord
+    for i in 0..12i64 {
+        if !has_class(scale, i) { continue }
+        let pushed = false
+        for beside in [i - 1, i + 1] { if has_class(h.chord, beside) && !has_class(scale, beside) { pushed = true } }
+        if !pushed { out |= 1u32 << i.to_u32() }
+    }
+    out
+}
+
+// Whether the values of a course can be those of `harmony`.
+fn valid_harmony(points: [(f64, f64)]) -> bool { !(points.any({ p => !(p.1 >= 0.0 && p.1 < HARMONIES && std.f64.floor(p.1) == p.1) })) }
+
+// The place of the last harmony at or before a time on the clock, and 0 before the first.
+priv fn Effect.harmony_at(e: Effect, time: f64) -> u64 {
+    let beat = time + e.origin + ROUNDING
+    let lo: u64 = 0
+    let hi = e.song.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if e.song[mid].0 <= beat { lo = mid + 1 } else { hi = mid }
+    }
+    std.num.max(lo, 1) - 1
+}
+
+/// Finds the harmony where the block begins, also after a jump or another chord. `next_harmony` then says whether it is new.
+fn Effect.find_harmony(mut e: Effect) { if e.kind == .FollowChords { e.song_at = e.harmony_at(e.clock) } }
+
+priv fn Effect.present_harmony(e: Effect) -> u64 { if e.song.is_empty() { 0 } else { e.song[e.song_at].1 } }
+
+/// The frame of the next change of harmony. While the song stands there is none after the first.
+fn Effect.next_harmony(e: Effect, frames: u64) -> u64 {
+    if e.kind != .FollowChords { return frames }
+    if e.present_harmony() != e.harmony { return 0 }
+    if !e.playing || e.song_at + 1 >= e.song.len() { return frames }
+    e.frame_of(e.song[e.song_at + 1].0 - e.origin, frames)
+}
+
+/// Makes that change.
+fn Effect.pass_harmony(mut e: Effect, frame: u64) {
+    if e.present_harmony() == e.harmony { e.song_at += 1 }
+    e.change_harmony(frame)
+}
+
+// Takes the harmony at `song_at`, and the notes that are held along with it.
+priv fn Effect.change_harmony(mut e: Effect, frame: u64) {
+    let word = e.present_harmony()
+    if word == e.harmony { return }
+    e.harmony = word
+    e.refresh(e.clock + frame.to_f64() * e.speed)
+    if e.value(catalog.FOLLOW_HELD) == 0.0 || e.value(catalog.FOLLOW_TO) == 2.0 { return }
+    // All end before the first begins, because one may take the pitch of another.
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || !v.sounding || v.key == NO_KEY { continue }
+        let (pitch, _) = e.fitting(v.key)
+        if pitch == v.pitch { continue }
+        e.stop_voice(i, frame)
+        e.voices[i] = Voice { used: true, sounding: false, pitch, ..v }
+    }
+    for i in 0..VOICES { if e.voices[i].used && !e.voices[i].sounding { e.start_voice(i, frame) } }
+}
+
+// Where a key goes, and whether it fits as it is.
+priv fn Effect.fitting(e: Effect, key: u32) -> (u32, bool) {
+    let h = harmony_of(e.harmony)
+    if h.chord == 0 && h.scale == 0 { return (key, true) }
+    let pitch = key.to_i64()
+    if e.value(catalog.FOLLOW_FROM_C) == 1.0 {
+        // The short way, and back into the keyboard at its ends.
+        let up = if h.chord != 0 { h.root } else { h.tonic }.to_i64()
+        pitch += if up > 6 { up - 12 } else { up }
+        if pitch < 0 { pitch += 12 } else if pitch > 127 { pitch -= 12 }
+    }
+    if h.chord != 0 && key.to_f64() < e.value(catalog.FOLLOW_BASS) { return (nearest_of(1u32 << h.bass, pitch).to_u32(), true) }
+    let to = e.value(catalog.FOLLOW_TO)
+    let fits = if to == 1.0 { scale_over(h) } else if h.chord != 0 { h.chord } else { h.scale }
+    if to == 2.0 { (pitch.to_u32(), has_class(fits, pitch)) } else { (nearest_of(fits, pitch).to_u32(), true) }
+}
+
+/// Starts the note of a key.
+fn Effect.press_fitting(mut e: Effect, v: Voice, frame: u64) {
+    let (pitch, fits) = e.fitting(v.pitch)
+    let velocity = if fits { v.velocity } else { v.velocity * e.value(catalog.FOLLOW_OTHERS) / 100.0 }
+    if fits || velocity >= SOFTEST { e.add(Voice { pitch, velocity, ..v }, frame) }
+}

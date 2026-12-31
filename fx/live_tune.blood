@@ -1,0 +1,528 @@
+/// Corrects a voice while it is sung.
+///
+/// The pitch is the distance at which the last 21 ms repeat themselves best: the difference of the sound and its past,
+/// squared and divided by the level of both (after de Cheveigne and Kawahara, "YIN", 2002). It is counted at a low rate in short
+/// parts that are added up, so that each frame costs about the same, and measured again at the full rate for each piece.
+///
+/// The voice is made of pieces of two periods, joined at the new period (TD-PSOLA, Moulines and Charpentier 1990), which
+/// leaves the formants where they are. A piece is heard as its frames arrive, not once all of it is there, so nothing has to
+/// wait: a sound without a pitch passes in the same frame, bit for bit, and a sung note comes at most about a period later. That
+/// period is the one that a higher note repeats or a lower one leaves out.
+namespace fx
+
+/// The rate at which the pitch is looked for.
+priv const LT_SLOW_RATE: f64 = 8000.0
+priv const LT_LOWEST_HZ: f64 = 66.0
+priv const LT_HIGHEST_HZ: f64 = 1060.0
+/// Repeats are looked for up to here, so that a higher sound is not taken for one of its undertones.
+priv const LT_SEARCH_HZ: f64 = 2100.0
+/// A period and the time over which it is compared are this long together.
+priv const LT_SPAN_S: f64 = 0.021
+/// Length of a part of the sums.
+priv const LT_HOP_S: f64 = 0.001
+/// Overtones above this are too quick for the distances between two slow frames.
+priv const LT_TOP_HZ: f64 = 1500.0
+/// S sounds are mostly above this.
+priv const LT_HISS_HZ: f64 = 4500.0
+/// How unlike its past a voice may be when it begins and while it goes on, from 0 to about 1 for noise.
+priv const LT_BEGIN: f64 = 0.15
+priv const LT_GO_ON: f64 = 0.4
+/// Parts without a pitch before the voice counts as ended, and parts before a leap is believed while the old pitch fits too.
+priv const LT_PATIENCE: u64 = 6
+priv const LT_LEAP: u64 = 3
+/// What is left of the energies with each part, so that the quiet between two beats of a low voice is no hiss.
+priv const LT_FORGET: f64 = 0.88
+/// After a pause this long a voice begins anew.
+priv const LT_PAUSE_S: f64 = 0.15
+priv const LT_FADE_S: f64 = 0.004
+/// Vibrato is what moves around a mean over this time. A move of more than `LT_NEW_NOTE` semitones begins a new note.
+priv const LT_MEAN_S: f64 = 0.12
+priv const LT_NEW_NOTE: f64 = 0.8
+/// How much nearer another note must be before it is taken, in semitones, and how long a note must have lasted for that: its
+/// first pitch is not exact yet.
+priv const LT_STAY: f64 = 0.2
+priv const LT_SETTLED_S: f64 = 0.05
+/// The farthest correction in semitones.
+priv const LT_FARTHEST: f64 = 7.0
+/// Places between two frames for reading, and the frames that are read for each.
+priv const LT_FINE: u64 = 512
+priv const LT_TAPS: u64 = 8
+/// The nearest that a piece may come to the newest frame.
+priv const LT_NEAREST: f64 = 5.0
+
+/// A piece of the voice: `from` in the input is heard at `at`, and the frames around it `speed` times as fast.
+@derive(Copy)
+priv struct Piece {
+    at: f64 = 0.0
+    from: f64 = 0.0
+    speed: f64 = 1.0
+}
+
+priv struct LiveTune {
+    rate: f64
+    // Settings.
+    key: u32 = 0
+    scale: u32 = 0
+    own: u32 = 0
+    notes: u32 = 0
+    speed: f64 = 0.0
+    amount: f64 = 0.0
+    leave: f64 = 0.0
+    vibrato: f64 = 0.0
+    formants: f64 = 1.0
+    mix: Glide = Glide {}
+    /// The last frames, and what is left of them for finding the pitch. The lengths are a power of two.
+    line_l: Vec<f32>
+    line_r: Vec<f32>
+    low: Vec<f32>
+    /// Counts frames. It starts one ring late, so that no place in the past is below 0.
+    now: u64
+    cuts: [Svf64; 3]
+    hiss: Svf64
+    kernel: Vec<f32>
+    // Finding the pitch. `slow` is `low` at the slow rate.
+    every: u64
+    skip: u64 = 0
+    slow: Vec<f32>
+    slow_at: u64 = 0
+    hop: u64
+    part: u64 = 0
+    parts: u64
+    /// One row for each part and one number in it for each distance: the squared differences, and the levels.
+    apart: Vec<f32>
+    level: Vec<f32>
+    likeness: Vec<f64>
+    /// Energy above `LT_HISS_HZ` and of `low` in the last parts, the newest counting most.
+    high_sum: f64 = 0.0
+    low_sum: f64 = 0.0
+    // What was found.
+    voiced: bool = false
+    period: f64 = 0.0
+    bad: u64 = 0
+    leap: u64 = 0
+    /// Parts since the last voiced one, and how many of them make a long pause.
+    pause: u64
+    long: u64
+    // The correction, in semitones.
+    mean: f64 = 0.0
+    note: Option<f64> = .None
+    /// Seconds since the voice came to this note.
+    held: f64 = 0.0
+    shift: f64 = 0.0
+    // Joining. `wet` goes from 0 to 1 while pieces are heard.
+    running: bool = false
+    wet: f64 = 0.0
+    old: Piece = Piece {}
+    new: Piece = Piece {}
+}
+
+priv fn new_live_tune(rate: f64) -> LiveTune {
+    let every = std.num.max(1, std.f64.floor(rate / LT_SLOW_RATE).to_u64())
+    let slow = rate / every.to_f64()
+    let hop = std.num.max(1, frames_in(LT_HOP_S, slow))
+    let far = std.f64.ceil(slow / LT_LOWEST_HZ).to_u64() + 2
+    let parts = std.f64.ceil(LT_SPAN_S * slow / hop.to_f64()).to_u64()
+    let size = pow2_ring_cap(frames_in(0.12, rate))
+    let slow_size = pow2_ring_cap(far + 2 * hop)
+    let cuts = [svf64_new(); 3]
+    svf64_tune(mut cuts[0], rate, 45.0, 0.7071)
+    // A fourth-order high cut in two halves.
+    svf64_tune(mut cuts[1], rate, std.f64.min(LT_TOP_HZ, 0.3 * rate), 0.5412)
+    svf64_tune(mut cuts[2], rate, std.f64.min(LT_TOP_HZ, 0.3 * rate), 1.3066)
+    let hiss = svf64_new()
+    svf64_tune(mut hiss, rate, std.f64.min(LT_HISS_HZ, 0.4 * rate), 0.7071)
+    LiveTune {
+        rate
+        line_l: Vec.filled(size, 0.0)
+        line_r: Vec.filled(size, 0.0)
+        low: Vec.filled(size, 0.0)
+        now: size
+        cuts
+        hiss
+        kernel: live_tune_kernel()
+        every
+        slow: Vec.filled(slow_size, 0.0)
+        slow_at: slow_size
+        hop
+        parts
+        apart: Vec.filled(parts * far, 0.0)
+        level: Vec.filled(parts * far, 0.0)
+        likeness: Vec.filled(far, 1.0)
+        pause: frames_in(LT_PAUSE_S, slow) / hop
+        long: frames_in(LT_PAUSE_S, slow) / hop
+    }
+}
+
+/// A windowed sinc for each place between two frames. The frame itself is read exactly.
+priv fn live_tune_kernel() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity((LT_FINE + 1) * LT_TAPS)
+    for place in 0..=LT_FINE {
+        let row: [f64; 8] = [0.0; 8]
+        let sum: f64 = 0.0
+        for k in 0..LT_TAPS {
+            let x = k.to_f64() - 3.0 - place.to_f64() / LT_FINE.to_f64()
+            let edge = std.f64.cos(PI_F64 * x / 8.5)
+            row[k] = if std.f64.abs(x) < 1.0e-9 { 1.0 } else if place == 0 || place == LT_FINE { 0.0 }
+                else { std.f64.sin(PI_F64 * x) / (PI_F64 * x) * edge * edge }
+            sum += row[k]
+        }
+        for k in 0..LT_TAPS { out.push((row[k] / sum).to_f32()) }
+    }
+    out
+}
+
+priv fn live_tune_set(mut u: LiveTune, index: u32, value: f64, snap: bool) {
+    match index {
+        catalog.TUNE_KEY => { u.key = value.to_u32() }
+        catalog.TUNE_SCALE => { u.scale = value.to_u32() }
+        catalog.TUNE_SPEED => { u.speed = value / 1000.0 }
+        catalog.TUNE_AMOUNT => { u.amount = value / 100.0 }
+        catalog.TUNE_LEAVE => { u.leave = value / 100.0 }
+        catalog.TUNE_VIBRATO => { u.vibrato = value / 100.0 }
+        catalog.TUNE_FORMANTS => { u.formants = if value == 0.0 { 1.0 } else { std.f64.exp2(value / 12.0) } }
+        catalog.TUNE_MIX => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+        _ => {
+            let bit = 1u32 << (index - catalog.TUNE_NOTES)
+            u.own = if value != 0.0 { u.own | bit } else { u.own & (4095u32 ^ bit) }
+        }
+    }
+    u.notes = if u.scale == catalog.TUNE_OWN { u.own } else { catalog.tune_notes(u.key, u.scale) }
+}
+
+priv fn live_tune_reset(mut u: LiveTune) {
+    glide_to(mut u.mix, u.mix.target, 0)
+    std.slice.fill(mut u.line_l, 0.0)
+    std.slice.fill(mut u.line_r, 0.0)
+    std.slice.fill(mut u.low, 0.0)
+    std.slice.fill(mut u.slow, 0.0)
+    std.slice.fill(mut u.apart, 0.0)
+    std.slice.fill(mut u.level, 0.0)
+    for f in mut u.cuts { svf64_reset(mut f) }
+    svf64_reset(mut u.hiss)
+    u.now = u.line_l.len()
+    u.skip = 0
+    u.slow_at = u.slow.len()
+    u.part = 0
+    u.high_sum = 0.0
+    u.low_sum = 0.0
+    u.voiced = false
+    u.period = 0.0
+    u.bad = 0
+    u.leap = 0
+    u.pause = u.long
+    u.mean = 0.0
+    u.note = .None
+    u.held = 0.0
+    u.shift = 0.0
+    u.running = false
+    u.wet = 0.0
+    u.old = Piece {}
+    u.new = Piece {}
+}
+
+/// Adds the newest part to the sums.
+priv fn count_part(mut u: LiveTune) {
+    let far = u.likeness.len()
+    let mask = u.slow.len() - 1
+    let row = u.part * far
+    for lag in 1..far {
+        let apart: f32 = 0.0
+        let level: f32 = 0.0
+        for i in u.slow_at - u.hop..u.slow_at {
+            let a = u.slow[i & mask]
+            let b = u.slow[(i - lag) & mask]
+            apart += (a - b) * (a - b)
+            level += a * a + b * b
+        }
+        u.apart[row + lag] = apart
+        u.level[row + lag] = level
+    }
+    u.part = if u.part + 1 == u.parts { 0 } else { u.part + 1 }
+}
+
+/// How unlike the last frames are to those this many slow frames before, between two whole numbers too.
+priv fn unlike(u: LiveTune, lag: f64) -> f64 {
+    let i = std.f64.floor(lag).to_u64()
+    if i < 1 || i + 1 >= u.likeness.len() { return 1.0 }
+    let share = lag - i.to_f64()
+    u.likeness[i] * (1.0 - share) + u.likeness[i + 1] * share
+}
+
+/// The lowest point of a curve through three neighbours, counted from the middle one.
+priv fn dip(a: f64, b: f64, c: f64) -> f64 {
+    let bend = a - 2.0 * b + c
+    if bend <= 0.0 { 0.0 } else { std.num.clamp(0.5 * (a - c) / bend, -0.5, 0.5) }
+}
+
+/// Looks for the pitch in what the sums hold now. The period in slow frames, or 0, and how unlike its past the sound is there.
+priv fn find_period(mut u: LiveTune) -> (f64, f64) {
+    let far = u.likeness.len()
+    let slow = u.rate / u.every.to_f64()
+    let span = LT_SPAN_S * slow
+    let period = u.period / u.every.to_f64()
+    let best: f64 = 1.0
+    for lag in 1..far {
+        // The shorter the period, the longer it is compared. In a low voice the formants ring between two beats of the
+        // vocal cords like a high note, and only a long comparison meets the next beat.
+        let time = span - lag.to_f64()
+        // Once a voice sounds there is time to look at a whole period of it, or noise between two beats would end it.
+        if u.voiced && std.f64.abs(lag.to_f64() - period) < 0.2 * period { time = std.f64.max(time, 1.25 * period) }
+        let rows = std.num.clamp(std.f64.floor(time / u.hop.to_f64()).to_u64(), 1, u.parts)
+        let apart: f64 = 0.0
+        let level: f64 = 0.0
+        let row = u.part
+        for _ in 0..rows {
+            row = if row == 0 { u.parts - 1 } else { row - 1 }
+            apart += u.apart[row * far + lag].to_f64()
+            level += u.level[row * far + lag].to_f64()
+        }
+        // Nothing below -90 dB is sung.
+        u.likeness[lag] = if level > 1.0e-9 * rows.to_f64() * u.hop.to_f64() { apart / level } else { 1.0 }
+    }
+    let from = std.num.max(1, std.f64.floor(slow / LT_SEARCH_HZ).to_u64())
+    let risen = false
+    let first = 0u64
+    // The first dip that is about as deep as the deepest: the others are undertones.
+    for pass in 0..2 {
+        risen = false
+        for lag in from + 1..far - 1 {
+            let x = u.likeness[lag]
+            if u.likeness[lag - 1] > 0.3 { risen = true }
+            if !risen || x > u.likeness[lag - 1] || x >= u.likeness[lag + 1] { continue }
+            if pass == 0 { best = std.f64.min(best, x) } else if x <= best + 0.06 { first = lag; break }
+        }
+    }
+    if first == 0 { return (0.0, 1.0) }
+    let (a, b, c) = (u.likeness[first - 1], u.likeness[first], u.likeness[first + 1])
+    let off = dip(a, b, c)
+    let found = first.to_f64() + off
+    if found < slow / LT_HIGHEST_HZ || found > slow / LT_LOWEST_HZ { (0.0, 1.0) } else { (found, b - 0.25 * (a - c) * off) }
+}
+
+/// Decides after each part whether a voice sounds, and with which period.
+priv fn listen(mut u: LiveTune) {
+    count_part(mut u)
+    let (found, depth) = find_period(mut u)
+    let every = u.every.to_f64()
+    let hissing = u.high_sum > u.low_sum
+    u.high_sum = settle_f64(u.high_sum * LT_FORGET)
+    u.low_sum = settle_f64(u.low_sum * LT_FORGET)
+    if !u.voiced {
+        u.pause += 1
+        if hissing || depth > LT_BEGIN { return }
+        u.voiced = true
+        u.period = found * every
+        u.bad = 0
+        u.leap = 0
+        return
+    }
+    if hissing || depth > LT_GO_ON {
+        u.bad += if hissing { 3u64 } else { 1u64 }
+        if u.bad >= LT_PATIENCE { u.voiced = false; u.pause = 0 }
+        return
+    }
+    let ratio = found * every / u.period
+    if (ratio < 0.8 || ratio > 1.25) && u.leap < LT_LEAP && unlike(u, u.period / every) < LT_BEGIN {
+        u.leap += 1
+        return
+    }
+    u.bad = 0
+    u.leap = 0
+    u.period = found * every
+}
+
+/// How far apart the newest frames and those `lag` before them are, over `count` slow frames.
+priv fn apart_at(u: LiveTune, count: u64, lag: u64) -> f64 {
+    let mask = u.low.len() - 1
+    let sum: f64 = 0.0
+    for i in 0..count {
+        let at = u.now - i * u.every
+        let x = (u.low[at & mask] - u.low[(at - lag) & mask]).to_f64()
+        sum += x * x
+    }
+    sum
+}
+
+/// Measures the period again with the newest frames at the full rate.
+priv fn refine(u: LiveTune) -> f64 {
+    let span = std.num.max(u.period, 0.005 * u.rate)
+    let count = std.f64.ceil(span / u.every.to_f64()).to_u64()
+    let reach = u.every / 2 + 2
+    let middle = std.f64.round(u.period).to_u64()
+    if middle <= reach { return u.period }
+    let before = apart_at(u, count, middle - reach)
+    let x = apart_at(u, count, middle - reach + 1)
+    for lag in middle - reach + 1..middle + reach {
+        let after = apart_at(u, count, lag + 1)
+        if x <= before && x < after { return lag.to_f64() + dip(before, x, after) }
+        before = x
+        x = after
+    }
+    u.period
+}
+
+/// The allowed note nearest to a pitch, or none if there is none.
+priv fn nearest_note(notes: u32, pitch: f64) -> Option<f64> {
+    if notes == 0 { return .None }
+    let middle = std.f64.round(pitch)
+    let best: Option<f64> = .None
+    for i in 0..13u64 {
+        let note = middle + i.to_f64() - 6.0
+        let class = std.f64.rem_euclid(note, 12.0).to_u32()
+        if (notes >> class) & 1 == 0 { continue }
+        if best is .Some(b) && std.f64.abs(b - pitch) <= std.f64.abs(note - pitch) { continue }
+        best = .Some(note)
+    }
+    best
+}
+
+/// Moves the correction on by `seconds` for a voice at this period.
+priv fn correct(mut u: LiveTune, period: f64, seconds: f64) {
+    let pitch = 69.0 + 12.0 * std.f64.log2(u.rate / (440.0 * period))
+    u.held += seconds
+    if std.f64.abs(pitch - u.mean) > LT_NEW_NOTE { u.mean = pitch; u.held = 0.0 } else { u.mean += (pitch - u.mean) * (1.0 - std.f64.exp(-seconds / LT_MEAN_S)) }
+    // Without what stays of the vibrato.
+    let sung = pitch + u.vibrato * (u.mean - pitch)
+    let near = nearest_note(u.notes, sung)
+    if near is .Some(n) {
+        let stays = u.held > LT_SETTLED_S && u.note is .Some(old) && nearest_note(u.notes, old) == .Some(old) && std.f64.abs(old - sung) < std.f64.abs(n - sung) + LT_STAY
+        if !stays { u.note = near }
+    } else { u.note = .None }
+    let off = if u.note is .Some(n) { n - sung } else { 0.0 }
+    if u.leave > 0.0 {
+        // Comes in over a tenth of a semitone, so that a voice at the edge does not flutter.
+        off *= std.num.clamp((std.f64.abs(off) - u.leave) / 0.1, 0.0, 1.0)
+    }
+    let want = std.num.clamp(off * u.amount, -LT_FARTHEST, LT_FARTHEST)
+    u.shift = if u.speed <= 0.0 { want } else { want + (u.shift - want) * std.f64.exp(-seconds / u.speed) }
+}
+
+/// Where the beat of the vocal cords lies before the newest frame, as a part of the period, or none if the sound has no beats.
+priv fn beat_of_voice(u: LiveTune, period: f64) -> Option<f64> {
+    let mask = u.low.len() - 1
+    let count = std.f64.floor(period / u.every.to_f64()).to_u64()
+    if count < 6 { return .None }
+    let (step_sin, step_cos) = std.f64.sin_cos(TAU_F64 / count.to_f64())
+    let (sin, cos) = (0.0f64, 1.0f64)
+    let (a, b, all) = (0.0f64, 0.0f64, 1.0e-30f64)
+    for i in 0..count {
+        let x = u.low[(u.now - (i.to_f64() * period / count.to_f64()).to_u64()) & mask].to_f64()
+        a += x * x * sin
+        b += x * x * cos
+        all += x * x
+        let next = sin * step_cos + cos * step_sin
+        cos = cos * step_cos - sin * step_sin
+        sin = next
+    }
+    if std.f64.hypot(a, b) < 0.1 * all { return .None }
+    .Some(std.f64.atan2(a, b) / TAU_F64)
+}
+
+/// Chooses the piece after `new`: one new period later, and the newest whole number of old periods on that has arrived.
+priv fn next_piece(mut u: LiveTune) {
+    let last = u.new
+    let now = u.now.to_f64()
+    let period = if u.voiced { refine(u) } else { u.period }
+    if u.voiced { correct(mut u, period, (last.at - u.old.at) / u.rate) }
+    let step = period * std.f64.exp2(-u.shift / 12.0)
+    let late = last.at - last.from + step
+    // A piece that is read faster must have more of it there already.
+    let least = LT_NEAREST + 1.3 * step * std.f64.abs(u.formants - 1.0)
+    let whole: f64 = 1.0
+    if late - period < least || late - period > least + 1.3 * period { whole = std.f64.floor((late - least) / period) }
+    let from = last.from + whole * period
+    let at = last.at + step
+    if beat_of_voice(u, period) is .Some(place) {
+        // Moves the middle of the pieces to the beats, a little with each piece. Both sides move, so the pitch stays.
+        let off = now / period - place - from / period
+        let by = std.num.clamp(off - std.f64.round(off), -0.1, 0.1) * period
+        from += by
+        at += by
+    }
+    u.old = last
+    u.new = Piece { at, from, speed: u.formants }
+}
+
+/// The frame of the input that a piece plays now, as a whole frame and the row of the kernel.
+@inline
+priv fn place_of(p: Piece, now: f64) -> (u64, u64) {
+    let at = std.num.min(p.from + p.speed * (now - p.at), now)
+    let whole = std.f64.floor(at)
+    (whole.to_u64() - 3, std.f64.floor((at - whole) * LT_FINE.to_f64() + 0.5).to_u64() * LT_TAPS)
+}
+
+@inline
+priv fn read_line(line: Vec<f32>, kernel: Vec<f32>, first: u64, row: u64) -> f64 {
+    let mask = line.len() - 1
+    let sum: f32 = 0.0
+    for k in 0..LT_TAPS { sum += line[(first + k) & mask] * kernel[row + k] }
+    sum.to_f64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn live_tune_process(mut u: LiveTune, mut left: [f32], mut right: [f32]) {
+    let mask = u.line_l.len() - 1
+    let slow_mask = u.slow.len() - 1
+    let fade = 1.0 / (LT_FADE_S * u.rate)
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let mix = glide_next(mut u.mix)
+        let l = within(left[i], LOUDEST)
+        let r = within(right[i], LOUDEST)
+        u.now += 1
+        let at = u.now & mask
+        u.line_l[at] = l
+        u.line_r[at] = r
+        let input = 0.5 * (l.to_f64() + r.to_f64())
+        let (_, _, above) = svf64_step(mut u.cuts[0], input)
+        let (first, _, _) = svf64_step(mut u.cuts[1], above)
+        let (low, _, _) = svf64_step(mut u.cuts[2], first)
+        let (_, _, high) = svf64_step(mut u.hiss, input)
+        u.low[at] = low.to_f32()
+        u.low_sum += low * low
+        u.high_sum += high * high
+        u.skip += 1
+        if u.skip == u.every {
+            u.skip = 0
+            u.slow[u.slow_at & slow_mask] = low.to_f32()
+            u.slow_at += 1
+            if u.slow_at % u.hop == 0 { listen(mut u) }
+        }
+        if u.now % 64 == 0 {
+            for f in mut u.cuts { svf64_flush(mut f) }
+            svf64_flush(mut u.hiss)
+        }
+
+        let now = u.now.to_f64()
+        if u.voiced && !u.running {
+            // The first piece is the input itself, so the change to it cannot be heard.
+            if u.pause >= u.long {
+                u.shift = 0.0
+                u.note = .None
+            }
+            u.mean = 0.0
+            u.running = true
+            u.wet = 1.0
+            u.old = Piece { at: now - u.period, from: now - u.period }
+            u.new = Piece { at: now, from: now }
+            next_piece(mut u)
+        }
+        if !u.running { continue }
+        if now >= u.new.at { next_piece(mut u) }
+        u.wet = std.num.clamp(u.wet + if u.voiced { fade } else { -fade }, 0.0, 1.0)
+        if u.wet == 0.0 {
+            u.running = false
+            continue
+        }
+        let share = u.wet * mix
+        if share == 0.0 { continue }
+        let x = std.num.clamp((now - u.old.at) / (u.new.at - u.old.at), 0.0, 1.0)
+        let blend = x * x * (3.0 - 2.0 * x)
+        let (a, a_row) = place_of(u.old, now)
+        let (b, b_row) = place_of(u.new, now)
+        let wet_l = read_line(u.line_l, u.kernel, a, a_row) * (1.0 - blend) + read_line(u.line_l, u.kernel, b, b_row) * blend
+        let wet_r = read_line(u.line_r, u.kernel, a, a_row) * (1.0 - blend) + read_line(u.line_r, u.kernel, b, b_row) * blend
+        left[i] = std.num.clamp(left[i].to_f64() * (1.0 - share) + settle_f64(wet_l * share), -limit, limit).to_f32()
+        right[i] = std.num.clamp(right[i].to_f64() * (1.0 - share) + settle_f64(wet_r * share), -limit, limit).to_f32()
+    }
+}

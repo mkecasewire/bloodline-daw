@@ -56,13 +56,10 @@ pub fn draw_spectrum_view(mut v: ui.View<Msg>, m: Model) {
         v.decorative()
         v.stack("body", ui.Box { w: px(w), h: px(SPECTRUM_H) }) { mut v =>
             paint_dashes(mut v, (m.marker - c.start) * m.detail_zoom(c), w, 0.0, SPECTRUM_H)
-            let a = c.fade_in / c.dur * w
-            let b = (1.0 - c.fade_out / c.dur) * w
-            v.canvas_static("fades", ui.Size { w: w.to_f32(), h: SPECTRUM_H.to_f32() }, |mut ctx| {
-                let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }
-                if a > 0.0 { ctx.line(ui.canvas.Pt.new(0.5, SPECTRUM_H.to_f32()), ui.canvas.Pt.new(a.to_f32(), 1.0), pen) }
-                if b < w { ctx.line(ui.canvas.Pt.new(b.to_f32(), 1.0), ui.canvas.Pt.new(w.to_f32() - 0.5, SPECTRUM_H.to_f32()), pen) }
-            })
+            let lines = detail_fades(m, c, w, 1.0, SPECTRUM_H)
+            v.canvas_static("fades", ui.Size { w: w.to_f32(), h: SPECTRUM_H.to_f32() }) { mut ctx =>
+                for l in lines { if l.ax != l.bx { draw_fade(mut ctx, l, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }) } }
+            }
             v.stack("grips", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 let (left, right) = detail_handles(m, c)

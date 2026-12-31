@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<!DOCTYPE lmms-project>
+<lmms-project version="1.0" creator="LMMS" creatorversion="1.2.2" type="song">
+<head timesig_numerator="4" timesig_denominator="4" masterpitch="0"><bpm value="130" id="1"/><mastervol value="90" id="2"/></head>
+<song>
+<trackcontainer type="song">
+<track type="0" name="Lead" muted="0" solo="0">
+<instrumenttrack vol="80" pan="-10" fxch="1" basenote="57" pitch="0" pitchrange="1" usemasterpitch="1">
+<instrument name="tripleoscillator"><tripleoscillator vol0="33" vol1="33" vol2="33" wavetype0="2" wavetype1="3" coarse1="-12" finel1="8"/></instrument>
+<eldata fwet="1" ftype="0" fcut="2000" fres="1.5"><elvol amt="1" att="0.1" hold="0.2" dec="0.5" sustain="0.6" rel="0.3"/><elcut amt="0.5" att="0" hold="0" dec="0.5" sustain="0.2" rel="0.1"/><elres amt="0"/></eldata>
+<chordcreator chord-enabled="0"/><arpeggiator arp-enabled="1"/>
+<fxchain numofeffects="1" enabled="1"><effect name="ladspaeffect" on="1"><key><attribute name="file" value="caps"/><attribute name="plugin" value="Plate"/></key></effect></fxchain>
+</instrumenttrack>
+<pattern type="1" pos="0" len="384" muted="0" name="Riff"><note pos="0" len="48" key="57" vol="100" pan="0"/><note pos="96" len="24" key="60" vol="120"><detuning><automationpattern/></detuning></note><note pos="200" len="48" key="64" vol="64"/></pattern>
+</track>
+<track type="1" name="Beat 1"><bbtrack><trackcontainer type="bbtrackcontainer">
+<track type="0" name="Kick"><instrumenttrack vol="100"><instrument name="audiofileprocessor"><audiofileprocessor src="factorysample:drums/kick.ogg" amp="100" sframe="0" eframe="1" lframe="0" looped="0" reversed="0"/></instrument></instrumenttrack>
+<pattern type="0" steps="16" pos="0" len="192"><note pos="0" len="-192" key="57" vol="100"/><note pos="96" len="-192" key="57" vol="90"/></pattern><pattern type="0" steps="32" pos="192"/></track>
+<track type="0" name="Boom"><instrumenttrack><vol value="70" id="3"/><instrument name="kicker"><kicker startfreq="150" endfreq="40" decay="440"/></instrument></instrumenttrack>
+<pattern type="0" steps="16" pos="0" len="192"/><pattern type="0" steps="32" pos="192"><note pos="300" len="-192" key="57" vol="100"/></pattern></track>
+</trackcontainer></bbtrack><bbtco pos="0" len="768" muted="0"/></track>
+<track type="1" name="Beat 2"><bbtrack/><bbtco pos="768" len="576" off="-96"/></track>
+<track type="2" name="Loops"><sampletrack vol="100" pan="0" fxch="2"/><sampletco src="usersample:loop.wav" pos="192" len="192" off="-24"/></track>
+<track type="5" name="Moves"><automationtrack/><automationpattern pos="0" len="384" prog="1" tens="1"><time pos="0" value="130"/><time pos="192" value="90"/><time pos="500" value="60"/><object id="1"/></automationpattern>
+<automationpattern pos="192" len="192" prog="2"><time pos="0" value="20" outValue="30"/><time pos="96" value="100"/><object id="3"/><object id="4"/></automationpattern></track>
+</trackcontainer>
+<track type="6" name="Automation track"><automationtrack/><automationpattern pos="0" len="192" prog="0"><time pos="0" value="0.7"/><object id="5"/></automationpattern></track>
+<fxmixer><fxchannel num="0" name="Master" volume="1" muted="0"/><fxchannel num="1" name="Lead &amp; co" muted="0"><volume value="0.8" id="5"/><send channel="2" amount="0.7"/></fxchannel><fxchannel num="2" name="Bus" volume="0.9" muted="0"><send channel="0" amount="1"/></fxchannel></fxmixer>
+<projectnotes><![CDATA[<p>Made up for the fuzzer</p>]]></projectnotes>
+<controllers><Controller type="1"/></controllers>
+</song>
+</lmms-project>
