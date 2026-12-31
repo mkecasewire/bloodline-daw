@@ -46,6 +46,7 @@ import { createSupport } from './support.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
+import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
@@ -98,6 +99,7 @@ import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
+import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
 import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -149,6 +151,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
+  ardour: 403,
   bloodsynthPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,
@@ -392,7 +395,7 @@ async function loadGuide() {
 }
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
-const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
+const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
@@ -1876,6 +1879,8 @@ function perform(effect, argument) {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
     }
+    case EFFECT.ardour:
+      return chooseReaperFiles(false, true, openArdour)
     case EFFECT.audacity:
       if (argument < 0) {
         audacityProject = null
@@ -2465,7 +2470,7 @@ function useCompanion(companion, list = []) {
   if (!ui) return
   if (companion) trouble('companion', '')
   if (companion?.folders) settle(sampleFolders.connected())
-  else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
+  else if (!companion && had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = pickerNames(list)
   const json = new TextEncoder().encode(JSON.stringify(names))
   pluginNames = list.length ? json : new Uint8Array(0)
@@ -3518,11 +3523,11 @@ async function loadInstrument() {
 // A local selection is the only source of media. Project paths never become URLs or filesystem requests.
 let reaperSet = null
 
-function chooseReaperFiles(add, folder) {
+function chooseReaperFiles(add, folder, open = openReaper) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(() => add ? addReaperAudio(files) : openReaper(files))
+    if (files.length) enqueue(() => add ? addReaperAudio(files) : open(files))
   }
   input.click()
 }
@@ -3537,27 +3542,55 @@ async function openReaper(selection) {
       ui.wake()
       return
     }
-    const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
-    const paths = JSON.parse(new TextDecoder().decode(json))
-    // An item that plays backwards has the same path once more.
-    const backwards = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_backwards(handle, ptr, size))
-    const sources = paths.map((_, file) => ({ file, map: [], backwards: backwards[file] === 1 }))
-    reaperSet = { name, needs: { files: paths, sources }, found: new Map() }
-    addReaperAudio(files)
+    showReaper(name, files)
   } catch (error) {
     status('')
     throw error
   }
 }
 
+/** Finds the recordings of the preview that the app has opened. In `rights` an Ardour session names those with a right channel. */
+function showReaper(name, files, rights = []) {
+  const { exports, handle } = ui
+  const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
+  const paths = JSON.parse(new TextDecoder().decode(json))
+  // An item that plays backwards has the same path once more.
+  const backwards = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_backwards(handle, ptr, size))
+  const sources = paths.map((_, file) => ({ file, map: [], backwards: backwards[file] === 1 }))
+  reaperSet = { name, needs: { files: paths, sources }, found: new Map(), rights, seconds: new Map() }
+  addReaperAudio(files)
+}
+
+async function openArdour(selection) {
+  status('Reading Ardour session…')
+  const { exports, handle } = ui
+  try {
+    const { name, bytes, midi, files } = await readArdour(selection)
+    status('')
+    const encode = (text) => new TextEncoder().encode(text)
+    if (lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))) {
+      const rights = pull(exports, Uint8Array, (ptr, size) => exports.app_ardour_rights(handle, ptr, size))
+      showReaper(name, files, JSON.parse(new TextDecoder().decode(rights)))
+    } else ui.wake()
+  } finally {
+    status('')
+  }
+}
+
 function addReaperAudio(files) {
   if (!reaperSet) return
-  const { needs, found } = reaperSet
+  const { needs, found, rights, seconds } = reaperSet
   const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
-  const matches = matchReaper(files, missing.map((i) => needs.files[i]))
-  matches.forEach((file, i) => {
-    if (file) found.set(missing[i], file)
-  })
+  const wanted = missing.flatMap((i) => rights[i] ? [needs.files[i], rights[i]] : [needs.files[i]])
+  const matches = matchReaper(files, wanted)
+  for (const i of missing) {
+    const file = matches.shift()
+    const right = rights[i] && matches.shift()
+    // Half of a stereo recording is still missing.
+    if (!file || (rights[i] && !right)) continue
+    found.set(i, file)
+    if (right) seconds.set(i, right)
+  }
   const flags = Uint8Array.from(needs.files, (_, i) => found.has(i) ? 1 : 0)
   lend(ui.exports, [flags], (p, n) => ui.exports.app_reaper_found(ui.handle, p, n))
   ui.wake()
@@ -3566,7 +3599,7 @@ function addReaperAudio(files) {
 async function buildReaper(pending) {
   if (!pending || pending !== reaperSet) return
   try {
-    await buildSet(pending, ui.exports.app_reaper_build, 'The REAPER project did not fit.', {
+    await buildSet(pending, ui.exports.app_reaper_build, 'The project did not fit.', {
       cancelled: () => pending !== reaperSet,
       requireFound: true,
     })
@@ -4032,20 +4065,38 @@ async function openPresets(presets, point, signal) {
 async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
+  const cancel = new AbortController()
+  const told = point ? null : trackCard.cancellable(() => cancel.abort())
+  // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
+  const ready = async () => {
+    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
+    if (handle !== ui.handle) return false
+    // From here on, the app has the word.
+    status('')
+    return true
+  }
   let opened = false
   try {
-    const xml = await unpackSet(file)
-    // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
-    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
-    if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
-    status('')
-    const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
-    opened = !!lend(exports, [name, xml], (...slices) => point ? place(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
+    if (point) {
+      const xml = await unpackSet(file)
+      if (!await ready()) return
+      const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
+      const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
+      opened = !!lend(exports, [name, xml], (...slices) => place(handle, ...slices, ...point))
+    } else {
+      opened = await readSet(file, {
+        exports, handle, ready, signal: cancel.signal,
+        progress: (share) => trackCard.tell(`Reading ${file.name} · ${Math.floor(share * 100)}%`),
+      })
+      if (handle !== ui.handle) return
+      if (cancel.signal.aborted) return status(`Stopped reading ${file.name}. Nothing was imported.`)
+    }
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
     throw Error(`${file.name} was not imported: ${error.message}.`)
+  } finally {
+    told?.()
   }
   // The app says what is wrong with a set it refuses.
   if (opened) {
@@ -4167,7 +4218,7 @@ async function buildLiveSet(adds) {
   return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
+async function buildSet({ name, needs, found, seconds }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
   problems.step('import')
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
@@ -4181,7 +4232,8 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
       if (cancelled()) break
       status(`Importing ${file.name} (${++count} of ${found.size})…`)
       try {
-        const sample = await decodeSetFile(file, audio.decode)
+        let sample = await decodeSetFile(file, audio.decode)
+        if (seconds?.has(index)) sample = joined(sample, await decodeSetFile(seconds.get(index), audio.decode))
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
           const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : source.backwards ? turned(sample) : sample
@@ -5015,6 +5067,7 @@ async function openWhole(entries, files) {
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (selection.some((file) => isArdour(file.name))) await openArdour(selection)
   else if (selection.some((file) => isAudacity(file.name))) await openAudacityProject(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (project) await openDawproject(project)
