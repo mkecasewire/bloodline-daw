@@ -10,7 +10,7 @@ priv const HEAR_W: f64 = 104.0
 @derive(Copy)
 pub struct Hearing {
     pub on: bool = false
-    /// Effects that look ahead are left out of the song while the input is heard, and whether the host was told so.
+    /// Effects whose delay can be felt are left out of the song while the input is heard, and whether the host was told so.
     pub leave_late: bool = false
     pub told: bool = false
     /// Seconds from playing a sound to having it recorded, whether that was measured, and what the effects add.
@@ -36,12 +36,12 @@ fn Model.hear_armed(mut m: Model) {
     if m.rec.hear.on && !m.rec.armed.is_empty() { m.ask(HEAR, 1.0) }
 }
 
-/// Leaves effects that look ahead out, or not.
+/// Leaves effects whose delay can be felt out, or not.
 pub fn Model.leave_late(mut m: Model) {
     m.rec.hear.leave_late = !m.rec.hear.leave_late
     m.tell_late()
     if !m.live_play.on && !m.rec.hear.on {
-        m.notice = if m.rec.hear.leave_late { "Effects that add delay will be left out when you open the piano panel or hear yourself." }
+        m.notice = if m.rec.hear.leave_late { "Effects whose delay you can feel will be left out when you open the piano panel or hear yourself." }
             else { "You will hear all effects while you play." }
     }
 }
@@ -65,18 +65,16 @@ pub fn Model.input_delay(mut m: Model, trip: f64, late: f64, measured: bool) -> 
     true
 }
 
-/// The effects that look ahead, as "Limiter on Main". All tracks wait for the latest one, so each of them counts.
+/// The effects whose delay a player feels, as "Harshness on Main": those that the engine leaves out if it is told to. All tracks
+/// wait for the latest one, so each of them counts.
 priv fn late_effects(m: Model) -> Vec<str> {
-    let out: Vec<str> = []
     let p = m.song.project()
-    for t in p.tracks { if t.plays_frozen(p.bpm) { continue }; for d in t.effects { if is_late(d) { out.push("${catalog.kind_name(d.kind) ?? ""} on ${t.name}") } } }
-    for d in p.main_effects { if is_late(d) { out.push("${catalog.kind_name(d.kind) ?? ""} on Main") } }
+    if !p.main_effects.any({ d => catalog.looks_ahead(d.kind) }) && !p.tracks.any({ t => t.effects.any({ d => catalog.looks_ahead(d.kind) }) }) { return [] }
+    let ids = m.song.left_out(m.rate())
+    let out: Vec<str> = []
+    for t in p.tracks { for d in t.effects { if ids.contains(d.id) { out.push("${catalog.kind_name(d.kind) ?? ""} on ${t.name}") } } }
+    for d in p.main_effects { if ids.contains(d.id) { out.push("${catalog.kind_name(d.kind) ?? ""} on Main") } }
     out
-}
-
-// The noise remover has a way without delay.
-priv fn is_late(d: session.Device) -> bool {
-    d.on && catalog.looks_ahead(d.kind) && !(d.kind == catalog.LIVE_CLEAN && d.params[catalog.CLEAN_QUICK.to_u64()] != 0.0)
 }
 
 priv fn effect_list(names: Vec<str>) -> str {
@@ -111,7 +109,7 @@ fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
         v.describe(if h.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the input through the effects of its armed track. Use headphones. The recording stays without effects.")
         if !late.is_empty() {
             button(mut v, "late", "Leave out", if h.leave_late { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.LeaveLate)
-            v.describe(if h.leave_late { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the song without the effects that add delay while you hear yourself")
+            v.describe(if h.leave_late { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the song without the effects whose delay you can feel while you hear yourself. Those with a very short delay stay.")
         }
     }
 }

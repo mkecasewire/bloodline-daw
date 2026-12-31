@@ -766,7 +766,7 @@ bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came b
 bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
 bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
 bl_click(h, level: f64, sound: u32, parts: u32, song: bool) -> bool   how the metronome sounds, from the next click on
-bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
+bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out effects whose delay is felt
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
@@ -987,8 +987,9 @@ with channels from 0, and `{ type: 'skipLate', on }`. `web/heard-inputs.js` give
 keeps the number until the sound has faded out. While it hears,
 its reports carry `latency`. You hear yourself after the delay from playing a sound to having it recorded plus `bl_latency`.
 
-`catalog.looks_ahead` names the effects that `bl_skip_late` leaves out, on every track, because all tracks wait for the
-latest. A Noise remover with **Quick** on has no delay and stays. `catalog.sets_delay` names that setting: a change of it needs a whole plan,
+`catalog.left_out` says which effects `bl_skip_late` leaves out, on every track, because all tracks wait for the
+latest: each that is over 2 ms late, and the longest ones on a way through the song that is still over 5 ms late in all.
+`Session.left_out` asks it with the same plan, so the app names just those. `catalog.delay_frames` has the delay of each kind. A Noise remover with **Quick** on has no delay and stays. `catalog.sets_delay` names that setting: a change of it needs a whole plan,
 which makes the effect anew, and nothing can move it in a song. The page sends a whole plan after it. The app never changes it during a take, whose timing would move.
 
 ### Recording several inputs
@@ -1542,7 +1543,7 @@ renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes t
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with

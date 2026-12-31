@@ -160,7 +160,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
         write(mut v, if m.rec.hear.told { "Left out: $names" } else { "Delay from $names" }, 152.0, y + 4.0, PLAY_W - 168.0, 14.0, DIM_TEXT, small)
         v.row("late", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             button(mut v, "skip", "Leave out effects", if enabled { .On } else { .Plain }, 126.0, 22.0, false, Msg.LeaveLate)
-            v.describe(if enabled { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Skip effects that add delay across the song while playing by hand. $names.")
+            v.describe(if enabled { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Skip effects whose delay you can feel, across the song, while playing by hand. $names.")
         }
     }
     // Text that is painted after a row of buttons does not show.

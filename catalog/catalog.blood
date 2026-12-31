@@ -375,7 +375,7 @@ pub fn turns_down(kind: u32) -> bool {
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
+pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }

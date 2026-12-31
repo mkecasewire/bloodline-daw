@@ -1,0 +1,29 @@
+namespace catalog
+
+priv fn late_row(owner: u64, delay: u64) -> LateEffect { LateEffect { owner, delay } }
+
+test "effects over 2 ms go, and the longest of those that add up to more than 5 ms on one way" {
+    // At 48 kHz: 96 and 240 frames. Two tracks in a group beside a return, then the main track, 4.
+    let ways: [(u64, u64); 6] = [(0, 4), (1, 0), (2, 0), (3, 4), (1, 3), (2, 4)]
+    assert left_out([], ways, 4, 48_000.0).is_empty()
+    assert left_out([late_row(1, 97), late_row(1, 96), late_row(4, 19)], ways, 4, 48_000.0) == [true, false, false]
+    // Beside each other they do not add up.
+    assert left_out([late_row(1, 96), late_row(2, 96), late_row(4, 96)], ways, 4, 48_000.0) == [false, false, false]
+    // One after the other they do. Among equals the one nearest to the end goes.
+    assert left_out([late_row(1, 96), late_row(0, 27), late_row(0, 96), late_row(4, 96)], ways, 4, 48_000.0) == [false, false, false, true]
+    // The way over the return is the late one.
+    assert left_out([late_row(1, 90), late_row(3, 95), late_row(4, 80)], ways, 4, 48_000.0) == [false, true, false]
+    // The same effects at 96 kHz are half as late.
+    assert left_out([late_row(1, 97), late_row(4, 96)], ways, 4, 96_000.0) == [false, false]
+}
+
+test "an effect that follows another track waits for it, and its way counts" {
+    let follows = LateEffect { owner: 1, delay: 50, key: 0, key_after: true }
+    let rows = [late_row(0, 90), late_row(0, 90), follows, late_row(2, 10)]
+    assert left_out(rows, [(0, 2), (1, 2)], 2, 48_000.0) == [false, false, false, false]
+    rows[3].delay = 11
+    assert left_out(rows, [(0, 2), (1, 2)], 2, 48_000.0) == [false, true, false, false]
+    // Taken before the effects there, it does not wait for them.
+    rows[2].key_after = false
+    assert left_out(rows, [(0, 2), (1, 2)], 2, 48_000.0) == [false, false, false, false]
+}
