@@ -166,6 +166,8 @@ pub struct Drag {
     pub copy: bool
     pub repeat: bool = false
     pub shift: bool
+    /// Clips on tracks edited together with that of the pressed one stay as they are.
+    pub alone: bool = false
     /// Set once the pointer has moved far enough not to be a click.
     pub moved: bool = false
     /// The clip was already selected.
@@ -205,6 +207,7 @@ pub enum Msg {
     Filter { change: ui.FieldChange }
     Version { action: VersionAction }
     Song { action: SongAction }
+    Catch { act: CatchAct }
     Space { msg: SpaceMsg }
     EditDone
     /// The same by the Enter key, after which the launcher has its keys again.
@@ -401,6 +404,8 @@ pub enum Msg {
     /// For the key of the song; see `on_song_key`.
     SongKey { msg: SongKeyMsg }
     Layers { msg: LayersMsg }
+    /// For tracks edited as one; see `on_together`.
+    Together { msg: TogetherMsg }
     /// For the tuning of the song; see `on_tuning`.
     Tuning { msg: TuningMsg }
     SaveFile
@@ -645,6 +650,7 @@ pub struct Model {
     pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub songs: Songs = Songs {}
+    pub idea: Catch = Catch {}
     pub space: SpaceView = SpaceView {}
     /// When all songs were last backed up, as the host says it.
     pub backup: str = "No backup yet"
@@ -889,6 +895,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.practice = Practice {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
+    m.idea.asking = false
     m.restart_tour()
     m.disarm()
     m.rec.between = Between {}
