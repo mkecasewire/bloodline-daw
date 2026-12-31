@@ -11,7 +11,7 @@ priv const BA_MINT: u32 = 0x7df3c4
 priv const BA_HOT: u32 = 0xff9262
 priv const BA_IVORY: u32 = 0xeff3e9
 
-priv fn bass_key(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, label: str, text: str, bg: u32, move msg: Msg) {
+priv fn bass_key(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, label: str, text: str, bg: u32, msg: Msg) {
     at_place(mut v, key, x, y) { mut v =>
         v.stack("cap", ui.Box { w: px(w), h: px(h) }) { mut v =>
             let dark = bg == 0x374b52
@@ -19,7 +19,7 @@ priv fn bass_key(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, 
                 bg: .Some(rgb(bg)), hover_bg: .Some(rgb(if dark { 0x52666b } else { 0xffffff }))
                 pressed_bg: .Some(rgb(BA_HOT)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
             })
-            v.button_box("key", label, .Fill, .Fill, style, move msg)
+            v.button_box("key", label, .Fill, .Fill, style, msg.clone())
             v.describe(0, text)
             let face = v.style(ui.Style { color: .Some(rgb(if dark { BA_IVORY } else { BA_DARK })), font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
             v.text_box("legend", text, .Fill, .Fill, face)
