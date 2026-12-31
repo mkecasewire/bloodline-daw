@@ -598,7 +598,7 @@ priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
     let buttons: f64 = if whole { 88.0 } else { 144.0 } + if sampler { 74.0 } else { 0.0 }
     v.stack("caption", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H) }) { mut v =>
         let .Some(s) = m.song.sample(x.samples[0]) else {
-            write(mut v, "Drop a file from Project audio on the picture, or choose one on the left.", 0.0, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, if m.face.front { "Press Choose file above for a recording." } else { "Drop a file from Project audio on the picture, or choose one on the left." }, 0.0, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
             return
         }
         let unsure = m.clip_sound.unsure == x.id && x.params[0] == PLAIN_KEY
