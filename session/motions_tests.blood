@@ -60,7 +60,7 @@ test "motions survive saving, and damaged ones are refused" {
     let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[],\"points\":[],\"notes\":false,\"track\":0,\"attack\":0.01,\"release\":0.2}"
     for (to, reason) in [
         ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
-        ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":16,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
         ("{\"param\":5,\"shape\":1,\"beats\":0.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
         ("{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":9.0,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
         ("{\"param\":0,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "two motions move one setting"),
