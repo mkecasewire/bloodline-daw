@@ -1340,9 +1340,10 @@ pub fn Session.can_undo(s: Session) -> bool {
 /// Whether `redo` would do something.
 pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
+/// Takes back the last step, committing an open gesture first, or only what is tried. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
+    if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
     s.commit()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)

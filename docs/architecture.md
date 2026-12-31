@@ -55,7 +55,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engrave/` | pure Blood package | placing written pitches on staves for the screen and print viewer |
 | `scoreread/` | pure Blood package | reading MusicXML into notes as they are played; `web/score.js` unpacks `.mxl` first |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
-| `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends, loops |
+| `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends, loops, covered words |
 | `beats/` | Blood package, builds `beats.wasm` | beats and bars of live playing, and the map that makes them even |
 | `sections/` | Blood package, builds `sections.wasm`, with `beats/` and `harmony/` | where the parts of a finished recording begin, and which sound alike |
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
@@ -311,6 +311,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
 - Saved files have version 133, and versions 1 to 132 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
+- Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
+  `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
+  recording that was made from it is used. Tracks that are sent as a file leave originals and places out, so that nobody gets what was covered.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
 - Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,
@@ -1802,7 +1805,7 @@ app_renoise_turns(h, mut out: [f64]) -> u32       for each path of a Renoise son
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
-app_ardour_open(h, name: [u8], data: [u8], midi_names: [u8], midi_sizes: [u32], midi: [u8]) -> bool  preview an `.ardour` file with its MIDI files (names on lines); the rest is `app_reaper_*`
+app_ardour_open(h, name: [u8], data: [u8], midi_names: [u8], midi_sizes: [u32], midi: [u8]) -> bool  preview an `.ardour` file with its MIDI files (names on lines); the rest is `app_reaper_*`; called again when the user adds MIDI files
 app_ardour_rights(h, mut out: [u8]) -> u32       JSON: for each file of that preview the one with its right channel, or ""
 app_audacity_open(h, packed: bool, name: [u8], data: [u8]) -> bool  preview the document of an Audacity project, packed (`.aup3`) or as text (`.aup`)
 app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings as JSON, each a list of pieces for each channel
@@ -1812,7 +1815,7 @@ app_song_mix(h, json: [u8]) -> bool             on a hidden app with the samples
 app_aaf_begin(h, size: f64, name: [u8]) -> bool  begins to read an AAF session of so many bytes
 app_aaf_wants(h, mut out: [f64]) -> u32          the parts of the file that are needed next, each its place and length in bytes
 app_aaf_feed(h, data: [u8]) -> u32               takes them in a row: 0 after a notice, 1 if more are needed, 2 once the preview is open
-app_aaf_needs(h, mut out: [u8]) -> u32           its recordings as JSON: where each lies in the file, or the name of the file beside it
+app_aaf_needs(h, mut out: [u8]) -> u32           its recordings as JSON, read again after Import, as the user can ask for single channels: where each lies in the file, or the name of the file beside it
 app_aaf_found(h, files: u32, missing: u32) -> bool  how many files lie beside it, and how many cannot be found
 app_aaf_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and 1 where a side is missing
 app_live_begin(h, name: [u8], size: u32) -> bool  begins to read a Live set in steps; `size` is about how long its XML is
@@ -3249,6 +3252,24 @@ with less above 3 kHz than an s, sh or f. A click is over within 8 ms. The setti
 numbers of the marks to leave alone (`leave`), and in `hear` the part in view. The worker finds the marks anew each time; the same clip gives
 the same ones. Its `notes` go to `app_voice_found`, in seconds of the clip. Of a pop only the lowest sounds are turned down, of a
 click only what lies above 800 Hz.
+
+### Cover a word
+
+`app/cover_word.blood` holds the panel "Cover a word…", `web/cover-worker.js` its worker, and `edits/cover.blood` the work:
+
+```
+edits_quiet(rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out: [f64]) -> bool     the borders at quiet places within 30 ms
+edits_cover(how: u32, rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out_left: [f32], mut out_right: [f32]) -> bool
+```
+
+The ways are 0 silence, 1 a tone, 2 backwards, 3 dull and 4 the music alone. The fades of 5 ms lie inside the place, so all outside it stays the same to
+the bit. For the music alone the worker takes the middle of a stereo mix out twice with `parts_open` and adds the bass of the four parts;
+the voice of the four parts alone would leave most of the word audible. It hears 8 s on both sides.
+
+The settings of the `cover` job hold all places. A place that is `fresh` still gets its borders moved, and the `notes` of the worker tell
+the app all borders (`app_cover_found`). Later work uses these, so they do not wander. With `original: { sample, offset }` the clip tools hand the worker
+that recording instead of the one the clip plays: a place is always made from the original and never from a covered one. With all places
+taken back, Apply puts the original itself into the clip and needs no host.
 
 ### Tempo and pitch
 

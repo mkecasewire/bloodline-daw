@@ -595,6 +595,7 @@ const CALLS = {
     app_tune_notes: ['h', 'id', 'plan'],
     app_paint_found: ['h', 'id', 'map'],
     app_voice_found: ['h', 'id', 'map'],
+    app_cover_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_pencil_want: ['h', 'out64'],
     app_pencil_wave: ['h', 'id', 'at', 'f32', 'same'],
