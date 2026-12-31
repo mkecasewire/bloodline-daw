@@ -300,6 +300,7 @@ export const PANELS = [
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
   { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
+  { name: 'preview of sheet music', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.musicxml', import.meta.url)) }], after: [] },
   { name: 'words of a karaoke file', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }, { drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }], after: ['Lyrics: Show or hide the lane', undo] },
   { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
