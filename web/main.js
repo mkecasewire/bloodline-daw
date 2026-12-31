@@ -3450,7 +3450,7 @@ function keepGaps(ids, { rate, gaps }) {
   const rows = ids.flatMap((id) => gaps.flatMap(({ at, frames }) => [id, at / rate, frames / rate]))
   if (!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))) return
   recordingGaps.keep(store.song(), [...recordingGaps.of(store.song()), ...rows])
-  status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Edit audio, goes from one to the next.')
+  status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Takes, goes from one to the next.')
   ui.wake()
 }
 

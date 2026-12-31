@@ -146,7 +146,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Find similar…", "Find sounds like the clip…")
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
-    (.Clip, "Edit audio", "Next gap in the recording", "Go to the next gap in the recordings")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
     (.Clip, "Edit audio", "Instrument of its tones…", "Make an instrument of its tones…")
     (.Clip, "Edit audio", "Find its parts…", "Find its parts…")
@@ -203,6 +202,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Takes", "Cover a word…", "Cover a word…")
     (.Clip, "Takes", "Sound like this one…", "Sound like this one…")
     (.Clip, "Takes", "Match the timing…", "Match the timing…")
+    (.Clip, "Takes", "Next gap in the recording", "Go to the next gap in the recordings")
 
     (.Empty, "", "Paste", "Paste")
     (.Empty, "", "New note clip", "New note clip")

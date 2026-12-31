@@ -75,7 +75,7 @@ Long takes with many inputs need memory: eight inputs for ten minutes take about
 finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
 
 If the computer was too busy and sound is missing, the clip is marked red at each gap. Right-click it and choose
-**Edit audio › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
+**Takes › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
 goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in this browser. They are
 not in a saved song file, and recordings into the launcher and those that come back after a crash have none.
 
