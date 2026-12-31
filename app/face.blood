@@ -18,6 +18,8 @@ struct Face {
     drag: Option<Drag> = .None
     edit: Option<Edit> = .None
     openings: Openings = Openings {}
+    /// The picture of Drip Synth.
+    drip: drip.Front = drip.Front {}
     /// The song changed through the other surface, so this one has to be drawn again.
     waits: bool = true
 }
@@ -82,7 +84,8 @@ pub fn Model.open_face(mut m: Model) {
 pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
-    let base = fill(mut v, BASE)
+    // The front of Drip Synth is painted below this surface.
+    let base = if m.drip_front() { invisible(mut v) } else { fill(mut v, BASE) }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
             let x = m.heard(dev.to_owned())

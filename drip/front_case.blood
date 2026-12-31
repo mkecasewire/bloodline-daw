@@ -1,0 +1,643 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 2d87cf1a.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The case of each skin with its words, and the controls that move on it.
+namespace drip
+
+/// The size of the front in units. A page may show it at any size.
+pub const FRONT_W: f32 = 1200.0
+pub const FRONT_H: f32 = 560.0
+
+const SCREEN_X: f32 = 64.0
+const SCREEN_Y: f32 = 58.0
+const SCREEN_W: f32 = 548.0
+const SCREEN_H: f32 = 232.0
+
+const WHITE: Rgb = Rgb { r: 255.0, g: 255.0, b: 255.0 }
+const CREAM: Rgb = Rgb { r: 232.0, g: 220.0, b: 196.0 }
+const RED_INK: Rgb = Rgb { r: 160.0, g: 22.0, b: 24.0 }
+const WINE: Rgb = Rgb { r: 128.0, g: 16.0, b: 30.0 }
+const SLATE: Rgb = Rgb { r: 58.0, g: 62.0, b: 66.0 }
+// The board in the walnut case, and the colours of its old records.
+const BOARD: Rgb = Rgb { r: 27.0, g: 24.0, b: 22.0 }
+const RECORDS: [Rgb; 4] = [rgb(232.0, 120.0, 52.0), rgb(240.0, 186.0, 74.0), rgb(70.0, 170.0, 160.0), rgb(214.0, 82.0, 70.0)]
+
+/// The height of an x of the words under the controls.
+const WORD: f32 = 6.8
+
+/// What a control looks like right now: its value, how far it is pressed, and how near the pointer is.
+@derive(Copy)
+struct Look { value: f32, press: f32, hover: f32 }
+
+@derive(Copy, std.Eq)
+pub enum FrontKind { Morph, Knob, Slider, Switch, Choice }
+
+/// A control on the front: its box in units, the setting of the instrument that it moves, and the word beside it.
+pub struct FrontPart { pub kind: FrontKind, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub index: u32, pub word: str }
+
+pub const FRONT_PARTS: [FrontPart; 21] = [
+    FrontPart { kind: .Morph, x: 640.0, y: 106.0, w: 496.0, h: 68.0, index: catalog.DRIP_MORPH, word: "morph" }
+    FrontPart { kind: .Knob, x: 648.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_DRIVE, word: "drive" }
+    FrontPart { kind: .Knob, x: 719.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_CRUSH, word: "crush" }
+    FrontPart { kind: .Knob, x: 790.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_WOBBLE, word: "wobble" }
+    FrontPart { kind: .Knob, x: 861.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_ECHO, word: "echo" }
+    FrontPart { kind: .Knob, x: 932.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_SPACE, word: "space" }
+    FrontPart { kind: .Switch, x: 1004.0, y: 200.0, w: 52.0, h: 34.0, index: catalog.DRIP_EFFECTS, word: "effects" }
+    FrontPart { kind: .Knob, x: 1074.0, y: 190.0, w: 54.0, h: 54.0, index: catalog.DRIP_LEVEL, word: "level" }
+    FrontPart { kind: .Knob, x: 82.0, y: 340.0, w: 90.0, h: 90.0, index: catalog.DRIP_TONE, word: "tone" }
+    FrontPart { kind: .Knob, x: 194.0, y: 340.0, w: 90.0, h: 90.0, index: catalog.DRIP_RESONANCE, word: "resonance" }
+    FrontPart { kind: .Knob, x: 310.0, y: 358.0, w: 56.0, h: 56.0, index: catalog.DRIP_VIBRATO, word: "vibrato" }
+    FrontPart { kind: .Knob, x: 386.0, y: 358.0, w: 56.0, h: 56.0, index: catalog.DRIP_GLIDE, word: "glide" }
+    FrontPart { kind: .Knob, x: 462.0, y: 358.0, w: 56.0, h: 56.0, index: catalog.DRIP_OCTAVE, word: "octave" }
+    FrontPart { kind: .Slider, x: 566.0, y: 340.0, w: 36.0, h: 96.0, index: catalog.DRIP_ATTACK, word: "attack" }
+    FrontPart { kind: .Slider, x: 629.0, y: 340.0, w: 36.0, h: 96.0, index: catalog.DRIP_DECAY, word: "decay" }
+    FrontPart { kind: .Slider, x: 694.0, y: 340.0, w: 36.0, h: 96.0, index: catalog.DRIP_SUSTAIN, word: "sustain" }
+    FrontPart { kind: .Slider, x: 762.0, y: 340.0, w: 36.0, h: 96.0, index: catalog.DRIP_RELEASE, word: "release" }
+    FrontPart { kind: .Choice, x: 906.0, y: 320.0, w: 216.0, h: 28.0, index: catalog.DRIP_PLAYING, word: "playing" }
+    FrontPart { kind: .Choice, x: 906.0, y: 356.0, w: 216.0, h: 28.0, index: catalog.DRIP_CHORD, word: "chord" }
+    FrontPart { kind: .Choice, x: 906.0, y: 392.0, w: 216.0, h: 28.0, index: catalog.DRIP_ARPEGGIO, word: "arpeggio" }
+    FrontPart { kind: .Choice, x: 906.0, y: 428.0, w: 216.0, h: 28.0, index: catalog.DRIP_CHORUS, word: "chorus" }
+]
+
+/// Where the round buttons for the skins are, and how large.
+pub const SKIN_SPOTS: [(f32, f32); 3] = [(796.0, 74.0), (836.0, 74.0), (876.0, 74.0)]
+
+// What a part is painted in: its own colour on this skin.
+fn part_tone(w: view FrontPart, look: i32) -> Rgb {
+    let z = skin(look).panel
+    match w.kind {
+        .Slider => z.light
+        .Choice => z.light
+        _ => match w.index {
+            catalog.DRIP_TONE => z.hot
+            catalog.DRIP_DRIVE | catalog.DRIP_CRUSH | catalog.DRIP_WOBBLE => z.warm
+            catalog.DRIP_ECHO | catalog.DRIP_SPACE => z.cool
+            catalog.DRIP_LEVEL => z.ink
+            _ => z.light
+        }
+    }
+}
+
+/// Paints everything that never moves.
+fn draw_case(mut fb: [u32], c: Canvas) {
+    let z = skin(c.skin)
+    paint(mut fb, c, 0.0, 0.0, FRONT_W + 1.0, FRONT_H + 1.0) { x, y =>
+        (mix(z.table[0], z.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 270.0) / 330.0))), 1.0)
+    }
+    match c.skin {
+        PLASTIC => plastic_case(mut fb, c)
+        WALNUT => walnut_case(mut fb, c)
+        _ => drip_case(mut fb, c)
+    }
+    for i in 0..3 {
+        let (x, y) = SKIN_SPOTS[i]
+        let own = SKINS[i].swatch
+        fill_circle(mut fb, c, x, y + 1.5, 13.0, z.dark, 0.5)
+        if i.to_i32() == c.skin { fill_circle(mut fb, c, x, y, 14.0, if c.skin == DRIP { z.panel.warm } else { z.panel.hot }, 1.0) }
+        fill_circle(mut fb, c, x, y, 11.0, z.panel.light, 1.0)
+        fill_circle(mut fb, c, x, y, 9.0, own, 1.0)
+    }
+}
+
+// The words of the groups and of every control. `on_left`, `on_right` and `on_top` are the inks for the three boards.
+fn front_words(mut fb: [u32], c: Canvas, on_left: Rgb, on_right: Rgb, on_top: Rgb) {
+    text(mut fb, c, "tone", 82.0, 328.0, 7.6, 1.7, on_left, 1.0)
+    text(mut fb, c, "pitch", 310.0, 328.0, 7.6, 1.7, on_left, 1.0)
+    text(mut fb, c, "envelope", 566.0, 328.0, 7.6, 1.7, on_right, 1.0)
+    for i in 0..FRONT_PARTS.len() {
+        let w: view FrontPart = FRONT_PARTS[i]
+        let cx = w.x + w.w * 0.5
+        match w.kind {
+            .Morph => {}
+            .Choice => text(mut fb, c, w.word, 822.0, w.y + 18.0, WORD, 1.35, on_right, 1.0)
+            .Slider => text_mid(mut fb, c, w.word, cx, 456.0, WORD, 1.35, on_right, 1.0)
+            _ => text_mid(mut fb, c, w.word, cx, if w.y < 300.0 { 264.0 } else { w.y + w.h + 20.0 }, WORD, 1.35, if w.y < 300.0 { on_top } else { on_left }, 1.0)
+        }
+    }
+}
+
+/// Paints a control as it is now. `word` is what a choice or a switch stands at.
+fn draw_part(mut fb: [u32], full: Canvas, w: view FrontPart, k: Look, word: str, at: u32, count: u32) {
+    let c = full.clip(w.x - 7.0, w.y - 7.0, w.w + 14.0, w.h + 14.0)
+    let tone = part_tone(w, c.skin)
+    let (cx, cy) = (w.x + w.w * 0.5, w.y + w.h * 0.5)
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
+    match w.kind {
+        .Morph => {
+            let x = w.x + 34.0 + k.value * (w.w - 68.0)
+            match c.skin { PLASTIC => plastic_morph(mut fb, c, x, cy, k), WALNUT => walnut_morph(mut fb, c, x, cy, k), _ => draw_morph(mut fb, c, x, cy, k) }
+        }
+        .Knob => match c.skin { PLASTIC => plastic_knob(mut fb, c, cx, cy, w.w * 0.5 - 1.0, tone, k), WALNUT => walnut_knob(mut fb, c, cx, cy, w.w * 0.5 - 1.0, tone, k), _ => draw_knob(mut fb, c, cx, cy, w.w * 0.5, tone, k) }
+        .Slider => {
+            let y = w.y + 8.0 + (1.0 - k.value) * (w.h - 16.0)
+            // The line begins in the middle, where the sound is as it was made.
+            let middle = w.y + w.h * 0.5
+            fill_box(mut fb, c, cx - 1.6, std.f32.min(y, middle), 3.2, (y - middle).abs(), 1.6, z.warm, 0.95)
+            soft_box(mut fb, c, cx - 14.0, y - 4.0, 28.0, 14.0, 5.0, 4.0, night, 0.6)
+            let own = shade(if c.skin == WALNUT { SILVER } else { tone }, k.hover * 0.25, night)
+            lit_box(mut fb, c, cx - 15.0, y - 8.0, 30.0, 16.0, if c.skin == WALNUT { 3.0 } else { 5.0 }, shade(own, 0.2, night), shade(own, -0.1, night), 0.7)
+            line(mut fb, c, cx - 8.0, y, cx + 8.0, y, 1.9, z.ink, 0.9)
+        }
+        .Switch | .Choice => {
+            let switched = w.kind == .Switch
+            let on = if switched { k.value > 0.5 } else { at > 0 }
+            let own = if switched && on { z.warm } else if c.skin == WALNUT { CREAM } else { z.light }
+            let down = match c.skin { PLASTIC => plastic_key(mut fb, c, w, own, k), WALNUT => walnut_key(mut fb, c, w, own, k), _ => {
+                cap(mut fb, c, w.x, w.y, w.w, w.h, 11.0, own, k)
+                k.press * 2.0
+            } }
+            if switched { return text_mid(mut fb, c, word, cx, cy + 3.4 + down, 7.4, 1.6, z.ink, 1.0) }
+            text(mut fb, c, word, w.x + 11.0, cy + 3.6 + down, 7.2, 1.45, z.ink, 1.0)
+            for i in 0..count { fill_circle(mut fb, c, w.x + w.w - 10.0 - (count - 1 - i).to_f32() * 7.5, cy + down, 2.2, if i == at { if c.skin == WALNUT { RECORDS[3] } else { z.hot } } else { z.ink }, if i == at { 1.0 } else { 0.25 }) }
+        }
+    }
+}
+
+/// The drips under the case: where, how long and how thick.
+const DRIPS: [[f32; 3]; 7] = [
+    [148.0, 17.0, 13.0],
+    [190.0, 7.0, 9.0],
+    [516.0, 8.0, 11.0],
+    [556.0, 18.0, 9.0],
+    [905.0, 18.0, 15.0],
+    [950.0, 9.0, 10.0],
+    [1052.0, 7.0, 9.0],
+]
+
+@inline(always)
+fn case_distance(x: f32, y: f32, near_edge: bool) -> f32 {
+    let d = box_distance(x, y, 600.0, 265.0, 560.0, 235.0, 46.0)
+    if near_edge {
+        for i in 0..7 {
+            let k = DRIPS[i]
+            let stem = line_distance(x, y, k[0], 484.0, k[0], 500.0 + k[1]) - k[2] * 0.78
+            let bulb = length(x - k[0], y - 500.0 - k[1]) - k[2]
+            d = melt(d, melt(stem, bulb, 8.0), 20.0)
+        }
+    }
+    d
+}
+
+fn drip_case(mut fb: [u32], c: Canvas) {
+    let z = skin(DRIP).panel
+    let night = skin(DRIP).dark
+    soft_box(mut fb, c, 70.0, 90.0, 1060.0, 434.0, 60.0, 66.0, Rgb { r: 150.0, g: 32.0, b: 34.0 }, 0.42)
+    soft_box(mut fb, c, 48.0, 40.0, 1104.0, 470.0, 46.0, 14.0, Rgb { r: 120.0, g: 18.0, b: 22.0 }, 0.4)
+
+    let s = c.s
+    paint(mut fb, c, 38.0, 28.0, 1162.0, FRONT_H) { x, y =>
+        let low = y > 434.0
+        let d = case_distance(x, y, low)
+        if d * s > 1.0 {
+            (z.hot, 0.0)
+        } else {
+            let col = mix(Rgb { r: 246.0, g: 74.0, b: 48.0 }, Rgb { r: 209.0, g: 34.0, b: 22.0 }, unit((y - 30.0) / 470.0))
+            if d > -16.0 {
+                let gx = case_distance(x + 0.5, y, low) - case_distance(x - 0.5, y, low)
+                let gy = case_distance(x, y + 0.5, low) - case_distance(x, y - 0.5, low)
+                let bend = unit(1.0 + d / 16.0)
+                let light = (-gx * 0.45 - gy * 0.9) * bend * bend
+                col = if light > 0.0 { shade(col, light * 0.55, night) } else { shade(col, light * 0.42, night) }
+            }
+            (col, cover(d, s))
+        }
+    }
+    // wet highlights on the drips
+    for i in 0..7 {
+        let k = DRIPS[i]
+        ellipse(mut fb, c, k[0] - k[2] * 0.36, 500.0 + k[1] - k[2] * 0.2, k[2] * 0.16, k[2] * 0.4, z.light, 0.75)
+        glow(mut fb, c, k[0] + k[2] * 0.3, 500.0 + k[1] + k[2] * 0.4, k[2] * 0.7, z.soft, 0.35)
+    }
+
+    // the screen's frame
+    soft_box(mut fb, c, SCREEN_X - 3.0, SCREEN_Y - 4.0, SCREEN_W + 6.0, SCREEN_H + 6.0, 28.0, 4.0, z.deep, 0.75)
+    soft_box(mut fb, c, SCREEN_X, SCREEN_Y + 3.0, SCREEN_W, SCREEN_H, 26.0, 3.0, z.soft, 0.4)
+    draw_glass(mut fb, c)
+
+    // name and speaker
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 5.2, z.light, 1.0)
+    for gy in 0..5 {
+        for gx in 0..15 {
+            let x = 952.0 + gx.to_f32() * 9.4
+            let y = 58.0 + gy.to_f32() * 8.4
+            fill_circle(mut fb, c, x, y + 0.9, 2.7, z.soft, 0.45)
+            fill_circle(mut fb, c, x, y, 2.6, z.deep, 1.0)
+        }
+    }
+
+    well(mut fb, c, 640.0, 106.0, 496.0, 68.0, 34.0)
+    plate(mut fb, c, 640.0, 181.0, 496.0, 94.0, WINE)
+    plate(mut fb, c, 64.0, 306.0, 474.0, 164.0, z.soft)
+    plate(mut fb, c, 548.0, 306.0, 588.0, 164.0, WINE)
+    for i in 0..FRONT_PARTS.len() {
+        let w: view FrontPart = FRONT_PARTS[i]
+        let cx = w.x + w.w * 0.5
+        let cy = w.y + w.h * 0.5
+        match w.kind {
+            .Knob => {
+                let r = w.w * 0.5
+                let pink = w.x < 540.0
+                for t in 0..11 {
+                    let a = (t.to_f32() * 27.0 - 225.0) * 0.017453293
+                    let dot = if t % 5 == 0 { 1.5 } else { 1.0 }
+                    fill_circle(mut fb, c, cx + std.f32.cos(a) * (r + 3.8), cy + std.f32.sin(a) * (r + 3.8), dot, if pink { RED_INK } else { z.light }, 0.9)
+                }
+                soft_box(mut fb, c, cx - r + 5.0, cy - r + 10.0, r * 2.0 - 8.0, r * 2.0 - 8.0, r - 4.0, 8.0, if pink { rgb(168.0, 60.0, 62.0) } else { z.deep }, 0.75)
+            }
+            .Slider => slider_groove(mut fb, c, cx, w, rgb(52.0, 3.0, 12.0), z.soft)
+            .Morph => {}
+            _ => soft_box(mut fb, c, w.x + 1.0, w.y + 5.0, w.w - 2.0, w.h - 2.0, 11.0, 4.5, z.deep, 0.85)
+        }
+    }
+    front_words(mut fb, c, RED_INK, z.light, z.light)
+}
+
+// What a slider runs in, with a longer mark in the middle.
+fn slider_groove(mut fb: [u32], c: Canvas, cx: f32, w: view FrontPart, dark: Rgb, mark: Rgb) {
+    fill_box(mut fb, c, cx - 2.6, w.y, 5.2, w.h, 2.6, dark, 1.0)
+    for t in 0..5 {
+        let y = w.y + 8.0 + t.to_f32() * 20.0
+        let far = if t == 2 { 13.0 } else { 9.0 }
+        line(mut fb, c, cx - far, y, cx - 6.0, y, 1.0, mark, 0.6)
+        line(mut fb, c, cx + 6.0, y, cx + far, y, 1.0, mark, 0.6)
+    }
+}
+
+fn draw_drop(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - r - 1.0, y - r * 2.6, x + r + 1.0, y + r + 1.0) { px, py =>
+        (col, cover(drop_distance(px - x, py - y, r, r * 0.16, r * 1.75), s) * a)
+    }
+}
+
+fn plate(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb) {
+    let z = skin(DRIP).panel
+    let night = skin(DRIP).dark
+    soft_box(mut fb, c, x, y - 1.0, w, h, 24.0, 3.0, z.deep, 0.55)
+    soft_box(mut fb, c, x, y + 2.0, w, h, 24.0, 2.0, z.soft, 0.35)
+    lit_box(mut fb, c, x, y, w, h, 24.0, shade(col, 0.05, night), shade(col, -0.05, night), 0.25)
+}
+
+/// The channel that the morph drop slides in: ice at one end, velvet at the other.
+fn well(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    let z = skin(DRIP).panel
+    let night = skin(DRIP).dark
+    soft_box(mut fb, c, x - 1.0, y - 2.0, w + 2.0, h + 2.0, r, 3.5, z.deep, 0.8)
+    soft_box(mut fb, c, x, y + 3.0, w, h, r, 2.5, z.soft, 0.5)
+    let s = c.s
+    paint(mut fb, c, x, y, x + w, y + h) { px, py =>
+        let d = box_distance(px, py, x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, r)
+        let t = (px - x) / w
+        let ice = Rgb { r: 214.0, g: 240.0, b: 246.0 }
+        let col = if t < 0.45 { mix(ice, Rgb { r: 255.0, g: 176.0, b: 170.0 }, ramp(0.0, 0.45, t)) } else { mix(Rgb { r: 255.0, g: 176.0, b: 170.0 }, Rgb { r: 116.0, g: 8.0, b: 28.0 }, ramp(0.45, 1.0, t)) }
+        // cut glass on the left, a soft nap on the right
+        let u = (px + py * 0.7) / 17.0
+        let v = (px - py * 0.7) / 17.0
+        let facet = ((u - std.f32.floor(u)) - (v - std.f32.floor(v))) * unit(1.0 - t * 2.6)
+        let nap = sin_turn(px * 0.31 + sin_turn(py * 0.053) * 0.6) * sin_turn(py * 0.27) * unit(t * 2.2 - 1.0)
+        col = shade(col, facet * 0.34 + nap * 0.07, night)
+        // the wall's own shadow
+        let inner = box_distance(px, py - 7.0, x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, r)
+        (shade(col, -unit(1.0 + inner / 11.0) * 0.45, night), cover(d, s))
+    }
+}
+
+/// The dark glass of the screen, with a faint light behind the mascot.
+fn draw_glass(mut fb: [u32], c: Canvas) {
+    let k = skin(c.skin)
+    let night = k.dark
+    let s = c.s
+    paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, SCREEN_Y + SCREEN_H) { x, y =>
+        let d = box_distance(x, y, SCREEN_X + SCREEN_W * 0.5, SCREEN_Y + SCREEN_H * 0.5, SCREEN_W * 0.5, SCREEN_H * 0.5, k.corner)
+        let base = mix(k.glass[0], k.glass[1], unit((y - SCREEN_Y) / SCREEN_H))
+        let warm = unit(1.0 - length((x - MASCOT_X) / 170.0, (y - 190.0) / 130.0))
+        let edge = unit(1.0 + (d + 1.5) / 2.0) * (0.26 - 0.18 * unit((y - SCREEN_Y) / SCREEN_H))
+        // a slanted reflection, as on a watch
+        let slant = x + (y - SCREEN_Y) * 0.8
+        let glint = if slant > 480.0 && slant < 560.0 || slant > 572.0 && slant < 584.0 { 0.022 } else { 0.0 }
+        (shade(mix(base, k.glass[2], warm * warm * 0.75), edge + glint, night), cover(d, s))
+    }
+}
+
+/// A soft plastic button.
+fn cap(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
+    let down = k.press * 2.0
+    let t = shade(tone, k.hover * 0.12 - k.press * 0.06, night)
+    fill_box(mut fb, c, x, y + 2.5, w, h, r, shade(tone, -0.42, night), 1.0)
+    lit_box(mut fb, c, x, y + down, w, h - 1.0, r, shade(t, 0.12, night), shade(t, -0.06, night), 0.55)
+}
+
+fn draw_disc(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, hover: f32) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
+    let s = c.s
+    let face = r * 0.83
+    paint(mut fb, c, cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 2.0) { x, y =>
+        let dx = x - cx
+        let dy = y - cy
+        let d = length(dx, dy)
+        let lean = (-dx * 0.5 - dy * 0.86) / (d + 0.001)
+        // the side of the knob, then its face
+        let side = shade(tone, -0.24 + lean * 0.24, night)
+        let top = shade(tone, 0.1 + (-dx * 0.4 - dy) / r * 0.13 + hover * 0.1, night)
+        let lip = unit(1.0 - (d - face).abs() / 1.3)
+        let col = mix(side, top, cover(d - face, s))
+        (shade(col, lip * lean * 0.5, night), cover(d - r, s))
+    }
+}
+
+fn draw_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
+    draw_disc(mut fb, c, cx, cy, r, tone, k.hover)
+    let a = (k.value * 270.0 - 225.0) * 0.017453293
+    let dx = std.f32.cos(a)
+    let dy = std.f32.sin(a)
+    let dark = tone.r < 100.0 || tone.g < 100.0
+    let ink = if dark { z.light } else { z.ink }
+    line(mut fb, c, cx + dx * r * 0.34, cy + dy * r * 0.34, cx + dx * r * 0.7, cy + dy * r * 0.7, r * 0.12, ink, 1.0)
+}
+
+/// The big drop you push from glass to velvet.
+fn draw_morph(mut fb: [u32], c: Canvas, cx: f32, cy: f32, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
+    let r = 29.0
+    soft_box(mut fb, c, cx - r + 5.0, cy - r + 10.0, r * 2.0 - 10.0, r * 2.0 - 8.0, r - 5.0, 9.0, Rgb { r: 60.0, g: 0.0, b: 10.0 }, 0.6)
+    draw_disc(mut fb, c, cx, cy, r, z.light, k.hover)
+    let ice = Rgb { r: 255.0, g: 120.0, b: 108.0 }
+    let col = mix(ice, Rgb { r: 128.0, g: 8.0, b: 28.0 }, k.value)
+    draw_drop(mut fb, c, cx, cy + 5.0, 9.4, col, 1.0)
+    ellipse(mut fb, c, cx - 3.6, cy + 5.0, 1.7, 3.6, z.light, 0.9 - k.value * 0.65)
+}
+
+fn plastic_case(mut fb: [u32], c: Canvas) {
+    let k = skin(PLASTIC)
+    let z = k.panel
+    let bed = rgb(207.0, 211.0, 211.0)
+    soft_box(mut fb, c, 58.0, 74.0, 1084.0, 446.0, 40.0, 44.0, k.dark, 0.3)
+    soft_box(mut fb, c, 42.0, 38.0, 1116.0, 468.0, 24.0, 8.0, k.dark, 0.32)
+    fill_box(mut fb, c, 40.0, 34.0, 1120.0, 470.0, 24.0, rgb(196.0, 200.0, 200.0), 1.0)
+    lit_box(mut fb, c, 40.0, 30.0, 1120.0, 469.0, 24.0, rgb(243.0, 244.0, 242.0), rgb(233.0, 235.0, 233.0), 0.5)
+
+    fill_box(mut fb, c, SCREEN_X - 1.5, SCREEN_Y - 1.0, SCREEN_W + 3.0, SCREEN_H + 4.0, 15.5, rgb(255.0, 255.0, 255.0), 1.0)
+    fill_box(mut fb, c, SCREEN_X - 1.5, SCREEN_Y - 2.0, SCREEN_W + 3.0, SCREEN_H + 3.0, 15.5, rgb(176.0, 181.0, 182.0), 1.0)
+    draw_glass(mut fb, c)
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.ink, 1.0)
+
+    // the speaker: a round one, so the rows are shorter at the ends
+    for gy in 0..6 {
+        for gx in 0..19 {
+            let x = 958.0 + gx.to_f32() * 7.2
+            let y = 55.0 + gy.to_f32() * 7.4
+            if box_distance(x, y, 1022.8, 73.5, 65.5, 19.5, 19.5) > 0.0 { continue }
+            fill_circle(mut fb, c, x, y + 0.8, 2.3, rgb(255.0, 255.0, 255.0), 1.0)
+            fill_circle(mut fb, c, x, y, 2.2, z.ink, 1.0)
+        }
+    }
+
+    // the morph's groove
+    fill_box(mut fb, c, 640.0, 107.5, 496.0, 68.0, 34.0, rgb(255.0, 255.0, 255.0), 1.0)
+    fill_box(mut fb, c, 640.0, 106.0, 496.0, 68.0, 34.0, bed, 1.0)
+    for i in 0..23 {
+        let t = i.to_f32() / 22.0
+        let mid = i == 0 || i == 11 || i == 22
+        fill_circle(mut fb, c, 674.0 + t * 428.0, 140.0, if mid { 4.2 } else { 2.2 }, mix(z.cool, z.warm, t), 1.0)
+    }
+
+    fill_box(mut fb, c, 640.0, 181.0, 496.0, 94.0, 14.0, rgb(224.0, 228.0, 227.0), 1.0)
+    fill_box(mut fb, c, 64.0, 306.0, 474.0, 164.0, 14.0, rgb(226.0, 229.0, 228.0), 1.0)
+    fill_box(mut fb, c, 548.0, 306.0, 588.0, 164.0, 14.0, SLATE, 1.0)
+    for i in 0..FRONT_PARTS.len() {
+        let w: view FrontPart = FRONT_PARTS[i]
+        let cx = w.x + w.w * 0.5
+        let cy = w.y + w.h * 0.5
+        match w.kind {
+            .Knob => {
+                let r = w.w * 0.5 + 3.6
+                for t in 0..3 {
+                    let a = (t.to_f32() * 135.0 - 225.0) * 0.017453293
+                    fill_circle(mut fb, c, cx + std.f32.cos(a) * r, cy + std.f32.sin(a) * r, 1.4, z.deep, 1.0)
+                }
+                soft_box(mut fb, c, cx - r + 7.0, cy - r + 14.0, r * 2.0 - 12.0, r * 2.0 - 12.0, r - 6.0, 6.0, k.dark, 0.34)
+            }
+            .Slider => slider_groove(mut fb, c, cx, w, rgb(24.0, 26.0, 29.0), z.soft)
+            .Morph => {}
+            _ => soft_box(mut fb, c, w.x + 1.0, w.y + 4.0, w.w - 2.0, w.h - 1.0, 7.0, 3.0, k.dark, 0.3)
+        }
+    }
+    front_words(mut fb, c, z.ink, z.light, z.ink)
+}
+
+/// A flat key with a crisp edge below. It goes down by the height of that edge.
+fn plastic_key(mut fb: [u32], c: Canvas, w: view FrontPart, tone: Rgb, k: Look) -> f32 {
+    let night = skin(PLASTIC).dark
+    let down = k.press * 2.6
+    let r = std.f32.min(8.0, w.h * 0.3)
+    fill_box(mut fb, c, w.x, w.y + 3.0, w.w, w.h, r, shade(tone, -0.36, night), 1.0)
+    fill_box(mut fb, c, w.x, w.y + down, w.w, w.h - 0.6, r, shade(tone, k.hover * 0.4, night), 1.0)
+    down
+}
+
+fn plastic_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(PLASTIC).panel
+    let night = skin(PLASTIC).dark
+    let pale = tone.r > 200.0 && tone.b > 200.0
+    let ink = if pale { z.hot } else { rgb(255.0, 255.0, 255.0) }
+    fill_circle(mut fb, c, cx, cy + 3.0, r, shade(tone, -0.34, night), 1.0)
+    fill_circle(mut fb, c, cx, cy, r, shade(tone, -0.08, night), 1.0)
+    fill_circle(mut fb, c, cx, cy, r * 0.86, shade(tone, k.hover * 0.2, night), 1.0)
+    let a = (k.value * 270.0 - 225.0) * 0.017453293
+    let dx = std.f32.cos(a) * r
+    let dy = std.f32.sin(a) * r
+    line(mut fb, c, cx + dx * 0.5, cy + dy * 0.5, cx + dx * 0.72, cy + dy * 0.72, r * 0.15, ink, 1.0)
+}
+
+fn plastic_morph(mut fb: [u32], c: Canvas, x: f32, cy: f32, k: Look) {
+    let z = skin(PLASTIC).panel
+    let night = skin(PLASTIC).dark
+    soft_box(mut fb, c, x - 23.0, cy - 16.0, 46.0, 46.0, 23.0, 5.0, night, 0.3)
+    fill_circle(mut fb, c, x, cy + 2.6, 28.0, rgb(182.0, 187.0, 188.0), 1.0)
+    fill_circle(mut fb, c, x, cy - 0.6, 28.0, shade(z.light, k.hover * 0.5, night), 1.0)
+    fill_circle(mut fb, c, x, cy - 0.6, 15.0, mix(z.cool, z.warm, k.value), 1.0)
+    // two waves in one: round on the glass side, a tooth on the velvet side
+    smile(mut fb, c, x - 4.0, cy - 0.6, 3.4, 2.2, true, z.light, 1.0)
+    line(mut fb, c, x - 0.4, cy - 0.6, x + 6.6, cy - 5.0, 2.2, z.light, 1.0)
+    line(mut fb, c, x + 6.6, cy - 5.0, x + 6.6, cy + 2.6, 2.2, z.light, 1.0)
+}
+
+const SILVER: Rgb = Rgb { r: 198.0, g: 193.0, b: 184.0 }
+
+/// The black box between its cheeks.
+fn walnut_body(mut fb: [u32], c: Canvas) {
+    let k = skin(WALNUT)
+    soft_box(mut fb, c, 44.0, 76.0, 1112.0, 446.0, 40.0, 44.0, k.dark, 0.34)
+    draw_cheek(mut fb, c, 22.0, 27.0, k.dark)
+    draw_cheek(mut fb, c, 1151.0, 27.0, k.dark)
+    fill_box(mut fb, c, 46.0, 35.0, 1108.0, 470.0, 9.0, shade(rgb(38.0, 34.0, 32.0), -0.3, k.dark), 1.0)
+    lit_box(mut fb, c, 46.0, 30.0, 1108.0, 470.0, 9.0, rgb(58.0, 53.0, 49.0), rgb(38.0, 34.0, 32.0), 0.2)
+}
+
+/// Four stripes that run along the top, then turn up and over the edge.
+fn walnut_stripes(mut fb: [u32], c: Canvas) {
+    let cx = 1042.0
+    let cy = 46.0
+    let s = c.s
+    paint(mut fb, c, 912.0, 30.6, 1090.0, 92.0) { x, y =>
+        let r = if y < cy { x - cx } else if x < cx { y - cy } else { length(x - cx, y - cy) }
+        let at = (r - 9.0) / 8.4
+        let i = std.num.clamp(at.to_i32(), 0, 3)
+        let near = at - i.to_f32()
+        let gap = cover((0.5 - (near - 0.5).abs()) * -8.4 + 0.9, s)
+        let start = 924.0 + i.to_f32() * 9.0
+        let inside = if at < 0.0 || at >= 4.0 { 0.0 } else { gap }
+        (shade(RECORDS[i.to_u64()], 0.05 + (x + y - 1012.0) * 0.0007, skin(WALNUT).dark), inside * cover(start - x, s))
+    }
+}
+
+/// A key with a dished top, as on an old tape machine. It goes down when pressed.
+fn walnut_key(mut fb: [u32], c: Canvas, w: view FrontPart, tone: Rgb, k: Look) -> f32 {
+    let night = skin(WALNUT).dark
+    let down = k.press * 2.2
+    fill_box(mut fb, c, w.x, w.y + 2.8, w.w, w.h, 5.0, shade(tone, -0.55, night), 1.0)
+    lit_box(mut fb, c, w.x, w.y + down, w.w, w.h - 0.4, 5.0, shade(tone, 0.12 + k.hover * 0.16, night), shade(tone, -0.1 + k.hover * 0.1, night), 0.6)
+    let edge = std.f32.min(4.6, w.h * 0.14)
+    lit_box(mut fb, c, w.x + edge, w.y + down + edge * 0.8, w.w - edge * 2.0, w.h - edge * 2.0, 3.4, shade(tone, -0.07 + k.hover * 0.16, night), shade(tone, 0.1 + k.hover * 0.1, night), 0.0)
+    down
+}
+
+fn walnut_case(mut fb: [u32], c: Canvas) {
+    let k = skin(WALNUT)
+    let z = k.panel
+    walnut_body(mut fb, c)
+    walnut_stripes(mut fb, c)
+    sunk(mut fb, c, SCREEN_X - 3.5, SCREEN_Y - 3.5, SCREEN_W + 7.0, SCREEN_H + 7.0, 11.0, rgb(12.0, 10.0, 9.0), k.dark)
+    draw_glass(mut fb, c)
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.light, 1.0)
+    // The long slot, with its scale.
+    for (x, y, w, h) in [(640.0f32, 106.0f32, 496.0f32, 68.0f32), (640.0, 181.0, 496.0, 94.0), (64.0, 306.0, 474.0, 164.0), (548.0, 306.0, 588.0, 164.0)] { sunk(mut fb, c, x, y, w, h, 8.0, BOARD, k.dark) }
+    for i in 0..41 {
+        let x = 674.0 + i.to_f32() * 10.7
+        let long = i % 5 == 0
+        let tall = if i % 10 == 0 { 8.0 } else if long { 6.0 } else { 3.6 }
+        let col = if long { mix(RECORDS[2], RECORDS[0], i.to_f32() / 40.0) } else { z.light }
+        line(mut fb, c, x, 126.0 - tall, x, 126.0, 1.5, col, if long { 1.0 } else { 0.36 })
+        line(mut fb, c, x, 154.0, x, 154.0 + tall, 1.5, col, if long { 1.0 } else { 0.36 })
+    }
+    fill_box(mut fb, c, 664.0, 135.0, 448.0, 9.0, 4.5, rgb(7.0, 6.0, 5.0), 1.0)
+    for i in 0..FRONT_PARTS.len() {
+        let w: view FrontPart = FRONT_PARTS[i]
+        match w.kind {
+            .Slider => slider_groove(mut fb, c, w.x + w.w * 0.5, w, rgb(7.0, 6.0, 5.0), z.soft)
+            .Switch | .Choice => fill_box(mut fb, c, w.x - 1.6, w.y - 1.6, w.w + 3.2, w.h + 5.0, 6.4, rgb(8.0, 6.0, 5.0), 0.85)
+            _ => {}
+        }
+    }
+    front_words(mut fb, c, z.light, z.light, z.light)
+}
+
+fn walnut_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(WALNUT).panel
+    for i in 0..11 {
+        let at = i.to_f32() / 10.0
+        let t = at * 0.75 - 0.375
+        let full = unit((k.value - at) * 10.0 + 1.0)
+        let ux = sin_turn(t)
+        let uy = -sin_turn(t + 0.25)
+        let near = r + 3.2
+        let far = r + 5.8
+        line(mut fb, c, cx + ux * near, cy + uy * near, cx + ux * far, cy + uy * far, 1.7, z.light, 0.24)
+        if full > 0.0 { line(mut fb, c, cx + ux * near, cy + uy * near, cx + ux * far, cy + uy * far, 2.2, tone, full) }
+    }
+    draw_cap(mut fb, c, cx, cy, r, k.value * 0.75 - 0.375, SILVER, k.hover, k.press)
+}
+
+fn walnut_morph(mut fb: [u32], c: Canvas, x: f32, cy: f32, k: Look) {
+    let night = skin(WALNUT).dark
+    let glow_col = mix(RECORDS[2], RECORDS[0], k.value)
+    soft_box(mut fb, c, x - 20.0, cy - 21.0, 42.0, 50.0, 6.0, 6.0, night, 0.9)
+    lit_box(mut fb, c, x - 22.0, cy - 26.0, 44.0, 52.0, 5.0, shade(rgb(70.0, 64.0, 60.0), k.hover * 0.14, night), rgb(30.0, 27.0, 25.0), 0.7)
+    for i in 0..4 {
+        let gx = 8.0 + i.to_f32() * 3.8
+        for side in 0..2 {
+            let rx = x + (if side == 0 { -gx } else { gx })
+            line(mut fb, c, rx, cy - 21.0, rx, cy + 21.0, 1.5, night, 0.75)
+            line(mut fb, c, rx + 1.3, cy - 21.0, rx + 1.3, cy + 21.0, 0.8, WHITE, 0.14)
+        }
+    }
+    lit_box(mut fb, c, x - 5.0, cy - 26.0, 10.0, 52.0, 2.0, SILVER, shade(SILVER, -0.2, night), 0.4)
+    fill_box(mut fb, c, x - 1.5, cy - 24.0, 3.0, 48.0, 1.0, glow_col, 1.0)
+}
+
+const CHEEK_LIGHT: Rgb = Rgb { r: 196.0, g: 128.0, b: 74.0 }
+
+const CHEEK_DARK: Rgb = Rgb { r: 112.0, g: 62.0, b: 32.0 }
+
+const ROCKER: Rgb = Rgb { r: 32.0, g: 33.0, b: 38.0 }
+
+/// Wood, with its grain running upwards.
+fn wood(x: f32, y: f32) -> Rgb {
+    let bow = sin_turn(y * 0.0021 + 0.1) * 5.0 + sin_turn(y * 0.0063) * 1.6
+    let ring = sin_turn((x + bow) * 0.115) * 0.5 + sin_turn((x + bow * 1.7) * 0.31 + 0.2) * 0.26
+    let fine = sin_turn((x * 0.9 + bow * 0.6) * 0.83 + y * 0.004) * 0.13
+    let speck = noise_at(x * 2.0, y * 0.16) * 0.16
+    mix(CHEEK_DARK, CHEEK_LIGHT, unit(0.46 + ring * 0.42 + fine + speck))
+}
+
+/// A wooden cheek beside the case, lit from above.
+fn draw_cheek(mut fb: [u32], c: Canvas, x: f32, w: f32, dark: Rgb) {
+    let top = 22.0
+    let tall = 486.0
+    soft_box(mut fb, c, x + 1.0, top + 14.0, w - 2.0, tall, 8.0, 16.0, dark, 0.42)
+    let s = c.s
+    paint(mut fb, c, x - 1.0, top - 1.0, x + w + 1.0, top + tall + 1.0) { px, py =>
+        let d = box_distance(px, py, x + w * 0.5, top + tall * 0.5, w * 0.5, tall * 0.5, 7.0)
+        let round = unit(1.0 + d / 5.0)
+        let lift = (if py < top + 9.0 { 0.3 } else { 0.0 }) * round - round * (if px > x + w * 0.5 { 0.3 } else { 0.06 }) - unit((py - top - tall + 26.0) / 26.0) * 0.3
+        (shade(wood(px, py), lift, dark), cover(d, s))
+    }
+}
+
+fn draw_cap(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, turn: f32, tone: Rgb, hover: f32, press: f32) {
+    let k = skin(c.skin)
+    let dark = k.dark
+    let s = c.s
+    soft_box(mut fb, c, x - r + 1.0, y - r + 4.0, r * 2.0 - 2.0, r * 2.0 - 1.0, r, 6.0, dark, 0.45)
+    let skirt = ROCKER
+    paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+        let dx = px - x
+        let dy = py - y
+        let far = length(dx, dy)
+        // a fluted edge
+        let a = std.f32.atan2(dy, dx) * 0.15915494 - turn
+        let d = far - r + 0.7 + sin_turn(a * 20.0) * 0.55
+        let up = -dy / r
+        let rim = unit((far - r * 0.66) / (r * 0.34))
+        (shade(skirt, 0.1 + up * 0.2 * rim + hover * 0.07 + (if far < r * 0.7 { 0.05 } else { 0.0 }), dark), cover(d, s))
+    }
+    // the cap shines like brushed metal, tinted with its tone
+    let q = r * 0.62
+    paint(mut fb, c, x - q - 1.0, y - q - 1.0, x + q + 1.0, y + q + 1.0) { px, py =>
+        let dx = px - x
+        let dy = py - y
+        let far = length(dx, dy)
+        let a = std.f32.atan2(dy, dx) * 0.15915494
+        let sheen = sin_turn(a * 2.0 + 0.12) * 0.13 * unit(far / 3.0)
+        let edge = unit((far - q + 1.8) / 1.6) * (if dy < 0.0 { 0.32 } else { -0.24 })
+        (shade(tone, 0.06 + sheen + edge + hover * 0.08 - press * 0.06, dark), cover(far - q, s))
+    }
+    let ux = sin_turn(turn)
+    let uy = -sin_turn(turn + 0.25)
+    line(mut fb, c, x + ux * r * 0.24, y + uy * r * 0.24, x + ux * (r - 2.6), y + uy * (r - 2.6), 3.6, dark, 0.35)
+    line(mut fb, c, x + ux * r * 0.24, y + uy * r * 0.24, x + ux * (r - 2.6), y + uy * (r - 2.6), 2.5, WHITE, 1.0)
+}
+
+/// A shallow tray in the case.
+fn sunk(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgb, dark: Rgb) {
+    fill_box(mut fb, c, x, y + 1.4, w, h, r, WHITE, if c.skin == PLASTIC { 0.9 } else { 0.13 })
+    fill_box(mut fb, c, x, y - 0.6, w, h, r, shade(col, -0.24, dark), 1.0)
+    fill_box(mut fb, c, x, y + 0.8, w, h - 0.8, r, col, 1.0)
+}

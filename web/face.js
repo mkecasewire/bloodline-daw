@@ -1,4 +1,6 @@
 // The page of an instrument's window. The app itself runs in the page that opened it, whose `faceLink` this one draws.
+import { dripFront } from './face-drip.js'
+
 const owner = parent !== window ? parent : opener
 const link = owner?.faceLink
 if (!link) {
@@ -15,6 +17,9 @@ if (!link) {
   addEventListener('resize', fit)
   document.title = link.title
   const { start } = await import('./blood-ui/host.js')
-  const ui = await start({ app: link.app, onFrame: link.onFrame, onAppError: link.onAppError })
+  const front = dripFront(document.getElementById('surface'))
+  let ui
+  ui = await start({ app: link.app, onFrame() { link.onFrame(); front(ui) }, onAppError: link.onAppError })
+  front(ui)
   link.ready(ui)
 }

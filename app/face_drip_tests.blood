@@ -1,0 +1,71 @@
+namespace app;
+
+// Gives the app of a host a track with Drip Synth.
+priv fn drip_face_add(h: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.model.song.set_instrument(s.model.song.add_track("Keys") ?? 0, catalog.DRIP) ?? 0
+}
+
+priv fn drip_face_value(h: u64, id: u32, index: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -9.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -9.0 }
+}
+
+// A press at one place and its release at another, as kind, buttons and place.
+priv fn drip_face_drag(from: (i32, i32), to: (i32, i32)) -> [(u32, u32, i32, i32); 3] {
+    [(4u32, 0u32, from.0 * 16, from.1 * 16), (3, 0, to.0 * 16, to.1 * 16), (5, 0, to.0 * 16, to.1 * 16)]
+}
+
+test "the face of Drip Synth has every setting, and its list every sound" {
+    let h = open_surface(1280.0, 720.0, false)
+    let header = [0u32; 32]
+    assert app_face_open(h, drip_face_add(h), DRIP_FACE.0.to_f32(), DRIP_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let bytes = Vec.filled<u8>(60000, 0)
+    let len = read_surface_names(h, mut bytes).to_u64()
+    let said = std.text.from_utf8_lossy(bytes[..len])
+    let lost = ""
+    for p in catalog.DRIP_PARAMS { if !said.contains(p.name) { lost.push("${p.name}, ") } }
+    assert lost == ""
+    // "All sounds" below the wave.
+    for (kind, mods, x, y) in drip_face_drag((490, 238), (490, 238)) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
+    let _ = step_surface(h, 5, 0, 0, 0, 0, mut header)
+    let more = read_surface_names(h, mut bytes).to_u64()
+    let list = std.text.from_utf8_lossy(bytes[..more])
+    assert list.contains("Back to the front") && list.contains(catalog.DRIP_SOUNDS[1].name) && list.contains("Search the sounds")
+    assert close_surface(h)
+}
+
+test "in the face of Drip Synth a knob changes the song, and the morph follows the hand" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = drip_face_add(h)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, DRIP_FACE.0.to_f32(), DRIP_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    for (kind, mods, x, y) in drip_face_drag((607, 195), (607, 235)) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
+    assert drip_face_value(h, id, catalog.DRIP_DRIVE) < -0.2
+    // A quarter of its way.
+    for (kind, mods, x, y) in drip_face_drag((799, 126), (895, 126)) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
+    assert (drip_face_value(h, id, catalog.DRIP_MORPH) - 0.5).abs() < 0.02
+    assert close_surface(h)
+}
+
+test "the front of Drip Synth is painted once and then rests, and it hides behind the list of the sounds" {
+    let h = open_surface(1280.0, 720.0, false)
+    let header = [0u32; 32]
+    assert app_face_open(h, drip_face_add(h), DRIP_FACE.0.to_f32(), DRIP_FACE.1.to_f32(), true)
+    let places = [0i32; 128]
+    assert read_surface_drip(h, 540, 252, 0.0, true, mut places) == 768
+    assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0
+    assert read_surface_drip(h, 540, 252, 0.0, true, mut places) % 256 > 0 && places[2] == 540 && places[3] == 252
+    for _ in 0..3 { let _ = read_surface_drip(h, 540, 252, 0.03, true, mut places) }
+    assert read_surface_drip(h, 540, 252, 0.03, true, mut places) == 0
+    let out = Vec.filled<u32>(100, 0)
+    assert read_surface_drip_pixels(h, 300, 100, 10, 10, mut out) && out[0] != 0 && !read_surface_drip_pixels(h, 535, 0, 10, 10, mut out)
+    assert read_surface_drip_look(h, 2) == 2 && read_surface_drip(h, 540, 252, 0.03, true, mut places) % 256 > 0
+    for (kind, mods, x, y) in drip_face_drag((490, 238), (490, 238)) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
+    assert read_surface_drip(h, 540, 252, 0.03, true, mut places) == 768
+    assert close_surface(h)
+}
