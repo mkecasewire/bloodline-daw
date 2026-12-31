@@ -102,6 +102,7 @@ import { listenForTunes } from './abc.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
+import { desktop, followWindow, inputProblem, windowProgress, windowSong } from './desktop.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, withoutTracks, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
@@ -504,6 +505,7 @@ let switchVersion
 let songPlaying = false
 // The recording that runs. Declared here because timers ask for it while the editor still starts.
 let take = null
+let recorder = null
 // Copies in a folder of the computer, or the reminder where the browser cannot write to one.
 let folderCopies
 let copyReminder
@@ -1867,6 +1869,13 @@ try {
   if (store.writable()) session.open()
   // What was cut off stays in storage until it is in the song.
   enqueue(() => recover(true), 0)
+  windowSong(saved)
+  followWindow(closing => ({
+    playing: songPlaying || previewPlaying, exporting: !!activeExport,
+    recording: !!(take || cellTake.active() || liveTake.active() || recorder?.recording()),
+    saving: !!(saveTimer || pendingSaves || storing || restoring), failed: saveState === SAVE.failed,
+    busy: !!(working || (closing && !appFailed && (ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision))),
+  }), saveNow)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   document.getElementById('opening')?.remove()
@@ -3235,6 +3244,7 @@ async function saveNow(force = false) {
     const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
     // Empty when the app is already closed.
     if (!json.length) return false
+    windowSong(json)
     stored = store.saveProject(json, read, undoSteps())
   } catch (error) {
     onAppError(error)
@@ -3430,7 +3440,6 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
 // Recording. The recorder is made when a track is armed for the first time.
 const INPUT = { closed: 0, open: 1, refused: 2 }
 const INPUT_KEY = 'bloodline.input'
-let recorder = null
 let lastProblem = ''
 let inputs = []
 // The name of the open input. Measured delays are kept by it.
@@ -3550,7 +3559,7 @@ async function openInput(wanted) {
     state = INPUT.open
   } catch (error) {
     // A newer request, or closing, ended this one.
-    if (mine === inputRequest) show(error.message)
+    if (mine === inputRequest) show(inputProblem(error))
   }
   // Browsers tell the names only once an input has been opened.
   const found = (await recorder?.inputs().catch(() => null)) ?? []
@@ -5340,6 +5349,7 @@ function saveExportSettings() {
 }
 
 function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
+  windowProgress(state, progress)
   if (!ui || appFailed) return
   const { exports, handle } = ui
   const pDb = Number.isFinite(peakDb) ? peakDb : -200
@@ -6306,6 +6316,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     // Unless `enter` saved something, which has told the app how that went.
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision
+    if (desktop) windowSong(projectJson(ui.handle))
     return done
   } finally {
     tab.song = store.song()
