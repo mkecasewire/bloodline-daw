@@ -752,7 +752,8 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 - `add_note_clip` places one, `clip_notes` reads its list and `set_clip_notes` replaces it, or `set_notes_of` those of several. Notes are those of `notes/`, in
   beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
 - A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
-  the earlier, also a muted one.
+  the earlier, also a muted one. If a clip is split inside a held note, `hold_over` gives the part after the cut a list in which the
+  note is two; the part before keeps the whole one. Linked clips, muted notes and those that play by chance are left as they are.
 - A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
