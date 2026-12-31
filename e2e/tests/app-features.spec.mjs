@@ -427,7 +427,8 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
     files.push({ name: `Again.${format.toLowerCase()}`, mimeType: `audio/${format.toLowerCase()}`, buffer: file })
   }
   await page.keyboard.press('Escape')
-  await choose(page, () => press(page, 'Import audio'), files)
+  // Straight to the input: with an ordinary Firefox, Playwright hears of its file dialog only once.
+  await page.locator('#files').setInputFiles(files)
   const { clips } = await stored(page, (p) => p.clips.length === 4 && p)
   for (const { dur } of clips) expect(dur).toBeCloseTo(2, 0)
 
