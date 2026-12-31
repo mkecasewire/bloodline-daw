@@ -37,13 +37,16 @@ priv fn drip_menu(mut v: ui.View<Msg>, m: Model, bank: u32, x: f64, y: f64) {
 }
 
 /// Who made it, with the way to it and to its licences.
-priv fn drip_credit(mut v: ui.View<Msg>) {
+priv fn drip_credit(mut v: ui.View<Msg>, m: Model) {
     v.row("credit", ui.Box { h: px(CREDIT_H), align: .Center, gap: 6.0 }) { mut v =>
         v.stack("text", ui.Box { w: px(DRIP_CREDIT_W), h: px(16.0) }) { mut v =>
             write(mut v, "Drip Synth by Dotan J. Nahum", 0.0, 1.0, DRIP_CREDIT_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
         for (page, name, w) in [(DRIP_PAGE, "Open Drip Synth", 112.0f64), (DRIP_PAGE + 1, "Licence", 58.0), (DRIP_PAGE + 2, "Notice", 54.0), (DRIP_PAGE + 3, "Apache licence", 98.0)] {
-            v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v => button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } }) }
+            v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v =>
+                button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } })
+                teach(mut v, m, .Credit, 0, "")
+            }
         }
     }
 }

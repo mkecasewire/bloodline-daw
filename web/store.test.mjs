@@ -140,7 +140,9 @@ test('reusing an id cannot overwrite old audio, even for identical JSON', async 
   assert.deepEqual(await s.sample(1), audio(1))
   const [backup] = await s.versions()
   assert.notEqual(backup.id, first.id)
+  assert.deepEqual(await s.leftVersion(), { time: backup.time, name: '' })
   assert.equal(await s.restoreVersion(backup.id), true)
+  assert.equal((await s.leftVersion()).name, 'first')
   assert.deepEqual(await s.sample(1), audio(2))
   assert.equal(await s.deleteVersion(first.id), true)
   assert.equal(await s.readVersion(first.id), undefined)
@@ -1886,6 +1888,17 @@ test('what can be made again makes room for a recording under way, the videos la
   const again = await env.open(2)
   assert.equal((await again.rescue.read()).end, 3)
   assert.deepEqual(await again.project(), song('open'))
+})
+
+test('what is stored beside the songs makes room as they do', async () => {
+  const env = browser()
+  const s = await env.open(undefined, { dropSounds: async () => true })
+  let tries = 0
+  const write = async () => {
+    if (!tries++) throw new DOMException('full', 'QuotaExceededError')
+    return 'kept'
+  }
+  assert.deepEqual([await s.squeeze(write), tries], ['kept', 2])
 })
 
 test('a long recording is whole when the disk was full at its first, a middle or its last write', async () => {

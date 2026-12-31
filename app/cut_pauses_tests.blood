@@ -156,3 +156,28 @@ test "a long pause is a few clicks away, and the small steps stay small" {
     for _ in 0..3 { r.m.on_cut_pauses(.PadBefore { up: false }) }
     assert r.m.cut_pauses.pad_before_ms == 90
 }
+
+test "the cuts are heard in the song before they are made, and the picture zooms" {
+    let (r, id) = pause_rig()
+    let .Some(found) = r.m.song.clip(id) else { assert false; return }
+    let c = found.to_owned()
+    let before = r.m.song.save()
+    let steps = r.m.song.step_counts()
+    assert take_pauses(mut r.m, id, [c.offset + 0.1, c.offset + 0.4, c.offset + 1.5, c.offset + 1.9])
+    r.m.on_cut_pauses(.ToggleClose)
+    r.redraw()
+    r.press_button("See time closer")
+    r.press_button("Later")
+    assert r.m.cut_pauses.span == c.dur / 2.0 && r.m.cut_pauses.left == c.dur / 2.0
+    r.press_button("Listen")
+    // From the second piece, which follows the first one at once.
+    let made = [x.clone() for x in r.m.song.project().clips if x.track == c.track && x.offset >= c.offset + 1.0 && x.offset < c.offset + 1.9]
+    assert r.m.trying_pauses() && r.m.clock.playing && made.len() == 1 && std.f64.abs(r.m.clock.at - session.beats_to_seconds(made[0].start, r.m.bpm())) < 0.000001
+    // The saved song and the picture stay as they were.
+    assert r.m.saved() == before && pauses_kept(r.m, c).len() == 2
+    r.press_button("Stop listening")
+    assert !r.m.clock.playing && r.m.song.save() == before && r.m.menu is .CutPauses
+    r.press_button("Listen")
+    r.press_button("Cut out pauses")
+    assert r.m.picked.len() == 2 && r.m.song.step_counts().0 == steps.0 + 1
+}

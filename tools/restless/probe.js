@@ -6,8 +6,10 @@
   const instantiate = WebAssembly.instantiate
   WebAssembly.instantiate = async (...args) => {
     const made = await instantiate(...args)
-    if (!made.instance?.exports.app_save) return made
-    const app = { ...made.instance.exports }
+    // A compiled module gives the instance itself.
+    const instance = made.instance ?? made
+    if (!instance.exports.app_save) return made
+    const app = { ...instance.exports }
     const open = app.open_surface
     app.open_surface = (...size) => {
       const handle = open(...size)
@@ -22,12 +24,14 @@
       return notice(handle, ptr, length)
     }
     robot.app = app
-    return { module: made.module, instance: { exports: app } }
+    return made === instance ? { exports: app } : { module: made.module, instance: { exports: app } }
   }
   // It has no test dialog in Chrome, and would wait for ever.
   delete window.showDirectoryPicker
   // Chrome asks whether to open the companion, and the page gets no keys or clicks until a person answers.
   Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {} })
+  // Another page would come to the front, and Chrome then draws nothing of this one.
+  window.open = () => null
 
   // The made-up companion takes the place of the socket in the worker that owns it, which the robot's server
   // delivers as the page takes workers from its own address only. It runs once a step has started it, also after a reload.

@@ -55,7 +55,7 @@ test "time signatures, chords and kept mixes are compared" {
     let saved = r.m.song.save()
     let .Some(sign) = session.Signature.parse("7/8") else { assert false; return }
     assert r.m.song.put_signature(sign) && r.m.song.keep_mix("Loud").is_some()
-    assert since(r, saved) == "The time signature was 4/4, now 7/8.\nThe song has other kept mixes."
+    assert since(r, saved) == "The time signature was 4/4, now 7/8.\nNew: 1 kept mix: “Loud”."
 }
 
 test "lyrics and the chords above them are compared" {
@@ -143,3 +143,18 @@ test "a version gets a name in its row, and an empty name lets go of it" {
 }
 
 priv fn top_line(r: Rig) -> u64 { if r.m.changes is .Some(x) { x.top } else { 99 } }
+
+test "a kept mix that is different is named, and so is a clip with other marks on its takes" {
+    let (r, a) = take_rig()
+    let loud = r.m.song.keep_mix("Loud") ?? 0
+    let quiet = r.m.song.keep_mix("Quiet") ?? 0
+    let saved = r.m.song.save()
+    assert r.m.song.rename_mix(loud, "Louder") && r.m.song.delete_mix(quiet) && r.m.song.keep_mix("Wide").is_some()
+    assert since(r, saved) == "New: 1 kept mix: “Wide”.\nDeleted: 1 kept mix: “Quiet”.\nThe kept mix “Loud” is now called “Louder”."
+    r.m.song.load(std.bytes.of_str(saved)) catch { session.LoadError { .. } => assert false }
+    let softer = saved.replace("\"name\":\"Loud\",\"gain\":1.0", "\"name\":\"Loud\",\"gain\":0.5")
+    assert softer != saved && since(r, softer) == "Changed: 1 kept mix: “Loud”."
+    assert r.m.song.mark_take(a, .Some(1), 4.0, 8.0, true)
+    let text = since(r, saved)
+    assert text.contains("(marks on takes)") && !text.contains("mix")
+}

@@ -44,7 +44,8 @@ const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => v
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
-  navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
+  window.madeUpMidi ??= { inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null }
+  navigator.requestMIDIAccess = async () => madeUpMidi
 })()`
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
@@ -66,12 +67,12 @@ const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
-// The styles of the drum steps come from a worker, and so do the hits.
+// The page loads the drum steps when they are opened. Their styles come from a worker, and so do the hits.
 const stepsFilled = { run: `(async () => {
   const wait = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((go) => setTimeout(go, 50)) }
-  const fill = document.querySelector('#drum-steps [data-fill]')
-  await wait(() => !fill.disabled)
-  fill.click()
+  const fill = () => document.querySelector('#drum-steps [data-fill]')
+  await wait(() => fill() && !fill().disabled)
+  fill().click()
   await wait(() => !document.querySelector('#drum-steps [data-add]').disabled)
 })()` }
 
@@ -85,6 +86,20 @@ const voices = `(() => {
     this.onchange()
   }
 })()`
+
+// One export of the open song, as `web/kept-exports.js` keeps it: a second of silence as a WAV file.
+const earlierExport = `new Promise((done) => {
+  const wav = new DataView(new ArrayBuffer(16044))
+  const head = [0x46464952, 16036, 0x45564157, 0x20746d66, 16, 0x10001, 8000, 16000, 0x100002, 0x61746164, 16000]
+  head.forEach((word, i) => wav.setUint32(i * 4, word, true))
+  const request = indexedDB.open('bloodline-exports', 1)
+  request.onupgradeneeded = () => request.result.createObjectStore('files', { keyPath: 'id' })
+  request.onsuccess = () => {
+    const tx = request.result.transaction('files', 'readwrite')
+    tx.objectStore('files').put({ id: 'one', song: 1, name: 'Song of yesterday', date: 1.8e12, file: new Blob([wav]) })
+    tx.oncomplete = () => { request.result.close(); done() }
+  }
+})`
 
 export const PANELS = [
   panel('arrangement'),
@@ -181,6 +196,7 @@ export const PANELS = [
   panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  { name: 'finish for release, done', open: ['Finish for release…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'MP3' }, { click: 'Save MP3' }, { run: 'new Promise((done) => setTimeout(done, 5000))' }], after: ['Finish for release…', { click: 'Change settings' }, { press: 'Escape' }] },
   { name: 'record the synth', open: [{ run: synthReturn }], after: [] },
   panel('practice', 'Practise…'),
   { name: 'practice with many tracks', open: [...Array(3).fill('Add audio track'), 'Practise…', { click: 'Later tracks' }, { click: 'Quiet' }], after: Array(3).fill(undo) },
@@ -188,6 +204,10 @@ export const PANELS = [
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('reference songs', 'Reference songs…'),
+  { name: 'earlier exports', open: [{ run: earlierExport }, 'Reference songs…'], after: [] },
+  { name: 'blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }], after: ['Reference songs…', { click: 'End test' }, { press: 'Escape' }] },
+  { name: 'end of the blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }, ...Array(5).fill({ click: 'A is better' })],
+    after: ['Reference songs…', { click: 'Back to the list' }, { press: 'Escape' }, { run: "new Promise((done) => { indexedDB.deleteDatabase('bloodline-exports').onsuccess = done })" }] },
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
@@ -209,6 +229,7 @@ export const PANELS = [
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
+  { name: 'preferences Sync without all messages', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { run: 'madeUpMidi.sysexEnabled = false' }, { click: '24' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, { run: 'delete madeUpMidi.sysexEnabled' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
@@ -758,6 +779,8 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
     await step(page, 'Load the demo song')
     // Six pages make the demo song at once, which takes 11 seconds on a quick computer.
     await find(page, 'Drums menu', '', 'body', 60000)
+    // Until the demo is whole, the page takes no edits; see `web/hold.js`.
+    for (const end = Date.now() + 60000; Date.now() < end && await page.run("document.getElementById('hold')?.open === true"); ) await delay(30)
     for (const what of ['Add return', 'Add instrument track', 'Rename track', { type: 'Melody' }, { press: 'Enter' }, { click: 'Synth' }, { press: 'Escape' }, 'New note clip on the track']) await step(page, what)
     for (const { name, open: steps, after = [] } of only) {
       const from = page.errors.length

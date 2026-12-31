@@ -259,3 +259,14 @@ test "a folder is a kit anywhere on the drum machine, several files only on its 
     assert r.m.kit_drop(r.m.column_w() + 60.0, y, true) == id && r.m.kit_drop(r.m.column_w() + 60.0, y, false) == 0
     assert r.m.kit_drop(400.0, 200.0, true) == 0 && r.m.kit_drop(std.f64.NAN, y, true) == 0
 }
+
+test "another kit during a recording says that it waits for the end" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    r.m.rec.stage = .Running
+    r.redraw()
+    r.press_button("Another kit")
+    assert r.m.reads_kit(id) && r.m.notice.contains("when the recording ends")
+}
