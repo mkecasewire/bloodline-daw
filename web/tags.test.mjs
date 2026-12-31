@@ -363,14 +363,19 @@ test('loop metadata reads our exported WAV after its audio and distinguishes one
 })
 
 test('loop metadata reads basc from AIFF and CAF and uses the decoded length', async () => {
-  const basic = [...u32(1), ...u32(4), 0, 69, 0, 2, 0, 4, 0, 4, 0, 1, ...zero(66)]
-  const aiff = file([...bytes('FORM'), ...u32(12 + basic.length), ...bytes('AIFFbasc'), ...u32(basic.length), ...basic])
-  const caf = file([...bytes('caff'), 0, 1, 0, 0, ...bytes('basc'), ...zero(4), ...u32(basic.length), ...basic])
-  for (const blob of [aiff, caf]) {
+  const basic = (scale, type) => [...u32(1), ...u32(4), 0, 69, 0, scale, 0, 4, 0, 4, 0, type, ...zero(66)]
+  const aiff = b => file([...bytes('FORM'), ...u32(12 + b.length), ...bytes('AIFFbasc'), ...u32(b.length), ...b])
+  const caf = b => file([...bytes('caff'), 0, 1, 0, 0, ...bytes('basc'), ...zero(4), ...u32(b.length), ...b])
+  for (const wrap of [aiff, caf]) {
+    const blob = wrap(basic(1, 0))
     const tags = await readTags(blob, { seconds: 2 })
     assert.equal(tags.loopBpm, 120)
     assert.deepEqual(tags.key, am)
     assert.deepEqual(await readTags(blob, { seconds: 0.01 }), {})
+    const major = Object.assign(wrap(basic(2, 0)), { name: 'Am 90 BPM.aif' })
+    assert.deepEqual((await readTags(major, { seconds: 2 })).key, { tonic: 9, minor: false })
+    assert.deepEqual(await readTags(wrap(basic(1, 1)), { seconds: 2 }), { oneShot: true })
+    assert.deepEqual(await readTags(wrap(basic(1, 2)), { seconds: 2 }), {})
   }
 })
 

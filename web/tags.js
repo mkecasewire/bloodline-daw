@@ -547,12 +547,12 @@ function basic(b) {
   const root = view.getUint16(8)
   const scale = view.getUint16(10)
   const type = view.getUint16(16)
-  if (type === 2) return { oneShot: true }
-  if (!beats || type > 1) return
+  if (type === 1) return { oneShot: true }
+  if (!beats || type !== 0) return
   const label = ascii(b, 8, 2).replaceAll('\0', '').trim()
   const named = root > 127 ? key(label, 'TKEY') : undefined
   const tonic = named?.tonic ?? (root > 0 && root < 128 ? root % 12 : undefined)
-  return { beats, tonic, minor: scale === 1 || scale === 2 ? scale === 2 : undefined }
+  return { beats, tonic, minor: scale === 1 || scale === 2 ? scale === 1 : undefined }
 }
 
 function appleStrings(b) {
@@ -754,7 +754,7 @@ export async function readTags(blob, { all = false, seconds = 0 } = {}) {
     const bpm = loopInfo.bpm || (seconds > 0 ? beats * 60 / seconds : 0)
     if (bpm >= 20 && bpm <= 400) {
       tags.loopBpm = tags.bpm = bpm
-      if (tonic !== undefined && tags.key?.tonic !== tonic) tags.key = { tonic, minor }
+      if (tonic !== undefined && (minor !== undefined || tags.key?.tonic !== tonic)) tags.key = { tonic, minor }
     }
   }
   return tags
