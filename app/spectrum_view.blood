@@ -22,7 +22,7 @@ pub fn Model.spectrum_view(m: Model, mut out: [f64]) -> u32 {
         out[2] = c.offset
         out[3] = c.dur
         out[4] = DETAIL_X
-        out[5] = m.h - STATUS_H - SPECTRUM_H
+        out[5] = m.h - m.status_h() - SPECTRUM_H
         out[6] = m.w - DETAIL_X
         out[7] = SPECTRUM_H
     }
@@ -42,7 +42,7 @@ pub fn app_spectrum(handle: u64, mut out: [f64]) -> u32 {
 pub fn draw_spectrum_view(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.audio_detail() else { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let bottom = m.h - STATUS_H
+    let bottom = m.h - m.status_h()
     let pad = ui.Insets { left: (FILES_W + 12.0).to_f32(), top: (bottom - 18.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.row("detail-view", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         button(mut v, "waveform", "Waveform", if m.spectrum { .Plain } else { .On }, 103.0, 18.0, true, Msg.Spectrum { on: false })

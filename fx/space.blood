@@ -1,0 +1,846 @@
+/// Space: a reverb for places larger than any room.
+///
+/// Input -> low cut -> start -> two short all-passes -> two longer ones -> 16 delay lines mixed by a Hadamard matrix,
+/// each losing 60 dB per decay time in proportion to its length (Jot and Chaigne, 1991). A shelf at each end takes away
+/// more of the lows and of the highs on every round.
+///
+/// Movement turns pairs of lines into each other, slowly and at eight speeds (time-varying feedback matrices, Schlecht and
+/// Habets, 2015). A rotation keeps the energy exactly, where a delay that moves would lose highs on every round. So a
+/// frozen space, which loses nothing and mixes without end, can go on moving at a steady level.
+///
+/// Shimmer reads the tail back through a pitch shifter of two overlapping grains and feeds it to the lines again, so what
+/// has gone round twice has moved twice. A tail that is cut off or swells does not come from the lines: 8 taps into 16 taps
+/// with a drawn envelope end on time for every sound, without a threshold.
+namespace fx
+
+priv const SPACE_DECAY: u64 = catalog.SPACE_DECAY
+priv const SPACE_SIZE: u64 = catalog.SPACE_SIZE
+priv const SPACE_START: u64 = catalog.SPACE_START
+priv const SPACE_SHIMMER: u64 = catalog.SPACE_SHIMMER
+priv const SPACE_INTERVAL: u64 = catalog.SPACE_INTERVAL
+priv const SPACE_FREEZE: u64 = catalog.SPACE_FREEZE
+priv const SPACE_SHAPE: u64 = catalog.SPACE_SHAPE
+priv const SPACE_LENGTH: u64 = catalog.SPACE_LENGTH
+priv const SPACE_HIGHS: u64 = catalog.SPACE_HIGHS
+priv const SPACE_MIX: u64 = catalog.SPACE_MIX
+priv const SPACE_LOWS: u64 = catalog.SPACE_LOWS
+priv const SPACE_LOW_CUT: u64 = catalog.SPACE_LOW_CUT
+priv const SPACE_EARLY: u64 = catalog.SPACE_EARLY
+priv const SPACE_DENSITY: u64 = catalog.SPACE_DENSITY
+priv const SPACE_MOVEMENT: u64 = catalog.SPACE_MOVEMENT
+priv const SPACE_START_IN: u64 = catalog.SPACE_START_IN
+priv const SPACE_DUCK: u64 = catalog.SPACE_DUCK
+priv const SPACE_LET_IN: u64 = catalog.SPACE_LET_IN
+
+priv const SPACE_MAX_START_S: f64 = 3.0
+priv const SPACE_LAST: u64 = 15
+/// The share of the decay time that full damping leaves.
+priv const SPACE_DAMPED_SHARE: f64 = 0.2
+/// Corners of the shelves. They never move, for the reason given for `SHELF_HZ`.
+priv const SPACE_HIGH_HZ: f64 = 4000.0
+priv const SPACE_LOW_HZ: f64 = 100.0
+/// All-pass lengths in milliseconds: four for the left, four for the right, short ones first.
+priv const SPACE_SMEAR_MS: [f64; 8] = [1.31, 2.93, 7.19, 16.31, 1.49, 2.71, 7.83, 15.13]
+priv const SPACE_SMEAR_GAIN: f32 = 0.7
+/// First echoes at size 1, in milliseconds, left and right in turn, falling in level.
+priv const SPACE_EARLY_MS: [f64; 12] = [7.3, 8.9, 13.1, 11.9, 19.7, 22.3, 28.9, 31.7, 41.3, 37.9, 57.1, 61.3]
+priv const SPACE_EARLY_GAIN: [f32; 12] = [0.6, 0.6, -0.5, 0.5, 0.42, -0.42, -0.35, -0.35, 0.3, 0.3, -0.25, 0.25]
+/// Turns per second of the eight pairs at full movement.
+priv const SPACE_TURNS: [f64; 8] = [0.113, -0.171, 0.229, -0.293, 0.347, -0.139, 0.401, -0.257]
+/// A grain of the pitch shifter, in seconds.
+priv const SPACE_GRAIN_S: f64 = 0.09
+priv const SPACE_RATIOS: [f64; 4] = [2.0, 1.5, 0.6666666666666666, 0.5]
+
+/// What each line does to the sound on every round: gains, shares of the highs and lows to take away, and the level in.
+priv struct SpaceLosses {
+    gain: [simd<f32, 4>; 4]
+    high: [simd<f32, 4>; 4]
+    low: [simd<f32, 4>; 4]
+    input: simd<f32, 4>
+}
+
+/// Taps that make a tail with an end. The first 8 of each side spread a click over a sixteenth of the length.
+priv struct SpaceTaps {
+    near: [u64; 16]
+    far: [u64; 32]
+    level: [f32; 32]
+}
+
+priv struct Space {
+    rate: f64
+    bpm: f64 = 120.0
+    decay: f64 = 1.0
+    size: f64 = 1.0
+    highs: f64 = 0.0
+    lows: f64 = 0.0
+    shimmer: f64 = 0.0
+    interval: u64 = 0
+    frozen: bool = false
+    let_in: bool = false
+    shape: u64 = 0
+    length: f64 = 350.0
+    start_ms: f64 = 0.0
+    start_beats: f64 = 0.0
+    /// Frames of 16 values, one per line; `pos` is the frame written next.
+    lines: Vec<f32>
+    pos: u64 = 0
+    delay: [u64; 16]
+    next_delay: [u64; 16]
+    want_delay: [u64; 16]
+    early_at: [u64; 12]
+    next_early: [u64; 12]
+    resize_left: u64 = 0
+    resize_wanted: bool = false
+    highs_of: [simd<f32, 4>; 4]
+    lows_of: [simd<f32, 4>; 4]
+    high_pole: simd<f32, 4>
+    low_step: simd<f32, 4>
+    losses: SpaceLosses
+    target: SpaceLosses
+    step: SpaceLosses
+    losses_left: u64 = 0
+    /// Cosines and sines of the eight turning pairs, and how far they turn in a frame.
+    cos: [simd<f32, 4>; 2]
+    sin: [simd<f32, 4>; 2]
+    turn_cos: [simd<f32, 4>; 2]
+    turn_sin: [simd<f32, 4>; 2]
+    /// Smoothed energy in the lines, and the most that a frozen space may hold.
+    energy: f64 = 0.0
+    coming: f64 = 0.0
+    ceiling: f64 = 0.0
+    energy_pole: f64
+    /// Energy that a steady sound of power 1 builds up in the lines.
+    fill: f64 = 0.0
+    start: Vec<f32>
+    start_pos: u64 = 0
+    start_at: Tap
+    smear: [Diffuser; 8]
+    smear_gain: Glide
+    /// The sound after the short all-passes, for the first echoes and the near taps.
+    tee: Vec<f32>
+    tee_pos: u64 = 0
+    spread: Vec<f32>
+    spread_pos: u64 = 0
+    taps: SpaceTaps
+    next_taps: SpaceTaps
+    want_taps: SpaceTaps
+    taps_left: u64 = 0
+    taps_wanted: bool = false
+    /// Frames since the taps began to run; what `spread` holds from before is not heard.
+    taps_age: u64 = 0
+    /// Fade the sound into the taps and into the pitch shifter when they begin while something plays.
+    taps_feed: Glide
+    grain_feed: Glide
+    /// Highs and lows of the taps, left and right.
+    shaped_high: [f32; 2]
+    shaped_low: [f32; 2]
+    shaped_highs: Glide
+    shaped_lows: Glide
+    /// 0 is the lines, 1 is the taps.
+    shaped: Glide
+    /// Whether new sound goes in.
+    open: Glide
+    early: Glide
+    low_cut: Glide
+    cut_l: audio.CytomicSvf
+    cut_r: audio.CytomicSvf
+    /// The pitch shifter: what it reads, where the grains are, and how much goes back.
+    grains: Vec<f32>
+    grain_pos: u64 = 0
+    grain_at: f64 = 0.0
+    grain_cos: f64 = 1.0
+    grain_sin: f64 = 0.0
+    grain_filters: [audio.CytomicSvf; 6]
+    back: Glide
+    back_level: f64 = 0.0
+    ringing: bool = false
+    last_l: f32 = 0.0
+    last_r: f32 = 0.0
+    duck: Glide
+    duck_env: f64 = 0.0
+    duck_attack: f64
+    duck_release: f64
+    mix: Glide
+    frame: u64 = 0
+}
+
+priv fn space_smear(i: u64, rate: f64) -> Diffuser { new_diffuser(SPACE_SMEAR_MS[i], rate) }
+
+priv fn new_space(rate: f64) -> Space {
+    let zeros = [splat(0.0); 4]
+    let still = audio.CytomicSvf {}
+    let taps = space_taps(350.0, false, rate)
+    let s = Space {
+        rate
+        lines: Vec.filled(16 * (line_frames(SPACE_LAST, catalog.SPACE_SIZE_MAX, rate) + 1), 0.0)
+        delay: [1; 16]
+        next_delay: [1; 16]
+        want_delay: [1; 16]
+        early_at: [1; 12]
+        next_early: [1; 12]
+        highs_of: zeros
+        lows_of: zeros
+        high_pole: splat(std.f64.exp(-TAU_F64 * SPACE_HIGH_HZ / rate).to_f32())
+        low_step: splat((1.0 - std.f64.exp(-TAU_F64 * SPACE_LOW_HZ / rate)).to_f32())
+        losses: SpaceLosses { gain: zeros, high: zeros, low: zeros, input: splat(0.0) }
+        target: SpaceLosses { gain: zeros, high: zeros, low: zeros, input: splat(0.0) }
+        step: SpaceLosses { gain: zeros, high: zeros, low: zeros, input: splat(0.0) }
+        cos: [splat(1.0); 2]
+        sin: [splat(0.0); 2]
+        turn_cos: [splat(1.0); 2]
+        turn_sin: [splat(0.0); 2]
+        energy_pole: decay_of(400.0, rate)
+        start: Vec.filled(2 * (frames_in(SPACE_MAX_START_S, rate) + 1), 0.0)
+        start_at: Tap {}
+        smear: [
+            space_smear(0, rate), space_smear(1, rate), space_smear(2, rate), space_smear(3, rate),
+            space_smear(4, rate), space_smear(5, rate), space_smear(6, rate), space_smear(7, rate),
+        ]
+        smear_gain: Glide {}
+        tee: Vec.filled(2 * (frames_in(SPACE_EARLY_MS[11] / 1000.0 * catalog.SPACE_SIZE_MAX, rate) + 2), 0.0)
+        spread: Vec.filled(2 * (frames_in(catalog.SPACE_LENGTH_MAX_MS / 1000.0, rate) + 2), 0.0)
+        next_taps: taps.clone()
+        want_taps: taps.clone()
+        taps: move taps
+        shaped_high: [0.0; 2]
+        shaped_low: [0.0; 2]
+        shaped_highs: Glide {}
+        shaped_lows: Glide {}
+        shaped: Glide {}
+        taps_feed: Glide { now: 1.0, target: 1.0 }
+        grain_feed: Glide { now: 1.0, target: 1.0 }
+        open: Glide { now: 1.0, target: 1.0 }
+        early: Glide {}
+        low_cut: Glide {}
+        cut_l: still
+        cut_r: still
+        grains: Vec.filled(2 * (frames_in(SPACE_GRAIN_S, rate) + 4), 0.0)
+        grain_filters: [still; 6]
+        back: Glide {}
+        duck: Glide {}
+        duck_attack: decay_of(5.0, rate)
+        duck_release: decay_of(120.0, rate)
+        mix: Glide {}
+    }
+    let air = std.num.min(6500.0, 0.2 * rate).to_f32()
+    for side in 0..2u64 {
+        s.grain_filters[3 * side].set_params_at_sr(air, 0.5412, rate.to_f32())
+        s.grain_filters[3 * side + 1].set_params_at_sr(air, 1.3066, rate.to_f32())
+        s.grain_filters[3 * side + 2].set_params_at_sr(120.0, FLAT_Q, rate.to_f32())
+    }
+    s
+}
+
+/// The share of the highs to take away so that `level` of the amplitude passes at `DAMPING_HZ`, or 1 if that is not enough.
+priv fn space_high_share(level: f64, rate: f64) -> f64 {
+    let p = std.f64.exp(-TAU_F64 * SPACE_HIGH_HZ / rate)
+    let c = std.f64.cos(TAU_F64 * std.num.min(DAMPING_HZ, 0.4 * rate) / rate)
+    // As in `shelf_share`: |1 + u (L - 1)|² = 1 - 2 a u + b u².
+    let d = 1.0 - 2.0 * p * c + p * p
+    let real = (1.0 - p) * (1.0 - p * c) / d
+    let a = 1.0 - real
+    let b = 1.0 - 2.0 * real + (1.0 - p) * (1.0 - p) / d
+    let under = a * a - b * (1.0 - level * level)
+    if under <= 0.0 { 1.0 } else { std.num.min(1.0, (a - std.f64.sqrt(under)) / b) }
+}
+
+/// Taps over `ms` milliseconds, nearly level or rising by 36 dB. The seed is fixed, so a song always sounds the same.
+priv fn space_taps(ms: f64, swells: bool, rate: f64) -> SpaceTaps {
+    let state = 407u64
+    let whole = ms / 1000.0 * rate
+    let near: [u64; 16] = [0; 16]
+    let far: [u64; 32] = [0; 32]
+    let level: [f32; 32] = [0.0; 32]
+    for i in 0..16u64 {
+        near[i] = (whole / 128.0 * ((i / 2).to_f64() + 0.9 * audio.rng_u01(mut state).to_f64())).to_u64()
+    }
+    let sum: f64 = 0.0
+    for i in 0..32u64 {
+        let k = (i / 2).to_f64()
+        far[i] = (whole / 16.0 * (k + 0.5 * audio.rng_u01(mut state).to_f64())).to_u64()
+        let g = std.f64.pow(10.0, (if swells { k - 15.0 } else { -k / 3.0 }) * 36.0 / 15.0 / 20.0)
+        level[i] = (if audio.rng_u01(mut state) < 0.5 { -g } else { g }).to_f32()
+        sum += g * g
+    }
+    // The two sides share the sum, and the near taps bring the power of 8. A short tail seems quieter, so it gets 3 dB more.
+    let scale = (1.41 / std.f64.sqrt(4.0 * sum)).to_f32()
+    for i in 0..32u64 { level[i] *= scale }
+    SpaceTaps { near, far, level }
+}
+
+/// Finds what follows from the settings and heads there.
+priv fn Space.refresh(mut s: Space, frames: u64) {
+    let hold = s.frozen
+    let feeds = !hold || s.let_in
+    let high_decay = s.decay * (1.0 - s.highs * (1.0 - SPACE_DAMPED_SHARE))
+    let low_decay = s.decay * (1.0 - s.lows * (1.0 - SPACE_DAMPED_SHARE))
+    for i in 0..4 {
+        let g: [f32; 4] = [1.0; 4]
+        let u: [f32; 4] = [0.0; 4]
+        let w: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            if hold { continue }
+            let seconds = s.want_delay[4 * i + j].to_f64() / s.rate
+            g[j] = std.f64.pow(10.0, -3.0 * seconds / s.decay).to_f32()
+            u[j] = space_high_share(std.f64.pow(10.0, -3.0 * seconds * (1.0 / high_decay - 1.0 / s.decay)), s.rate).to_f32()
+            w[j] = (1.0 - std.f64.pow(10.0, -3.0 * seconds * (1.0 / low_decay - 1.0 / s.decay))).to_f32()
+        }
+        s.target.gain[i] = std.simd.f32x4.from_array(g)
+        s.target.high[i] = std.simd.f32x4.from_array(u)
+        s.target.low[i] = std.simd.f32x4.from_array(w)
+    }
+    // With the square root of `lost` steady noise would always come out as loud as it went in, and a click in a long
+    // decay very quietly. The fourth root is halfway between the two. Both agree at 3 seconds and 100%.
+    let lost = 1.0 - std.f64.pow(10.0, -6.0 * LINE_MEAN_MS / 1000.0 * s.size / s.decay)
+    let more = std.f64.pow(0.183 / lost, 0.25)
+    let input = 0.25 * std.f64.sqrt(lost) * more
+    s.fill = 8.0 * input * input / lost
+    s.back_level = 0.8 / more
+    s.target.input = splat(input.to_f32())
+    glide_to(mut s.back, if hold { 0.0 } else { s.shimmer * s.back_level }, frames)
+    glide_to(mut s.open, if feeds { 1.0 } else { 0.0 }, frames)
+    glide_to(mut s.shaped, if s.shape == 0 || hold { 0.0 } else { 1.0 }, frames)
+    s.losses_left = frames
+    if frames == 0 {
+        s.losses = s.target.clone()
+        return
+    }
+    let share = splat(1.0 / frames.to_f32())
+    for i in 0..4 {
+        s.step.gain[i] = (s.target.gain[i] - s.losses.gain[i]) * share
+        s.step.high[i] = (s.target.high[i] - s.losses.high[i]) * share
+        s.step.low[i] = (s.target.low[i] - s.losses.low[i]) * share
+    }
+    s.step.input = (s.target.input - s.losses.input) * share
+}
+
+priv fn Space.next_losses(mut s: Space) {
+    if s.losses_left == 0 { return }
+    s.losses_left -= 1
+    if s.losses_left == 0 {
+        s.losses = s.target.clone()
+        return
+    }
+    for i in 0..4 {
+        s.losses.gain[i] = s.losses.gain[i] + s.step.gain[i]
+        s.losses.high[i] = s.losses.high[i] + s.step.high[i]
+        s.losses.low[i] = s.losses.low[i] + s.step.low[i]
+    }
+    s.losses.input = s.losses.input + s.step.input
+}
+
+priv fn Space.early_frames(s: Space, i: u64) -> u64 { frames_in(SPACE_EARLY_MS[i] / 1000.0 * s.size, s.rate) }
+
+priv fn Space.finish_resize(mut s: Space) {
+    s.delay = s.want_delay
+    for i in 0..12u64 { s.early_at[i] = s.early_frames(i) }
+    s.resize_left = 0
+    s.resize_wanted = false
+}
+
+priv fn Space.find_start(mut s: Space, snap: bool) {
+    let seconds = if s.start_beats > 0.0 { s.start_beats * 60.0 / s.bpm } else { s.start_ms / 1000.0 }
+    // At least 1 frame: the ring is read before it is written.
+    tap_to(mut s.start_at, std.num.clamp(frames_in(seconds, s.rate), 1, frames_in(SPACE_MAX_START_S, s.rate)), snap)
+}
+
+priv fn Space.find_taps(mut s: Space, snap: bool) {
+    s.want_taps = space_taps(s.length, s.shape == 2, s.rate)
+    s.taps_wanted = true
+    if snap { s.finish_taps() }
+}
+
+priv fn Space.finish_taps(mut s: Space) {
+    s.taps = s.want_taps.clone()
+    s.taps_left = 0
+    s.taps_wanted = false
+}
+
+priv fn Space.tune(mut s: Space) {
+    let hz = s.low_cut.now.to_f32()
+    s.cut_l.set_params_at_sr(hz, FLAT_Q, s.rate.to_f32())
+    s.cut_r.set_params_at_sr(hz, FLAT_Q, s.rate.to_f32())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn space_set_tempo(mut s: Space, bpm: f64, snap: bool) {
+    if s.bpm == bpm || !(bpm >= MIN_BPM && bpm <= MAX_BPM) { return }
+    s.bpm = bpm
+    s.find_start(snap)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn space_set(mut s: Space, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, s.rate) }
+    let slow: u64 = if snap { 0 } else { frames_in(TAP_FADE_S, s.rate) }
+    match index {
+        catalog.SPACE_DECAY => {
+            s.decay = value
+            s.refresh(n)
+        }
+        catalog.SPACE_SIZE => {
+            s.size = value / 100.0
+            for i in 0..16u64 { s.want_delay[i] = line_frames(i, s.size, s.rate) }
+            s.resize_wanted = true
+            if snap { s.finish_resize() }
+            s.refresh(n)
+        }
+        catalog.SPACE_START => {
+            s.start_ms = value
+            s.find_start(snap)
+        }
+        catalog.SPACE_START_IN => {
+            s.start_beats = catalog.SPACE_START_BEATS[value.to_u64()]
+            s.find_start(snap)
+        }
+        catalog.SPACE_SHIMMER => {
+            s.shimmer = value / 100.0
+            s.refresh(slow)
+        }
+        catalog.SPACE_INTERVAL => {
+            let next = value.to_u64()
+            // The grains run the other way through the ring, from where they are.
+            if (SPACE_RATIOS[next] > 1.0) != (SPACE_RATIOS[s.interval] > 1.0) && s.grain_at > 0.0 {
+                s.grain_at = 1.0 - s.grain_at
+                s.grain_cos = -s.grain_cos
+            }
+            s.interval = next
+        }
+        catalog.SPACE_FREEZE => {
+            let on = value != 0.0
+            if on && !s.frozen { s.ceiling = s.energy }
+            s.frozen = on
+            s.refresh(n)
+        }
+        catalog.SPACE_LET_IN => {
+            s.let_in = value != 0.0
+            s.refresh(n)
+        }
+        catalog.SPACE_SHAPE => {
+            // While the lines sound, new taps cannot be heard yet.
+            let unheard = snap || s.shape == 0 && s.shaped.now == 0.0
+            s.shape = value.to_u64()
+            if s.shape != 0 { s.find_taps(unheard) }
+            if s.shape != 0 && unheard {
+                s.taps_age = 0
+                s.taps_feed = Glide { now: if snap { 1.0 } else { 0.0 } }
+                glide_to(mut s.taps_feed, 1.0, slow)
+            }
+            s.refresh(slow)
+        }
+        catalog.SPACE_LENGTH => {
+            s.length = value
+            s.find_taps(snap)
+        }
+        catalog.SPACE_HIGHS => {
+            s.highs = value / 100.0
+            glide_to(mut s.shaped_highs, s.highs, n)
+            s.refresh(n)
+        }
+        catalog.SPACE_LOWS => {
+            s.lows = value / 100.0
+            glide_to(mut s.shaped_lows, s.lows, n)
+            s.refresh(n)
+        }
+        catalog.SPACE_LOW_CUT => {
+            glide_to(mut s.low_cut, value, n)
+            s.tune()
+        }
+        catalog.SPACE_EARLY => glide_to(mut s.early, value / 100.0, n)
+        catalog.SPACE_DENSITY => glide_to(mut s.smear_gain, value / 100.0, n)
+        catalog.SPACE_MOVEMENT => {
+            for k in 0..2u64 {
+                let c: [f32; 4] = [1.0; 4]
+                let d: [f32; 4] = [0.0; 4]
+                for j in 0..4u64 {
+                    let (sin, cos) = std.f64.sin_cos(TAU_F64 * SPACE_TURNS[4 * k + j] * value / 100.0 / s.rate)
+                    c[j] = cos.to_f32()
+                    d[j] = sin.to_f32()
+                }
+                s.turn_cos[k] = std.simd.f32x4.from_array(c)
+                s.turn_sin[k] = std.simd.f32x4.from_array(d)
+            }
+        }
+        catalog.SPACE_DUCK => glide_to(mut s.duck, value / 100.0, n)
+        _ => glide_to(mut s.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn space_reset(mut s: Space) {
+    std.slice.fill(mut s.lines, 0.0)
+    std.slice.fill(mut s.start, 0.0)
+    std.slice.fill(mut s.tee, 0.0)
+    std.slice.fill(mut s.spread, 0.0)
+    std.slice.fill(mut s.grains, 0.0)
+    for i in 0..8u64 {
+        std.slice.fill(mut s.smear[i].ring, 0.0)
+        s.smear[i].pos = 0
+    }
+    s.pos = 0
+    s.start_pos = 0
+    s.tee_pos = 0
+    s.spread_pos = 0
+    s.finish_resize()
+    s.finish_taps()
+    s.highs_of = [splat(0.0); 4]
+    s.lows_of = [splat(0.0); 4]
+    s.shaped_high = [0.0; 2]
+    s.shaped_low = [0.0; 2]
+    s.losses = s.target.clone()
+    s.losses_left = 0
+    s.cos = [splat(1.0); 2]
+    s.sin = [splat(0.0); 2]
+    s.energy = 0.0
+    s.coming = 0.0
+    s.ceiling = 0.0
+    tap_to(mut s.start_at, s.start_at.want, true)
+    glide_to(mut s.smear_gain, s.smear_gain.target, 0)
+    glide_to(mut s.shaped, s.shaped.target, 0)
+    glide_to(mut s.shaped_highs, s.highs, 0)
+    glide_to(mut s.shaped_lows, s.lows, 0)
+    glide_to(mut s.taps_feed, 1.0, 0)
+    glide_to(mut s.grain_feed, 1.0, 0)
+    s.taps_age = 0
+    glide_to(mut s.open, s.open.target, 0)
+    glide_to(mut s.early, s.early.target, 0)
+    glide_to(mut s.low_cut, s.low_cut.target, 0)
+    glide_to(mut s.back, s.back.target, 0)
+    glide_to(mut s.duck, s.duck.target, 0)
+    glide_to(mut s.mix, s.mix.target, 0)
+    s.cut_l = audio.CytomicSvf {}
+    s.cut_r = audio.CytomicSvf {}
+    s.tune()
+    s.quiet_grains()
+    s.last_l = 0.0
+    s.last_r = 0.0
+    s.duck_env = 0.0
+    s.frame = 0
+}
+
+/// Forgets what the pitch shifter holds, before it is used again.
+priv fn Space.quiet_grains(mut s: Space) {
+    std.slice.fill(mut s.grains, 0.0)
+    for i in 0..6u64 {
+        s.grain_filters[i].ic1eq = 0.0
+        s.grain_filters[i].ic2eq = 0.0
+    }
+    s.grain_pos = 0
+    s.grain_at = 0.0
+    s.grain_cos = 1.0
+    s.grain_sin = 0.0
+    s.ringing = false
+}
+
+@inline
+priv fn space_smear_step(mut d: Diffuser, x: f32, gain: f32) -> f32 {
+    let old = d.ring[d.pos]
+    let v = x - gain * old
+    d.ring[d.pos] = audio.denorm_guard(v)
+    d.pos = if d.pos + 1 == d.ring.len() { 0 } else { d.pos + 1 }
+    old + gain * v
+}
+
+/// The tail of the last frame at another pitch, as loud as before. It is bent softly at +18 dB, so that no resonance can
+/// pile up over the rounds.
+@inline
+priv fn Space.shifted(mut s: Space) -> (f32, f32) {
+    let size = s.grains.len() / 2
+    let once_l = s.grain_filters[0].step(.LowPass, s.last_l)
+    let l = s.grain_filters[1].step(.LowPass, once_l)
+    let once_r = s.grain_filters[3].step(.LowPass, s.last_r)
+    let r = s.grain_filters[4].step(.LowPass, once_r)
+    let at = 2 * s.grain_pos
+    let feed = glide_next(mut s.grain_feed).to_f32()
+    s.grains[at] = feed * s.grain_filters[2].step(.HighPass, l)
+    s.grains[at + 1] = feed * s.grain_filters[5].step(.HighPass, r)
+    let ratio = SPACE_RATIOS[s.interval]
+    let reach = (size - 4).to_f64()
+    let out_l: f32 = 0.0
+    let out_r: f32 = 0.0
+    for head in 0..2u64 {
+        let place = s.grain_at + 0.5 * head.to_f64()
+        if place >= 1.0 { place -= 1.0 }
+        let late = reach * (if ratio > 1.0 { 1.0 - place } else { place })
+        let whole = late.to_u64()
+        let part = (late - whole.to_f64()).to_f32()
+        let a = 2 * back(s.grain_pos, whole, size)
+        let b = 2 * back(s.grain_pos, whole + 1, size)
+        // Two windows whose squares add up to 1.
+        let w = std.f64.abs(if head == 0 { s.grain_sin } else { s.grain_cos }).to_f32()
+        out_l += w * mixed(s.grains[a], s.grains[b], part)
+        out_r += w * mixed(s.grains[a + 1], s.grains[b + 1], part)
+    }
+    s.grain_pos = if s.grain_pos + 1 == size { 0 } else { s.grain_pos + 1 }
+    s.grain_at += std.f64.abs(ratio - 1.0) / reach
+    if s.grain_at >= 1.0 { s.grain_at -= 1.0 }
+    let (sin, cos) = std.f64.sin_cos(PI_F64 * s.grain_at)
+    s.grain_sin = sin
+    s.grain_cos = cos
+    (out_l / std.f32.sqrt(1.0 + out_l * out_l / 64.0), out_r / std.f32.sqrt(1.0 + out_r * out_r / 64.0))
+}
+
+/// Feeds one frame to the lines and returns the tail.
+@inline
+priv fn Space.tail(mut s: Space, l: f32, right: f32) -> (f32, f32) {
+    let size = s.lines.len() / 16
+    let x = [splat(0.0); 4]
+    for i in 0..4u64 { x[i] = read_lines(s.lines, s.pos, size, s.delay, i) }
+    if s.resize_left > 0 {
+        let blend = splat(1.0 - s.resize_left.to_f32() / frames_in(TAP_FADE_S, s.rate).to_f32())
+        for i in 0..4u64 { x[i] = x[i] + blend * (read_lines(s.lines, s.pos, size, s.next_delay, i) - x[i]) }
+    }
+    for i in 0..4 {
+        let high = x[i] + s.high_pole * (s.highs_of[i] - x[i])
+        let low = s.lows_of[i] + s.low_step * (x[i] - s.lows_of[i])
+        s.highs_of[i] = high
+        s.lows_of[i] = low
+        x[i] = (x[i] + s.losses.high[i] * (high - x[i]) - s.losses.low[i] * low) * s.losses.gain[i]
+    }
+    let out = x
+    for k in 0..2u64 {
+        let c = s.cos[k]
+        let d = s.sin[k]
+        let a = x[2 * k]
+        let b = x[2 * k + 1]
+        x[2 * k] = c * a - d * b
+        x[2 * k + 1] = d * a + c * b
+        s.cos[k] = c * s.turn_cos[k] - d * s.turn_sin[k]
+        s.sin[k] = d * s.turn_cos[k] + c * s.turn_sin[k]
+    }
+    // New sound in a frozen space takes the place of old sound, or it would grow without end.
+    let keep: f64 = if s.frozen && s.let_in && s.energy > s.ceiling { std.f64.sqrt(s.ceiling / s.energy) } else { 1.0 }
+    let level = splat(0.25 * keep.to_f32())
+    let mixed = hadamard(transpose(hadamard(x)))
+    let input = std.simd.f32x4.from_array([l, right, -l, -right]) * s.losses.input
+    let most = splat(LOUDEST)
+    let sum = splat(0.0)
+    for i in 0..4u64 {
+        let fed = flush(mixed[i] * level + (if i % 2 == 0 { input } else { -input }))
+        let safe = std.simd.f32x4.max(-most, std.simd.f32x4.min(most, fed))
+        sum = sum + safe * safe
+        std.simd.f32x4.store_slice(safe, mut s.lines, 16 * s.pos + 4 * i)
+    }
+    s.pos = if s.pos + 1 == size { 0 } else { s.pos + 1 }
+    let now = std.simd.f32x4.reduce_add(sum).to_f64()
+    s.energy = now + s.energy_pole * (s.energy - now)
+    let power = (l * l + right * right).to_f64() * s.fill
+    s.coming = power + s.energy_pole * (s.coming - power)
+    if s.frozen && s.let_in { s.ceiling = std.num.max(s.ceiling, s.coming) }
+
+    let sum_l = splat(0.0)
+    let sum_r = splat(0.0)
+    for i in 0..4 {
+        sum_l = sum_l + out[i] * std.simd.f32x4.from_array(SIGNS_L[i])
+        sum_r = sum_r + out[i] * std.simd.f32x4.from_array(SIGNS_R[i])
+    }
+    (std.simd.f32x4.reduce_add(sum_l), std.simd.f32x4.reduce_add(sum_r))
+}
+
+/// What the far taps of both sides read.
+@inline
+priv fn space_far(t: SpaceTaps, spread: [f32], pos: u64, age: u64) -> (f32, f32) {
+    let size = spread.len() / 2
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for k in 0..16u64 {
+        // Every other tap reads the other side, so a sound on one side reaches both.
+        if t.far[2 * k] <= age { l += t.level[2 * k] * spread[2 * back(pos, t.far[2 * k], size) + k % 2] }
+        if t.far[2 * k + 1] <= age { r += t.level[2 * k + 1] * spread[2 * back(pos, t.far[2 * k + 1], size) + (k + 1) % 2] }
+    }
+    (l, r)
+}
+
+@inline
+priv fn space_near(t: SpaceTaps, tee: [f32], pos: u64) -> (f32, f32) {
+    let size = tee.len() / 2
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for k in 0..8u64 {
+        let a = tee[2 * back(pos, t.near[2 * k], size) + k % 2]
+        let b = tee[2 * back(pos, t.near[2 * k + 1], size) + (k + 1) % 2]
+        l += if k & 2 == 0 { a } else { -a }
+        r += if k & 4 == 0 { b } else { -b }
+    }
+    (l, r)
+}
+
+/// The tail with an end. `pos` is the frame just written to `tee`.
+@inline
+priv fn Space.burst(mut s: Space, pos: u64) -> (f32, f32) {
+    if s.taps_wanted && s.taps_left == 0 {
+        s.next_taps = s.want_taps.clone()
+        s.taps_wanted = false
+        s.taps_left = frames_in(TAP_FADE_S, s.rate)
+    }
+    let (near_l, near_r) = space_near(s.taps, s.tee, pos)
+    let blend: f32 = if s.taps_left > 0 { 1.0 - s.taps_left.to_f32() / frames_in(TAP_FADE_S, s.rate).to_f32() } else { 0.0 }
+    if s.taps_left > 0 {
+        let (a, b) = space_near(s.next_taps, s.tee, pos)
+        near_l = mixed(near_l, a, blend)
+        near_r = mixed(near_r, b, blend)
+    }
+    let feed = glide_next(mut s.taps_feed).to_f32()
+    s.spread[2 * s.spread_pos] = feed * near_l
+    s.spread[2 * s.spread_pos + 1] = feed * near_r
+    let (l, r) = space_far(s.taps, s.spread, s.spread_pos, s.taps_age)
+    if s.taps_left > 0 {
+        let (a, b) = space_far(s.next_taps, s.spread, s.spread_pos, s.taps_age)
+        l = mixed(l, a, blend)
+        r = mixed(r, b, blend)
+        s.taps_left -= 1
+        if s.taps_left == 0 { s.taps = s.next_taps.clone() }
+    }
+    s.taps_age += 1
+    s.spread_pos = if 2 * (s.spread_pos + 1) == s.spread.len() { 0 } else { s.spread_pos + 1 }
+    let pole = std.simd.f32x4.lane(s.high_pole, 0)
+    let step = std.simd.f32x4.lane(s.low_step, 0)
+    let highs = 0.9 * glide_next(mut s.shaped_highs).to_f32()
+    let lows = 0.9 * glide_next(mut s.shaped_lows).to_f32()
+    let out = [l, r]
+    for i in 0..2u64 {
+        s.shaped_high[i] = audio.denorm_guard(out[i] + pole * (s.shaped_high[i] - out[i]))
+        s.shaped_low[i] = audio.denorm_guard(s.shaped_low[i] + step * (out[i] - s.shaped_low[i]))
+        out[i] += highs * (s.shaped_high[i] - out[i]) - lows * s.shaped_low[i]
+    }
+    (out[0], out[1])
+}
+
+/// The first single echoes. `pos` is the frame just written to `tee`.
+@inline
+priv fn space_echoes(tee: [f32], pos: u64, at: [u64; 12]) -> (f32, f32) {
+    let size = tee.len() / 2
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for k in 0..6u64 {
+        l += SPACE_EARLY_GAIN[2 * k] * tee[2 * back(pos, at[2 * k], size) + k % 2]
+        r += SPACE_EARLY_GAIN[2 * k + 1] * tee[2 * back(pos, at[2 * k + 1], size) + (k + 1) % 2]
+    }
+    (l, r)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn space_process(mut s: Space, mut left: [f32], mut right: [f32]) {
+    let start_size = s.start.len() / 2
+    let fade = frames_in(TAP_FADE_S, s.rate)
+    for i in 0..left.len() {
+        if s.low_cut.left > 0 {
+            let _ = glide_next(mut s.low_cut)
+            s.tune()
+        }
+        s.next_losses()
+        let l = left[i]
+        let r = right[i]
+        let in_l = within(l, LOUDEST)
+        let in_r = within(r, LOUDEST)
+
+        let blend = tap_blend(mut s.start_at, fade)
+        let from = 2 * back(s.start_pos, s.start_at.now, start_size)
+        let a = s.start[from]
+        let b = s.start[from + 1]
+        if s.start_at.left > 0 {
+            let to = 2 * back(s.start_pos, s.start_at.next, start_size)
+            a = mixed(a, s.start[to], blend)
+            b = mixed(b, s.start[to + 1], blend)
+            tap_advance(mut s.start_at)
+        }
+        s.start[2 * s.start_pos] = s.cut_l.step(.HighPass, in_l)
+        s.start[2 * s.start_pos + 1] = s.cut_r.step(.HighPass, in_r)
+        s.start_pos = if s.start_pos + 1 == start_size { 0 } else { s.start_pos + 1 }
+
+        let gain = glide_next(mut s.smear_gain).to_f32() * SPACE_SMEAR_GAIN
+        a = space_smear_step(mut s.smear[0], a, gain)
+        a = space_smear_step(mut s.smear[1], a, gain)
+        b = space_smear_step(mut s.smear[4], b, gain)
+        b = space_smear_step(mut s.smear[5], b, gain)
+        let tee_at = s.tee_pos
+        s.tee[2 * tee_at] = a
+        s.tee[2 * tee_at + 1] = b
+        s.tee_pos = if 2 * (tee_at + 1) == s.tee.len() { 0 } else { tee_at + 1 }
+
+        // The size of a frozen space waits, because a crossfade between two lengths loses level.
+        if s.resize_wanted && s.resize_left == 0 && !s.frozen {
+            s.next_delay = s.want_delay
+            for k in 0..12u64 { s.next_early[k] = s.early_frames(k) }
+            s.resize_wanted = false
+            s.resize_left = fade
+        }
+        let open = glide_next(mut s.open).to_f32()
+        let early = glide_next(mut s.early).to_f32() * open
+        let wet_l: f32 = 0.0
+        let wet_r: f32 = 0.0
+        if early > 0.0 {
+            let (el, er) = space_echoes(s.tee, tee_at, s.early_at)
+            if s.resize_left > 0 {
+                let share = 1.0 - s.resize_left.to_f32() / fade.to_f32()
+                let (nl, nr) = space_echoes(s.tee, tee_at, s.next_early)
+                el = mixed(el, nl, share)
+                er = mixed(er, nr, share)
+            }
+            wet_l = early * el
+            wet_r = early * er
+        }
+        let shaped = glide_next(mut s.shaped).to_f32()
+        if s.shape != 0 || shaped > 0.0 {
+            let (bl, br) = s.burst(tee_at)
+            wet_l += shaped * bl
+            wet_r += shaped * br
+        }
+
+        a = space_smear_step(mut s.smear[2], a, gain)
+        let go_l = open * space_smear_step(mut s.smear[3], a, gain)
+        b = space_smear_step(mut s.smear[6], b, gain)
+        let go_r = open * space_smear_step(mut s.smear[7], b, gain)
+        let share = glide_next(mut s.back).to_f32()
+        if share > 0.0 {
+            if !s.ringing && s.frame > 0 {
+                s.grain_feed = Glide {}
+                glide_to(mut s.grain_feed, 1.0, fade)
+            }
+            s.ringing = true
+            let (hl, hr) = s.shifted()
+            go_l += share * hl
+            go_r += share * hr
+        } else if s.ringing { s.quiet_grains() }
+        let (tail_l, tail_r) = s.tail(go_l, go_r)
+        if s.resize_left > 0 {
+            s.resize_left -= 1
+            if s.resize_left == 0 {
+                s.delay = s.next_delay
+                s.early_at = s.next_early
+            }
+        }
+        s.last_l = tail_l
+        s.last_r = tail_r
+        wet_l += (1.0 - shaped) * tail_l
+        wet_r += (1.0 - shaped) * tail_r
+
+        let loud = std.num.max(in_l.abs(), in_r.abs()).to_f64()
+        s.duck_env = loud + (if loud > s.duck_env { s.duck_attack } else { s.duck_release }) * (s.duck_env - loud)
+        // Halfway at -30 dB, so ordinary levels duck fully and hiss does not.
+        let under = (1.0 - glide_next(mut s.duck) * s.duck_env / (s.duck_env + 0.0316)).to_f32()
+        let mix = glide_next(mut s.mix).to_f32()
+        left[i] = mixed(l, under * wet_l, mix)
+        right[i] = mixed(r, under * wet_r, mix)
+
+        s.frame += 1
+        if s.frame % 64 == 0 {
+            s.cut_l.flush_denorm()
+            s.cut_r.flush_denorm()
+            for k in 0..6u64 { s.grain_filters[k].flush_denorm() }
+            for k in 0..4 {
+                s.highs_of[k] = flush(s.highs_of[k])
+                s.lows_of[k] = flush(s.lows_of[k])
+            }
+            for k in 0..2 {
+                // Pulls the length of each turning pair back to 1 (one step of Newton's method).
+                let fix = splat(1.5) - splat(0.5) * (s.cos[k] * s.cos[k] + s.sin[k] * s.sin[k])
+                s.cos[k] = s.cos[k] * fix
+                s.sin[k] = s.sin[k] * fix
+            }
+            s.duck_env = settle_f64(s.duck_env)
+            s.energy = settle_f64(s.energy)
+            s.coming = settle_f64(s.coming)
+        }
+    }
+}
