@@ -303,7 +303,14 @@ priv fn imported_effect(d: dawproject.Device, mut next: u32, mut lost: MixCounts
 }
 
 /// What an export could not take along, counted.
-priv struct DawprojectLost { effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0, motions: u64 = 0 }
+priv struct DawprojectLost {
+    effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0, motions: u64 = 0
+    /// The groups, returns and main track whose Split stays out. A track with one goes along as sound.
+    splits: Vec<str> = []
+}
+
+// Whether a Split is at work in a chain.
+priv fn runs_split(chain: [session.Device]) -> bool { session.used_devices(chain).any({ d => d.kind == catalog.SPLIT }) }
 
 priv const COMPRESSOR_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_OUTPUT]
 priv const GATE_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_RANGE]
@@ -340,11 +347,14 @@ priv fn exported_effect(d: session.Device, mut lost: DawprojectLost) -> Option<d
 // Puts the effects and lanes of a track, or of the main track, into `out`. `sends` holds the ids of the sends in `out`.
 priv fn export_mix(mut out: dawproject.Track, effects: [session.Device], lanes: [session.Lane], sends: [u32], frozen: bool, mut lost: DawprojectLost) {
     let ids: Vec<u32> = []
+    let split = runs_split(effects)
     // A frozen recording has its effects in it.
     if !frozen {
         for d in effects {
-            lost.motions += d.motions.len()
             // One after the other its branches would sound like something else, so a Split stays out with all that is in it.
+            // What becomes of one at work is said for the whole track.
+            if split && (d.kind == catalog.SPLIT || d.branch != 0) { continue }
+            lost.motions += d.motions.len()
             if d.branch != 0 { lost.effects += 1; continue }
             if exported_effect(d, mut lost) is .Some(x) { out.devices.push(x); ids.push(d.id) } else { lost.effects += 1 }
         }
@@ -386,6 +396,7 @@ priv fn export_notes(lost: DawprojectLost) -> Vec<str> {
     let notes: Vec<str> = []
     if lost.effects > 0 { notes.push("${lost.effects} effect(s) without a counterpart in DAWproject left out.") }
     if lost.settings > 0 { notes.push("${lost.settings} effect setting(s) without a counterpart in DAWproject left out.") }
+    if !lost.splits.is_empty() { notes.push("The Split and the effects in its branches left out on ${std.text.join(lost.splits, ", ")}.") }
     if lost.motions > 0 { notes.push("${lost.motions} control(s) that move by themselves stay still.") }
     if lost.lanes > 0 { notes.push("${lost.lanes} automation lane(s) without a counterpart in DAWproject left out.") }
     notes

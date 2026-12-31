@@ -180,13 +180,13 @@ pub fn Job.ready(j: Job) -> bool { j.done }
 @export("lab_steps")
 pub fn lab_steps(steps: u32, bars: u32, meter: f64, swing: f64, bpm: f64, rate: f64,
     style: u32, seed: u32, mut grid: [f64]) -> u64 {
-    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || !(meter >= 0.25 && meter <= 32.0) ||
+    if !patterns.steps_fit(steps, meter) || bars == 0 || bars > 4 ||
         !(swing >= 0.0 && swing <= 0.5) { return 0 }
     let columns = (steps * bars).to_u64()
     if grid.len != columns * 8 { return 0 }
     let t = Timing { rate, bpm, beats: bars.to_f64() * meter }
     let .Some(frames) = t.frames() else { return 0 }
-    if style > 0 && !fill_style(mut grid, steps, bars, style - 1, seed) { return 0 }
+    if style > 0 && !fill_style(mut grid, steps, bars, meter, style - 1, seed) { return 0 }
     let .Some(notes) = patterns.step_notes(steps, bars, meter, swing, grid) else { return 0 }
     let .Some(events) = schedule(notes, t, frames) else { return 0 }
     let .Some(kit) = synth.Instrument.new(synth.DRUMS, rate.to_f32()) else { return 0 }
