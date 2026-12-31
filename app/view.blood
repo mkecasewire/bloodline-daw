@@ -251,6 +251,7 @@ pub fn status_text(m: Model) -> str {
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
+        .PadBorder { .. } => "Drag sideways to say from which strength the harder layer plays. Double-click to share the strengths evenly."
         .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
@@ -296,6 +297,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
         .Tempo | .Fader { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
+        .PadBorder { .. } => 2
         .Handle { .. } => 1
         _ => 0
     }

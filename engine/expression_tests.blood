@@ -159,6 +159,10 @@ test "5,000 notes with curves play without allocating" {
 priv fn pair(kind: u32, bend: Option<f64>, block: u64) -> Vec<f32> {
     let words = chord_words(kind, [note(0, 20000, 57), note(0, 20000, 64)])
     if kind == catalog.WINDS { words[settings_at(1) + catalog.WINDS_VOICES.to_u64()] = 8.0 }
+    // A long tail on each key, without the fall and the click.
+    if kind == catalog.KICK {
+        for (index, value) in [(catalog.KICK_FOLLOW, 1.0f64), (catalog.KICK_LENGTH, 4.0), (catalog.KICK_FROM, 0.0), (catalog.KICK_DRIVE, 0.0), (catalog.KICK_CLICK, 0.0)] { words[settings_at(1) + index.to_u64()] = value }
+    }
     if bend is .Some(to) { words = with_curves(move words, [(6.0, 0.0, 0.0, [(0.0, to)])]) }
     let e = wheel_player(kind, [])
     assert e.set_plan(words) == PLAN_OK && e.play(0.0)

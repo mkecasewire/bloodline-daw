@@ -165,6 +165,7 @@ pub struct Struck {
     priv bend_written: f64 = 0.0
     priv next_age: u64 = 1
     priv voices_arr: Vec<StruckVoice>
+    priv crowd: Crowd
     priv mod_live: f64 = 0.0
     priv mod_written: f64 = 0.0
     priv press_live: f64 = 0.0
@@ -175,7 +176,7 @@ pub struct Struck {
 pub fn Struck.new(rate: f64) -> Struck {
     let vs: Vec<StruckVoice> = []
     for _ in 0..(2 * STRK_VOICES) { vs.push(new_struck_voice()) }
-    Struck { rate, voices_arr: move vs }
+    Struck { rate, voices_arr: move vs, crowd: Crowd.new(rate) }
 }
 
 /// Sets parameter `index` (`0..15`) to `value`. Returns `false` if unknown or out of range.
@@ -407,6 +408,7 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
     let vel = velocity
     if vel <= 0.0 { return true }
+    if !s.active() { s.crowd.reset() }
     // A glide that a silence cut short is over.
     s.level = s.toward(s.level, s.level.target)
     s.resonator = s.toward(s.resonator, s.resonator.target)
@@ -576,6 +578,19 @@ pub fn Struck.fade_voice(mut s: Struck, voice: u64) {
 @budget(max_heap_allocs: 0)
 pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
+    let at = 0u64
+    while at < left.len() {
+        let end = std.num.min(at + 128, left.len())
+        let (sum_l, sum_r) = ([0.0f32; 128], [0.0f32; 128])
+        s.sum(mut sum_l[0..end - at], mut sum_r[0..end - at])
+        for k in at..end { s.crowd.add(sum_l[k - at], sum_r[k - at], mut left[k], mut right[k]) }
+        at = end
+    }
+    true
+}
+
+// All voices together.
+priv fn Struck.sum(mut s: Struck, mut left: [f32], mut right: [f32]) {
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
     let finer = rate_above(s.rate)
@@ -692,5 +707,4 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
         s.level.tick()
         s.resonator.tick()
     }
-    true
 }

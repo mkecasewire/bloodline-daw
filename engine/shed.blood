@@ -58,7 +58,8 @@ priv fn Engine.ordinary_effects(e: Engine) -> u64 {
         let c = e.current.strips[i].chain
         if e.current.plan.tracks[i].kind != 0 { continue }
         // Effects that are left out while an input is heard cost nothing.
-        for k in c.first..c.limit { if e.current.slots[k] != NO_UNIT && e.units[e.current.slots[k]].kind != catalog.SPLIT { count += 1 } }
+        // A looper would lose its place in the music and saves next to nothing.
+        for k in c.first..c.limit { let slot = e.current.slots[k]; if slot != NO_UNIT && e.units[slot].kind != catalog.LOOPER && e.units[slot].kind != catalog.SPLIT { count += 1 } }
     }
     count
 }
@@ -80,7 +81,7 @@ fn Engine.choose_effects(mut e: Engine) {
             let c = e.current.strips[i].chain
             for k in c.first..c.limit {
                 let slot = e.current.slots[k]
-                if left == 0 || slot == NO_UNIT || e.units[slot].kind == catalog.SPLIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
+                if left == 0 || slot == NO_UNIT || e.units[slot].kind == catalog.LOOPER || e.units[slot].kind == catalog.SPLIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
                 e.units[slot].chosen = true
                 left -= 1
             }
