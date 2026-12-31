@@ -145,3 +145,9 @@ test "a clip dragged onto a pad or a sampler goes there and stays in the song" {
     assert s.m.song.project().tracks.len() == 2
     assert s.m.song.device(sampler) is .Some(d) && d.samples == [1u32] && heard_at(d.to_owned(), catalog.SAMPLER_ROOT) == 48.0
 }
+
+test "a second instrument of the same clip gets a number" {
+    let r = trimmed()
+    for _ in 0..2 { r.from_menu("Play as instrument"); r.hears([1.0, 57.0, 0.0]) }
+    assert names(r) == "A loop keys 2 loop keys B"
+}

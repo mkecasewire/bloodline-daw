@@ -750,11 +750,13 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                 v.row("tabs", ui.Box { h: px(TABS_H), style: base, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                     group(mut v, "views") { mut v =>
                         button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip)
+                        teach(mut v, m, .ClipTab, 0, "")
                         button(mut v, "instrument", "Instrument", if d.instrument { .On } else { .Plain }, 100.0, 21.0, true, Msg.Instrument { msg: .Open { track: d.track } })
-                        v.describe(if d.instrument { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        teach(mut v, m, .InstrumentTab, if d.instrument { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                         button(mut v, "effects", "Effects", if d.instrument { .Plain } else { .On }, 90.0, 21.0, true, if d.instrument { Msg.ShowEffects { track: d.track } } else { Msg.Hover { grab: .None } })
-                        v.describe(if d.instrument { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+                        teach(mut v, m, .EffectsTab, if d.instrument { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
                         button(mut v, "notes", "Notes", .Plain, 90.0, 21.0, true, Msg.EditNotes { clip: 0 })
+                        teach(mut v, m, .NotesTab, 0, "")
                     }
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
@@ -947,7 +949,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             group(mut v, "bands") { mut v =>
                 for band in 0..eq_bands(x) { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
                     button(mut v, "band", "${band + 1}", if band == d.band { .On } else { .Plain }, 28.0, 21.0, true, Msg.Device { msg: .Band { band } })
-                    v.describe(if band == d.band { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Band ${band + 1}")
+                    teach(mut v, m, .Band, if band == d.band { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Band ${band + 1}")
                 } }
             }
             let index = (d.band * catalog.BAND_PARAMS).to_u32()
@@ -987,7 +989,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
-            if x.kind == catalog.DRIP { drip_credit(mut v) }
+            if x.kind == catalog.DRIP { drip_credit(mut v, m) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }

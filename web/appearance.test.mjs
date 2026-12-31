@@ -63,7 +63,7 @@ test('less motion follows the computer live until overridden, including after re
   const { root, appearance } = page(store, queries)
   assert.deepEqual(appearance.motion(), [0, true])
   assert.equal(root.dataset.motion, 'less')
-  assert.match(read('style.css'), /:root\[data-motion="less"\] #loading-wheel \{ animation: none/)
+  assert.match(read('style.css'), /:root\[data-motion="less"\] :is\(#loading-wheel, #hold \.wheel\) \{ animation: none/)
   queries.reduced.tell(false)
   assert.equal(root.dataset.motion, 'full')
   appearance.useMotion(1)

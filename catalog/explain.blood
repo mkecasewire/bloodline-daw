@@ -112,6 +112,54 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
     }
 }
 
+/// What a handle does that moves two settings at once, `across` sideways and `up` up and down. `.None` for a pair without a text.
+pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
+    if across >= param_count(kind) || up >= param_count(kind) { return .None }
+    let own = match kind {
+        EQUALISER | LARGE_EQ => if (kind == EQUALISER || across < LARGE_SLOPE) && across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { BAND_PAIR } else { "" }
+        ADDITIVE => if (across, up) == (ADDITIVE_EVEN_A, ADDITIVE_BRIGHT_A) || (across, up) == (ADDITIVE_EVEN_B, ADDITIVE_BRIGHT_B) { OVERTONES_PAIR } else { "" }
+        REEDBOX => if (across, up) == (REEDBOX_BEATING, REEDBOX_BELLOWS) { REEDS_PAIR } else { "" }
+        VECTOR if (across, up) == (VECTOR_ACROSS, VECTOR_UP) => CORNERS_PAIR
+        VECTOR if across >= VECTOR_PLACES && up == across + 1 => PATH_PAIR
+        VECTOR if across == VECTOR_FILTER_ATTACK + 1 && up == across + 1 => TONE_PAIR
+        PHASEBEND if across >= PHASE_VOLUME_ENV && up == across + 1 => if across < PHASE_BEND_ENV { VOLUME_STEP_PAIR } else if across < PHASE_PITCH_ENV { BRIGHT_STEP_PAIR } else { PITCH_STEP_PAIR }
+        FM if across >= FM_OP && across < FM_UNISON && (across - FM_OP) % 6 == 3 && up == across + 1 => OPERATOR_PAIR
+        WAVETABLE if (across, up) == (WT_CUTOFF, WT_RESONANCE) => FILTER_PAIR
+        KICK if up == across + 1 && (across == KICK_PITCH || across == KICK_PITCH + 2) => KICK_FALL_PAIR
+        KICK if up == across + 1 && (across == KICK_SHAPE || across == KICK_SHAPE + 2) => KICK_LEVEL_PAIR
+        CHIP if (across, up) == (CHIP_DECAY, CHIP_SUSTAIN) => NOTE_PAIR
+        _ => ""
+    }
+    if !own.is_empty() { return .Some(own) }
+    // Settings that share their texts also share the text of their handle.
+    let (side, high) = (explain(kind, across) ?? "", explain(kind, up) ?? "")
+    for (a, b, text) in SHARED_PAIRS { if a == side && b == high { return .Some(text.clone()) } }
+    .None
+}
+
+// Handles that move two settings. Each text says what goes sideways and what goes up.
+
+priv const SHARED_PAIRS: [(str, str, str); 5] = [
+    (CUTOFF_TEXT, RESONANCE_TEXT, FILTER_PAIR), (DECAY_TEXT, SUSTAIN_TEXT, NOTE_PAIR), (TONE_DECAY_TEXT, TONE_SUSTAIN_TEXT, TONE_PAIR)
+    (PITCH_DECAY_TEXT, PITCH_SUSTAIN_TEXT, PITCH_PAIR), (ENV_DECAY_TEXT, ENV_SUSTAIN_TEXT, MOVE_PAIR)
+]
+priv const FILTER_PAIR: str = "Sideways, where the filter begins to take sound away: for a low pass, left is darker; up, how much it whistles there. Start far right and low down."
+priv const NOTE_PAIR: str = "Sideways, how long a note takes to fall from its loud start; up, how loud it stays while you hold the key. Start near 0.5 s and 0.8."
+priv const TONE_PAIR: str = "Sideways, how long the filter takes to close after the start of a note; up, how far it stays open while you hold the key. Start halfway up."
+priv const PITCH_PAIR: str = "Sideways, how long a note takes to bend back to its pitch; up, how much of the bend stays. Start at the bottom, so that the note ends in tune."
+priv const MOVE_PAIR: str = "Sideways, how long this movement takes to fall from its top; up, where it stays while you hold the key. Start near 0.5 s, halfway up."
+priv const OPERATOR_PAIR: str = "Sideways, how long this tone takes to fall from its start, short for a pluck; up, how strong it stays while you hold the key. Start halfway up."
+priv const BAND_PAIR: str = "Sideways, the spot that this band works on, from bass to treble; up makes it louder, down quieter. Start with 2 or 3 dB. A cut only goes sideways."
+priv const OVERTONES_PAIR: str = "Sideways, from hollow like a clarinet to full, and on to octaves; up, from soft and round to glassy. Start near the left, halfway up."
+priv const REEDS_PAIR: str = "Sideways, how far apart the two middle reeds are tuned, for a livelier shimmer; up, how hard the air presses, for a louder sound. Start near 12 cents and 0.75."
+priv const CORNERS_PAIR: str = "Sideways, from the two sounds on the left to those on the right; up, from the two at the bottom to those at the top. Start in the middle, where you hear all four."
+priv const PATH_PAIR: str = "One point of the path. Sideways it goes to the sounds on the left or right, up to those at the top. Start with each point near another corner."
+priv const VOLUME_STEP_PAIR: str = "Sideways, how long this step takes; up, how loud the note is at its end. The fifth one stays while you hold the key; start there near 0.8."
+priv const BRIGHT_STEP_PAIR: str = "Sideways, how long this step takes; up, how bright both tones are at its end. Start high, and let the later steps fall."
+priv const PITCH_STEP_PAIR: str = "Sideways, how long this step takes; up, how far the note is above its pitch at its end, and down, below it. Start on the line, where it is in tune."
+priv const KICK_FALL_PAIR: str = "One point of the falling pitch. Sideways, when it comes; up, how high the pitch still is. Start left and low for a snappy kick."
+priv const KICK_LEVEL_PAIR: str = "One point of the fading level. Sideways, when it comes; up, how loud the kick still is. Keep the first one high for a solid body."
+
 /// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
 pub fn search_words(kind: u32) -> str {
     match kind {

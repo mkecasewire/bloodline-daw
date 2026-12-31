@@ -216,7 +216,7 @@ priv fn space_songs(mut v: ui.View<Msg>, state: SpaceView, list: SpaceList) {
             }
         }
         v.col("library", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
-            space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, lists of folders.", .Some(list.library)) { mut _v => () }
+            space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, up to 200 MB of exports.", .Some(list.library)) { mut _v => () }
         }
     }
 }
