@@ -312,6 +312,7 @@ export const PANELS = [
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'second output with a driver', open: ['Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
   { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),

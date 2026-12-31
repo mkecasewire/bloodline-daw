@@ -30,7 +30,7 @@ browser's microphone permission, close other apps using it and click **Try again
 
 Choose the singer's headphones under [Second output…](app). Open [Talk to the band…](app), choose a separate microphone
 and hold **Hold to talk** or **Shift+F8**. The key also works after you close the window. A red light shows when the
-band can hear you, even in the large stage view. Your voice goes only to the second output. The music there drops by
+band can hear you, even in the large stage view. This does not work while an ASIO driver plays. Your voice goes only to the second output. The music there drops by
 12 dB and returns to its old level when you let go, leave the window or reach five minutes.
 
 Recording turns Talk off unless you tick **Allow Talk during recording**. Even then you need a different microphone

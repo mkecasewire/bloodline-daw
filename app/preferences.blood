@@ -130,7 +130,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
                 audio_page(mut v, m.prefs, m.driver, h)
                 v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
                 loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
-            }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            }, .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }

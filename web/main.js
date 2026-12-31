@@ -1868,7 +1868,7 @@ const output = createOutput({
   elsewhere: () => !!audio.driver(),
 })
 const secondOutput = createSecondOutput({
-  audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
+  audio, driver: soundDriver, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
   onLeave: () => talkback.stop(),
 })
 const talkback = talkControls({
@@ -3032,7 +3032,14 @@ function sendSecond({ names, chosen, whole }) {
   ui.wake()
 }
 
+// The driver and the pair of outputs that the second output knows of.
+let driverSeen = ''
 function sendDriver({ names, chosen, words, runs }) {
+  const seen = runs ? `${chosen} ${runs.numbers[6]}` : ''
+  if (seen !== driverSeen) {
+    driverSeen = seen
+    settle(secondOutput.refresh())
+  }
   if (!ui || appFailed) return
   const { exports, handle } = ui
   const encode = (text) => new TextEncoder().encode(text)
