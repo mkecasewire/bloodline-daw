@@ -179,7 +179,7 @@ can also clear it.
 
 Wait for the plugins to finish. Choose **Save a copy**, **Send tracks** or **Back up all songs…**.
 When there is finished audio, **With the sound of plugins** shows how much space it adds.
-Tick it and choose **Continue**. Older versions can open the file and ignore this extra audio.
+For a copy or tracks this is an estimate, with the time that packing takes. Tick it and choose **Continue**. Older versions can open the file and ignore this extra audio.
 A file has room for about 23 minutes of stereo plugin audio at 48 kHz, all tracks added together.
 Tracks that do not fit stay out, and Bloodline says how many.
 

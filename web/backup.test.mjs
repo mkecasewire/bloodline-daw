@@ -294,3 +294,25 @@ test('plugin sound that cannot be packed or read leaves every song in the backup
   assert.deepEqual(keys, ['1'])
   assert.match(note, /“Song 1” \(1 of 2 tracks: Packing failed\), “Grüße — 日本 “2”” \(Cannot be read\)/)
 })
+
+test('a copy asks with an estimate before it packs any plugin sound', async () => {
+  const steps = []
+  const sounds = [1, 2, 9].map((seconds, i) => ({ key: String(i).repeat(64), sound: { rate: 8000, seconds, channels: [0, 1].map(() => new Float32Array(8000 * seconds)) } }))
+  const flac = { compress: async () => (steps.push('pack'), { bits: 24, scale: 'pow2', data: new Uint8Array(64) }) }
+  const copy = (answer, now = sounds) => {
+    let offered = sounds
+    const tracks = { portableSounds: async () => offered }
+    const ask = async (title, bytes, note, size) => (steps.push(bytes, size, note), (offered = now), answer)
+    return pluginCopies({ store: {}, renders: {}, flac, show: (text) => steps.push(text), most: 8000 * 8 * 3, ask }).choose(tracks, 'Save a copy')
+  }
+  const left = '1 of 3 plugin tracks do not fit in one file, so their sound stays out.'
+  const question = [100800, 'under 1 MB more, packed in about 1 second', left]
+  assert.equal(await copy(null), null)
+  assert.deepEqual(await copy(false), [])
+  assert.deepEqual(steps.splice(0), [...question, ...question])
+  assert.deepEqual((await copy(true)).map(({ key }) => key[0]), ['0', '1'])
+  assert.deepEqual(steps.splice(0), [...question, 'pack', 'pack', left])
+  // A knob in a plugin window was turned while the question was open.
+  assert.deepEqual((await copy(true, [{ ...sounds[0], key: 'f'.repeat(64) }, sounds[1]])).map(({ key }) => key[0]), ['1'])
+  assert.match(steps.at(-1), /2 of 3 plugin tracks changed meanwhile/)
+})
