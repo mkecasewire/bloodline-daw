@@ -449,6 +449,13 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
+Recordings come in where they are heard, also from clips inside clips, as Bitwig Studio saves them:
+
+- A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
+- Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
+  four times as fast or as slow as it was made keeps its own speed.
+- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
+
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
