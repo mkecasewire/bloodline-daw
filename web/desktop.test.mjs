@@ -111,7 +111,7 @@ test('on a Mac the menu bar runs commands of the page, and a refused microphone 
   let menu
   globalThis.bloodlineDesktop = { system: 'darwin', on: (name, work) => { assert.equal(name, 'menu'); menu = work } }
   t.after(() => delete globalThis.bloodlineDesktop)
-  const mac = await import('./desktop.js?mac-menu')
+  const mac = await import('./desktop.js?menu')
   const run = []
   mac.followMenu(name => run.push(name))
   menu('Undo')
