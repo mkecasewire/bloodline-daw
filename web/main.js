@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -6646,6 +6646,7 @@ addEventListener('drop', (event) => {
 
 acceptFiles(dropFiles, () => !ui || appFailed || working || hold.active() || take || cellTake.active() ||
   document.querySelector('dialog[open]') || ui.exports.app_file_pending(ui.handle), show)
+followMenu(runCommand)
 
 function dropFiles(data, point) {
   // Taken now, because dropped data is gone after the event.
