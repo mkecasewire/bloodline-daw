@@ -119,7 +119,7 @@ priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
 
 /// Brings every control that a lane or a motion moves to its value for the sound that reaches it now. `late` and `done` are
 /// those of the mix; before they are known, empty ones stand for no delay.
-priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
+priv fn read_controls(mut p: Plan, late: [u64], joins: [u64], done: [u64], now: Moment) {
     for k in 0..p.motions.len() {
         let i = p.motions[k].index
         let base = p.motions[k].base
@@ -132,14 +132,14 @@ priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
             }
         }
     }
-    read_lanes(mut p, late, done, now)
+    read_lanes(mut p, late, joins, done, now)
     let behind: u64 = 0
     let place = beat_at(p.paces, now.motions_at(0).to_f64(), now.rate)
     for k in 0..p.motions.len() {
         let m = p.motions[k].clone()
         let i = m.index
         let steps = p.steps[m.first..m.first + m.count]
-        let by_now = lateness(p, late, done, m.what, i)
+        let by_now = lateness(p, late, joins, done, m.what, i, m.param)
         if by_now != behind {
             behind = by_now
             place = beat_at(p.paces, now.motions_at(behind).to_f64(), now.rate)
