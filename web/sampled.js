@@ -168,13 +168,14 @@ export async function readHeader(file) {
       about.rate = format.getUint32(4, true)
       bytes = format.getUint16(12, true)
     } else if (id === 'data' && bytes) about.frames = Math.floor(Math.min(size, file.size - at) / bytes)
-    else if (id === 'smpl' && size >= 60 && at + 60 <= file.size) {
-      const smpl = await view(file, at, at + 60)
+    else if (id === 'smpl' && size >= 36 && at + 36 <= file.size) {
+      // The 36-byte sampler header carries the key even when there are no loop records.
+      const smpl = await view(file, at, Math.min(at + size, at + 60, file.size))
       const root = smpl.getUint32(12, true)
       // 0 is what programs write that do not know it.
       if (root > 0 && root < 128) about.root = root
       // The last frame of the loop is played.
-      if (smpl.getUint32(28, true)) about.loop = [smpl.getUint32(44, true), smpl.getUint32(48, true) + 1]
+      if (smpl.byteLength >= 60 && smpl.getUint32(28, true)) about.loop = [smpl.getUint32(44, true), smpl.getUint32(48, true) + 1]
     }
   }
   return about

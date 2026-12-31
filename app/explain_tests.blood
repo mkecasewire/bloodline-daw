@@ -476,3 +476,15 @@ test "a tab and a handle in a picture are explained to the pointer, the keyboard
     r.redraw()
     assert shown_text(r).is_empty() && !spoken_values(r).contains("nine drawbars")
 }
+
+test "the transport bar explains its buttons even without a panel" {
+    let r = Rig.empty()
+    r.m.explain.on = true
+    r.m.notice = ""
+    r.redraw()
+    for (label, button) in [("Metronome", BarButton.Click), ("Go to position", .Position), ("?", .Keys)] {
+        rest_on(mut r, label)
+        assert shown_text(r) == bar_text_of(button)
+        assert spoken_values(r).contains(bar_text_of(button))
+    }
+}
