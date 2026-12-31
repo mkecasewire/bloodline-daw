@@ -18,7 +18,7 @@ test "unknown settings, bad notes and invalid buffers leave the instrument alone
     }
     let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
     let table = params()
-    assert table.len() == 11 && preset_count() == 10 && preset(10) is .None
+    assert table.len() == 11 && preset_count() == 26 && preset(26) is .None
     for k in 0..table.len() {
         let p = table[k]
         let n = k.to_u32()

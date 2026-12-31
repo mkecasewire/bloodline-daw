@@ -1,0 +1,167 @@
+/// Cutting and placing many clips at once, with notes and audio, a change of tempo and automation, in one undo step each.
+namespace session
+
+// At 60 bpm, and at 120 from beat 16 on. The tests put audio on track 1 and notes on track 2.
+priv fn layout_rig() -> Session {
+    let s = fixture()
+    assert s.set_tempo(16.0, 120.0, false)
+    s
+}
+
+priv fn put_audio(mut s: Session, track: u32, from: f64, to: f64) -> u32 {
+    let id = s.add_clip(track, 1, from) ?? 0
+    assert s.trim_end(id, to)
+    id
+}
+
+priv fn put_notes(mut s: Session, track: u32, from: f64, long: f64) -> u32 {
+    s.add_note_clip(track, "Notes", from, long, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }]) ?? 0
+}
+
+priv fn thousandth(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
+
+// Start and length in beats of clips.
+priv fn layout_places(s: Session, ids: [u32]) -> str {
+    let out: Vec<str> = []
+    for id in ids { if s.clip(id) is .Some(c) { out.push("${thousandth(c.start)}+${thousandth(c.end(s.project().bpm) - c.start)}") } }
+    std.text.join(out, " ")
+}
+
+priv fn undone(mut s: Session, before: Project) {
+    let now = s.project().to_owned()
+    assert now != before && s.undo() && s.project() == before && s.redo() && s.project() == now && s.undo()
+}
+
+test "clips are cut at every beat, bar and group of bars, across changes of time signature and tempo" {
+    let s = layout_rig()
+    assert s.set_signature(2, 3)
+    let a = s.add_clip(1, 1, 1.0) ?? 0
+    assert s.trim_end(a, 8.0)
+    let n = put_notes(mut s, 2, 0.0, 20.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (4.0, 0.5)]))
+    let before = s.project().to_owned()
+    let m = before.beats_per_bar.clone()
+    // Bars begin at 0, 4, 8, 11, 14, 17, 20.
+    let made = s.split_at([a, n], m.every(1, 0.0, 20.0))
+    assert layout_places(s, made) == "1.0+3.0 4.0+4.0 0.0+4.0 4.0+4.0 8.0+3.0 11.0+3.0 14.0+3.0 17.0+3.0"
+    assert s.project().tracks == before.tracks
+    undone(mut s, before)
+    assert s.split_at([n], m.every(2, 0.0, 20.0)).len() == 3 && s.undo()
+    assert s.split_at([a], m.counts(1.0, 8.0)).len() == 7 && s.undo()
+    // What sounds is the same: each piece goes on where the one before it ends.
+    let halves = s.split_at([a], [4.0])
+    let (Some(x), Some(y)) = (s.clip(halves[0]), s.clip(halves[1])) else { fail NotFound {} }
+    assert (x.offset + x.dur - y.offset).abs() < 0.000001 && s.undo()
+    assert s.split_at([a, n], []).is_empty() && s.split_at([a], [1.0, 8.0, 99.0]).is_empty() && s.project() == before
+    // An upbeat becomes a piece of its own, and bars count from the first line after it.
+    assert m.every(2, 3.5, 20.0) == [4.0, 11.0, 17.0]
+}
+
+test "clips close up without a gap or with one, and what sounds together stays together" {
+    let s = layout_rig()
+    let a = put_audio(mut s, 1, 1.0, 3.0)
+    let b = put_audio(mut s, 1, 6.0, 8.0)
+    let c = put_notes(mut s, 2, 6.5, 2.0)
+    let d = s.add_clip(1, 1, 20.0) ?? 0
+    assert s.trim_end(d, 24.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (6.0, 1.0), (6.0, 0.5), (8.0, 0.5), (8.0, 1.0)]))
+    let before = s.project().to_owned()
+    // The last clip is 2 seconds long: 4 beats at 120 bpm, 2 at 60.
+    assert layout_places(s, [d]) == "20.0+4.0"
+    assert s.close_up([d, b, a, c], .None)
+    assert layout_places(s, [a, b, c, d]) == "1.0+2.0 3.0+2.0 3.5+2.0 5.5+2.0"
+    // The level goes along.
+    assert level(s, GAIN, 4.0) == 0.5 && level(s, GAIN, 7.0) == 1.0
+    assert !s.close_up([a, b, c, d], .None)
+    assert s.undo() && s.project() == before
+    assert s.close_up([a, b, c, d], .Beat) && layout_places(s, [a, b, c, d]) == "1.0+2.0 4.0+2.0 4.5+2.0 7.5+2.0"
+    undone(mut s, before)
+    assert s.close_up([a, b], .Bar) && layout_places(s, [a, b]) == "1.0+2.0 7.0+2.0"
+    undone(mut s, before)
+}
+
+test "clips spread evenly between the first and the last, unless they would overlap" {
+    let s = layout_rig()
+    let ids = [put_audio(mut s, 1, 0.0, 1.0), put_audio(mut s, 1, 1.0, 2.0), put_notes(mut s, 2, 1.0, 1.0), put_audio(mut s, 1, 4.0, 5.0), put_audio(mut s, 1, 18.0, 19.0)]
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (4.0, 1.0), (4.0, 0.5), (5.0, 0.5), (5.0, 1.0)]))
+    let before = s.project().to_owned()
+    assert s.spread_clips(ids)
+    assert layout_places(s, ids) == "0.0+1.0 6.0+1.0 6.0+1.0 12.0+1.0 18.0+1.0"
+    assert level(s, GAIN, 12.5) == 0.5 && level(s, GAIN, 4.5) == 1.0
+    undone(mut s, before)
+    assert !s.spread_clips(ids[0..2]) && !s.spread_clips([])
+    let long = put_audio(mut s, 1, 6.0, 12.0)
+    let full = s.project().to_owned()
+    assert !s.spread_clips([ids[3], long, ids[4], ids[0], ids[1]]) && s.project() == full
+}
+
+test "two clips change places, on one track and between two" {
+    let s = layout_rig()
+    let a = put_audio(mut s, 1, 0.0, 2.0)
+    let b = put_audio(mut s, 1, 2.0, 5.0)
+    let n = put_notes(mut s, 2, 8.0, 1.0)
+    let far = put_audio(mut s, 1, 18.0, 20.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 0.5), (2.0, 0.5), (2.0, 1.0)]))
+    let before = s.project().to_owned()
+    // Neighbours stay neighbours, whatever their lengths.
+    assert s.swap_clips(b, a) && layout_places(s, [a, b]) == "3.0+2.0 0.0+3.0"
+    assert level(s, GAIN, 4.0) == 0.5 && level(s, GAIN, 1.0) == 1.0
+    undone(mut s, before)
+    assert s.swap_clips(a, n) && layout_places(s, [a, n]) == "8.0+2.0 0.0+1.0"
+    assert s.clip(a) is .Some(x) && x.track == 2 && s.clip(n) is .Some(y) && y.track == 1
+    undone(mut s, before)
+    // A second is two beats behind the change of tempo.
+    assert s.swap_clips(a, far) && layout_places(s, [a, far]) == "18.0+4.0 0.0+1.0"
+    undone(mut s, before)
+    assert !s.swap_clips(a, a) && !s.swap_clips(a, 999)
+}
+
+test "two stretches on several tracks change places, cutting what reaches out of them" {
+    let s = layout_rig()
+    let a = put_audio(mut s, 1, 0.0, 6.0)
+    let n = put_notes(mut s, 2, 8.0, 4.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (4.0, 1.0), (4.0, 0.5), (6.0, 0.5), (6.0, 1.0)]))
+    let before = s.project().to_owned()
+    assert s.swap_ranges([1, 2], 4.0, 8.0, 4.0)
+    assert layout_places(s, [a, n]) == "0.0+4.0 4.0+4.0"
+    assert s.project().clips.view_of().any({ c => c.track == 1 && c.start == 8.0 && (c.end(s.p.bpm) - 10.0).abs() < 0.000001 && (c.offset - 4.0).abs() < 0.000001 })
+    assert level(s, GAIN, 9.0) == 0.5 && level(s, GAIN, 5.0) == 1.0
+    undone(mut s, before)
+    // Four seconds of audio need eight beats where the song is twice as fast. They end where the stretch ends.
+    assert s.swap_ranges([1], 0.0, 16.0, 4.0)
+    assert [c.id for c in s.project().clips if c.track == 1 && c.end(s.p.bpm) > 20.000001].is_empty()
+    undone(mut s, before)
+    assert !s.swap_ranges([1], 0.0, 2.0, 4.0) && !s.swap_ranges([3], 0.0, 4.0, 4.0) && !s.swap_ranges([1], -1.0, 8.0, 4.0) && s.project() == before
+}
+
+test "the selected time fills with the clip before it on each track" {
+    let s = layout_rig()
+    put_audio(mut s, 1, 0.0, 2.0)
+    put_notes(mut s, 2, 1.0, 4.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (1.0, 1.0), (1.0, 0.5), (2.0, 0.5), (2.0, 1.0)]))
+    let before = s.project().to_owned()
+    let made = s.fill_range([1, 2, 3], 4.0, 9.0)
+    // The notes reach into the time, so they follow their own end.
+    assert layout_places(s, made) == "4.0+2.0 6.0+2.0 8.0+1.0 5.0+4.0"
+    assert level(s, GAIN, 5.5) == 0.5 && level(s, GAIN, 4.5) == 1.0 && level(s, GAIN, 7.5) == 0.5
+    undone(mut s, before)
+    // Two seconds are four beats where the song is twice as fast.
+    assert layout_places(s, s.fill_range([1], 16.0, 22.0)) == "16.0+4.0 20.0+2.0"
+    undone(mut s, before)
+    assert s.fill_range([3], 4.0, 9.0).is_empty() && s.fill_range([1], 9.0, 4.0).is_empty() && s.project() == before
+}
+
+test "clips move together to the next bar" {
+    let s = layout_rig()
+    assert s.set_signature(2, 3)
+    let a = put_audio(mut s, 1, 9.0, 10.0)
+    let n = put_notes(mut s, 2, 10.0, 2.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (9.0, 1.0), (9.0, 0.5), (10.0, 0.5), (10.0, 1.0)]))
+    let before = s.project().to_owned()
+    assert s.to_next_bar([n, a]) && layout_places(s, [a, n]) == "11.0+1.0 12.0+2.0"
+    assert level(s, GAIN, 11.5) == 0.5 && level(s, GAIN, 9.5) == 1.0
+    undone(mut s, before)
+    // One that begins with a bar goes on to the next.
+    assert s.to_next_bar([a]) && s.to_next_bar([a]) && layout_places(s, [a]) == "14.0+1.0"
+    assert !s.to_next_bar([])
+}
