@@ -100,15 +100,34 @@ pub fn open_practice(mut m: Model) {
     }
     // Recordings slow down with the notes, at their own pitch. Closing takes this back too.
     if steady {
-        let own = [(c.id, c.track) for c in m.song.project().clips if c.tempo == 0.0 && m.song.sample(c.sample).is_some()]
+        let own = [c.clone() for c in m.song.project().clips if (c.tempo == 0.0 || c.stretch_mode == session.STRETCH_TAPE) && m.song.sample(c.sample).is_some()]
         // A frozen track plays live at another tempo anyway, and refuses changes to its clips.
-        let _ = m.song.unfreeze([x.1 for x in own])
-        for (id, _) in own { let _ = m.song.set_clip_tempo(id, orig_bpm) }
+        let _ = m.song.unfreeze([c.track for c in own])
+        for c in own {
+            if c.tempo == 0.0 { let _ = m.song.set_clip_tempo(c.id, orig_bpm) }
+            // Tape goes lower as it goes slower, so the clip is stretched instead, at the pitch that Tape gives it now.
+            if c.stretch_mode == session.STRETCH_TAPE {
+                let _ = m.song.set_clip_pitch(c.id, tape_pitch(c.tempo, orig_bpm))
+                let _ = m.song.set_clip_mode(c.id, session.STRETCH_FULL)
+            }
+        }
+        let cells = [(c.row, c.track, x.tempo) for c in m.song.project().cells if c.clip is .Some(x) && x.tempo != 0.0
+            && x.stretch_mode == session.STRETCH_TAPE && m.song.sample(x.sample).is_some() && follows_song(m, c.row)]
+        for (row, track, tempo) in cells {
+            let _ = m.song.set_cell_pitch(row, track, tape_pitch(tempo, orig_bpm))
+            let _ = m.song.set_cell_mode(row, track, session.STRETCH_FULL)
+        }
     }
     apply_practice_speed(mut m)
     m.menu = .Practice
     m.stale = true
 }
+
+// Whether a row of the launcher has no tempo of its own.
+priv fn follows_song(m: Model, row: u32) -> bool { !m.song.project().rows.view_of().any({ r => r.id == row && r.tempo != 0.0 }) }
+
+// How many semitones higher Tape plays audio of `tempo` in a song of `bpm`. Audio without a tempo keeps its pitch.
+priv fn tape_pitch(tempo: f64, bpm: f64) -> f64 { if tempo == 0.0 { 0.0 } else { std.f64.log2(bpm / tempo) * 12.0 } }
 
 /// Closes the practice panel and restores the exact original tempo, loop and track settings.
 pub fn close_practice(mut m: Model) {
