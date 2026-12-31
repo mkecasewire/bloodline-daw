@@ -75,11 +75,15 @@ selection are grey.
   the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
-  touch on one track, have matching gain and have no fades where they meet.
+  touch on one track, have matching gain, both be muted or neither, and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
   whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
+- **Mute** silences the selected clips and keeps them in place, to try a verse without its second guitar. Press
+  **Alt+M**, or right-click and choose **Mute**; the same makes them sound again. Muted clips are pale. They are silent in playback,
+  exports, frozen tracks, MIDI files and sheet music, and stay muted when you move, split or copy them or put them into the
+  [launcher](launcher.md). A cell there has **Edit › Mute** in its own menu.
 - **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes
   from the selected note clips.
 
@@ -288,7 +292,7 @@ of groups and of the main track isn't repeated.
 
 Press **Ctrl+Shift+D**, or right-click a clip and choose **Edit › Duplicate linked**. The copy shares what is in the clip: change
 a note in one and it changes in all, in one step for **Undo**. For audio that is the gain, the level line, the pitch and the
-tempo, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
+tempo, whether they are muted, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
 the others get a faint outline.
 
 - Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked.

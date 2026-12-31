@@ -125,6 +125,8 @@ function difference(a, b) {
   return 20 * Math.log10(most)
 }
 
+const SILENCE = { frames: 0, sides: [[], []] }
+
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
 // Where the menu keeps the effects that are not at its top.
@@ -304,6 +306,49 @@ test('a bass line with slides and accents sounds the same live, frozen and opene
   assert.equal(devices(app), 0)
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('muted clips are silent in an export and in a freeze, and come back as they were', async () => {
+  const app = song()
+  const live = await listen(app)
+  const everyClip = 97, m = 109
+  app.key(1, everyClip)
+  app.key(4, m)
+  assert(app.json().project.clips.every((clip) => clip.mute))
+  assert.equal(difference(await listen(app), SILENCE), -Infinity)
+  await turnIntoAudio(app, () => {
+    app.press('Group menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze its tracks')
+  })
+  assert(app.json().project.tracks[1].frozen)
+  assert.equal(difference(await listen(app), SILENCE), -Infinity)
+  app.key(1, 122)
+  app.key(1, 122)
+  assert.equal(difference(live, await listen(app)), -Infinity)
+})
+
+test('muting a clip while it plays fades it out within a few milliseconds', () => {
+  const app = openApp()
+  const channels = [new Float32Array(2 * RATE).fill(0.5)]
+  const sample = app.import('Level', { rate: RATE, channels })
+  app.samples.set(sample, { rate: RATE, channels })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  const engine = engineFor(app)
+  assert(engine.plan(app.plan()))
+  engine.playing = true
+  const heard = []
+  const play = () => { for (let i = 0; i < 40; i++) { engine.render(128); heard.push(...engine.left) } }
+  play()
+  const at = heard.length
+  app.key(1, 97)
+  app.key(4, 109)
+  assert(engine.plan(app.plan()))
+  play()
+  assert(heard[at - 1] > 0.1 && heard.at(-1) === 0, `${heard[at - 1]} and ${heard.at(-1)}`)
+  const silent = heard.findIndex((x, i) => i > at && x === 0) - at
+  const step = heard.slice(at).reduce((most, x, i) => Math.max(most, Math.abs(x - heard[at + i - 1])), 0)
+  assert(silent > 48 && silent < 2400 && step < heard[at - 1] / 20, `silent after ${silent} frames, with a step of ${step}`)
 })
 
 test('bounced clips sound as they did', async () => {

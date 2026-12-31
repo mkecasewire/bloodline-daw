@@ -62,6 +62,13 @@ test('a transposed recording keeps its one-second offset and two-second duration
   assert.match(audio, /<CurrentEnd Value="5"/)
 })
 
+test('a muted clip is switched off in Live', () => {
+  const [mic, again, notes] = saved.project.clips
+  const project = { ...saved.project, clips: [{ ...mic, mute: true }, again, { ...notes, mute: true }] }
+  const xml = liveXml({ ...saved, project }, new Map([[1, { path: 'Mic.wav', frames: 8000, rate: 8000, size: 32044 }]]))
+  assert.deepEqual([...xml.matchAll(/<Disabled Value="(\w+)"/g)].map(([, off]) => off), ['true', 'false', 'true'])
+})
+
 test('a missing recording is named', async () => {
   await assert.rejects(abletonArchive({ saved, sample: () => null }), /Mic\.wav/)
 })

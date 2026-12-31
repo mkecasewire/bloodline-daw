@@ -315,14 +315,14 @@ priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, 
         let wheels = m.song.placed_wheels(c)
         let notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in m.song.placed_notes(c) if n.start < end]
         let part = reaper.OutPart { length: end - c.start, notes, bend: placed_from(wheels.bend, c.start), modulation: placed_from(wheels.modulation, c.start), pressure: placed_from(wheels.pressure, c.start) }
-        return reaper.OutItem { name: c.name.clone(), start, dur, colour, holds: .Midi { part } }
+        return reaper.OutItem { name: c.name.clone(), start, dur, colour, mute: c.mute.is_some(), holds: .Midi { part } }
     }
     let rate = c.speed(bpm)
     let early = std.f64.min(into.0, start)
     let offset = std.f64.max(0.0, c.offset - early * rate)
     let whole = early + dur + away.0
     reaper.OutItem {
-        name: c.name.clone(), start: start - early, dur: whole, gain: c.gain, colour
+        name: c.name.clone(), start: start - early, dur: whole, gain: c.gain, colour, mute: c.mute.is_some()
         // Fades count in seconds of the recording.
         fade_in: if into.1 > 0.0 { into.1 } else { c.fade_in / rate }, fade_out: if away.1 > 0.0 { away.1 } else { c.fade_out / rate }
         round_in: into.2, round_out: away.2

@@ -48,6 +48,11 @@ test "a REAPER item that loops goes round, and two that overlap meet in a crossf
     assert near_to(c[3].cross_out, 0.5) && near_to(c[4].cross_in, 0.5) && s.crossfades().len() == 1
 }
 
+test "muted items of REAPER are muted clips with their own gain" {
+    let (s, report) = from_reaper("TEMPO 60 4 4\n<TRACK\n${wave_item("POSITION 0\nLENGTH 1\nMUTE 1 0\nVOLPAN 0.5 0 1 -1")}${wave_item("POSITION 2\nLENGTH 1\nMUTE 0 0")}>", Vst {})?
+    assert [(c.mute.is_some(), c.gain) for c in s.project().clips] == [(true, 0.5), (false, 1.0)] && !says(report.changed, "muted")
+}
+
 test "curved fades of REAPER as lines of level, and the pan of an item as automation" {
     let item = wave_item("POSITION 1\nLENGTH 2\nFADEIN 1 0.5 0 1 0 0 0\nFADEOUT 2 1 0 1 0 1 0\nVOLPAN 0.5 -0.5 1 -1")
     let short = wave_item("POSITION 4\nLENGTH 1\nFADEIN 1 0.01")

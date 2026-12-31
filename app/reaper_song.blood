@@ -36,7 +36,6 @@ struct Conversion {
     far_rate: u64 = 0
     rounds: u64 = 0
     mono: u64 = 0
-    muted: u64 = 0
     controls: u64 = 0
     events: u64 = 0
     full: u64 = 0
@@ -319,7 +318,6 @@ fn Conversion.audio(mut c: Conversion, items: Vec<reaper.Clip>, track: u32) -> (
         let from = clips.len()
         let (fade_in, fade_out) = c.pieces(x, mut clips)
         if clips.len() == from { continue }
-        if x.mute { c.muted += 1 }
         if x.channels != 0 { c.mono += 1 }
         let envelopes: Vec<ableton.Envelope> = []
         if x.pan != 0.0 { envelopes.push(ableton.Envelope { target: "pan", relative: true, points: [ableton.Point { time: 0.0, value: x.pan }] }) }
@@ -387,7 +385,7 @@ fn Conversion.pieces(mut c: Conversion, x: reaper.Clip, mut clips: Vec<ableton.C
 
 fn Conversion.stretch_piece(c: Conversion, x: reaper.Clip, start: f64, offset: f64, dur: f64, pitch: f64, stretched: bool, mut clips: Vec<ableton.Clip>) {
     let clip = ableton.Clip {
-        source: x.file, name: x.name.clone(), start, offset, dur, gain: if x.mute { 0.0 } else { x.gain }, fade_in: 0.0, fade_out: 0.0, pitch
+        source: x.file, name: x.name.clone(), start, offset, dur, gain: x.gain, off: x.mute, fade_in: 0.0, fade_out: 0.0, pitch
         colour: if x.colour >= 0x1000000 { .Some(reaper_colour(x.colour, 0)) } else { .None }
     }
     if !stretched { clips.push(move clip); return }
@@ -510,7 +508,6 @@ fn Conversion.tell(mut c: Conversion, project: reaper.Set) {
     if c.far_pitch > 0 { c.left_out.push("Pitch of more than ${session.MAX_PITCH.to_u64()} semitones, of ${ableton.count(c.far_pitch, "item")}.") }
     if c.rounds > 0 { c.left_out.push("The rounds after the first $MAX_ROUNDS of ${ableton.count(c.rounds, "looped item")}.") }
     if c.mono > 0 { c.left_out.push("The choice of channels of ${ableton.count(c.mono, "item")}. All channels play.") }
-    if c.muted > 0 { c.changed.push("${ableton.count(c.muted, "muted item")}: imported with zero gain.") }
     if c.controls > 0 { c.left_out.push("Controllers in ${ableton.count(c.controls, "MIDI item")} other than bend, modulation, pressure and the pedal.") }
     if c.full > 0 { c.left_out.push("${ableton.count(c.full, "MIDI item")}, because the project has too many notes.") }
     if c.no_pad > 0 { c.left_out.push("${ableton.count(c.no_pad, "note")} on keys that our drum machine has no drum for.") }

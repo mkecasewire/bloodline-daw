@@ -540,6 +540,23 @@ pub fn Session.set_clip_colour(mut s: Session, ids: [u32], colour: Option<u32>) 
     found && finish(mut s, move before)
 }
 
+/// Mutes clips of the song and of cells, or lets them sound again. Unknown ids are ignored. False if none is known.
+pub fn Session.set_clip_mute(mut s: Session, ids: [u32], silent: bool) -> bool {
+    let mute: Option<bool> = if silent { .Some(true) } else { .None }
+    let wanted = id_set(ids)
+    let before = s.p.clone()
+    let found = false
+    for c in mut s.p.clips { if wanted.contains(c.id) { c.mute = mute; found = true } }
+    for c in mut s.p.cells {
+        let .Some(x) = c.clip.clone() else { continue }
+        if wanted.contains(x.id) { c.clip = .Some(CellClip { mute, ..x }); found = true }
+    }
+    found && finish(mut s, move before)
+}
+
+/// The gain that a clip plays with: none while it is muted.
+pub fn Clip.loudness(c: Clip) -> f64 { if c.mute.is_some() { 0.0 } else { c.gain } }
+
 /// Joins two pieces of the same recording without changing the sound. Keeps the earlier id.
 pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let .Some(i) = clip_index(s.p, a) else { return .None }
@@ -547,7 +564,7 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let (first, last) = if s.p.clips[i].start < s.p.clips[j].start { (i, j) } else { (j, i) }
     let left = s.p.clips[first]
     let right = s.p.clips[last]
-    if left.track != right.track || left.sample != right.sample || left.gain != right.gain
+    if left.track != right.track || left.sample != right.sample || left.gain != right.gain || left.mute != right.mute
         || left.takes != right.takes || left.line != right.line || left.tempo != right.tempo || left.pitch != right.pitch || left.stretch_mode != right.stretch_mode
         || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
         || (left.end(s.p.bpm) - right.start).abs() > TOUCH

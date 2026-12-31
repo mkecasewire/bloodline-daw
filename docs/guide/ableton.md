@@ -209,4 +209,4 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
   must match by name and value without ambiguity.
-- Notes and clips that are switched off.
+- Notes that are switched off. Clips that are switched off come in muted.

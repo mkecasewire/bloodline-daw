@@ -98,7 +98,7 @@ export function liveXml(saved, files, sounds = new Map()) {
       + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
     const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
-      + v('Name', c.name) + v('Color', colour(c.colour)) + v('Disabled', false) + data + `</${kind}>`
+      + v('Name', c.name) + v('Color', colour(c.colour)) + v('Disabled', !!c.mute) + data + `</${kind}>`
   }
 
   function strip(t, kind, number, content = '') {
