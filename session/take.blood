@@ -32,7 +32,8 @@ pub fn Session.begin_take(mut s: Session, track: u32, beat: f64) -> bool { s.beg
 pub fn Session.begin_takes(mut s: Session, audio: [u32], keys: u32, beat: f64, others: [u32] = []) -> bool {
     if s.take.is_some() || (keys == 0 && (audio.is_empty() || !others.is_empty())) || !within(beat, 0.0, MAX_BEATS) { return false }
     let all = [id for id in audio]
-    if keys != 0 { all.push(keys); all.append_copy(others) }
+    if keys != 0 { all.push(keys) }
+    for id in others { all.push(id) }
     for i in 0..all.len() {
         if lock_over(s.p, all[i]) != 0 { s.stopped_by = .Some(Held { track: lock_over(s.p, all[i]) }); return false }
         if all[..i].any({ x => x == all[i] }) || kind_of(s.p, all[i]) != .Some(TRACK) || !s.frozen_tracks(all[i]).is_empty() { return false }
