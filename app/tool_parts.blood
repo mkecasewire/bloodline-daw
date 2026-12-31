@@ -1,0 +1,197 @@
+/// Clip tools on several clips at once, or on a best take: "Correct pitch…" and "Clean up…". Clips of one recording get one new version of it, so
+/// that their takes and crossfades find what they need. The panel works on the recording of the clip that it shows. After Apply come the
+/// others, one after the other, and the last one moves all clips in one undo step.
+namespace app
+
+/// A recording that a tool makes anew: the part of it that starts at `from` and lasts `long` seconds.
+@derive(Copy)
+priv struct ToolPart { clip: u32, sample: u32, from: f64, long: f64, made: u32 = 0 }
+
+/// The clips and recordings that the open tool works on. Without any, it works on one ordinary clip.
+pub struct ToolParts {
+    /// As they were when the panel opened.
+    clips: Vec<session.Clip> = []
+    parts: Vec<ToolPart> = []
+    // The clip that the panel shows. Its recording comes first.
+    shown: u32 = 0
+    // The request for the first recording, and the name and settings of the tool for the others.
+    request: str = ""
+    tool: str = ""
+    rest: str = ""
+    // Whether Apply works on the others, whether the host has begun with the present one, and whether its result is on its way into the song.
+    running: bool = false
+    heard: bool = false
+    placing: bool = false
+}
+
+// Seconds that a new version has before and after the clips, for crossfades and for pulling out their edges.
+priv const PART_ROOM_S: f64 = 1.0
+
+/// The selected audio clips with all pieces of a best take, in order of time.
+priv fn whole_choice(m: Model) -> Vec<session.Clip> {
+    let ids: Vec<u32> = []
+    for id in picked_audio_clips(m) {
+        let row = m.song.take_pieces(id)
+        if row.is_empty() { row.push(id) }
+        for x in row { if !ids.contains(x) { ids.push(x) } }
+    }
+    let out = [c.clone() for c in m.song.project().clips if ids.contains(c.id)]
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+// The clip under the start marker, or the first.
+priv fn clip_to_show(m: Model, all: [session.Clip]) -> u64 {
+    all.find_index({ c => c.start <= m.marker && c.end(m.bpm()) > m.marker }) ?? 0
+}
+
+priv fn called(m: Model, c: session.Clip) -> str { "“${c.name}” at ${session.position_text(c.start, m.bars())}" }
+
+/// Why a tool cannot work on the selected clips, or nothing.
+priv fn refused_choice(m: Model) -> str {
+    let all = whole_choice(m)
+    if all.is_empty() { return "Select one or more audio clips first." }
+    for c in all { if !m.song.frozen_tracks(c.track).is_empty() { return "${called(m, c)} is on a frozen track. Unfreeze it first." } }
+    ""
+}
+
+priv fn tool_ranges(m: Model, all: [session.Clip], shown: u64) -> Vec<ToolPart> {
+    let parts: Vec<ToolPart> = []
+    let order: Vec<u64> = [shown]
+    for i in 0..all.len() { if i != shown { order.push(i) } }
+    for i in order {
+        let c: view session.Clip = all[i]
+        if parts.view_of().any({ p => p.sample == c.sample }) { continue }
+        let .Some(x) = m.song.sample(c.sample) else { continue }
+        let (from, to) = (x.seconds(), 0.0f64)
+        for y in all {
+            if y.sample != c.sample { continue }
+            from = std.f64.min(from, if y.takes.is_some() { 0.0 } else { y.offset - PART_ROOM_S })
+            to = std.f64.max(to, if y.takes.is_some() { x.seconds() } else { y.offset + y.dur + PART_ROOM_S })
+        }
+        // Whole frames, so that nothing moves by a part of one.
+        let first = std.f64.floor(std.f64.max(0.0, from) * x.rate)
+        let last = std.f64.min(x.frames.to_f64(), std.f64.ceil(to * x.rate))
+        parts.push(ToolPart { clip: c.id, sample: c.sample, from: first / x.rate, long: (last - first) / x.rate })
+    }
+    parts
+}
+
+/// Gets the selected clips ready for a tool, and returns the shown one and how far it begins into the audio that the worker gets.
+/// `keep` goes on showing the clip that the panel shows.
+priv fn choose_parts(mut m: Model, keep: bool) -> Option<(session.Clip, f64)> {
+    let was = if keep { m.tool_parts.shown } else { 0 }
+    cancel_tool(mut m)
+    let all = whole_choice(m)
+    if all.is_empty() { return .None }
+    let at = all.find_index({ c => c.id == was }) ?? clip_to_show(m, all)
+    let c = all[at].clone()
+    // One ordinary clip needs no more than what it plays.
+    if all.len() == 1 && c.takes.is_none() && c.cross_in == 0.0 && c.cross_out == 0.0 {
+        m.tool_parts.shown = c.id
+        return .Some((c, 0.0))
+    }
+    let parts = tool_ranges(m, all, at)
+    let into = c.offset - parts[0].from
+    m.tool_parts = ToolParts { clips: move all, parts: move parts, shown: c.id }
+    .Some((c, into))
+}
+
+/// Starts a tool on what `choose_parts` chose. `settings` are for the recording of the shown clip, `rest` for the others.
+priv fn start_parts(mut m: Model, menu: Menu, tool: str, settings: str, rest: str) {
+    let parts = std.mem.replace(mut m.tool_parts, ToolParts {})
+    start_tool_on(mut m, parts.shown, menu, tool, settings)
+    m.tool_parts = move parts
+    if m.tool_parts.parts.is_empty() { return }
+    m.tool.request = part_request(m, 0, tool, settings)
+    m.tool_parts.request = m.tool.request.clone()
+    m.tool_parts.tool = tool.clone()
+    m.tool_parts.rest = rest.clone()
+}
+
+priv fn part_request(m: Model, i: u64, tool: str, settings: str) -> str {
+    let p = m.tool_parts.parts[i]
+    let name = if m.song.clip(p.clip) is .Some(c) { called(m, c) } else { "" }
+    "{\"tool\":${std.json.encode(tool)},\"clip\":${p.clip},\"settings\":$settings,\"part\":{\"from\":${p.from},\"dur\":${p.long},\"name\":${std.json.encode(name)}}}"
+}
+
+// Whether all clips still play what they did when the work began.
+priv fn parts_same(m: Model) -> bool {
+    m.tool_parts.clips.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c.sample == x.sample && c.offset == x.offset && c.dur == x.dur && c.takes == x.takes })
+}
+
+/// The clip that the panel of a tool shows.
+priv fn shown_clip(m: Model) -> Option<view session.Clip> {
+    m.song.clip(if m.tool_parts.parts.is_empty() { m.tool.clip } else { m.tool_parts.shown })
+}
+
+// Forgets the clips, and the recordings that were made for them but are not in the song.
+priv fn drop_parts(mut m: Model) {
+    let old = std.mem.replace(mut m.tool_parts, ToolParts {})
+    for p in old.parts { if p.made != 0 { let _ = m.drop_file(p.made) } }
+}
+
+/// Takes the new version of a recording. After the last one the clips move there. `.None` if the tool works on one clip.
+priv fn take_part(mut m: Model, clip: u32, sample: u32) -> Option<bool> {
+    if m.tool_parts.parts.is_empty() { return .None }
+    let .Some(i) = m.tool_parts.parts.find_index({ p => p.made == 0 }) else { return .Some(false) }
+    if m.tool_parts.parts[i].clip != clip || !parts_same(m) { return .Some(false) }
+    if i + 1 < m.tool_parts.parts.len() { m.tool_parts.parts[i].made = sample; return .Some(true) }
+    let made = [session.NewRecording { old: p.sample, from: p.from, sample: if p.made == 0 { sample } else { p.made } } for p in m.tool_parts.parts]
+    if !m.song.use_recordings([c.id for c in m.tool_parts.clips], made) { return .Some(false) }
+    m.tool_parts = ToolParts {}
+    .Some(true)
+}
+
+/// Starts the worker for the next recording after Apply. False if there is none left.
+priv fn next_part(mut m: Model) -> bool {
+    let i = m.tool_parts.parts.find_index({ p => p.made == 0 }) ?? return false
+    if i == 0 { return false }
+    let p = m.tool_parts.parts[i]
+    let c = (m.song.clip(p.clip) ?? return false).to_owned()
+    let request = part_request(m, i, m.tool_parts.tool, m.tool_parts.rest)
+    m.tool = ToolPanel { menu: m.tool.menu, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, applying: true }
+    m.tool_parts.running = true
+    m.tool_parts.heard = false
+    m.tool_parts.placing = false
+    m.ask(67, 0.0)
+    true
+}
+
+/// Follows the work on the recordings after the first one. False if there is none.
+priv fn part_progress(mut m: Model, progress: f64) -> bool {
+    if !m.tool_parts.running { return false }
+    // The end of the work on the one before.
+    if progress < 0.0 && !m.tool_parts.heard { return true }
+    m.tool_parts.heard = true
+    m.stale = true
+    // A result that comes back could not be used.
+    if progress < 0.0 || (progress == 1.0 && m.tool_parts.placing) { stop_parts(mut m); return true }
+    m.tool.progress = progress
+    if progress == 1.0 {
+        m.tool_parts.placing = true
+        m.tool.progress = 0.0
+        m.ask(67, 1.0)
+    }
+    true
+}
+
+// One recording failed, so nothing changes. The panel is as before Apply, but without a result.
+priv fn stop_parts(mut m: Model) {
+    m.ask(68, 0.0)
+    for i in 0..m.tool_parts.parts.len() {
+        let made = std.mem.replace(mut m.tool_parts.parts[i].made, 0)
+        if made != 0 { let _ = m.drop_file(made) }
+    }
+    m.tool_parts.running = false
+    let c = if shown_clip(m) is .Some(x) { x.to_owned() } else { return }
+    m.tool = ToolPanel { menu: m.tool.menu, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: m.tool_parts.request.clone(), progress: -1.0 }
+}
+
+// How far Apply is with all recordings, from 0 to 1.
+priv fn parts_done(m: Model) -> f64 {
+    let n = m.tool_parts.parts.len()
+    if n == 0 { return m.tool.progress }
+    let done = [p for p in m.tool_parts.parts if p.made != 0].len()
+    (done.to_f64() + m.tool.progress) / n.to_f64()
+}

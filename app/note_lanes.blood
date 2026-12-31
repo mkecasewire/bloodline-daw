@@ -17,7 +17,7 @@ pub const ROLL_LANES: [(str, str, RollLane); 6] = [("Velocity", "Velocity", .Vel
 /// The curve of a new note editor in the element `home`.
 pub fn new_curve(home: ui.Id) -> AutoLane {
     let parts = home.child("roll").child("parts")
-    let l = AutoLane.new(NOTE_LANE, parts.child("work").child("bottom").child("curve"), parts.child("side"), "Pitch bend", .Bend, 0.0)
+    let l = AutoLane.new(NOTE_LANE, parts.child("work").child("bottom").child("curve"), parts.child("side"), "Pitch bend", .Bend { range: session.BEND_RANGE }, 0.0)
     l.fixed = true
     l.h = CURVE_H
     l
@@ -29,20 +29,30 @@ pub fn Roll.lane_h(r: Roll) -> f64 { if r.on_curve() { CURVE_H } else { VELOCITY
 pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation | .Pressure }
 
 priv fn Roll.turns(r: Roll) -> [session.Point] {
-    match r.lane { .Bend => r.wheels.bend.view_of(), .Pressure => r.wheels.pressure.view_of(), _ => r.wheels.modulation.view_of() }
+    wheel_of(r.wheels, r.lane)
+}
+
+priv fn wheel_of(w: session.Wheels, lane: RollLane) -> [session.Point] {
+    match lane { .Bend => w.bend.view_of(), .Pressure => w.pressure.view_of(), _ => w.modulation.view_of() }
 }
 
 /// Chooses what the strip shows.
 pub fn Roll.show_lane(mut r: Roll, lane: RollLane) {
     if r.lane == lane { return }
     r.lane = lane
-    r.curve.knob = if lane is .Bend { .Bend } else { .Modulation }
+    r.curve.knob = if lane is .Bend { .Bend { range: r.bend_range } } else { .Modulation }
     r.curve.name = match lane { .Bend => "Pitch bend", .Pressure => "Pressure", _ => "Modulation" }
     let _ = r.curve.show([])
     r.curve.notice = ""
     r.fit_curve()
     // The grid has another height now.
     r.settle()
+}
+
+/// Says how many semitones the pitch wheel bends the track of the notes, for the scale of its curve.
+pub fn Roll.bend_by(mut r: Roll, semitones: u32) {
+    r.bend_range = semitones
+    if r.lane is .Bend { r.curve.knob = .Bend { range: semitones } }
 }
 
 /// Shows the wheels of the clip that `show` was called with last. A selection stays if the curve is the same.
@@ -219,7 +229,7 @@ priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (
     for i in 0..r.list.len() {
         // The middle of its column.
         let x = r.x_of(r.list[i].start + r.origin) + 3.0
-        if !(all || picked[i]) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
+        if !(all || (i < picked.len && picked[i])) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
         let part = if high.0 - low.0 < 1.0 { 1.0 } else { std.f64.clamp((x - low.0) / (high.0 - low.0), 0.0, 1.0) }
         let (from, to) = (std.f64.clamp(column_level(low.1), 0.0, 1.0), std.f64.clamp(column_level(high.1), 0.0, 1.0))
         r.list[i] = r.levelled(r.list[i], from + (to - from) * part)
@@ -230,8 +240,16 @@ priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (
 
 /// Whether the selected notes are one group already.
 pub fn Roll.is_group(r: Roll) -> bool {
-    let mine = r.chosen()
-    !mine.is_empty() && mine[0].group != 0 && mine.all({ n => n.group == mine[0].group })
+    let lists: Vec<Vec<notes.Note>> = [r.chosen()]
+    for (_, xs) in r.chosen_beside() { lists.push(xs.clone()) }
+    let some = false
+    for xs in lists {
+        if xs.len() > 1 { some = true }
+        if xs.len() > 1 && !(xs[0].group != 0 && xs.all({ n => n.group == xs[0].group })) { return false }
+    }
+    if some { return true }
+    // A single note that is left of one.
+    lists.any({ xs => !xs.is_empty() && xs[0].group != 0 })
 }
 
 // Drawing
@@ -244,13 +262,27 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
         for (name, short, lane) in ROLL_LANES { if lane == r.lane {
             value_button(mut v, "lane", "$name, choose what shows under the notes", short, .Field, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask(.Open { menu: .Lane }))
         } }
+        if r.lane is .Bend {
+            v.stack("range", ui.Box { w: .Fill, h: px(27.0), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                value_button(mut v, "bend-range", "How far the pitch wheel bends", "±${r.bend_range} st", .Plain, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.BendRange { msg: .Open { track: 0 } })
+            }
+        }
     }
     if !r.on_curve() { return draw_velocity(mut v, r) }
     v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_lane(mut v, r.curve)
+        if r.clips.len() > 1 { v.stack("others", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            paint_other_curves(mut v, r)
+        } }
         v.stack("outside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             paint_outside(mut v, r, h)
+            if r.lane is .Bend {
+                // The scale, at the ends of the way.
+                write(mut v, r.curve.knob.text(1.0), 4.0, 2.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+                write(mut v, r.curve.knob.text(-1.0), 4.0, h - 15.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+            }
             block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
         }
     }
@@ -277,8 +309,21 @@ priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     if !(d.grab is .Ramp) || r.drawing || !d.moved { return }
     let (a, b) = ((r.x_of(d.beat), VELOCITY_H - std.f64.clamp(column_level(d.from.y), 0.0, 1.0) * COLUMN_H), (d.at.x, VELOCITY_H - std.f64.clamp(column_level(d.at.y), 0.0, 1.0) * COLUMN_H))
     v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
-        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) })
     })
+}
+
+// The curves of the other clips, faintly in their colours, each as far as its clip goes.
+priv fn paint_other_curves(mut v: ui.View<Msg>, r: Roll) {
+    let p = r.curve.knob.param()
+    let (low, high) = (r.left, r.beat_at(r.grid_w()))
+    for c in r.clips {
+        if c.id == r.clip || c.to <= low || c.from >= high { continue }
+        let xs = window(wheel_of(c.wheels, r.lane), c.from - c.origin, c.to - c.origin, c.origin)
+        if xs.is_empty() { continue }
+        let line = line_between(r.curve, p, xs, std.f64.max(low, c.from), std.f64.min(high, c.to))
+        for (x, w, top, bottom) in columns(line, r.grid_w()) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, track_colour(c.colour).with_alpha(0.55)) }
+    }
 }
 
 // What lies outside the clip has no part in its curve.
@@ -301,6 +346,8 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
+    // A press where another clip lies draws there.
+    if msg is .Touch { t } && t.phase is .Down && n.roll.clip_at(t.x) is .Some(i) { m.go_beside(mut n, i, .None) }
     n.roll.curve.kept = std.mem.replace(mut m.autos.kept, .None)
     let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)

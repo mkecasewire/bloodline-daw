@@ -51,16 +51,18 @@ priv fn strength(c: Cleanup) -> f64 { c.strengths[fault_index(c.fault)] }
 priv fn on_cleanup(mut m: Model, msg: CleanupMsg) {
     if msg is .Open | .LessRoom {
         if m.drag.is_some() { return }
-        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        let why = refused_choice(m)
+        if !why.is_empty() { m.notice = why; return }
         if msg is .LessRoom { m.cleanup.fault = .Room }
         m.cleanup.place = .None
+        cancel_tool(mut m)
         run_cleanup(mut m)
         return
     }
     if !(m.menu is .Cleanup) || m.tool.applying { return }
     match msg {
         .Open | .LessRoom => ()
-        .Choose { fault } => if fault != m.cleanup.fault {
+        .Choose { fault } => if fault != m.cleanup.fault || m.tool.idle {
             m.cleanup.fault = fault
             run_cleanup(mut m)
         }
@@ -112,12 +114,9 @@ priv fn move_place(mut m: Model, later: bool, end: bool) {
 }
 
 priv fn run_cleanup(mut m: Model) {
-    if m.picked.len() != 1 { return }
-    let .Some(c) = m.song.clip(m.picked[0]) else { return }
-    let dur = c.dur
+    let .Some((c, into)) = choose_parts(mut m, true) else { return }
     m.cleanup.held = .Nothing
     m.notice = ""
-    let (from, to) = m.cleanup.place ?? (0.0, 0.0)
     let (name, kind) = match m.cleanup.fault {
         .Noise => ("Noise removed", "noise")
         .Hum => ("Hum removed", "hum")
@@ -126,8 +125,18 @@ priv fn run_cleanup(mut m: Model) {
         .Room => ("Less room", "room")
         .Peaks => ("Peaks repaired", "clipped")
     }
-    let settings = CleanupSettings { name, kind, amount: strength(m.cleanup), from: from * dur, to: to * dur }
-    start_tool(mut m, .Cleanup, "cleanup", std.json.encode(settings))
+    let rest = CleanupSettings { name, kind, amount: strength(m.cleanup), from: 0.0, to: 0.0 }
+    let settings = if m.cleanup.place is .Some((from, to)) { CleanupSettings { from: into + from * c.dur, to: into + to * c.dur, ..rest.clone() } } else { rest.clone() }
+    start_parts(mut m, .Cleanup, "cleanup", std.json.encode(settings), std.json.encode(rest))
+}
+
+/// Keeps the panel open after Apply, for the next fault. Nothing is worked out before somebody chooses one.
+priv fn rest_cleanup(mut m: Model) {
+    m.cleanup.place = .None
+    m.cleanup.held = .Nothing
+    let .Some((c, _)) = choose_parts(mut m, false) else { return }
+    m.menu = .Cleanup
+    m.tool = ToolPanel { menu: .Cleanup, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, progress: 0.0, idle: true, note: "Done. Choose what to clean up next, or close." }
 }
 
 // Drawing
@@ -146,7 +155,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
         } }
         strength_row(mut v, c)
         let hint = match c.fault {
-            .Noise => if c.place.is_some() { "Learns the noise from the marked place." } else { "Finds a quiet place by itself. Or drag over one that holds only noise." }
+            .Noise => if c.place.is_some() { if m.tool_parts.parts.len() > 1 { "Learns the noise from the marked place, and in other recordings by itself." } else { "Learns the noise from the marked place." } } else { "Finds a quiet place by itself. Or drag over one that holds only noise." }
             .Hum => "Removes the hum of the mains, 50 or 60 Hz, and its overtones."
             .Clicks => "Mends short clicks and crackle."
             .Room => "Softens room reflections after a word. Check the ends of words."
@@ -197,7 +206,7 @@ priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
 
 // The whole clip, to drag over the place that holds only noise.
 priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
-    let .Some(clip) = m.song.clip(m.tool.clip) else { return }
+    let .Some(clip) = shown_clip(m) else { return }
     let held = c.held is .Place { .. }
     let w = CLEAN_W
     v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
@@ -208,7 +217,7 @@ priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
         paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
         let clear = invisible(mut v)
         v.button_box("place", "Place that holds only noise", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        v.describe(0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })
+        describe_drawn(mut v, 0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })
         for end in [false, true] { for later in [false, true] {
             v.on_key(if later { .Right } else { .Left }, ui.Mods { shift: end }, Msg.Cleanup { msg: .Move { later, end } })
         } }

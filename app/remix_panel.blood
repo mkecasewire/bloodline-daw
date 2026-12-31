@@ -36,7 +36,7 @@ priv const BEAT_H: f64 = 388.0
 priv const BEAT_WAVE_H: f64 = 84.0
 
 /// Whether a beat is being tried in the song.
-pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_gesture() }
+pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_trial() }
 
 /// The project to store: without a beat, voices, a groove, a sound or a balance that are only being tried, and the settings of a practice.
 pub fn Model.saved(m: Model) -> str { if m.is_trying() { m.song.save_base() } else { m.song.save() } }
@@ -44,7 +44,10 @@ pub fn Model.saved(m: Model) -> str { if m.is_trying() { m.song.save_base() } el
 /// The same without the very long settings of plugins.
 pub fn Model.saved_apart(m: Model) -> str { m.song.save_apart(m.is_trying()) }
 
-priv fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_beat() || m.trying_voices() || m.trying_order() || m.trying_groove() || m.moving_notes() || m.trying_mix() || m.trying_sound() || m.practice.open || m.trying_levels() }
+/// The undo steps that lead to what `saved_apart` gives.
+pub fn Model.saved_steps(m: Model) -> str { m.song.save_steps(m.is_trying()) }
+
+fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_words() || m.trying_order() || m.trying_fit() || m.trying_groove() || m.trying_pauses() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
@@ -56,7 +59,7 @@ pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
 priv fn quiet_beat(mut m: Model) {
     if m.beat.trial == .None { return }
     m.beat.trial = .None
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     if m.slicing.source is .Some(c) && m.song.clip(c.id).is_some() { m.picked = [c.id] }
     m.stale = true
@@ -69,6 +72,8 @@ priv fn check_beat(mut m: Model) {
 
 // Puts what is heard into the song, with the loop around it.
 priv fn try_beat(mut m: Model) {
+    if m.beat.trial == .None { return }
+    check_beat(mut m)
     if m.beat.trial == .None { return }
     let .Some(c) = m.slicing.source.clone() else { return }
     let _ = m.song.restart()
@@ -108,7 +113,7 @@ priv fn hear_beat(mut m: Model, what: Trial) {
     if m.taking() { m.notice = stop_first("hear a new beat"); return }
     if what == .After && beat_pieces(m).is_empty() { return }
     let fresh = m.beat.trial == .None
-    if fresh { m.song.begin() }
+    if fresh { m.song.begin_trial() }
     m.beat.trial = what
     try_beat(mut m)
     if fresh && m.slicing.source is .Some(c) {
@@ -134,8 +139,7 @@ priv fn apply_beat(mut m: Model) {
     end_slicing(mut m)
     if m.beat.below && m.song.clip(made[0]) is .Some(x) {
         let track = x.track
-        // An undone track may have had the same id.
-        m.heights.remove(track)
+        m.row_added(track)
         m.track = .Some(track)
     }
     m.notice = "New beat ${m.beat.number} from “${c.name}” is ${made.len()} clips."
@@ -331,6 +335,6 @@ priv fn paint_beat(mut v: ui.View<Msg>, m: Model, c: session.Clip, pieces: [sess
         let at = std.f64.floor(c.inside(x.start, bpm) * scale)
         let to = std.f64.min(w, std.f64.floor((c.inside(x.start, bpm) + x.dur) * scale))
         if to > at { paint_part(mut v, m, c, x.inside, x.dur, at, to - at, BEAT_WAVE_H, x.gain) }
-        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(ON)) }
+        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(LINK)) }
     }
 }

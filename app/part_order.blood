@@ -48,7 +48,7 @@ priv const BLOCK_H: f64 = 28.0
 priv const BLOCK_W: f64 = 254.0
 
 /// Whether the song holds an order that is only being tried.
-pub fn Model.trying_order(m: Model) -> bool { m.part_order.trial && m.menu is .PartOrder && m.song.in_gesture() }
+pub fn Model.trying_order(m: Model) -> bool { m.part_order.trial && m.menu is .PartOrder && m.song.in_trial() }
 
 /// Takes an order that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_order(mut m: Model, msg: Msg) -> bool {
@@ -60,7 +60,7 @@ pub fn Model.end_order(mut m: Model, msg: Msg) -> bool {
 priv fn quiet_order(mut m: Model) {
     if !m.part_order.trial { return }
     m.part_order.trial = false
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
 }
@@ -172,6 +172,7 @@ priv fn PartOrder.drag(mut x: PartOrder, key: u64, y: f64, copy: bool, phase: Ph
 
 // Puts the new order into the song that plays. False, without a trial, if it does not fit.
 priv fn try_order(mut m: Model) -> bool {
+    if !m.trying_order() { quiet_order(mut m); return false }
     let _ = m.song.restart()
     let _ = m.song.set_loop_on(false)
     if m.song.order_parts(m.part_order.order()) { return true }
@@ -185,7 +186,7 @@ priv const TOO_LONG: str = "The song would be over the limits of a project in th
 priv fn hear_order(mut m: Model) {
     if m.part_order.trial { quiet_order(mut m); return }
     if m.taking() { m.notice = stop_first("listen to the new order"); return }
-    m.song.begin()
+    m.song.begin_trial()
     m.part_order.trial = true
     if !try_order(mut m) { return }
     let at: f64 = 0.0
@@ -236,7 +237,10 @@ priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
                         for i in x.top..std.num.min(count, x.top + BLOCKS) { order_block(mut v, m, i) }
                     }
                     if x.held is .Some((key, gap, _)) && x.place(key) != .Some(gap) {
-                        block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        v.stack("gap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.decorative()
+                            block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        }
                     }
                 }
                 v.row("pages", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>
@@ -286,7 +290,7 @@ priv fn order_block(mut v: ui.View<Msg>, m: Model, i: u64) {
             write(mut v, long, BLOCK_W - 80.0, 4.0, 72.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             let clear = invisible(mut v)
             v.button_box("press", "${part.name}, place ${i + 1}", .Fill, .Fill, clear, order(.Pick { key }))
-            v.describe(if key == x.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$long. Up and Down move it, Delete leaves it out.")
+            describe_drawn(mut v, if key == x.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$long. Up and Down move it, Delete leaves it out.")
             v.on_key(.Up, ui.Mods {}, order(.Step { key, up: true }))
             v.on_key(.Down, ui.Mods {}, order(.Step { key, up: false }))
             v.on_key(.Delete, ui.Mods {}, order(.LeaveOut { key }))
@@ -304,7 +308,8 @@ priv fn order_block(mut v: ui.View<Msg>, m: Model, i: u64) {
         }
         let font = ui.Font.aligned(11.0, 0, .Center)
         value_button(mut v, "copy", "Copy ${part.name}, place ${i + 1}", "Copy", .Plain, 48.0, h, font, order(.Copy { key }))
-        value_button(mut v, "out", "Leave out ${part.name}, place ${i + 1}", "Leave out", if x.blocks.len() > 1 { .Plain } else { .Off }, 68.0, h, font, order(.LeaveOut { key }))
-        if x.blocks.len() < 2 { v.describe(ui.DISABLED, "") }
+        value_button_with(mut v, "out", "Leave out ${part.name}, place ${i + 1}", "Leave out", if x.blocks.len() > 1 { .Plain } else { .Off }, 68.0, h, font, order(.LeaveOut { key })) { mut v =>
+            if x.blocks.len() < 2 { v.describe(ui.DISABLED, "") }
+        }
     }
 }

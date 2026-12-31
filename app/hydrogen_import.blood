@@ -1,0 +1,435 @@
+/// Opens songs and drum kits of Hydrogen: first a preview, then a new song, or a kit on a track of its own in the open song.
+/// Paths are labels used only to match recordings offered by the user.
+namespace app
+
+/// Asks the host for a song or a kit, at 0; for `app_hydrogen_build`, at 1; for more recordings, at 2, or a folder of them, at 3;
+/// and to forget the open file, below 0.
+pub const HYDROGEN_FILE: u32 = 338
+
+// The key that plays a recording as it is, where one instrument has the whole Sampler.
+priv const HYDROGEN_ROOT: i32 = 60
+// Guesses of how far chance goes at most in Hydrogen, in milliseconds and percent.
+priv const HYDROGEN_LATE_MS: f64 = 45.0
+priv const HYDROGEN_UNEVEN: f64 = 30.0
+
+/// A file that was read, until the user chooses Import.
+pub struct HydrogenImport {
+    pub name: str
+    pub song: hydrogen.Song
+    pub found: Vec<bool>
+    plan: HydrogenPlan
+    page: u64 = 0
+    importing: bool = false
+}
+
+/// The command, and what its preview does.
+@derive(Copy, Eq)
+pub enum HydrogenMsg { Choose, Page { page: u64 }, Add { folder: bool }, Build }
+
+// Which instruments share a track, the recordings that they need, and what the list says.
+priv struct HydrogenPlan {
+    racks: Vec<Vec<u64>> = []
+    files: Vec<str> = []
+    lines: Vec<session.ImportLine> = []
+    clips: u64 = 0
+}
+
+priv fn hydrogen_command(mut m: Model, msg: HydrogenMsg) {
+    if msg is .Choose { m.ask(HYDROGEN_FILE, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.hydrogen, .None) else { return }
+    if !x.importing {
+        match msg {
+            .Page { page } => x.page = page
+            .Add { folder } => m.ask(HYDROGEN_FILE, if folder { 3.0 } else { 2.0 })
+            .Build => if m.taking() { m.notice = stop_first("import from Hydrogen") } else {
+                if !x.song.is_kit { stop(mut m, 0.0) }
+                x.importing = true
+                m.ask(HYDROGEN_FILE, 1.0)
+            }
+            _ => {}
+        }
+    }
+    m.hydrogen = .Some(x)
+    m.menu = .Hydrogen
+}
+
+/// Shows what a song or the `drumkit.xml` of a kit holds, without touching the open song. False after a notice that says why not.
+pub fn Model.open_hydrogen(mut m: Model, name: str, data: [u8], kit: bool) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import from Hydrogen"); return false }
+    let song = hydrogen.read(data) catch { hydrogen.Refused { reason } => { m.notice = "Cannot import $name. $reason"; return false } }
+    // The host adds a kit to the open song, but takes another way for a song, which replaces it.
+    if song.is_kit != kit {
+        m.notice = "Cannot import $name. ${if kit { "It is called a kit but holds a song. Rename it so that it ends in .h2song." } else { "It is called a song but holds a kit. Rename it to drumkit.xml." }}"
+        return false
+    }
+    let plan = hydrogen_plan(song)
+    if plan.racks.is_empty() { m.notice = "Cannot import $name. None of its instruments has a recording or notes."; return false }
+    if plan.racks.len() > session.MAX_TRACKS || plan.clips > session.MAX_CLIPS || plan.files.len() > session.MAX_SAMPLES {
+        m.notice = "Cannot import $name. It has more tracks, clips or recordings than a song can hold."
+        return false
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    let found = [false for _ in plan.files]
+    m.hydrogen = .Some(HydrogenImport { name: if song.name.is_empty() { name.clone() } else { song.name.clone() }, song, found, plan })
+    m.menu = .Hydrogen
+    true
+}
+
+priv fn hydrogen_path(x: hydrogen.Instrument, l: hydrogen.Layer) -> str { if x.kit.is_empty() { l.file.clone() } else { "${x.kit}/${l.file}" } }
+
+priv fn hydrogen_line(mut p: HydrogenPlan, part: session.ImportPart, text: str) { p.lines.push(session.ImportLine { part, text: text.clone() }) }
+
+priv fn hydrogen_plan(x: hydrogen.Song) -> HydrogenPlan {
+    let p = HydrogenPlan {}
+    let plays = Vec.filled(x.instruments.len(), false)
+    let tuned: u64 = 0
+    for s in x.sections { for n in s.notes { plays[n.instrument] = true; if n.pitch != 0 { tuned += 1 } } }
+    if !x.licence.is_empty() { hydrogen_line(mut p, .Came, "Licence: ${x.licence}") }
+    let there = [i for i in 0..plays.len() if plays[i] || !x.instruments[i].layers.is_empty()]
+    if there.len() > catalog.DRUM_PADS.to_u64() && !x.is_kit {
+        let idle = [x.instruments[i].name.clone() for i in there if !plays[i]]
+        if !idle.is_empty() {
+            hydrogen_line(mut p, .LeftOut, "Instruments that never play: ${std.text.join(idle, ", ")}.")
+            there.retain { i => plays[i] }
+        }
+    }
+    let alone = there.len() == 1
+    let rack: Vec<u64> = []
+    for i in there {
+        if rack.len() == catalog.DRUM_PADS.to_u64() { p.racks.push(std.mem.take(mut rack)) }
+        rack.push(i)
+        let one: view hydrogen.Instrument = x.instruments[i]
+        let count = one.layers.len()
+        if count == 0 { hydrogen_line(mut p, .LeftOut, "${one.name} has no recording, so its notes are silent."); continue }
+        let used = if alone { [k for k in 0..count] } else { [y.0 for y in one.pad_layers(Vec.filled(count, true))] }
+        if used.len() < count { hydrogen_line(mut p, .LeftOut, "${one.name}: ${count - used.len()} of its $count layers, which others cover or a pad has no room for.") }
+        if !alone && used.view_of().any({ k => one.layers[k].gain != one.layers[count - 1].gain || one.layers[k].pitch != one.layers[count - 1].pitch }) {
+            hydrogen_line(mut p, .Changed, "${one.name}: all layers have the level and the tuning of the loudest.")
+        }
+        for k in used {
+            let path = hydrogen_path(one, one.layers[k])
+            if !p.files.contains(path) { p.files.push(path) }
+        }
+    }
+    if !rack.is_empty() { p.racks.push(move rack) }
+    if p.racks.len() > 1 { hydrogen_line(mut p, .Changed, "A drum machine has ${catalog.DRUM_PADS} pads, so the ${there.len()} instruments share ${p.racks.len()} tracks.") }
+    if tuned > 0 && !alone { hydrogen_line(mut p, .Changed, "Notes with a pitch of their own that now play at the pitch of their pad: $tuned.") }
+    if x.bpm < session.MIN_BPM || x.bpm > session.MAX_BPM { hydrogen_line(mut p, .Changed, "Tempo is limited to ${session.MIN_BPM.to_u32()}–${session.MAX_BPM.to_u32()} BPM.") }
+    if x.late > 0.0 || x.uneven > 0.0 { hydrogen_line(mut p, .Changed, "Human touch stands before the drums. It makes notes late but never early.") }
+    let long: f64 = 0.0
+    for k in x.order { long += x.sections[k].length }
+    if long > session.MAX_BEATS { hydrogen_line(mut p, .LeftOut, "Everything after beat ${session.MAX_BEATS.to_u64()}.") }
+    // On the first track every pattern has a clip, and on the others those with notes.
+    let uses = [[s.notes.view_of().any({ n => rack_of(p.racks, n.instrument) == k }) for s in x.sections] for k in 1..p.racks.len()]
+    p.clips = x.order.len()
+    for u in uses { for k in x.order { if u[k] { p.clips += 1 } } }
+    for text in x.left_out { hydrogen_line(mut p, .LeftOut, text) }
+    p
+}
+
+priv fn rack_of(racks: [Vec<u64>], instrument: u64) -> u64 {
+    for k in 0..racks.len() { if racks[k].contains(instrument) { return k } }
+    racks.len()
+}
+
+/// The recordings to look for as JSON, in the order of the file flags and of the ids for `build_hydrogen`.
+pub fn Model.hydrogen_needs(m: Model) -> str { if m.hydrogen is .Some(x) { std.json.encode(x.plan.files) } else { "" } }
+
+/// Updates only the open preview. Rejected lists leave it untouched.
+pub fn Model.hydrogen_found(mut m: Model, found: [u8]) -> bool {
+    if !(m.menu is .Hydrogen) { return false }
+    let .Some(x) = std.mem.replace(mut m.hydrogen, .None) else { return false }
+    let ok = found.len() == x.found.len()
+    if ok {
+        x.found = [f != 0 for f in found]
+        // The host returns to the preview if one of the recordings could not be read.
+        x.importing = false
+    }
+    m.hydrogen = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Makes the song, or adds the kit, with one sample id for each path of `hydrogen_needs`, 0 for none. False leaves the preview open.
+pub fn Model.build_hydrogen(mut m: Model, ids: [u32]) -> bool {
+    if !(m.menu is .Hydrogen) { return false }
+    let .Some(x) = std.mem.replace(mut m.hydrogen, .None) else { return false }
+    m.stale = true
+    let ready = x.importing && !m.taking() && ids.len() == x.plan.files.len() && ids.all({ id => id == 0 || m.song.sample(id) is .Some(s) && s.complete() })
+    if !ready || !(if x.song.is_kit { place_hydrogen_kit(mut m, x, ids) } else { place_hydrogen_song(mut m, x, ids) }) {
+        x.importing = false
+        m.hydrogen = .Some(x)
+        return false
+    }
+    m.menu = .None
+    true
+}
+
+priv fn loudest(x: hydrogen.Instrument) -> Option<hydrogen.Layer> { if x.layers.is_empty() { .None } else { .Some(x.layers[x.layers.len() - 1].clone()) } }
+
+priv fn hydrogen_sample(x: HydrogenImport, one: hydrogen.Instrument, l: hydrogen.Layer, ids: [u32]) -> u32 {
+    let path = hydrogen_path(one, l)
+    if x.plan.files.find_index({ f => f == path }) is .Some(k) { ids[k] } else { 0 }
+}
+
+// The instrument of a track, and the gain that its pads cannot reach.
+priv fn hydrogen_device(m: Model, x: HydrogenImport, rack: [u64], ids: [u32]) -> (session.Device, f64) {
+    if x.plan.racks.len() == 1 && rack.len() == 1 {
+        let one: view hydrogen.Instrument = x.song.instruments[rack[0]]
+        let d = new_device(catalog.SAMPLED)
+        let words = multisample.choice_words(multisample.Choices {})
+        for k in 0..one.layers.len() {
+            let l: view hydrogen.Layer = one.layers[k]
+            let id = hydrogen_sample(x, one, l, ids)
+            if id == 0 { continue }
+            let at = d.samples.find_index({ y => y == id }) ?? d.samples.len()
+            if at == d.samples.len() { d.samples.push(id) }
+            let rate = if m.song.sample(id) is .Some(s) { s.rate } else { 44100.0 }
+            // Where two layers meet, the louder one plays.
+            let loud = if k + 1 == one.layers.len() { 127.0 } else { std.f64.max(std.f64.ceil(l.high * 127.0) - 1.0, 0.0) }
+            multisample.push_zone(mut words, multisample.Zone {
+                recording: at, root: HYDROGEN_ROOT.to_f64(), tune: l.pitch * 100.0, gain: one.gain * l.gain, pan: one.pan, loop_kind: .OneShot
+                velocity_low: std.f64.min(std.f64.ceil(l.low * 127.0), loud).to_u8(), velocity_high: loud.to_u8(), velocity_curve: 1.0
+                amp: multisample.Envelope { decay: one.decay, sustain: if one.decay > 0.0 { 0.0 } else { 1.0 } }
+            }, rate, .None)
+        }
+        for w in words { d.params.push(w) }
+        return (even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1]), 1.0)
+    }
+    let d = new_device(catalog.DRUMS)
+    let boost: f64 = 1.0
+    for i in rack { if loudest(x.song.instruments[i]) is .Some(l) { boost = std.f64.max(boost, x.song.instruments[i].gain * l.gain) } }
+    d.pad_names = ["" for _ in 0..catalog.DRUM_PADS]
+    for k in 0..catalog.DRUM_PADS.to_u64() {
+        let at = k * catalog.PAD_PARAMS.to_u64()
+        // An empty pad: no pitch, pan or choke group, a full decay and no filter.
+        let values: [f64; 10] = [catalog.PAD_SAMPLE.to_f64(), 0.0, 0.0, 1.0, 8.0, 0.0, 0.7, 20000.0, 1.0, 0.0]
+        if k < rack.len() {
+            let one: view hydrogen.Instrument = x.song.instruments[rack[k]]
+            d.pad_names[k] = one.name[0..one.name.floor_char_boundary(std.num.min(one.name.len(), session.MAX_NAME))].clone()
+            values[5] = one.pan
+            values[9] = one.choke.to_f64()
+            if one.decay > 0.0 { values[4] = one.decay }
+            if loudest(one) is .Some(l) {
+                values[1] = l.pitch
+                values[6] = one.gain * l.gain / boost
+                let found = [hydrogen_sample(x, one, y, ids) for y in one.layers]
+                let layers = one.pad_layers([id != 0 for id in found])
+                for i in 0..layers.len() { d.samples[k * catalog.PAD_LAYERS.to_u64() + i] = found[layers[i].0] }
+                if layers.len() > 1 {
+                    set_value(mut d, at + DRUM_PAD_LAYERS_USED.to_u64(), layers.len().to_f64())
+                    d.set_layer_borders(k.to_u32(), [y.1 for y in layers[1..]], false)
+                }
+            }
+        }
+        for i in 0..values.len() { set_value(mut d, at + i, values[i]) }
+    }
+    (d, std.f64.min(boost, session.MAX_GAIN))
+}
+
+priv fn hydrogen_track(x: HydrogenImport, k: u64) -> str {
+    if x.plan.racks.len() == 1 && x.plan.racks[0].len() == 1 { return x.song.instruments[x.plan.racks[0][0]].name.clone() }
+    let name = if x.song.is_kit { x.name.clone() } else { "Drums" }
+    if k == 0 { name } else { "$name ${k + 1}" }
+}
+
+// One undo step in the open song.
+priv fn place_hydrogen_kit(mut m: Model, x: HydrogenImport, ids: [u32]) -> bool {
+    m.song.begin()
+    let first = 0u32
+    for k in 0..x.plan.racks.len() {
+        let (d, gain) = hydrogen_device(m, x, x.plan.racks[k], ids)
+        let .Some(track) = m.song.add_track(hydrogen_track(x, k)) else { m.song.cancel(); return false }
+        if first == 0 { first = track }
+        if gain != 1.0 { m.song.set_track_gain(track, gain) }
+        let own = OwnSound { id: 0, name: x.name.clone(), chain: false, devices: [d] }
+        if place_devices(mut m, own, SoundGoal { id: 0, track, device: 0 }, [(id, id) for id in ids if id != 0]).is_none() { m.song.cancel(); return false }
+    }
+    m.song.commit()
+    choose_track(mut m, first)
+    m.check_dock()
+    m.notice = "Added the kit ${x.name}.${if x.song.licence.is_empty() { "" } else { " Licence: ${x.song.licence}" }}"
+    true
+}
+
+priv fn place_hydrogen_song(mut m: Model, x: HydrogenImport, ids: [u32]) -> bool {
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+    if !m.song.arrange(hydrogen_song(m, x, ids)) { m.song.cancel(); return false }
+    // Copies of a pattern show the same list of notes. From now on they also change together.
+    let first: Map<u32, u32> = Map.new()
+    let pairs: Vec<(u32, u32)> = []
+    for c in m.song.project().clips { if first.get_cloned(c.sample) is .Some(of) { pairs.push((of, c.id)) } else { let _ = first.insert(c.sample, c.id) } }
+    if !pairs.is_empty() && !m.song.link_copies(pairs) { m.song.cancel(); return false }
+    m.song.commit()
+    let lines = x.plan.lines.clone()
+    for i in 0..ids.len() { if ids[i] == 0 { lines.push(session.ImportLine { part: .LeftOut, text: "The recording ${x.plan.files[i]}, which was missing." }) } }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
+    m.fit()
+    true
+}
+
+// That of the song if all its patterns are as long, else 4/4.
+priv fn hydrogen_signature(x: hydrogen.Song) -> session.Signature {
+    let four = session.Signature { bar: 0, beats: 4 }
+    let beats = if x.sections.is_empty() { 4.0 } else { x.sections[0].length }
+    if beats > 16.0 || beats % 4.0 == 0.0 || !x.sections.view_of().all({ s => s.length == beats }) { return four }
+    for value in [4u32, 8, 16] {
+        let count = beats * value.to_f64() / 4.0
+        if count == std.f64.floor(count) && count <= session.MAX_BEATS_PER_BAR.to_f64() { return session.Signature.new(count.to_u32(), value) ?? four }
+    }
+    four
+}
+
+priv fn hydrogen_song(m: Model, x: HydrogenImport, ids: [u32]) -> session.Arrangement {
+    let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: fit_tempo(x.song.bpm) }]
+    for (beat, bpm) in x.song.tempos {
+        if beat > session.MAX_BEATS || tempos.len() == session.MAX_CHANGES { break }
+        if beat == 0.0 { tempos[0].bpm = fit_tempo(bpm) } else { tempos.push(session.TempoPoint { beat, bpm: fit_tempo(bpm) }) }
+    }
+    let signature = hydrogen_signature(x.song)
+    let made = session.Arrangement { name: x.name.clone(), bpm: tempos[0].bpm, signature, tempos, master_gain: x.song.gain }
+    for k in 0..x.plan.racks.len() {
+        let rack: view Vec<u64> = x.plan.racks[k]
+        let id = k.to_u32() + 1
+        let (d, gain) = hydrogen_device(m, x, rack.view_of(), ids)
+        // Lanes with the target 0 are those of the track, so the devices need other numbers.
+        d.id = 1
+        let effects: Vec<session.Device> = []
+        if x.song.late > 0.0 || x.song.uneven > 0.0 {
+            let human = session.new_device(2, catalog.NOTE_HUMAN)
+            set_value(mut human, catalog.HUMAN_STRUM.to_u64(), 0.0)
+            set_value(mut human, catalog.HUMAN_LATE.to_u64(), x.song.late * HYDROGEN_LATE_MS)
+            set_value(mut human, catalog.HUMAN_STRENGTH.to_u64(), x.song.uneven * HYDROGEN_UNEVEN)
+            effects.push(human)
+        }
+        made.tracks.push(session.Track {
+            id, name: hydrogen_track(x, k), colour: id % session.PALETTE_SIZE, gain, pan: 0.0, mute: false, solo: false, instrument: .Some(d), effects
+        })
+        let alone = x.plan.racks.len() == 1 && rack.len() == 1
+        // The list of notes of each section on this track.
+        let lists: Vec<Option<u32>> = []
+        for s in x.song.sections {
+            let xs: Vec<notes.Note> = []
+            for n in s.notes {
+                let .Some(pad) = rack.find_index({ i => i == n.instrument }) else { continue }
+                let pitch = if alone { std.num.clamp(HYDROGEN_ROOT + n.pitch, 0, 127) } else { (catalog.DRUM_FIRST + pad.to_u32()).to_i32() }
+                xs.push(notes.Note {
+                    start: n.start, length: std.f64.clamp(if n.length > 0.0 { n.length } else { 0.25 }, 0.01, s.length - n.start), pitch
+                    velocity: std.f64.max(n.velocity, 0.01), chance: n.chance, mute: x.song.instruments[n.instrument].mute
+                })
+            }
+            lists.push(if xs.is_empty() && k > 0 { .None } else { .Some(made.notes.len().to_u32()) })
+            if !xs.is_empty() || k == 0 { made.notes.push(move xs) }
+        }
+        let start: f64 = 0.0
+        for at in x.song.order {
+            let s: view hydrogen.Section = x.song.sections[at]
+            // The last clip may not reach beyond the end of the longest song.
+            if start + s.length > session.MAX_BEATS { break }
+            if lists[at] is .Some(sample) && !s.name.is_empty() {
+                made.note_clips.push(session.Clip { id: 0, track: id, sample, name: s.name.clone(), start, offset: 0.0, dur: s.length, gain: 1.0, fade_in: 0.0, fade_out: 0.0 })
+            }
+            start += s.length
+        }
+    }
+    made
+}
+
+// The preview
+
+priv fn draw_hydrogen(mut v: ui.View<Msg>, m: Model, x: HydrogenImport) {
+    let count = x.found.len()
+    let missing = [f for f in x.found if !f].len()
+    let lines: view Vec<session.ImportLine> = x.plan.lines
+    // What changes comes first, since a kit can have hundreds of recordings.
+    let total = lines.len() + count
+    let size = std.f64.clamp(std.f64.floor((m.h - 210.0) / 20.0), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 720.0)
+    let h = 172.0 + std.num.min(size, total).to_f64() * 20.0
+    let sounds: u64 = 0
+    for r in x.plan.racks { sounds += r.len() }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("hydrogen", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            let about = if x.song.is_kit { "Hydrogen kit, ${counted(sounds, "instrument")}" } else {
+                "Hydrogen song, ${counted(sounds, "instrument")}, ${counted(x.song.order.len(), "pattern")} in a row, ${short_number(x.song.bpm, 2)} BPM"
+            }
+            write(mut v, about, 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "${count - missing} recordings found, $missing missing", 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            for i in start..end {
+                let y = 79.0 + (i - start).to_f64() * 20.0
+                let label = if i < lines.len() { part_title(lines[i].part) } else if x.found[i - lines.len()] { "Found" } else { "Missing" }
+                let text = if i < lines.len() { lines[i].text.clone() } else { x.plan.files[i - lines.len()].clone() }
+                write(mut v, label, 16.0, y, 62.0, 16.0, DIM_TEXT, small)
+                write(mut v, text, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
+            let text = if x.importing { "Reading the recordings. Press Escape to cancel." }
+                else if x.song.is_kit { "Import adds the kit to the open song, on a new track." }
+                else { "Import makes a new song. The open one stays in Songs. Missing recordings are silent." }
+            write(mut v, text, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Hydrogen { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Hydrogen { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !x.importing && missing > 0 {
+                    button(mut v, "add", "Add kit or recordings", .Plain, 150.0, 26.0, false, Msg.Hydrogen { msg: .Add { folder: false } })
+                    button(mut v, "folder", "Choose folder…", .Plain, 120.0, 26.0, false, Msg.Hydrogen { msg: .Add { folder: true } })
+                }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Hydrogen { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens a preview from a `.h2song`, or with `kit` from the `drumkit.xml` of a kit. False after a notice that says why not.
+@export("app_hydrogen_open")
+pub fn app_hydrogen_open(handle: u64, name: [u8], data: [u8], kit: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_hydrogen(text, data, kit)
+}
+
+/// Writes the paths of the recordings as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_hydrogen_needs")
+pub fn app_hydrogen_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.hydrogen_needs()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Tells which recordings have been found: one number for each, 0 for missing.
+@export("app_hydrogen_found")
+pub fn app_hydrogen_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.hydrogen_found(found)
+}
+
+/// Makes a new song, or adds the kit to the open one. `ids` holds the sample made from each recording, 0 where there is none.
+@export("app_hydrogen_build")
+pub fn app_hydrogen_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_hydrogen(ids)
+}

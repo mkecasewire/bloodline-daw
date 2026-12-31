@@ -1,0 +1,347 @@
+/// Reads the songs (`.h2song`) and the `drumkit.xml` of kits of the drum machine Hydrogen. Positions are in beats. It was written
+/// from saved files and public descriptions of the program, not from its code.
+namespace hydrogen
+
+priv const MAX_INSTRUMENTS: u64 = 1000
+priv const MAX_LAYERS: u64 = 5000
+priv const MAX_PATTERNS: u64 = 2000
+priv const MAX_COLUMNS: u64 = 10000
+priv const MAX_NOTES: u64 = 200000
+priv const MAX_STEPS: u64 = 2000000
+priv const MAX_LEFT_OUT: u64 = 200
+/// Ticks of a quarter note.
+priv const TICKS: f64 = 48.0
+/// The longest pattern, in ticks.
+priv const MAX_SIZE: f64 = 19200.0
+priv const FRAMES_PER_S: f64 = 44100.0
+
+/// Why a file cannot be read, as a sentence.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+pub struct Song {
+    /// A kit has only a name, a licence and instruments.
+    pub is_kit: bool = false
+    pub name: str = ""
+    /// As the file names it, or empty.
+    pub licence: str = ""
+    pub bpm: f64 = 120.0
+    /// Linear.
+    pub gain: f64 = 1.0
+    /// How far chance moves the notes in time and strength, from 0 to 1.
+    pub late: f64 = 0.0
+    pub uneven: f64 = 0.0
+    pub instruments: Vec<Instrument> = []
+    /// What plays together in a column of the song, each combination of patterns once.
+    pub sections: Vec<Section> = []
+    /// Places in `sections`, in the order of the song.
+    pub order: Vec<u64> = []
+    /// Changes of tempo, each on a later beat than the one before: the beat and its tempo.
+    pub tempos: Vec<(f64, f64)> = []
+    /// Sentences about what does not come along.
+    pub left_out: Vec<str> = []
+}
+
+pub struct Instrument {
+    pub name: str
+    /// The kit that its recordings lie in, or empty.
+    pub kit: str = ""
+    /// Linear.
+    pub gain: f64 = 1.0
+    /// From -1 to 1.
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    /// From 1 on. Instruments with the same number cut each other off; 0 is none.
+    pub choke: u32 = 0
+    /// Seconds after which it is silent, or 0 if it rings out.
+    pub decay: f64 = 0.0
+    /// From soft to loud.
+    pub layers: Vec<Layer> = []
+}
+
+/// A recording, and the strengths from 0 to 1 that play it. `pitch` is in semitones.
+pub struct Layer { pub file: str, pub low: f64, pub high: f64, pub gain: f64, pub pitch: f64 }
+
+/// The layers that a pad of ours needs, from soft to loud, with the lowest of the velocities 1 to 127 of each. Where layers overlap the louder one
+/// plays, so one that is covered is not needed, and of more than eight some between go. `there` says which recordings can be played.
+pub fn Instrument.pad_layers(x: Instrument, there: [bool]) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    let next = 128u32
+    for i in 0..x.layers.len() {
+        let k = x.layers.len() - 1 - i
+        let from = std.num.max(1, std.f64.round(x.layers[k].low * 127.0).to_u32())
+        if !there[k] || from >= next { continue }
+        out.push((k, from))
+        next = from
+    }
+    out.reverse()
+    if out.len() > 8 { out = [out[i * (out.len() - 1) / 7] for i in 0..8u64] }
+    if !out.is_empty() { out[0].1 = 1 }
+    out
+}
+
+pub struct Section { pub name: str, pub length: f64, pub notes: Vec<Note> }
+
+/// `instrument` is a place in `Song.instruments`, `pitch` the semitones from the pitch of its recording. A `length` of 0 lets it ring out.
+@derive(Copy)
+pub struct Note { pub instrument: u64, pub start: f64, pub length: f64, pub pitch: i32, pub velocity: f64, pub chance: f64 }
+
+priv struct Pattern { name: str, size: f64, notes: Vec<Note>, others: Vec<u64> = [] }
+
+priv struct Reader {
+    d: view dawproject.Doc
+    song: Song = Song {}
+    ids: Map<str, u64>
+    patterns: Vec<Pattern> = []
+    // Of patterns, by name.
+    names: Map<str, u64>
+    notes: u64 = 0
+    stops: u64 = 0
+    strangers: u64 = 0
+}
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+priv fn text(d: dawproject.Doc, node: u32, name: str) -> str {
+    let value = d.text_content(d.child(node, name)) catch { dawproject.Refused { .. } => return "" }
+    value.trim().clone()
+}
+
+// A finite number between the two limits. Some versions wrote a comma for the point.
+priv fn number(d: dawproject.Doc, node: u32, name: str, or: f64, low: f64, high: f64) -> f64 {
+    let t = text(d, node, name)
+    if t.is_empty() { return or }
+    let n = std.num.parse_f64(t.replace(",", ".")) catch { std.Malformed => return or }
+    if n.is_finite() { std.f64.clamp(n, low, high) } else { or }
+}
+
+priv fn flag(d: dawproject.Doc, node: u32, name: str) -> bool { let t = text(d, node, name); t == "true" || t == "1" }
+
+/// Reads a song or a `drumkit.xml` of Hydrogen 0.9 to 1.2.
+pub fn read(data: [u8]) -> Song fails { Refused } {
+    let d = dawproject.parse_xml(data) catch { dawproject.Refused { reason } => fail refuse(reason.replace("DAWproject", "Hydrogen")) }
+    let song = d.child(0, "song")
+    let kit = d.child(0, "drumkit_info")
+    if song == 0 && kit == 0 { fail refuse("This is not a song or a kit of Hydrogen.") }
+    let r = Reader { d, ids: Map.new(), names: Map.new() }
+    let root = if song != 0 { song } else { kit }
+    r.song.is_kit = song == 0
+    r.song.name = text(r.d, root, "name")
+    r.song.licence = text(r.d, root, "license")
+    r.instruments(root)?
+    if r.song.instruments.is_empty() { fail refuse("The file has no instruments.") }
+    if song != 0 {
+        r.head(song)
+        r.pattern_list(song)?
+        r.sequence(song)?
+        r.times(song)
+        r.effects(song)
+    }
+    if r.stops > 0 { leave(mut r.song.left_out, "Notes that stop an instrument: ${r.stops}.") }
+    if r.strangers > 0 { leave(mut r.song.left_out, "Notes of instruments that the song does not have: ${r.strangers}.") }
+    r.song
+}
+
+priv fn leave(mut out: Vec<str>, what: str) { if out.len() < MAX_LEFT_OUT { out.push(what.clone()) } }
+
+priv fn Reader.head(mut r: Reader, song: u32) {
+    r.song.bpm = number(r.d, song, "bpm", 120.0, 1.0, 1000.0)
+    r.song.gain = number(r.d, song, "volume", 1.0, 0.0, 4.0)
+    r.song.late = number(r.d, song, "humanize_time", 0.0, 0.0, 1.0)
+    r.song.uneven = number(r.d, song, "humanize_velocity", 0.0, 0.0, 1.0)
+}
+
+priv fn Reader.instruments(mut r: Reader, root: u32) fails { Refused } {
+    let list = r.d.child(root, "instrumentList")
+    // The newest songs keep a whole kit.
+    if list == 0 { list = r.d.child(r.d.child(root, "drumkit_info"), "instrumentList") }
+    let groups: Vec<f64> = []
+    let layers: u64 = 0
+    let solo = false
+    let alone: Vec<bool> = []
+    let filtered: u64 = 0
+    for n in r.d.all(list, "instrument") {
+        let i = r.song.instruments.len()
+        if i >= MAX_INSTRUMENTS { fail refuse("The file has more than $MAX_INSTRUMENTS instruments.") }
+        let name = text(r.d, n, "name")
+        if name.is_empty() { name = "Instrument ${i + 1}" }
+        let x = Instrument { name, kit: text(r.d, n, "drumkit"), mute: flag(r.d, n, "isMuted") }
+        x.gain = number(r.d, n, "volume", 1.0, 0.0, 10.0) * number(r.d, n, "gain", 1.0, 0.0, 10.0)
+        x.pan = number(r.d, n, "pan", 0.0, -1.0, 1.0)
+        if r.d.child(n, "pan_L") != 0 {
+            let (left, right) = (number(r.d, n, "pan_L", 1.0, 0.0, 1.0), number(r.d, n, "pan_R", 1.0, 0.0, 1.0))
+            x.pan = (right - left) / std.f64.max(std.f64.max(left, right), 0.0001)
+        }
+        let group = number(r.d, n, "muteGroup", -1.0, -1.0, 100000.0)
+        if group >= 0.0 {
+            let at = groups.find_index({ g => g == group }) ?? groups.len()
+            if at == groups.len() { groups.push(group) }
+            x.choke = at.to_u32() + 1
+        }
+        let fall = number(r.d, n, "Decay", 0.0, 0.0, 100000000.0)
+        if fall > 0.0 && number(r.d, n, "Sustain", 1.0, 0.0, 1.0) < 0.001 { x.decay = (number(r.d, n, "Attack", 0.0, 0.0, 100000000.0) + fall) / FRAMES_PER_S }
+        if flag(r.d, n, "filterActive") { filtered += 1 }
+        // Recordings from other microphones stand in further components, and the oldest files name a single one.
+        let parts = [c for c in r.d.all(n, "instrumentComponent") if r.d.child(c, "layer") != 0]
+        if parts.is_empty() { parts.push(n) }
+        if parts.len() > 1 { leave(mut r.song.left_out, "${x.name}: ${parts.len() - 1} more recordings beside the first component.") }
+        for l in r.d.all(parts[0], "layer") {
+            layers += 1
+            if layers > MAX_LAYERS { fail refuse("The file has more than $MAX_LAYERS layers.") }
+            let file = text(r.d, l, "filename")
+            if file.is_empty() { continue }
+            let low = number(r.d, l, "min", 0.0, 0.0, 1.0)
+            x.layers.push(Layer {
+                file, low, high: std.f64.max(low, number(r.d, l, "max", 1.0, 0.0, 1.0)), gain: number(r.d, l, "gain", 1.0, 0.0, 10.0), pitch: number(r.d, l, "pitch", 0.0, -48.0, 48.0)
+            })
+        }
+        if x.layers.is_empty() && !text(r.d, n, "filename").is_empty() { x.layers.push(Layer { file: text(r.d, n, "filename"), low: 0.0, high: 1.0, gain: 1.0, pitch: 0.0 }) }
+        x.layers.sort_by { a, b => if a.high < b.high { .Less } else if a.high > b.high { .Greater } else { .Equal } }
+        if flag(r.d, n, "isSoloed") { solo = true }
+        alone.push(flag(r.d, n, "isSoloed"))
+        let _ = r.ids.insert(text(r.d, n, "id"), i)
+        r.song.instruments.push(move x)
+    }
+    if solo { for i in 0..alone.len() { if !alone[i] { r.song.instruments[i].mute = true } } }
+    if filtered > 0 { leave(mut r.song.left_out, "The filter of instruments: $filtered.") }
+}
+
+priv const KEYS: [(str, i32); 17] = [
+    ("Cs", 1), ("C#", 1), ("Ds", 3), ("D#", 3), ("Ef", 3), ("Fs", 6), ("F#", 6), ("Gs", 8), ("G#", 8), ("Af", 8), ("As", 10), ("A#", 10), ("Bf", 10)
+    ("C", 0), ("D", 2), ("E", 4), ("F", 5)
+]
+
+// Semitones above C0, which is the pitch of the recording.
+priv fn key(name: str) -> f64 {
+    for (word, at) in KEYS { if name.starts_with(word) { return at.to_f64() + 12.0 * octave(name[word.len()..]) } }
+    for (word, at) in [("G", 7.0f64), ("A", 9.0), ("B", 11.0)] { if name.starts_with(word) { return at + 12.0 * octave(name[1..]) } }
+    0.0
+}
+
+priv fn octave(t: str) -> f64 {
+    let n = std.num.parse_f64(t) catch { std.Malformed => return 0.0 }
+    if n.is_finite() { std.f64.round(std.f64.clamp(n, -8.0, 8.0)) } else { 0.0 }
+}
+
+priv fn Reader.pattern_list(mut r: Reader, song: u32) fails { Refused } {
+    let swing = number(r.d, song, "swing_factor", 0.0, 0.0, 1.0)
+    for n in r.d.all(r.d.child(song, "patternList"), "pattern") {
+        let i = r.patterns.len()
+        if i >= MAX_PATTERNS { fail refuse("The song has more than $MAX_PATTERNS patterns.") }
+        let name = text(r.d, n, "name")
+        if name.is_empty() { name = text(r.d, n, "pattern_name") }
+        if r.names.get_cloned(name).is_none() { let _ = r.names.insert(name.clone(), i) }
+        let p = Pattern { name, size: std.f64.round(number(r.d, n, "size", 192.0, 1.0, MAX_SIZE)), notes: [] }
+        let found = r.d.all(r.d.child(n, "noteList"), "note")
+        // Version 0.9.3 has a list for each instrument.
+        for q in r.d.all(r.d.child(n, "sequenceList"), "sequence") { for x in r.d.all(r.d.child(q, "noteList"), "note") { found.push(x) } }
+        for x in found {
+            r.notes += 1
+            if r.notes > MAX_NOTES { fail refuse("The song has more than $MAX_NOTES notes.") }
+            if flag(r.d, x, "note_off") { r.stops += 1; continue }
+            let .Some(instrument) = r.ids.get_cloned(text(r.d, x, "instrument")) else { r.strangers += 1; continue }
+            let at = number(r.d, x, "position", 0.0, 0.0, MAX_SIZE)
+            let velocity = number(r.d, x, "velocity", 0.8, 0.0, 1.0)
+            if at >= p.size || velocity == 0.0 { continue }
+            // Swing makes every second sixteenth late, at most by half of one. A note itself can be five ticks early or late.
+            let late = number(r.d, x, "leadlag", 0.0, -1.0, 1.0) * 5.0 + if at % 24.0 == 12.0 { swing * 6.0 } else { 0.0 }
+            let pitch = number(r.d, x, "pitch", 0.0, -48.0, 48.0) + key(text(r.d, x, "key"))
+            p.notes.push(Note {
+                instrument, start: std.f64.clamp(at + late, 0.0, p.size - 0.5) / TICKS, length: std.f64.max(number(r.d, x, "length", 0.0, 0.0, MAX_SIZE), 0.0) / TICKS
+                pitch: std.f64.round(pitch).to_i32(), velocity, chance: number(r.d, x, "probability", 1.0, 0.0, 1.0)
+            })
+        }
+        r.patterns.push(move p)
+    }
+    // A virtual pattern plays others along with it.
+    for n in r.d.all(r.d.child(song, "virtualPatternList"), "pattern") {
+        let .Some(at) = r.names.get_cloned(text(r.d, n, "name")) else { continue }
+        for v in r.d.all(n, "virtual") {
+            let name = r.d.text_content(v) catch { dawproject.Refused { .. } => continue }
+            if r.names.get_cloned(name.trim()) is .Some(other) { r.patterns[at].others.push(other) }
+        }
+    }
+}
+
+priv fn Reader.sequence(mut r: Reader, song: u32) fails { Refused } {
+    let columns: Vec<Vec<u64>> = []
+    let steps: u64 = 0
+    let list = r.d.child(song, "patternSequence")
+    let n = if list == 0 { 0u32 } else { r.d.first(list) }
+    while n != 0 {
+        if columns.len() >= MAX_COLUMNS { fail refuse("The song is longer than $MAX_COLUMNS patterns.") }
+        // The oldest files have no groups.
+        let ids = r.d.all(n, "patternID")
+        if r.d.is(n, "patternID") { ids.push(n) }
+        let next: Vec<u64> = []
+        for id in ids {
+            let name = r.d.text_content(id) catch { dawproject.Refused { .. } => continue }
+            if r.names.get_cloned(name.trim()) is .Some(k) { next.push(k) }
+        }
+        let plays: Map<u64, bool> = Map.new()
+        let column: Vec<u64> = []
+        while !next.is_empty() {
+            let k = next[next.len() - 1]
+            next.truncate(next.len() - 1)
+            steps += 1
+            if steps > MAX_STEPS { fail refuse("The song plays too many patterns together.") }
+            if plays.get_cloned(k).is_some() { continue }
+            let _ = plays.insert(k, true)
+            column.push(k)
+            steps += r.patterns[k].others.len()
+            for o in r.patterns[k].others { next.push(o) }
+        }
+        column.sort()
+        columns.push(move column)
+        n = r.d.next(n)
+    }
+    if columns.is_empty() {
+        for k in 0..r.patterns.len() { columns.push([k]) }
+        if columns.len() > 1 { leave(mut r.song.left_out, "The song has no order of its patterns, so each of them plays once.") }
+    }
+    let known: Map<str, u64> = Map.new()
+    let total: u64 = 0
+    for column in columns {
+        let word = std.text.join(["$k" for k in column], " ")
+        if known.get_cloned(word) is .Some(k) { r.song.order.push(k); continue }
+        let made = Section { name: "", length: 0.0, notes: [] }
+        for k in column {
+            let p: view Pattern = r.patterns[k]
+            total += p.notes.len()
+            if total > MAX_NOTES { fail refuse("The song has more than $MAX_NOTES notes.") }
+            made.length = std.f64.max(made.length, p.size / TICKS)
+            if made.name.len() < 100 { made.name = if made.name.is_empty() { p.name.clone() } else { "${made.name} + ${p.name}" } }
+            for x in p.notes { made.notes.push(x) }
+        }
+        // A column without a pattern is a silent bar.
+        if column.is_empty() { made.length = 4.0 }
+        let _ = known.insert(word, r.song.sections.len())
+        r.song.order.push(r.song.sections.len())
+        r.song.sections.push(move made)
+    }
+}
+
+// The time line names columns of the song.
+priv fn Reader.times(mut r: Reader, song: u32) {
+    if r.d.child(song, "isTimelineActivated") != 0 && !flag(r.d, song, "isTimelineActivated") { return }
+    let found = [(std.f64.round(number(r.d, n, "BAR", -1.0, -1.0, 1000000.0)), number(r.d, n, "BPM", 0.0, 0.0, 1000.0)) for n in r.d.all(r.d.child(song, "BPMTimeLine"), "newBPM")]
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let starts: Vec<f64> = []
+    let beat: f64 = 0.0
+    for k in r.song.order { starts.push(beat); beat += r.song.sections[k].length }
+    for (bar, bpm) in found {
+        if bar < 0.0 || bpm < 1.0 || bar.to_u64() >= starts.len() { continue }
+        let at = starts[bar.to_u64()]
+        let n = r.song.tempos.len()
+        if n > 0 && r.song.tempos[n - 1].0 == at { r.song.tempos[n - 1].1 = bpm } else { r.song.tempos.push((at, bpm)) }
+    }
+}
+
+priv fn Reader.effects(mut r: Reader, song: u32) {
+    for x in r.d.all(r.d.child(song, "ladspa"), "fx") {
+        let name = text(r.d, x, "name")
+        if !name.is_empty() && name != "no plugin" { leave(mut r.song.left_out, "The effect $name.") }
+    }
+    if !text(r.d, song, "playbackTrackFilename").is_empty() { leave(mut r.song.left_out, "The recording that plays along with the song.") }
+    for x in r.d.all(r.d.child(song, "automationPaths"), "path") { if r.d.child(x, "point") != 0 { leave(mut r.song.left_out, "The curve of the volume."); break } }
+}

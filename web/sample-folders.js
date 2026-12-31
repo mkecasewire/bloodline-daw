@@ -1,6 +1,7 @@
 // The person's own folders of sounds beside the built-in ones: reads their names, keeps them for the next start, and opens a
 // file only when somebody listens to it or places it. See "Own sample folders" in docs/architecture.md.
 import { AUDIO_NAME, SYSTEM, readSound } from './gather.js'
+import { whyNotStored, written } from './song-space.js'
 import { factsFromName } from './tags.js'
 
 // As `SampleRoot` in app/sample_folders.blood has them.
@@ -13,6 +14,8 @@ const MAX_DEPTH = 60
 // Names in one message to the app, and how often one goes there.
 const NEWS_NAMES = 5000
 const NEWS_MS = 150
+// How long a search for similar sounds waits for the folders.
+const LOOK_MS = 500
 // Longer recordings are heard at their own tempo, because changing it takes too long.
 const LONGEST_LOOP_S = 60
 const MOST_BEATS = 256
@@ -44,8 +47,16 @@ export function openSampleStore() {
       const [keys, values] = await Promise.all([done(store.getAllKeys()), done(store.getAll())])
       return new Map(keys.map((key, i) => [key, values[i]]))
     },
-    put: async (key, value) => done((await items('readwrite')).put(value, key)),
-    remove: async (key) => done((await items('readwrite')).delete(key)),
+    async put(key, value) {
+      const store = await items('readwrite')
+      store.put(value, key)
+      await written(store.transaction)
+    },
+    async remove(key) {
+      const store = await items('readwrite')
+      store.delete(key)
+      await written(store.transaction)
+    },
   }
 }
 
@@ -156,16 +167,22 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     tell()
   }
 
-  async function show(root, listing) {
+  // Its files get new numbers.
+  function empty(root) {
     if (root.places.length) out.again.push(root.id)
     root.places = []
+    root.from = files.length
+  }
+
+  async function show(root, listing) {
+    empty(root)
     root.listing = listing
     for (const folder of listing) await add(root, folder)
   }
 
   const keep = ({ id, name, kind, handle, key, listing }) =>
     storage.put(`folder ${id}`, { id, name, kind, handle, key, listing }).catch((error) =>
-      report(`“${name}” is there until you close the page. The browser could not keep it: ${error.message}.`))
+      report(`“${name}” is there until you close the page. It could not be kept: ${whyNotStored(error)}.`))
 
   /** Reads the names again. Those that are known stay visible until then, and stay if nothing changed. */
   async function read(root, top) {
@@ -178,8 +195,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     let count = 0
     try {
       if (!before) {
-        if (root.places.length) out.again.push(root.id)
-        root.places = []
+        empty(root)
         root.listing = listing
       }
       for await (const folder of readFolders(top)) {
@@ -217,6 +233,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     root ??= roots.find((one) => one.kind === 'files' && one.name === name) ?? begin({ name, kind: 'files' })
     root.files = new Map(found.map((file) => [file.webkitRelativePath, file]))
     await read(root, treeOf(root.files.keys()))
+    return root
   }
 
   function begin(about) {
@@ -262,13 +279,17 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     tell()
   }
 
+  /** Resolves to the chosen folder. */
   async function choose() {
     await start()
     if (pickFolder) {
       const handle = await pickFolder()
       if (!handle) return
-      for (const root of roots) if (root.handle && (await root.handle.isSameEntry(handle))) return open(root, true)
-      return open(begin({ name: handle.name || 'Drive', kind: 'handle', handle }), true)
+      let known
+      for (const root of roots) if (root.handle && (await root.handle.isSameEntry(handle))) known ??= root
+      known ??= begin({ name: handle.name || 'Drive', kind: 'handle', handle })
+      await open(known, true)
+      return known
     }
     if (!companion()?.folders) return chooseAgain()
     return chooseInCompanion()
@@ -289,7 +310,8 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     if (!known && root?.name === chosen.name) root.key = chosen.id
     else root = known ?? begin({ name: chosen.name, kind: 'companion', key: chosen.id })
     root.state = STATE.reading
-    return open(root, true)
+    await open(root, true)
+    return root
   }
 
   /** Shows what was kept, and looks for changes where the browser does not have to ask. */
@@ -398,7 +420,25 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       await storage.remove(`folder ${id}`)
       if (root.kind === 'companion') await companion()?.forgetFolder?.(root.key).catch(() => {})
     },
-    keepMarks: () => storage.put('marks', app.marks()).catch((error) => report(`Your stars could not be kept: ${error.message}.`)),
+    keepMarks: () => storage.put('marks', app.marks()).catch((error) => report(`Your stars could not be kept: ${whyNotStored(error)}.`)),
+    /** The audio files in the list, for `similar.js`: `ready` if one can be read now, and `turn` changes when its folder is read again.
+     * Those of the companion app come whole, so asking for one only to see whether it has changed is `costly`. */
+    async files() {
+      await start()
+      // Until it is known which folders the browser lets us read. Reading the names again can take longer, and is not needed.
+      await Promise.race([Promise.all(roots.map((root) => root.looked)), new Promise((resolve) => setTimeout(resolve, LOOK_MS))])
+      // The app must know them all before it hears of one.
+      if (timer) send()
+      const all = []
+      for (let number = 0; number < files.length; number++) {
+        const [root, folder, name] = files[number]
+        if (number < root.from || !roots.includes(root) || !AUDIO_NAME.test(name)) continue
+        const costly = root.kind === 'companion'
+        all.push({ number, key: `${costly ? `${root.key}:` : ''}${root.name}/${folder}${name}`, ready: root.state === STATE.ready || root.state === STATE.reading, costly, turn: root.turn })
+      }
+      return all
+    },
+    file: (number) => fileOf(files[number]),
     /** The companion app is there now. */
     async connected() {
       if (!started) return
@@ -414,6 +454,16 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       const chosen = Object.defineProperty(new File([preset], name), 'webkitRelativePath', { value: folder + name })
       const recordings = files.filter(([owner, , file]) => owner === root && AUDIO_NAME.test(file))
       return [chosen, ...recordings.map((item) => ({ name: item[2], webkitRelativePath: item[1] + item[2], getFile: () => fileOf(item) }))]
+    },
+    /** The recordings of the folder with this id, or with 0 of one that the user chooses now. They are read when `getFile()` is called. */
+    async recordings(id) {
+      const root = id ? roots.find((one) => one.id === id) : await choose()
+      if (id && root && root.state !== STATE.ready) await open(root, true)
+      if (root?.state !== STATE.ready) return
+      return root.listing.flatMap(({ files }, i) => files.filter((name) => AUDIO_NAME.test(name)).map((name) => {
+        const { path } = root.places[i]
+        return { webkitRelativePath: `${root.name}/${path}${name}`, getFile: () => fileOf([root, path, name]) }
+      }))
     },
     /** What a request of `app_builtin_request` with a `file` asks for: audio with its `bpm`, or made ready for listening. */
     async make({ file, place }) {

@@ -116,7 +116,8 @@ pub fn Session.start_over(mut s: Session, keep: [u32]) {
     clear_history(mut s)
     trim_texts(mut s)
     s.renders.clear()
-    s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) }
+    let covered = [x.id for x in s.samples if s.is_covered(x.id)]
+    s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) || has(covered, x.id) }
     sweep(mut s)
     s.rev += 1
     new_material(mut s)
@@ -151,7 +152,7 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) -> Vec<Vec<(u32, u32)>>
             id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
             group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends
-            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), ..t
+            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), bend_range: if t.bend_range is .Some(x) && x >= 1 && x <= MAX_BEND_RANGE { t.bend_range } else { .None }, ..t
         }
         made.frozen = .None
         keep_known(mut made)
@@ -234,12 +235,15 @@ priv fn place_keys(mut p: Project, old: [u32]) {
         set_key(mut p, i, k, key, before)
         if !keys_fit(p) { set_key(mut p, i, k, 0, false) }
     }
+    let players = [t.id for t in p.tracks if t.kind == TRACK]
+    for t in mut p.tracks { for d in mut t.effects { if d.key == 0 || catalog.takes_notes(d.kind) && !has(players, d.key) { let_go(mut d) } } }
+    for d in mut p.main_effects { if d.key == 0 || catalog.takes_notes(d.kind) && !has(players, d.key) { let_go(mut d) } }
 }
 
 // Gives the motions the new ids of the tracks they follow. If any would go round in a circle, all that follow end.
 priv fn place_followed(mut p: Project, old: [u32]) {
     let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
-    for t in mut p.tracks { rename_followed(mut t, ids); rename_layer(mut t, ids) }
+    for t in mut p.tracks { rename_followed(mut t, ids); rename_layer(mut t, ids); rename_joined(mut t, ids) }
     prune_layers(mut p)
     if !layers_fit(p) { for t in mut p.tracks { t.layer = .None } }
     for d in mut p.main_effects {
@@ -301,3 +305,64 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
 
 // Clamped; the lower limit for NaN.
 priv fn finite(x: f64, lo: f64, hi: f64) -> f64 { if x >= lo { std.f64.min(x, hi) } else { lo } }
+
+/// Puts the clips of a song made elsewhere on a track, the first on beat `start` and the others as far behind it as there, as one
+/// edit. The tracks of that song do not count. Clips that cannot follow the tempo keep their own speed. Returns their ids, none
+/// if nothing can be placed.
+pub fn Session.put_clips_of(mut s: Session, song: Arrangement, track: u32, start: f64) -> Vec<u32> {
+    if kind_of(s.p, track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return [] }
+    let before = s.p.clone()
+    let clips = clips_of(mut s, song, track, start)
+    for c in mut clips { c.id = new_id(mut s.p) }
+    let ids = [c.id for c in clips]
+    if ids.is_empty() { let _ = take_back(mut s, move before); return [] }
+    place(mut s.p, move clips)
+    if finish(mut s, move before) { ids } else { [] }
+}
+
+/// Puts the first clip of a song made elsewhere into a cell as a loop, in place of what is there. `.None` as for `set_cell_clip`.
+pub fn Session.put_cell_of(mut s: Session, song: Arrangement, row: u32, track: u32) -> Option<u32> {
+    if !is_place(s.p, row, track) { return .None }
+    let before = s.p.clone()
+    let clips = clips_of(mut s, song, track, 0.0)
+    if clips.is_empty() { let _ = take_back(mut s, move before); return .None }
+    let c = clips[0].clone()
+    let id = new_id(mut s.p)
+    put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
+        id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, once: false
+        tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line, mute: c.mute
+    }) })
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+// The clips of `song` for a track of this one, in order. Their notes come with them.
+priv fn clips_of(mut s: Session, song: Arrangement, track: u32, start: f64) -> Vec<Clip> {
+    let all = song.clips.clone()
+    let audio = all.len()
+    all.append_move(song.note_clips.clone())
+    let first = std.f64.INFINITY
+    for c in all { first = std.f64.min(first, c.start) }
+    let old = [t.id for t in s.p.tracks]
+    let lists: Map<u32, u32> = Map.new()
+    let kept: Vec<Clip> = []
+    for i in 0..all.len() {
+        let c = Clip { track, start: start + all[i].start - first, ..all[i].clone() }
+        if i < audio {
+            let .Some(k) = sample_index(s.samples, c.sample) else { continue }
+            if !s.samples[k].complete() { continue }
+            if c.tempo != 0.0 && !follows(c, s.p.bpm) { c.tempo = 0.0 }
+            place_clip(s.p, old, c, c.sample, s.samples[k].seconds(), mut kept)
+            continue
+        }
+        let n = c.sample.to_u64()
+        if n >= song.notes.len() { continue }
+        if lists.get_cloned(c.sample).is_none() {
+            let .Some(clean) = tidy(s.own_curves(song.notes[n], song.curves)) else { continue }
+            lists.insert(c.sample, add_list(mut s, move clean, if n < song.wheels.len() && valid_wheels(song.wheels[n]) { song.wheels[n].clone() } else { Wheels {} }))
+        }
+        let .Some(list) = lists.get_cloned(c.sample) else { continue }
+        place_clip(s.p, old, Clip { tempo: NOTE_TEMPO, pitch: 0.0, ..c }, list, MAX_BEATS, mut kept)
+    }
+    kept.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    kept
+}

@@ -198,6 +198,14 @@ itself**. It swings up and down in time with the song, without a lane. In the pa
 - **Follow track:** the setting moves with the loudness of a track you choose, for example a filter
   that opens with the drums. **Attack** and **Release** say how fast it comes and goes. An amount
   with a minus moves it down. The track still counts while it is muted.
+- **Played:** on a track with an instrument, what you play there moves the setting instead of the song. **Mod wheel**,
+  **Pressure**, **Pedal** and **Pitch wheel** go with your keyboard, so the wheel can open the filter of an effect.
+  Wheels and pressure recorded in a clip move the setting again when it plays, and in an export. The pedal works only
+  while you play. **Strength** moves it further for harder notes, **Key** up for keys above middle C and down below, and
+  **Random note** to another place for each note. Settings that every note has for itself, such as the cutoff of the
+  synth, do this for each note. All others follow the last note. An amount with a minus turns the movement around.
+  It is not offered on a track with a VST3 plugin or a frozen one. A track cannot be frozen while **Played** moves its volume,
+  pan or a send, because frozen audio has no notes.
 - **Start with each note:** offered for settings of an instrument that every note has for itself,
   such as the cutoff of the synth. Each note then begins its own round.
 
@@ -208,6 +216,15 @@ instrument, except for those that follow a track.
 The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
+
+## Let a level or pan move by itself
+
+Right-click a volume, a pan, a send or the volume of **Main** and choose **Move by itself**. A pan
+with **Sine** drifts from side to side. A volume with **Steps** and a length of 1 bar becomes a
+rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
+the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
+so check the main meter. With **Follow track** and an amount with a minus, music steps back whenever
+the voice sings, without a compressor.
 
 ## Automate arpeggios and other effects on notes
 

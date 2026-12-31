@@ -7,8 +7,8 @@
 //
 // `add` also takes a .bloodline file. A project alone plays the recordings of the newest kept song. The build opens the song
 // and writes the file itself, so what is kept is what a person would have. `--build folder` has another built checkout do it:
-// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65, 67, 84 and 86
-// are missing because main never wrote them; they were numbers of branches.
+// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65, 67, 84, 86, 98 to 100,
+// 102, 103, 106 to 109, 111 to 114, 116 to 119, 121, 122, 124 and 134 are missing because main never wrote them; they were numbers of branches.
 //
 // Beside each file, its .json says where it comes from, what the song uses and how it sounded in the build that wrote it. If a
 // sound changes on purpose, say so there, in seconds: "changed": [{ "from": 3.5, "to": 4.6, "why": "…" }].
@@ -130,10 +130,11 @@ function changes(before, after, changed = []) {
   return found
 }
 
-/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had. */
+/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had, and empty places for recordings. */
 function lost(before, after, at = '') {
   if (Array.isArray(before) && Array.isArray(after)) {
-    const grown = at.endsWith('.params') && after.length > before.length
+    // An instrument without recordings may have got empty places for them.
+    const grown = (at.endsWith('.params') && after.length > before.length) || (at.endsWith('.instrument.samples') && !before.length && after.every((id) => !id))
     if (before.length !== after.length && !grown) return [`${at} has ${after.length} entries instead of ${before.length}`]
     return before.flatMap((x, i) => lost(x, after[i], `${at}[${i}]`))
   }
@@ -155,6 +156,9 @@ const withSampled = (song) => ({
     return { ...track, instrument: { ...track.instrument, params: params.toSpliced(had, 0, ...Array(37 - had).fill(0)) } }
   }) },
 })
+
+// The list of an import stood beside the project up to version 135, and is the first of the project's lists since then.
+const withImports = ({ imported, ...song }) => (imported ? { ...song, project: { ...song.project, imports: [imported] } } : song)
 
 /** Repeatable numbers from 0 to 1. */
 function random(seed) {
@@ -216,7 +220,7 @@ async function check(build, file, about, own) {
   if (!app.load(json)) throw Error('it does not open')
 
   const saved = app.save()
-  const gone = lost({ ...withSampled(parse(json)), version: own }, parse(saved))
+  const gone = lost({ ...withImports(withSampled(parse(json))), version: own }, parse(saved))
   if (gone.length) throw Error(`it opens with ${gone.length} differences: ${gone.slice(0, 5).join('; ')}`)
   const again = build.openApp()
   if (!again.load(saved) || !same(again.save(), saved)) throw Error('saved and opened again, it is not the same song')

@@ -261,3 +261,111 @@ test "dawproject export plan and xml use frozen audio for frozen tracks" {
     assert(!xml.contains("audio/sample-${s}.wav"))
 }
 
+
+test "a clip of a dawproject that hides its beginning stays at its place, and notes can be heard" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<Clip time=\"0\" duration=\"4\"", "<Clip time=\"4\" duration=\"4\" playStart=\"0.5\" playStop=\"2.5\"")
+    xml = std.text.replace(xml, "<Clip time=\"1\" duration=\"4\"", "<Clip time=\"1\" duration=\"3\" contentTimeUnit=\"beats\" playStart=\"1\"")
+    assert(m.open_dawproject("Cut", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project()
+    assert(p.clips.len() == 2)
+    let kick = p.clips[0]
+    assert(kick.start == 4.0 && std.f64.abs(kick.offset - 0.5) < 0.000001 && std.f64.abs(kick.dur - 2.0) < 0.000001)
+    // The second note is one beat into the content, where the clip begins.
+    let lead = p.clips[1]
+    assert(lead.start == 1.0 && lead.offset == 1.0 && lead.dur == 3.0)
+    assert(p.tracks[2].instrument is .Some(d) && d.kind == catalog.SYNTH)
+}
+
+test "looped and stretched recordings inside clips of a dawproject lie and sound as in the file" {
+    let m = Model.new(1280.0, 800.0)
+    // Four seconds at 60 beats per minute.
+    let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<Clip time=\"0\" duration=\"4\" name=\"KickHit\" fadeInTime=\"0.01\" fadeOutTime=\"0.02\">",
+        "<Clip time=\"2\" duration=\"10\" name=\"Loop\" loopStart=\"0\" loopEnd=\"4\"><Clips><Clip time=\"0\" duration=\"4\"><Warps timeUnit=\"beats\" contentTimeUnit=\"seconds\">")
+    xml = std.text.replace(xml, "sampleRate=\"48000\" channels=\"2\" duration=\"2.0\"", "sampleRate=\"48000\" channels=\"2\" duration=\"4.0\"")
+    xml = std.text.replace(xml, "</Audio>", "</Audio><Warp time=\"0\" contentTime=\"0\"/><Warp time=\"4\" contentTime=\"4\"/></Warps></Clip></Clips>")
+    assert(m.open_dawproject("Loop", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project()
+    let clips = [c.clone() for c in p.clips if c.sample == kept]
+    assert(clips.len() == 3 && p.bpm.points().len() == 2 && p.beats_per_bar.signatures().len() == 2)
+    for i in 0..3u64 {
+        assert(clips[i].name == "Loop" && clips[i].start == 2.0 + i.to_f64() * 4.0 && clips[i].offset == 0.0 && close_to(clips[i].tempo, 60.0))
+        assert(close_to(clips[i].end(p.bpm), std.f64.min(clips[i].start + 4.0, 12.0)))
+    }
+}
+
+test "a dawproject keeps three tempos, crossfades and linked copies when it opens" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(kept) = test_sample(mut m, "kick.wav", 480000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<RealPoint time=\"8\" value=\"140\"/>", "<RealPoint time=\"8\" value=\"60\"/><RealPoint time=\"16\" value=\"150\"/>")
+    let file = "duration=\"10.0\"><File path=\"audio/kick.wav\"/></Audio>"
+    xml = std.text.replace(xml, "<Clip time=\"0\" duration=\"4\" name=\"KickHit\" fadeInTime=\"0.01\" fadeOutTime=\"0.02\">",
+        "<Clip time=\"7\" duration=\"3\"><Audio id=\"x\" $file</Clip><Clip time=\"10\" duration=\"3\" contentTimeUnit=\"seconds\" playStart=\"1\" fadeInTime=\"-0.2\" fadeOutTime=\"0\"><Audio $file</Clip><Clip time=\"20\" duration=\"5\" reference=\"x\"/><Clip time=\"30\" duration=\"4\">")
+    xml = std.text.replace(xml, "<Notes>", "<Notes id=\"n\">")
+    xml = std.text.replace(xml, "</Notes>\n          </Clip>", "</Notes></Clip><Clip time=\"9\" duration=\"2\" playStart=\"1\" contentTimeUnit=\"beats\" reference=\"n\"/>")
+    assert(m.open_dawproject("Linked", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project().to_owned()
+    let sounds = [c.clone() for c in p.clips if c.sample == kept]
+    // The crossfade ends on beat 10, at one beat each second.
+    assert(sounds.len() == 4 && close_to(sounds[0].end(p.bpm), 9.9) && close_to(sounds[1].start, 9.9) && close_to(sounds[1].end(p.bpm), 13.0))
+    let blends = m.song.crossfades()
+    assert(blends.len() == 1 && close_to(blends[0].before, 0.1) && close_to(blends[0].after, 0.1))
+    assert(close_to(sounds[2].end(p.bpm), 25.0) && close_to(sounds[2].dur, 2.0))
+    assert(sounds[0].link.is_some() && sounds[2].link == sounds[0].link && sounds[1].link.is_none())
+    let lead = [c.clone() for c in p.clips if m.song.clip_notes(c.id).is_some()]
+    assert(lead.len() == 2 && lead[0].link.is_some() && lead[1].link == lead[0].link && lead[1].sample == lead[0].sample && lead[1].offset == 1.0)
+    assert(p.tracks[2].instrument.is_some())
+
+    // Out and in again, everything lies where it lay.
+    let again = m.export_dawproject_xml()
+    assert(m.open_dawproject("Again", std.bytes.of_str(again).view_of()))
+    let .Some(y) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    y.importing = true
+    m.dawproject = .Some(y)
+    assert(m.build_dawproject([kept]))
+    let q = m.song.project()
+    assert(q.bpm == p.bpm && q.clips.len() == p.clips.len())
+    for i in 0..q.clips.len() {
+        assert(p.bpm.between(p.clips[i].start, q.clips[i].start).abs() < 0.001 && p.bpm.between(p.clips[i].end(p.bpm), q.clips[i].end(q.bpm)).abs() < 0.001)
+    }
+}
+
+// The lists copied while a song with this many clips of one note each, on ten tracks, is added.
+priv fn copies_to_add(clips: u64) -> u64 {
+    let tracks = std.text.join(["<Track id=\"t$t\" name=\"Keys $t\" contentType=\"notes\" loaded=\"true\"><Channel id=\"c$t\" role=\"regular\" audioChannels=\"2\" destination=\"main\"/></Track>" for t in 0..10u64], "")
+    let lanes: Vec<str> = []
+    for t in 0..10u64 {
+        let own = ["<Clip time=\"${i * 4}\" duration=\"4\"><Notes><Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.5\"/></Notes></Clip>" for i in 0..clips / 10]
+        lanes.push("<Clips track=\"t$t\">${std.text.join(own, "")}</Clips>")
+    }
+    let xml = "<Project version=\"1.0\"><Application name=\"Test\" version=\"1\"/><Structure><Channel id=\"main\" role=\"master\" audioChannels=\"2\"/>$tracks</Structure><Arrangement id=\"a\"><Lanes timeUnit=\"beats\">${std.text.join(lanes, "")}</Lanes></Arrangement></Project>"
+    let m = Model.new(1280.0, 800.0)
+    assert(m.open_dawproject("Many", std.bytes.of_str(xml).view_of()))
+    dawproject_command(mut m, .Build)
+    let before = std.perf.buffer_copies()
+    assert(m.build_dawproject([]))
+    let used = std.perf.buffer_copies() - before
+    let p = m.song.project()
+    assert(p.clips.len() == clips && p.tracks.view_of().all({ t => t.instrument is .Some(d) && d.kind == catalog.SYNTH }))
+    used
+}
+
+test "adding a dawproject with many clips does not copy the song for each of them" {
+    let few = copies_to_add(200)
+    let many = copies_to_add(800)
+    assert(many < 2 * few)
+}

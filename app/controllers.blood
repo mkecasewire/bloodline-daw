@@ -87,7 +87,8 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
             m.ask(CONTROLLERS, CTRL_CANCEL_LEARN)
         }
         .Learn { of } => {
-            if controller_key(of) is .Some(key) {
+            let own = if m.is_link(of) { Option<str>.Some("link.id.${of.target}") } else { controller_key(of) }
+            if own is .Some(key) {
                 m.controllers.learn_key = key
                 m.controllers.learning = controller_label_for(m, of)
                 m.controllers.state = .Learning
@@ -148,6 +149,7 @@ priv fn controller_label_for(m: Model, of: session.Control) -> str {
     let name = if of.track == 0 { "Main" } else if m.song.track(of.track) is .Some(t) { t.name } else { "Deleted track" }
     if m.song.macro_at(of) is .Some(x) { return "${name} ${x.name}" }
     if of.is_crossfader() { return "Crossfader" }
+    if m.song.project().link_of(of) is .Some(l) { return l.name.clone() }
     if of.track == 0 { return "Main volume" }
     if of.param == session.PAN { "${name} pan" } else { "${name} volume" }
 }
@@ -164,7 +166,7 @@ pub fn controllers_page_h(m: Model) -> f64 {
 pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64, pages_w: f64) {
     let c = m.controllers
     let content_w = w - text_x - 16.0
-    write(mut v, "MIDI controllers", text_x, 12.0, content_w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, "MIDI controllers", text_x, 12.0, content_w - 130.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     match c.state {
         .Disconnected => {
             write(mut v, "Connect a MIDI knob box or Mackie Control desk to move the mix.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -231,6 +233,7 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, y) }
         }
     }
+    placed(mut v, "came", w - 146.0, 8.0) { mut v => button(mut v, "press", "What comes in…", .Plain, 130.0, 24.0, false, Msg.MidiIn { msg: .Open }) }
 }
 
 priv fn draw_assigned(mut v: ui.View<Msg>, c: Controllers, text_x: f64, pages_w: f64, w: f64, start_y: f64) {
@@ -354,7 +357,7 @@ priv fn clean_name(name: str) -> str {
 pub fn Model.control_snapshot(m: Model) -> str {
     let p = m.song.project()
     let playing: u32 = if m.clock.playing { 1 } else { 0 }
-    let looping: u32 = if p.loop_on { 1 } else { 0 }
+    let looping: u32 = if m.song.loops() { 1 } else { 0 }
     let recording: u32 = if m.taking() { 1 } else { 0 }
     let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
     for i in 0..p.tracks.len() {
@@ -367,6 +370,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
     }
     if !p.rows.is_empty() { out.push(m.pad_lamps()) }
     if p.has_sides() { out.push("\nX\t${m.knob(.Crossfader)}") }
+    out.push(m.link_lines())
     out.push(m.knob_lines())
     let owners: Vec<u32> = [t.id for t in p.tracks]
     owners.push(0)
@@ -386,10 +390,39 @@ priv fn macro_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control
     if m.song.macro_at(of).is_some() { .Some(of) } else { .None }
 }
 
+// Takes a preview out of the song and lets its panel know.
+priv fn Model.end_tries(mut m: Model) {
+    if !m.song.in_trial() { return }
+    if m.trying_sound() { m.close_sounds() }
+    m.song.cancel()
+    m.quiet_clash()
+    m.check_fill()
+    check_beat(mut m)
+    m.check_harmony()
+    m.check_swells()
+    m.check_order()
+    m.check_groove()
+    m.check_levels()
+    m.check_alike()
+    m.check_drums()
+    m.check_chords()
+    m.check_mix()
+    m.check_versions()
+    m.check_blend()
+    m.stale = true
+}
+
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
+    if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
+    if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
+    if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
+    // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
+    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
+    if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
         // Begin gesture: open one undo step.
         if kind == 0 { m.song.begin(); return true }
@@ -440,7 +473,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
                 stop(mut m, at)
                 m.ask(SEEK, at)
             }
-            6 => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+            6 => { let _ = m.song.set_loop_on(!m.song.loops()) }
             7 => m.record()
             8 => {
                 let step = if value > 0.0 { value } else { 1.0 }

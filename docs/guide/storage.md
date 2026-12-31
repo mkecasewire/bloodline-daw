@@ -75,6 +75,58 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Take your settings to another computer
+
+Shortcuts, colours and the like belong to one browser. Take them along in a file.
+
+1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
+2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
+3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
+   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+
+The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
+grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
+ones you have.
+
+Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
+sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
+## Check a backup
+
+A backup is only worth something if it can be opened. After **Back up**, click **Check this backup…** and choose the file you
+just saved: the browser cannot find it by itself. For an older one, click **Check a backup…**. Bloodline reads all of the file and
+opens every song in it, without changing anything here. **Stop** ends it at any time.
+
+The list then shows each song with its length, tracks and date, and says **Complete** or what is damaged or missing. **Bring in**
+adds that one song beside the ones you have. A song with a damaged recording cannot be brought in, so make a new backup while
+the song is still in your browser. If the backup came as several files, choose all of them together.
+
+You can check `.bloodline` files as well. If you keep copies in a folder, as described below, **Check copies in the
+folder…** starts there.
+
+## Keep copies in a folder
+
+Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
+
+1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser
+   to change files in it.
+2. Go on working. A minute after your last change, the open song is written there with all its recordings. The page
+   names the last copy.
+3. To get a song back, choose **Open file** and pick the copy with the date you want. It opens as a new song.
+
+The last three copies of each song stay, and an empty song is not copied. Older ones are deleted, but never a file that you changed or put there yourself.
+Copies are not made while you record. Songs over 200 MB are written every ten minutes at most, and after you rename a song,
+the copies with the old name stay. Songs that you do not open are not copied: **Back up all songs…** has them all. The copies leave
+out the videos and the finished sound of plugins.
+
+After you start the browser again, it may want to be asked once more. Click **Allow…** in the line at the top. If the disk is full or
+the folder is gone, Bloodline says so. Your song is still in the browser, and the earlier copies stay.
+
+Firefox and Safari cannot write to a folder. There, Bloodline reminds you after an hour of work on a song without a saved copy.
+Click **Save a copy** in that line.
+
 ## See what takes space, and make some
 
 1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type **space**.
@@ -84,12 +136,29 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 - **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
+- **Recordings that could be the same**: they are equally long. **Join** looks for those with exactly the same sound and stores them
+  once. All clips and names stay. A file that you drop again is stored once from the start.
+- **Undo steps**: what you can still take back in that song. They have no button.
 - **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
   those plugins. This one is in the list of all songs.
+- **Videos beside your songs**: also in the list of all songs. After a reload, a song asks for its video file again.
+- **Temporary files of large exports**: also in the list of all songs. The browser builds a large export in them. They go with a
+  later export, an hour or more after they were made. Let a download finish before you remove them.
 
-Unused files, versions and plugin sound ask first, and you cannot undo it. A recording stays as long as one song needs
+**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+Delete those where you use them.
+
+Unused files, versions, plugin sound, videos and temporary files ask first, and you cannot undo it. A recording stays as long as one song needs
 it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.
+
+If the browser has no space left for a change or a recording, Bloodline first removes the sound from plugins, the undo steps of
+all songs and the videos by itself. Then the oldest versions without a name go. If that is not enough, it says what was not saved.
+Your own sounds, templates and reference songs make room in the same way, but take no versions.
+
+The sound from plugins stays for every song that is open. If it was removed from another song, a message names the tracks, and
+again when you open that song without the companion app. Click **Make it again** there. Bloodline makes the sound once there is room
+and the companion runs with those plugins.
 
 When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.
@@ -119,7 +188,12 @@ Rest the pointer on **Undo** or **Redo**, and the line at the bottom says what t
 3. Click the step you want to go back to. The later ones stay in the list, marked as undone, and a click
    on one goes forward again. They are gone when you next change something.
 
-You cannot go back while you record. The steps are forgotten when you close the page or open another song.
+You cannot go back while you record.
+
+You can also undo the next day. The newest fifty steps stay in this browser with each song, and are there again when you reload the
+page or come back to the song from another one. Very large steps can make it fewer. Recordings that a step needs stay too, also
+when you remove unused files. The steps are not in a saved copy, a backup or a copy of the song. Restoring an earlier version and
+switching to another variant start without steps.
 
 ## Go back to an earlier version
 
@@ -129,10 +203,17 @@ while you make changes. Each song has its own.
 1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
-3. Click **Compare** to read what is different in the song now: which tracks, clips and settings.
-   It says how each one was and how it is. Nothing changes until you click **Restore this version**.
-4. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
+3. Click **What changed** to read what is different in the song now, track by track: clips, volume, effects and more.
+   Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
+4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
+   can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
+   track you have now stays. It sends to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
+   return that you deleted and the effects of the main track do not come along.
+5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.
+
+**Compare with a file…** in the same window does this for a song file, for instance one that a friend sent back. It then says what
+your friend changed, and **Take this track…** adds one of the tracks to your song.
 
 A version with a name is pinned: it stays until you delete it yourself. The others are thinned out as they
 get older, and the oldest go first when the browser runs out of space. To let go of a pinned

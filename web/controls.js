@@ -1,9 +1,12 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
+import { GAMEPAD, GAMEPAD_BUTTONS } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
 const IDLE_MS = 400
+// In place of the id of a port that came by its name from another computer, until a port of that name is here.
+const BY_NAME = 'name:'
 // What is learned while the knobs are turned one after the other.
 const LEARN_KNOBS = 'knobs'
 
@@ -34,6 +37,8 @@ const KIND = {
   // The first macro of a track; the other seven follow.
   macro: 3,
   crossfader: 32,
+  // With the id of the linked fader in place of a track's.
+  link: 33,
 }
 
 const PRESS = {
@@ -85,6 +90,7 @@ function parseSnapshot(text) {
     macros: new Map(),
     // From 0 for side A to 1 for side B, or null while no track is on either.
     crossfader: null,
+    links: new Map(),
     byId: new Map(),
   }
   if (!text) return snap
@@ -120,6 +126,8 @@ function parseSnapshot(text) {
       snap.byId.set(track.id, track)
     } else if (cols[0] === 'X' && cols.length >= 2) {
       snap.crossfader = Number(cols[1])
+    } else if (cols[0] === 'L' && cols.length >= 4) {
+      snap.links.set(`link.id.${cols[1]}`, { trackId: Number(cols[1]), value: Number(cols[2]), name: cols.slice(3).join('\t') })
     } else if (cols[0] === 'F' && cols.length >= 4) {
       snap.knobs.push({ id: cols[1], value: Number(cols[2]), choices: Number(cols[3]) })
     } else if (cols[0] === 'K' && cols.length >= 5) {
@@ -136,12 +144,14 @@ function parseSaved(raw) {
   const surfaces = Array.isArray(raw?.surfaces)
     ? raw.surfaces.filter((s) => s && typeof s === 'object' && typeof s.input === 'string' && typeof s.output === 'string')
     : []
-  return { assignments, surfaces, knobs: parseKnobs(raw?.knobs) }
+  const names = Object.fromEntries(Object.entries(raw?.names ?? {}).filter(([, name]) => typeof name === 'string'))
+  return { assignments, surfaces, knobs: parseKnobs(raw?.knobs), names }
 }
 
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
   if (key === 'crossfader') return snap.crossfader === null ? null : { kind: KIND.crossfader, trackId: 0 }
+  if (snap.links.has(key)) return { kind: KIND.link, trackId: snap.links.get(key).trackId }
   const macro = snap.macros.get(key)
   if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
@@ -192,6 +202,7 @@ function formatTarget(snap, parameter) {
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
   if (parameter === 'crossfader') return 'Crossfader'
+  if (parameter.startsWith('link.id.')) return snap.links.get(parameter)?.name ?? 'Deleted linked fader'
   const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
   if (macroMatch) {
     const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
@@ -207,6 +218,13 @@ function formatTarget(snap, parameter) {
 }
 
 function formatBinding(a) {
+  // app/gamepad.blood looks for these words. The numbers are those of web/gamepad.js.
+  if (a.input === GAMEPAD) {
+    const stick = (left) => `game controller ${left ? 'left' : 'right'} stick`
+    if (a.type === 'cc') return `${stick(a.number < 2)} ${a.number % 2 ? 'up and down' : 'sideways'}`
+    if (a.number >= GAMEPAD_BUTTONS) return `${stick(a.number < GAMEPAD_BUTTONS + 4)} ${['left', 'right', 'up', 'down'][(a.number - GAMEPAD_BUTTONS) % 4]}`
+    return `game controller button ${a.number + 1}`
+  }
   const kind = a.type === 'note' ? 'Note' : 'CC'
   const ch = Number.isInteger(a.channel) ? a.channel + 1 : 1
   return `${kind} ${a.number}, ch ${ch}`
@@ -240,12 +258,44 @@ export function createControls({
   // Coalesces rapid synchronous begin/set/commit edits (learned knobs) into one undo step.
   let coalescing = null
 
+  /** What is saved, with `inputOf` and `outputOf` in place of the ids of ports. */
+  function renamed(inputOf, outputOf) {
+    const named = (item) => ({ ...item, input: inputOf(item.input) })
+    return {
+      assignments: saved.assignments.map(named),
+      surfaces: saved.surfaces.map((pair) => ({ input: inputOf(pair.input), output: outputOf(pair.output) })),
+      knobs: { ...saved.knobs, list: saved.knobs.list.map(named) },
+    }
+  }
+
   function save() {
-    settings?.set?.(SETTINGS_KEY, {
-      assignments: saved.assignments,
-      surfaces: saved.surfaces,
-      knobs: saved.knobs,
-    })
+    // The names of the ports go with it: only they mean something on another computer.
+    const names = {}
+    const keep = (ports) => (id) => {
+      const name = ports?.get(id)?.name || saved.names[id]
+      if (name) names[id] = name
+      return id
+    }
+    renamed(keep(access?.inputs), keep(access?.outputs))
+    saved = { ...saved, names }
+    settings?.set?.(SETTINGS_KEY, { assignments: saved.assignments, surfaces: saved.surfaces, knobs: saved.knobs, names })
+  }
+
+  /** Finds ports that are only known by name. True if there was one. */
+  function findPorts() {
+    let found = false
+    const byName = (ports) => (id) => {
+      if (!id.startsWith(BY_NAME)) return id
+      const port = [...ports.values()].find((one) => one.state !== 'disconnected' && one.name === id.slice(BY_NAME.length))
+      found ||= !!port
+      return port?.id ?? id
+    }
+    const next = access && renamed(byName(access.inputs), byName(access.outputs))
+    if (!found) return false
+    saved = { ...saved, ...next }
+    knobs.use(saved.knobs.list)
+    save()
+    return true
   }
 
   // Turning one or more of the following knobs is one step, until they rest or move something else.
@@ -258,8 +308,7 @@ export function createControls({
     gesture(OP.endTurn, 0, 0, 0)
   }
 
-  const knobs = createFollowKnobs({
-    list: saved.knobs.list,
+  const follow = {
     here: () => saved.knobs.here,
     read(place) {
       refreshSnapshot()
@@ -274,6 +323,12 @@ export function createControls({
       turning = { over, timer: clock.setTimeout(endTurn, IDLE_MS) }
     },
     waits: (place, value) => gesture(OP.waits, place, 0, value),
+  }
+  // The right stick of a game controller turns the first two of them, like endless knobs.
+  const sticks = createFollowKnobs({ ...follow, list: [0, 1].map((number) => ({ input: GAMEPAD, channel: 0, number, mode: 'twos-complement' })), changed() {} })
+  const knobs = createFollowKnobs({
+    ...follow,
+    list: saved.knobs.list,
     changed() {
       if (knobs.learning() === null) {
         keepKnobs({ list: knobs.list() })
@@ -347,7 +402,7 @@ export function createControls({
   function listed() {
     const lists = new Map()
     saved.assignments.forEach((a, i) => {
-      const key = a.parameter.startsWith('pad.cell.') ? `${a.input} cells` : i
+      const key = a.parameter.startsWith('pad.cell.') && a.input !== GAMEPAD ? `${a.input} cells` : i
       lists.set(key, [...(lists.get(key) ?? []), a])
     })
     return [...lists.values()]
@@ -421,6 +476,7 @@ export function createControls({
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
       if (key === 'crossfader') return snap.crossfader ?? undefined
+      if (snap.links.has(key)) return snap.links.get(key).value
       if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {
@@ -524,6 +580,7 @@ export function createControls({
             raw.onstatechange = fn
               ? (event) => {
                   fn(event)
+                  if (connected && !learningKey && findPorts()) return void reconnect()
                   wrapInputReceive()
                   emitState()
                 }
@@ -542,6 +599,8 @@ export function createControls({
       const original = port.onmidimessage
       if (!original || original._bloodlineWrapped) continue
       const wrapped = (event) => {
+        // A stick moves a value while it is pushed, like an endless knob.
+        if (port.id === GAMEPAD && learningKey && event.data[0] >> 4 === 11) connected?.learn(learningKey, 'twos-complement')
         original(event)
         if (learningKey) persistLearnedIfDone()
       }
@@ -566,6 +625,8 @@ export function createControls({
         knobs,
         clock,
       })
+      if (findPorts()) return reconnect()
+      if ([...saved.assignments, ...saved.surfaces, ...saved.knobs.list].some(({ input }) => access.inputs.get(input) && !saved.names[input])) save()
       wrapInputReceive()
       error = ''
       if (learningKey && learningKey !== LEARN_KNOBS) connected.learn(learningKey)
@@ -601,6 +662,14 @@ export function createControls({
       lastSnapshotText = ''
     },
     connect: reconnect,
+    /** A game controller is read now: its learned buttons work again, and the page gets to know them. */
+    useGamepad() {
+      if (!connected && !learningKey && saved.assignments.some((a) => a.input === GAMEPAD)) return reconnect()
+      emitState()
+      return null
+    },
+    /** Takes a turn of the right stick of a game controller. */
+    stick: (bytes) => sticks.receive(GAMEPAD, bytes),
     /** Waits for the knobs to be turned, one after the other. */
     async learnKnobs() {
       learningKey = LEARN_KNOBS
@@ -708,8 +777,17 @@ export function createControls({
       emitState()
     },
     sync,
-    /** Whether a press of a note is for a control, or is being learned, so that it must not play. */
-    takes: (input, [status, number]) => !!connected && (!!learningKey || saved.assignments.some((a) => a.type === 'note' && a.input === input && a.channel === (status & 15) && a.number === number)),
+    /**
+     * Whether a press of a note is for a control, or is being learned, so that it must not play. A stick of a game controller is a button
+     * for what is pressed, and a knob for what has a value.
+     */
+    takes(input, [status, number]) {
+      if (!connected) return false
+      const type = status >> 4 === 11 ? 'cc' : 'note'
+      if (saved.assignments.some((a) => a.type === type && a.input === input && a.channel === (status & 15) && a.number === number)) return true
+      if (!learningKey || input !== GAMEPAD || (type === 'note' && number < GAMEPAD_BUTTONS)) return !!learningKey
+      return learningKey !== LEARN_KNOBS && learningKey.startsWith('pad.') === (type === 'note')
+    },
     refresh: emitState,
     close() {
       flushCoalescing()
@@ -722,5 +800,26 @@ export function createControls({
       subscribers.clear()
     },
     assignments: () => saved.assignments.map((a) => ({ ...a })),
+    /** What a file of settings holds: as it is saved, with the name of a port in place of its id. `unknown` counts what has none yet. */
+    takeAlong() {
+      let unknown = 0
+      const nameOf = (ports) => (id) => ports?.get(id)?.name || saved.names[id] || (id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : '')
+      const all = renamed(nameOf(access?.inputs), nameOf(access?.outputs))
+      const known = (list) => list.filter((item) => (item.input && item.output !== '') || (unknown++, false))
+      return { assignments: known(all.assignments), surfaces: known(all.surfaces), knobs: { ...all.knobs, list: known(all.knobs.list) }, unknown }
+    },
+    /** Takes what `takeAlong` gave on another computer in place of what is here. */
+    bring({ assignments, surfaces, knobs: following }) {
+      flushCoalescing()
+      endTurn()
+      learningKey = null
+      saved = { assignments, surfaces, knobs: following, names: {} }
+      const marked = (name) => BY_NAME + name
+      saved = { ...saved, ...renamed(marked, marked) }
+      knobs.use(saved.knobs.list)
+      save()
+      if (connected) return reconnect()
+      emitState()
+    },
   }
 }

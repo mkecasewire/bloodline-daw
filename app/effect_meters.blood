@@ -43,10 +43,11 @@ pub struct EffectMeters {
 
 /// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
+    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
+    m.fitting = PhaseFitting {}
     m.ask(WATCH, open.to_f64())
 }
 
@@ -71,9 +72,13 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         }
         return true
     }
-    if device == 0 || device != m.effect_meters.device || values.len() != WATCHED { return false }
-    for x in values { if !(x.abs() <= 1000.0) { return false } }
-    let .Some(x) = m.song.device(device) else { return false }
+    if device == 0 || device != m.effect_meters.device || values.len() < WATCHED { return false }
+    let .Some(found) = m.song.device(device) else { return false }
+    let x = found.to_owned()
+    // What Phase fit heard comes behind the others.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
+    for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
@@ -83,8 +88,10 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     let recent = m.effect_meters.recent[m.effect_meters.recent.len() - kept..].to_vec()
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
-    m.effect_meters.values = [v for v in values]
+    m.effect_meters.values = values[..WATCHED].to_vec()
     m.hear_noise(device, values)
+    m.measured_ears(device)
+    m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
@@ -105,6 +112,7 @@ pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {
 priv fn output_settings(x: session.Device) -> Vec<u32> {
     if x.kind == catalog.COMPRESSOR { return [catalog.COMP_MAKEUP.to_u32()] }
     if x.kind == catalog.BUS_GLUE { return [catalog.GLUE_MAKEUP.to_u32()] }
+    if x.kind == catalog.STRIP { return if x.params[catalog.STRIP_LEVEL_ON] != 0.0 { [catalog.STRIP_LEVEL.to_u32()] } else { [] } }
     if x.kind == catalog.MULTIBAND {
         // The gain of each band in use.
         return [(catalog.MULTIBAND_GLOBALS + b * catalog.MULTIBAND_BAND_PARAMS + 5).to_u32() for b in 0..x.params[0].to_u64()]
@@ -165,7 +173,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
             if bar {
                 block(mut v, 66.0, 10.0, 64.0, 12.0, rgb(RULE))
                 block(mut v, 67.0, 11.0, 62.0, 10.0, rgb(TROUGH))
-                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
+                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(LINK))
                 if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
             if needle > 0.0 {

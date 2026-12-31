@@ -215,7 +215,13 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
         }
         .Notes { on } => m.ideas.notes = on
         .Follow { on } => m.ideas.follow = on
-        .Vary { index } => { m.ideas.seeds[index] = next_seed(mut m.ideas); m.ideas.touches[index] = 0 }
+        .Vary { index } => {
+            let old = m.ideas.seeds[3]
+            m.ideas.seeds[index] = next_seed(mut m.ideas)
+            m.ideas.touches[index] = 0
+            // The second voice goes with the melody, unless it was given a line of its own.
+            if index == 3 && m.ideas.seeds[4] == old { m.ideas.seeds[4] = m.ideas.seeds[3] }
+        }
         .Another => renew_idea(mut m.ideas)
         .Listen | .Add => {
             if m.taking() { m.notice = stop_first("use an idea"); return }
@@ -274,8 +280,7 @@ priv fn put_idea(mut m: Model, samples: [u32]) -> bool {
             m.song.add_clip(track, samples[k], beat)
         }
         if clip is .Some(id) && m.song.clip(id) is .Some(c) {
-            // An undone track may have had the same id.
-            m.heights.remove(c.track)
+            m.row_added(c.track)
             made.push(id)
         }
     }
@@ -314,17 +319,21 @@ priv fn ideas_y(m: Model) -> f64 { std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() 
 /// Draws the open list of styles, keys or scales.
 pub fn draw_idea_list(mut v: ui.View<Msg>, m: Model, list: IdeaList) {
     let (count, w, x, y): (u64, f64, f64, f64) = match list {
-        .Style => (patterns.IDEA_STYLES.to_u64(), 180.0, FIELD_X, 60.0)
+        .Style => (patterns.IDEA_STYLES.to_u64(), 176.0, FIELD_X, 60.0)
         .Key => (12u64, 60.0, FIELD_X, 90.0)
         .Mode => (4u64, 110.0, FIELD_X + 66.0, 90.0)
     }
-    let columns = if list == .Style { 2u64 } else { 1u64 }
-    let rows = count / columns
+    let columns = if list == .Style { 4u64 } else { 1u64 }
+    let rows = (count + columns - 1) / columns
+    // Those in the time signature at the start marker come first.
+    let here = m.bars().change(m.marker)
+    let styles = if list == .Style { patterns.idea_styles_for(here.beats, here.value) } else { [] }
     panel(mut v, m, ideas_x() + x, ideas_y(m) + y, w * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(ITEM_H) }) { mut v =>
             for col in 0..columns { v.col_ix(col, ui.Box { w: px(w) }) { mut v =>
                 let i = row + col * rows
-                let index = i.to_u32()
+                if i >= count { return }
+                let index = if list == .Style { styles[i] } else { i.to_u32() }
                 match list {
                     .Style => item(mut v, "style", style_text(index), w, m.ideas.style == index, Msg.Idea { action: .Style { index } })
                     .Key => item(mut v, "key", KEYS[i], w, m.ideas.tonic == index, Msg.Idea { action: .Key { tonic: index } })
@@ -373,12 +382,6 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
     for (label, y) in labels { write(mut v, label, 16.0, y, 56.0, 14.0, TEXT, small) }
     if !m.song.chords().is_empty() {
         write(mut v, "Chords", 16.0, 393.0, 56.0, 14.0, TEXT, small)
-        placed(mut v, "follow", FIELD_X, 388.0) { mut v =>
-            v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
-                option(mut v, 0, "Follow the chords of the song", "Of the song", x.follow, 84.0, .Follow { on: true })
-                option(mut v, 1, "Make new chords", "New ones", !x.follow, 84.0, .Follow { on: false })
-            }
-        }
     }
     let percent = (x.progress * 100.0).to_u32()
     let status = match x.stage {
@@ -388,6 +391,14 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
         .Adding => "Adding it to the song… $percent%"
     }
     write(mut v, status, 16.0, ideas_h(m) - 56.0, IDEAS_W - 32.0, 14.0, DIM_TEXT, small)
+    if !m.song.chords().is_empty() {
+        placed(mut v, "follow", FIELD_X, 388.0) { mut v =>
+            v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+                option(mut v, 0, "Follow the chords of the song", "Of the song", x.follow, 84.0, .Follow { on: true })
+                option(mut v, 1, "Make new chords", "New ones", !x.follow, 84.0, .Follow { on: false })
+            }
+        }
+    }
     placed(mut v, "style", FIELD_X, 36.0) { mut v => pick(mut v, "pick", "Style of the idea", style_text(x.style), 180.0, .Style) }
     placed(mut v, "key", FIELD_X, 66.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>

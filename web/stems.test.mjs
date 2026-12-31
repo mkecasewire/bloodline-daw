@@ -1,10 +1,11 @@
 // Stems from the real engine.wasm, compared with a mix from the same engine.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Engine } from './engine.js'
 import { exportStems } from './stems.js'
-import { chunks, mixPlan, planSamples, planSeconds } from './wasm.js'
+import { chunks, mixPlan, planSamples, planSeconds, withoutTracks } from './wasm.js'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -167,6 +168,37 @@ test('stems added together are the mix, in every format and range', async () => 
   assert.ok(difference(selection.stems, mix(SONG, 0.3, 0.4 * RATE)) < 1e-6)
 })
 
+test('FLAC, AIFF and MP3 hold the same sound as WAV, are as long and named after their format', async (t) => {
+  const fetched = globalThis.fetch
+  globalThis.fetch = async () => new Response(await readFile(new URL('../dist/mp3.wasm', import.meta.url)))
+  t.after(() => (globalThis.fetch = fetched))
+  const made = async (format, options) => {
+    const files = await unzip((await exportStems({ module, rate: RATE, plan: SONG, saved: NAMES, sample, format, ...options })).file)
+    return { note: new TextDecoder().decode(files.get('About these stems.txt')), files: [...files].filter(([name]) => !name.endsWith('.txt')) }
+  }
+  const pcm = (await made('wav')).files.map(([, bytes]) => Buffer.from(bytes.subarray(44)))
+  assert.ok(pcm.every((data) => data.length === 2 * RATE * 6))
+  // 32 bits are remembered from a WAV, and a FLAC has 24.
+  const flac = await made('flac', { bits: 32 })
+  assert.deepEqual(flac.files.map(([name]) => name), ['01 Drums.flac', '02 Bass.flac', '04 Lead.flac'])
+  // A FLAC file has the MD5 of its sound.
+  for (const [i, [, bytes]] of flac.files.entries()) assert.equal(Buffer.from(bytes.subarray(26, 42)).toString('hex'), createHash('md5').update(pcm[i]).digest('hex'))
+  for (const [i, [name, bytes]] of (await made('aiff')).files.entries()) {
+    assert.match(name, /\.aiff$/)
+    const data = Buffer.from(bytes)
+    const from = data.indexOf('SSND') + 16
+    const sound = data.subarray(from, from + pcm[i].length)
+    for (let at = 0; at < sound.length; at += 3) sound.subarray(at, at + 3).reverse()
+    assert.ok(sound.equals(pcm[i]))
+  }
+  const mp3 = await made('mp3', { bitrate: 128000 })
+  assert.match(mp3.note, /Stereo MP3, 48000 Hz, 128 kbit\/s/)
+  for (const [name, bytes] of mp3.files) {
+    assert.match(name, /\.mp3$/)
+    assert.ok(Math.abs(bytes.length - 2 * 16000) < 2000, `${bytes.length} bytes`)
+  }
+})
+
 test('all tracks can be exported, muted ones as they would sound', async () => {
   const heard = SONG.slice()
   heard[20 + 2 * 6 + 3] = 1
@@ -220,6 +252,8 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 // The settings of `catalog/` in saved order.
 // Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
 const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+// All the settings of `catalog.RESONATORS`, as they come.
+const RESONATORS = [0, 1, 48, 0, 0.3, 50, 20, 100, ...[48, 55, 60, 64, 67, 72].flatMap((note) => [note, 0, 100, 0])]
 const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2, ...REST]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
@@ -228,6 +262,8 @@ const EFFECT = {
   reverb: [4, [100, 0.6, 10, 50, 120, 100]],
   limiter: [5, [-12, 100]],
   stereo: [13, [150, 10, 120, 0, 0]],
+  // Two ranges of frequencies.
+  split: [55, [1, 2, 200, 3000, 8000, ...Array(16).fill(0)]],
 }
 
 // The pan of the drums, the volume of the bass, its send and that of the group, and the reverb.
@@ -388,6 +424,17 @@ test('effects that follow another track add up to the mix, and what they follow 
   assert.deepEqual(found.names, ['01 Pad.wav', '02 Bass.wav', '05 Ghost.wav', '06 Hall.wav'])
   assert.deepEqual(found.uneven, [])
   assert.ok(found.error < 1e-5, `${found.error}`)
+  // A role below 0 lets nobody listen to what an effect follows, and that stays so in the files.
+  const secret = plan.slice()
+  const settings = 20 + 6 * 6 + 8 * 6
+  for (let i = 0, at = settings; i < 8; at += plan[20 + 6 * 6 + 6 * i + 4], i++) {
+    const role = 20 + 6 * 6 + 6 * i + 2
+    if (plan[role] < 2) continue
+    secret[role] = -plan[role]
+    secret[at + EFFECT.compressor[1].length - 1] = 1
+  }
+  const hidden = await apart(secret, names)
+  assert.ok(hidden.error < 1e-5 && difference([hidden.mixed], found.mixed) < 1e-5, `${hidden.error}`)
   // The effects do follow it: without it the song sounds different.
   const still = plan.slice()
   still[20 + 6 * 6 + 2] = 0
@@ -415,6 +462,35 @@ test('sends before the fader, returns into returns and track delays add up to th
   }
 })
 
+test('effects played by the notes of a track or the chords of the song sound as in the mix', async () => {
+  const resonators = (role) => [27, RESONATORS, role]
+  for (const role of [2 + 2 * 2, 1024 + 2 + 2 * 2, 3]) {
+    // Three tracks: noise from one goes through the resonators, and the third has the notes. C, E, G, then A, C, E.
+    const plan = planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+      devices: [[0, ...resonators(role)], [1, ...resonators(role)], [2, ...SYNTH]],
+      notes: [[2, 0.1, 0.6, 60], [2, 0.1, 0.6, 64], [2, 0.7, 1.2, 69]],
+      lanes: role === 3 ? [[0, 3, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]] : [],
+    })
+    const found = await apart(plan, ['Pad', 'Bass', 'Keys'])
+    assert.equal(found.names.length, 3)
+    assert.ok(found.error < 1e-5, `role ${role}: ${found.error}`)
+    // They are played: without notes it sounds different.
+    const still = plan.slice()
+    for (const i of [0, 1]) still[20 + 3 * 6 + i * 6 + 2] = 0
+    assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01, `role ${role}`)
+  }
+})
+
+test('an effect played by the chords of the song is exported while the first track is marked Listen first', async () => {
+  const plan = planOf([track(1), track(2)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+    devices: [[1, 27, RESONATORS, 3]],
+    lanes: [[0, 2, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]],
+  })
+  const found = await apart(withoutTracks(plan, [1]), ['Pad', 'Bass'])
+  assert.deepEqual(found.names, ['02 Bass.wav'])
+  assert.ok(found.error < 1e-5, `${found.error}`)
+})
+
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
   const names = ['All', 'Band', 'Pad', 'Bass', 'Kick']
   const song = (key, listen = 0) => planOf(
@@ -436,6 +512,33 @@ test('a group that follows one track adds up, and one that follows a group insid
   }
   const { stems, mixed } = await apart(song(1), names, { groups: true })
   assert.ok(difference([stems[0], stems[4]], mixed) < 1e-5)
+})
+
+test('a stem has the effects in the branches of a Split, also one that follows another track', async () => {
+  // A limiter in the lower branch, and in the upper one a compressor that follows the bass.
+  const song = (branch) => planOf([track(1), track(2)], [clip(0, 1, 0, 2), clip(1, 2, 0.5, 1)],
+    { devices: [[0, ...EFFECT.split], [0, ...EFFECT.limiter, branch], [0, ...EFFECT.compressor, 2 * branch + 4]] })
+  const { stems, mixed, error } = await apart(song(65536), ['Pad', 'Bass'])
+  const { mixed: inARow } = await apart(song(0), ['Pad', 'Bass'])
+  assert.equal(stems.length, 2)
+  assert.ok(error < 1e-5, `${error}`)
+  assert.ok(difference([inARow], mixed) > 0.01)
+})
+
+test('an effect in a branch of a Split is played by the same notes in a stem as in the mix', async () => {
+  const branch = 65536
+  for (const role of [1024 + 2 + 2 * 2, 3]) {
+    const plan = planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+      devices: [[1, ...EFFECT.split], [1, 27, RESONATORS, branch + role], [2, ...SYNTH]],
+      notes: [[2, 0.1, 0.6, 60], [2, 0.7, 1.2, 69]],
+      lanes: role === 3 ? [[0, 3, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]] : [],
+    })
+    const { mixed, error } = await apart(plan, ['Pad', 'Bass', 'Keys'])
+    assert.ok(error < 1e-5, `role ${role}: ${error}`)
+    const still = plan.slice()
+    still[20 + 3 * 6 + 6 + 2] = branch
+    assert.ok(difference([mixed], mix(still, 0.2, mixed[0].length)) > 0.01, `role ${role}`)
+  }
 })
 
 test('plugins on groups, returns and the main track are in the files that can hold them', async () => {
@@ -592,4 +695,65 @@ test('wheels in the notes and lines in the clips are in the files as they are in
   const { stems, names } = await run({ plan: song([...wheels, ...lines]), saved: savedOf('Song', ['Drums', 'Keys', 'Bass']), bits: 32, range: [0, 2] })
   assert.equal(names.length, 3)
   assert.ok(difference(stems, whole) < 1e-6)
+})
+
+test('with Main bypassed the files are the mix, and the chains of a rack are in the files of its tracks', async () => {
+  const n = 8
+  // The group plays to Main only through the two chains of its rack and their sum, which sends to the hall as Pad does.
+  const onGroup = (main, onMain) => planOf(
+    [track(1, { kind: 1, gain: 0 }), track(2, { out: 0 }), track(3, { out: 0, pan: 0.3 }), track(4),
+      track(5, { kind: 2, gain: 0 }), track(6, { kind: 2, gain: 0 }), track(7, { kind: 2, gain: 0.7 }), track(8, { kind: 2 })],
+    [clip(1, 1, 0, 2), clip(2, 2, 0.3, 1), clip(3, 3, 0, 1.5)],
+    {
+      main,
+      devices: [[4, ...EFFECT.equaliser], [5, ...EFFECT.delay], [7, ...EFFECT.reverb], ...onMain],
+      sends: [[0, 4 + n, 1], [0, 5 + n, 1], [3, 7, 0.5], [4, 6 + n, 0.5], [5, 6 + n, 0.25], [6, 7, 0.4]],
+      lanes: [[2, 3, 0, 0.2, 0.5, 1.2, 0.1]],
+    },
+  )
+  // A rack on Main: the group of all tracks and the hall both feed its chains.
+  const onMain = planOf(
+    [track(1, { kind: 1, gain: 0 }), track(2, { out: 0 }), track(3, { out: 0 }), track(4, { kind: 2, gain: 0 }), track(5, { kind: 2, gain: 0 }),
+      track(6, { kind: 2, gain: 0 }), track(7, { kind: 2, gain: 0 }), track(8, { kind: 2 })],
+    [clip(1, 1, 0, 2), clip(2, 3, 0, 1.5)],
+    {
+      devices: [[3, ...EFFECT.reverb], [5, ...EFFECT.equaliser], [6, ...EFFECT.delay]],
+      sends: [[0, 4 + n, 1], [1, 3, 0.5], [3, 4 + n, 0.7], [4, 5 + n, 1], [4, 6 + n, 1], [5, 7 + n, 0.5], [6, 7 + n, 0.4]],
+      lanes: [[2, 2, 0, 0.2, 0.5, 1.2, 0.1]],
+    },
+  )
+  const songs = [
+    [onGroup(0.5, [[8, ...EFFECT.equaliser]]), onGroup(1, []), ['Band', 'Drums', 'Bass', 'Pad', 'Low', 'High', 'Sum', 'Hall'], ['02 Drums.wav', '03 Bass.wav', '04 Pad.wav', '08 Hall.wav']],
+    [onMain, onMain, ['All', 'Drums', 'Pad', 'Hall', 'In', 'Low', 'High', 'Sum'], ['02 Drums.wav', '03 Pad.wav', '04 Hall.wav']],
+  ]
+  for (const [plan, bypassed, titles, files] of songs) {
+    const song = { plan, saved: savedOf('Rack', titles), bits: 32, range: [0.2, 1.4] }
+    const { stems, names, note, uneven } = await run(song)
+    assert.deepEqual([names, uneven], [files, []])
+    for (const [i, stem] of stems.entries()) assert.ok(peakOf(stem) > 0.01, names[i])
+    assert.ok(difference(stems, mix(bypassed, 0.2, Math.round(1.2 * RATE))) < 1e-5)
+    assert.match(note, /chains of a rack, are in its files: .*"Low", "High"/)
+    const plain = await run({ ...song, effects: false })
+    for (const [i, stem] of plain.stems.entries()) assert.ok(peakOf(stem) > 0.01, plain.names[i])
+  }
+})
+
+test('the text file names the tracks that are heard only in the plugins of a rack', async () => {
+  // Drums and Bass reach Main only through Sum, whose finished sound stands for them. Pad also sends there.
+  const plan = planOf(
+    [track(1, { gain: 0 }), track(2, { gain: 0 }), track(3), track(4, { kind: 2 })],
+    [clip(0, 1, 0, 1), clip(1, 2, 0, 1), clip(2, 3, 0, 1), clip(3, FIRST_RENDER, 0, 1)],
+    { sends: [[0, 3 + 4, 1], [1, 3 + 4, 1], [2, 3, 0.5]] },
+  )
+  const { stems, note } = await run({ plan, saved: savedOf('Rack', ['Drums', 'Bass', 'Pad', 'Sum']), bits: 32, range: [0, 1] })
+  assert.deepEqual(stems.map((stem) => peakOf(stem) > 0.01), [false, false, true, true])
+  assert.match(note, /^"Drums", "Bass": silent in their own files\. .*the return "Sum"/m)
+})
+
+test('a chain that squeezes several tracks together is named', async () => {
+  const plan = planOf([track(1, { gain: 0 }), track(2, { gain: 0 }), track(3, { kind: 2 })], [clip(0, 1, 0, 1), clip(1, 2, 0, 1)], {
+    devices: [[2, ...EFFECT.compressor]], sends: [[0, 5, 1], [1, 5, 1]],
+  })
+  const { names, uneven } = await run({ plan, saved: savedOf('Squeezed', ['A', 'B', 'Glue']), range: [0, 1] })
+  assert.deepEqual([names, uneven], [['01 A.wav', '02 B.wav'], ['Glue']])
 })

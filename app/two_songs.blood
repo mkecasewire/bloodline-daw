@@ -1,0 +1,451 @@
+/// "Voice over other music…": the voice of one song over the music of another, in the tempo and the key of the music. The host takes
+/// the songs apart and listens to them (`web/two-songs.js`); this chooses pitch, tempo and start and lays the parts out in two groups.
+namespace app
+
+/// Choose a file for a side, listen, keep.
+@derive(Copy)
+pub enum TwoSongsMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Another file for the voice (0) or the music (1).
+    Choose { side: u32 }
+    Swap
+    Begin
+    /// Plays the song with the voice at one of the proposed starts, or stops it.
+    Hear { start: u64 }
+    Keep
+}
+
+/// Where a song comes from: a clip, or a file that the host holds under a number.
+pub struct SongSide { name: str = "", clip: u32 = 0, file: u32 = 0 }
+
+/// What the host heard in one of the songs. `first` is the second its first bar begins on, `tonic` -1 without a clear key. `levels`
+/// has a row for each part, the voice or drums, bass and the rest, with how loud each beat from `first` on is. `before` has the beats
+/// of the first part before that, of which the earliest may be cut off.
+@derive(std.Json)
+pub struct HeardSong { pub bpm: f64, pub beats: u32, pub first: f64, pub loose: bool, pub tonic: i32, pub minor: bool, pub before: Vec<f64>, pub levels: Vec<Vec<f64>> }
+
+@derive(std.Json)
+priv struct HeardSongs { voice: HeardSong, music: HeardSong }
+
+/// How the voice goes over the music. `lead` is how many beats of the song it begins after the first beat of a part, below 0 before it.
+pub struct VoicePlan {
+    /// What its recording counts as, which may be twice or half of what was heard.
+    pub tempo: f64
+    pub pitch: f64
+    pub gain: f64
+    pub lead: f64
+    /// Seconds of its recording.
+    pub offset: f64
+    pub dur: f64
+    /// Bars of the music, the best first.
+    pub starts: Vec<u64>
+}
+
+@derive(Copy, Eq)
+priv enum TwoSongsStage { Choosing, Working, Ready }
+
+/// The panel. Nothing of it is saved.
+pub struct TwoSongs {
+    sides: [SongSide; 2] = [SongSide {}, SongSide {}]
+    stage: TwoSongsStage = .Choosing
+    progress: f64 = 0.0
+    voice: Option<HeardSong> = .None
+    music: Option<HeardSong> = .None
+    plan: Option<VoicePlan> = .None
+    /// The recordings: voice, drums, bass and the rest. The host leaves them out of what it saves, and drops them unless they are kept.
+    made: Vec<u32> = []
+    start: u64 = 0
+    /// The song holds the parts in a gesture that is always taken back.
+    trial: bool = false
+}
+
+/// Asks the host to stop at 0, for a file for the voice at 1 and for the music at 2, and to take the songs apart at 3.
+priv const TWO_SONGS: u32 = 395
+priv const TWO_SONGS_W: f64 = 440.0
+priv const TWO_SONGS_H: f64 = 330.0
+priv const SONG_PARTS: [str; 3] = ["Drums", "Bass", "Rest"]
+// A beat with less than this share of the loud beats has only what leaked into the voice.
+priv const SUNG: f64 = 0.2
+// The voice against the music, as loudness.
+priv const VOICE_SHARE: f64 = 0.8
+priv const MOST_BEATS_HEARD: u64 = 100_000
+
+// Choosing
+
+priv fn heard_well(x: HeardSong, rows: u64) -> bool {
+    x.bpm >= session.MIN_BPM && x.bpm <= session.MAX_BPM && x.beats >= 1 && x.beats <= 16 && x.first >= 0.0 && x.first < 100_000.0 && x.tonic >= -1 && x.tonic <= 11
+        && x.before.len() <= 16 && x.before.view_of().all({ v => v >= 0.0 && v < 1000.0 }) && x.levels.len() == rows && x.levels.view_of().all({ row => !row.is_empty() && row.len() == x.levels[0].len() && row.len() <= MOST_BEATS_HEARD
+            && row.view_of().all({ v => v >= 0.0 && v < 1000.0 }) })
+}
+
+// The loud beats, by the level that nine of ten do not reach.
+priv fn loud_level(row: [f64]) -> f64 {
+    let sorted = row.to_vec()
+    sorted.sort_by { a, b => a.cmp(b) }
+    sorted[sorted.len() * 9 / 10]
+}
+
+// The mean level of a part in some bars, 0 outside the song.
+priv fn bars_level(row: [f64], beats: u64, from: u64, to: u64) -> f64 {
+    let sum = 0.0f64
+    for i in from * beats..std.num.min(to * beats, row.len()) { sum += row[i] }
+    if to > from { sum / ((to - from) * beats).to_f64() } else { 0.0 }
+}
+
+/// The bars of the music on which the voice may begin, up to three, the best first. A part begins where drums, bass and the rest change
+/// most, more likely after eight bars than after four, and the voice should not outlast the music. `needed` is how many bars it sings,
+/// and `early` whether it begins before the bar, so that the first one is no place for it.
+pub fn voice_starts(music: HeardSong, needed: f64, early: bool) -> Vec<u64> {
+    let beats = music.beats.to_u64()
+    let bars = std.num.max(1, music.levels[0].len() / beats)
+    let step: u64 = if bars >= 12 { 4 } else if bars >= 6 { 2 } else { 1 }
+    let tops = [std.f64.max(loud_level(row), 0.000001) for row in music.levels]
+    let found: Vec<(f64, u64)> = []
+    let bar: u64 = if early { step } else { 0 }
+    while bar < bars {
+        let change = 0.0f64
+        if bar > 0 {
+            for i in 0..music.levels.len() {
+                let row = music.levels[i].view_of()
+                change += (bars_level(row, beats, bar, bar + step) - bars_level(row, beats, bar - step, bar)).abs() / tops[i]
+            }
+        }
+        let room = std.f64.min(1.0, (bars - bar).to_f64() / std.f64.max(1.0, needed))
+        found.push((change + if bar % (2 * step) == 0 { 0.1 } else { 0.0 } + 0.5 * room, bar))
+        bar += step
+    }
+    // A voice that begins before the only bar comes after it.
+    if found.is_empty() { found.push((0.0, bar)) }
+    found.sort_by { a, b => b.0.cmp(a.0) }
+    [found[i].1 for i in 0..std.num.min(3, found.len())]
+}
+
+/// Chooses pitch, tempo, level and starts for the voice. `long` is how many seconds its recording has. None if nobody sings.
+pub fn plan_voice(voice: HeardSong, music: HeardSong, long: f64) -> Option<VoicePlan> {
+    if !heard_well(voice, 1) || !heard_well(music, 3) { return .None }
+    let loud = loud_level(voice.levels[0])
+    if loud < 0.0001 { return .None }
+    let row = voice.before.clone()
+    for v in voice.levels[0] { row.push(v) }
+    // Beats count from the first bar, so what is sung before it has numbers below 0.
+    let early = voice.before.len().to_i64()
+    let sung = [i for i in 0..row.len() if row[i] > SUNG * loud]
+    let (from, to) = (sung[0].to_i64() - early, sung[sung.len() - 1].to_i64() + 1 - early)
+    // A song may be counted twice as fast or half as fast as another.
+    let times = 1.0f64
+    for t in [2.0f64, 0.5] {
+        if std.f64.ln(music.bpm / (voice.bpm * t)).abs() < std.f64.ln(music.bpm / (voice.bpm * times)).abs() && voice.bpm * t >= session.MIN_BPM && voice.bpm * t <= session.MAX_BPM { times = t }
+    }
+    // What is sung in the second half of a bar leads into the next one.
+    let beats = voice.beats.to_i64()
+    let within = if from < 0 { from } else { from % beats }
+    let second = 60.0 / voice.bpm
+    let offset = std.f64.max(0.0, voice.first + from.to_f64() * second)
+    // The beat with which the recording begins may be cut off.
+    let cut = (offset - voice.first) / second - from.to_f64()
+    let lead = (if within * 2 > beats { within - beats } else { within }).to_f64() + cut
+    let dur = std.f64.min(long, voice.first + to.to_f64() * second) - offset
+    if dur < session.MIN_CLIP_S { return .None }
+    let pitch = if voice.tonic < 0 || music.tonic < 0 { 0.0 } else {
+        fit_shift(FileKey { tonic: voice.tonic.to_u32(), minor: .Some(voice.minor), sure: true }, session.SongKey { tonic: music.tonic.to_u32(), scale: if music.minor { 1 } else { 0 } }).to_f64()
+    }
+    let sings = 0.0f64
+    for i in sung { sings += row[i] * row[i] / sung.len().to_f64() }
+    let plays = 0.0f64
+    for part in music.levels { for v in part { plays += v * v / part.len().to_f64() } }
+    .Some(VoicePlan {
+        tempo: voice.bpm * times, pitch, offset, dur, lead: lead * times
+        gain: if plays > 0.0 { std.f64.clamp(VOICE_SHARE * std.f64.sqrt(plays / sings), 0.25, 4.0) } else { 1.0 }
+        starts: voice_starts(music, (to - from).to_f64() * times / music.beats.to_f64(), lead < 0.0)
+    })
+}
+
+// The panel
+
+/// Whether the song holds the parts only to listen to them.
+pub fn Model.trying_two_songs(m: Model) -> bool { m.two_songs.trial && m.menu is .TwoSongs && m.song.practising() }
+
+/// Takes parts that are being tried out of the song before anything else happens. True if the message only had to stop them.
+pub fn Model.end_two_songs(mut m: Model, msg: Msg) -> bool {
+    if !m.two_songs.trial || msg is .TwoSongs { .. } | .Hover { .. } { return false }
+    quiet_two_songs(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_two_songs(mut m: Model) {
+    if !m.two_songs.trial { return }
+    m.two_songs.trial = false
+    if m.song.practising() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+// Escape and a click outside end the panel, and an import may have closed the gesture.
+fn Model.check_two_songs(mut m: Model) {
+    if m.two_songs.trial && !m.trying_two_songs() { quiet_two_songs(mut m) }
+    if !(m.menu is .TwoSongs) { m.forget_two_songs() }
+}
+
+/// Stops the host, which drops the recordings that the song does not use. The chosen songs stay for the next time.
+pub fn Model.forget_two_songs(mut m: Model) {
+    if m.two_songs.stage is .Choosing { return }
+    m.two_songs = TwoSongs { sides: m.two_songs.sides.clone() }
+    m.ask(TWO_SONGS, 0.0)
+    m.stale = true
+}
+
+/// Forgets the clips that were chosen, whose numbers mean other clips in another song. Files stay with the host.
+pub fn Model.forget_song_sides(mut m: Model) {
+    m.forget_two_songs()
+    for i in 0..2u64 { if m.two_songs.sides[i].clip != 0 { m.two_songs.sides[i] = SongSide {} } }
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_two_songs(mut m: Model, msg: TwoSongsMsg) {
+    if msg is .Open {
+        if m.taking() { m.notice = stop_first("put two songs together"); return }
+        // Two selected clips take part at once.
+        let clips = picked_audio_clips(m)
+        if clips.len() == 2 {
+            for i in 0..2u64 { if m.song.clip(clips[i]) is .Some(c) { m.two_songs.sides[i] = SongSide { name: c.name.clone(), clip: c.id } } }
+        }
+        for i in 0..2u64 { if m.two_songs.sides[i].clip != 0 && m.song.clip(m.two_songs.sides[i].clip).is_none() { m.two_songs.sides[i] = SongSide {} } }
+    }
+    // Every message closes the menu, so it opens again here.
+    m.menu = .TwoSongs
+    m.stale = true
+    let choosing = m.two_songs.stage is .Choosing
+    match msg {
+        .Open | .Ignore => ()
+        .Choose { side } => if choosing && side < 2 { m.ask(TWO_SONGS, side.to_f64() + 1.0) }
+        .Swap => if choosing {
+            let first = m.two_songs.sides[0].clone()
+            m.two_songs.sides[0] = m.two_songs.sides[1].clone()
+            m.two_songs.sides[1] = first
+        }
+        .Begin => if choosing && two_songs_chosen(m) {
+            m.two_songs.stage = .Working
+            m.two_songs.progress = 0.0
+            m.ask(TWO_SONGS, 3.0)
+        }
+        .Hear { start } => hear_two_songs(mut m, start)
+        .Keep => keep_two_songs(mut m)
+    }
+}
+
+priv fn SongSide.chosen(x: SongSide) -> bool { x.clip != 0 || x.file != 0 }
+
+priv fn two_songs_chosen(m: Model) -> bool { m.two_songs.sides[0].chosen() && m.two_songs.sides[1].chosen() }
+
+priv fn hear_two_songs(mut m: Model, start: u64) {
+    let same = m.two_songs.trial && m.two_songs.start == start
+    quiet_two_songs(mut m)
+    if same || !(m.two_songs.stage is .Ready) { return }
+    if m.taking() { m.notice = stop_first("listen to this"); return }
+    let count = if m.two_songs.plan is .Some(p) { p.starts.len() } else { 0 }
+    if start >= count { return }
+    m.two_songs.start = start
+    // A gesture that makes the stretched audio while it is open.
+    m.song.begin_practice()
+    m.two_songs.trial = true
+    let .Some((_, at)) = put_two_songs(mut m) else { quiet_two_songs(mut m); no_room_for_two(mut m); return }
+    // A loop over the old song would jump back before the new music. The gesture gives it back.
+    let _ = m.song.set_loop_on(false)
+    let from = std.f64.max(0.0, at - 2.0 * m.bars().at(at))
+    play(mut m, session.beats_to_seconds(from, m.bpm()))
+}
+
+priv fn no_room_for_two(mut m: Model) { m.notice = "There is no room for the parts. A project holds up to ${session.MAX_TRACKS} tracks, and its tempo must suit the clips that are there." }
+
+priv fn keep_two_songs(mut m: Model) {
+    quiet_two_songs(mut m)
+    if !(m.two_songs.stage is .Ready) || m.taking() { return }
+    m.song.begin()
+    let .Some((clips, at)) = put_two_songs(mut m) else { m.song.cancel(); no_room_for_two(mut m); return }
+    m.song.commit()
+    m.menu = .None
+    m.forget_two_songs()
+    m.picked = clips
+    m.mark(at)
+    m.fit()
+    m.notice = "The voice is one clip and can still be moved, tuned and stretched. Ask for permission before you publish other people's songs."
+}
+
+// Puts the music behind all that is there, with the tempo of its own from there on, and the voice over it. Returns the clip of the voice
+// and its beat. None if something does not fit; the caller has a gesture to take back.
+priv fn put_two_songs(mut m: Model) -> Option<(Vec<u32>, f64)> {
+    let x: view TwoSongs = m.two_songs
+    let (made, plan) = (x.made.clone(), x.plan.clone() ?? return .None)
+    let (bpm, beats, first) = if x.music is .Some(h) { (h.bpm, h.beats, h.first) } else { return .None }
+    let (voice_name, music_name, start) = (x.sides[0].name.clone(), x.sides[1].name.clone(), x.start)
+    if made.len() != 4 || start >= plan.starts.len() { return .None }
+    let end = 0.0f64
+    for c in m.song.project().clips { end = std.f64.max(end, c.end(m.bpm())) }
+    let bar = std.f64.ceil(m.bars().bars(end) - 0.001)
+    let from = m.bars().beat_of(bar)
+    if from >= session.MAX_BEATS || !m.song.set_tempo(from, bpm, false) { return .None }
+    if m.bars().at(from) != beats.to_f64() && !m.song.set_signature(bar.to_u32(), beats) { return .None }
+
+    let voices = m.song.add_group("Voice") ?? return .None
+    let voice = m.song.add_track(voice_name) ?? return .None
+    if !m.song.set_track_group(voice, voices) { return .None }
+    let music = m.song.add_group(if music_name == "Voice" { "Music" } else { music_name }) ?? return .None
+    for i in 0..3u64 {
+        let track = m.song.add_track(SONG_PARTS[i]) ?? return .None
+        if !m.song.set_track_group(track, music) { return .None }
+        let long = if m.song.sample(made[i + 1]) is .Some(s) { s.seconds() } else { return .None }
+        let id = m.song.add_clip(track, made[i + 1], from) ?? return .None
+        if !m.song.replace_audio(id, made[i + 1], first, long - first) || !m.song.set_clip_tempo(id, bpm) { return .None }
+        if i == 0 && !m.song.set_clip_mode(id, session.STRETCH_DRUMS) { return .None }
+    }
+    let at = from + (plan.starts[start] * beats.to_u64()).to_f64() + plan.lead
+    let id = m.song.add_clip(voice, made[0], at) ?? return .None
+    if !m.song.replace_audio(id, made[0], plan.offset, plan.dur) || !m.song.set_clip_mode(id, session.STRETCH_VOICE) || !m.song.set_clip_tempo(id, plan.tempo)
+        || !m.song.set_clip_pitch(id, plan.pitch) || !m.song.set_clip_gain(id, plan.gain) || !m.song.set_fade_in(id, 0.01) || !m.song.set_fade_out(id, 0.01) { return .None }
+    .Some(([id], at))
+}
+
+// What the host has to take apart.
+priv fn two_songs_request(m: Model) -> str {
+    if !(m.menu is .TwoSongs) || !(m.two_songs.stage is .Working) { return "" }
+    let (voice, music) = (m.two_songs.sides[0].clone(), m.two_songs.sides[1].clone())
+    "{\"clips\":[${voice.clip},${music.clip}],\"files\":[${voice.file},${music.file}],\"tempos\":[${known_tempo(m, voice.clip)},${known_tempo(m, music.clip)}]}"
+}
+
+// The tempo of a clip's recording as the clip or its file says, 0 without one.
+priv fn known_tempo(m: Model, clip: u32) -> f64 {
+    let .Some(c) = m.song.clip(clip) else { return 0.0 }
+    if c.tempo > 0.0 { c.tempo } else if m.song.sample(c.sample) is .Some(s) { s.bpm } else { 0.0 }
+}
+
+priv fn choose_song_file(mut m: Model, side: u32, file: u32, name: str) -> bool {
+    if side > 1 || file == 0 || !(m.menu is .TwoSongs) || !(m.two_songs.stage is .Choosing) { return false }
+    m.two_songs.sides[side.to_u64()] = SongSide { name: name.clone(), file }
+    m.stale = true
+    true
+}
+
+priv fn take_two_songs(mut m: Model, progress: f64, samples: [u32], json: [u8]) -> bool {
+    if !(m.menu is .TwoSongs) || !(m.two_songs.stage is .Working) || !(progress <= 1.0) { return false }
+    m.stale = true
+    if progress < 0.0 { m.two_songs = TwoSongs { sides: m.two_songs.sides.clone() }; return true }
+    if progress < 1.0 { m.two_songs.progress = progress; return true }
+    if samples.len() != 4 { return false }
+    for i in 0..4u64 {
+        if samples[0..i].any({ x => x == samples[i] }) || !(m.song.sample(samples[i]) is .Some(s) && s.complete()) { return false }
+    }
+    let heard = std.json.decode_bytes<HeardSongs>(json) catch { std.json.Bad { .. } => return false }
+    let long = [if m.song.sample(id) is .Some(s) { s.seconds() } else { 0.0 } for id in samples]
+    let .Some(p) = plan_voice(heard.voice, heard.music, long[0]) else { return false }
+    if long[1..].any({ x => heard.music.first >= x - session.MIN_CLIP_S }) { return false }
+    m.two_songs.plan = .Some(p)
+    m.two_songs.voice = .Some(heard.voice.clone())
+    m.two_songs.music = .Some(heard.music.clone())
+    m.two_songs.made = samples.to_vec()
+    m.two_songs.start = 0
+    m.two_songs.stage = .Ready
+    true
+}
+
+priv fn heard_text(x: HeardSong) -> str {
+    "${if x.tonic < 0 { "no clear key" } else { FileKey { tonic: x.tonic.to_u32(), minor: .Some(x.minor), sure: true }.words() }}, ${short_number(x.bpm, 1)} bpm"
+}
+
+priv fn song_side(mut v: ui.View<Msg>, side: u32, about: str, x: SongSide, choosing: bool, heard: Option<HeardSong>) {
+    v.row("side-$side", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.text_box("about", about, px(80.0), px(16.0), label)
+        let shown = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+        let name = if x.name.is_empty() { "Nothing chosen" } else { x.name.clone() }
+        v.text_box("name", name, px(if choosing { 200.0 } else { 160.0 }), px(16.0), shown)
+        if choosing { value_button(mut v, "choose", "Choose a file for the ${if side == 0 { "voice" } else { "music" }}…", "Choose file…", .Plain, 96.0, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.TwoSongs { msg: .Choose { side } }) }
+        if heard is .Some(h) { v.text_box("heard", heard_text(h), px(140.0), px(16.0), label) }
+    }
+}
+
+priv fn two_songs_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view TwoSongs = m.two_songs
+    let choosing = x.stage is .Choosing
+    let ready = x.stage is .Ready
+    panel(mut v, m, std.f64.floor((m.w - TWO_SONGS_W) / 2.0), std.f64.floor((m.h - TWO_SONGS_H) / 2.0), TWO_SONGS_W, TWO_SONGS_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.TwoSongs { msg: .Ignore })
+            v.decorative()
+            v.col("two songs", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Voice over other music", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                song_side(mut v, 0, "Voice from", x.sides[0], choosing, x.voice)
+                song_side(mut v, 1, "Music from", x.sides[1], choosing, x.music)
+                if choosing {
+                    v.row("swap", ui.Box { h: px(24.0) }) { mut v => button(mut v, "swap", "Swap the two", .Plain, 96.0, 24.0, false, Msg.TwoSongs { msg: .Swap }) }
+                    line(mut v, "how", "Or select two clips first, and then open this.", 11.0, 0, DIM_TEXT)
+                    line(mut v, "leaks", "Both songs are split. Other sounds can leak into the voice.", 11.0, 0, DIM_TEXT)
+                } else if x.plan is .Some(p) {
+                    let moved = if p.pitch == 0.0 { "keeps its pitch" } else { "moves ${moved_by(p.pitch)} semitones" }
+                    line(mut v, "plan", "The voice $moved and goes from ${short_number(p.tempo, 1)} to ${if x.music is .Some(h) { short_number(h.bpm, 1) } else { "" }} bpm.", 12.0, 0, TEXT)
+                    line(mut v, "starts", "It can begin here. Click to listen, and again to stop.", 11.0, 0, DIM_TEXT)
+                    v.row("hear", ui.Box { h: px(28.0), gap: 8.0 }) { mut v =>
+                        for i in 0..p.starts.len() {
+                            let name = "${if i == 0 { "Best: bar" } else { "Bar" }} ${p.starts[i] + 1}"
+                            button(mut v, "start-$i", name, if x.start == i { .On } else { .Plain }, 104.0, 26.0, false, Msg.TwoSongs { msg: .Hear { start: i } })
+                        }
+                    }
+                    let loose = (x.voice is .Some(h) && h.loose) || (x.music is .Some(h) && h.loose)
+                    let odd = x.voice is .Some(a) && x.music is .Some(b) && a.beats != b.beats
+                    let status = if odd { "The two songs count different bars, so the voice may not lie on the beat." }
+                        else if loose { "The tempo of one song moves, so the two may drift apart." }
+                        else if x.trial { "Listening. The voice sounds right once it has been stretched." } else { "" }
+                    if !status.is_empty() { line(mut v, "status", status, 11.0, 0, TEXT) }
+                } else {
+                    line(mut v, "progress", "Taking the songs apart… ${(x.progress * 100.0).to_u32()}%", 12.0, 0, TEXT)
+                    line(mut v, "wait", "This can take some minutes.", 11.0, 0, DIM_TEXT)
+                }
+                v.space()
+                line(mut v, "rights", "You need permission to publish other people's songs.", 11.0, 0, DIM_TEXT)
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    if choosing {
+                        let chosen = two_songs_chosen(m)
+                        button(mut v, "begin", "Put together", if chosen { .On } else { .Off }, 110.0, 26.0, false, Msg.TwoSongs { msg: .Begin })
+                        if !chosen { v.describe(ui.DISABLED, "") }
+                    } else {
+                        button(mut v, "keep", "Add to the song", if ready { .On } else { .Off }, 110.0, 26.0, false, Msg.TwoSongs { msg: .Keep })
+                        if !ready { v.describe(ui.DISABLED, "") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Writes what to take apart as JSON: `clips` and `files` of the voice and of the music, 0 for the one that it is not, and the `tempos`
+/// that the clips know, 0 for none. Returns the bytes needed, 0 unless the panel waits for it.
+@export("app_two_songs_request")
+pub fn app_two_songs_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = two_songs_request(s.model)
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+/// Puts a file that the host holds under a number on the side of the voice (0) or of the music (1). False if the panel does not ask.
+@export("app_two_songs_file")
+pub fn app_two_songs_file(handle: u64, side: u32, file: u32, name: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    choose_song_file(mut s.model, side, file, text)
+}
+
+/// Takes the progress from 0 to 1, or below 0 that it failed. With 1 come the samples of the voice, drums, bass and rest, and what was
+/// heard, `HeardSongs` as JSON. False if the panel does not wait for that or cannot use it; the samples are then not used.
+@export("app_two_songs")
+pub fn app_two_songs(handle: u64, progress: f64, samples: [u32], heard: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_two_songs(mut s.model, progress, samples, heard)
+}

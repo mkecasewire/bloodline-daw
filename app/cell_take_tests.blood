@@ -85,6 +85,24 @@ test "notes are added to a cell in each round, heard before they are stored, and
     assert cell_asks(mut r) == [2.0] && r.m.cell_done() && r.m.song.clip_notes(id) is .Some(all) && all.len() == 1
 }
 
+test "the round button ends adding notes also when one was played before a note that is there" {
+    let r = armed_grid()
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.song.set_cell_notes(at.row, at.track, "Riff", 4.0, [notes.Note { start: 3.0, length: 1.0, pitch: 40, velocity: 1.0 }]) ?? 0
+    r.m.transport(1.0, true)
+    r.m.record_cell(0)
+    assert r.m.cell_began(false)
+    play_key(mut r, 0.2, 0.4, 50)
+    assert r.m.added_notes() is .Some((clip, xs)) && clip == id && xs.len() == 2
+    let now = r.m.song.revision()
+    r.redraw()
+    assert r.m.song.revision() == now
+    let _ = cell_asks(mut r)
+    let (x, y) = go(0.0, 0.0)
+    r.click(0, x, y)
+    assert cell_asks(mut r) == [1.0]
+}
+
 test "recordings of two tracks go into one row, sound never replaces a cell, and a fixed length is told" {
     let r = stage()
     let sample = r.m.song.samples()[0].id
@@ -196,4 +214,20 @@ test "a growing recording is shortened to the chosen bar before the last piece" 
     assert r.m.song.resize_recording(id, 96000) && !r.m.song.resize_recording(id, 24000)
     assert r.m.song.resize_recording(id, 48000) && r.m.song.feed_sample(id, piece, piece)
     assert !r.m.song.resize_recording(id, 96000)
+}
+
+test "Escape in the grid closes the keys, but first takes back a recording that waits" {
+    let r = armed_grid()
+    r.m.use_keys(true)
+    let (x, y) = body(0.0, 0.0)
+    r.click(0, x, y)
+    assert r.m.live_play.on
+    r.key(0, 27.0)
+    assert !r.m.live_play.on && r.m.launch.open
+    r.m.use_keys(true)
+    let _ = cell_asks(mut r)
+    let (gx, gy) = go(0.0, 0.0)
+    r.click(0, gx, gy)
+    r.key(0, 27.0)
+    assert cell_asks(mut r) == [0.0, 2.0] && r.m.live_play.on
 }

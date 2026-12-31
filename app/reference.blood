@@ -53,7 +53,7 @@ priv fn reference_switch_arg(m: Model) -> f64 {
     let now = m.playhead()
     let next = m.bars().beat_of(std.f64.floor(m.bars().bars(now)) + 1.0)
     let p = m.song.project()
-    if p.loop_on && now < p.loop_end { next = std.f64.min(next, p.loop_end) }
+    if m.song.loops() && now < p.loop_end { next = std.f64.min(next, p.loop_end) }
     1000.0 + std.f64.round(1000.0 * std.f64.max(0.0, session.beats_to_seconds(next, m.bpm()) - m.position()))
 }
 

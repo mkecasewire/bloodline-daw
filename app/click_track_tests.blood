@@ -1,0 +1,185 @@
+/// The click for the band: on which frames it falls, what is said when, and that no mix gets it.
+namespace app;
+
+// A song of 4/4 that becomes 7/8 in bar 4, on beat 16, and slides from 120 to 90 from beat 16 to beat 30.
+priv fn cue_song() -> Rig {
+    let r = Rig.new()
+    let c = r.m.song.project().clips[0].clone()
+    for at in [16.0f64, 28.0, 36.0] { assert r.m.song.add_clip(c.track, c.sample, at).is_some() }
+    assert r.m.song.put_signature(session.Signature { bar: 4, beats: 7, value: 8 })
+    assert r.m.song.set_tempo(16.0, 120.0, false) && r.m.song.set_tempo(30.0, 90.0, true)
+    assert r.m.song.add_marker(0.0, "Intro").is_some() && r.m.song.add_marker(16.0, "Verse 1").is_some() && r.m.song.add_marker(23.0, "Pre-chorus").is_some()
+    r
+}
+
+// Where each sound begins that is not a word.
+priv fn click_places(t: BandTrack) -> Vec<u64> { [e.at for e in t.events if e.sound < 3] }
+
+test "every click is on the frame of its beat through a change of the signature and a slide of the tempo" {
+    let r = cue_song()
+    r.m.on_band(.Open)
+    let rate: f64 = 48000.0
+    let .Some(made) = r.m.band_track(rate) else { assert false; return }
+    // The count-in is one bar at 120.
+    assert made.lead == 96000
+    let places = click_places(made)
+    // 4 of the count-in, 16 quarters, then eighths to the end.
+    let long = r.m.band_length()
+    assert places.len() == 20 + std.f64.ceil((long - 16.0) * 2.0 - 0.0001).to_u64()
+    for i in 0..places.len() {
+        let beat = if i < 20 { i.to_f64() - 4.0 } else { 16.0 + (i - 20).to_f64() * 0.5 }
+        // Worked out here from the slide: the tempo falls by 30 over 14 beats.
+        let x = std.f64.min(beat, 30.0) - 16.0
+        let second = if beat <= 16.0 { beat * 0.5 } else { 8.0 + 60.0 / (-30.0 / 14.0) * std.f64.ln(1.0 - 30.0 / 14.0 * x / 120.0) + std.f64.max(0.0, beat - 30.0) * 60.0 / 90.0 }
+        assert (places[i].to_f64() - 96000.0 - second * rate).abs() <= 0.51
+    }
+    // The first sample that is not silent is the second of the click, for a sine begins with 0.
+    let heard: [f32; 96] = [0.0; 96]
+    r.m.band.say = .Nothing
+    let .Some(plain) = r.m.band_track(rate) else { assert false; return }
+    plain.write(places[25] - 48, mut heard[..])
+    assert heard[..49].all({ x => x == 0.0 }) && heard[49] > 0.001
+}
+
+test "names come one bar before their part, and counts follow them" {
+    let r = cue_song()
+    let words = [c for c in r.m.band_cues(1, 30.0) if c.word]
+    let text = std.text.join(["${short_number(c.beat, 1)} ${if c.what.to_u64() < CUE_WORDS.len { CUE_WORDS[c.what.to_u64()] } else { "?" }}" for c in words], ", ")
+    // The bar before the 7/8 has four beats. The pre-chorus comes two bars of 3.5 beats after the verse.
+    assert text == "-4 intro, -3 two, -2 three, -1 four, 12 verse, 13 two, 14 three, 15 four, 19.5 ?, 20 two, 20.5 three, 21 four, 21.5 five, 22 six, 22.5 seven"
+    r.m.band.say = .Names
+    assert [c.beat for c in r.m.band_cues(0, 30.0) if c.word] == [12.0, 19.5]
+    r.m.band.say = .Nothing
+    assert ![c for c in r.m.band_cues(2, 30.0)].view_of().any({ c => c.word })
+}
+
+test "every beat of a word is on its frame, and words never overlap" {
+    let r = cue_song()
+    r.m.on_band(.Say { what: .Always })
+    let .Some(made) = r.m.band_track(48000.0) else { assert false; return }
+    let said = [e for e in made.events if e.sound >= 3]
+    let cues = [c for c in r.m.band_cues(1, r.m.band_length()) if c.word]
+    assert said.len() == cues.len() && said.len() > 40
+    for i in 1..said.len() {
+        assert said[i - 1].at + said[i - 1].frames <= said[i].at
+        // The consonants before the vowel take 0.13 s at most.
+        let beat = made.lead.to_f64() + r.m.band_frame(cues[i].beat, 48000.0)
+        assert said[i].at.to_f64() <= beat && beat - said[i].at.to_f64() < 0.13 * 48000.0
+    }
+    // "One" has none, so that it begins exactly there.
+    let one = [i for i in 1..cues.len() if cues[i].what == 0]
+    assert !one.is_empty() && said[one[0]].at.to_f64() == made.lead.to_f64() + r.m.band_frame(cues[one[0]].beat, 48000.0)
+}
+
+// What is counted in the first bar.
+priv fn cue_counts(mut r: Rig, sign: session.Signature, bpm: f64) -> Vec<(f64, u32)> {
+    assert r.m.song.put_signature(sign) && r.m.song.set_bpm(bpm)
+    [(c.beat, c.what) for c in r.m.band_cues(0, sign.long()) if c.word]
+}
+
+test "bars of many notes and fast ones are counted by their groups" {
+    let r = Rig.new()
+    r.m.on_band(.Say { what: .Always })
+    assert cue_counts(mut r, session.Signature { bar: 0, beats: 12, value: 8 }, 100.0) == [(0.0, 0u32), (1.5, 1), (3.0, 2), (4.5, 3)]
+    assert cue_counts(mut r, session.Signature { bar: 0, beats: 7, value: 8 }, 180.0) == [(0.0, 0u32), (1.0, 1), (2.0, 2)]
+    assert cue_counts(mut r, session.Signature { bar: 0, beats: 7, value: 8 }, 100.0).len() == 7
+}
+
+test "names of parts become words only where they say what comes" {
+    for (name, word) in [("Verse 2", 9u32), ("LAST CHORUS", 10), ("Refrein", 10), ("Guitar solo", 13), ("Outro", 14), ("Breakdown", 12), ("Couplet 1", 9)] { assert band_name(name) == .Some(word) }
+    for name in ["Pre-chorus", "Drop", "", "Verse or chorus", "Converse", "Ünd"] { assert band_name(name).is_none() }
+}
+
+test "each word is loud enough, ends, and differs from the others at every rate" {
+    for rate in [8000.0f64, 44100.0, 192000.0] {
+        for i in 0..CUE_WORDS.len {
+            let word = band_word(i, rate, 0.6)
+            let peak: f32 = 0.0
+            for x in word.sound { assert x.is_finite(); peak = std.f32.max(peak, x.abs()) }
+            assert peak > 0.49 && peak < 0.51 && word.lead < word.sound.len() && word.sound.len().to_f64() < 0.4 * rate
+        }
+    }
+}
+
+// A silent recording of this name.
+priv fn cue_sound(mut r: Rig, name: str) -> u32 {
+    let id = r.m.song.begin_sample(name, 48000.0, 1, 4800) ?? 0
+    let quiet = Vec.filled<f32>(4800, 0.0)
+    assert r.m.song.feed_sample(id, quiet, quiet)
+    id
+}
+
+test "the click goes on a muted track, takes the place of an older one, and no mix may have it" {
+    let r = Rig.new()
+    r.redraw()
+    let before = r.m.song.project().tracks.len()
+    let long = r.m.song.project().length()
+    r.m.on_band(.Open)
+    r.redraw()
+    r.click_on(0, "A track in the song")
+    r.click_on(0, "Make the click")
+    assert r.m.band.run is .Running && r.m.effects.view_of().any({ e => e.0 == 314 && e.1 == 0.0 })
+    let .Some(made) = r.m.band_track(48000.0) else { assert false; return }
+    assert made.lead == 0 && made.frames.to_f64() == r.m.band_frame(long, 48000.0)
+    // Another recording is never taken for the click.
+    assert !r.m.place_band(cue_sound(mut r, "Drums"))
+    let first = cue_sound(mut r, CUE_CLICK)
+    assert r.m.place_band(first) && r.m.song.project().tracks.len() == before + 1
+    let track = r.m.song.project().tracks[before].id
+    assert r.m.song.project().tracks[before].mute && r.m.song.only_clicks(track) && !r.m.song.only_clicks(r.m.song.project().tracks[0].id)
+    // A new one goes where the old one was, and what the person set stays.
+    assert r.m.song.set_track_mute(track, false) && r.m.song.rename_track(track, "Clicks")
+    let second = cue_sound(mut r, CUE_CLICK)
+    assert r.m.place_band(second) && r.m.song.project().tracks.len() == before + 1 && r.m.song.only_clicks(track)
+    assert [c.sample for c in r.m.song.project().clips if c.track == track] == [second] && !r.m.song.project().tracks[before].mute
+    assert r.m.song.undo() && [c.sample for c in r.m.song.project().clips if c.track == track] == [first]
+}
+
+test "a new click keeps a vocal beside the old one, and a recording of the same name" {
+    let r = Rig.new()
+    let own = cue_sound(mut r, CUE_CLICK)
+    let own_track = r.m.song.add_track("Mine") ?? 0
+    let own_clip = r.m.song.add_clip(own_track, own, 2.0) ?? 0
+    let first = cue_sound(mut r, CUE_CLICK)
+    assert r.m.place_band(first)
+    let track = r.m.track ?? 0
+    assert track != own_track && r.m.song.only_clicks(track) && !r.m.song.only_clicks(own_track)
+    // The person's own recording is never taken for a new click.
+    assert !r.m.place_band(own) && !r.m.song.is_click(own)
+    // The click is shorter now, and a vocal lies where a new one would.
+    let vocal = r.m.song.add_clip(track, cue_sound(mut r, "Vocal"), 0.1) ?? 0
+    assert !r.m.song.only_clicks(track) && r.m.song.click_sounds() == [first]
+    let saved = r.m.song.save()
+    assert r.m.load(saved)
+    let kept = [c.clone() for c in r.m.song.project().clips if c.id == vocal || c.id == own_clip]
+    let tracks = r.m.song.project().tracks.len()
+    let second = cue_sound(mut r, CUE_CLICK)
+    assert kept.len() == 2 && r.m.place_band(second)
+    assert [c.clone() for c in r.m.song.project().clips if c.id == vocal || c.id == own_clip] == kept
+    assert r.m.song.click_sounds() == [second] && r.m.song.project().tracks.len() == tracks + 1
+    // The new one goes on a muted track of its own, and the next one takes its place there.
+    let new = r.m.track ?? 0
+    assert r.m.song.only_clicks(new) && r.m.song.track(new) is .Some(t) && t.mute
+    assert r.m.place_band(cue_sound(mut r, CUE_CLICK)) && r.m.track == .Some(new) && r.m.song.project().tracks.len() == tracks + 1
+}
+
+test "the panel fits, says what has no word, and opens from the export" {
+    let r = Rig.new()
+    assert r.m.song.add_marker(4.0, "Drop").is_some()
+    r.m.open_export()
+    r.redraw()
+    r.click_on(0, "Click for the band\u{2026}")
+    assert r.m.menu is .Band && r.m.band_words() == "Two tones instead of a word before: Drop."
+    r.click_on(0, "Click left, song right")
+    r.click_on(0, "2 bars")
+    r.click_on(0, "Tones")
+    assert r.m.band.what is .Sides && r.m.band.count_in == 2 && !r.m.band.voice
+    let (_, y, _, h) = r.control("Make the click")
+    assert y + h < r.m.h
+    r.click_on(0, "Make the click")
+    r.redraw()
+    r.click_on(0, "Stop")
+    assert r.m.effects.view_of().any({ e => e.0 == 314 && e.1 == -1.0 })
+    r.m.set_band(0, 0.0, "Stopped. Nothing was made.")
+    assert r.m.band.run is .Idle && r.m.menu is .Band
+}

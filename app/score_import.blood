@@ -5,12 +5,13 @@ namespace app;
 priv const CHOOSE_SCORE: f64 = 1.0
 priv const SCORE_ROW: f64 = 20.0
 
-/// Sheet music that waits for the user to choose Import, and where it was dropped.
-pub struct ScoreImport { pub name: str, pub music: scoreread.Music, pub x: f64, pub y: f64, pub page: u64 = 0 }
+/// Sheet music that waits for the user to choose Import, and where it was dropped. `data` is the file, to read it again without
+/// its ornaments.
+pub struct ScoreImport { pub name: str, pub music: scoreread.Music, pub x: f64, pub y: f64, pub page: u64 = 0, data: Vec<u8>, plain: bool = false }
 
 /// Actions of the preview.
 @derive(Copy, Eq)
-pub enum ScoreMsg { Choose, Page { page: u64 }, Build }
+pub enum ScoreMsg { Choose, Page { page: u64 }, Ornaments, Build }
 
 /// Reads sheet music and shows what is in it, without touching the song. It goes where it was dropped, or to the start marker
 /// for a negative x. False for a file that cannot be read; the status bar says why.
@@ -25,16 +26,22 @@ pub fn Model.open_score(mut m: Model, name: str, data: [u8], x: f64, y: f64) -> 
         return false
     } }
     m.notice = ""
-    m.score = .Some(ScoreImport { name: name.clone(), music, x, y })
+    m.score = .Some(ScoreImport { name: name.clone(), music, x, y, data: data.to_vec() })
     m.menu = .Score
+    true
+}
+
+// Reads the file the other way. It was read before, so it can be read.
+fn ScoreImport.read_again(mut s: ScoreImport) -> bool {
+    s.music = try { if s.plain { scoreread.read(s.data)? } else { scoreread.read_plain(s.data)? } } catch { scoreread.Refused { .. } => return false }
     true
 }
 
 priv fn score_command(mut m: Model, msg: ScoreMsg) {
     if msg is .Choose { m.ask(CHOOSE_MIDI, CHOOSE_SCORE); return }
     let .Some(s) = std.mem.replace(mut m.score, .None) else { return }
-    if msg is .Page { page } {
-        s.page = page
+    if msg is .Page { .. } | .Ornaments {
+        if msg is .Page { page } { s.page = page } else if s.read_again() { s.plain = !s.plain }
         m.score = .Some(s)
         m.menu = .Score
         return
@@ -44,13 +51,34 @@ priv fn score_command(mut m: Model, msg: ScoreMsg) {
     if m.taking() { m.notice = stop_first("import sheet music"); return }
     let key: Option<session.SongKey> = .None
     if !s.music.song.keys.is_empty() { key = .Some(score_key(s.music.song.keys[0])) }
-    let _ = m.place_song(s.name, s.music.song, [], s.music.words, key, move s.music.left_out, s.x, s.y)
+    let _ = m.place_song(s.name, s.music.song, [], s.music.words, key, score_chords(s.music.chords), move s.music.left_out, s.x, s.y)
 }
 
 // Seven semitones up for each sharp, and minor keys three below the major one with the same signs.
 priv fn score_key(k: midi.Key) -> session.SongKey {
     let home = if k.minor { 9i64 } else { 0 }
     session.SongKey { tonic: ((home + k.sharps.to_i64() * 7 + 120) % 12).to_u32(), scale: if k.minor { 1 } else { 0 } }
+}
+
+priv fn score_chords(xs: [scoreread.Chord]) -> Vec<session.SongChord> {
+    let out: Vec<session.SongChord> = []
+    for c in xs {
+        let .Some(kind) = session.CHORD_KINDS.find_index({ k => k == c.kind }) else { continue }
+        out.push(session.SongChord { beat: c.beat, length: c.length, root: c.root, kind: kind.to_u32(), bass: c.bass })
+    }
+    out
+}
+
+// Puts the chords of a song that begins on beat `at` on the chord line. Chords that are there already stay.
+fn place_chords(mut m: Model, chords: [session.SongChord], at: f64, mut left_out: Vec<str>) {
+    if chords.is_empty() { return }
+    let placed = [session.SongChord { beat: at + c.beat, ..c } for c in chords if c.length >= session.MIN_CHORD && at + c.end() <= session.MAX_BEATS]
+    let (from, to) = (at + chords[0].beat, at + chords[chords.len() - 1].end())
+    if m.song.chords().any({ c => c.beat < to && c.end() > from }) { left_out.push("${counted(chords.len(), "chord symbol")}, as the song has chords there"); return }
+    let room = std.u64.saturating_sub(session.MAX_CHORDS, m.song.chords().len())
+    if placed.len() > room { placed.truncate(room) }
+    let _ = m.song.fill_chords(from, from, placed)
+    if placed.len() < chords.len() { left_out.push("${counted(chords.len() - placed.len(), "chord symbol")} too short or without room") }
 }
 
 priv fn score_summary(s: scoreread.Music) -> str {
@@ -65,19 +93,29 @@ priv fn score_rows(s: scoreread.Music) -> Vec<(str, str)> {
         let sound = if p.drums { "Drums" } else if p.program is .Some(x) { general_name(x) } else { "Synth" }
         out.push((p.name.clone(), if p.notes == 0 { "no notes, left out" } else { "$sound, ${counted(p.notes, "note")}" }))
     }
+    if !s.chords.is_empty() { out.push(("Chords", "${counted(s.chords.len(), "chord symbol")} on the chord line")) }
+    if s.slows > 0 { out.push(("Tempo", "slows to 75% at ${counted(s.slows, "mark")} like “rit.” if the song is empty")) }
     for x in s.left_out { out.push(("Left out", x.clone())) }
     out
+}
+
+// Whether grace notes, trills and their like are played, for sheet music and for tunes.
+fn ornaments_button(mut v: ui.View<Msg>, on: bool, move msg: Msg) {
+    button(mut v, "ornaments", "Play the ornaments", if on { .On } else { .Plain }, 150.0, 26.0, false, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Grace notes, trills, rolls and slides")
 }
 
 priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
     let s: view scoreread.Music = x.music
     let parts = s.parts.len()
+    // A line for the ornaments.
+    let more = if s.ornaments > 0 { 32.0 } else { 0.0 }
     let rows = score_rows(s)
     let total = rows.len()
-    let size = std.f64.clamp(std.f64.floor((m.h - 190.0) / SCORE_ROW), 1.0, 18.0).to_u64()
+    let size = std.f64.clamp(std.f64.floor((m.h - 190.0 - more) / SCORE_ROW), 1.0, 18.0).to_u64()
     let pages = std.num.max(1, (total + size - 1) / size)
     let page = std.num.min(x.page, pages - 1)
-    let (w, h) = (std.f64.min(m.w - 20.0, 560.0), 152.0 + std.num.min(size, total).to_f64() * SCORE_ROW)
+    let (w, h) = (std.f64.min(m.w - 20.0, 560.0), 152.0 + more + std.num.min(size, total).to_f64() * SCORE_ROW)
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("score", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
@@ -88,7 +126,10 @@ priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
                 write(mut v, rows[i].0, 16.0, y, 170.0, 16.0, if i < parts { TEXT } else { DIM_TEXT }, small)
                 write(mut v, rows[i].1, 194.0, y, w - 210.0, 16.0, if i < parts { DIM_TEXT } else { TEXT }, small)
             }
-            write(mut v, "Each part becomes a track with an instrument that suits it.", 16.0, h - 72.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "Each part becomes a track with an instrument that suits it.", 16.0, h - 72.0 - more, w - 32.0, 16.0, DIM_TEXT, small)
+            if more > 0.0 {
+                v.row("ornaments", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 76.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v => ornaments_button(mut v, !x.plain, Msg.Score { msg: .Ornaments }) }
+            }
             let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
                 if page > 0 { button(mut v, "prev", "Previous", .Plain, 76.0, 26.0, false, Msg.Score { msg: .Page { page: page - 1 } }) }

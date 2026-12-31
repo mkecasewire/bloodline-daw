@@ -1,0 +1,444 @@
+/// Sessions that the tests build themselves, object by object.
+namespace aaf
+
+priv const RATE: i64 = 48000
+
+// With `avid` the tracks have a list of Media Composer, which the caller adds.
+struct Made { b: BoxFile = BoxFile {}, avid: bool = false, slow: bool = false }
+
+// The properties of an object while it is written.
+struct Fields { rows: Vec<(u16, u16, Vec<u8>)> = [] }
+
+priv fn Fields.long(mut f: Fields, id: u16, x: i64) { let v: Vec<u8> = []; v.push_u64_le(if x < 0 { ~((-x - 1).to_u64()) } else { x.to_u64() }); f.rows.push((id, PLAIN, v)) }
+
+priv fn Fields.word(mut f: Fields, id: u16, x: u32) { let v: Vec<u8> = []; v.push_u32_le(x); f.rows.push((id, PLAIN, v)) }
+
+priv fn Fields.short(mut f: Fields, id: u16, x: u16) { let v: Vec<u8> = []; v.push_u16_le(x); f.rows.push((id, PLAIN, v)) }
+
+priv fn Fields.part(mut f: Fields, id: u16, over: u32, under: u32, typed: bool) {
+    let v: Vec<u8> = []
+    if typed { v.push(0x4C); v.resize_u8(17, 1) }
+    v.push_u32_le(over)
+    v.push_u32_le(under)
+    f.rows.push((id, PLAIN, v))
+}
+
+priv fn Fields.name(mut f: Fields, id: u16, kind: u16, text: str) {
+    let v: Vec<u8> = []
+    if kind == STREAM { v.push(0x55) }
+    box_ascii(mut v, text)
+    v.push_u16_le(0)
+    f.rows.push((id, kind, v))
+}
+
+priv fn made_id(x: (u64, u64)) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_u32_le((x.0 >> 32).to_u32())
+    v.push_u16_le(((x.0 >> 16) & 0xFFFF).to_u16())
+    v.push_u16_le((x.0 & 0xFFFF).to_u16())
+    v.push_u64_be(x.1)
+    v
+}
+
+priv fn Fields.points_at(mut f: Fields, id: u16, x: (u64, u64)) {
+    let v: Vec<u8> = [1, 0, 1, 27, 16]
+    v.push_bytes(made_id(x))
+    f.rows.push((id, WEAK, v))
+}
+
+priv fn Fields.mob(mut f: Fields, id: u16, n: u8) { f.rows.push((id, PLAIN, Vec.filled<u8>(32, n))) }
+
+priv fn Made.put(mut m: Made, path: str, class: u8, f: Fields) {
+    if !path.is_empty() { m.b.storage(path, class) }
+    let v: Vec<u8> = [0x4C, 0x20]
+    v.push_u16_le(f.rows.len().to_u16())
+    for (id, kind, data) in f.rows { v.push_u16_le(id); v.push_u16_le(kind); v.push_u16_le(data.len().to_u16()) }
+    for (_id, _kind, data) in f.rows { v.push_bytes(data) }
+    m.b.stream(if path.is_empty() { "properties" } else { "$path/properties" }, v)
+}
+
+// The list of the members of a set or vector.
+priv fn Made.list(mut m: Made, path: str, n: u32, set: bool) {
+    let v: Vec<u8> = []
+    for x in [n, n, NONE] { v.push_u32_le(x) }
+    if set { v.push_u16_le(1); v.push(2) }
+    for i in 0..n { v.push_u32_le(i); if set { v.push_u32_le(1); v.push_u16_le(9) } }
+    m.b.stream("$path index", v)
+}
+
+priv fn sounding(length: i64) -> Fields {
+    let f = Fields {}
+    f.points_at(0x0201, SOUND)
+    if length >= 0 { f.long(0x0202, length) }
+    f
+}
+
+priv fn Made.clip(mut m: Made, path: str, mob: u8, start: i64, length: i64) {
+    let f = sounding(length)
+    f.mob(0x1101, mob)
+    f.word(0x1102, 1)
+    f.long(0x1201, start)
+    m.put(path, 0x11, f)
+}
+
+priv fn Made.gap(mut m: Made, path: str, class: u8, length: i64) { m.put(path, class, sounding(length)) }
+
+// A mob with slots of one segment each, "S", which the caller adds.
+priv fn Made.mob(mut m: Made, at: u32, class: u8, id: u8, name: str, names: [str], move more: Fields) -> str {
+    let path = "Header/Content/Mobs{$at}"
+    let f = more
+    f.mob(0x4401, id)
+    f.name(0x4402, PLAIN, name)
+    f.name(0x4403, VECTOR, "Slots")
+    m.put(path, class, f)
+    m.list("$path/Slots", names.len().to_u32(), false)
+    for i in 0..names.len() {
+        let s = Fields {}
+        s.word(0x4801, (i + 1).to_u32())
+        s.name(0x4802, PLAIN, names[i])
+        s.name(0x4803, ONE, "S")
+        s.part(0x4B01, RATE.to_u32(), if m.slow { 2 } else { 1 }, false)
+        s.long(0x4B02, 0)
+        if m.avid && class == 0x35 { s.name(0xFFC1, VECTOR, "Avid") }
+        m.put("$path/Slots{$i}", 0x3B, s)
+    }
+    path
+}
+
+priv fn Made.row(mut m: Made, path: str, n: u32, length: i64) {
+    let f = sounding(length)
+    f.name(0x1001, VECTOR, "C")
+    m.put(path, 0x0F, f)
+    m.list("$path/C", n, false)
+}
+
+// A session with a voice inside the file and a band beside it, and what lies around the timeline.
+priv fn made_session(mobs: u32) -> Made {
+    let m = Made {}
+    let root = Fields {}
+    root.name(2, ONE, "Header")
+    m.put("", 0, root)
+    let header = Fields {}
+    header.name(0x3B03, ONE, "Content")
+    m.put("Header", 0x2F, header)
+    let content = Fields {}
+    content.name(0x1901, SET, "Mobs")
+    content.name(0x1902, SET, "Data")
+    m.put("Header/Content", 0x18, content)
+    m.list("Header/Content/Mobs", mobs, true)
+    m.list("Header/Content/Data", 1, true)
+    let data = Fields {}
+    data.mob(0x2701, 3)
+    data.name(0x2702, STREAM, "Audio")
+    m.put("Header/Content/Data{0}", 0x23, data)
+    m.b.stream("Header/Content/Data{0}/Audio", Vec.filled<u8>(9600, 1))
+    // A master clip for each, and its recording.
+    for (at, id, name) in [(1u32, 2u8, "Voice"), (3u32, 4u8, "Band")] {
+        let path = m.mob(at, 0x36, id, name, [""], Fields {})
+        m.clip("$path/Slots{0}/S", id + 1, 480, 4000000)
+        let form = Fields {}
+        form.name(0x4701, ONE, "Form")
+        let source = m.mob(at + 1, 0x37, id + 1, "$name recording", [""], move form)
+        m.gap("$source/Slots{0}/S", 0x11, 4000000)
+        let f = Fields {}
+        f.part(0x3001, RATE.to_u32(), 1, false)
+        f.word(0x3D07, if id == 2 { 1 } else { 2 })
+        f.word(0x3D01, 24)
+        f.name(0x2F01, VECTOR, "Where")
+        m.put("$source/Form", 0x48, f)
+        m.list("$source/Form/Where", 1, false)
+        let place = Fields {}
+        place.name(0x4001, PLAIN, "file:///D:/Songs/The%20$name.wav")
+        m.put("$source/Form/Where{0}", 0x32, place)
+    }
+    m
+}
+
+priv fn aaf_near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+priv fn aaf_refusal(data: [u8]) -> str {
+    let _ = read(data) catch { Refused { reason } => return reason }
+    "read"
+}
+
+test "two tracks with a fade, a crossfade, gaps and the time of day" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog", "Music", "", "Film"], Fields {})
+    // A gap, a clip with fades of its own, a crossfade of 4800 frames and another clip.
+    let a = "$top/Slots{0}/S"
+    m.row(a, 4, 144000)
+    m.gap("$a/C{0}", 0x09, 48000)
+    let f = sounding(48000)
+    f.mob(0x1101, 2)
+    f.word(0x1102, 1)
+    f.long(0x1201, 24000)
+    f.long(0x1202, 2400)
+    m.put("$a/C{1}", 0x11, f)
+    m.gap("$a/C{2}", 0x17, 4800)
+    m.clip("$a/C{3}", 4, 0, 52800)
+    // A clip that fades in from a gap.
+    let b = "$top/Slots{1}/S"
+    m.row(b, 3, 96000)
+    m.gap("$b/C{0}", 0x09, 9600)
+    m.gap("$b/C{1}", 0x17, 9600)
+    m.clip("$b/C{2}", 4, 48000, 96000)
+    let time = Fields {}
+    time.long(0x1501, 90000 + 25 * 61 + 3)
+    time.short(0x1502, 25)
+    m.put("$top/Slots{2}/S", 0x14, time)
+    let film = Fields {}
+    film.points_at(0x0201, PICTURE)
+    m.put("$top/Slots{3}/S", 0x09, film)
+    let p = read(m.b.bytes())?
+    assert p.name == "Reel" && p.begins == "01:01:01:03 at 25 frames a second"
+    assert p.left_out == ["The picture track."]
+    assert p.tracks.len() == 2 && p.tracks[0].name == "Dialog" && p.tracks[1].name == "Music"
+    let (x, y): (view Clip, view Clip) = (p.tracks[0].clips[0], p.tracks[0].clips[1])
+    assert x.name == "Voice" && aaf_near(x.start, 1.0) && aaf_near(x.offset, 0.51) && aaf_near(x.dur, 0.95) && aaf_near(x.fade_in, 0.05)
+    // The crossfade is shared: both clips meet in its middle.
+    assert aaf_near(x.cross_out, 0.1) && aaf_near(y.cross_in, 0.1) && aaf_near(y.start, 1.95) && aaf_near(y.offset, 0.06) && x.fade_out == 0.0
+    let z: view Clip = p.tracks[1].clips[0]
+    assert aaf_near(z.start, 0.0) && aaf_near(z.fade_in, 0.2) && aaf_near(z.dur, 2.0) && z.cross_in == 0.0
+    // One recording is in the file, the other beside it.
+    assert p.sounds.len() == 2 && z.sound == y.sound
+    let (voice, band): (view Part, view Part) = (p.sounds[0].parts[0], p.sounds[1].parts[0])
+    assert voice.file.is_empty() && length_of(voice.spans) == 9600 && voice.bits == 24 && voice.rate == 48000.0
+    assert band.file == "The Band.wav" && band.spans.is_empty() && band.channels == 2
+}
+
+test "gain, level lines and pan of effects" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    let path = "$top/Slots{0}/S"
+    // Pan around a level line around a gain.
+    for (inner, kind, what) in [("", MONO_PAN, PAN), ("/In{0}", MONO_GAIN, AMPLITUDE), ("/In{0}/In{0}", MONO_GAIN, AMPLITUDE)] {
+        let f = sounding(48000)
+        f.points_at(0x0B01, kind)
+        f.name(0x0B02, VECTOR, "In")
+        f.name(0x0B03, VECTOR, "Par")
+        m.put("$path$inner", 0x0A, f)
+        m.list("$path$inner/In", 1, false)
+        m.list("$path$inner/Par", 1, false)
+        let x = Fields {}
+        x.rows.push((0x4C01, PLAIN, made_id(what)))
+        if inner == "/In{0}" {
+            x.name(0x4E02, VECTOR, "Points")
+            m.put("$path$inner/Par{0}", 0x3E, x)
+            m.list("$path$inner/Par{0}/Points", 3, false)
+            for (i, time, level) in [(0u32, 0u32, 1u32), (1u32, 1u32, 4u32), (2u32, 2u32, 2u32)] {
+                let q = Fields {}
+                q.part(0x1A03, time, 2, false)
+                q.part(0x1A02, level, 1, true)
+                m.put("$path$inner/Par{0}/Points{$i}", 0x19, q)
+            }
+        } else {
+            x.part(0x4D01, if inner.is_empty() { 1 } else { 3 }, 4, true)
+            m.put("$path$inner/Par{0}", 0x3D, x)
+        }
+    }
+    m.clip("$path/In{0}/In{0}/In{0}", 2, 0, 48000)
+    let p = read(m.b.bytes())?
+    let c: view Clip = p.tracks[0].clips[0]
+    assert aaf_near(p.tracks[0].pan, -0.5) && p.left_out.is_empty()
+    // The line goes up to 4, so the gain takes a part of it.
+    assert aaf_near(c.gain, 1.5) && c.line.len() == 3
+    assert aaf_near(c.line[0].level, 0.5) && aaf_near(c.line[1].level, 2.0) && aaf_near(c.line[2].level, 1.0)
+    assert aaf_near(c.line[0].at, 0.01) && aaf_near(c.line[1].at, 0.51)
+}
+
+test "two mono recordings under a stereo effect become one stereo clip" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Pair", "Apart"], Fields {})
+    for i in 0..2u32 {
+        let path = "$top/Slots{$i}/S"
+        let f = sounding(48000)
+        f.name(0x0B02, VECTOR, "In")
+        m.put(path, 0x0A, f)
+        m.list("$path/In", 2, false)
+        m.clip("$path/In{0}", 2, 0, 48000)
+        // On the second track the sides differ, so they stay two tracks.
+        m.clip("$path/In{1}", 4, if i == 0 { 0 } else { 4800 }, 48000)
+    }
+    let p = read(m.b.bytes())?
+    assert [t.name.clone() for t in p.tracks] == ["Pair", "Apart", "Apart 2"]
+    assert p.tracks[0].clips.len() == 1 && p.sounds[p.tracks[0].clips[0].sound].parts.len() == 2
+    assert p.tracks[1].pan == -1.0 && p.tracks[2].pan == 1.0
+}
+
+test "a muted clip beside the gap that is heard is named" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    let path = "$top/Slots{0}/S"
+    m.row(path, 2, 96000)
+    let f = sounding(48000)
+    f.name(0x0F01, ONE, "Heard")
+    f.name(0x0F02, VECTOR, "Other")
+    m.put("$path/C{0}", 0x0E, f)
+    m.gap("$path/C{0}/Heard", 0x09, 48000)
+    m.list("$path/C{0}/Other", 1, false)
+    m.clip("$path/C{0}/Other{0}", 2, 0, 48000)
+    m.clip("$path/C{1}", 2, 0, 48000)
+    let p = read(m.b.bytes())?
+    assert p.tracks[0].clips.len() == 1 && p.left_out == ["Muted clips."]
+}
+
+test "clips that name each other end in a refusal" {
+    let m = made_session(6)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    m.clip("$top/Slots{0}/S", 6, 0, 48000)
+    // This one is made of itself, twice in a row.
+    let turn = m.mob(5, 0x36, 6, "Turn", [""], Fields {})
+    m.row("$turn/Slots{0}/S", 2, 4000000)
+    m.clip("$turn/Slots{0}/S/C{0}", 6, 0, 2000000)
+    m.clip("$turn/Slots{0}/S/C{1}", 6, 0, 2000000)
+    assert aaf_refusal(m.b.bytes()) == "It is too complicated."
+}
+
+test "a session without sound is refused" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    m.gap("$top/Slots{0}/S", 0x09, 48000)
+    assert aaf_refusal(m.b.bytes()) == "It has no clips with sound."
+    assert aaf_refusal(box_sample(512, 0)) == "It is not an AAF file."
+}
+
+test "times of day of 29.97 leave numbers out" {
+    assert day_time(1800.0, 30, true) == "00:01:00;02" && day_time(1799.0, 30, true) == "00:00:59;29"
+    assert day_time(17982.0, 30, true) == "00:10:00;00" && day_time(107892.0, 30, true) == "01:00:00;00"
+    assert day_time(1800.0, 30, false) == "00:01:00:00"
+}
+
+test "a long level line keeps the points that matter" {
+    let line = [Point { at: i.to_f64() / 100.0, level: if i < 500 { 1.0 } else if i < 510 { 0.2 } else { 0.7 } } for i in 0..1000u64]
+    let short = thin(line)
+    assert short.len() <= MAX_LINE
+    for q in line { assert (level_at(short, q.at) - q.level).abs() < 0.001 }
+}
+
+// An effect around "In{0}" with one value that moves: at each time, in fourths of the length, a value in fourths.
+priv fn Made.moving(mut m: Made, path: str, kind: (u64, u64), what: (u64, u64), length: i64, points: [(u32, u32)], parts: u32) {
+    let f = sounding(length)
+    f.points_at(0x0B01, kind)
+    f.name(0x0B02, VECTOR, "In")
+    f.name(0x0B03, VECTOR, "Par")
+    m.put(path, 0x0A, f)
+    m.list("$path/In", 1, false)
+    m.list("$path/Par", 1, false)
+    let x = Fields {}
+    x.rows.push((0x4C01, PLAIN, made_id(what)))
+    x.name(0x4E02, VECTOR, "Points")
+    m.put("$path/Par{0}", 0x3E, x)
+    m.list("$path/Par{0}/Points", points.len().to_u32(), false)
+    for i in 0..points.len() {
+        let q = Fields {}
+        q.part(0x1A03, points[i].0, parts, false)
+        q.part(0x1A02, points[i].1, 4, true)
+        let hex: Vec<u8> = []
+        hex.push_hex(i, 0, .Lower)
+        m.put("$path/Par{0}/Points{${std.text.from_utf8_lossy(hex)}}", 0x19, q)
+    }
+}
+
+test "pan that moves, and jumps to that of the next clip" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    let path = "$top/Slots{0}/S"
+    m.row(path, 2, 96000)
+    m.moving("$path/C{0}", MONO_PAN, PAN, 48000, [(0, 0), (2, 2), (4, 4)], 4)
+    m.clip("$path/C{0}/In{0}", 2, 0, 48000)
+    m.clip("$path/C{1}", 2, 0, 48000)
+    let p = read(m.b.bytes())?
+    // The point in the middle lies on the way.
+    assert p.left_out.is_empty() && p.tracks[0].pan == -1.0
+    assert p.tracks[0].pans == [Point { at: 0.0, level: -1.0 }, Point { at: 1.0, level: 1.0 }, Point { at: 1.0, level: 0.0 }]
+}
+
+test "mute and solo of a track from Media Composer" {
+    let m = made_session(5)
+    m.avid = true
+    let top = m.mob(0, 0x35, 1, "Reel", ["Off", "Alone"], Fields {})
+    for i in 0..2u32 {
+        let slot = "$top/Slots{$i}"
+        m.list("$slot/Avid", 1, false)
+        let x = Fields {}
+        x.name(0x5001, PLAIN, if i == 0 { "AudioMixerCompMute" } else { "AudioMixerCompSolo" })
+        let v: Vec<u8> = [0x4C]
+        v.resize_u8(17, 1)
+        v.push_u32_le(1)
+        x.rows.push((0x5003, PLAIN, v))
+        m.put("$slot/Avid{0}", 0x3F, x)
+        m.clip("$slot/S", 2, 0, 48000)
+    }
+    let p = read(m.b.bytes())?
+    assert [(t.mute, t.solo) for t in p.tracks] == [(true, false), (false, true)]
+}
+
+test "a level line of many points goes over several clips" {
+    let m = made_session(5)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+    let path = "$top/Slots{0}/S"
+    let points: Vec<(u32, u32)> = [(i, if i % 2 == 0 { 4 } else { 1 }) for i in 0..101u32]
+    m.moving(path, MONO_GAIN, AMPLITUDE, 480000, points, 100)
+    m.clip("$path/In{0}", 2, 0, 480000)
+    let clips = read(m.b.bytes())?.tracks[0].clips.clone()
+    assert clips.len() == 4
+    let count: u64 = 0
+    for i in 0..clips.len() {
+        let c: view Clip = clips[i]
+        assert c.line.len() <= MAX_LINE
+        count += c.line.len()
+        // They touch, and the line goes on.
+        if i > 0 { assert aaf_near(clips[i - 1].start + clips[i - 1].dur, c.start) && aaf_near(clips[i - 1].offset + clips[i - 1].dur, c.offset) && clips[i - 1].line[clips[i - 1].line.len() - 1] == c.line[0] }
+    }
+    assert count == 104
+}
+
+test "a recording of six channels can become six tracks" {
+    let m = made_session(6)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Film"], Fields {})
+    m.row("$top/Slots{0}/S", 2, 96000)
+    m.clip("$top/Slots{0}/S/C{0}", 6, 0, 48000)
+    m.clip("$top/Slots{0}/S/C{1}", 2, 0, 48000)
+    let form = Fields {}
+    form.name(0x4701, ONE, "Form")
+    let source = m.mob(5, 0x37, 6, "Surround", [""], move form)
+    m.gap("$source/Slots{0}/S", 0x11, 4000000)
+    // The head of a WAV file names its channels.
+    let head: Vec<u8> = []
+    head.push_bytes(std.bytes.of_str("RIFF1234WAVEfmt 123412"))
+    head.push_u16_le(6)
+    let f = Fields {}
+    f.rows.push((0x3801, PLAIN, head))
+    m.put("$source/Form", 0x2C, f)
+    let p = read(m.b.bytes())?
+    assert p.wide() == 1 && p.tracks.len() == 1
+    let .Some(q) = p.single_channels() else { assert false; return }
+    assert q.wide() == 0 && [t.name.clone() for t in q.tracks] == ["Film 1", "Film 2", "Film 3", "Film 4", "Film 5", "Film 6"]
+    assert [t.clips.len() for t in q.tracks] == [2, 1, 1, 1, 1, 1] && [q.sounds[t.clips[0].sound].parts[0].pick for t in q.tracks] == [0, 1, 2, 3, 4, 5]
+}
+
+test "a clip of another frame rate under Audio Warp begins at its place and keeps its speed" {
+    // The recording counts twice as fast as the timeline, and a ratio of a half says so. With another ratio the speed does change.
+    for (over, warped) in [(1u32, false), (3u32, true)] {
+        let m = made_session(5)
+        m.slow = true
+        let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+        let path = "$top/Slots{0}/S"
+        let f = sounding(24000)
+        f.points_at(0x0B01, AUDIO_WARP)
+        f.name(0x0B02, VECTOR, "In")
+        f.name(0x0B03, VECTOR, "Par")
+        m.put(path, 0x0A, f)
+        m.list("$path/In", 1, false)
+        m.list("$path/Par", 1, false)
+        let x = Fields {}
+        x.rows.push((0x4C01, PLAIN, made_id(SPEED)))
+        x.part(0x4D01, over, 2, true)
+        m.put("$path/Par{0}", 0x3D, x)
+        m.row("$path/In{0}", 1, 48100)
+        m.clip("$path/In{0}/C{0}", 2, 96000, 48100)
+        let p = read(m.b.bytes())?
+        let c: view Clip = p.tracks[0].clips[0]
+        assert aaf_near(c.dur, 1.0) && aaf_near(c.offset, if warped { 4.01 } else { 2.01 }) && p.left_out.is_empty() != warped
+    }
+}

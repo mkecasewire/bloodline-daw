@@ -158,10 +158,10 @@ priv fn voice_panel(mut v: ui.View<Msg>, m: Model) {
     tool_panel(mut v, m, "Tidy a voice", VOICE_WAVE_H + 3.0 * VOICE_LANE_H + 153.0) { mut v =>
         voice_picture(mut v, m)
         v.row("view", ui.Box { h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
-            voice_button(mut v, "Earlier", "\u{2190}", p.left > 0.0, .Go { later: false })
-            voice_button(mut v, "Later", "\u{2192}", p.left + p.span < m.tool.dur - 0.001, .Go { later: true })
-            voice_button(mut v, "See more time", "\u{2212}", p.span < m.tool.dur, .Zoom { closer: false })
-            voice_button(mut v, "See time closer", "+", p.span > VOICE_CLOSEST, .Zoom { closer: true })
+            sign_button(mut v, "Earlier", "\u{2190}", p.left > 0.0, voice_ask(.Go { later: false }))
+            sign_button(mut v, "Later", "\u{2192}", p.left + p.span < m.tool.dur - 0.001, voice_ask(.Go { later: true }))
+            sign_button(mut v, "See more time", "\u{2212}", p.span < m.tool.dur, voice_ask(.Zoom { closer: false }))
+            sign_button(mut v, "See time closer", "+", p.span > VOICE_CLOSEST, voice_ask(.Zoom { closer: true }))
             line(mut v, "seconds", "${short_number(p.left, 1)} to ${short_number(p.left + p.span, 1)} s. Before and After play this part.", 11.0, 0, DIM_TEXT)
         }
         for kind in 0..3u64 { v.row_ix(kind, ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v => voice_slider(mut v, m, kind) } }
@@ -174,11 +174,12 @@ priv fn voice_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn voice_button(mut v: ui.View<Msg>, name: str, sign: str, on: bool, msg: VoiceMsg) {
+/// A small button with a sign, for moving in a picture and zooming it.
+pub fn sign_button(mut v: ui.View<Msg>, name: str, sign: str, on: bool, move msg: Msg) {
     v.stack(name, ui.Box { w: px(26.0), h: px(24.0) }) { mut v =>
         let look: Look = if on { .Plain } else { .Off }
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
-        v.button_box("press", name, .Fill, .Fill, style, voice_ask(msg))
+        v.button_box("press", name, .Fill, .Fill, style, move msg)
         if !on { v.describe(ui.DISABLED, "") }
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(12.0, 0, .Center) })
         v.text_box("sign", sign, .Fill, .Fill, ink)
@@ -206,7 +207,7 @@ priv fn voice_picture(mut v: ui.View<Msg>, m: Model) {
                 if !kept { block(mut v, VOICE_GUTTER + from, 0.0, std.f64.max(1.0, to - from), VOICE_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
                 let lane = VOICE_WAVE_H + marks[i].kind.to_f64() * VOICE_LANE_H
                 let (bar, at) = (std.f64.max(3.0, to - from), std.f64.min(from, w - 3.0))
-                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(ON)) }
+                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(LINK)) }
             }
             for k in 0..3u64 { block(mut v, VOICE_GUTTER, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H, w, 1.0, rgb(BASE)) }
             let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })

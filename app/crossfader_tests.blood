@@ -54,14 +54,17 @@ test "the fader is dragged, stepped and reset, each as one undo step" {
     let r = faded_desk()
     let (x, y, w, h) = r.control("Crossfader")
     let steps = r.m.song.step_counts().0
-    r.drag(0, (x + w * 0.3, y + h / 2.0), (x + w * 0.75, y + h / 2.0))
+    // Wherever it is pressed, it moves from where it stands.
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    assert fade_place(r) == 0.5 && r.m.song.step_counts().0 == steps
+    r.drag(0, (x + w * 0.3, y + h / 2.0), (x + w * 0.55, y + h / 2.0))
     assert std.f64.abs(fade_place(r) - 0.75) < 0.01 && r.m.song.step_counts().0 == steps + 1
     r.key(CTRL, 122.0)
     assert fade_place(r) == 0.5
     r.m.nudge(.Crossfader, true)
     assert fade_place(r) == 0.52
     // It holds on to the middle, and reaches both ends.
-    r.click(0, x + w * 0.51, y + h / 2.0)
+    r.drag(0, (x + w * 0.52, y + h / 2.0), (x + w * 0.51, y + h / 2.0))
     assert fade_place(r) == 0.5
     r.drag(0, (x + w * 0.5, y + h / 2.0), (x - 9.0, y + h / 2.0))
     assert fade_place(r) == 0.0
@@ -94,6 +97,28 @@ test "a button takes the chosen beats, and the way is one undo step" {
     assert !r.m.fades() && fade_place(r) == now
     r.key(CTRL | SHIFT, 122.0)
     assert fade_place(r) < now && fade_place(r) > 0.0
+}
+
+test "a hand that takes the crossfader on its way keeps it where it is, also with Write" {
+    for writes in [false, true] {
+        let r = faded_desk()
+        if writes { r.write_from(1.0) }
+        r.m.set_knob(.Crossfader, 0.0)
+        if writes { r.wait(60) }
+        fade(mut r, .Beats { beats: 4.0 })
+        fade(mut r, .Go { to: 1.0 })
+        r.wait(60)
+        let (x, y, w, h) = r.control("Crossfader")
+        let was = r.m.knob(.Crossfader)
+        assert was > 0.3 && was < 0.7
+        r.press(0, x + w * was, y + h / 2.0)
+        for i in 1..=10 {
+            r.move_to(0, x + w * was + 3.0 * i.to_f64(), y + h / 2.0)
+            assert std.f64.abs(r.m.knob(.Crossfader) - was - 3.0 * i.to_f64() / w) < 0.03
+        }
+        r.lift(0, x + w * was + 30.0, y + h / 2.0)
+        assert !r.m.fades()
+    }
 }
 
 test "a way that ends during a drag is kept, and so is the drag" {

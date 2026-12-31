@@ -1,0 +1,6 @@
+/// Reads tunes in ABC notation into the plain song that `midi` also makes. No UI, no host access.
+Package {
+    name: "abc"
+    caps: []
+    deps: [Dep { name: "midi", caps: [] }, Dep { name: "ornaments", caps: [] }]
+}

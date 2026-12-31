@@ -1,0 +1,230 @@
+/// Transposing a whole song (key, chords, notes, audio pitch and note effects) in one undo step.
+namespace session
+
+/// What a track plays for one note before and after `transpose_song`. -1 for a key that it does not play.
+@derive(Copy)
+pub struct MovedKey {
+    pub before: i32
+    pub after: i32
+    pub velocity: f64
+    /// The note would leave the keyboard and goes an octave back.
+    pub octave: bool
+}
+
+/// Shifts a pitch class (0 to 11) by `semitones`, wrapping cleanly modulo 12.
+pub fn shift_tonic(tonic: u32, semitones: i32) -> u32 {
+    let raw = (tonic.to_i32() % 12) + (semitones % 12)
+    ((raw + 24) % 12).to_u32()
+}
+
+priv fn names_keyswitch(name: str) -> bool {
+    let low = std.text.lower(name)
+    low.contains("keyswitch") || low.contains("key switch")
+}
+
+/// Track ids to transpose by default: excludes drums, buses (groups/returns/main), and key-switch tracks.
+pub fn pitched_default_tracks(p: Project) -> Vec<u32> {
+    let drums = drum_tracks(p)
+    let out: Vec<u32> = []
+    for t in p.tracks {
+        if t.kind != TRACK { continue }
+        if has(drums, t.id) || names_keyswitch(t.name) { continue }
+        out.push(t.id)
+    }
+    out
+}
+
+// Goes back by octaves until it is within the limits, which lie more than an octave apart.
+priv fn octave_back(x: f64, low: f64, high: f64) -> f64 {
+    let out = x
+    while out > high { out -= 12.0 }
+    while out < low { out += 12.0 }
+    out
+}
+
+// The keys of a track that choose how it plays: key switches with a name, and those of a sampled instrument.
+priv fn choosing_keys(p: Project, track: u32) -> Vec<i32> {
+    let keys = switches_of(p, track)
+    for t in p.tracks { if t.id == track && t.instrument is .Some(d) { for x in multisample.choices_of(d.zones()).styles { keys.push(x.key.to_i32()) } } }
+    keys
+}
+
+priv fn moved_key(pitch: i32, choosing: Vec<i32>, semitones: i32) -> i32 {
+    if choosing.contains(pitch) { pitch } else { octave_back((pitch + semitones).to_f64(), 0.0, 127.0).to_i32() }
+}
+
+priv fn moved_limit(key: u32, by: i32) -> u32 { if key == 0 || key == 127 { key } else { std.num.clamp(key.to_i32() + by, 0, 127).to_u32() } }
+
+// The limits of a layer are keys of its source and go along with that. If only one of the two tracks moves, the distance between them changes.
+priv fn moved_layer(l: Layer, source: i32, own: i32) -> Layer {
+    let most = MAX_LAYER_SHIFT.to_f64()
+    Layer { low: moved_limit(l.low, source), high: moved_limit(l.high, source), transpose: octave_back((l.transpose + own - source).to_f64(), -most, most).to_i32(), ..l }
+}
+
+priv fn layer_key(l: Layer, pitch: i32) -> i32 {
+    let to = pitch + l.transpose
+    if pitch < l.low.to_i32() || pitch > l.high.to_i32() || to > 127 { -1 } else { std.num.max(to, -1) }
+}
+
+/// What a track would play after `transpose_song`, also of the tracks whose notes it takes.
+pub fn Session.moved_keys(s: Session, track: u32, semitones: i32, tracks: [u32]) -> Vec<MovedKey> {
+    let out: Vec<MovedKey> = []
+    let chain: Vec<u32> = [track]
+    for id in note_sources(s.p, track) { chain.push(id) }
+    let by = [if has(tracks, id) { semitones } else { 0 } for id in chain]
+    let own = choosing_keys(s.p, track)
+    for k in 0..chain.len() {
+        let choosing = choosing_keys(s.p, chain[k])
+        let windows = [(c.sample, c.offset, c.dur) for c in s.p.clips if c.track == chain[k]]
+        for c in s.p.cells { if c.track == chain[k] && c.clip is .Some(x) { windows.push((x.sample, x.offset, x.dur)) } }
+        let layers: Vec<(Layer, Layer)> = []
+        for i in 0..k { if s.track(chain[i]) is .Some(t) && t.layer is .Some(l) { layers.push((l, moved_layer(l, by[i + 1], by[i]))) } }
+        for (sample, offset, dur) in windows {
+            let .Some(at) = list_index(s.lists, sample) else { continue }
+            let (from, to) = part(s.lists[at].notes, offset, dur)
+            for n in s.lists[at].notes[from..to] {
+                let (before, after) = (n.pitch, moved_key(n.pitch, choosing, by[k]))
+                let octave = after != before && after != before + by[k]
+                for i in 0..layers.len() {
+                    let (old, new) = layers[layers.len() - 1 - i]
+                    before = if before < 0 { before } else { layer_key(old, before) }
+                    after = if after < 0 { after } else { layer_key(new, after) }
+                }
+                // A melody that reaches a key switch falls silent there.
+                if own.contains(after) && !own.contains(before) { after = -1 }
+                if before >= 0 || after >= 0 { out.push(MovedKey { before, after, velocity: n.velocity, octave }) }
+            }
+        }
+    }
+    out
+}
+
+// Moves the effects that keep to a key.
+priv fn shift_effect_tonic(mut d: Device, semitones: i32) {
+    for i in 0..d.params.len() {
+        if catalog.param(d.kind, i.to_u32()) is .Some(p) && (p.name == "Tonic" || p.name == "Key") && p.max == 11.0 {
+            d.params[i] = shift_tonic(std.f64.round(std.f64.clamp(d.params[i], 0.0, 11.0)).to_u32(), semitones).to_f64()
+        }
+    }
+}
+
+priv fn has_pair(all: [(u32, u32)], track: u32, sample: u32) -> bool {
+    for x in all { if x.0 == track && x.1 == sample { return true } }
+    false
+}
+
+// The sound of a clip that moves. Tape has no pitch of its own and stays.
+priv fn moved_sound(pitch: f64, mode: u32, semitones: i32, voice: bool) -> (f64, u32) {
+    if mode == STRETCH_TAPE { return (pitch, mode) }
+    (octave_back(pitch + semitones.to_f64(), -MAX_PITCH, MAX_PITCH), if voice { STRETCH_VOICE } else { mode })
+}
+
+// Copies that change together but were not all moved alike part ways, or `finish` would give the change to all of them.
+priv fn part_copies(mut p: Project, before: Project) {
+    let old: Map<u32, Clip> = Map.new()
+    for c in linked_clips(before) { let _ = old.insert(c.id, c.clone()) }
+    let first: Map<u32, Clip> = Map.new()
+    let torn: Vec<u32> = []
+    let all = linked_clips(p)
+    for c in all {
+        let link = c.link ?? 0
+        if first.get_view(link) is .Some(x) { if !same_contents(x, c) && !has(torn, link) { torn.push(link) } } else { let _ = first.insert(link, c.clone()) }
+    }
+    let made: Vec<(u32, Clip)> = []
+    for c in all {
+        let link = c.link ?? 0
+        if !has(torn, link) || (old.get_view(c.id) is .Some(x) && same_contents(x, c)) { continue }
+        let new: Option<u32> = .None
+        for (of, x) in made { if of == link && same_contents(x, c) { new = x.link; break } }
+        if new.is_none() {
+            new = .Some(new_id(mut p))
+            made.push((link, Clip { link: new, ..c.clone() }))
+        }
+        put_linked(mut p, Clip { link: new, ..c.clone() })
+    }
+}
+
+/// Transposes the song by `semitones` (-24..=24) in one undo step: its key (if `move_key`), its chords (if `move_chords`), and
+/// on the given `tracks` notes, layers, effects that keep to a key, and recordings, except those in `still` by track and
+/// sample. Recordings on `voice_tracks` change to `STRETCH_VOICE`. Key switches and recordings on Tape stay, and what would
+/// leave the keyboard or `MAX_PITCH` goes an octave back. False if a frozen track would change, and beyond `MAX_NOTES`.
+pub fn Session.transpose_song(mut s: Session, semitones: i32, tracks: [u32], move_key: bool, move_chords: bool, voice_tracks: [u32], still: [(u32, u32)]) -> bool {
+    if semitones < -24 || semitones > 24 { return false }
+    if semitones == 0 { return true }
+    let before = s.p.clone()
+    if move_key && s.p.key is .Some(k) {
+        s.p.key = .Some(SongKey { tonic: shift_tonic(k.tonic, semitones), scale: k.scale })
+    }
+    if move_chords {
+        for ch in mut s.p.chords {
+            ch.root = shift_tonic(ch.root, semitones)
+            ch.bass = shift_tonic(ch.bass, semitones)
+        }
+    }
+    // The track, its old list and the new one. Tracks with other key switches need lists of their own.
+    let made: Vec<(u32, u32, u32)> = []
+    for (track, list) in played_lists(s.p) {
+        if !has(tracks, track) { continue }
+        let .Some(k) = list_index(s.lists, list) else { continue }
+        let choosing = choosing_keys(s.p, track)
+        let .Some(clean) = tidy([notes.Note { pitch: moved_key(n.pitch, choosing, semitones), ..n } for n in s.lists[k].notes]) else { continue }
+        if clean == s.lists[k].notes { continue }
+        let twin: Option<u32> = .None
+        for (_, of, new) in made { if of == list && list_index(s.lists, new) is .Some(j) && s.lists[j].notes == clean { twin = .Some(new); break } }
+        let wheels = s.lists[k].wheels.clone()
+        made.push((track, list, if twin is .Some(new) { new } else { add_list(mut s, move clean, move wheels) }))
+    }
+    for c in mut s.p.clips {
+        if !has(tracks, c.track) { continue }
+        if made.find_index({ x => x.0 == c.track && x.1 == c.sample }) is .Some(i) { c.sample = made[i].2; continue }
+        if sample_index(s.samples, c.sample).is_none() || has_pair(still, c.track, c.sample) { continue }
+        let (pitch, mode) = moved_sound(c.pitch, c.stretch_mode, semitones, has(voice_tracks, c.track))
+        c.pitch = pitch
+        c.stretch_mode = mode
+    }
+    for c in mut s.p.cells {
+        if !has(tracks, c.track) { continue }
+        let .Some(x) = c.clip.clone() else { continue }
+        if made.find_index({ y => y.0 == c.track && y.1 == x.sample }) is .Some(i) { c.clip = .Some(CellClip { sample: made[i].2, ..x }); continue }
+        if sample_index(s.samples, x.sample).is_none() || has_pair(still, c.track, x.sample) { continue }
+        let (pitch, stretch_mode) = moved_sound(x.pitch, x.stretch_mode, semitones, has(voice_tracks, c.track))
+        c.clip = .Some(CellClip { pitch, stretch_mode, ..x })
+    }
+    for t in mut s.p.tracks {
+        let own = if has(tracks, t.id) { semitones } else { 0 }
+        if t.layer is .Some(l) { t.layer = .Some(moved_layer(l, if has(tracks, l.of) { semitones } else { 0 }, own)) }
+        if own != 0 { for d in mut t.effects { shift_effect_tonic(mut d, semitones) } }
+    }
+    part_copies(mut s.p, before)
+    finish(mut s, move before)
+}
+
+/// Transposes cells of the launcher, named by the ids of their clips, by `semitones` (-24..=24) in one undo step. As in
+/// `transpose_song`, key switches and recordings on Tape stay, and what would leave the keyboard or `MAX_PITCH` goes an octave
+/// back. Linked copies change too. False for other numbers, beyond `MAX_NOTES`, and if a frozen track would change.
+pub fn Session.transpose_cells(mut s: Session, ids: [u32], semitones: i32) -> bool {
+    if semitones < -24 || semitones > 24 { return false }
+    let wanted = id_set(ids)
+    let before = s.p.clone()
+    // The track, its old list and the new one, so that copies that share their notes go on sharing them.
+    let made: Vec<(u32, u32, u32)> = []
+    for i in 0..s.p.cells.len() {
+        let track = s.p.cells[i].track
+        let x = if s.p.cells[i].clip is .Some(c) && wanted.contains(c.id) { c.clone() } else { continue }
+        if list_index(s.lists, x.sample) is .Some(k) {
+            let sample = if made.find_index({ y => y.0 == track && y.1 == x.sample }) is .Some(j) { made[j].2 } else {
+                let choosing = choosing_keys(s.p, track)
+                let .Some(clean) = tidy([notes.Note { pitch: moved_key(n.pitch, choosing, semitones), ..n } for n in s.lists[k].notes]) else { continue }
+                let wheels = s.lists[k].wheels.clone()
+                let new = add_list(mut s, move clean, move wheels)
+                made.push((track, x.sample, new))
+                new
+            }
+            s.p.cells[i].clip = .Some(CellClip { sample, ..x })
+        } else {
+            let (pitch, stretch_mode) = moved_sound(x.pitch, x.stretch_mode, semitones, false)
+            s.p.cells[i].clip = .Some(CellClip { pitch, stretch_mode, ..x })
+        }
+    }
+    finish(mut s, move before)
+}

@@ -1,8 +1,9 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
+import { finerNote, tryFiner } from './finer.js'
 import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
-import { exportFiles } from './wav.js'
+import { exportFiles, rateOf } from './wav.js'
 
 let active = null
 // What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
@@ -29,11 +30,14 @@ function ask(id) {
 
 /** Exports every track on its own. `saved` is the project as `app_save` gives it, in UTF-8. */
 function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress, signal) {
+  const { format = 'wav' } = settings
   return exportStems(
     {
       module: new WebAssembly.Module(wasm),
-      rate: settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate,
+      rate: rateOf(format, settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate),
       plan,
+      format,
+      bitrate: settings.bitrate,
       saved: JSON.parse(new TextDecoder().decode(saved)),
       sample: ask,
       room: () => room,
@@ -41,6 +45,7 @@ function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress,
       start: startHelper,
       bits: settings.bits,
       range: settings.range === 'song' ? 'song' : [settings.start_s, settings.end_s],
+      clipsEnd: settings.clips_end_s,
       effects: settings.effects,
       groups: settings.groups,
       place: settings.place ? { markers: settings.markers, bpm: settings.bpm, key: settings.key, loop: settings.range === 'loop' } : null,
@@ -89,11 +94,20 @@ globalThis.onmessage = async ({ data }) => {
     const { wasm, plan, samples, projectRate, settings, picture } = data
     const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
     const module = new WebAssembly.Module(wasm)
+    if (data.trial) {
+      const { start_s: start, end_s: end } = settings
+      const times = await tryFiner({ module, plan, samples: sampleMap, projectRate, start, end, seconds: data.trial.seconds })
+      globalThis.postMessage({ type: 'trial', note: finerNote(times) })
+      return
+    }
     if (settings.listening) {
-      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings, signal: controller.signal }, report, exportFiles)
+      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings: { ...settings, finer: false }, signal: controller.signal }, report, exportFiles)
       globalThis.postMessage({ type: 'done', page })
       return
     }
+    // What a video of the song draws of it.
+    const video = settings.look && await import('./song-video.js')
+    let look
     const { files, ...result } = await exportFiles({
       module,
       plan,
@@ -102,13 +116,14 @@ globalThis.onmessage = async ({ data }) => {
       settings,
       picture,
       deferCompressed: true,
+      onMix: video && ((mix, rate) => { look = video.lookOf(mix, rate, settings.look) }),
       signal: controller.signal,
       onProgress: report,
     })
     // Pieces of one mix share its memory, which can be handed over only once.
     const transfer = new Set(files.flatMap(({ mix }) => mix?.blocks.flat().map(({ buffer }) => buffer) ?? []))
     const made = files.map(({ parts, mime, ...file }) => (parts ? { ...file, blob: new Blob(parts, { type: mime }) } : file))
-    globalThis.postMessage({ type: 'done', files: made, ...result }, [...transfer])
+    globalThis.postMessage({ type: 'done', files: made, look, ...result }, [...transfer])
   } catch (error) {
     if (error?.name === 'AbortError' || controller.signal.aborted) {
       globalThis.postMessage({ type: 'cancelled' })

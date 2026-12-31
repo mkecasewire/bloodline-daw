@@ -1,0 +1,169 @@
+/// Reads tunes in ABC notation, by the published standard 2.1, into the notes that are played: repeats and endings played out
+/// and ties joined. A text can hold many tunes: `open` lists them and `Book.read` reads one.
+namespace abc
+
+/// The longest text, and the most of what it can hold.
+pub const MAX_BYTES: u64 = 4_000_000
+pub const MAX_TUNES: u64 = 10_000
+/// The most bars and notes with all repeats played. What comes after them is left out.
+pub const MAX_BARS: u64 = 5000
+pub const MAX_NOTES: u64 = 100_000
+/// The most lines of words, and the most chords.
+pub const MAX_WORDS: u64 = 2000
+pub const MAX_CHORDS: u64 = 4000
+priv const MAX_VOICES: u64 = 32
+priv const MAX_TITLE: u64 = 200
+priv const MAX_NUMBER: u64 = 9999
+
+// Whole ticks to a quarter note: they hold 1/1024 notes, and tuplets of 3, 5, 7 and 9.
+priv const QUARTER: u64 = 80_640
+priv const EIGHTH: u64 = 40_320
+priv const WHOLE: u64 = 322_560
+
+/// A text that is not taken. The reason is a sentence.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+/// A tune of a text, with the lines that it takes there.
+pub struct Listed { pub title: str, priv from: u64, priv to: u64 }
+
+/// A text and its tunes.
+pub struct Book { pub tunes: Vec<Listed>, priv lines: Vec<str>, priv common: Vec<str> }
+
+/// The mode of a key.
+@derive(Copy, Eq, Show)
+pub enum Mode { Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian }
+
+/// A key: its tonic, C = 0, and its mode.
+@derive(Copy, Eq, Show)
+pub struct Key { pub tonic: u8, pub mode: Mode }
+
+/// A chord name as it is written over the music. It holds until the next one.
+@derive(Eq, Show)
+pub struct Chord { pub beat: f64, pub text: str }
+
+/// A line of the words. Verses that no repeat sings, and words printed below the tune, have no beat.
+@derive(Eq, Show)
+pub struct Words { pub beat: Option<f64>, pub text: str }
+
+/// One tune as it is played. `song` has a track for every voice with notes. Beat 0 is a bar line: a tune that begins with a few
+/// notes before the first full bar begins later.
+pub struct Tune {
+    pub title: str = ""
+    pub bpm: f64 = 120.0
+    /// The first time signature. Free time counts as 4/4.
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    pub key: Option<Key> = .None
+    /// Bars as written and as played.
+    pub written: u64 = 0
+    pub played: u64 = 0
+    /// Where the last bar ends.
+    pub end: f64 = 0.0
+    pub song: midi.Song = midi.Song {}
+    pub chords: Vec<Chord> = []
+    pub words: Vec<Words> = []
+    /// How many ornaments and groups of grace notes it has that can be played, also if they are left out.
+    pub ornaments: u64 = 0
+    /// What does not come in, each with how often.
+    pub left_out: Vec<str> = []
+}
+
+// What was found and is not kept.
+struct Lost {
+    signs: u64 = 0, grace: u64 = 0, remarks: u64 = 0, orders: u64 = 0, symbols: u64 = 0, notes: u64 = 0, odd: u64 = 0, unknown: u64 = 0
+    jumps: u64 = 0, macros: u64 = 0, long: bool = false, more: bool = false
+}
+
+fn Lost.lines(x: Lost) -> Vec<str> {
+    let out: Vec<str> = []
+    for (n, one, many) in [
+        (x.grace, "group of grace notes", "groups of grace notes")
+        (x.signs, "ornament or other sign", "ornaments and other signs")
+        (x.jumps, "sign for a jump", "signs for jumps")
+        (x.remarks, "remark in the music", "remarks in the music")
+        (x.symbols, "line of symbols", "lines of symbols")
+        (x.macros, "macro", "macros")
+        (x.orders, "instruction for other programs", "instructions for other programs")
+        (x.notes, "note out of range", "notes out of range")
+        (x.odd, "time signature, note length or tempo that makes no sense", "time signatures, note lengths or tempos that make no sense")
+        (x.unknown, "character that means nothing", "characters that mean nothing")
+    ] {
+        if n > 0 { out.push("$n ${if n == 1 { one } else { many }}") }
+    }
+    if x.long { out.push("what comes after $MAX_BARS bars or $MAX_NOTES notes") }
+    if x.more { out.push("words or chords beyond the most that a song holds") }
+    out
+}
+
+/// Whether a line is a field: a letter and a colon. `A:|` is a note before the end of a repeat.
+priv fn is_field(line: str) -> bool {
+    if line.len() < 2 || line.byte(1) != ':' { return false }
+    let c = line.byte(0)
+    let after = if line.len() > 2 { line.byte(2) } else { 0 }
+    c == '+' || (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') && after != '|' && after != ':'
+}
+
+// The value of a field, without what follows a percent sign.
+priv fn value_of(line: str) -> str { let own = without_remark(line[2..].clone()); own.trim().clone() }
+
+priv fn without_remark(line: str) -> str {
+    for i in 0..line.len() { if line.byte(i) == '%' && (i == 0 || line.byte(i - 1) != '\\') { return line[0..i].clone() } }
+    line.clone()
+}
+
+priv fn short(text: str, most: u64) -> str { text[0..text.floor_char_boundary(std.num.min(text.len(), most))].clone() }
+
+/// Lists the tunes of a text. A tune begins at `X:` and ends at an empty line. A text without `X:` is one tune if it names a key.
+pub fn open(data: [u8]) -> Book fails { Refused } {
+    if data.len() > MAX_BYTES { fail refuse("The text is longer than 4 MB.") }
+    let text = std.text.from_utf8_slice(data) catch { std.Malformed => std.text.from_windows_1252(data) }
+    let lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if !lines.is_empty() && lines[0].starts_with("\u{feff}") { lines[0] = lines[0][3..].clone() }
+    let book = Book { tunes: [], lines: [], common: [] }
+    let numbered = lines.any({ x => x.starts_with("X:") })
+    if !numbered && !lines.any({ x => x.starts_with("K:") }) { fail refuse("It is not ABC notation: no line begins with X: or K:.") }
+    let (inside, keyed) = (false, false)
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if if numbered { line.starts_with("X:") } else { !inside && book.tunes.is_empty() && is_field(line) } {
+            if inside { book.tunes[book.tunes.len() - 1].to = i }
+            if book.tunes.len() == MAX_TUNES { fail refuse("It has more than $MAX_TUNES tunes.") }
+            book.tunes.push(Listed { title: "", from: i, to: lines.len() })
+            inside = true
+            keyed = false
+        }
+        if !inside {
+            // Some fields before the first tune hold for all.
+            if book.tunes.is_empty() && is_field(line) && line.byte(0) is 'L' | 'M' | 'Q' { book.common.push(line.clone()) }
+            continue
+        }
+        let last = book.tunes.len() - 1
+        if line.starts_with("K:") { keyed = true }
+        if line.starts_with("T:") && book.tunes[last].title.is_empty() { book.tunes[last].title = short(value_of(line), MAX_TITLE) }
+        // An empty line in the head is a common slip.
+        if keyed && line.trim().is_empty() { book.tunes[last].to = i; inside = false }
+    }
+    for i in 0..book.tunes.len() { if book.tunes[i].title.is_empty() { book.tunes[i].title = "Tune ${i + 1}" } }
+    book.lines = move lines
+    book
+}
+
+/// Reads one of the tunes.
+pub fn Book.read(b: Book, index: u64) -> Tune fails { Refused } { b.read_as(index, false)? }
+
+/// The same without grace notes and other ornaments, which `left_out` counts.
+pub fn Book.read_plain(b: Book, index: u64) -> Tune fails { Refused } { b.read_as(index, true)? }
+
+priv fn Book.read_as(b: Book, index: u64, plain: bool) -> Tune fails { Refused } {
+    if index >= b.tunes.len() { fail refuse("There is no such tune.") }
+    let r = Reader { head: Voice { id: "" }, plain }
+    for line in b.common { r.field(line)? }
+    let x = b.tunes[index]
+    for i in x.from..x.to { r.line(b.lines[i])? }
+    let out = r.finish()?
+    out.title = x.title.clone()
+    out
+}

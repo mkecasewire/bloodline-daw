@@ -94,3 +94,36 @@ test "dawproject with more points than a song holds still opens" {
     let back = imported_song(xml)
     assert(back.song.project().tracks.len() == 1)
 }
+
+test "dawproject export says which controls stop moving by themselves" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(t) = m.song.add_track("Pad") else { assert(false); return }
+    for param in [session.VOLUME, session.PAN] {
+        assert(m.song.set_motion(session.Control { track: t, target: 0, param }, session.Motion { param, shape: 0, beats: 4.0, depth: 0.5 }))
+    }
+    assert(m.export_dawproject_plan().contains("2 control(s) that move by themselves stay still."))
+}
+
+// Looking through the line from its start at every mute takes many times as long.
+@timeout(ms: 3000)
+test "dawproject mute lanes with very many changes do not hold up a line with very many points" {
+    let n = 80000u64
+    let line = [session.Point { beat: i.to_f64() * 0.01, value: (i % 2).to_f64(), bend: 0.5 } for i in 0..n]
+    let t = session.Track { id: 1, name: "A", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, lanes: [session.Lane { target: 0, param: session.VOLUME, points: line }] }
+    mute_by_lane(mut t, [dawproject.Point { beat: i.to_f64() * 0.01 + 0.005, value: (i % 2).to_f64() } for i in 0..n])
+    // Halfway along a bent piece lies half of its bend.
+    assert(close_to(t.lanes[0].points[1].bend, 0.25) && t.lanes[0].points.len() > n)
+}
+
+test "dawproject export asks for the sound of a track with a Split, and names the others" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(t) = m.song.add_track("Bass") else { assert(false); return }
+    let .Some(split) = m.song.add_effect(t, catalog.SPLIT, 0) else { assert(false); return }
+    assert(m.song.add_to_branch(split, 1, catalog.LIMITER).is_some())
+    let plan = m.export_dawproject_plan()
+    assert(plan.contains("\"split\":true") && plan.contains("\"left_out\":[]"))
+    // One that is off is not heard.
+    assert(m.song.set_device_on(split, false) && !m.export_dawproject_plan().contains("\"split\":true"))
+    assert(m.song.add_effect(0, catalog.SPLIT, 0).is_some())
+    assert(m.export_dawproject_plan().contains("The Split and the effects in its branches left out on Main."))
+}

@@ -1,0 +1,128 @@
+namespace session
+
+priv fn other_key_song() -> (Session, u32, u32, u32, u32) {
+    let s = Session.new()
+    let melody = s.add_track("Lead") ?? 0
+    let drums = s.add_track("Drums") ?? 0
+    let vox = s.add_track("Vocal") ?? 0
+    let layer = s.add_track("Layer") ?? 0
+    let _ = s.set_instrument(melody, catalog.SYNTH)
+    let _ = s.set_instrument(drums, catalog.DRUMS)
+    let _ = s.set_instrument(layer, catalog.SYNTH)
+    let _ = s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    let _ = s.put_chord(SongChord { beat: 0.0, length: 4.0, root: 0, kind: 0, bass: 0 })
+    let _ = s.add_note_clip(melody, "Lead", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }])
+    let _ = s.add_note_clip(drums, "Drums", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 36, velocity: 0.9 }])
+    let sample = add_sample(mut s, 8000)
+    let _ = s.add_clip(vox, sample, 0.0)
+    let _ = s.set_layer(layer, .Some(Layer { of: melody, low: 0, high: 127, soft: 1, loud: 127, transpose: 12 }))
+    (move s, melody, drums, vox, layer)
+}
+
+test "up two and down two gives the exact same song and leaves drums untouched" {
+    let (s, melody, drums, vox, _) = other_key_song()
+    let ticks = pitched_default_tracks(s.project())
+    assert has(ticks, melody) && has(ticks, vox) && !has(ticks, drums)
+    let orig_key = s.song_key()
+    let orig_chord = s.project().chords[0]
+    let mc_id = s.project().clips[0].id
+    let dc_id = s.project().clips[1].id
+    assert pitches_of(s, mc_id) == [60]
+    assert pitches_of(s, dc_id) == [36]
+
+    assert s.transpose_song(2, ticks, true, true, [vox], [])
+    assert s.song_key() == .Some(SongKey { tonic: 2, scale: 0 })
+    assert s.project().chords[0].root == 2 && s.project().chords[0].bass == 2
+    assert pitches_of(s, mc_id) == [62]
+    assert pitches_of(s, dc_id) == [36]
+    assert std.f64.abs(s.project().clips[2].pitch - 2.0) < 0.0001
+    assert s.project().clips[2].stretch_mode == STRETCH_VOICE
+
+    assert s.transpose_song(-2, ticks, true, true, [vox], [])
+    assert s.song_key() == orig_key
+    assert s.project().chords[0].root == orig_chord.root && s.project().chords[0].bass == orig_chord.bass
+    assert pitches_of(s, mc_id) == [60]
+    assert pitches_of(s, dc_id) == [36]
+    assert std.f64.abs(s.project().clips[2].pitch - 0.0) < 0.0001
+}
+
+test "transpose_song moves launcher cells and leaves layer transpose un-doubled in one undo step" {
+    let (s, melody, _, vox, layer) = other_key_song()
+    let ticks = pitched_default_tracks(s.project())
+    let row = s.add_row("Scene") ?? 0
+    let cell_id = s.set_cell_notes(row, melody, "Cell", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 64, velocity: 0.8 }]) ?? 0
+    assert cell_id > 0
+    let before = s.save()
+
+    assert s.transpose_song(3, ticks, true, true, [vox], [])
+    let .Some(lt) = s.track(layer) else { assert false; return }
+    assert lt.layer == .Some(Layer { of: melody, low: 0, high: 127, soft: 1, loud: 127, transpose: 12 })
+    let .Some(cc2) = s.cell(row, melody) else { assert false; return }
+    let .Some(cclip2) = cc2.clip else { assert false; return }
+    let .Some(k) = list_index(s.lists, cclip2.sample) else { assert false; return }
+    assert s.lists[k].notes[0].pitch == 67
+
+    assert s.undo() && s.save() == before
+}
+
+test "notes never stop at the end of the keyboard, and key switches stay" {
+    let (s, melody, _, _, layer) = other_key_song()
+    let names: Vec<KeyName> = [KeyName { key: 24, name: "Staccato", is_switch: true }]
+    let .Some(lead) = s.track(melody) else { assert false; return }
+    let .Some(synth) = lead.instrument else { assert false; return }
+    assert s.name_keys(synth.id, names)
+    let id = s.add_note_clip(melody, "High", 4.0, 4.0, [notes.Note { start: x.0, length: 0.5, pitch: x.1, velocity: 0.8 } for x in [(0.0f64, 24i32), (1.0, 118), (2.0, 127)]]) ?? 0
+    let octaves = [x.after for x in s.moved_keys(melody, 2, [melody, layer]) if x.octave]
+    // The layer sounds an octave higher and loses what it cannot play.
+    let lost = [x.before for x in s.moved_keys(layer, 2, [melody]) if x.after < 0]
+    assert octaves == [117] && lost.is_empty()
+    assert s.transpose_song(2, [melody, layer], true, true, [], [])
+    assert pitches_of(s, id) == [24, 120, 117]
+    assert shift_tonic(0, -1) == 11 && shift_tonic(11, 2) == 1
+}
+
+test "a layer keeps its distance only if it moves along, and its limits go with the source" {
+    let (s, melody, _, _, layer) = other_key_song()
+    assert s.set_layer(layer, .Some(Layer { of: melody, low: 60, transpose: 12 }))
+    assert s.transpose_song(-2, [melody], true, true, [], [])
+    // It still plays the 60 as 72.
+    assert s.track(layer) is .Some(t) && t.layer == .Some(Layer { of: melody, low: 58, transpose: 14 })
+}
+
+test "linked copies on tracks that stay do not move, and those that move stay linked" {
+    let s = fixture()
+    let a = s.add_note_clip(1, "Riff", 0.0, 4.0, riff()) ?? 0
+    let b = s.duplicate_linked([a])[0]
+    let c = s.duplicate_linked([b])[0]
+    assert s.move_clips([c], 0.0, 1)
+    let other = s.clip(c) is .Some(x) && x.track != 1
+    assert other && s.link_of(c) == s.link_of(a)
+    assert s.transpose_song(2, [1], true, true, [], [])
+    assert pitches_of(s, a) == [62, 62, 62] && pitches_of(s, b) == [62, 62, 62] && pitches_of(s, c) == [60, 60, 60]
+    assert s.link_of(a) == s.link_of(b) && s.link_of(a) != s.link_of(c)
+}
+
+test "a recording without a pitch and one on Tape stay" {
+    let (s, _, _, vox, _) = other_key_song()
+    let sample = s.project().clips[2].sample
+    let id = s.project().clips[2].id
+    assert s.transpose_song(2, [vox], true, true, [], [(vox, sample)])
+    assert s.clip(id) is .Some(c) && c.pitch == 0.0
+    assert s.set_clip_mode(id, STRETCH_TAPE) && s.transpose_song(2, [vox], true, true, [vox], [])
+    assert s.clip(id) is .Some(c) && c.pitch == 0.0 && c.stretch_mode == STRETCH_TAPE
+}
+
+test "cells are transposed in one step, with their linked copies and without key switches" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let (one, two) = (s.add_row("1") ?? 0, s.add_row("2") ?? 0)
+    let xs = [notes.Note { start: 0.0, length: 1.0, pitch: p, velocity: 0.8 } for p in [24i32, 60, 126]]
+    let clip = s.add_note_clip(track, "x", 0.0, 4.0, xs) ?? 0
+    let a = s.set_cell_clip(one, track, clip) ?? 0
+    let b = s.set_cell_clip(two, track, clip) ?? 0
+    assert s.set_instrument(track, catalog.SYNTH) is .Some(d) && s.name_keys(d, [KeyName { key: 24, name: "Staccato", is_switch: true }]) && s.link_copies([(clip, b)])
+    let before = s.save()
+    assert !s.transpose_cells([a], 25) && s.transpose_cells([b, 999], 3)
+    assert [n.pitch for n in s.clip_notes(b) ?? []] == [24, 63, 117] && [n.pitch for n in s.clip_notes(clip) ?? []] == [24, 63, 117] && [n.pitch for n in s.clip_notes(a) ?? []] == [24, 60, 126]
+    assert s.undo() && s.save() == before
+}

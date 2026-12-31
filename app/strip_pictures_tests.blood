@@ -139,6 +139,23 @@ test "a narrow strip keeps its controls, and its button makes it wide again" {
     assert r.controls("Arm A for recording").len() == 1
 }
 
+test "on a low screen every strip can still add an effect, at its smallest width too" {
+    for narrow in [false, true] {
+        let (r, a) = strips()
+        r.m.h = 600.0
+        r.m.w = 1024.0
+        r.s = ui.web.Surface.open<Msg>(1024.0, 600.0, false)
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        if narrow { r.m.on_strips(.Narrow, mut cmds) }
+        r.redraw()
+        assert r.m.is_low() && r.controls("Add an effect to Main").len() == 1
+        let (x, _, w, _) = r.controls("Add an effect to A")[0]
+        assert w >= 15.0 && x >= r.m.strip_x(0) && x + w <= r.m.strip_x(0) + r.m.strip_w(0)
+        push(mut r, "Add an effect to A")
+        assert r.m.menu is .AddEffect && r.m.dock is .Some(d) && d.track == a
+    }
+}
+
 test "a folded group hides the strips of its tracks" {
     let (r, a) = strips()
     r.m.track = .Some(a)
@@ -203,4 +220,37 @@ test "a dropped file goes to the track of the strip, into a group, or says why n
     let row = r.m.song.project().tracks.find_index({ t => t.id == group }) ?? 0
     assert r.m.import_end(id, r.m.strip_x(row) + 20.0, 400.0)
     assert r.m.song.project().tracks.view_of().any({ t => t.name == "loop" && t.group == group })
+}
+
+test "a send shows the name of its return in a narrow strip, and the whole name in the line at the bottom" {
+    assert narrow_send("Vocal plate", "\u{2212}12.0 dB", 31.0) == "Vocal"
+    assert narrow_send("Hall", "Off", 31.0) == "Hall"
+    // Nobody named these, so their level says more.
+    assert narrow_send("Return 2", "\u{2212}12.0 dB", 31.0) == "\u{2212}12.0" && narrow_send("Return", "Off", 31.0) == "Off"
+    for narrow in [false, true] {
+        let (r, a) = strips()
+        let to = r.m.song.add_return("A very long hall of stone") ?? 0
+        assert r.m.song.set_send(a, to, 1.0)
+        r.m.looks.narrow = narrow
+        r.redraw()
+        let (x, y) = middle(mut r, "A to A very long hall of stone")
+        r.move_to(0, x, y)
+        assert status_text(r.m) == "A to A very long hall of stone: 0.0 dB. Drag to change. Double-click to reset."
+        // The name or the level right above the slider says it too, and still opens its menu.
+        r.move_to(0, 700.0, 10.0)
+        assert !status_text(r.m).contains("stone")
+        r.move_to(0, x + 5.0, y - 16.0)
+        assert status_text(r.m).starts_with("A to A very long hall of stone: 0.0 dB.")
+        r.click(0, x + 5.0, y - 16.0)
+        assert r.m.menu is .Send { .. }
+        r.m.menu = .None
+        r.m.explain.on = true
+        r.redraw()
+        r.move_to(0, 700.0, 10.0)
+        r.move_to(0, x, y)
+        assert (r.m.explaining() ?? "").starts_with("To A very long hall of stone. How much")
+        r.move_to(0, 700.0, 10.0)
+        r.move_to(0, x + 5.0, y - 16.0)
+        assert (r.m.explaining() ?? "").starts_with("To A very long hall of stone. How much")
+    }
 }

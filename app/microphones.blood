@@ -1,0 +1,81 @@
+/// Files dropped on one track lie one after the other. If their names or lengths say that they are microphones of one talk, the status bar offers
+/// a track for each instead, all beginning together.
+namespace app;
+
+/// The clips that were just laid one after the other. They count only until the song changes.
+pub struct Microphones { clips: Vec<u32>, steps: (u64, u64) }
+
+@derive(Copy)
+pub enum MicrophoneMsg { Use, Dismiss }
+
+// Two recorders that ran through one talk differ by a few seconds; if the names say it, by more.
+priv const TALK_ALIKE: f64 = 0.02
+priv const TALK_NAMED: f64 = 0.25
+priv const TALK_LONG_S: f64 = 40.0
+priv const TALK_WORDS: [str; 15] = ["mic", "mics", "microphone", "mikrofon", "microfoon", "host", "cohost", "guest", "speaker", "interviewer", "interviewee", "moderator", "lav", "lavalier", "tr"]
+
+/// Offers tracks beside each other if these files lie one after the other on one track and are microphones of one talk: by their names, or
+/// `by_length` alone. False without an offer.
+fn Model.take_microphones(mut m: Model, files: [SongFile], by_length: bool) -> bool {
+    m.microphones = .None
+    let clips: Vec<session.Clip> = []
+    let (short, long) = (std.f64.INFINITY, 0.0f64)
+    for f in files {
+        let newest: Option<session.Clip> = .None
+        for c in m.song.project().clips { if f.placed && !f.silent && c.sample == f.id && c.offset == 0.0 { newest = .Some(c.clone()) } }
+        let .Some(c) = newest else { return false }
+        if clips.view_of().any({ x => x.track != c.track || x.id == c.id }) { return false }
+        short = std.f64.min(short, c.dur)
+        long = std.f64.max(long, c.dur)
+        clips.push(c.clone())
+    }
+    let named = files.all({ f => song_file_words(f.name).view_of().any({ w => TALK_WORDS.any({ x => std.text.lower(w).starts_with(x) && is_number(w[x.len()..]) }) }) })
+    let alike = if by_length { short >= TALK_LONG_S && short >= long * (1.0 - TALK_ALIKE) } else { named && short >= long * (1.0 - TALK_NAMED) }
+    if clips.len() < 2 || !alike { return false }
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    m.microphones = .Some(Microphones { clips: [c.id for c in clips], steps: m.song.step_counts() })
+    m.stale = true
+    true
+}
+
+pub fn Model.on_microphones(mut m: Model, msg: MicrophoneMsg) {
+    if msg is .Use && m.offers_microphones() && m.microphones is .Some(x) {
+        let ids = x.clips.clone()
+        m.song.begin()
+        if side_by_side(mut m, ids) { m.song.commit(); m.picked = ids; m.range = .None; m.notice = "Each microphone has a track, and all begin together." }
+        else { m.song.cancel(); m.prune(); m.notice = "The project has no room for more tracks." }
+    }
+    m.microphones = .None
+}
+
+// Every clip but the first gets a track of its own, where the first one begins.
+priv fn side_by_side(mut m: Model, ids: [u32]) -> bool {
+    let .Some((start, home)) = m.song.clip(ids[0]).map({ move c => (c.start, c.track) }) else { return false }
+    let group = if m.song.track(home) is .Some(t) { t.group } else { 0 }
+    let row = track_row(m, home)
+    let below = row
+    for id in ids[1..] {
+        below += 1
+        let .Some((at, name)) = m.song.clip(id).map({ move c => (c.start, c.name.clone()) }) else { return false }
+        let .Some(track) = m.song.add_track(name) else { return false }
+        m.row_added(track)
+        if group != 0 { let _ = m.song.set_track_group(track, group) }
+        let _ = m.song.reorder_track(track, below.to_u64())
+        if !m.song.move_clips([id], start - at, track_row(m, track) - row) { return false }
+    }
+    true
+}
+
+/// Whether the status bar offers it.
+pub fn Model.offers_microphones(m: Model) -> bool { m.microphones is .Some(x) && x.steps == m.song.step_counts() && !m.clock.playing && !m.taking() && m.drag.is_none() }
+
+/// What the offer says after the last message.
+pub fn Model.microphones_text(m: Model) -> str {
+    let what = "These files look like microphones of one talk."
+    if m.notice.is_empty() { what } else { "${m.notice}  $what" }
+}
+
+/// The buttons before the offer in the status bar.
+pub fn microphone_buttons(mut v: ui.View<Msg>, m: Model) {
+    offer_buttons(mut v, m, "Put each on a track of its own", "Leave them one after the other", Msg.Microphones { msg: .Use }, Msg.Microphones { msg: .Dismiss })
+}

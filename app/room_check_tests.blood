@@ -1,0 +1,50 @@
+/// Opens the check of the room and uses the switch in the status bar.
+namespace app;
+
+test "the room is evened out by a switch that shows once it was measured, and the song and its plan stay" {
+    let r = Rig.new()
+    let (revision, plan) = (r.m.song.revision(), plan_words(r))
+    assert r.controls("Room as it is").is_empty()
+    r.run("Even out the room while listening, or not")
+    assert r.m.effects.contains((ROOM, 0.0))
+    r.m.room = .Off
+    r.redraw()
+    r.press_button("Room as it is")
+    assert r.m.effects.contains((ROOM, 2.0)) && r.controls("Room evened out").len() == 1
+    // It belongs to the computer, so another song leaves it on.
+    r.m.reset_view()
+    assert r.m.room == .On
+    r.press_button("Room evened out")
+    assert r.m.effects.contains((ROOM, 1.0)) && r.m.room == .Off
+    assert r.m.song.revision() == revision && plan_words(r) == plan
+}
+
+test "with an output that no room was measured with, the switch opens the panel" {
+    let r = Rig.new()
+    r.m.room = .Elsewhere
+    r.redraw()
+    r.press_button("Other output")
+    assert r.m.effects.contains((ROOM, 0.0)) && r.m.room == .Elsewhere
+    assert !r.m.effects.contains((ROOM, 1.0)) && !r.m.effects.contains((ROOM, 2.0))
+}
+
+test "the room is not checked while the song plays" {
+    let r = Rig.new()
+    r.m.clock.playing = true
+    r.run("Check your room…")
+    assert !r.m.effects.contains((ROOM, 0.0)) && r.m.notice.contains("Stop playback")
+}
+
+test "the room is not checked while the input is heard" {
+    let r = ready()
+    r.press_button("Hear yourself")
+    r.run("Check your room…")
+    assert !r.m.effects.contains((ROOM, 0.0)) && r.m.notice.contains("Turn off Hear yourself")
+    r.press_button("Hear yourself")
+    r.run("Check your room…")
+    assert r.m.effects.contains((ROOM, 0.0))
+}
+
+test "the host sets the switch, and nonsense changes nothing" {
+    assert !app_room(0, 1)
+}

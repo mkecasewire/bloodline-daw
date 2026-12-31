@@ -36,6 +36,20 @@ chords and double-click one to change it. Recordings give plain chords only, wit
 Open a note clip. The notes of the present chord have a tinted background, so you see where a melody can rest. **Draw chord**
 writes the chord at the start marker into the clip and moves the marker on. Press it again for the next chord. The button shows which one it writes, such as **Draw F**.
 
+## Play along on guitar, ukulele or piano
+
+Click the project name and choose **Save and send › Chords to play**. It shows the chord that sounds now and the next one, large
+enough to read from a music stand, and follows the song. While nothing plays, it shows the chord at the start marker.
+[Chords to play: guitar, ukulele and piano](app)
+
+- Choose **Guitar**, **Ukulele** or **Piano** at the top. Dots show where the fingers go, a ring is an open string and × is a string that
+  you don't play. A number at the side is the fret of the first row.
+- The easiest grip comes first. Click one of those below the picture for another way to hold the chord.
+- **+** puts a **capo** on a fret, up to the seventh. The grips become the shapes that you hold behind it, and the chord
+  keeps the name that you hear.
+- Click the picture to hear it strummed.
+- **Save with lyrics** saves the [lyrics](lyrics.md) with the chords above the words as a text file to print, with a line of the grips on top.
+
 ## Move notes to the chords
 
 1. Select one or more note clips.
@@ -46,7 +60,7 @@ writes the chord at the start marker into the clip and moves the marker on. Pres
 
 ## Play anything, and it fits
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes: Follow the chords**. From then on every note of the track, from
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Follow the chords**. From then on every note of the track, from
 a clip or from your hands, fits the chord that the song has there. The clips keep their own notes, and when you change a chord, the
 track follows.
 
@@ -64,6 +78,21 @@ are there.
 Click the ruler where the chords begin and open **Play and write › Ideas**. With **Of the song** beside **Chords**, the chords,
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
 [Ideas, drummer and drum steps](ideas.md).
+
+## Print them above the words
+
+With [lyrics](lyrics.md) in the song, **Lyrics: Sheet with words and chords…** in the search shows both on paper, for any key or capo.
+
+## Change the key of the song
+
+Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by semitones or to a target key.
+
+- Turn each track on or off in the list. Drums, frozen tracks and recordings without a pitch are off at first. Tracks that are off stay as they are.
+- **Unpitched stay** shows on a track with recordings that have no pitch, such as a drum loop. Press it to move them, too.
+- **Voice** keeps the tone of a voice, so that it doesn't sound like a chipmunk. The new audio is made in the background.
+- Key switches stay, and so do recordings on **Tape**. Notes that would leave the keyboard move by another octave. The panel names the tracks where this happens and those with notes that the instrument can't play.
+- Linked clips on tracks that are off no longer change together with those that move.
+- Press **Listen** to hear the new key from the start marker. The song itself, also as it is saved, only changes with **Change key**, in one step for **Undo**.
 
 ## Good to know
 

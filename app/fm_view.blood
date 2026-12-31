@@ -190,9 +190,7 @@ priv fn order_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) 
                 let style = button_style(mut v, if on { .On } else { .Plain }, false, ui.Font.sized(0.0, 0))
                 v.button_box("press", names[order], .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: order.to_f64() } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Routing")
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
                 v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     let ink = if on { CHALK } else { TEXT }
@@ -228,14 +226,14 @@ priv fn draw_ops(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32, 
         v.canvas_static("lines", ui.Size { w: wide.to_f32(), h: room.to_f32() }, |mut c| {
             draw_links(mut c, order, at, w, h, { op =>
                 let strength = fm_strength(order, op, x.params)
-                (1.0 + 7.0 * std.f64.sqrt(std.f64.clamp(strength, 0.0, 1.0)), if strength > 0.0 && x.on { ON } else { RULE })
+                (1.0 + 7.0 * std.f64.sqrt(std.f64.clamp(strength, 0.0, 1.0)), if strength > 0.0 && x.on { LINK } else { RULE })
             })
             // The feedback of the last one. The voice has none in "Additive".
             let back = x.params[catalog.FM_FEEDBACK.to_u64()]
             if order != 3 && back > 0.0 {
                 let (left, top) = (at[3].0 + w, at[3].1)
                 let points = [(left, top + h * 0.7), (left + 9.0, top + h * 0.7), (left + 9.0, top + h * 0.3), (left, top + h * 0.3)]
-                for i in 1..4 { stretch(mut c, points[i - 1], points[i], 1.0 + 4.0 * std.f64.sqrt(back / 0.5), if x.on { ON } else { RULE }) }
+                for i in 1..4 { stretch(mut c, points[i - 1], points[i], 1.0 + 4.0 * std.f64.sqrt(back / 0.5), if x.on { LINK } else { RULE }) }
             }
         })
         v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -269,7 +267,7 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
         let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
         let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in envelope_curve(line, false)]
         v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { ON } else { RULE }) }
+            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { LINK } else { RULE }) }
         })
     }
 }
@@ -334,7 +332,7 @@ priv fn draw_fm(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             }
             3 => draw_fm_filter(mut v, m, x, room)
             4 => draw_fm_voices(mut v, m, x)
-            5 => at_rest(mut v, "pitch", x.params[catalog.FM_PITCH_AMOUNT.to_u64()] == 0.0, FM_PITCH_W, room) { mut v =>
+            5 => {
                 let e = Envelope { attack: .Some(catalog.FM_PITCH_ATTACK), decay: .Some(catalog.FM_PITCH_DECAY), sustain: .Some(catalog.FM_PITCH_SUSTAIN), release: .Some(catalog.FM_PITCH_RELEASE) }
                 v.row("inside", ui.Box { h: px(room), gap: 4.0 }) { mut v =>
                     knob(mut v, m, x, catalog.FM_PITCH_AMOUNT, "Amount", 78.0)
@@ -344,15 +342,15 @@ priv fn draw_fm(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             _ => {
                 let first = if i == 6 { catalog.FM_LFO_RATE } else { catalog.FM_LFO_2_RATE }
                 let w = LFO_KNOB_W
-                at_rest(mut v, "lfo", all_zero(x, first + 2, first + 6), 4.0 * w, 2.0 * KNOB_H + 6.0) { mut v =>
-                    v.row("upper", ui.Box { h: px(KNOB_H) }) { mut v =>
-                        knob(mut v, m, x, first, "Rate", w)
-                        sync_choice(mut v, m, x, first + 1, m.section_left(all, i) + w, w)
-                        knob(mut v, m, x, first + 2, "Pitch", w)
-                        knob(mut v, m, x, first + 3, "Filter", w)
-                    }
-                    knob_row(mut v, m, x, [(first + 4, "Level"), (first + 5, "Tone"), (first + 6, "Pan")], w)
+                // Without a goal the speed does nothing. A name that waits for a setting is pale already.
+                let still = all_zero(x, first + 2, first + 6) && m.waiting(x, first).is_none()
+                v.row("upper", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    at_rest(mut v, "rate", still, w, KNOB_H) { mut v => knob(mut v, m, x, first, "Rate", w) }
+                    at_rest(mut v, "beats", still, w, KNOB_H) { mut v => sync_choice(mut v, m, x, first + 1, m.section_left(all, i) + w, w) }
+                    knob(mut v, m, x, first + 2, "Pitch", w)
+                    knob(mut v, m, x, first + 3, "Filter", w)
                 }
+                knob_row(mut v, m, x, [(first + 4, "Level"), (first + 5, "Tone"), (first + 6, "Pan")], w)
             }
         }
     }
@@ -379,9 +377,7 @@ priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
             v.stack("box", ui.Box { w: .Fill, h: px(CHOICE_H) }) { mut v =>
                 v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left, y: top } })
                 v.describe(0, text)
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
                 v.stack("value", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     write(mut v, text, 0.0, 5.0, w - 2.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))

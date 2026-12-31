@@ -22,7 +22,8 @@ test "idea lines across one hundred seeds per style are in range, repeatable and
                 let b = idea_line(s, seed, seed + 1, part, 0) ?? []
                 let c = idea_line(s, seed, 0, part, seed + 1) ?? []
                 assert a == (idea_line(s, seed, 0, part, 0) ?? [])
-                let bounds = [(36i32, 50i32), (48, 71), (36, 47), (64, 84), (64, 84), (48, 71), (48, 83)]
+                // The written beats have a ride too.
+                let bounds = [(36i32, if style_index < BEATS_FROM { 50i32 } else { 51 }), (48, 71), (36, 47), (64, 84), (64, 84), (48, 71), (48, 83)]
                 let (low, high) = bounds[part]
                 check_line(a, s, end, low, high, part != 0)
                 check_line(b, s, end, low, high, part != 0)

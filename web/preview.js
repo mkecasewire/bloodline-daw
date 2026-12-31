@@ -1,4 +1,6 @@
 // File previews have their own route to the speakers, independent of the song.
+import { toEars } from './to-ears.js'
+
 const FADE = 0.005
 
 /** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. A sample with `loop` repeats, and
@@ -21,8 +23,11 @@ export function createPreview({ context, store, report, onState }) {
     if (home !== context()) {
       home = context()
       volume = home.createGain()
+      // Also for a device of which the second output has other channels.
+      volume.channelCount = 2
+      volume.channelCountMode = 'explicit'
       if (level !== 1) volume.gain.value = level
-      volume.connect(context().destination)
+      volume.connect(toEars(home))
     }
     return volume
   }

@@ -24,6 +24,8 @@ pub struct NotesPanel {
     // The selected note clips it shows, if its own is one of them.
     priv shown: Vec<u32> = []
     priv focused: bool = false
+    // The copies that a drag has just made of its clip. While they are the selection, the panel stays on its own.
+    priv copies: Vec<u32> = []
 }
 
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
@@ -108,6 +110,18 @@ pub fn Model.open_cell_notes(mut m: Model, clip: u32) {
     m.launch.grid.reveal()
 }
 
+/// Opens the notes of the cell under the launcher's cursor for a tool of the editor, which then changes them as those of a clip.
+/// False if there are none.
+pub fn Model.open_cursor_notes(mut m: Model) -> bool {
+    m.menu = .None
+    let id = m.clip_at(m.cursor_place()) ?? 0
+    if m.song.clip_notes(id).is_none() { m.notice = "Choose a cell with notes first."; return false }
+    m.open_cell_notes(id)
+    // The menu is about the whole cell, also if notes were left selected.
+    m.with_notes { mut n => n.roll.picked = Vec.filled(n.roll.list.len(), false) }
+    true
+}
+
 /// Lets the next press in the editor draw a note.
 pub fn Model.draw_notes_next(mut m: Model) { m.with_notes { mut n => n.roll.drawing = true } }
 
@@ -126,6 +140,12 @@ priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
         n.focused = false
     }
     m.sync_notes()
+}
+
+/// Keeps the panel on this clip, if it is open, while the copies just made of it are selected. 0 ends that.
+fn Model.stay_on(mut m: Model, clip: u32) {
+    let copies = m.picked.clone()
+    m.with_notes { mut n => n.copies = if n.clip == clip { copies.clone() } else { [] } }
 }
 
 // The keys of another track in an editor with several clips, whose rows stay as they are.
@@ -192,8 +212,7 @@ priv fn add_notes(mut m: Model, on: u32, from: f64, to: f64) -> Option<u32> {
     let id = on
     if m.song.track(on).is_none() {
         id = m.song.add_track("Track ${m.song.project().tracks.len() + 1}") ?? return .None
-        // An undone track may have had the same id.
-        m.heights.remove(id)
+        m.row_added(id)
     }
     let .Some(t) = m.song.track(id) else { return .None }
     let name = t.name.clone()
@@ -214,21 +233,14 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     let .Some(n) = move held else { return cmds }
     // A press on the clip beside the edited one goes on in that clip.
     if msg is .Touch { part, t } && t.phase is .Down && n.roll.other_at(part, t.x, t.y) is .Some(i) {
-        let id = n.roll.clips[i].id
-        finish_typing(mut n.roll)
-        m.keep_notes(mut n)
-        n.clip = id
-        n.seen = 0
-        // What is under the pointer stays there, also if the other track has other rows.
-        let (pitch, y) = (n.roll.pitch_at(t.y), n.roll.y_of(n.roll.pitch_at(t.y)))
-        let _ = n.roll.enter_clip(id)
-        if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
-        n.roll.refit()
-        n.roll.top += n.roll.y_of(pitch) - y
-        n.roll.clamp()
+        m.go_beside(mut n, i, if part is .Grid { .Some(t.y) } else { .None })
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
     let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
+    if msg is .Apply && m.voice_to_track(mut n) {
+        m.notes = .Some(move n)
+        return cmds
+    }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     n.roll.copied_from = std.mem.replace(mut m.copied_from, [])
@@ -251,20 +263,37 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     out
 }
 
+// Goes on in another of the shown clips. What is `at` this height of the grid stays there, also if the other track has other rows.
+fn Model.go_beside(mut m: Model, mut n: NotesPanel, i: u64, at: Option<f64>) {
+    let id = n.roll.clips[i].id
+    finish_typing(mut n.roll)
+    m.keep_notes(mut n)
+    n.clip = id
+    n.seen = 0
+    let height = at ?? n.roll.grid_h() / 2.0
+    let (pitch, y) = (n.roll.pitch_at(height), n.roll.y_of(n.roll.pitch_at(height)))
+    let _ = n.roll.enter_clip(id)
+    if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
+    n.roll.refit()
+    n.roll.top += n.roll.y_of(pitch) - y
+    n.roll.clamp()
+}
+
 // Stores what the last gesture made.
 fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
     let wheels = n.roll.take_wheels()
     let made = n.roll.take_rest()
+    let others = n.roll.take_rest_wheels()
     if n.roll.take() is .Some(xs) { made.push((n.clip, xs)) }
     if made.is_empty() { return }
     // Stretched notes take the wheels along, in the same step.
-    if wheels.is_some() { m.song.begin() }
+    let along = wheels.is_some() || !others.is_empty()
+    if along { m.song.begin() }
     let ok = m.song.set_notes_of(made)
-    if wheels is .Some(w) {
-        if ok && m.song.set_clip_wheels(n.clip, w) { m.song.commit() } else {
-            m.song.cancel()
-            ok = false
-        }
+    if along {
+        if wheels is .Some(w) { ok = ok && m.song.set_clip_wheels(n.clip, w) }
+        for (id, w) in others { ok = ok && m.song.set_clip_wheels(id, w) }
+        if ok { m.song.commit() } else { m.song.cancel() }
     }
     if !ok {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes and ${session.MAX_CURVE_POINTS} points in their curves."
@@ -282,7 +311,8 @@ pub fn Model.sync_notes(mut m: Model) {
     let after = if m.notes is .Some(n) { n.clip } else { 0 }
     if m.step_notes.on && (after == 0 || after != before) { m.stop_step_notes() }
     // A change of notes is heard before it is applied.
-    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes(n.clip, .Some(n.roll.list)) } else if m.added_notes() is .Some((clip, xs)) { m.song.try_notes(clip, .Some(xs)) } else { m.song.try_notes(0, .None) }
+    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes_of(m.tried_with_copies(n.roll)) } else if m.added_notes() is .Some((clip, xs)) { m.song.try_notes(clip, .Some(xs)) } else { m.song.try_notes(0, .None) }
+    m.hear_added()
 }
 
 priv fn Model.follow_clips(mut m: Model) {
@@ -295,7 +325,7 @@ priv fn Model.follow_clips(mut m: Model) {
     }
     let shown = [id for id in m.picked if m.song.clip_notes(id).is_some()]
     if !shown.contains(n.clip) {
-        if m.drag.is_none() && !shown.is_empty() { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
+        if m.drag.is_none() && !shown.is_empty() && m.picked != n.copies { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
     }
     let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
@@ -319,6 +349,7 @@ priv fn Model.follow_clips(mut m: Model) {
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         if picked && m.drag.is_none() { n.roll.show_row() }
@@ -366,6 +397,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         n.roll.refit()
@@ -384,6 +416,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
 
 /// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
 pub fn Model.sound_written(mut m: Model) {
+    m.sound_panel_key()
     let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
         pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
     } else if m.checked_sound() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
@@ -452,8 +485,9 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 if !n.cell && m.chord_to_draw() is .Some(c) {
-                    value_button(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw })
-                    v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
+                    value_button_with(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw }) { mut v =>
+                        v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
+                    }
                 }
                 button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
             }

@@ -58,9 +58,26 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     prune_lanes(mut small.p)
     prune_keys(mut small.p)
     prune_layers(mut small.p)
+    prune_joined(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
+}
+
+/// What tracks of another version of this song have to do with tracks that stay behind when they are exported.
+@derive(Eq)
+pub struct Ties {
+    // A track, a send of it, the name of the return, and the automation of the send.
+    priv sends: Vec<(u32, Send, str, Vec<Lane>)>
+}
+
+/// The ties of all tracks, for `bring_back`.
+pub fn Session.ties(s: Session) -> Ties {
+    let sends: Vec<(u32, Send, str, Vec<Lane>)> = []
+    for t in s.p.tracks {
+        for x in t.sends { if s.track(x.to) is .Some(to) { sends.push((t.id, x.clone(), to.name.clone(), [l.clone() for l in t.lanes if l.target == x.id])) } }
+    }
+    Ties { sends }
 }
 
 /// Says what `add_tracks` would add, and changes nothing. `audio` names the recordings of the file whose audio came with it.
@@ -112,7 +129,7 @@ pub fn Session.free_clips(mut s: Session, bpm: Tempo) {
 /// `add_tracks` for a song without clips, which also takes over the tempo and the time signatures of the file, in the same step.
 pub fn Session.add_tracks_in_time(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
     check(s.has_no_clips(), "this song has clips already")?
-    bring(mut s, file, samples, true)?
+    bring(mut s, file, samples, true, .None)?
 }
 
 /// Whether nothing in the song lies at a beat or follows its tempo yet.
@@ -123,10 +140,44 @@ pub fn Session.has_no_clips(s: Session) -> bool { s.p.clips.is_empty() && s.p.ce
 /// `samples` pairs a recording of the file with the complete sample of this song that holds the same audio. One without
 /// a pair is added without its audio, so its clips are silent. On failure nothing changes.
 pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
-    bring(mut s, file, samples, false)?
+    bring(mut s, file, samples, false, .None)?
 }
 
-priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) -> Vec<u32> fails { LoadError } {
+/// `add_tracks` for tracks of another version of this song. They send to its returns again, by number and name, and a kept mix counts for
+/// them again if the track it knew is gone.
+pub fn Session.bring_back(mut s: Session, file: [u8], samples: [(u32, u32)], ties: Ties) -> Vec<u32> fails { LoadError } {
+    bring(mut s, file, samples, false, .Some(ties.clone()))?
+}
+
+// Sends of `made`, which was `id`, to the returns that are still here.
+priv fn tie_sends(p: Project, mut made: Track, id: u32, ties: Ties) {
+    if made.kind == RETURN { return }
+    for (track, x, name, lanes) in ties.sends {
+        if track != id || made.sends.view_of().any({ y => y.id == x.id }) { continue }
+        let .Some(i) = track_index(p, x.to) else { continue }
+        if p.tracks[i].kind != RETURN || p.tracks[i].name != name { continue }
+        made.sends.push(x.clone())
+        for l in lanes { made.lanes.push(l.clone()) }
+    }
+}
+
+// The mixes know `t` by its new id, and its sends and devices by theirs, unless the old track is still here.
+priv fn tie_mixes(mut p: Project, t: Track, id: u32, parts: [(u32, u32)]) {
+    if track_index(p, t.id).is_some() { return }
+    let known = false
+    for m in mut p.mixes { for x in mut m.tracks {
+        if x.id != t.id || x.name != t.name { continue }
+        known = true
+        x.id = id
+        for y in mut x.sends { y.id = part_now(parts, y.id) }
+        for y in mut x.macros { for z in mut y.moves { z.target = part_now(parts, z.target) } }
+    } }
+    if known { for d in mut p.mix_devices { d.id = part_now(parts, d.id) } }
+}
+
+priv fn part_now(ids: [(u32, u32)], id: u32) -> u32 { if ids.find_index({ x => x.0 == id }) is .Some(k) { ids[k].1 } else { id } }
+
+priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, ties: Option<Ties>) -> Vec<u32> fails { LoadError } {
     let other = read_tracks(file)?
     // Ids in the file and what they become here. Samples and lists of notes share one sequence, tracks have another.
     let sources: Vec<(u32, u32)> = []
@@ -153,10 +204,11 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         s.p.bpm = other.p.bpm.clone()
         s.p.beats_per_bar = other.p.beats_per_bar.clone()
     }
+    // The original of a covered recording does not come along, and its old id means something else here.
     for x in other.samples {
         if !has(new, x.id) { continue }
         sources.push((x.id, s.next_sample))
-        s.samples.push(Sample { id: s.next_sample, ..x.clone() })
+        s.samples.push(Sample { id: s.next_sample, covers: .None, ..x.clone() })
         s.next_sample += 1
     }
     for x in other.lists {
@@ -171,7 +223,9 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         // The crossfader of the other song stays there.
         made.side = .None
         for x in mut made.sends { x.to = renamed(rows, x.to) }
-        renew_parts(mut s.p, mut made)
+        if ties is .Some(x) { tie_sends(s.p, mut made, t.id, x) }
+        let parts = renew_part_ids(mut s.p, mut made)
+        if ties.is_some() { tie_mixes(mut s.p, t, made.id, parts) }
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
@@ -182,12 +236,12 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         }
         rename_followed(mut made, rows)
         rename_layer(mut made, rows)
+        rename_joined(mut made, rows)
         s.p.tracks.push(move made)
     }
-    for c in other.p.clips {
-        let id = new_id(mut s.p)
-        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() })
-    }
+    let clips = [Clip { id: new_id(mut s.p), track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() } for c in other.p.clips]
+    own_boxes(mut s.p, mut clips)
+    s.p.clips.append_move(move clips)
     // Several recordings in the file may share one sample here. Keep the song's marks, or the first set brought in.
     for b in other.p.take_books {
         let sample = renamed(sources, b.sample)

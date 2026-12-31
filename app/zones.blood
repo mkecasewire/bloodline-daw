@@ -2,9 +2,8 @@
 /// until the button is let go, and then one undo step of the song.
 namespace app;
 
-// Requests to the host; see docs/architecture.md. The work of `app_zones_job`, and the SFZ file of `app_zones_sfz`.
+// Requests to the host; see docs/architecture.md. The work of `app_zones_job`.
 priv const ZONE_JOB: u32 = 243
-priv const SAVE_ZONES: u32 = 244
 
 priv const ZONES_W: f64 = 900.0
 priv const MAP_W: f64 = 868.0
@@ -529,11 +528,7 @@ priv fn on_zones(mut m: Model, msg: ZonesMsg) {
         .Trim => ask_zones(mut m, .Trim, [i for i in 0..m.zones.zones.len()])
         .FindLoop => { m.zones.fits = .None; ask_zones(mut m, .Loops, picked) }
         .Fit { index } => use_fit(mut m, index)
-        .Save => {
-            let (_, lost) = zones_sfz(m)
-            if !lost.is_empty() { m.zones.note = "An SFZ file has no place for ${std.text.join(lost, ", ")}." }
-            m.ask(SAVE_ZONES, 0.0)
-        }
+        .Save => m.menu = .SaveSfz { device: m.zones.device, flac: false }
         .Undo => if m.zones.undos > 0 && m.song.undo() { m.zones.undos -= 1; m.zones.redos += 1; m.zones.fits = .None; m.zones.revision = 0; m.check_zones() }
         .Redo => if m.zones.redos > 0 && m.song.redo() { m.zones.redos -= 1; m.zones.undos += 1; m.zones.fits = .None; m.zones.revision = 0; m.check_zones() }
         _ => ()
@@ -704,13 +699,7 @@ priv fn take_faded(mut m: Model, j: ZoneJob, rows: [f64]) -> bool {
     true
 }
 
-// Saving
-
-@derive(std.Json)
-priv struct SfzRecording { sample: u32, path: str }
-
-@derive(std.Json)
-priv struct SfzPack { name: str, text: str, recordings: Vec<SfzRecording> }
+// Names
 
 priv fn instrument_title(m: Model) -> str { if m.song.device(m.zones.device) is .Some(d) { sampled_name(m, d) } else { "" } }
 
@@ -728,24 +717,6 @@ priv fn instrument_titles(m: Model) -> Vec<str> {
 priv fn recording_name(name: str, title: str) -> str {
     let from = title.len() + 2
     if name.len() > from && name.starts_with("$title: ") { name[from..].clone() } else { name.clone() }
-}
-
-priv fn zones_sfz(m: Model) -> (SfzPack, Vec<str>) {
-    let title = instrument_title(m)
-    let recordings: Vec<SfzRecording> = []
-    let written: Vec<multisample.Written> = []
-    let taken = Set.new<str>()
-    for id in m.zones.samples {
-        let (name, rate) = if m.song.sample(id) is .Some(s) { (s.name.clone(), s.rate) } else { ("Missing", 48000.0f64) }
-        let plain = multisample.safe_name(recording_name(name, title))
-        let path = "samples/$plain.wav"
-        let n = 2u64
-        while !taken.insert(std.text.lower(path)) { path = "samples/$plain ($n).wav"; n += 1 }
-        written.push(multisample.Written { path: path.clone(), rate })
-        recordings.push(SfzRecording { sample: id, path })
-    }
-    let file = multisample.write_sfz(m.zones.zones, m.zones.choices, written)
-    (SfzPack { name: multisample.safe_name(if title.is_empty() { "Instrument" } else { title }), text: file.text.clone(), recordings }, file.lost.clone())
 }
 
 // Drawing
@@ -875,7 +846,7 @@ priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
         } }
         let clear = invisible(mut v)
         v.button_box("press", "Map of the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
-        v.describe(0, map_words(m))
+        describe_drawn(mut v, 0, map_words(m))
         for (key, keys, velocity) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, 1), (.Down, 0, -1)] {
             v.on_key(key, ui.Mods {}, Msg.Zones { msg: .Shift { keys, velocity } })
             v.on_key(key, ui.Mods { shift: true }, Msg.Zones { msg: .Shift { keys: 12 * keys, velocity: 10 * velocity } })
@@ -930,6 +901,7 @@ priv fn draw_zone_keys(mut v: ui.View<Msg>, m: Model) {
         }
         let clear = invisible(mut v)
         v.button_box("press", "Keys to hear the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
+        describe_drawn(mut v, 0, "")
         v.on_input(|move e| { zones_pointer(m, e, 1) })
     }
 }
@@ -963,7 +935,7 @@ priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
                 }
                 for (field, at) in marks {
                     let own = field is .LoopStart | .LoopEnd
-                    let ink = rgb(if own { ON } else { RED })
+                    let ink = rgb(if own { LINK } else { SIGNAL })
                     let edge = std.f64.min(at, WAVE_W - 2.0)
                     let last = field is .End | .LoopEnd
                     if last && !own { block(mut v, at, 0.0, WAVE_W - at, WAVE_H, rgb(BASE).with_alpha(0.6)) }
@@ -975,7 +947,7 @@ priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
             }
             let clear = invisible(mut v)
             v.button_box("press", "Recording of the zone", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
-            v.describe(0, "From ${field_text(m, .Start)} to ${field_text(m, .End)}")
+            describe_drawn(mut v, 0, "From ${field_text(m, .Start)} to ${field_text(m, .End)}")
             v.on_input(|move e| { zones_pointer(m, e, 2) })
         }
         v.row("loop", ui.Box { h: px(FIELD_H), gap: 6.0, align: .Center }) { mut v =>
@@ -1029,14 +1001,4 @@ pub fn app_zones_done(handle: u64, id: u32, rows: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.zones_done(id, rows)
-}
-
-/// Writes the open instrument as JSON if `out` is long enough: its name, the text of its SFZ file, and the path of each
-/// recording beside it. Returns the bytes it needs, 0 if the panel is closed.
-@export("app_zones_sfz")
-pub fn app_zones_sfz(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    if !(s.model.menu is .Zones { .. }) { return 0 }
-    copy_text(std.json.encode(zones_sfz(s.model).0), mut out)
 }

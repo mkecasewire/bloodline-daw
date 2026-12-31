@@ -38,3 +38,20 @@ test "plugin browser arrows announce the next result and Return adds it" {
     r.key(0, 13.0)
     assert r.m.menu is .None && r.m.vst.browser.marks.recent == ["AB12"]
 }
+
+test "a CLAP plugin stands beside its VST3 version, each with its kind, and the song keeps the chosen one" {
+    let r = effects_rig()
+    let (vst, clap) = ("5A1D0C113B7E4F029C6A2D8471E05B94", "434C41500123456789ABCDEF01234567")
+    let rest = "\"name\":\"Air\",\"vendor\":\"Studio\",\"instrument\":false"
+    assert r.m.set_plugins(std.bytes.of_str("[{\"id\":\"$vst\",$rest},{\"id\":\"$clap\",$rest}]"))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    assert [x.1.clone() for x in spoken_controls(r) if x.0 == "Air, Studio"] == ["VST3", "CLAP"]
+    // Old VST2 settings go to the VST3 version only.
+    assert r.m.vst.replacement("", "Air", "Studio", false) == vst
+    r.m.vst.filter.set("clap")
+    r.redraw()
+    r.click_on(0, "Air, Studio")
+    assert r.m.song.device(edited(r)) is .Some(d) && d.plugin is .Some(p) && p.id == clap
+    assert plugin_format(clap) == "CLAP" && plugin_format(vst) == "VST3"
+}

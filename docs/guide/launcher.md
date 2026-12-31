@@ -4,7 +4,7 @@
 
 The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
-press **G** to open it, and again to go back. In a narrow window choose **Clip launcher** in the project menu.
+press **G** to open it, and again to go back. In a narrow window choose **Play and write › Clip launcher** in the project menu.
 
 ![Click Launch between Export and the piano button above the tracks.](launcher.png)
 
@@ -12,15 +12,28 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 ## Play a set
 
-Open **Finish and share › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+Open **Finish and share › Set list…** from the project menu, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
 2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
-3. To use a MIDI pad, choose **Assign Next to a pad** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
-4. Press **Space** or your pad to start. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
+3. To use a MIDI pad or a pedal, choose **Assign Next to a pad or pedal** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
+4. Press **Space**, your pad or your pedal to start. The view fills the window. It shows the song with its part, the bars left, the chord now and next, the words and the beat, and at the side the songs that come next. Before a song starts you see its name, tempo and key. Parts, chords and words show if the song has them, and their places stay the same in every song. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
 5. Use **Lock** to disable editing, closing and skipping during a show. You can still cue the next song. If a song fails to load, press **Retry** or **Skip**. The current song plays on. Use **Tab** and **Enter** for the buttons. Unlock before choosing **Stop and edit**.
 
 The stage plays each saved arrangement once. If you have only cells, capture your performance in the arrangement first. Freeze tracks with plugins, record hardware instruments or use a saved stereo mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
+
+## Read the song from across the room
+
+Search for **Large view for the stage** with **Ctrl+K**, or choose it under **Row and track** in the menu of a cell. It fills the
+window with what a player has to know: the present part and the next one, the bars left, the chord now and next, the lyrics if
+there are some, the tempo and the beat. [Large view for the stage](app)
+
+- The parts come from the [names on the ruler](song-parts.md) and the chords from the chord track.
+- **Space** starts the song at the start marker. While it plays, **Space** goes on to the next part at once. The pad or pedal
+  that you assigned in the set list does the same.
+- **Esc** goes back to the song, which plays on. Nothing else can be moved while the view is open, and the screen stays awake.
+- **Flash on the beat** turns the flash off. The numbers of the beats stay. With **Less motion** nothing flashes, and a fast song
+  flashes only where a bar begins.
 
 ## Fill the grid
 
@@ -31,10 +44,13 @@ The stage plays each saved arrangement once. If you have only cells, capture you
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
-  right-click it and choose **Copy to the song**, which puts it at the start marker.
+  right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
+
+To build a long set, fill one row and press **Ctrl+D**. The copy goes below it with all its cells, its tempo and what follows it,
+so you only change what differs. **Edit › Duplicate row** in the menu of a cell does the same.
 
 ## Automate a cell
 
@@ -63,13 +79,27 @@ track. When it stops or changes, held notes are let go.
 ## Shape the level of a loop
 
 Right-click a recorded cell and choose **Details…**, then turn on **Level line**. The blue line works as
-[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. **Ctrl+Up** and
-**Ctrl+Down** bend the line after the selected point. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
+[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. Drag the round handle in the
+middle of a line, or press **Ctrl+Up** and **Ctrl+Down** on its point, to bend it. Double-click the handle to make it straight. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
 into the song takes its line along.
+
+## Change the notes of a cell
+
+Right-click a cell of notes and point at **Notes**. The tools do what they do for a [clip in the song](notes.md), also while the cell plays:
+the change is heard at the latest when the cell comes round again, and nothing stops.
+
+- **Quantise**, **Vary a little**, **Strum**, **Chord**, **Octave up**, **Octave down**, **Reverse**, **Twice as fast** and **Twice as slow**
+  open the notes below the grid and show the result. Move its settings while you listen, then press **Apply**.
+- **Add a fill…** is there for a cell of drums. **Listen** puts the fill into the cell and launches it if it does not play yet. The fill comes at
+  its place in the round, so for one in the last bar you wait until then.
+- The length of the cell stays. After **Twice as fast** the second half is silent: choose a shorter length in **Details…**.
+
+One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there. For audio, copy the cell to
+the song, use the tools of the clip, and choose **Edit › Copy to launcher**.
 
 ## Swing a cell
 
-Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
+Right-click a cell of notes and choose **Notes › Groove…**. The panel is the one for [note clips](groove.md). A cell that plays goes on and
 takes the change at once. While the panel is open you can start and stop cells, and a click on the name of another cell of
 notes takes its feel.
 
@@ -118,8 +148,36 @@ times slower or faster than a loop that follows it.
 A row leaves tracks without a cell alone. To make a row silence a track, right-click the empty
 cell and choose **Insert stop**.
 
-Moving the playhead or stopping returns every track to the song. An export contains the song
-without the launcher.
+What plays has the full colour of its track, and the row it is in has a dark name. If that row is out of view, the bottom line
+names it.
+
+With the keyboard, **Shift+Down** launches the row below and **Shift+Up** the one above, so one key goes through a whole
+set. **Page Down** and **Page Up** move through the rows without launching. A cell or a row that plays cannot be cleared or deleted
+by a wrong key: stop it first. **Move the start marker to the beginning** leaves cells that play alone while the launcher is open.
+
+**Space** stops the music and remembers it. The cells that ran show **Next** and wait. Press **Space** again and they start together
+from their beginning, at the start marker. Tracks that you had stopped stay silent, and a row that had brought its tempo brings it
+again. To leave a cell out, click its **Next**. **Stop grid** ends the waiting, and so does launching something else. A cell that
+plays only while you hold it does not wait.
+
+Moving the playhead returns every track to the song. An export contains the song without the launcher.
+
+## Listen before the audience does
+
+Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
+such as 3 and 4, or in Chrome and Edge another device. The metronome then plays only there.
+
+Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
+You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
+**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+of the marked one end at once, so that nobody else hears them.
+
+With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
+Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
+the click and the marked sounds.
+
+The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
+song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 
@@ -138,7 +196,7 @@ including one across a gap.
 
 ## Record a loop
 
-1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
+1. [Arm](recording.md) a track with **R** below its column. **Ctrl+click** arms another one beside it. Every empty cell of an armed track shows a round red button.
 2. Press the button. Recording begins on the next bar, or as chosen at the top: **Beat**, or **Now**, which takes the next beat
    too. All armed tracks record into this row, sound and notes together. The other loops go on.
 3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
@@ -159,12 +217,13 @@ a new movement replaces the curve for that control. You can keep clips launched 
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
-piano panel open they set how [held keys repeat](playing.md) instead.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. Press **Shift+Page Down** for the next
+ten rows and **Shift+Page Up** to go back. A small key beside each row shows its number. If you play with a box of pads, the
+pads move along. With the piano panel open the number keys set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 
-1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
+1. Right-click a cell, choose **Edit › Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
    may ask whether it may use MIDI devices.
 2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
 
@@ -210,6 +269,8 @@ a question mark stands for chance. While it plays, the cell that comes next show
 **Stop** still work at any time and come first; the count then begins with the new cell. If the next cell is not ready, the
 old one plays on.
 
+**Jump to row** keeps its goal: move that row, and the jump goes with it. If you delete it, what would have jumped there plays on.
+
 A row brings its whole next row, with its Stops and its tempo, if you started it with the row's own **Go**.
 
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
@@ -248,11 +309,12 @@ An export contains the crossfader. A frozen track is still faded by it.
 
 ## Capture a performance
 
-**Capture** turns what you launch into ordinary clips in the song.
+**Capture** turns what you launch and what you play into ordinary clips in the song.
 
-1. Turn off the loop, and press **All back** if a track still plays a cell.
-2. Click **Capture** at the top left of the grid, then **Go** or **Play**. Launch, stop and bring
-   back tracks as you like.
+1. Click **Capture** at the top left of the grid, then **Go** or **Play**. You can also click it while cells play already: they are
+   written from that place on. If the loop of the song is on, it is turned off, so that the performance goes straight on.
+2. Launch, stop and bring back tracks as you like. To play along, [arm](recording.md) an instrument track first: the notes you
+   play on it are written too.
 3. Click **Capture** or **Stop** to end. The capture also ends if you move the playhead, change
    the tempo, turn on the loop or remove a cell that is playing.
 
@@ -262,12 +324,30 @@ is not saved with the project.
 
 Moves of the crossfader go into its automation lane, without turning on **Write**.
 
-What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
-song, on the same beats. The bottom line says so when you start.
+What cells and rows did by themselves is written down too. The tempo that a row brought becomes a change of the song's tempo, and
+after it the song has its own tempo again. If something in the song cannot follow such a tempo, the clips come at that of the song, on
+the same beats, and the bottom line says so.
+
+Notes that you played over a cell of notes join its clips, and end where those end. Elsewhere on the track they get a clip of their
+own. The wheels are not written: record them into a cell or into the song.
 
 Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
+
+## Change several cells at once
+
+1. Click a cell by its name, then hold **Shift** and click another one: all cells between them are chosen. **Ctrl+click** adds one
+   or takes it out. With the keyboard, hold **Ctrl+Shift** and press the arrow keys, or **Shift** with **Left** and **Right**.
+   **Shift+Up** and **Shift+Down** still launch a row.
+2. Press **Enter**, or right-click one of them and choose **Details…**. There you set the length, how they start and what follows,
+   the colour, and for recordings the volume and stretching. What you change there changes all of them.
+3. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
+   stay as they are if there is something else among the cells. Recordings that stretch like **Tape** keep their pitch.
+
+**Ctrl+C** copies the cells as a block, with their Stops, and **Ctrl+V** puts it with its top left corner on the chosen cell. If there are too
+few rows, new ones are added. **Delete** empties all chosen cells. Each of these is one step for **Undo**. **Esc**, an arrow key or a click
+chooses one cell again. Dragging still moves only the cell under the pointer.
 
 ## Change a cell
 

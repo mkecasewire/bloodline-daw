@@ -1,0 +1,41 @@
+/// Tests for how far the pitch wheel bends, with real events.
+namespace app;
+
+test "the instrument and the lane under the notes set how far the wheel bends, and the scale shows semitones" {
+    let r = writing()
+    let track = r.m.song.project().tracks[0].id
+    let id = open_clip(r)
+    assert r.m.song.set_clip_wheels(id, session.Wheels { bend: [turn(0.0, 0.5)] })
+    r.open_lane("Pitch bend")
+    r.press_button("How far the pitch wheel bends")
+    assert r.m.menu == .BendRange { track }
+    r.press_button("Bend by 12 semitones")
+    r.press_button("+1")
+    assert r.m.song.bend_range(track) == 13 && r.m.menu is .BendRange { .. }
+    r.press_button("Close")
+    // The curve is as it was, and means more semitones.
+    assert r.m.song.clip_wheels(id) is .Some(w) && w.bend == [turn(0.0, 0.5)]
+    assert r.m.notes is .Some(n) && n.roll.curve.knob.text(0.5) == "+6.5 st" && n.roll.curve.knob.parse("-13 st") == .Some(-1.0) && n.roll.curve.knob.parse("14 st").is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.bend_range(track) == 12 && r.m.notes is .Some(n) && n.roll.curve.knob.text(1.0) == "+12 st"
+    r.click_on(0, "Instrument")
+    r.click_on(0, "How far the pitch wheel bends")
+    r.press_button("Bend by 24 semitones")
+    assert r.m.song.bend_range(track) == 24
+}
+
+test "the panel of a layer sets the range of the track whose notes it plays, and a plugin keeps its own" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_layer(b, .Some(session.Layer { of: t }))
+    on_bend_range(mut r.m, .Open { track: b })
+    r.redraw()
+    r.press_button("Bend by 7 semitones")
+    assert r.m.song.bend_range(t) == 7 && r.m.song.bend_range(b) == 7
+    r.m.menu = .None
+    assert r.m.song.add_plugin(t, "AB12", "Verb", "", 0).is_some()
+    assert r.m.song.set_instrument(t, catalog.HARDWARE).is_some()
+    on_bend_range(mut r.m, .Open { track: t })
+    r.redraw()
+    assert r.controls("Bend by 7 semitones").is_empty()
+}

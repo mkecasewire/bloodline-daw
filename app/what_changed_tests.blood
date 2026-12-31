@@ -1,0 +1,161 @@
+namespace app;
+
+priv fn Rig.compares(mut r: Rig, saved: str) {
+    r.versions(true)
+    assert r.m.compare_version(40, std.bytes.of_str(saved))
+    r.redraw()
+}
+
+priv fn changes_listed(r: Rig) -> str { if r.m.changes is .Some(x) { std.text.join([row.text.clone() for row in x.rows], "\n") } else { "closed" } }
+
+test "six kinds of change are listed by track, and a click shows where without changing the song" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let echo = r.m.song.add_effect(b, catalog.DELAY, 0) ?? 0
+    let (first, second) = (r.m.song.project().clips[0].id, r.m.song.project().clips[1].id)
+    let recording = r.m.song.samples()[0].id
+    let saved = r.m.song.save()
+    r.m.song.move_clips([first], 200.0, 0)
+    let _ = r.m.song.delete_clips([second])
+    assert r.m.song.add_clip(b, recording, 40.0).is_some()
+    r.m.song.set_track_gain(b, 0.5)
+    assert r.m.song.set_device_on(echo, false)
+    let _ = r.m.song.set_bpm(90.0)
+    r.compares(saved)
+    assert changes_listed(r) == "A\nDeleted on “A”: 1 clip: “loop” at 3.1.1.\nMoved on “A”: 1 clip: “loop” from 1.1.1 to 51.1.1.\nB\nThe volume of “B” was 0.0 dB, now \u{2212}6.0 dB.\nDelay on “B” is now switched off.\nNew on “B”: 1 clip: “loop” at 11.1.1.\nThe whole song\nThe tempo was 120 BPM, now 90 BPM."
+    let (song, revision) = (r.m.song.save(), r.m.song.revision())
+    r.m.mixer = true
+    r.press_button("Moved on “A”: 1 clip: “loop” from 1.1.1 to 51.1.1.")
+    assert !r.m.mixer && r.m.track == .Some(a) && r.m.change_place() is .Some((from, _)) && from == 200.0
+    assert r.m.x_of(200.0) >= 0.0 && r.m.x_of(200.0) < r.m.timeline_w() - DIFF_W
+    r.press_button("The volume of “B” was 0.0 dB, now \u{2212}6.0 dB.")
+    assert r.m.track == .Some(b) && r.m.change_place().is_none()
+    assert r.m.song.save() == song && r.m.song.revision() == revision
+}
+
+test "a clip that went to another track is told on both, and the old track can be brought back with it" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    for id in [c.id for c in r.m.song.project().clips if c.track == b || c.start > 0.0] { let _ = r.m.song.delete_clips([id]) }
+    let saved = r.m.song.save()
+    r.m.song.move_clips([r.m.song.project().clips[0].id], 0.0, 1)
+    assert r.m.song.project().clips[0].track == b
+    r.compares(saved)
+    assert changes_listed(r) == "A\nMoved away from “A”: 1 clip: “loop” at 1.1.1 to “B”.\nB\nMoved on “B”: 1 clip: “loop” from “A” to 1.1.1."
+    r.m.on_changes(.Bring { track: a })
+    let old = session.Session.new()
+    assert (try { old.load(std.bytes.of_str(r.m.swap.json))?; true } catch { session.LoadError { .. } => false })
+    assert old.project().clips.len() == 1
+}
+
+test "the place of a clip that was deleted behind the end of the song stays in view" {
+    let r = Rig.new()
+    let last = r.m.song.add_clip(r.m.song.project().tracks[0].id, r.m.song.samples()[0].id, 200.0) ?? 0
+    let saved = r.m.song.save()
+    let _ = r.m.song.delete_clips([last])
+    r.compares(saved)
+    r.press_button("Deleted on “A”: 1 clip: “loop” at 51.1.1.")
+    r.redraw()
+    assert r.m.end() < 100.0 && r.m.x_of(200.0) >= 0.0 && r.m.x_of(200.0) < r.m.timeline_w() - DIFF_W
+    // Without the panel the song ends where it did.
+    r.press_button("Close")
+    r.redraw()
+    r.m.clamp_view()
+    assert r.m.left <= r.m.end()
+}
+
+test "the same version says that nothing changed" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    r.compares(saved)
+    assert changes_listed(r) == "" && r.m.changes is .Some(x) && x.said.is_empty()
+    r.press_button("Close")
+    r.redraw()
+    assert r.m.changes.is_none()
+}
+
+test "a deleted track is offered as it was, added in one step, and taken back by undo" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.m.song.set_track_gain(a, 0.25)
+    let _ = r.m.song.add_effect(a, catalog.COMPRESSOR, 0)
+    let saved = r.m.song.save()
+    let was = if r.m.song.track(a) is .Some(t) { (t.name.clone(), t.gain, t.effects.len()) } else { ("", 0.0f64, 0u64) }
+    assert r.m.song.delete_track(a)
+    let without = r.m.song.save()
+    r.compares(saved)
+    let _ = asked(mut r)
+    r.press_button("Bring this track back…")
+    assert asked(mut r) == "424:40" && r.m.song.save() == without
+    let json = r.m.swap.json.clone()
+    let recording = r.m.song.samples()[0].id
+    assert r.m.open_tracks("Mix 0", std.bytes.of_str(json), [recording])
+    r.redraw()
+    r.redraw()
+    assert r.m.changes.is_none() && r.m.menu is .Tracks
+    let steps = r.m.song.step_counts().0
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [recording, recording])
+    assert r.m.song.step_counts().0 == steps + 1
+    let back: view session.Track = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1]
+    assert was == (back.name.clone(), back.gain, back.effects.len())
+    let id = back.id
+    assert [(c.start, c.sample) for c in r.m.song.project().clips if c.track == id] == [(0.0, recording), (8.0, recording)]
+    assert r.m.song.undo() && !r.m.song.project().tracks.view_of().any({ t => t.id == id })
+}
+
+test "a track that is brought back sends to its return again, and a kept mix still knows it" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let hall = r.m.song.add_return("Hall") ?? 0
+    assert r.m.song.set_send(a, hall, 0.25)
+    let _ = r.m.song.add_effect(a, catalog.COMPRESSOR, 0)
+    r.m.song.set_track_gain(a, 0.5)
+    let mix = r.m.song.keep_mix("Night") ?? 0
+    let saved = r.m.song.save()
+    assert r.m.song.delete_track(a)
+    let tracks = r.m.song.project().tracks.len()
+    r.compares(saved)
+    r.m.on_changes(.Bring { track: a })
+    let recording = r.m.song.samples()[0].id
+    assert r.m.open_tracks("Night", std.bytes.of_str(r.m.swap.json), [recording])
+    r.redraw()
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [recording, recording])
+    let back = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].clone()
+    assert back.id != a && [(x.to, x.gain) for x in back.sends] == [(hall, 0.25)]
+    // The mix sets this track as it did, with its own effect and nothing beside it.
+    r.m.song.set_track_gain(back.id, 1.0)
+    let gaps = r.m.song.use_mix(mix, false, .None) ?? session.MixGaps {}
+    assert gaps.later.is_empty() && gaps.gone.is_empty()
+    assert r.m.song.track(back.id) is .Some(t) && t.gain == 0.5 && t.effects == back.effects && t.sends == back.sends
+    let steps = r.m.song.step_counts().0
+    assert r.m.song.undo() && r.m.song.undo() && r.m.song.undo() && r.m.song.step_counts().0 == steps - 3
+    assert r.m.song.project().tracks.len() == tracks
+    // The ties are not left over for tracks of another song.
+    assert r.m.swap.ties.is_none()
+}
+
+test "a file says what somebody made of the song, and a damaged one is refused in words" {
+    let r = Rig.new()
+    let b = r.m.song.project().tracks[1].id
+    let mine = r.m.song.save()
+    let friend = session.Session.new()
+    assert (try { friend.load(std.bytes.of_str(mine))?; true } catch { session.LoadError { .. } => false })
+    friend.set_track_gain(b, 0.5)
+    let _ = friend.add_track("Choir")
+    assert r.m.compare_file("friend.bloodline", std.bytes.of_str(friend.save()))
+    r.redraw()
+    assert changes_listed(r) == "B\nThe volume of “B” was 0.0 dB, now \u{2212}6.0 dB.\nChoir\nTrack “Choir” is new."
+    assert r.controls("Take this track…").len() == 2 && r.controls("Back to the list").is_empty() && r.controls("Restore this version").is_empty()
+    r.press_button("Close")
+    assert !r.m.compare_file("bad.bloodline", std.bytes.of_str("{\"version\":1")) && r.m.notice.starts_with("bad.bloodline was not opened: ")
+    assert r.m.menu is .None && r.m.song.save() == mine
+}
+
+test "the comparison closes when another song opens" {
+    let r = Rig.new()
+    r.compares(r.m.song.save())
+    r.m.reset_view()
+    assert r.m.menu is .None
+}

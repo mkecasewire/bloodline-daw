@@ -3,7 +3,7 @@ namespace app;
 
 /// The pages of the panel.
 @derive(Copy, Eq)
-pub enum Page { Audio, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
+pub enum Page { Audio, Second, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
 
 /// Whether the browser lets the user choose where the sound goes.
 @derive(Copy, Eq)
@@ -25,8 +25,8 @@ pub enum System { Unknown, Windows, Mac, Linux }
 priv fn companion_ready(system: System) -> bool {
     match system {
         .Windows => true
-        .Mac => false
-        .Linux => false
+        .Mac => true
+        .Linux => true
         .Unknown => false
     }
 }
@@ -51,8 +51,11 @@ pub struct Prefs {
     pub used: f64 = -1.0
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
+    pub copies: FolderCopies = FolderCopies {}
     pub companion: Companion = .Looking
     pub system: System = .Unknown
+    /// Whether the browser is Firefox, which keeps some keys for itself.
+    pub firefox: bool = false
     /// How many plugins the companion found, and the files it could not open, each with the reason.
     pub plugins: u32 = 0
     pub failed: Vec<str> = []
@@ -72,6 +75,20 @@ pub struct Prefs {
     pub own_note: str = ""
 }
 
+/// What the host says of the copies in a folder: 0 the browser cannot write to one, 1 off, 2 on, 3 the browser has to be asked
+/// again, 4 the last copy failed. `text` has up to two lines.
+pub struct FolderCopies {
+    pub state: u32 = 0
+    pub text: str = ""
+}
+
+/// The kinds of request 299, in its argument.
+@derive(Copy, Eq)
+pub enum CopiesAction { Choose, Again, Stop, SaveCopy }
+
+priv const FOLDER_COPIES: u32 = 299
+priv const MOST_COPIES_TEXT: u64 = 600
+
 priv const W: f64 = 540.0
 priv const H: f64 = 330.0
 priv const PAGES_W: f64 = 130.0
@@ -86,7 +103,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         block(mut v, PAGES_W, 0.0, 1.0, preferences_h(m), rgb(SOFT_RULE))
         write(mut v, tr(lang, "prefs.title"), 14.0, 12.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            choice(mut v, "audio", tr(lang, "prefs.page.audio"), PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
+            choice(mut v, "audio", tr(lang, "prefs.page.audio"), PAGES_W, page is .Audio | .Second, PANEL, Msg.Preferences { page: .Audio })
             choice(mut v, "appearance", tr(lang, "prefs.page.appearance"), PAGES_W, page is .Appearance, PANEL, Msg.Preferences { page: .Appearance })
             choice(mut v, "keyboard", tr(lang, "prefs.page.keyboard"), PAGES_W, page is .Keyboard, PANEL, Msg.Preferences { page: .Keyboard })
             choice(mut v, "files", tr(lang, "prefs.page.files"), PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
@@ -96,7 +113,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
@@ -105,11 +122,13 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 64.0 + extra
     }
+    if m.menu is .Preferences { page: .Files } { return H + 62.0 }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -122,7 +141,7 @@ pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
 }
 
-priv fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
+fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { back })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { ROW_PICKED }))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
@@ -143,6 +162,7 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
 priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
     match p.outputs {
         .Fixed => {
             note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)
@@ -240,6 +260,8 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
 priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
+    folder_copies_text(mut v, p.copies)
+    write(mut v, "Your settings, for another computer", TEXT_X, 294.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
         else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
         else { tr2(lang, "prefs.files.used_of", size_text_in(lang, p.used), size_text_in(lang, p.room)) }
@@ -263,6 +285,55 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
             button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
         }
     }
+    folder_copies_buttons(mut v, p.copies)
+    settings_file_buttons(mut v, TEXT_X, 314.0)
+}
+
+// Written before the controls of the page, because text after them is not painted.
+priv fn folder_copies_text(mut v: ui.View<Msg>, c: FolderCopies) {
+    write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    let text = match c.state {
+        0 => "This browser cannot write to a folder; Chrome and Edge can.\nAfter an hour of work it reminds you to save a copy."
+        1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
+        _ => c.text.clone()
+    }
+    let y = 214.0
+    for part in text.split("\n") {
+        note(mut v, part, y)
+        y += 16.0
+    }
+}
+
+priv fn folder_copies_buttons(mut v: ui.View<Msg>, c: FolderCopies) {
+    placed(mut v, "copies", TEXT_X, 254.0) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            if c.state == 0 { button(mut v, "save", "Save a copy", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .SaveCopy }) }
+            else if c.state == 1 { button(mut v, "choose", "Keep copies in a folder…", .Plain, 170.0, 26.0, false, Msg.FolderCopies { action: .Choose }) }
+            else {
+                if c.state > 2 { button(mut v, "again", if c.state == 3 { "Allow…" } else { "Try again" }, .On, 80.0, 26.0, false, Msg.FolderCopies { action: .Again }) }
+                button(mut v, "choose", "Another folder…", .Plain, 120.0, 26.0, false, Msg.FolderCopies { action: .Choose })
+                button(mut v, "stop", "Stop copying", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .Stop })
+            }
+        }
+    }
+}
+
+/// Asks the host for a folder, to allow it again, to stop, or to save a copy.
+pub fn Model.use_folder_copies(mut m: Model, action: CopiesAction) {
+    m.menu = .Preferences { page: .Files }
+    m.ask(FOLDER_COPIES, match action { .Choose => 0.0, .Again => 1.0, .Stop => 2.0, .SaveCopy => 3.0 })
+}
+
+/// Shows how the copies in a folder are. False, and no change, for an unknown state or too much text.
+@export("app_folder_copies")
+pub fn app_folder_copies(handle: u64, state: u32, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    if state > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
+    s.model.prefs.copies = FolderCopies { state, text: words.clone() }
+    s.model.stale = true
+    true
 }
 
 // The text of a page comes before its controls: what is written after a control is not painted.
@@ -392,6 +463,7 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
 pub fn Model.set_system(mut m: Model, system: u32) -> bool {
     let kind: System = match system { 0 => .Unknown, 1 => .Windows, 2 => .Mac, 3 => .Linux, _ => return false }
     m.prefs.system = kind
+    m.bind_keys()
     m.stale = true
     true
 }

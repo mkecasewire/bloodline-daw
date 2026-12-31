@@ -65,8 +65,8 @@ pub struct WindsPreset {
 
 // Model, breath, tension, bore, brightness, noise / vibrato, its delay / voices, level /
 // attack, release, slur / velocity, wheel, vibrato speed, width.
-/// Eighteen factory presets: solo players first in each family, sections last.
-pub const WINDS_PRESETS: [WindsPreset; 18] = [
+/// Factory presets. Of the first eighteen the solo players come first in each family and the sections last. Later ones follow at the end.
+pub const WINDS_PRESETS: [WindsPreset; 26] = [
     WindsPreset { name: "Concert flute", values: [0.0, 0.65, 0.6, 0.1, 0.5, 0.25,   16.0, 0.35,   1.0, 0.32,   0.04, 0.14, 0.035,   0.6, 0.0, 5.1, 0.0] },
     WindsPreset { name: "Low flute", values: [0.0, 0.5, 0.35, 0.25, 0.32, 0.45,   12.0, 0.5,   1.0, 0.4,   0.06, 0.2, 0.05,   0.6, 0.0, 4.6, 0.0] },
     WindsPreset { name: "Wooden whistle", values: [0.0, 0.8, 0.15, 0.0, 0.62, 0.12,   5.0, 0.3,   1.0, 0.25,   0.012, 0.08, 0.025,   0.4, 0.0, 5.6, 0.0] },
@@ -79,10 +79,18 @@ pub const WINDS_PRESETS: [WindsPreset; 18] = [
     WindsPreset { name: "Soprano sax", values: [1.0, 0.7, 0.45, 0.55, 0.6, 0.18,   18.0, 0.3,   1.0, 0.35,   0.025, 0.12, 0.04,   0.65, 0.0, 5.3, 0.0] },
     WindsPreset { name: "Breathy sax", values: [1.0, 0.4, 0.2, 0.7, 0.42, 0.75,   20.0, 0.35,   1.0, 0.56,   0.05, 0.18, 0.06,   0.75, 0.0, 4.8, 0.0] },
     WindsPreset { name: "Trumpet", values: [2.0, 0.75, 0.6, 0.1, 0.62, 0.08,   10.0, 0.45,   1.0, 0.45,   0.02, 0.1, 0.025,   0.7, 0.0, 5.4, 0.0] },
-    WindsPreset { name: "Muted trumpet", values: [2.0, 0.45, 1.0, 0.0, 0.8, 0.15,   10.0, 0.4,   1.0, 0.89,   0.02, 0.1, 0.025,   0.6, 0.0, 5.4, 0.0] },
+    WindsPreset { name: "Muted trumpet", values: [2.0, 0.5, 1.0, 0.0, 0.8, 0.15,   10.0, 0.4,   1.0, 0.89,   0.02, 0.1, 0.025,   0.6, 0.0, 5.4, 0.0] },
     WindsPreset { name: "French horn", values: [2.0, 0.55, 0.3, 0.85, 0.28, 0.08,   4.0, 0.7,   1.0, 0.71,   0.05, 0.2, 0.045,   0.7, 0.0, 4.8, 0.0] },
     WindsPreset { name: "Trombone", values: [2.0, 0.7, 0.45, 0.4, 0.52, 0.08,   8.0, 0.5,   1.0, 0.5,   0.03, 0.12, 0.09,   0.7, 0.0, 5.0, 0.0] },
     WindsPreset { name: "Tuba", values: [2.0, 0.6, 0.35, 1.0, 0.42, 0.12,   3.0, 0.8,   1.0, 0.63,   0.035, 0.14, 0.04,   0.6, 0.0, 4.6, 0.0] },
     WindsPreset { name: "Woodwind section", values: [1.0, 0.5, 0.5, 0.35, 0.42, 0.15,   8.0, 0.4,   8.0, 0.34,   0.05, 0.22, 0.04,   0.6, 0.0, 4.9, 0.6] },
     WindsPreset { name: "Brass section", values: [2.0, 0.75, 0.5, 0.35, 0.58, 0.1,   7.0, 0.5,   8.0, 0.28,   0.03, 0.18, 0.04,   0.75, 0.0, 5.1, 0.6] },
+    WindsPreset { name: "Bamboo flute", values: [0.0, 0.85, 1.0, 0.62, 0.45, 0.8,   42.0, 0.25,   1.0, 0.326,   0.035, 0.25, 0.16,   0.6, 0.0, 3.8, 0.0] },
+    WindsPreset { name: "Flute choir", values: [0.0, 0.5, 0.75, 0.0, 0.7, 0.3,   20.0, 0.2,   8.0, 0.243,   0.09, 0.45, 0.04,   0.5, 0.0, 4.7, 1.0] },
+    WindsPreset { name: "Fog on the river", values: [0.0, 0.35, 0.3, 1.0, 0.05, 1.0,   7.0, 0.8,   8.0, 0.363,   0.14, 1.1, 0.04,   0.3, 0.0, 3.1, 1.0] },
+    WindsPreset { name: "Reed pipes", values: [1.0, 1.0, 1.0, 0.0, 1.0, 0.0,   0.0, 0.0,   8.0, 0.191,   0.004, 0.05, 0.03,   0.1, 0.0, 5.0, 0.3] },
+    WindsPreset { name: "Growling sax", values: [1.0, 1.0, 0.1, 1.0, 0.95, 0.5,   28.0, 0.2,   1.0, 0.248,   0.015, 0.12, 0.09,   0.4, 1.0, 5.8, 0.0] },
+    WindsPreset { name: "Growling horn", values: [2.0, 1.0, 0.9, 0.9, 0.45, 0.6,   38.0, 0.15,   1.0, 0.345,   0.03, 0.12, 0.14,   0.4, 1.0, 6.2, 0.0] },
+    WindsPreset { name: "Brass stabs", values: [2.0, 0.95, 0.7, 0.1, 0.9, 0.05,   0.0, 0.0,   8.0, 0.179,   0.012, 0.05, 0.03,   0.5, 0.0, 5.5, 0.7] },
+    WindsPreset { name: "Slow horns", values: [2.0, 0.4, 0.2, 1.0, 0.05, 0.12,   6.0, 1.0,   8.0, 0.683,   0.14, 1.0, 0.05,   0.4, 1.0, 4.4, 0.9] },
 ]

@@ -1,0 +1,111 @@
+/// Notes that a take adds to clips, as a caller sees them.
+namespace session
+
+priv fn added_note(start: f64, length: f64, pitch: i32) -> notes.Note { notes.Note { start, length, pitch, velocity: 0.5 } }
+
+// Every clip of the track as start+length, then its notes in beats of the song.
+priv fn added_sheet(s: Session, track: u32) -> str {
+    let p = s.project()
+    let clips = [c.clone() for c in p.clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    let out: Vec<str> = []
+    for c in clips {
+        out.push("${fixed(c.start)}+${fixed(c.end(p.bpm) - c.start)}")
+        for n in s.placed_notes(c) { out.push("${fixed(n.start)}:${n.pitch}") }
+    }
+    std.text.join([x.replace(".000", "").replace("00", "") for x in out], " ")
+}
+
+priv fn added_take(move x: AddedNotes) -> PlayedNotes { PlayedNotes { start: 0.0, dur: 0.0, notes: [], added: .Some(x) } }
+
+test "added notes join the clips as they are when the take ends, and get a clip of their own only in a gap" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let a = s.add_note_clip(track, "A", 4.0, 4.0, [added_note(0.0, 1.0, 40), added_note(2.0, 1.0, 41)]) ?? 0
+    let b = s.add_note_clip(track, "B", 12.0, 4.0, [added_note(0.0, 1.0, 42)]) ?? 0
+    assert s.begin_takes([], track, 0.0) && !s.adds_notes() && s.take_adds() && s.adds_notes()
+    // What is there goes on playing, and what is added is heard, but the project does not change.
+    let heard = read_words(s, 0.0)[16]
+    let before = s.save()
+    let x = AddedNotes { notes: [added_note(5.0, 9.0, 50), added_note(9.0, 0.5, 51), added_note(13.0, 0.5, 52)], gone: [Erased { pitch: 41, from: 5.9, to: 6.5 }], from: 0.0, to: 16.0 }
+    assert heard == 3.0 && s.try_added(x.clone()) && read_words(s, 0.0)[16] == 5.0 && s.save() == before
+    let same = s.revision()
+    assert s.try_added(x.clone()) && s.revision() == same
+    // Meanwhile one clip gets another note, and the other one goes.
+    assert s.set_clip_notes(a, [added_note(0.0, 1.0, 40), added_note(1.5, 0.5, 44), added_note(2.0, 1.0, 41)]) && s.delete_clips([b])
+    let made = s.end_takes([], 0.0, added_take(x.clone()))
+    assert made.len() == 2 && made[0] == a && !s.adds_notes()
+    assert added_sheet(s, track) == "4+4 4:40 5:50 5.5:44 8+8 9:51 13:52"
+    // The long note ends with its clip.
+    assert s.clip_notes(a) is .Some(xs) && xs[1].length == 3.0
+    assert s.undo() && added_sheet(s, track) == "4+4 4:40 5.5:44 6:41"
+    assert !s.try_added(x) && !s.take_adds()
+}
+
+test "notes around and over audio get one clip that takes its place, and audio that is not played over stays" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    // At 120 BPM a second is two beats.
+    let sample = add_sample(mut s, 8000)
+    assert s.add_clip(track, sample, 2.0).is_some()
+    for (second, sheet) in [(3.0f64, "0+8 1:50 3:51"), (5.0, "0+2 1:50 2+2 4+4 5:51")] {
+        assert s.begin_takes([], track, 0.0) && s.take_adds()
+        let _ = s.end_takes([], 0.0, added_take(AddedNotes { notes: [added_note(1.0, 0.5, 50), added_note(second, 0.5, 51)], from: 0.0, to: 8.0 }))
+        assert added_sheet(s, track) == sheet && s.undo()
+    }
+}
+
+test "linked copies take in what is played over any of them, and other takes of a clip stay as they are" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let a = s.add_note_clip(track, "A", 0.0, 4.0, [added_note(0.0, 1.0, 40)]) ?? 0
+    let b = s.repeat_clips([a], .Copies { count: 1 })[0]
+    assert s.link_copies([(a, b)])
+    assert s.begin_takes([], track, 0.0) && s.take_adds()
+    let _ = s.end_takes([], 0.0, added_take(AddedNotes { notes: [added_note(1.0, 0.5, 50), added_note(6.0, 0.5, 51)], from: 0.0, to: 8.0 }))
+    assert added_sheet(s, track) == "0+4 0:40 1:50 2:51 4+4 4:40 5:50 6:51"
+
+    let other = s.add_track("Takes") ?? 0
+    assert s.begin_takes([], other, 0.0)
+    let clip = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [added_note(1.0, 0.5, 40), added_note(5.0, 0.5, 41)], takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert s.begin_takes([], other, 0.0) && s.take_adds()
+    assert s.end_takes([], 0.0, added_take(AddedNotes { notes: [added_note(2.0, 0.5, 60)], gone: [Erased { pitch: 40, from: 0.0, to: 4.0 }], from: 0.0, to: 4.0 })) == [clip]
+    assert added_sheet(s, other) == "0+4 1:41 2:60" && s.clip_notes(clip) is .Some(xs) && xs.len() == 3 && xs[0].pitch == 40
+}
+
+test "a wheel that moves anew changes only where it moved" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let a = s.add_note_clip(track, "A", 4.0, 8.0, [added_note(0.0, 8.0, 40)]) ?? 0
+    let old: Vec<Point> = [Point { beat: 0.0, value: 0.5 }, Point { beat: 8.0, value: 0.5 }]
+    assert s.set_clip_wheels(a, Wheels { bend: old.clone(), modulation: old.clone() })
+    assert s.begin_takes([], track, 0.0) && s.take_adds()
+    let bend = TurnedOver { from: 6.0, to: 8.0, points: [Point { beat: 6.0, value: 0.0 }, Point { beat: 6.0, value: 1.0 }, Point { beat: 8.0, value: -1.0 }] }
+    assert s.end_takes([], 0.0, added_take(AddedNotes { bend, from: 0.0, to: 12.0 })) == [a]
+    let .Some(w) = s.clip_wheels(a) else { assert false; return }
+    assert ["${fixed(x.beat)}=${fixed(x.value)}" for x in w.bend] == ["0.000=0.500", "2.000=0.500", "2.000=1.000", "4.000=-1.000", "4.000=0.500", "8.000=0.500"]
+    assert w.modulation == old && s.undo() && s.clip_wheels(a) is .Some(v) && v.bend == old
+}
+
+test "a plugin and a synth outside get what a take has added, without what it erased, before it ends" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    assert s.set_loop(0.0, 4.0) && s.set_loop_on(true)
+    let plugin = s.set_plugin_instrument(track, "72C4DB717A4D459AB97E51745D84B39D", "Synth", "Maker") ?? 0
+    assert plugin != 0 && s.add_note_clip(track, "A", 0.0, 4.0, [added_note(0.0, 1.0, 40), added_note(2.0, 1.0, 41)]).is_some()
+    let quiet = s.plugin_list()
+    assert !quiet.contains("adds") && s.begin_takes([], track, 0.0) && !s.plugin_list().contains("adds") && s.take_adds()
+    let end = 4.0 * 60.0 / s.project().bpm.start()
+    assert s.plugin_list().contains("\"adds\":[0.0,$end]")
+    let before = input_of(s, plugin)
+    let x = AddedNotes { notes: [added_note(1.0, 0.5, 50), added_note(3.0, 0.5, 51)], gone: [Erased { pitch: 41, from: 1.9, to: 2.5 }], from: 0.0, to: 4.0 }
+    assert before[16] == 2.0 && s.try_added(x.clone()) && input_of(s, plugin)[16] == 3.0
+    let taken = input_of(s, plugin)
+    assert s.end_takes([], 0.0, added_take(x.clone())).len() == 1 && input_of(s, plugin) == taken && !s.plugin_list().contains("adds")
+    // The same for a synth outside.
+    let id = s.set_instrument(track, catalog.HARDWARE) ?? 0
+    assert s.set_outlet(id, Outlet { port: "Box", names: [] }) && s.begin_takes([], track, 0.0) && s.take_adds()
+    let more = AddedNotes { notes: [added_note(2.0, 0.5, 60)], gone: [Erased { pitch: 50, from: 0.9, to: 1.5 }], from: 0.0, to: 4.0 }
+    assert [told(s).notes[4 * i + 2] for i in 0..told(s).notes.len() / 4] == [40.0, 50.0, 51.0]
+    assert s.try_added(more) && [told(s).notes[4 * i + 2] for i in 0..told(s).notes.len() / 4] == [40.0, 60.0, 51.0]
+}

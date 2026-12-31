@@ -1,7 +1,7 @@
 // Plays a plan as fast as it can, away from the page, and returns its sound.
 import { Engine } from './engine.js'
 import { chunks } from './wasm.js'
-import { SILENCE, renderMix, resampleChannels } from './wav.js'
+import { SILENCE, convertChannels, renderMix } from './wav.js'
 
 /**
  * Renders a plan through the export path, from frame `first` to the end of what rings on, but at least to second `end`, where
@@ -11,7 +11,7 @@ import { SILENCE, renderMix, resampleChannels } from './wav.js'
 export async function renderPart({ wasm, rate, plan, samples, first, end, maxFrames }) {
   const engine = new Engine(await WebAssembly.compile(wasm), rate)
   for (const [id, raw, sourceRate = rate] of samples) {
-    const channels = sourceRate === rate ? raw : resampleChannels(raw, sourceRate, rate)
+    const channels = sourceRate === rate ? raw : await convertChannels(engine.x, raw, sourceRate, rate)
     if (!engine.begin(id, channels.length, channels[0].length)) throw Error('there is not enough memory')
     for (const { at, parts } of chunks(channels)) engine.write(id, at, parts)
   }
@@ -31,7 +31,9 @@ export async function renderPart({ wasm, rate, plan, samples, first, end, maxFra
   let at = -first
   for (const block of blocks) {
     const skip = Math.min(block[0].length, Math.max(0, -at))
-    if (skip < block[0].length) block.forEach((data, side) => result[side].set(data.subarray(skip), at + skip))
+    // The blocks go on where a track that is only followed is longer.
+    const till = Math.min(block[0].length, result[0].length - at)
+    if (skip < till) block.forEach((data, side) => result[side].set(data.subarray(skip, till), at + skip))
     at += block[0].length
   }
   return result

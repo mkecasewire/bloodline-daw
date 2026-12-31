@@ -4,13 +4,28 @@ namespace app;
 priv const SHOW_SHEET: u32 = 252
 
 pub fn Model.show_sheet(mut m: Model) {
-    let song = m.midi_song(.Song, true)
+    let (song, ids, from) = m.midi_parts(.Song, true)
+    prepare_sheet(m, ids, mut song)
     if song.tracks.is_empty() { m.notice = "There are no notes to show."; return }
     let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
         .Ok(s) => move s
         .Err(e) => { m.notice = score.Error.reason(e); return }
     }
+    let lines: Vec<str> = []
+    finish_sheet(m, ids, .Song, from, mut built, mut lines)
+    m.notice = std.text.join(lines, " ")
     let times: Vec<f64> = [session.beats_to_seconds(b.start.to_f64() / score.TICKS.to_f64(), m.bpm()) for b in built.bars]
-    m.sheet_file = engrave.pages(built, times)
+    m.sheet_file = engrave.pages(built, times, m.layers_not_written(.Song), m.song.project().sheet_choices().letter)
     m.ask(SHOW_SHEET, 0.0)
+}
+
+/// Keeps the paper chosen in the viewer with the song: US Letter, or A4. False during a take and for a bad handle.
+@export("app_sheet_paper")
+pub fn app_sheet_paper(handle: u64, letter: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.taking() { return false }
+    s.model.finish_edit()
+    s.model.stale = true
+    s.model.song.set_sheet(session.Sheet { letter, ..s.model.song.project().sheet_choices() })
 }

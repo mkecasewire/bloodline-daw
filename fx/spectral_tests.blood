@@ -27,12 +27,14 @@ test "with nothing on, the output is the input, late by the reported delay" {
     let right = noise(40_000, 0.3, 4)
     for window in 0..4 {
         for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            // The delay lasts as long at 96,000 Hz, so it has twice the frames.
+            let late = if rate > 72_000.0 { 2 * LATE } else { LATE }
             let d = device(SPECTRAL, rate, [(catalog.SPEC_WINDOW, window.to_f64())])
             let (l, r) = (left.clone(), right.clone())
             play(mut d, mut l, mut r, 777)
-            assert d.latency().to_u64() == LATE && peak(l[..LATE]) == 0.0
-            assert db(peak(difference(l[LATE..], left[..40_000 - LATE])).to_f64()) < -100.0
-            assert db(peak(difference(r[LATE..], right[..40_000 - LATE])).to_f64()) < -100.0
+            assert d.latency().to_u64() == late && peak(l[..late]) == 0.0
+            assert db(peak(difference(l[late..], left[..40_000 - late])).to_f64()) < -100.0
+            assert db(peak(difference(r[late..], right[..40_000 - late])).to_f64()) < -100.0
         }
     }
 }

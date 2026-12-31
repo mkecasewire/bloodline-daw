@@ -64,7 +64,7 @@ pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
 
 priv fn in_song(m: Model, id: u32) -> bool {
     m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id) || in_sampled(m, id)
-        || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
+        || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id }) || m.song.is_covered(id)
 }
 
 /// Removes complete unused files only. Session also protects both directions of history.
@@ -95,7 +95,8 @@ pub fn Model.list_files(mut m: Model) {
     let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
+        // Tables of the wavetable cannot stand on the lanes.
+        if s.complete() && s.rate != catalog.OWN_TABLE_RATE.to_f64() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
@@ -228,7 +229,7 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
                         for i in 0..160u64 {
                             let top = 11.0 * std.f64.max(0.0, peaks[i].max.to_f64())
                             let low = 11.0 * std.f64.max(0.0, -peaks[i].min.to_f64())
-                            block(mut v, i.to_f64(), 11.5 - top, 1.0, 1.0 + top + low, rgb(DARK))
+                            block(mut v, i.to_f64(), 11.5 - top, 1.0, 1.0 + top + low, rgb(WAVE))
                         }
                     }
                     let x = std.f64.min(159.0, p.position / s.seconds() * 160.0)

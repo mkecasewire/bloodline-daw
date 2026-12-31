@@ -1,11 +1,12 @@
 # Companion app
 
-A small program for Windows, macOS and, but for the windows of plugins, Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small program for Windows, macOS and Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build
 
-You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, at a fixed version.
+You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and on Linux the headers of
+[CLAP](https://github.com/free-audio/clap), each at a fixed version.
 
 ```sh
 cmake -S companion -B out/companion                      # on Windows, with Visual Studio; on a Mac, with the command line tools of Xcode
@@ -28,11 +29,31 @@ allows it, as [the guide](../docs/guide/plugins.md#on-a-mac) describes, and may 
 The app runs with Apple's hardened runtime and one exception from it, `disable-library-validation`: without it, no plugin loads, because plugins are signed
 by their makers. Do not add another one without a plugin that needs it.
 
+## Package it for other Linux computers
+
+`companion/packaging/linux/package.sh` packs the program, its icon and the licences as
+`out/companion-linux/Bloodline-Companion-<version>-linux.tar.gz`, for 64-bit PCs. The version is that of the Mac. Words behind the command go to CMake.
+It must run on Ubuntu 22.04, and refuses to pack a program that needs anything newer or another library. In a container:
+
+```sh
+docker run --rm -v "$PWD":/bloodline ubuntu:22.04 sh -c 'apt-get update && apt-get install -y ca-certificates cmake g++ git libgtk-3-dev libx11-dev pkg-config &&
+  /bloodline/companion/packaging/linux/package.sh -DTEST_PLUGIN=ON'
+companion/packaging/linux/check.sh out/companion-linux/Bloodline-Companion-*-linux.tar.gz out/companion-linux/build/Rude.vst3
+```
+
+The second command unpacks it into a new folder and runs the tests below with it. The workflow does both and keeps the file for a week. It publishes nothing.
+
+It is an archive and not an AppImage. An AppImage runs from a folder that is gone when it ends, and the address `bloodline-companion:` and the helpers
+start the program by its path. The program also brings no libraries: GTK 3, libX11 and the C++ library are those of the system, which a plugin
+in the same process uses too. An AppImage would have nothing more to hold.
+
 ## Where things are
 
 `src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of
 `src/windows/`, `src/linux/` and `src/mac/` implements that and `src/files.h`, and has `main` and a `sources.cmake` with its files, its parts of the
-VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
+VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `clap.cpp` runs CLAP plugins the way
+`plugin.cpp` runs VST3 plugins. It is only built for Linux so far: another system needs its own `clap_system.cpp`, its folders in `plugin_paths` and `WITH_CLAP` in its
+`sources.cmake`. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
 and `test/mac.mjs`.
 
 ## Try it
@@ -63,10 +84,12 @@ mkdir -p ~/.vst3/Rude.vst3/Contents/x86_64-linux
 cp out/companion/Rude.vst3 ~/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so
 xvfb-run -a sh -c 'openbox & node companion/check.mjs out/companion/BloodlineCompanion'
 xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion'
+xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/BloodlineCompanion out/companion/RudeClap.clap'
 ```
 
 They need `xvfb`, `openbox`, `xdotool`, `xdg-utils`, `imagemagick`, `x11-utils` and `weston`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
-does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The last one drags, resizes and closes the window of the test plugin.
+does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The second drags, resizes and closes the window of the test plugin.
+The third needs nothing installed: it uses CLAP plugins of its own in a made-up home folder.
 
 ## The search for Live sets
 
@@ -84,8 +107,9 @@ delete the program, or run
 On Linux, those files are in `$XDG_DATA_HOME/bloodline-companion` (or `~/.local/share/bloodline-companion`), which only you can read, with an empty
 file `running` that shows a second start where the first is. Each start
 also puts `bloodline-companion.desktop` right in the folder `applications` beside it, and names it in `~/.config/mimeapps.list`, so that the address
-opens this program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
-Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
+opens this program, with `bloodline-companion.png` as its icon if that lies beside the program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
+Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt), that of the headers of CLAP in
+[LICENSE-clap.txt](LICENSE-clap.txt). VST is a registered trademark of Steinberg
 Media Technologies GmbH.
 
 On Linux the window is made with GTK 3 (LGPL 2.1 or later), which most desktops have already. It is not part of the program, which opens

@@ -22,7 +22,8 @@ part = (i - (end - blend)) / blend                       for i from end - blend 
 out[i] = x[i] * (1 - part) + x[i - (end - start)] * part
 ```
 
-That is how the Crossfade of the Sampler works, so `blend / rate` is its value in seconds.
+That is how the Crossfade of the Sampler works, so `blend / rate` is its value in seconds. Where the two sounds are not alike, it also
+divides `out[i]` by the root of `part² + (1 - part)²`, which keeps the power.
 
 ## How it works
 
@@ -43,6 +44,6 @@ places in the first 3 seconds.
 ## Limits
 
 - A single cycle of a wave, or any sound under about 0.3 s, gets no loop.
-- Steady noise gets loops, but a blend in a straight line dips by up to 3 dB where the waves differ.
+- A blend in a straight line dips by up to 3 dB where the waves differ, as in steady noise. The Sampler evens that out.
 - Only the ends are compared. A recording of several notes can get a loop that holds more than one of them.
 - Tried on computed sounds only, not on recordings of real instruments.

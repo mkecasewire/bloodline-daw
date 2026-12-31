@@ -1,4 +1,4 @@
-/// Reads songs of Guitar Pro 3, 4 and 5, and the `score.gpif` of the newer `.gp` files. All times are quarter-note beats.
+/// Reads songs of Guitar Pro 3 to 6, and the `score.gpif` of the newer `.gp` files. All times are quarter-note beats.
 namespace guitarpro
 
 /// Largest file accepted, in bytes.
@@ -25,6 +25,10 @@ priv const STRINGS: u64 = 64
 priv const STEP: f64 = 0.0416666666666667
 priv const VIBRATO_BEATS: f64 = 0.3333333333333333
 priv const VIBRATO_DEPTH: f64 = 0.25
+// How long a strum takes if the file does not say it, in beats.
+priv const STRUM: f64 = 0.0625
+// The longest of the quick notes in an ornament, in beats.
+priv const ORNAMENT_STEP: f64 = 0.125
 priv const TINY: f64 = 0.000001
 
 /// Why a file could not be read, as a sentence for the user.
@@ -52,6 +56,10 @@ pub struct Bar {
     plays: u32 = 0
     endings: u32 = 0
     part: str = ""
+    signs: u32 = 0
+    feel: u32 = 0
+    // Sharps of the key, or flats below 0.
+    sharps: i32 = 0
 }
 
 /// A written note. `at` counts from the start of its bar; before 0 it is a grace note.
@@ -59,6 +67,8 @@ pub struct Bar {
 priv struct Hit {
     at: f64
     length: f64
+    // Its time as written. `length` is less for a short stroke.
+    whole: f64
     string: u64
     key: i32
     velocity: f64 = 95.0
@@ -67,6 +77,15 @@ priv struct Hit {
     hammer: bool = false
     vibrato: bool = false
     slide: u32 = 0
+    // The time from stroke to stroke of a trill or fast picking, or 0, and the key of every second stroke.
+    rapid: f64 = 0.0
+    other: i32 = 0
+    // How much later a strum reaches its string.
+    late: f64 = 0.0
+    // The place of its ornament in `ORNAMENTS`, or 0, and the semitones to the notes above and below it.
+    ornament: u64 = 0
+    above: i32 = 0
+    below: i32 = 0
     // Its bend within `Part.points`.
     bend: u64 = 0
     bends: u64 = 0
@@ -97,7 +116,7 @@ priv struct Part {
 priv struct Pace { bar: u64, at: f64, bpm: f64 }
 
 // What is left of the limits while the parts are written out, and what had to go.
-priv struct Room { notes: u64 = MAX_NOTES, bends: u64 = MAX_BENDS, steps: u64 = MAX_STEPS, full: bool = false, mixed: bool = false }
+priv struct Room { notes: u64 = MAX_NOTES, bends: u64 = MAX_BENDS, steps: u64 = MAX_STEPS, full: bool = false, mixed: bool = false, over: bool = false }
 
 /// What both readers make: the song as it is written.
 priv struct Score {
@@ -105,17 +124,16 @@ priv struct Score {
     parts: Vec<Part> = []
     paces: Vec<Pace> = []
     lyrics: str = ""
-    swing: bool = false
-    jumps: bool = false
     quick: bool = false
 }
 
-/// Reads a `.gp3`, `.gp4` or `.gp5` file, or the `score.gpif` out of a `.gp` file.
+/// Reads a `.gp3`, `.gp4`, `.gp5` or `.gpx` file, or the `score.gpif` out of a `.gp` file.
 pub fn read(data: [u8]) -> Read fails { Refused } {
     if data.len() > MAX_BYTES { fail refuse("The file is too large.") }
     if data.len() < 32 { fail damaged() }
     if data[0] == 'B' && data[1] == 'C' && data[2] == 'F' {
-        fail refuse("Files of Guitar Pro 6 (.gpx) cannot be read. Save the song as .gp or .gp5 in Guitar Pro first.")
+        let song = song_in(data)?
+        return write_out(read_gpif(song)?)?
     }
     let score = if data[0] == '<' || data[0] == 0xEF { read_gpif(data)? } else { read_binary(data)? }
     write_out(score)?
@@ -128,48 +146,21 @@ pub fn Bar.valid(b: Bar) -> bool {
     b.numerator >= 1 && b.numerator <= 64 && b.denominator >= 1 && b.denominator <= 64 && b.denominator & (b.denominator - 1) == 0
 }
 
-// The order in which the bars sound. An ending goes on until its repeat closes.
-priv fn played(bars: [Bar]) -> Vec<u64> {
-    let n = bars.len()
-    let endings = Vec.with_capacity<u32>(n)
-    // For each bar, how many rounds the endings between two openings name.
-    let rounds = Vec.filled(n, 0u32)
-    let (now, first, most) = (0u32, 0u64, 0u32)
-    for i in 0..n {
-        if bars[i].open {
-            for k in first..i { rounds[k] = most }
-            first = i
-            most = 0
-            now = 0
-        }
-        if bars[i].endings != 0 { now = bars[i].endings }
-        endings.push(now)
-        for k in 0..32u32 { if (now >> k) & 1 == 1 { most = std.num.max(most, k + 1) } }
-        if bars[i].plays > 0 { now = 0 }
+// Makes a bar as short as a pickup, if notes and rests so long can be written as a time signature.
+priv fn shorten(mut b: Bar, beats: f64) {
+    if beats >= b.beats() { return }
+    for unit in [b.denominator, 4, 8, 16, 32, 64] {
+        let n = beats * unit.to_f64() / 4.0
+        let whole = std.f64.round(n)
+        if (n - whole).abs() < 0.001 && whole >= 1.0 && whole <= 64.0 { b.numerator = whole.to_u32(); b.denominator = unit; return }
     }
-    for k in first..n { rounds[k] = most }
-
-    let out: Vec<u64> = []
-    let (i, start, round) = (0u64, 0u64, 1u32)
-    while i < n && out.len() < MAX_PLAYED {
-        if bars[i].open && i != start { start = i; round = 1 }
-        if endings[i] != 0 && (round > 32 || (endings[i] >> (round - 1)) & 1 == 0) { i += 1; continue }
-        out.push(i)
-        if bars[i].plays > 0 {
-            let wanted = if endings[i] == 0 { bars[i].plays } else { std.num.max(bars[i].plays, rounds[i]) }
-            if round < wanted { round += 1; i = start; continue }
-            start = i + 1
-            round = 1
-        }
-        i += 1
-    }
-    out
 }
 
-priv fn write_out(score: Score) -> Read fails { Refused } {
+priv fn write_out(move score: Score) -> Read fails { Refused } {
     if score.bars.is_empty() || score.parts.is_empty() { fail refuse("There are no bars or tracks in this file.") }
     for b in score.bars { if !b.valid() { fail damaged() } }
     let order = played(score.bars)
+    for part in mut score.parts { for i in 0..part.bars.len() { swing(mut part.bars[i], score.bars[i].beats(), score.bars[i].feel) } }
     let starts = Vec.with_capacity<f64>(order.len())
     let left_out: Vec<str> = []
     let song = midi.Song {}
@@ -214,10 +205,10 @@ priv fn write_out(score: Score) -> Read fails { Refused } {
     }
     if room.notes == 0 { left_out.push("notes beyond the first $MAX_NOTES") }
     if room.full || song.tempos.len() == MAX_TEMPOS { left_out.push("later bends, notes and changes, which are more than a song can hold") }
+    if room.over { left_out.push("notes in bars that hold more than their time") }
     if room.mixed { left_out.push("that some bends and slides move only one string of a chord") }
-    if score.quick { left_out.push("trills and fast picking") }
-    if score.swing { left_out.push("the swing of the file") }
-    if score.jumps { left_out.push("jumps such as Da Capo") }
+    if score.quick { left_out.push("some trills and fast picking") }
+    if lost_jumps(score.bars) { left_out.push("jumps to a place that is not marked") }
     if !score.lyrics.trim().is_empty() { song.lyrics.push(midi.Text { beat: 0.0, text: score.lyrics.clone() }) }
     Read { song, left_out }
 }
@@ -279,12 +270,15 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
         for h in 0..hits.len() {
             if !room.step(1) { break }
             let x = hits[h]
-            let at = std.f64.max(0.0, start + x.at)
+            let gate = x.length / x.whole
+            if x.rapid > 0.0 { x.length = x.whole }
+            let at = std.f64.max(0.0, start + x.at + x.late)
             let end = start + x.at + x.length
             // A voice with more beats than the bar has stops at its end.
-            if start + x.at >= after - TINY || end <= at + TINY { continue }
+            if start + x.at >= after - TINY { room.over = true; continue }
+            if end <= at + TINY { continue }
             let tied = false
-            if x.tie && last[x.string] is .Some(k) {
+            if x.tie && x.rapid == 0.0 && last[x.string] is .Some(k) {
                 let before = t.notes[k]
                 if (before.start + before.length - at).abs() < 0.01 || rings[x.string] {
                     t.notes[k].length = std.f64.max(before.length, end - before.start)
@@ -299,9 +293,32 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
                 }
                 let long = if x.ring { after - at } else if x.hammer { end - at + 0.03 } else { end - at }
                 let velocity = std.f64.clamp(x.velocity, 1.0, 127.0).to_u8()
+                rings[x.string] = x.ring
+                if x.rapid > 0.0 {
+                    let n = std.num.max(((end - at) / x.rapid + 0.01).to_u64(), 1)
+                    if !room.step(n) { break }
+                    for k in 0..n - 1 {
+                        if room.notes < 2 { break }
+                        room.notes -= 1
+                        let pitch = (if k % 2 == 1 { x.other } else { x.key }).to_u8()
+                        t.notes.push(midi.Note { start: at + k.to_f64() * x.rapid, length: std.f64.max(x.rapid * gate, 0.01), pitch, velocity })
+                    }
+                    at += (n - 1).to_f64() * x.rapid
+                    if n % 2 == 0 { x.key = x.other }
+                    long = if x.ring { after - at } else { (end - at) * gate }
+                } else if x.ornament > 0 {
+                    let quick: Vec<i32> = match x.ornament { 1 => [x.above, 0, x.below], 2 => [x.below, 0, x.above], 3 => [0, x.above], _ => [0, x.below] }
+                    let brief = std.f64.min(ORNAMENT_STEP, (end - at) / (quick.len() + 1).to_f64())
+                    for by in quick {
+                        if room.notes < 2 { break }
+                        room.notes -= 1
+                        t.notes.push(midi.Note { start: at, length: std.f64.max(brief, 0.01), pitch: std.num.clamp(x.key + by, 0, 127).to_u8(), velocity })
+                        at += brief
+                        long -= brief
+                    }
+                }
                 room.notes -= 1
                 last[x.string] = .Some(t.notes.len())
-                rings[x.string] = x.ring
                 t.notes.push(midi.Note { start: at, length: std.f64.max(long, 0.01), pitch: x.key.to_u8(), velocity })
             }
             if part.drums { continue }
@@ -416,13 +433,35 @@ priv fn has_still_neighbour(hits: [Hit], h: u64) -> bool {
 /// How long a note value lasts: 0 is a quarter, 1 an eighth, -2 a whole note.
 priv fn value_beats(value: i32) -> f64 { if value < 0 { (1u32 << (-value).to_u32()).to_f64() } else { 1.0 / (1u32 << value.to_u32()).to_f64() } }
 
-/// Semitones above the open string of the natural harmonic at a fret.
-priv fn harmonic(fret: i32) -> i32 {
-    match fret {
-        5 | 24 => 24
-        7 | 19 => 19
-        4 | 9 | 16 => 28
-        3 => 31
-        _ => 12
-    }
+/// Has a note played again and again, in turn with the key `other`. False if that is out of reach.
+priv fn set_strokes(mut x: Hit, rapid: f64, other: i32) -> bool {
+    if rapid <= 0.0 || other < 0 || other > 127 { return false }
+    x.rapid = rapid
+    x.other = other
+    true
+}
+
+/// Has the notes from `from` on that begin at a beat sound one string after the other. The last one comes `time` later, but not after half
+/// the note. A tied note sounds already.
+priv fn strum(mut hits: Vec<Hit>, from: u64, at: f64, time: f64, rising: bool) {
+    let places: Vec<u64> = [k for k in from..hits.len() if hits[k].at == at && !hits[k].tie]
+    if places.len() < 2 { return }
+    let half: f64 = std.f64.INFINITY
+    for k in places { half = std.f64.min(half, hits[k].length / 2.0) }
+    let step = std.f64.min(time, half) / (places.len() - 1).to_f64()
+    places.sort_by { a, b => if rising { hits[a].string.cmp(hits[b].string) } else { hits[b].string.cmp(hits[a].string) } }
+    for i in 0..places.len() { hits[places[i]].late = step * i.to_f64() }
+}
+
+// Where a string is touched for its harmonics up to the eighth, and the semitones that these lie above it.
+priv const TOUCHES: [(f64, i32); 21] = [
+    (2.3, 36), (2.7, 34), (3.2, 31), (3.9, 28), (5.0, 24), (5.8, 34), (7.0, 19), (8.1, 36), (8.8, 28), (9.7, 34), (12.0, 12)
+    (14.7, 34), (15.9, 28), (17.0, 36), (19.0, 19), (21.7, 34), (24.0, 24), (27.9, 28), (31.0, 31), (33.7, 34), (36.0, 36)
+]
+
+/// Semitones above a string of the harmonic that sounds when it is touched so many frets from its end.
+priv fn harmonic(fret: f64) -> i32 {
+    let (near, key) = (1.0f64, 12i32)
+    for (at, semitones) in TOUCHES { if (fret - at).abs() < near { near = (fret - at).abs(); key = semitones } }
+    key
 }

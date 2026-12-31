@@ -154,3 +154,61 @@ test "5,000 notes with curves play without allocating" {
     let _ = render(mut e, 1024, 128)
     assert render_without_heap(mut e, 200) == 25600
 }
+
+// The song has A3 and E4 on one instrument, with a curve for the first or none.
+priv fn pair(kind: u32, bend: Option<f64>, block: u64) -> Vec<f32> {
+    let words = chord_words(kind, [note(0, 20000, 57), note(0, 20000, 64)])
+    if kind == catalog.WINDS { words[settings_at(1) + catalog.WINDS_VOICES.to_u64()] = 8.0 }
+    // A long tail on each key, without the fall and the click.
+    if kind == catalog.KICK {
+        for (index, value) in [(catalog.KICK_FOLLOW, 1.0f64), (catalog.KICK_LENGTH, 4.0), (catalog.KICK_FROM, 0.0), (catalog.KICK_DRIVE, 0.0), (catalog.KICK_CLICK, 0.0)] { words[settings_at(1) + index.to_u64()] = value }
+    }
+    if bend is .Some(to) { words = with_curves(move words, [(6.0, 0.0, 0.0, [(0.0, to)])]) }
+    let e = wheel_player(kind, [])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 10000, block)
+    l
+}
+
+// How many cents from `hz` the strongest tone near it is.
+priv fn cents_off(xs: [f32], hz: f64) -> f64 {
+    let (best, most) = (0.0f64, 0.0f64)
+    for k in 0..41u64 {
+        let cents = 3.0 * k.to_f64() - 60.0
+        let level = wheel_level(xs, hz * std.f64.exp2(cents / 1200.0))
+        if level > most { most = level; best = cents }
+    }
+    best
+}
+
+test "on every instrument that can, one of two notes bends by two semitones, the other stays, and a curve at rest changes nothing" {
+    for kind in synth.KINDS {
+        if !catalog.bends_each(kind) {
+            let e = wheel_player(kind, [])
+            assert !e.express(1, 57, finger(2.0))
+            continue
+        }
+        let plain = pair(kind, .None, 128)
+        assert pair(kind, .Some(0.0), 128) == plain
+        let bent = pair(kind, .Some(2.0), 128)
+        for block in [7u64, 4096] { assert pair(kind, .Some(2.0), block) == bent }
+        let (a, b) = (plain[4000..], bent[4000..])
+        for (xs, hz) in [(a, 220.0f64), (a, 329.62756), (b, 246.94165), (b, 329.62756)] {
+            assert wheel_level(xs, hz) > 0.002 && cents_off(xs, hz).abs() <= 12.0
+        }
+        assert wheel_level(b, 220.0) < 0.1 * wheel_level(a, 220.0) && wheel_level(a, 246.94165) < 0.1 * wheel_level(b, 246.94165)
+    }
+}
+
+test "fingers move on every instrument without allocating" {
+    for kind in synth.KINDS {
+        if !catalog.bends_each(kind) { continue }
+        let words = with_curves(chord_words(kind, [note(0, 40000, 57), note(0, 40000, 64)]), [
+            (6.0, 0.0, 0.0, [(0.0, 0.0), (3.0, 12.0)]), (6.0, 0.0, 1.0, [(0.0, -1.0), (3.0, 1.0)]), (6.0, 1.0, 2.0, [(0.0, 0.0), (3.0, 1.0)])
+        ])
+        let e = wheel_player(kind, [])
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let _ = render(mut e, 1024, 128)
+        assert render_without_heap(mut e, 100) == 12800
+    }
+}

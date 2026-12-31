@@ -1,0 +1,10 @@
+namespace catalog
+
+test "phase fit keeps its number, follows a track, is not late and has six sounds" {
+    assert PHASEFIT == 53 && kind_name(PHASEFIT) == .Some("Phase fit") && is_effect(PHASEFIT)
+    assert takes_key(PHASEFIT) && !looks_ahead(PHASEFIT) && !turns_down(PHASEFIT)
+    assert param_count(PHASEFIT).to_u64() == FIT_PARAMS && preset_count(PHASEFIT) == 6
+    check_patches(PHASEFIT)
+    let .Some(turn) = param(PHASEFIT, FIT_TURN.to_u32()) else { assert false; return }
+    assert turn.whole && turn.max.to_u64() + 1 == FIT_TURNS.len()
+}

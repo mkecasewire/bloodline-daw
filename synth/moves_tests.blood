@@ -68,10 +68,39 @@ test "after the motion ends the shared value is untouched, and a cutoff moves in
     assert i.set(SYNTH_CUTOFF, 640.0)
     i.values.settle()
     let before = i.values.now(SYNTH_CUTOFF)
-    i.values.enter(SYNTH, 60, 0)
+    i.values.enter(SYNTH, 60, NoteFacts {}, 0)
     // The slider goes from 20 Hz to 20 kHz.
     let up = i.values.now(SYNTH_CUTOFF) - before
     assert std.f64.abs(up - 0.1 * std.f64.log2(1000.0)) < 1e-9
     i.values.leave()
     assert i.values.now(SYNTH_CUTOFF) == before
+}
+
+test "strength, key and chance move the level of each note for itself, and the last note is known" {
+    let sample = tape()
+    let i = pure(SYNTH)
+    let level = level_of(SYNTH)
+    let moves: Vec<NoteMove> = []
+    for shape in [catalog.BY_WHEEL, catalog.BY_PRESSURE, catalog.BY_PEDAL, catalog.BY_BEND] { assert NoteMove.new(SYNTH, level, shape, 1.0, 0.5, 0, []).is_none() }
+    if NoteMove.new(SYNTH, level, catalog.BY_KEY, 1.0, -0.5, 0, []) is .Some(m) { moves.push(move m) }
+    i.swap_moves(mut moves, 120.0)
+    assert i.set(level, 0.5)
+    i.values.settle()
+    let low = i.clone()
+    assert i.note_on(84, 1.0) && low.note_on(36, 1.0)
+    let a = play(mut i, sample, 6000)
+    let b = play(mut low, sample, 6000)
+    // Two octaves either way are half of the reach, so a quarter of the slider.
+    assert std.f32.abs(peak(a[4000..]) / peak(b[4000..]) - 0.25 / 0.75) < 0.02
+    assert i.played(catalog.BY_KEY, 0) == 0.5 && i.played(catalog.BY_STRENGTH, 0) == 1.0
+    i.starts_at(48_000)
+    assert i.note_on(60, 0.25) && i.played(catalog.BY_STRENGTH, 0) == 0.25
+    let first = i.played(catalog.BY_CHANCE, 3)
+    assert i.note_on(60, 0.5) && i.played(catalog.BY_CHANCE, 3) != first
+    i.starts_at(48_000)
+    assert i.note_on(60, 0.5) && i.played(catalog.BY_CHANCE, 3) == first
+    assert i.wheels(0.5, 0.25, 0.0) && i.song_wheels(0.0, 0.75, 0.5) && i.pedal(1.0)
+    assert i.played(catalog.BY_BEND, 0) == 0.5 && i.played(catalog.BY_WHEEL, 0) == 0.75 && i.played(catalog.BY_PRESSURE, 0) == 0.5 && i.played(catalog.BY_PEDAL, 0) == 1.0
+    i.forget_note()
+    assert i.played(catalog.BY_KEY, 0) == 0.0
 }

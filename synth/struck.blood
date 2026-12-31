@@ -83,6 +83,9 @@ priv struct StruckVoice {
     place: f64 = 69.0
     /// Current pitch-wheel offset in semitones.
     bend: f64 = 0.0
+    /// Semitones and shine of the finger on its key.
+    finger: f64 = 0.0
+    shine: strings.Shine = strings.Shine.new()
     /// Unique monotonic order used for stealing/shedding.
     age: u64 = 0
     /// Fade-out gain (1.0 -> 0.0 over 5 ms when stolen or shed).
@@ -151,17 +154,18 @@ pub struct Struck {
     priv bow: f64 = 0.0
     priv damp_hand: bool = true
     priv release: f64 = 0.25
-    priv resonator: f64 = 0.35
-    priv tremolo: f64 = 0.0
+    priv resonator: Smooth = Smooth { now: 0.35, target: 0.35 }
+    priv tremolo: Smooth = Smooth { now: 0.0, target: 0.0 }
     priv trem_rate: f64 = 4.5
     priv shape_b: u32 = 4
     priv morph: f64 = 0.0
     priv size: f64 = 1.0
-    priv level: f64 = 0.80
+    priv level: Smooth = Smooth { now: 0.80, target: 0.80 }
     priv bend_live: f64 = 0.0
     priv bend_written: f64 = 0.0
     priv next_age: u64 = 1
     priv voices_arr: Vec<StruckVoice>
+    priv crowd: Crowd
     priv mod_live: f64 = 0.0
     priv mod_written: f64 = 0.0
     priv press_live: f64 = 0.0
@@ -172,7 +176,7 @@ pub struct Struck {
 pub fn Struck.new(rate: f64) -> Struck {
     let vs: Vec<StruckVoice> = []
     for _ in 0..(2 * STRK_VOICES) { vs.push(new_struck_voice()) }
-    Struck { rate, voices_arr: move vs }
+    Struck { rate, voices_arr: move vs, crowd: Crowd.new(rate) }
 }
 
 /// Sets parameter `index` (`0..15`) to `value`. Returns `false` if unknown or out of range.
@@ -189,16 +193,24 @@ pub fn Struck.set(mut s: Struck, index: u32, value: f64) -> bool {
         6 => { s.bow = value / 100.0 }
         7 => { s.damp_hand = value >= 0.5 }
         8 => { s.release = value }
-        9 => { s.resonator = value / 100.0 }
-        10 => { s.tremolo = value / 100.0 }
+        9 => { s.resonator = s.toward(s.resonator, value / 100.0) }
+        10 => { s.tremolo = s.toward(s.tremolo, value / 100.0) }
         11 => { s.trem_rate = value }
         12 => { s.shape_b = std.f64.round(value).to_u32() }
         13 => { s.morph = value / 100.0 }
         14 => { s.size = value / 100.0 }
-        15 => { s.level = value / 100.0 }
+        15 => { s.level = s.toward(s.level, value / 100.0) }
         _ => { return false }
     }
     true
+}
+
+/// `from` on its way to `target`, or there at once while nothing sounds.
+priv fn Struck.toward(s: Struck, from: Smooth, target: f64) -> Smooth {
+    if s.voices_arr.all({ v => !v.active }) { return Smooth { now: target, target } }
+    if from.target == target { return from }
+    let ticks = std.f64.ceil(SMOOTH_S * s.rate)
+    Smooth { now: from.now, target, step: (target - from.now) / ticks, left: ticks.to_u32() }
 }
 
 /// Updates live pitch-bend offset in semitones.
@@ -251,8 +263,8 @@ priv fn struck_tune_resonator(mut v: StruckVoice, rate: f64, freq: f64) {
 /// Recomputes rotation coefficients `(dr, di)` when pitch bend or release state changes.
 priv fn struck_retune_voice(mut v: StruckVoice, rate: f64, bend: f64, release_s: f64) {
     v.bend = bend
-    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * rate
+    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend + v.finger - 69.0) / 12.0)
+    let nyq = 0.46 * std.f64.min(rate, 48_000.0)
     let rel_mult = if v.rel_active {
         std.f64.exp(-6.907755278982137 / std.num.max(release_s * rate, 1.0))
     } else {
@@ -315,7 +327,7 @@ priv fn struck_params(s: Struck) -> StruckParams {
 priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to_existing: bool) {
     let bend = if v.live { p.bend_live } else { p.bend_written }
     let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * p.rate
+    let nyq = 0.46 * std.f64.min(p.rate, 48_000.0)
     let vel = std.num.clamp(velocity, 0.02, 1.0)
     let vel_gain = std.f64.pow(vel, 0.85)
     // Harder strikes and faster velocities push the spectral cutoff much higher (brighter, not just louder).
@@ -371,15 +383,16 @@ priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to
         scale *= 1.0 - 0.5 * p.bow
     }
 
+    // Only `im` is heard, so the strike goes into `re`: each mode begins at 0, and the note without a click.
     for m in 0..STRK_MODES {
         if !v.mode_on[m] { continue }
         let impulse = amps[m] * scale
         if add_to_existing {
             // Re-strike adds energy directly to the ringing body without clearing existing oscillation.
-            v.im[m] += impulse
+            v.re[m] += impulse
         } else {
-            v.re[m] = 0.0
-            v.im[m] = impulse
+            v.re[m] = impulse
+            v.im[m] = 0.0
         }
     }
 
@@ -395,6 +408,10 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
     let vel = velocity
     if vel <= 0.0 { return true }
+    if !s.active() { s.crowd.reset() }
+    // A glide that a silence cut short is over.
+    s.level = s.toward(s.level, s.level.target)
+    s.resonator = s.toward(s.resonator, s.resonator.target)
     let p = struck_params(s)
 
     // 1. Re-strike if this exact key is already sounding and not fading out.
@@ -403,6 +420,7 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
             v.held = true
             v.live = live
             v.place = place
+            v.finger = 0.0
             v.age = s.next_age
             s.next_age += 1
             struck_excite(mut v, p, vel, true)
@@ -447,6 +465,21 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
     struck_excite(mut v, p, vel, false)
     s.voices_arr[slot] = move v
     true
+}
+
+/// Whether a hand, or else the song, holds this key.
+pub fn Struck.holds(s: Struck, pitch: u32, live: bool) -> bool { s.voices_arr.any({ v => v.active && v.held && v.pitch == pitch && v.live == live }) }
+
+/// Bends the note that this key holds by semitones of its own, and makes it brighter or duller, from −1 to 1.
+pub fn Struck.touch(mut s: Struck, pitch: u32, semitones: f64, by: f64) {
+    for v in mut s.voices_arr {
+        if !v.active || !v.held || v.pitch != pitch { continue }
+        if v.finger != semitones {
+            v.finger = semitones
+            struck_retune_voice(mut v, s.rate, if v.live { s.bend_live } else { s.bend_written }, s.release)
+        }
+        v.shine.set(by, 440.0 * std.f64.exp2((v.place + semitones - 69.0) / 12.0), s.rate)
+    }
 }
 
 /// Transfers a held voice's ownership between live and written wheels and retunes immediately.
@@ -545,22 +578,45 @@ pub fn Struck.fade_voice(mut s: Struck, voice: u64) {
 @budget(max_heap_allocs: 0)
 pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
-    let gain = s.level * 0.60
-    let res_mix = s.resonator * 1.4
+    let at = 0u64
+    while at < left.len() {
+        let end = std.num.min(at + 128, left.len())
+        let (sum_l, sum_r) = ([0.0f32; 128], [0.0f32; 128])
+        s.sum(mut sum_l[0..end - at], mut sum_r[0..end - at])
+        for k in at..end { s.crowd.add(sum_l[k - at], sum_r[k - at], mut left[k], mut right[k]) }
+        at = end
+    }
+    true
+}
+
+// All voices together.
+priv fn Struck.sum(mut s: Struck, mut left: [f32], mut right: [f32]) {
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
+    let finer = rate_above(s.rate)
+    let (bow_keep, bow_take) = if finer == 1.0 { (0.82f64, 0.18f64) } else {
+        let keep = std.f64.pow(0.82, 1.0 / finer)
+        (keep, (1.0 - keep) * std.f64.sqrt(finer))
+    }
 
     for v in mut s.voices_arr {
         if !v.active { continue }
         let mod_v = if v.live { s.mod_live } else { s.mod_written }
         let press_v = if v.live { s.press_live } else { s.press_written }
-        // Mod wheel boosts tremolo depth gently; pressure boosts bow/scrape energy.
-        let trem_d = std.num.clamp(s.tremolo + 0.5 * mod_v, 0.0, 1.0)
+        // Pressure boosts bow/scrape energy.
         let bow_amt = if v.held { std.num.clamp(s.bow * (1.0 + 0.8 * press_v), 0.0, 1.5) } else { 0.0 }
-        let bow_drive = bow_amt * 0.0022
+        let bow_drive = bow_amt * 0.0022 / rate_above(s.rate)
+        let level = s.level
+        let resonator = s.resonator
+        let tremolo = s.tremolo
 
         for i in 0..left.len() {
             if !v.active { break }
+            level.tick()
+            resonator.tick()
+            tremolo.tick()
+            let gain = level.now * 0.60
+            let res_mix = resonator.now * 1.4
 
             // Optional continuous scrape/bow excitation while key is held.
             let excite = 0.0f64
@@ -571,7 +627,7 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 x = x ^ (x << 17)
                 v.rng = x
                 let white = ((x & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
-                v.bow_lp = 0.82 * v.bow_lp + 0.18 * white
+                v.bow_lp = bow_keep * v.bow_lp + bow_take * white
                 excite = v.bow_lp * bow_drive
             }
 
@@ -602,7 +658,10 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 out = sum + res_mix * bp
             }
 
-            // Optional vibraphone motor tremolo.
+            out = v.shine.next(out)
+
+            // Optional vibraphone motor tremolo. The mod wheel deepens it gently.
+            let trem_d = std.num.clamp(tremolo.now + 0.5 * mod_v, 0.0, 1.0)
             if trem_d > 0.0 {
                 let lfo = 1.0 - trem_d * 0.48 * (0.5 - 0.5 * std.f64.sin(v.trem_phase))
                 out *= lfo
@@ -646,5 +705,9 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
             }
         }
     }
-    true
+    for _ in 0..left.len() {
+        s.level.tick()
+        s.resonator.tick()
+        s.tremolo.tick()
+    }
 }

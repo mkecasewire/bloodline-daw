@@ -203,7 +203,7 @@ test "every sound is about as loud as those of the Synth, stays below full scale
     for index in 0..catalog.preset_count(CHOIR) {
         // Eight parts, because it takes long.
         if index.to_u64() % 8 != seed { continue }
-        let .Some(sound) = catalog.preset(CHOIR, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(CHOIR, index) else { assert false; return }
         let i = make(CHOIR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         let keys: Vec<u32> = if sound.values[catalog.VOICES_ONE_VOICE.to_u64()] == 1.0 { [57] } else { [57, 60, 64, 69] }
@@ -228,5 +228,26 @@ test "the time for a full chord beside the Synth" {
         let each = (std.perf.now_ns() - start) / 400
         assert voices == 8
         let _ = dbg("$label: $each ns for 128 frames of 8 notes")
+    }
+}
+
+test "a held note follows every setting as if its throat were worked out anew each time" {
+    for (param, value) in [
+        (catalog.VOICES_VOWEL, 3.0f64), (catalog.VOICES_SIZE, 2.5), (catalog.VOICES_ROBOT, 0.7), (catalog.VOICES_BRIGHTNESS, 0.9), (catalog.VOICES_TIMBRE, 1.0), (catalog.VOICES_WIDTH, 0.1)
+    ] {
+        let kept = make(CHOIR, 48_000.0)
+        set_all(mut kept, [(catalog.VOICES_SINGERS, 6.0), (catalog.VOICES_TIMBRE, 0.4), (catalog.VOICES_SLIDE, 0.01)])
+        assert kept.note_on(60, 0.8)
+        let _ = play_stereo(mut kept, [], 4096)
+        let anew = kept.clone()
+        assert kept.set(param, value) && anew.set(param, value)
+        let sounded = false
+        for _ in 0..600 {
+            for v in mut anew.choirs[0].voices { v.held.from[0] = -1.0 }
+            let (a, b) = (play_stereo(mut kept, [], 8), play_stereo(mut anew, [], 8))
+            assert a == b
+            sounded = sounded || a.0[0] != 0.0
+        }
+        assert sounded
     }
 }

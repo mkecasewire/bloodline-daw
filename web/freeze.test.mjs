@@ -6,8 +6,9 @@ import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
 import { createFreezer } from './freeze.js'
 import { renderPart } from './render-worker.js'
+import { exportStems } from './stems.js'
 import { drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
-import { renderMix } from './wav.js'
+import { exportFiles, renderMix } from './wav.js'
 
 const RATE = 48000
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
@@ -125,10 +126,12 @@ function difference(a, b) {
   return 20 * Math.log10(most)
 }
 
+const SILENCE = { frames: 0, sides: [[], []] }
+
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
 // Where the menu keeps the effects that are not at its top.
-const GROUPS = { Chorus: 'Movement', Saturator: 'Colour' }
+const GROUPS = { Limiter: 'Loudness and tone', Chorus: 'Movement', Saturator: 'Colour' }
 
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
 function song(automated = true, instrument = 'Synth') {
@@ -191,6 +194,41 @@ test('without automation a frozen group sounds the same down to -85 dB', async (
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
 
+test('an export of frozen tracks is as long as before, also from a song saved with them, and lacks nothing above -100 dB', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [group, audio, notes, { effects: [reverb] }] = json.project.tracks
+  // So quiet in the mix that it is silent there long before the render of the track is.
+  group.effects = []
+  group.gain = 0.1
+  audio.sends = []
+  notes.effects.push({ ...reverb, id: 160, params: reverb.params.with(1, 6) })
+  assert(app.load(json), 'the app refused the song')
+  const settings = (app) => ({ ...JSON.parse(new TextDecoder().decode(pull(app.x, Uint8Array, (ptr, n) => app.x.app_export_settings(app.handle, ptr, n)))), format: 'wav', bits: 24 })
+  const mix = async (app) => (await exportFiles({ module: engineModule, plan: app.plan(), samples: app.samples, projectRate: RATE, settings: settings(app) })).files[0].frames / RATE
+  // The size says how long the files are: 24 bits, two sides.
+  const stems = async (app) => {
+    const { file, count } = await exportStems({
+      module: engineModule, rate: RATE, plan: app.plan(), saved: app.json(), sample: async (id) => app.samples.get(id), scratch: null, clipsEnd: settings(app).clips_end_s,
+    })
+    return file.size / count / 6 / RATE
+  }
+  const live = [await mix(app), await stems(app)]
+  await turnIntoAudio(app, () => {
+    for (const name of ['Group menu', 'Freeze and flatten', 'Freeze its tracks']) app.press(name)
+  })
+  const again = openApp()
+  assert(again.load(app.json()))
+  again.samples = app.samples
+  for (const one of [app, again]) {
+    const frozen = [await mix(one), await stems(one)]
+    for (const i of [0, 1]) assert(Math.abs(frozen[i] - live[i]) < 0.1, `${['the mix', 'a stem'][i]} takes ${frozen[i]} s frozen and ${live[i]} s live`)
+  }
+  const { frames, sides } = await listen(app)
+  assert(frames > (live[0] + 1) * RATE, 'the render rings on for longer than the export')
+  for (const side of sides) assert(side.slice(Math.round(live[0] * RATE) + 1).every((x) => Math.abs(x) <= 1e-5))
+})
+
 test('a choir sounds the same each time, after opening the song again and frozen', async () => {
   const app = song(false, 'Voices')
   assert.equal(app.json().project.tracks[2].instrument.kind, 113)
@@ -206,6 +244,33 @@ test('a choir sounds the same each time, after opening the song again and frozen
     app.press('Freeze')
   })
   assert.equal(app.plan()[9], again.plan()[9] - 2)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('a track with a Split sounds the same frozen, with a limiter in one branch that the others wait for', async () => {
+  const app = song(false)
+  const json = app.json()
+  const audio = json.project.tracks[1]
+  const [limiter, delay] = audio.effects
+  // Three ranges of frequencies, the highest one turned down.
+  const split = { ...delay, id: 150, kind: 55, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
+  split.params[13] = -6
+  audio.effects = [split, { ...limiter, branch: 1, params: [-12, 50] }, { ...delay, branch: 3 }]
+  assert(app.load(json), 'the app refused the Split')
+  const live = await listen(app)
+  assert.equal(devices(app), 7)
+  // Without the Split between them, the two sound different.
+  const again = openApp()
+  assert(again.load({ ...json, project: { ...json.project, tracks: json.project.tracks.map((track) => (track === audio ? { ...audio, effects: [limiter, delay] } : track)) } }))
+  again.samples = app.samples
+  assert(difference(live, await listen(again)) > -40)
+  await turnIntoAudio(app, () => {
+    app.press('Audio menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert.equal(devices(app), 4)
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
@@ -279,6 +344,53 @@ test('a bass line with slides and accents sounds the same live, frozen and opene
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
 
+test('muted clips are silent in an export, and a freeze sounds as they do', async () => {
+  const app = song()
+  const live = await listen(app)
+  app.key(1, 97)
+  app.key(4, 109)
+  assert(app.json().project.clips.every((clip) => clip.mute))
+  assert.equal(difference(await listen(app), SILENCE), -Infinity)
+  app.key(1, 122)
+  assert.equal(difference(live, await listen(app)), -Infinity)
+  const json = app.json()
+  for (const i of [1, 2]) json.project.clips[i].mute = true
+  assert(app.load(json))
+  const some = await listen(app)
+  assert(difference(live, some) > -30)
+  await turnIntoAudio(app, () => {
+    app.press('Group menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze its tracks')
+  })
+  const apart = difference(some, await listen(app))
+  assert(apart < AUTOMATED_DB, `frozen and live differ by ${apart} dB`)
+})
+
+test('muting a clip while it plays fades it out within a few milliseconds', () => {
+  const app = openApp()
+  const channels = [new Float32Array(2 * RATE).fill(0.5)]
+  const sample = app.import('Level', { rate: RATE, channels })
+  app.samples.set(sample, { rate: RATE, channels })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  const engine = engineFor(app)
+  assert.equal(engine.plan(app.plan()), 0)
+  // At 120 bpm.
+  engine.x.bl_play(engine.handle, app.json().project.clips[0].start / 2 + 0.1)
+  const heard = []
+  const play = () => { for (let i = 0; i < 40; i++) { engine.render(128); heard.push(...engine.left) } }
+  play()
+  const at = heard.length
+  app.key(1, 97)
+  app.key(4, 109)
+  assert.equal(engine.plan(app.plan()), 0)
+  play()
+  assert(heard[at - 1] > 0.1 && heard.at(-1) === 0, `${heard[at - 1]} and ${heard.at(-1)}`)
+  const silent = heard.findIndex((x, i) => i > at && x === 0) - at
+  const step = heard.slice(at).reduce((most, x, i) => Math.max(most, Math.abs(x - heard[at + i - 1])), 0)
+  assert(silent > 48 && silent < 2400 && step < heard[at - 1] / 20, `silent after ${silent} frames, with a step of ${step}`)
+})
+
 test('bounced clips sound as they did', async () => {
   const app = song()
   const live = await listen(app)
@@ -318,6 +430,24 @@ test('audio made from a track that changed meanwhile is not used, and leaves not
   )
   assert.equal(devices(app), 7)
   assert.equal(app.json().samples.length, count)
+})
+
+test('a track is frozen and sounds the same when the one it follows goes on longer', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [, audio, notes] = json.project.tracks
+  // A compressor, which leaves no sound behind that would make the first track the longer one.
+  audio.effects = [{ ...audio.effects[0], kind: 2, key: notes.id, params: [-40, 8, 5, 80, 6, 0, 100, 20, 20000, 0] }]
+  assert(app.load(json), 'the app refused the compressor')
+  const live = await listen(app)
+  await turnIntoAudio(app, () => {
+    app.press('Audio menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert(app.json().project.tracks[1].frozen)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
 
 /** Bass ducks under Kick, which has a limiter that delays it and ducks under Click. */
@@ -513,6 +643,25 @@ test('an export fades the sides of the crossfader, by hand and along its lane', 
   const way = (i) => Math.min(1, ((i + 1) * beats) / 4)
   const led = await sounding(['A', 'B'], { crossfader: { place: 0.5, curve: 'Slow' }, main_lanes: [lane] })
   assert(difference(led, mixed((i) => [1 - way(i), way(i)])) < -90, `the lane is ${difference(led, mixed((i) => [1 - way(i), way(i)]))} dB apart`)
+})
+
+test('an export has the automation of a linked fader on each of its tracks', async () => {
+  const app = song(false)
+  const json = app.json()
+  const tracks = json.project.tracks.filter(({ kind }) => kind === 0).map((track) => ({ ...track, group: 0, sends: [] }))
+  const id = json.project.next_id
+  const points = [{ beat: 0, value: 0 }, { beat: 4, value: 1.5 }]
+  const sounding = (more) => {
+    assert(app.load({ ...json, project: { ...json.project, tracks, next_id: id + 1, ...more } }), 'the app refused the song')
+    return listen(app)
+  }
+  // The same lane on the volume of every track, which are all at one level.
+  const level = tracks[0].gain
+  const linked = await sounding({ tracks: tracks.map((track) => ({ ...track, gain: level })), links: [{ id, name: 'All', colour: 0, tracks: tracks.map((track) => track.id) }], main_lanes: [{ target: id, param: 0, points }] })
+  const lanes = [{ target: 0, param: 0, points: points.map((x) => ({ ...x, value: x.value * level })) }]
+  const single = await sounding({ tracks: tracks.map((track) => ({ ...track, lanes })) })
+  assert(linked.sides[0].some((x) => Math.abs(x) > 0.01), 'nothing is heard')
+  assert(difference(linked, single) < -90, `they are ${difference(linked, single)} dB apart`)
 })
 
 test('a frozen group with sides in it sounds as it did, and still fades', async () => {

@@ -1,0 +1,273 @@
+/// All that most tracks need, one after the other: low cut, gate, compressor, four bands of tone, warmth and level.
+///
+/// The low cut and the tone are bands of the equaliser, the gate and the compressor those of `gate.blood` and
+/// `compressor.blood` with one setting each. A part that is switched off, or set so that it changes nothing, glides to
+/// where the sound passes unchanged and is then left out: it costs nothing. Nothing here is late.
+///
+/// The warmth bends only what is below 2 kHz, so that its overtones do not fold back, and adds the difference to the
+/// sound. At `STRIP_WARM_AT` the bent sound is about as loud as before: quieter sound comes up, louder is held.
+///
+/// To swap the compressor and the tone, both glide to where they change nothing, change places and glide back.
+namespace fx
+
+priv const STRIP_CHUNK: u64 = 64
+priv const STRIP_GATE_DB: f64 = -40.0
+priv const STRIP_GATE_RELEASE_MS: f64 = 120.0
+/// How fast the gate lets go when it is switched off.
+priv const STRIP_GATE_AWAY_MS: f64 = 20.0
+/// Attack and release of the compressor in milliseconds, for each speed.
+priv const STRIP_TIMES: [(f64, f64); 3] = [(30.0, 300.0), (10.0, 140.0), (2.0, 60.0)]
+/// The peak level for which the compressor makes up, in dB, and how much of its cut there.
+priv const STRIP_USUAL_DB: f64 = -12.0
+priv const STRIP_MAKES_UP: f64 = 0.7
+priv const STRIP_WARM_HZ: f64 = 2000.0
+priv const STRIP_WARM_DRIVE: f64 = 4.0
+/// Bends the two halves of a wave differently, for even overtones.
+priv const STRIP_WARM_BIAS: f64 = 0.3
+priv const STRIP_WARM_AT: f64 = 0.25
+
+/// What the warmth remembers of one channel: the sound below 2 kHz, and the constant part of what it adds.
+@derive(Copy)
+priv struct StripWarm {
+    low: f64 = 0.0
+    dc: f64 = 0.0
+}
+
+priv struct ChannelStrip {
+    rate: f64
+    values: [f64; 22]
+    /// The low cut, then the four bands of tone.
+    bands: [Band; 5]
+    gate: Gate
+    comp: Compressor
+    warmth: Glide = Glide {}
+    warm: [StripWarm; 2]
+    low_g: f64
+    dc_g: f64
+    level: Glide = Glide { now: 1.0, target: 1.0 }
+    mix: Glide = Glide { now: 1.0, target: 1.0 }
+    tone_first: bool = false
+    /// Frames until the compressor and the tone change places.
+    swap: u64 = 0
+    frame: u64 = 0
+}
+
+priv fn new_channel_strip(rate: f64) -> ChannelStrip {
+    let values: [f64; 22] = [0.0; 22]
+    let list = catalog.params(catalog.STRIP)
+    for i in 0..list.len() { values[i] = list[i].default }
+    let g = std.f64.tan(PI_F64 * std.num.min(STRIP_WARM_HZ, 0.4 * rate) / rate)
+    let gate = new_gate(rate)
+    gate_set(mut gate, GATE_RATIO, 4.0, true)
+    gate_set(mut gate, GATE_FLOOR, 0.0, true)
+    gate_set(mut gate, GATE_HYSTERESIS, 4.0, true)
+    gate_set(mut gate, GATE_ATTACK, 1.0, true)
+    gate_set(mut gate, GATE_HOLD, 80.0, true)
+    let u = ChannelStrip {
+        rate, values, gate: move gate, comp: new_compressor(rate), bands: [still_band(), still_band(), still_band(), still_band(), still_band()]
+        warm: [StripWarm {}; 2], low_g: g / (1.0 + g), dc_g: 1.0 - std.f64.exp(-TAU_F64 * SAT_DC_HZ / rate)
+    }
+    strip_apply(mut u, 0)
+    u
+}
+
+priv fn channel_strip_set(mut u: ChannelStrip, index: u64, value: f64, snap: bool) {
+    // Automation repeats values that stay the same.
+    if u.values[index] == value && !snap { return }
+    u.values[index] = value
+    let n = if snap { 0u64 } else { frames_in(GLIDE_S, u.rate) }
+    if index == catalog.STRIP_TONE_FIRST {
+        if snap { u.tone_first = value != 0.0 } else if u.swap == 0 { u.swap = n }
+    }
+    strip_apply(mut u, n)
+}
+
+/// Sends every part to where the settings want it, in `n` frames. A part that is on its way there already goes on.
+priv fn strip_apply(mut u: ChannelStrip, n: u64) {
+    let v = u.values
+    let cut = v[catalog.STRIP_CUT]
+    let cuts = v[catalog.STRIP_CUT_ON] != 0.0 && cut > catalog.LOW_CUT_OFF
+    strip_band(mut u.bands[0], band_coefs([1.0, LOW_CUT.to_f64(), cut, 0.0, std.f64.sqrt(0.5)], u.rate), cuts, n)
+    let tone = v[catalog.STRIP_TONE_ON] != 0.0 && u.swap == 0
+    for i in 0..4u64 {
+        let shape = if i == 0 { LOW_SHELF } else if i == 3 { HIGH_SHELF } else { BELL }
+        let gain = v[catalog.STRIP_GAINS + i]
+        strip_band(mut u.bands[1 + i], band_coefs([1.0, shape.to_f64(), v[catalog.STRIP_FREQS + i], gain, if shape == BELL { 0.9 } else { 0.7 }], u.rate), tone && gain != 0.0, n)
+    }
+    strip_gate(mut u, n)
+    strip_compressor(mut u, n)
+    let warmth = if v[catalog.STRIP_WARMTH_ON] != 0.0 { v[catalog.STRIP_WARMTH] / 100.0 } else { 0.0 }
+    if u.warmth.now == 0.0 && u.warmth.left == 0 { u.warm = [StripWarm {}; 2] }
+    glide_to(mut u.warmth, warmth, n)
+    glide_to(mut u.level, if v[catalog.STRIP_LEVEL_ON] != 0.0 { db_to_gain(v[catalog.STRIP_LEVEL]) } else { 1.0 }, n)
+    glide_to(mut u.mix, v[catalog.STRIP_MIX] / 100.0, n)
+}
+
+/// Whether the band changes nothing, now and later.
+@inline
+priv fn strip_rests(b: Band) -> bool { b.left == 0 && b.now.m0 == 1.0 && b.now.m1 == 0.0 && b.now.m2 == 0.0 }
+
+priv fn strip_band(mut b: Band, wanted: Coefs, on: bool, n: u64) {
+    let rests = strip_rests(b)
+    let to = if on { wanted } else { Coefs { g: b.target.g, k: b.target.k } }
+    if rests {
+        if !on { return }
+        // Its memory is old. It begins at its frequency, and only the change of the sound glides.
+        b = still_band()
+        b.now = Coefs { g: to.g, k: to.k }
+    }
+    let t = b.target
+    if n > 0 && !rests && to.g == t.g && to.k == t.k && to.m0 == t.m0 && to.m1 == t.m1 && to.m2 == t.m2 { return }
+    b.to(to, n)
+}
+
+priv fn strip_gate_rests(g: Gate) -> bool { g.floor_cut.now == 0.0 && g.floor_cut.left == 0 && g.gain_red_db == 0.0 && g.rel_env == 0.0 }
+
+priv fn strip_gate(mut u: ChannelStrip, n: u64) {
+    let below = u.values[catalog.STRIP_GATE]
+    let on = u.values[catalog.STRIP_GATE_ON] != 0.0 && below > catalog.STRIP_GATE_OFF
+    let rests = strip_gate_rests(u.gate)
+    if rests && !on { return }
+    if rests { gate_reset(mut u.gate) }
+    if on { gate_set(mut u.gate, GATE_THRESHOLD, below, rests || n == 0) }
+    gate_set(mut u.gate, GATE_RELEASE, if on { STRIP_GATE_RELEASE_MS } else { STRIP_GATE_AWAY_MS }, true)
+    gate_set(mut u.gate, GATE_FLOOR, if on { STRIP_GATE_DB } else { 0.0 }, n == 0)
+}
+
+priv fn strip_compressor_rests(c: Compressor) -> bool { c.mix.now == 0.0 && c.mix.left == 0 }
+
+/// One setting for all of the compressor: the more, the lower it begins and the firmer it holds, and it makes up for a part of it.
+priv fn strip_compressor(mut u: ChannelStrip, n: u64) {
+    let amount = u.values[catalog.STRIP_SQUEEZE] / 100.0
+    let on = u.values[catalog.STRIP_SQUEEZE_ON] != 0.0 && amount > 0.0 && u.swap == 0
+    let rests = strip_compressor_rests(u.comp)
+    if rests && !on { return }
+    if rests { compressor_reset(mut u.comp) }
+    if on {
+        let snap = rests || n == 0
+        let threshold = -10.0 - 26.0 * amount
+        let ratio = 1.0 + 5.0 * amount
+        let (attack, release) = STRIP_TIMES[u.values[catalog.STRIP_SPEED].to_u64()]
+        compressor_set(mut u.comp, COMP_THRESHOLD, threshold, snap)
+        compressor_set(mut u.comp, COMP_RATIO, ratio, snap)
+        compressor_set(mut u.comp, COMP_KNEE, 8.0, snap)
+        compressor_set(mut u.comp, COMP_ATTACK, attack, snap)
+        compressor_set(mut u.comp, COMP_RELEASE, release, snap)
+        compressor_set(mut u.comp, COMP_MAKEUP, STRIP_MAKES_UP * std.num.max(0.0, STRIP_USUAL_DB - threshold) * (1.0 - 1.0 / ratio), snap)
+    }
+    compressor_set(mut u.comp, COMP_MIX, if on { 100.0 } else { 0.0 }, n == 0)
+}
+
+priv fn channel_strip_reset(mut u: ChannelStrip) {
+    u.swap = 0
+    u.tone_first = u.values[catalog.STRIP_TONE_FIRST] != 0.0
+    // From nothing, as in a new one.
+    for b in mut u.bands { b = still_band() }
+    gate_set(mut u.gate, GATE_FLOOR, 0.0, true)
+    gate_reset(mut u.gate)
+    compressor_set(mut u.comp, COMP_MIX, 0.0, true)
+    compressor_reset(mut u.comp)
+    u.warm = [StripWarm {}; 2]
+    u.frame = 0
+    strip_apply(mut u, 0)
+}
+
+/// How much the compressor turns down, in dB.
+priv fn channel_strip_reduction(u: ChannelStrip) -> f32 { if strip_compressor_rests(u.comp) { 0.0 } else { compressor_reduction(u.comp) * u.comp.mix.now.to_f32() } }
+
+@budget(max_heap_allocs: 0)
+priv fn channel_strip_process(mut u: ChannelStrip, mut left: [f32], mut right: [f32]) {
+    let dry_l: [f32; 64] = [0.0f32; 64]
+    let dry_r: [f32; 64] = [0.0f32; 64]
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(STRIP_CHUNK - u.frame % STRIP_CHUNK, left.len() - at)
+        if u.swap > 0 { n = std.num.min(n, u.swap) }
+        let blends = u.mix.left > 0 || u.mix.now != 1.0
+        if blends { for i in 0..n {
+            dry_l[i] = left[at + i]
+            dry_r[i] = right[at + i]
+        } }
+        strip_filter(mut u.bands[0..1], mut left[at..at + n], mut right[at..at + n])
+        if !strip_gate_rests(u.gate) { gate_process(mut u.gate, mut left[at..at + n], mut right[at..at + n]) }
+        if u.tone_first { strip_filter(mut u.bands[1..5], mut left[at..at + n], mut right[at..at + n]) }
+        if !strip_compressor_rests(u.comp) { compressor_process(mut u.comp, mut left[at..at + n], mut right[at..at + n], .None, true) }
+        if !u.tone_first { strip_filter(mut u.bands[1..5], mut left[at..at + n], mut right[at..at + n]) }
+        if u.warmth.left > 0 || u.warmth.now != 0.0 { strip_warm(mut u, mut left[at..at + n], mut right[at..at + n]) }
+        if u.level.left > 0 || u.level.now != 1.0 { for i in at..at + n {
+            let gain = glide_next(mut u.level).to_f32()
+            left[i] = within(left[i] * gain, LARGEST_F32)
+            right[i] = within(right[i] * gain, LARGEST_F32)
+        } }
+        if blends { for i in 0..n {
+            let mix = glide_next(mut u.mix).to_f32()
+            left[at + i] = mixed(dry_l[i], left[at + i], mix)
+            right[at + i] = mixed(dry_r[i], right[at + i], mix)
+        } }
+        at += n
+        u.frame += n
+        if u.frame % STRIP_CHUNK == 0 {
+            for b in mut u.bands {
+                b.s1 = settle(b.s1)
+                b.s2 = settle(b.s2)
+            }
+            for w in mut u.warm { w = StripWarm { low: settle_f64(w.low), dc: settle_f64(w.dc) } }
+        }
+        if u.swap > 0 {
+            u.swap -= n
+            if u.swap == 0 {
+                u.tone_first = u.values[catalog.STRIP_TONE_FIRST] != 0.0
+                strip_apply(mut u, frames_in(GLIDE_S, u.rate))
+            }
+        }
+    }
+}
+
+/// Runs those bands that change something.
+priv fn strip_filter(mut bands: [Band], mut left: [f32], mut right: [f32]) {
+    let used = false
+    for b in bands { if !strip_rests(b) { used = true } }
+    if !used { return }
+    let most = std.simd.f64x2.splat(LARGEST_F32.to_f64())
+    let least = std.simd.f64x2.splat(-LARGEST_F32.to_f64())
+    let chunk: [simd<f64, 2>; 64] = [most; 64]
+    let n = left.len()
+    for i in 0..n { chunk[i] = std.simd.f64x2.from_array([left[i].to_f64(), right[i].to_f64()]) }
+    for b in mut bands { if !strip_rests(b) { b.run(mut chunk[0..n]) } }
+    for i in 0..n {
+        let y = std.simd.f64x2.to_array(std.simd.f64x2.max(least, std.simd.f64x2.min(most, chunk[i])))
+        left[i] = y[0].to_f32()
+        right[i] = y[1].to_f32()
+    }
+}
+
+/// What the bent sound differs from `x`, which lies below 2 kHz.
+@inline
+priv fn strip_bend(x: f64) -> f64 {
+    let b = STRIP_WARM_BIAS
+    let root = std.f64.sqrt(1.0 + b * b)
+    let push = STRIP_WARM_DRIVE * STRIP_WARM_AT
+    // Without the last factor quiet sound would pass at its own level.
+    let gain = root * root * root / STRIP_WARM_DRIVE * std.f64.sqrt(1.0 + push * push)
+    let y = b + STRIP_WARM_DRIVE * x
+    gain * (y / std.f64.sqrt(1.0 + y * y) - b / root) - x
+}
+
+priv fn strip_warm(mut u: ChannelStrip, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let amount = glide_next(mut u.warmth)
+        left[i] = strip_warmed(mut u.warm[0], left[i], amount, u.low_g, u.dc_g)
+        right[i] = strip_warmed(mut u.warm[1], right[i], amount, u.low_g, u.dc_g)
+    }
+}
+
+@inline
+priv fn strip_warmed(mut w: StripWarm, x: f32, amount: f64, low_g: f64, dc_g: f64) -> f32 {
+    let step = low_g * (within(x, LOUDEST).to_f64() - w.low)
+    let low = w.low + step
+    w.low = low + step
+    let more = strip_bend(low)
+    w.dc += dc_g * (more - w.dc)
+    let most = LARGEST_F32.to_f64()
+    std.num.clamp(settle_f64(x.to_f64() + amount * (more - w.dc)), -most, most).to_f32()
+}

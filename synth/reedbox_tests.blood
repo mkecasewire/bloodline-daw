@@ -60,7 +60,7 @@ test "accordion harmonica dips with the wheel and a written chord keeps its soun
 test "accordion starting sounds play a chord at a useful level" {
     let outliers: Vec<u32> = []
     for index in 0..catalog.preset_count(REEDBOX) {
-        let .Some(p) = catalog.preset(REEDBOX, index) else { assert false; return }
+        let .Some(p) = catalog.first_preset(REEDBOX, index) else { assert false; return }
         let i = make(REEDBOX, 48000.0)
         for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
         for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
@@ -88,4 +88,22 @@ test "eight accordion notes beside eight notes of the Synth" {
         let _ = dbg("kind=$kind ns_per_128_block=$ns")
         assert ns > 0 && peak(a) > 0.01
     }
+}
+
+test "accordion click of a held key ends at nothing, not just above it" {
+    // Just above nothing a processor takes twenty times as long, for as long as the key is held.
+    let i = pure(REEDBOX)
+    assert i.set(catalog.REEDBOX_CLICK, 1.0) && i.note_on(60, 0.8)
+    let found = i.quietest() ?? return assert false
+    let _ = play(mut i, [], 4096)
+    assert i.reedboxes[0].voices[found.0].click > 0.0
+    let _ = play(mut i, [], 120_000)
+    assert i.active() && i.reedboxes[0].voices[found.0].click == 0.0
+}
+
+test "the click of a held reed ends" {
+    let i = make(REEDBOX, 48_000.0)
+    assert i.note_on(60, 0.8)
+    let _ = play(mut i, [], 48_000)
+    assert !i.reedboxes[0].voices.any({ k => k.click != 0.0 })
 }

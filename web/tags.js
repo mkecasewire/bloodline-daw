@@ -71,6 +71,23 @@ function put(out, field, raw) {
     case 'ARTIST':
       out.artist = value
       break
+    case 'ALBUM':
+      if (out.all) out.album = value
+      break
+    case 'YEAR':
+    case 'DATE':
+      if (out.all && /^\d{4}/.test(value)) out.year = value.slice(0, 4)
+      break
+    case 'TRACK':
+    case 'TRACKNUMBER': {
+      const [, track, tracks] = /^(\d{1,4})(?:\/(\d{1,4}))?$/.exec(value) ?? []
+      if (out.all && track) Object.assign(out, { track: Number(track), ...(tracks && { tracks: Number(tracks) }) })
+      break
+    }
+    case 'TRACKTOTAL':
+    case 'TOTALTRACKS':
+      if (out.all && /^\d{1,4}$/.test(value)) out.tracks = Number(value)
+      break
     case 'BPM':
     case 'TEMPO': {
       const bpm = tempo(value)
@@ -91,8 +108,9 @@ function check(ok) {
   if (!ok) throw Error('Invalid metadata')
 }
 
-function reader(blob) {
-  let budget = 2 ** 20
+function reader(blob, all) {
+  // With everything, a picture must fit too.
+  let budget = all ? 2 ** 25 : 2 ** 20
   let calls = 8192
   return async (at, length, end = blob.size) => {
     check(
@@ -143,11 +161,29 @@ const frameNames = new Map([
   ['TIT2', 'title'],
   ['TP1', 'artist'],
   ['TPE1', 'artist'],
+  ['TAL', 'album'],
+  ['TALB', 'album'],
+  ['TYE', 'year'],
+  ['TYER', 'year'],
+  ['TDRC', 'year'],
+  ['TRK', 'track'],
+  ['TRCK', 'track'],
   ['TBP', 'bpm'],
   ['TBPM', 'bpm'],
   ['TKE', 'TKEY'],
   ['TKEY', 'TKEY'],
 ])
+
+// A picture of an ID3 frame: the encoding, the type of the file, what it shows and a description come before it.
+function id3Picture(b) {
+  const kind = b.indexOf(0, 1)
+  if (kind < 0) return
+  let at = kind + 2
+  const wide = b[0] === 1 || b[0] === 2
+  while (at < b.length && (b[at] || (wide && b[at + 1]))) at += wide ? 2 : 1
+  at += wide ? 2 : 1
+  if (at < b.length) return new Blob([b.subarray(at)], { type: latin(b.subarray(1, kind)) })
+}
 
 async function id3(read, header, end, out) {
   const version = header[3],
@@ -196,15 +232,17 @@ async function id3(read, header, end, out) {
     if (!/^[A-Z0-9]+$/.test(name)) break
     const size = version === 2 ? u24(h, 3) : version === 3 ? u32(h, 4) : syncSize(h, 4)
     const field = frameNames.get(name)
+    const picture = out.all && !out.picture && name === 'APIC'
     const skip = version === 3 ? h[9] & 192 : version === 4 && h[9] & 12
-    let data = await take(size, field && !skip ? 1024 : 0)
-    if (!field || skip || !size) continue
+    let data = await take(size, skip ? 0 : picture ? size : field ? 1024 : 0)
+    if (!(field || picture) || skip || !size) continue
     if (version === 4 && (flags & 128 || h[9] & 2)) {
       data = data.filter((b, j) => b || data[j - 1] !== 255)
     }
     if (version === 4 && h[9] & 1) data = data.subarray(4)
     if (version === 4 ? h[9] & 64 : h[9] & 32) data = data.subarray(1)
-    put(out, field, id3Text(data))
+    if (picture) out.picture = id3Picture(data)
+    else put(out, field, id3Text(data))
   }
 }
 
@@ -215,6 +253,7 @@ async function mp3(read, at, end, out) {
   const version = (h[1] >> 3) & 3
   if (h[0] !== 255 || (h[1] & 0xe6) !== 0xe2 || version === 1 || (h[2] & 12) === 12) return
   const mono = h[3] >> 6 === 3
+  if (out.all) Object.assign(out, { rate: [44100, 48000, 32000][(h[2] >> 2) & 3] >> [2, 0, 1, 0][version], sides: mono ? 1 : 2 })
   at += 4 + (version === 3 ? (mono ? 17 : 32) : mono ? 9 : 17)
   const tag = await read(at, 8)
   if (!['Info', 'Xing'].includes(ascii(tag, 0, 4))) return
@@ -259,21 +298,28 @@ function gap(out, text) {
 
 async function items(read, at, end, out) {
   for await (const item of boxes(read, at, end)) {
-    if (!['©nam', '©ART', 'tmpo', '----'].includes(item.kind)) continue
+    if (!['©nam', '©ART', 'tmpo', '----', ...(out.all ? ['©alb', '©day', 'trkn', 'covr'] : [])].includes(item.kind)) continue
     let name, text
     for await (const { kind, start, end } of boxes(read, item.start, item.end)) {
       if (kind === 'name' && end >= start + 4) {
         name = utf8.decode(await read(start + 4, Math.min(end - start - 4, 64), end))
       }
       if (kind !== 'data' || end < start + 8) continue
-      const data = await read(start, Math.min(520, end - start), end)
+      const data = await read(start, item.kind === 'covr' ? end - start : Math.min(520, end - start), end)
       const raw = data.subarray(8)
       if (item.kind === 'tmpo') {
         if (raw.length === 2) put(out, 'BPM', String(raw[0] * 256 + raw[1]))
+      } else if (item.kind === 'covr') {
+        out.picture ??= new Blob([raw], { type: u32(data) === 14 ? 'image/png' : 'image/jpeg' })
+      } else if (item.kind === 'trkn') {
+        if (raw.length >= 6 && raw[2] * 256 + raw[3]) out.track = raw[2] * 256 + raw[3]
+        if (raw.length >= 6 && raw[4] * 256 + raw[5]) out.tracks = raw[4] * 256 + raw[5]
       } else {
         text = (u32(data) === 2 ? new TextDecoder('utf-16be') : utf8).decode(raw)
         if (item.kind === '©nam') put(out, 'title', text)
         if (item.kind === '©ART') put(out, 'artist', text)
+        if (item.kind === '©alb') put(out, 'album', text)
+        if (item.kind === '©day') put(out, 'year', text)
       }
     }
     if (name === 'iTunSMPB' && text) gap(out, text)
@@ -323,8 +369,10 @@ async function movie(read, size, out) {
     }
   }
   await walk(0, size, null, 0)
-  if (out.frames || !movieScale) return
   const t = tracks.find((t) => t.type === 'soun') ?? (tracks.length === 1 && !tracks[0].type ? tracks[0] : null)
+  // Some encoders say half the rate that the sound then has.
+  if (out.all && t?.rate >= 32000) out.rate = t.rate
+  if (out.frames || !movieScale) return
   if (!t?.scale || !t.length || t.start > t.duration) return
   const rate = t.rate || t.scale
   const lead = Math.round((t.start * rate) / t.scale)
@@ -349,7 +397,7 @@ async function comments(read, at, end, out) {
     const eq = bytes.indexOf(61)
     if (eq > 0) {
       const name = ascii(bytes, 0, eq)
-      if (/^(title|artist|bpm|tempo|key|initial ?key)$/i.test(name)) {
+      if (/^(title|artist|bpm|tempo|key|initial ?key|album|date|year|tracknumber|tracktotal|totaltracks)$/i.test(name)) {
         const part = n <= 32 ? bytes.subarray(eq + 1) : await read(at + eq + 1, Math.min(n - eq - 1, 256), end)
         put(out, name, utf8.decode(part))
       }
@@ -368,31 +416,88 @@ async function flac(read, size, out) {
     at += 4
     check(at + n <= size)
     if (!type && n === 34) {
-      const b = await read(at + 13, 5)
-      const frames = (b[0] & 15) * 2 ** 32 + u32(b, 1)
+      const b = await read(at + 10, 8)
+      const frames = (b[3] & 15) * 2 ** 32 + u32(b, 4)
       if (frames) out.frames = frames
+      if (out.all) Object.assign(out, { rate: u24(b, 0) >> 4, sides: ((b[2] >> 1) & 7) + 1, bits: ((b[2] & 1) << 4) + (b[3] >> 4) + 1 })
     }
     if (type === 4) await comments(read, at, at + n, out)
+    if (type === 6 && out.all && !out.picture) {
+      const b = await read(at, n)
+      const kind = 8 + u32(b, 4)
+      const data = kind + 24 + u32(b, kind)
+      if (data < n) out.picture = new Blob([b.subarray(data)], { type: ascii(b, 8, kind - 8) })
+    }
     if (header[0] & 128) break
     at += n
   }
 }
 
-// The ID3 tag that a WAV or AIFF file can hold in a chunk of its own.
+// What a sampler wants to know: the first forward loop as { start, end } in frames without the end itself, and the root as `note`.
+function sampler(b, out) {
+  if (b.length < 36) return
+  if (le32(b, 12) < 128) out.note = le32(b, 12)
+  for (let at = 36, left = le32(b, 28); left && at + 24 <= b.length; at += 24, left--) {
+    const [mode, start, last] = [le32(b, at + 4), le32(b, at + 8), le32(b, at + 12)]
+    if (mode === 0 && start <= last) return void (out.loop = { start, end: last + 1 })
+  }
+}
+
+// The same of an AIFF file, whose loop goes from one of its marks to another.
+function instrument(b, marks, out) {
+  if (b.length < 20) return
+  if (b[0] < 128) out.note = b[0]
+  const word = (at) => b[at] * 256 + b[at + 1]
+  const [start, end] = [marks.get(word(10)), marks.get(word(12))]
+  if (word(8) === 1 && start < end) out.loop = { start, end }
+}
+
+function readMarks(b) {
+  const marks = new Map()
+  for (let at = 2, left = b[0] * 256 + b[1]; left && at + 7 <= b.length; left--) {
+    marks.set(b[at] * 256 + b[at + 1], u32(b, at + 2))
+    at += 7 + b[at + 6] + ((b[at + 6] + 1) % 2)
+  }
+  return marks
+}
+
+const INFO = { INAM: 'title', IART: 'artist', IPRD: 'album', ICRD: 'year', ITRK: 'track', NAME: 'title', AUTH: 'artist' }
+
+// The oldest details of a WAV or AIFF file. An ID3 tag knows more.
+function info(name, data, out) {
+  const field = INFO[name]
+  if (field && !out[field]) put(out, field, utf8.decode(data))
+}
+
+// The ID3 tag that a WAV or AIFF file can hold in a chunk of its own. With everything, also what other chunks say.
 async function riff(read, blob, out, sizeOf) {
+  let marks = new Map(), root
   for (let at = 12; at + 8 <= blob.size; ) {
     const header = await read(at, 8)
     const start = at + 8
     const size = sizeOf(header, 4)
-    if (/^id3 $/i.test(ascii(header, 0, 4))) {
+    const name = ascii(header, 0, 4)
+    if (/^id3 $/i.test(name)) {
       const tag = blob.slice(start, start + size)
-      const inner = reader(tag)
+      const inner = reader(tag, out.all)
       const h = await inner(0, 10)
       if (ascii(h, 0, 3) === 'ID3') await id3(inner, h, Math.min(10 + syncSize(h, 6), tag.size), out)
-      return
+      if (!out.all) return
+    } else if (out.all && /^(fmt |smpl|acid|LIST|MARK|INST|NAME|AUTH)$/.test(name)) {
+      const b = await read(start, size)
+      if (name === 'fmt ' && size >= 16) Object.assign(out, { sides: b[2], rate: le32(b, 4), bits: b[14] })
+      if (name === 'smpl') sampler(b, out)
+      if (name === 'acid' && size === 24) out.acid = b
+      if (name === 'LIST' && ascii(b, 0, 4) === 'INFO') {
+        for (let i = 4; i + 8 <= size; i += 8 + le32(b, i + 4) + (le32(b, i + 4) % 2)) info(ascii(b, i, 4), b.subarray(i + 8, i + 8 + le32(b, i + 4)), out)
+      }
+      info(name, b, out)
+      if (name === 'MARK') marks = readMarks(b)
+      if (name === 'INST') root = b
     }
     at = start + size + (size % 2)
   }
+  if (root) instrument(root, marks, out)
 }
 
 // Ogg framing (RFC 3533), Vorbis I and Ogg Opus (RFC 7845). Map the
@@ -419,6 +524,7 @@ async function ogg(read, size, out) {
       if (packet === 0 && n < 255) {
         const b = await read(start, Math.min(at - start, 19))
         opus = ascii(b, 0, 8) === 'OpusHead'
+        if (out.all && b.length === 19) Object.assign(out, opus ? { rate: 48000, sides: b[9] } : { rate: le32(b, 12), sides: b[11] })
         if (opus && b.length === 19) out.lead = b[10] + b[11] * 256
         else check(!opus && ascii(b, 0, 7) === '\x01vorbis')
         start = at
@@ -474,12 +580,16 @@ async function ogg(read, size, out) {
   }
 }
 
-/** Read hints without decoding audio. Fields already read survive a malformed or unavailable range. */
-export async function readTags(blob) {
-  const out = {}
+/**
+ * Read hints without decoding audio. Fields already read survive a malformed or unavailable range. With `all` come also the `album`,
+ * `year`, `track` of so many `tracks`, the `picture` as a Blob, `rate`, `sides` and `bits` of the sound, and of a WAV or AIFF file the
+ * `loop` { start, end }, the root as `note` and the `acid` chunk.
+ */
+export async function readTags(blob, { all = false } = {}) {
+  const out = { all }
   try {
     const size = blob.size
-    const read = reader(blob)
+    const read = reader(blob, all)
     const h = await read(0, 10)
     if (ascii(h, 0, 4) === 'fLaC') await flac(read, size, out)
     else if (ascii(h, 0, 4) === 'RIFF') await riff(read, blob, out, le32)
@@ -505,5 +615,6 @@ export async function readTags(blob) {
   } catch {
     // Keep independently validated fields when the rest is truncated.
   }
-  return { ...factsFromName(blob?.name || ''), ...out }
+  const { all: _, ...found } = out
+  return { ...factsFromName(blob?.name || ''), ...found }
 }

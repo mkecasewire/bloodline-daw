@@ -1,6 +1,8 @@
 /// The effects on notes that a hand plays. The notes of clips have been through theirs when they arrive in a plan.
 namespace engine
 
+/// Tracks whose keys can go through effects at a time: the one that is played, and its layers.
+priv const MAX_HANDS: u64 = 16
 /// Most effects on notes in a row.
 priv const MAX_NOTE_EFFECTS: u64 = 16
 /// Numbers that the longest answer needs.
@@ -16,6 +18,18 @@ struct Hand {
 }
 
 priv fn new_hand() -> Hand { Hand { waiting: Vec.with_capacity<notefx.Event>(notefx.MAX_EVENTS) } }
+
+/// Chooses whose effects the next calls are about, by a number from 0. The others keep their effects and keys. False for a number
+/// that is too high. The first time it makes room, so it allocates then.
+pub fn Engine.choose_hand(mut e: Engine, index: u64) -> bool {
+    if index >= MAX_HANDS { return false }
+    if index == e.hand_at { return true }
+    while e.hands.len() <= std.num.max(index, e.hand_at) { e.hands.push(new_hand()) }
+    std.mem.swap(mut e.hand, mut e.hands[e.hand_at])
+    std.mem.swap(mut e.hand, mut e.hands[index])
+    e.hand_at = index
+    true
+}
 
 /// Puts effects between the hand and the instrument. `words` holds the kind, the number of settings and the settings of
 /// each, then the number of settings that follow the song, and for each of those its place, the number of points and their
@@ -39,7 +53,7 @@ pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> O
         for i in 0..count { if !x.set(i.to_u32(), words[at + 2 + i]) { return .None } }
         places.push(at + 2)
         at += 2 + count
-        let .Some((moving, next)) = read_courses(words, at, count, kind == .FollowChords) else { return .None }
+        let .Some((moving, next)) = read_courses(words, at, count, catalog.hears_song(code)) else { return .None }
         if !x.follow(moving) { return .None }
         made.push(move x)
         kinds.push(code)
@@ -99,7 +113,7 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let time = notefx.Time { beat, bpm, playing: e.playing }
     for i in 0..e.hand.chain.len() {
         // Only patterns, counts, held notes and chords follow the song. Without that, the keys of the others stay down through a start and a stop.
-        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR || e.hand.kinds[i] == catalog.NOTE_PASS || e.hand.kinds[i] == catalog.NOTE_PATTERN || e.hand.kinds[i] == catalog.NOTE_RHYTHM || e.hand.kinds[i] == catalog.NOTE_FOLLOW_CHORDS { time } else { notefx.Time { beat, bpm } }
+        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR || e.hand.kinds[i] == catalog.NOTE_PASS || e.hand.kinds[i] == catalog.NOTE_PATTERN || e.hand.kinds[i] == catalog.NOTE_RHYTHM || catalog.hears_song(e.hand.kinds[i]) || e.hand.kinds[i] == catalog.NOTE_HOLD { time } else { notefx.Time { beat, bpm } }
         e.hand.chain[i].process(e.hand.waiting.view_of(), at, n)
         e.hand.waiting.clear()
         for y in e.hand.chain[i].events() { e.hand.waiting.push(y) }
@@ -113,6 +127,25 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     }
     e.hand.waiting.clear()
     count.to_u32()
+}
+
+/// Whether the effects of the chosen hand may still make notes without another key, as an echo does.
+pub fn Engine.hand_waits(e: Engine) -> bool { !e.hand.waiting.is_empty() || e.hand.chain.view_of().any({ x => x.is_busy() }) }
+
+/// `Engine.hand_waits` for a handle.
+@export("bl_hand_waits")
+pub fn bl_hand_waits(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.hand_waits()
+}
+
+/// `Engine.choose_hand` for a handle.
+@export("bl_hand")
+pub fn bl_hand(handle: u64, index: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.choose_hand(index.to_u64())
 }
 
 /// `Engine.set_note_effects` for a handle. 4294967295 if it is refused.

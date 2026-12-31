@@ -34,7 +34,7 @@ priv struct DrumHead {
 
 /// A band of noise with its own decay: the diffuse part of a hit.
 @derive(Copy)
-priv struct DrumBand {
+struct DrumBand {
     band: Band = Band {}
     level: f64 = 0.0
     fall: f64 = 0.0
@@ -133,13 +133,13 @@ priv fn drum_per_frame(factor: f64, rate: f64) -> f64 { std.f64.pow(factor, 4800
 fn Percussion.start(mut g: Percussion, slot: u64, s: Stroke) {
     let strike = Strike.new(s)
     g.slot = slot
-    g.now = DrumVoice { seed: s.seed, until: std.u64.MAX }
+    g.now = DrumVoice { seed: s.seed, until: std.u64.MAX, left: Pickup.new(g.rate), right: Pickup.new(g.rate) }
     g.strike(mut strike, s.sound)
     let release = if s.short() { std.num.min(g.now.release, 0.036) } else { g.now.release }
     g.now.damp = fall(release * strike.decay, g.rate)
     if strike.short is .Some(seconds) { g.now.until = (seconds * g.rate).to_u64() }
     g.now.drive = strike.drive.to_f32()
-    g.now.gain = PERCUSSION_LEVELS[s.sound - 20] * s.velocity
+    g.now.gain = loudness(s.sound) * PERCUSSION_LEVELS[s.sound - 20] * s.velocity
     g.voices[slot] = g.now
 }
 
@@ -223,20 +223,35 @@ fn Percussion.render(mut g: Percussion, slot: u64, ratio: f64, mut left: [f32], 
         v.head.ring(ratio, mut dry_l[0..count], mut dry_r[0..count])
         sounds = true
     }
+    // Two at a time: a crash has 32 tones and 20 bands.
     let k = 0u64
+    while k + 1 < v.tones {
+        g.ring_two(tones + k, mut dry_l[0..count], mut dry_r[0..count])
+        k += 2
+    }
+    if k < v.tones { drum_ring(mut g.tones[tones + k], mut dry_l[0..count], mut dry_r[0..count]) }
+    k = 0
     while k < v.tones {
-        drum_ring(mut g.tones[tones + k], mut dry_l[0..count], mut dry_r[0..count])
         if g.tones[tones + k].over() {
             v.tones -= 1
             g.tones.swap(tones + k, tones + v.tones)
         } else { k += 1 }
     }
     // The wires hear all that comes before them.
+    let alone: Option<u64> = .None
     for k in bands..bands + v.bands {
         if g.bands[k].level < PERCUSSION_SILENT { continue }
-        g.bands[k].hiss(g.rattle, mut dry_l[0..count], mut dry_r[0..count])
         sounds = true
+        if g.bands[k].wires {
+            if alone is .Some(j) { g.bands[j].hiss(g.rattle, mut dry_l[0..count], mut dry_r[0..count]) }
+            alone = .None
+            g.bands[k].hiss(g.rattle, mut dry_l[0..count], mut dry_r[0..count])
+        } else if alone is .Some(j) {
+            g.hiss_two(j, k, mut dry_l[0..count], mut dry_r[0..count])
+            alone = .None
+        } else { alone = .Some(k) }
     }
+    if alone is .Some(j) { g.bands[j].hiss(g.rattle, mut dry_l[0..count], mut dry_r[0..count]) }
     if v.seeds.frame < v.seeds.frames {
         v.seeds.shake(g.rate, mut dry_l[0..count], mut dry_r[0..count])
         sounds = true
@@ -265,6 +280,78 @@ fn Percussion.render(mut g: Percussion, slot: u64, ratio: f64, mut left: [f32], 
     }
     g.voices[slot] = v
     v.damper > 0.00001 && (sounds || v.tones + v.contacts > 0 || v.tail > 0)
+}
+
+@inline
+priv fn both(a: f64, b: f64) -> simd<f64, 2> { std.simd.f64x2.from_array([a, b]) }
+
+/// `drum_ring` for the tone at `at` and the next one.
+fn Percussion.ring_two(mut g: Percussion, at: u64, mut left: [f64], mut right: [f64]) {
+    let (a, b) = (at, at + 1)
+    let x = both(g.tones[a].x, g.tones[b].x)
+    let y = both(g.tones[a].y, g.tones[b].y)
+    let c = both(g.tones[a].c, g.tones[b].c)
+    let s = both(g.tones[a].s, g.tones[b].s)
+    let l = both(g.tones[a].left, g.tones[b].left)
+    let r = both(g.tones[a].right, g.tones[b].right)
+    let attack = both(g.tones[a].attack, g.tones[b].attack)
+    let rise = both(g.tones[a].rise, g.tones[b].rise)
+    let one = std.simd.f64x2.splat(1.0)
+    let ended = std.simd.f64x2.splat(0.0000001)
+    for i in 0..left.len() {
+        let v = y * (one - attack)
+        left[i] += std.simd.f64x2.reduce_add(v * l)
+        right[i] += std.simd.f64x2.reduce_add(v * r)
+        let next = x * c - y * s
+        y = x * s + y * c
+        x = next
+        attack = std.simd.f64x2.select(attack > ended, attack * rise, attack)
+    }
+    for (k, lane) in [(a, 0u64), (b, 1)] {
+        g.tones[k].x = std.simd.f64x2.lane(x, lane)
+        g.tones[k].y = std.simd.f64x2.lane(y, lane)
+        g.tones[k].attack = std.simd.f64x2.lane(attack, lane)
+    }
+}
+
+/// `DrumBand.hiss` for two bands without wires.
+fn Percussion.hiss_two(mut g: Percussion, j: u64, k: u64, mut left: [f64], mut right: [f64]) {
+    let (p, q) = (g.bands[j], g.bands[k])
+    let (a, b, c) = (both(p.band.a, q.band.a), both(p.band.b, q.band.b), both(p.band.c, q.band.c))
+    let (z1, z2) = (both(p.band.z1, q.band.z1), both(p.band.z2, q.band.z2))
+    let (x1, x2) = (both(p.band.x1, q.band.x1), both(p.band.x2, q.band.x2))
+    let (level, falls) = (both(p.level, q.level), both(p.fall, q.fall))
+    let (attack, rise) = (both(p.attack, q.attack), both(p.rise, q.rise))
+    let (l, r) = (both(p.left, q.left), both(p.right, q.right))
+    let one = std.simd.f64x2.splat(1.0)
+    let ended = std.simd.f64x2.splat(0.0000001)
+    let (quarter, half) = (std.simd.f64x2.splat(0.25), std.simd.f64x2.splat(0.5))
+    for i in 0..left.len() {
+        let x = both(audio.rng_bipolar(mut p.seed).to_f64(), audio.rng_bipolar(mut q.seed).to_f64())
+        let drive = x * a
+        if p.band.fine {
+            drive = (quarter * (x + x2) + half * x1) * a
+            x2 = x1
+            x1 = x
+        }
+        let y = drive + z1
+        z1 = b * y + z2
+        z2 = c * y - drive
+        let out = y * level * (one - attack)
+        left[i] += std.simd.f64x2.reduce_add(out * l)
+        right[i] += std.simd.f64x2.reduce_add(out * r)
+        level *= falls
+        attack = std.simd.f64x2.select(attack > ended, attack * rise, attack)
+    }
+    for (n, lane, seed) in [(j, 0u64, p.seed), (k, 1, q.seed)] {
+        g.bands[n].seed = seed
+        g.bands[n].band.z1 = std.simd.f64x2.lane(z1, lane)
+        g.bands[n].band.z2 = std.simd.f64x2.lane(z2, lane)
+        g.bands[n].band.x1 = std.simd.f64x2.lane(x1, lane)
+        g.bands[n].band.x2 = std.simd.f64x2.lane(x2, lane)
+        g.bands[n].level = std.simd.f64x2.lane(level, lane)
+        g.bands[n].attack = std.simd.f64x2.lane(attack, lane)
+    }
 }
 
 // Adds what comes over the paths.
@@ -306,10 +393,10 @@ priv fn DrumHead.ring(mut h: DrumHead, ratio: f64, mut left: [f64], mut right: [
 
 // Moves the band and keeps what rings in it.
 priv fn DrumBand.tune(mut b: DrumBand, ratio: f64, rate: f64) {
-    b.band = Band { z1: b.band.z1, z2: b.band.z2, ..Band.new(b.hz * ratio, b.q, rate) }
+    b.band = Band { z1: b.band.z1, z2: b.band.z2, x1: b.band.x1, x2: b.band.x2, ..Band.new(b.hz * ratio, b.q, rate) }
 }
 
-priv fn DrumBand.hiss(mut b: DrumBand, rattling: f64, mut left: [f64], mut right: [f64]) {
+fn DrumBand.hiss(mut b: DrumBand, rattling: f64, mut left: [f64], mut right: [f64]) {
     for i in 0..left.len() {
         let x = audio.rng_bipolar(mut b.seed).to_f64()
         if b.wires {

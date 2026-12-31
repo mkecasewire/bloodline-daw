@@ -74,6 +74,55 @@ test('notes a tool heard arrive before its result', async (t) => {
   assert.deepEqual(order, [0, [3, 0, 1, 60, 61], 1])
 })
 
+test('a tool that works in pieces asks for them, shows notes early and gives its result back in parts', async (t) => {
+  const heard = []
+  const { jobs, workers, source, progress } = setup(t, { notes: (clip, rows) => heard.push([clip, ...rows]) })
+  jobs.register('pieces', 'pieces-worker.js', true)
+  const started = jobs.start({ ...request, tool: 'pieces' })
+  await new Promise(setImmediate)
+  const [worker] = workers
+  assert.deepEqual(worker.input, { settings: request.settings, rate: 8000, count: 2, frames: 128, offset: 0.002, dur: 0.01 })
+  const room = () => [new Float32Array(50), new Float32Array(50)]
+  worker.send({ need: [16, 20], parts: room() })
+  assert.deepEqual(worker.input.parts.map((c) => c.slice(0, 4)), source.channels.map((c) => c.slice(16, 20)))
+  assert.equal(source.channels[0].length, 128)
+  worker.send({ found: [0, 1, 60, 61] })
+  worker.send({ made: { at: 0, count: 50, frames: 80 }, parts: room().map((c) => c.fill(0.1)) })
+  worker.send({ made: { at: 50, count: 30, frames: 80 }, parts: room().map((c) => c.fill(0.2)) })
+  worker.send({ offset: 0, dur: 0.01, notes: [0, 1, 60, 61, 1, 2, 62, 62] })
+  assert.equal(await started, true)
+  assert.deepEqual(heard, [[3, 0, 1, 60, 61], [3, 0, 1, 60, 61, 1, 2, 62, 62]])
+  assert.deepEqual([...jobs.after.channels[0]], [...new Float32Array(80).fill(0.1, 0, 50).fill(0.2, 50)])
+  assert.equal(progress.at(-1), 1)
+  // Closing the panel stops the work at once, and what still arrives is not taken.
+  jobs.start({ ...request, tool: 'pieces' })
+  await new Promise(setImmediate)
+  jobs.stop()
+  assert.equal(workers[1].stopped, true)
+  workers[1].input = null
+  workers[1].send({ need: [0, 4], parts: room() })
+  assert.equal(workers[1].input, null)
+})
+
+test('for several clips a tool gets more of the recording, only the clip is heard, and messages name it', async (t) => {
+  const { jobs, workers, errors } = setup(t)
+  const part = { from: 0.001, dur: 0.014, name: 'Voice' }
+  const started = jobs.start({ ...request, part })
+  await new Promise(setImmediate)
+  const { input } = workers[0]
+  assert.deepEqual([input.offset, input.dur], [0.001, 0.014])
+  workers[0].send({ channels: input.channels.map((c) => c.slice(8, 120)), offset: 0, dur: 0.014 })
+  assert.equal(await started, true)
+  assert.deepEqual([jobs.before.offset, jobs.before.dur, jobs.after.dur], [0.002, 0.01, 0.01])
+  assert.ok(Math.abs(jobs.after.offset - 0.001) < 1e-12)
+  assert.equal(jobs.after.channels[0].length, 112)
+
+  jobs.start({ ...request, part })
+  await new Promise(setImmediate)
+  workers[1].send({ error: 'No hum' })
+  assert.deepEqual(errors, ['Voice: No hum'])
+})
+
 test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
   const rate = 44100
   const channels = [new Float32Array(14991).fill(0.5)]

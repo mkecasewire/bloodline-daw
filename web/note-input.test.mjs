@@ -1,7 +1,8 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { controlRole, keyText, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { controlRole, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { ROLE } from './blood-ui/abi.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -673,6 +674,32 @@ test('computer keyboard ignores text inputs, modifiers, composition and repeat, 
   assert.equal(notes.at(-1).type, 'off')
 })
 
+test('Delete erases only when it is wanted, once for each press, and ends with the key or the window', () => {
+  const told = []
+  let wanted = false
+  const { input } = setup({ onErase: (on) => (told.push(on), wanted) })
+  const press = (type, code, more) => {
+    const event = makeKeyEvent(type, { code, key: code, timeStamp: 1000, ...more })
+    win.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  // Nothing is being added: the key stays a shortcut.
+  assert.equal(press('keydown', 'Delete'), false)
+  press('keyup', 'Delete')
+  assert.deepEqual(told, [true])
+  wanted = true
+  assert.equal(press('keydown', 'Delete', { ctrlKey: true }), false)
+  assert.equal(press('keydown', 'Backspace'), true)
+  assert.equal(press('keydown', 'Backspace', { repeat: true }), true)
+  press('keyup', 'Backspace')
+  assert.deepEqual(told, [true, true, false])
+  press('keydown', 'Delete')
+  win.dispatchEvent(new Event('blur'))
+  press('keyup', 'Delete')
+  assert.deepEqual(told, [true, true, false, true, false])
+  input.close()
+})
+
 test('octave and velocity keys shift cleanly, clamp to valid MIDI ranges, and never stick notes', () => {
   const { input, notes, active, keyboardStates } = setup()
   input.setKeyboardEnabled(true)
@@ -904,16 +931,28 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
 })
 
-test('the value of a control can say that it is a slider or a clip', () => {
+test('the value of a control can say that it is a slider, a clip or a picture to draw on', () => {
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C\u0001Moves it.'), { kind: 'slider', now: '50', value: 'C', about: 'Moves it.' })
   assert.equal(controlRole('\u0001clip').kind, 'clip')
+  assert.equal(controlRole('\u0001drawn\u0001\u0001\u0001Found by itself').about, 'Found by itself')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
 })
 
+test('Tab does not stop at an area that only takes the pointer', () => {
+  const controls = [{ role: ROLE.button, name: 'Mode' }, { role: ROLE.button, name: '' }, { role: ROLE.textField, name: '' }, { role: ROLE.switch, name: 'Loop' }]
+  assert.deepEqual(forKeys(controls), [controls[0], controls[2], controls[3]])
+})
+
+test('a panel over the page is named after its title, and a menu has none', () => {
+  const run = (text, size, overlay = true) => ({ text, size, overlay })
+  assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11), run('Change the key', 14), run('−1 dBFS', 13)]), 'Change the key')
+  assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11)]), '')
+})
+
 test('the host lets the keys of the app through, whatever the layout makes of them', () => {
-  const shortcuts = readShortcuts('0 109 0\n2 44 0\n5 98 0\n0 63238 0')
+  const shortcuts = readShortcuts('0 109 0\n2 44 0\n2 13 0\n5 98 0\n0 63238 0')
   const press = (event) => shortcutCode({ code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }, shortcuts)
   assert.equal(press({ key: 'm' }), 109)
   assert.equal(press({ key: '\u044c', code: 'KeyM' }), 109)
@@ -925,6 +964,8 @@ test('the host lets the keys of the app through, whatever the layout makes of th
   // Sliders and lists have the arrows, and a focused button its Enter.
   assert.equal(press({ key: 'ArrowLeft' }), 63234)
   assert.equal(press({ key: 'Enter', target: { tagName: 'BUTTON' } }), 0)
+  assert.equal(press({ key: 'Enter', shiftKey: true }), 13)
+  assert.equal(press({ key: 'Enter', ctrlKey: true }), 0)
 })
 
 test('pressed keys are written as the app writes shortcuts', () => {
