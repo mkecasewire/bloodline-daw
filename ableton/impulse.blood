@@ -1,0 +1,110 @@
+/// The recordings of Impulse. No file with one was at hand: that its eight slots lie side by side under one element, that each
+/// holds a `SampleRef`, and the names of their settings are guesses. An Impulse that looks different has no zones, and gets a
+/// stand-in as before.
+namespace ableton
+
+// Live's manual: the slots are played by the white keys from C3 up.
+priv const IMPULSE_KEYS: [f64; 8] = [60.0, 62.0, 64.0, 65.0, 67.0, 69.0, 71.0, 72.0]
+
+// The name without the number at its end.
+priv fn impulse_family(name: str) -> str {
+    let n = name.len()
+    while n > 0 && ((name.byte(n - 1) >= '0' && name.byte(n - 1) <= '9') || name.byte(n - 1) == '.' || name.byte(n - 1) == '_') { n -= 1 }
+    name[0..n]
+}
+
+// The eight elements side by side of which at least one holds a recording.
+priv fn Reader.impulse_slots(r: Reader, node: u32, depth: u64) -> Vec<u32> {
+    let all: Vec<u32> = []
+    let c = r.doc.first(node)
+    while c != 0 && all.len() < 64 {
+        all.push(c)
+        c = r.doc.next(c)
+    }
+    for x in all {
+        let family = impulse_family(r.doc.name(x))
+        let same = [y for y in all if impulse_family(r.doc.name(y)) == family]
+        if same.len() == 8 && same[0] == x && same.view_of().any({ y => r.sample_in(y, 6).is_some() }) { return same }
+    }
+    if depth > 0 {
+        for x in all {
+            let inner = r.impulse_slots(x, depth - 1)
+            if !inner.is_empty() { return inner }
+        }
+    }
+    []
+}
+
+priv fn guessed_first(params: [Param], names: str) -> Option<(Param, f64)> {
+    let p = params[guessed_param(params, names)?].clone()
+    let x = if p.moves.len() == 1 { p.moves[0].value } else { p.value }
+    .Some((move p, x))
+}
+
+// Adds one zone for each slot with a recording.
+pub fn Reader.impulse(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zone>) {
+    let slots = r.impulse_slots(device, 3)
+    if slots.is_empty() { return }
+    let whole: Vec<Param> = []
+    let c = r.doc.first(device)
+    while c != 0 {
+        // The settings of all slots together, which lie beside them.
+        if r.doc.child(c, "Manual") != 0 && setting(r.doc.text(c, "Manual")) is .Some(value) && whole.len() < 64 {
+            let range = r.doc.child(c, "MidiControllerRange")
+            whole.push(Param { name: r.doc.name(c), value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0 })
+        }
+        c = r.doc.next(c)
+    }
+    let shift = if guessed_first(whole, "GlobalTranspose|Transpose|Transp") is .Some(g) { g.1 } else { 0.0 }
+    let level = if guessed_first(whole, "GlobalVolume|Volume") is .Some(g) { g.0.level(g.1) } else { 1.0 }
+    let time = guessed_first(whole, "GlobalTime|Time") is .Some(g) && g.1 != 0.0 && (g.0.share(g.1) - 0.5).abs() > 0.001
+    for i in 0..8u64 {
+        let .Some(sample) = r.sample_in(slots[i], 6) else { continue }
+        let .Some(file) = r.file_of(sample) else { continue }
+        let key = IMPULSE_KEYS[i] - reach.shift
+        if key < reach.low || key > reach.high { continue }
+        if r.zones_read == MAX_ZONES {
+            r.set.cut_short = true
+            return
+        }
+        r.zones_read += 1
+        let params: Vec<Param> = []
+        r.params(slots[i], "", mut params)
+        let lost: Vec<str> = if time { ["the Time knob"] } else { [] }
+        let z = Zone {
+            low_key: key.to_u32(), high_key: key.to_u32(), soft: reach.soft.to_u32(), loud: reach.loud.to_u32()
+            semitones: shift, per_key: 1.0, from: 0.0, to: file.seconds, file, gain: reach.gain * level, pan: reach.pan, mute: reach.mute
+            choke: reach.choke, playback: .OneShot, reversed: false, velocity: 1.0, attack: 0.0, decay: 60.0, sustain: 1.0, release: 0.05
+        }
+        if guessed_first(params, "Transpose|Transp|Pitch|TransposeKey") is .Some(g) { z.semitones += g.1 } else { lost.push("the tuning") }
+        if guessed_first(params, "Volume|Level|Gain") is .Some(g) { z.gain *= g.0.level(g.1) } else { lost.push("the volume") }
+        if guessed_first(params, "Pan|Panorama") is .Some(g) { z.pan += if g.1.abs() > 1.0 { g.1 / 100.0 } else { g.1 } }
+        // The beginning can wait for up to 100 ms, which is the share of a knob or milliseconds.
+        if guessed_first(params, "Start|SampleStart|StartOffset") is .Some(g) {
+            let ms = if g.0.high > 100.5 || g.0.high == 0.0 && g.1 > 1.0 { g.1 } else { 100.0 * g.0.share(g.1) }
+            z.from = std.f64.clamp(ms / 1000.0, 0.0, std.f64.min(0.1, z.file.seconds))
+        }
+        // A gate lets go with the key. Otherwise the recording dies away from its beginning.
+        if guessed_first(params, "GateMode|DecayMode|EnvelopeMode|TriggerMode|Mode") is .Some(g) && g.1 != 0.0 { z.playback = .Held }
+        if guessed_first(params, "Decay|DecayTime") is .Some(g) {
+            let seconds = g.0.seconds(g.1)
+            // The longest, 10 seconds, leaves a drum as it is.
+            if z.playback == .Held { z.release = seconds } else if seconds < 9.9 { z.decay = seconds; z.sustain = 0.0 }
+        } else { lost.push("the decay") }
+        if guessed_first(params, "FilterOn|FilterIsOn|Filter.On|FilterToggle") is .Some(g) && g.1 != 0.0 {
+            // The low passes come first in the menu.
+            let kind = if guessed_first(params, "FilterType|Filter.Type") is .Some(t) { t.1 } else { 0.0 }
+            if kind <= 1.0 && guessed_first(params, "FilterFreq|FilterFrequency|Filter.Freq|Cutoff") is .Some(f) {
+                z.cutoff = f.0.hertz(f.1)
+                if guessed_first(params, "FilterRes|FilterResonance|Filter.Res") is .Some(q) && q.0.share(q.1) > 0.0 { lost.push("the resonance of the filter") }
+            } else { lost.push("the filter") }
+        }
+        for (names, what) in [("Stretch|StretchFactor|TimeStretch", "Stretch"), ("SaturatorDrive|SaturatorOn|Drive", "Drive")] {
+            if guessed_first(params, names) is .Some(g) && g.1 != 0.0 && (what == "Drive" || g.0.low < 0.0 || g.1 != 1.0) { lost.push(what.clone()) }
+        }
+        z.semitones = std.f64.clamp(z.semitones, -200.0, 200.0)
+        z.pan = std.f64.clamp(z.pan, -1.0, 1.0)
+        z.lost = lost
+        found.push(move z)
+    }
+}

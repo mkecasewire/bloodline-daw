@@ -203,7 +203,7 @@ priv fn stretched_place(map: [f64], at: f64) -> f64 {
 // The instrument whose recordings lie on single keys: a drum rack, or a Simpler that cuts its recording into slices.
 priv fn kit_of(strip: ableton.Strip, notes: [ableton.NoteClip]) -> Option<ableton.Device> {
     let d = find_instrument(strip.devices)?
-    if d.kind == "DrumGroupDevice" { return .Some(d) }
+    if d.kind == "DrumGroupDevice" || d.kind == "InstrumentImpulse" && !strip.zones.is_empty() { return .Some(d) }
     let z = main_zone(strip, notes)?
     if strip.zones[z].playback == .Sliced { .Some(d) } else { .None }
 }
@@ -397,9 +397,14 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     }
     out.instrument = .Some(kit)
     add_boost(mut out, boost)
-    let sliced = rack.kind != "DrumGroupDevice"
+    let impulse = rack.kind == "InstrumentImpulse"
+    if impulse {
+        out.changed.push("Impulse became our ${catalog.kind_name(catalog.DRUMS) ?? ""}, with a pad for each recording. Please check it by ear.")
+        leave_automation(mut out, rack, [])
+    }
+    let sliced = rack.kind != "DrumGroupDevice" && !impulse
     if sliced { out.changed.push("Simpler that plays slices is now a drum machine with a pad for each of them.") }
-    let whose = if sliced { "the slices" } else { "the drum rack" }
+    let whose = if sliced { "the slices" } else if impulse { "Impulse" } else { "the drum rack" }
     if !out.moved.is_empty() { out.changed.push("${many(out.moved.len(), "pad")} of $whose moved to other keys, with their notes.") }
     if made > 0 { out.changed.push("${many(made, "pad")} without a recording got a drum of our own.") }
     if held > 0 { out.changed.push("${many(held, "pad")} that stopped with the note in Live, now playing to the end of the recording.") }
@@ -534,7 +539,7 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
                 let c: view ableton.Chain = d.chains[0]
                 add_chain(mut out, c.devices, active && !(c.mute && d.kind == "InstrumentGroupDevice"), bpm, mut ours, mut over)
                 // Levels around a sampler are part of its zones already.
-                let sampled = find_instrument(c.devices) is .Some(x) && !is_live_synth(x.kind)
+                let sampled = find_instrument(c.devices) is .Some(x) && (!is_live_synth(x.kind) || is_impulse_kit(out, x))
                 if d.kind == "AudioEffectGroupDevice" || (d.kind == "InstrumentGroupDevice" && !sampled) {
                     let levels: Vec<Draft> = []
                     let gain = ableton.Param { name: "Gain", value: c.gain, moves: c.volume.clone() }

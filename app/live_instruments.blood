@@ -1,0 +1,352 @@
+/// Live's Collision, Tension, Electric, Drift and Meld on our closest instruments. Impulse is read in `ableton/impulse.blood`.
+///
+/// No file with one of these was at hand. The settings are those of the panels in Live's manual and of Ableton's objects for
+/// Max; `Oscillator1_Type`, `Mixer_OscillatorGain1`, `Filter_Type`, `Filter_ModAmount1` and their ranges in Drift are
+/// published. All other names are guesses, so each is looked for by several, and units are read from the range beside a
+/// value. An instrument without the settings that make its sound, or with a sound that we cannot come close to, keeps the
+/// stand-in by the name of its track.
+namespace app;
+
+priv fn instrument_from(d: ableton.Device) -> Option<Voice> {
+    let v = match d.kind {
+        "Collision" => collision_from(d)?
+        "StringStudio" => tension_from(d)?
+        "LoungeLizard" => electric_from(d)?
+        "Drift" => drift_from(d)?
+        "InstrumentMeld" => meld_from(d)?
+        _ => return .None
+    }
+    v.guessed = true
+    .Some(v)
+}
+
+// Whether the recordings of an Impulse were found. The levels of the racks around it are in its pads then.
+priv fn is_impulse_kit(out: LiveDevices, d: ableton.Device) -> bool {
+    d.kind == "InstrumentImpulse" && out.instrument is .Some(i) && i.kind == catalog.DRUMS
+}
+
+priv fn guessed_of(d: ableton.Device, names: str) -> Option<ableton.Param> { .Some(d.params[ableton.guessed_param(d.params, names)?].clone()) }
+
+priv fn guessed_value(d: ableton.Device, names: str, missing: f64) -> f64 {
+    if guessed_of(d, names) is .Some(p) { std.f64.clamp(first_value(p), -1000000.0, 1000000.0) } else { missing }
+}
+
+priv fn guessed_on(d: ableton.Device, names: str, missing: bool) -> bool { guessed_value(d, names, if missing { 1.0 } else { 0.0 }) != 0.0 }
+
+// A setting of ours from one of Live's, with its automation. `what` is Live's word for it, for when it is not there.
+fn Voice.near(mut v: Voice, d: ableton.Device, index: u32, names: str, what: str, f: |ableton.Param, f64| -> f64) {
+    let .Some(p) = guessed_of(d, names) else {
+        v.lose(true, what)
+        return
+    }
+    v.take(d, index, p.name) { x => f(p, x) }
+}
+
+// Names what we have no setting for, if Live's stands elsewhere than usual.
+fn Voice.missed(mut v: Voice, d: ableton.Device, names: str, usual: f64, what: str) {
+    if v.lost.contains(what) { return }
+    v.lose(guessed_of(d, names) is .Some(p) && ((first_value(p) - usual).abs() > 0.001 || p.moves.len() > 1), what)
+}
+
+priv fn guessed_seconds(d: ableton.Device, names: str, missing: f64) -> f64 { if guessed_of(d, names) is .Some(p) { p.seconds(first_value(p)) } else { missing } }
+
+priv fn guessed_level(d: ableton.Device, names: str, missing: f64) -> f64 { if guessed_of(d, names) is .Some(p) { p.level(first_value(p)) } else { missing } }
+
+priv fn guessed_share(d: ableton.Device, names: str, missing: f64) -> f64 { if guessed_of(d, names) is .Some(p) { p.share(first_value(p)) } else { missing } }
+
+// Four settings of an envelope, from `at` on as in `Voice.shape`. `names` holds `*` where the step goes.
+fn Voice.guessed_envelope(mut v: Voice, d: ableton.Device, at: u32, names: str, what: str) {
+    let steps = ["Attack", "Decay", "Sustain", "Release"]
+    for i in 0..4u32 {
+        let name = names.replace("*", steps[i.to_u64()])
+        v.near(d, at + i, name, "the ${steps[i.to_u64()].lower()} of $what") { p, x => if i == 2 { p.share(x) } else { p.seconds(x) } }
+    }
+}
+
+// Whole keys move in front of the instrument, since these have no tuning of their own.
+fn Voice.guessed_tuning(mut v: Voice, d: ableton.Device, octaves: str, semitones: str, fine: str) {
+    v.cents = std.f64.round(guessed_value(d, octaves, 0.0) * 12.0 + guessed_value(d, semitones, 0.0)) * 100.0
+    v.missed(d, fine, 0.0, "the fine tuning")
+}
+
+// Collision
+
+// The names of a setting of one of the two resonators, which may be counted from 0 or 1.
+priv fn collision_names(d: ableton.Device, side: u64, what: str) -> str {
+    let from_zero = ableton.guessed_param(d.params, "Resonator0Type|Res0Type|Resonators0Type").is_some()
+    let n = if from_zero { side } else { side + 1 }
+    std.text.join(["Resonator$n$w|Res$n$w|Resonators$n$w" for w in what.split("|")], "|")
+}
+
+priv fn collision_from(d: ableton.Device) -> Option<Voice> {
+    // A noise that blows into a resonator has no equal here.
+    if !guessed_on(d, "MalletOn|MalletOnOff|MalletToggle|MalletIsOn", true) { return .None }
+    let on = [guessed_on(d, collision_names(d, side, "On|OnOff|Toggle|IsOn"), side == 0) for side in 0..2u64]
+    let side: u64 = if on[0] { 0 } else if on[1] { 1 } else { return .None }
+    let kind = guessed_of(d, collision_names(d, side, "Type|ResonatorType"))?
+    let decay = guessed_of(d, collision_names(d, side, "Decay|DecayTime"))?
+    // Beam, Marimba, String, Membrane, Plate, Pipe, Tube, as in the manual. We have no struck string with these settings and
+    // no drum head.
+    let n = first_value(kind)
+    let shape = if n == 0.0 || n == 1.0 { 0.0 } else if n == 4.0 { 2.0 } else if n == 5.0 || n == 6.0 { 1.0 } else { return .None }
+    let v = Voice { draft: Draft { device: new_device(catalog.STRUCK) } }
+    v.put(catalog.STRK_SHAPE, shape)
+    v.put(catalog.STRK_RESONATOR, 0.0)
+    v.take(d, catalog.STRK_RING, decay.name) { x => decay.seconds(x) }
+    v.near(d, catalog.STRK_HARDNESS, "MalletStiffness|MalletStiff", "the stiffness of the mallet") { p, x => 100.0 * p.share(x) }
+    // Pipe and Tube have a radius in the place of the material, and both let high tones ring longer as they grow.
+    let matter = collision_names(d, side, if shape == 1.0 { "Radius" } else { "Material" })
+    v.near(d, catalog.STRK_HIGH_DAMP, matter, "the material") { p, x => 100.0 - 100.0 * p.share(x) }
+    v.put(catalog.STRK_MATERIAL, 100.0 * guessed_share(d, matter, 0.5))
+    if shape != 1.0 {
+        // From the middle to the edge.
+        v.near(d, catalog.STRK_POSITION, collision_names(d, side, "Hit|HitPosition|ExcitationPosition"), "where the mallet hits") { p, x => 50.0 - 45.0 * p.share(x) }
+        v.missed(d, collision_names(d, side, "Brightness"), 0.0, "the brightness")
+        v.missed(d, collision_names(d, side, "Inharmonics|Inharm"), 0.0, "Inharmonics")
+    } else { v.missed(d, collision_names(d, side, "Opening"), 1.0, "the opening of the tube") }
+    // At 0 the key does not damp the sound when it goes up, and at the end it does so at once.
+    let off = guessed_share(d, collision_names(d, side, "NoteOff|OffDecay|NoteOffDecay"), 0.0)
+    v.put(catalog.STRK_DAMP, if off > 0.0 { 1.0 } else { 0.0 })
+    v.put(catalog.STRK_RELEASE, decay.seconds(first_value(decay)) * (1.0 - off))
+    let loud = guessed_level(d, collision_names(d, side, "Volume|Gain|Level"), 1.0)
+    v.near(d, catalog.STRK_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => 100.0 * p.level(x) * loud }
+    v.guessed_tuning(d, "none", collision_names(d, side, "Tune|Transpose|TuneCoarse"), collision_names(d, side, "FineTune|TuneFine|Fine"))
+    v.missed(d, collision_names(d, side, "PitchEnv|PitchEnvelope|PitchEnvAmount"), 0.0, "the pitch envelope")
+    v.lose(on[0] && on[1], "the second resonator")
+    v.lose(guessed_on(d, "NoiseOn|NoiseOnOff|NoiseToggle|NoiseIsOn", false), "the noise")
+    v.missed(d, "MalletNoiseAmount|MalletNoise", 0.0, "the noise of the mallet")
+    v.lose(guessed_on(d, "Lfo1On|Lfo1OnOff|Lfo1Toggle", false) || guessed_on(d, "Lfo2On|Lfo2OnOff|Lfo2Toggle", false), "the LFOs")
+    .Some(v)
+}
+
+// Tension
+
+priv fn tension_from(d: ableton.Device) -> Option<Voice> {
+    let exciter = guessed_of(d, "ExciterType|ExcitatorType|Excitator.Type|Exciter.Type")?
+    let decay = guessed_of(d, "StringDecay|String.DecayTime|StringDecayTime")?
+    // Bow, Hammer, Hammer (bouncing), Plectrum. Ours cannot be bowed, nor does a hammer fall back on it.
+    let kind = first_value(exciter)
+    if kind != 1.0 && kind != 3.0 || !guessed_on(d, "ExciterOn|ExcitatorOn|ExciterToggle|ExcitatorToggle|ExciterOnOff|Exciter.IsOn", true) { return .None }
+    let v = Voice { draft: Draft { device: new_device(catalog.STRINGS) } }
+    // Ours, in their order: model, hardness, sharpness, position, brightness, ring, release, pickup, material, body, level.
+    v.put(0, 0.0)
+    v.near(d, 1, "ExciterForceMassProtrusion|ExcForceMassProt|ExciterForce|ExcitatorForce|HammerMass|PlectrumProtrusion|ExciterMass|ExciterProtrusion", if kind == 1.0 { "the mass of the hammer" } else { "the protrusion of the plectrum" }) { p, x => p.share(x) }
+    v.near(d, 2, "ExciterFrictionStiffness|ExcFricStiff|ExciterStiffness|ExcitatorStiffness|HammerStiffness|PlectrumStiffness", "the stiffness of the exciter") { p, x => p.share(x) }
+    v.near(d, 3, "ExciterPosition|ExcitatorPosition|EPos|ExciterPos", "the position of the exciter") { p, x => 0.05 + 0.45 * p.share(x) }
+    v.near(d, 4, "StringDamping|StrDamping", "the damping of the string") { p, x => 1.0 - p.share(x) }
+    v.take(d, 5, decay.name) { x => decay.seconds(x) }
+    // Without a damper the string rings on.
+    let damped = guessed_on(d, "DamperOn|DamperToggle|DamperOnOff|Damper.IsOn", true)
+    if !damped { v.put(6, 3.0) }
+    v.lose(damped, "the settings of the damper")
+    if guessed_on(d, "PickupOn|PickupToggle|PickupOnOff|Pickup.IsOn", false) {
+        v.near(d, 7, "PickupPosition|PickupPos", "the position of the pickup") { p, x => 0.05 + 0.45 * p.share(x) }
+    }
+    v.put(9, 0.0)
+    if guessed_on(d, "BodyOn|BodyToggle|BodyOnOff|Body.IsOn", false) {
+        v.near(d, 9, "BodyMix|BodyAmount", "the mix of the body") { p, x => p.share(x) }
+        v.lose(true, "the kind of body")
+    }
+    v.near(d, 10, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => p.level(x) }
+    v.guessed_tuning(d, "Octave", "Semitone|Semi|Transpose", "FineTune|Fine|Detune")
+    v.missed(d, "StringInharmonics|StrInharmon|StringInharm|StringInharmonicity", 0.0, "Inharmonics")
+    v.lose(guessed_on(d, "FilterOn|FilterToggle|FilterOnOff|Filter.IsOn", false), "the filter")
+    v.lose(guessed_on(d, "VibratoOn|VibratoToggle|VibratoOnOff|Vibrato.IsOn", false), "the vibrato")
+    v.lose(guessed_on(d, "UnisonOn|UnisonToggle|UnisonOnOff|KeyboardUnisonToggle", false), "Unison")
+    v.lose(guessed_on(d, "PortamentoOn|PortamentoToggle|PortaOnOff", false), "Portamento")
+    .Some(v)
+}
+
+// Electric
+
+priv fn electric_from(d: ableton.Device) -> Option<Voice> {
+    let stiffness = guessed_of(d, "MalletStiffness|HammerStiffness|MStiffness|Mallet.Stiffness|Hammer.Stiffness")?
+    let distance = guessed_of(d, "PickupDistance|PDistance|Pickup.Distance")?
+    let v = Voice { draft: Draft { device: new_device(catalog.PIANO) } }
+    // Ours, in their order: hardness, colour of the pickup, tremolo, its rate, level.
+    v.take(d, 0, stiffness.name) { x => stiffness.share(x) }
+    // The nearer the pickup, the more it colours.
+    v.take(d, 1, distance.name) { x => 1.0 - distance.share(x) }
+    v.put(2, 0.0)
+    // Half of it is about as loud as our other pianos.
+    v.near(d, catalog.PIANO_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|Volume", "the volume") { p, x => 0.5 * p.level(x) }
+    v.guessed_tuning(d, "Octave", "Semitone|Semi|Transpose", "Detune|FineTune|Fine")
+    for (names, what) in [
+        ("MalletForce|HammerForce|MForce", "the force of the hammer"), ("NoiseAmount|HammerNoiseAmount|MalletNoiseAmount", "the noise of the hammer")
+        ("ForkTineLevel|ForkTineVolume|TineLevel|TineVolume|FTineVol", "Tine and Tone of the fork"), ("DamperAmount|DamperLevel|DampAmount", "the damper")
+        ("PickupSymmetry|PSymmetry", "the symmetry of the pickup")
+    ] { v.lose(guessed_of(d, names).is_some(), what) }
+    .Some(v)
+}
+
+// Drift
+
+// Sine, Triangle, Shark Tooth, Saturated, Saw, Pulse, Rectangle for the first oscillator, and the second has no Shark Tooth and
+// no Pulse. That files count in the order of the menu is a guess.
+priv fn drift_wave(n: u64, kind: f64) -> f64 {
+    let at = std.f64.clamp(kind, 0.0, 6.0).to_u64()
+    if n == 0 { [3.0f64, 2.0, 2.0, 0.0, 0.0, 1.0, 1.0][at] } else { [3.0f64, 2.0, 0.0, 0.0, 1.0, 1.0, 1.0][at] }
+}
+
+// Octaves, unless the number is too large for them.
+priv fn drift_cents(d: ableton.Device, n: u64) -> f64 {
+    let x = guessed_value(d, "Oscillator${n}_Transpose|Oscillator${n}_Octave", 0.0)
+    x * (if x.abs() > 4.0 { 100.0 } else { 1200.0 }) + guessed_value(d, "Oscillator${n}_Detune", 0.0) * 100.0
+}
+
+priv fn drift_from(d: ableton.Device) -> Option<Voice> {
+    let _ = guessed_of(d, "Envelope1_Attack|Envelope1_AttackTime")?
+    let types = [first_value(guessed_of(d, "Oscillator${n}_Type|Oscillator${n}_Waveform")?) for n in 1..3u64]
+    let levels = [0.0f64; 2]
+    for n in 1..3u64 {
+        if guessed_on(d, "Mixer_OscillatorOn$n|Oscillator${n}_On", true) { levels[n - 1] = guessed_level(d, "Mixer_OscillatorGain$n|Oscillator${n}_Gain", 0.5) }
+    }
+    let hiss = if guessed_on(d, "Mixer_NoiseOn|Noise_On", false) { guessed_level(d, "Mixer_NoiseLevel|Mixer_NoiseGain|Noise_Gain", 0.0) } else { 0.0 }
+    let v = Voice { draft: Draft { device: new_device(catalog.SYNTH) } }
+    let sum = levels[0] + levels[1]
+    let all = guessed_value(d, "Global_Transpose|Transpose", 0.0) * 100.0
+    if !(sum > 0.0) { return .None }
+    if levels[0] > 0.0 && levels[1] > 0.0 {
+        v.put(catalog.SYNTH_WAVE_1, drift_wave(0, types[0]))
+        v.put(catalog.SYNTH_WAVE_2, drift_wave(1, types[1]))
+        v.put(catalog.SYNTH_MIX, levels[1] / sum)
+        v.tune(all + drift_cents(d, 1), all + drift_cents(d, 2))
+    } else {
+        let one: u64 = if levels[0] > 0.0 { 0 } else { 1 }
+        v.solo(drift_wave(one, types[one]), all + drift_cents(d, one + 1))
+    }
+    // How narrow the pulse begins is a guess.
+    v.put(catalog.SYNTH_WIDTH, if levels[0] > 0.0 && types[0] == 5.0 { 0.25 } else { 0.5 })
+    v.put(catalog.SYNTH_NOISE, hiss / (sum + hiss))
+    if levels[0] > 0.0 { v.missed(d, "Oscillator1_Shape", 0.0, "the shape of the wave") }
+    let loud = std.f64.min(sum, 1.0)
+    v.near(d, catalog.SYNTH_LEVEL, "Global_Volume|Volume|Global_Gain", "the volume") { p, x => p.level(x) * loud }
+    v.near(d, catalog.SYNTH_VELOCITY, "Global_VolVelMod|Global_VelocityVolume|VelocityToVolume", "how velocity changes the volume") { p, x => p.share(x) }
+    v.guessed_envelope(d, catalog.SYNTH_ATTACK, "Envelope1_*|Envelope1_*Time", "envelope 1")
+    v.near(d, catalog.SYNTH_CUTOFF, "Filter_Frequency|Filter_LowPassFrequency", "the frequency of the filter") { p, x => p.hertz(x) }
+    v.near(d, catalog.SYNTH_RESONANCE, "Filter_Resonance|Filter_LowPassResonance", "the resonance of the filter") { p, x => p.share(x) }
+    v.put(catalog.SYNTH_STEEP, if guessed_on(d, "Filter_Type", false) { 1.0 } else { 0.0 })
+    v.put(catalog.SYNTH_FILTER_AMOUNT, 0.0)
+    // What moves the filter: envelope 1, envelope 2, the LFO, the key, velocity, and controllers.
+    let (bent, swayed) = (false, false)
+    for k in 1..3u64 {
+        let amount = guessed_value(d, "Filter_ModAmount$k", 0.0)
+        if amount == 0.0 { continue }
+        let source = guessed_value(d, "Filter_ModSource$k", 99.0)
+        let cycles = source == 1.0 && guessed_on(d, "Global_Envelope2Mode|Envelope2_Mode|CyclingEnvelope_On", false)
+        if (source == 0.0 || source == 1.0) && !cycles && !bent {
+            bent = true
+            v.near(d, catalog.SYNTH_FILTER_AMOUNT, "Filter_ModAmount$k", "") { p, x => x * FILTER_SWEEP }
+            let n = if source == 0.0 { 1u64 } else { 2 }
+            v.guessed_envelope(d, catalog.SYNTH_FILTER_ATTACK, "Envelope${n}_*|Envelope${n}_*Time", "envelope $n")
+        } else if source == 2.0 && !swayed {
+            swayed = true
+            v.put(catalog.SYNTH_LFO_FILTER, amount.abs() * guessed_share(d, "Lfo_Amount", 1.0) * FILTER_SWEEP)
+            if guessed_on(d, "Lfo_Mode|Lfo_RateMode|Lfo_Synced", false) { v.lose(true, "the length of the LFO in beats") }
+            else { v.near(d, catalog.SYNTH_LFO_RATE, "Lfo_Rate|Lfo_Frequency", "the speed of the LFO") { p, x => x } }
+            v.missed(d, "Lfo_Shape", 0.0, "the shape of the LFO")
+        } else { v.lose(true, "what else moves the filter") }
+    }
+    // The low cut stands at 10 Hz when it is open.
+    v.lose(guessed_value(d, "Filter_HiPassFrequency|Filter_HighPassFrequency", 10.0) > 25.0, "the high-pass filter")
+    v.missed(d, "Filter_Tracking", 0.0, "the filter following the keys")
+    for k in 1..3u64 { v.missed(d, "PitchModulation_Amount$k", 0.0, "what moves the pitch") }
+    for k in 1..4u64 { v.missed(d, "ModulationMatrix_Amount$k", 0.0, "the modulation matrix") }
+    // Poly, Mono, Stereo with two copies of each note, Unison with four. How far these go out of tune is a guess: 25 cents.
+    let mode = guessed_value(d, "Global_VoiceMode|VoiceMode", 0.0)
+    v.put(catalog.SYNTH_ONE_VOICE, if mode == 1.0 { 1.0 } else { 0.0 })
+    if mode >= 2.0 {
+        v.put(catalog.SYNTH_UNISON, if mode == 2.0 { 2.0 } else { 4.0 })
+        let names = if mode == 2.0 { "Global_StereoVoiceDepth|Global_StereoSpread" } else { "Global_UnisonVoiceDepth|Global_UnisonStrength" }
+        v.put(catalog.SYNTH_SPREAD, 25.0 * guessed_share(d, names, 0.3))
+        v.put(catalog.SYNTH_STEREO, if mode == 2.0 { 1.0 } else { 0.0 })
+    }
+    if guessed_of(d, "Global_Glide").is_some() { v.near(d, catalog.SYNTH_GLIDE, "Global_Glide", "the glide") { p, x => p.seconds(x) } }
+    v.missed(d, "Global_DriftDepth|Global_Drift", 0.0, "Drift, the small changes from note to note")
+    .Some(v)
+}
+
+// Meld
+
+// The names of a setting of engine A or B.
+priv fn meld_names(engine: str, what: str) -> str {
+    std.text.join(["Engine${engine}_$w|Voice${engine}_$w" for w in what.split("|")], "|")
+}
+
+// The wave of an engine and whether it is a swarm of them, `.None` for a sound that the Synth does not have. In the order of the
+// menu in Live's manual, a guess: three kinds of basic shapes, two of squares in sync or in fifths, a sub, and swarms of sines,
+// triangles, saws and squares.
+priv fn meld_wave(d: ableton.Device, engine: str) -> Option<(f64, bool)> {
+    let kind = first_value(guessed_of(d, meld_names(engine, "Oscillator_OscillatorType|Oscillator_Type|OscillatorType|Type"))?)
+    if kind == 0.0 || kind == 1.0 || kind == 2.0 {
+        // The first knob goes through sine, triangle, saw and square.
+        let shape = guessed_of(d, meld_names(engine, "Oscillator_Macro1|Oscillator_Macro_1|OscillatorMacro1|Macro1"))?
+        let at = std.f64.round(3.0 * shape.share(first_value(shape))).to_u64()
+        return .Some(([3.0f64, 2.0, 0.0, 1.0][at], false))
+    }
+    let swarms: [(f64, f64); 4] = [(6.0, 3.0), (7.0, 2.0), (8.0, 0.0), (9.0, 1.0)]
+    for (place, wave) in swarms { if kind == place { return .Some((wave, true)) } }
+    .None
+}
+
+priv fn meld_cents(d: ableton.Device, engine: str) -> f64 {
+    let octaves = guessed_value(d, meld_names(engine, "Octave|Oscillator_Pitch_Octave|Pitch_Octave|Oscillator_Octave"), 0.0)
+    let keys = guessed_value(d, meld_names(engine, "Transpose|Oscillator_Pitch_Transpose|Pitch_Transpose|Oscillator_Transpose|Semitones"), 0.0)
+    let fine = guessed_value(d, meld_names(engine, "Detune|Oscillator_Pitch_Detune|Pitch_Detune|Oscillator_Detune|Cents"), 0.0)
+    // Cents, or a part of a semitone.
+    octaves * 1200.0 + keys * 100.0 + (if fine.abs() < 1.0 { fine * 100.0 } else { fine })
+}
+
+priv fn meld_from(d: ableton.Device) -> Option<Voice> {
+    let engines = ["A", "B"]
+    let levels = [0.0f64; 2]
+    let waves = [0.0f64; 2]
+    let swarms = false
+    for n in 0..2u64 {
+        let e = engines[n]
+        if !guessed_on(d, meld_names(e, "On|IsOn|Toggle"), n == 0) { continue }
+        levels[n] = guessed_level(d, meld_names(e, "Volume|Gain|Mix_Volume|Level"), 1.0)
+        if levels[n] <= 0.0 { continue }
+        let (wave, swarm) = meld_wave(d, e)?
+        waves[n] = wave
+        if swarm { swarms = true }
+    }
+    let sum = levels[0] + levels[1]
+    if !(sum > 0.0) { return .None }
+    // One envelope and one filter for both here: those of the louder engine.
+    let lead: u64 = if levels[1] > levels[0] { 1 } else { 0 }
+    let e = engines[lead]
+    let envelope = meld_names(e, "AmpEnvelope_Times_*|AmpEnvelope_*|AmpEnvelope_Values_*|AmpEnvelope_*Time")
+    let _ = guessed_of(d, envelope.replace("*", "Attack"))?
+    let v = Voice { draft: Draft { device: new_device(catalog.SYNTH) } }
+    let both = levels[0] > 0.0 && levels[1] > 0.0
+    if both {
+        v.put(catalog.SYNTH_WAVE_1, waves[0])
+        v.put(catalog.SYNTH_WAVE_2, waves[1])
+        v.put(catalog.SYNTH_MIX, levels[1] / sum)
+        v.tune(meld_cents(d, "A"), meld_cents(d, "B"))
+    } else { v.solo(waves[lead], meld_cents(d, e)) }
+    if swarms {
+        v.put(catalog.SYNTH_UNISON, 7.0)
+        v.put(catalog.SYNTH_SPREAD, 40.0 * guessed_share(d, meld_names(e, "Oscillator_Macro2|Oscillator_Macro_2|OscillatorMacro2|Macro2"), 0.3))
+        v.put(catalog.SYNTH_STEREO, 0.6)
+    }
+    let loud = std.f64.min(sum, 1.0)
+    v.near(d, catalog.SYNTH_LEVEL, "Global_Volume|MeldVoice_Global_Volume|Volume", "the volume") { p, x => p.level(x) * loud }
+    v.guessed_envelope(d, catalog.SYNTH_ATTACK, envelope, "the amplitude envelope")
+    v.put(catalog.SYNTH_CUTOFF, 20000.0)
+    v.put(catalog.SYNTH_RESONANCE, 0.0)
+    v.put(catalog.SYNTH_FILTER_AMOUNT, 0.0)
+    if guessed_on(d, meld_names(e, "Filter_On|Filter_IsOn|FilterOn"), true) {
+        // Six kinds of low pass come first in the menu; the first two can also turn into others.
+        let kind = guessed_value(d, meld_names(e, "Filter_FilterType|Filter_Type|FilterType"), 99.0)
+        if kind <= 5.0 {
+            v.put(catalog.SYNTH_STEEP, if kind == 1.0 { 1.0 } else { 0.0 })
+            v.near(d, catalog.SYNTH_CUTOFF, meld_names(e, "Filter_Frequency|FilterFrequency"), "the frequency of the filter") { p, x => p.hertz(x) }
+            v.lose(true, "the character of the filter")
+        } else { v.lose(true, "the filter") }
+    }
+    v.lose(both, "the envelope and filter of engine ${engines[1 - lead]}")
+    v.lose(true, "the second knob of the oscillators, the LFOs and the matrix")
+    .Some(v)
+}

@@ -1,0 +1,47 @@
+namespace ableton
+
+priv fn guessed_place(names: [str], wanted: str) -> u64 { guessed_param([Param { name: x.clone(), value: 0.0 } for x in names], wanted) ?? 99 }
+
+test "guessed settings are found by whole parts of their names, and never by half of them" {
+    let names: Vec<str> = ["Body.BodyType", "MeldVoice_EngineA_Filter_Type", "Resonator.1.Decay", "Osc.Volume", "Amp.Volume", "Volume"]
+    assert guessed_place(names, "Filter_Type") == 1 && guessed_place(names, "Resonator1Decay") == 2 && guessed_place(names, "BodyType") == 0
+    // `Type` ends the filter alone; `Volume` alone is the whole name; two that fit equally are none.
+    assert guessed_place(names, "Type") == 1 && guessed_place(names, "volume") == 5 && guessed_place(names[0..5], "Volume") == 99
+    assert guessed_place(names, "Missing|Osc Volume") == 3 && guessed_place(names, "") == 99
+}
+
+test "guessed units follow the range beside a value" {
+    let plain = Param { name: "x", value: 0.0 }
+    let knob = Param { name: "x", value: 0.0, low: 0.0, high: 1.0 }
+    let long = Param { name: "x", value: 0.0, low: 1.0, high: 10000.0 }
+    let loud = Param { name: "x", value: 0.0, low: -70.0, high: 6.0 }
+    assert plain.seconds(250.0) == 0.25 && plain.seconds(2.0) == 2.0 && long.seconds(5.0) == 0.005 && (knob.seconds(1.0) - 15.0).abs() < 0.001
+    assert plain.level(0.5) == 0.5 && (plain.level(-6.0206) - 0.5).abs() < 0.0001 && loud.level(0.0) == 1.0 && loud.level(-70.0) == 0.0
+    assert plain.share(50.0) == 0.5 && loud.share(-32.0) == 0.5 && (knob.hertz(0.5) - 632.4555).abs() < 0.001 && plain.hertz(500.0) == 500.0
+}
+
+priv fn guessed_impulse(slots: str, more: str) -> Vec<Zone> {
+    let xml = "<Ableton><LiveSet><Tracks><MidiTrack><DeviceChain><DeviceChain><Devices><InstrumentImpulse>$slots$more</InstrumentImpulse></Devices></DeviceChain></DeviceChain></MidiTrack></Tracks></LiveSet></Ableton>"
+    let s = read(std.bytes.of_str(xml)) catch { Refused { .. } => return [] }
+    s.tracks[0].strip.zones.clone()
+}
+
+priv fn guessed_knob(name: str, value: str) -> str { "<$name><Manual Value=\"$value\" /></$name>" }
+
+test "the slots of an Impulse play the white keys from C3" {
+    let sample = "<Sample><SampleRef><FileRef><Path Value=\"D:/x.wav\" /></FileRef><DefaultDuration Value=\"44100\" /><DefaultSampleRate Value=\"44100\" /></SampleRef></Sample>"
+    let slots = ""
+    for i in 0..8 {
+        let own = if i == 2 { "$sample${guessed_knob("Transpose", "-5")}${guessed_knob("Volume", "-6.0206")}${guessed_knob("Pan", "0.25")}${guessed_knob("Decay", "300")}${guessed_knob("FilterOn", "true")}${guessed_knob("FilterType", "0")}${guessed_knob("FilterFreq", "900")}${guessed_knob("Start", "50")}" }
+            else if i == 7 { sample } else { "" }
+        slots.push("<Slot.$i>$own</Slot.$i>")
+    }
+    let z = guessed_impulse("<Slots>$slots</Slots>", "${guessed_knob("GlobalTranspose", "2")}${guessed_knob("GlobalVolume", "0.5")}")
+    assert z.len() == 2 && z[0].low_key == 64 && z[0].high_key == 64 && z[1].low_key == 72
+    assert z[0].semitones == -3.0 && (z[0].gain - 0.25).abs() < 0.0001 && z[0].pan == 0.25 && z[0].cutoff == 900.0 && z[0].from == 0.05
+    assert (z[0].decay - 0.3).abs() < 0.0001 && z[0].sustain == 0.0 && z[0].lost.is_empty()
+    // A slot without known settings plays its whole recording and says what is missing.
+    assert z[1].sustain == 1.0 && z[1].from == 0.0 && z[1].lost == ["the tuning", "the volume", "the decay"]
+    // Seven or nine are no Impulse that we know.
+    assert guessed_impulse("<Slots>$slots<Slot.8/></Slots>", "").is_empty()
+}

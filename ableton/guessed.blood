@@ -1,0 +1,75 @@
+/// Settings whose names, ranges or units are not known from a file: they are looked for by several names, and their units
+/// are read from the range that Live writes beside them.
+namespace ableton
+
+// Only the letters and digits of a name count, all of them small.
+priv fn plain_name(name: str) -> str {
+    let small = name.lower()
+    let made = ""
+    for i in 0..small.len() {
+        let c = small.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { made.push(small[i..i + 1]) }
+    }
+    made
+}
+
+/// The place of the setting with one of `names`, which are parted by `|` and stand in the order of trust. Elements around a
+/// setting may be missing from its name here. `.None` if there is none, or if several fit equally well.
+pub fn guessed_param(params: [Param], names: str) -> Option<u64> {
+    let all: Vec<(str, Vec<str>)> = []
+    for p in params { all.push((plain_name(p.name), p.name.replace("_", ".").split("."))) }
+    for name in names.split("|") {
+        let want = plain_name(name)
+        if want.is_empty() { continue }
+        if all.find_index({ x => x.0 == want }) is .Some(i) { return .Some(i) }
+        let found: Option<u64> = .None
+        let several = false
+        for i in 0..all.len() {
+            if !all[i].0.ends_with(want) { continue }
+            // Whole parts of the name only: `Type` is no end of `BodyType`.
+            let tail = ""
+            for k in 0..all[i].1.len() {
+                tail = "${plain_name(all[i].1[all[i].1.len() - 1 - k])}$tail"
+                if tail.len() >= want.len() { break }
+            }
+            if tail != want { continue }
+            if found.is_some() { several = true }
+            found = .Some(i)
+        }
+        if found.is_some() && !several { return found }
+    }
+    .None
+}
+
+// The range that Live writes. One that a macro turns has the range of the macro instead.
+priv fn guessed_range(p: Param) -> Option<(f64, f64)> { if p.by.is_none() && p.high > p.low { .Some((p.low, p.high)) } else { .None } }
+
+/// Where a value of a knob lies between its ends, from 0 to 1. Without a range it is a share, or percent if it is above 1.
+pub fn Param.share(p: Param, x: f64) -> f64 {
+    let made = if guessed_range(p) is .Some(r) { (x - r.0) / (r.1 - r.0) } else if x > 1.0 { x / 100.0 } else { x }
+    std.f64.clamp(made, 0.0, 1.0)
+}
+
+/// A time in seconds. A range or a value that is too large for them is in milliseconds, and one from 0 to 1 stands for 10 ms to
+/// 15 s in even ratios.
+pub fn Param.seconds(p: Param, x: f64) -> f64 {
+    let r = guessed_range(p)
+    let made = if r is .Some(r) { if r.1 > 100.0 { x / 1000.0 } else if r.1 <= 1.0 && r.0 >= 0.0 { 0.01 * std.f64.exp2(p.share(x) * std.f64.log2(1500.0)) } else { x } }
+        else if x > 20.0 { x / 1000.0 } else { x }
+    std.f64.clamp(made, 0.0, 60.0)
+}
+
+/// A level as a factor. One that can be below 0 is in decibels.
+pub fn Param.level(p: Param, x: f64) -> f64 {
+    let r = guessed_range(p)
+    let decibels = x < 0.0 || r is .Some(r) && r.0 < 0.0
+    let made = if decibels { if x <= -69.0 { 0.0 } else { std.f64.exp2(std.f64.clamp(x, -70.0, 36.0) / 6.020599913279624) } }
+        else if r is .Some(r) && r.1 > 10.0 { p.share(x) } else { x }
+    std.f64.clamp(made, 0.0, 10.0)
+}
+
+/// A frequency. A range from 0 to 1 stands for 20 Hz to 20 kHz in even ratios.
+pub fn Param.hertz(p: Param, x: f64) -> f64 {
+    let small = if guessed_range(p) is .Some(r) { r.1 <= 1.0 } else { x <= 1.0 }
+    std.f64.clamp(if small { 20.0 * std.f64.exp2(std.f64.clamp(x, 0.0, 1.0) * std.f64.log2(1000.0)) } else { x }, 20.0, 20000.0)
+}

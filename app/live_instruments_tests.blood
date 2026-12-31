@@ -1,0 +1,105 @@
+/// Tests for the instruments of Live that nobody here has seen in a file. The names are those that `live_instruments.blood`
+/// guesses, and the expected values follow from the ranges by hand.
+namespace app;
+
+priv const COLLISION: [(str, str); 12] = [
+    ("MalletOn", "true"), ("MalletStiffness", "0.7"), ("Resonator1.On", "true"), ("Resonator1.Type", "1"), ("Resonator1.Decay", "1500"), ("Resonator1.Material", "0.2")
+    ("Resonator1.Hit", "1"), ("Resonator1.Tune", "-12"), ("Resonator1.NoteOff", "0"), ("Resonator2.On", "false"), ("Resonator2.Type", "2"), ("Volume", "0.5")
+]
+priv const TENSION: [(str, str); 11] = [
+    ("ExciterType", "3"), ("ExciterForce", "0.4"), ("ExciterStiffness", "0.8"), ("ExciterPosition", "0.5"), ("StringDecay", "2500"), ("StringDamping", "0.25")
+    ("DamperOn", "false"), ("BodyOn", "true"), ("BodyMix", "0.6"), ("Octave", "-1"), ("Volume", "0.5")
+]
+priv const ELECTRIC: [(str, str); 6] = [
+    ("MalletStiffness", "0.3"), ("PickupDistance", "0.25"), ("ForkTineLevel", "0.5"), ("Semitone", "7"), ("Volume", "0.6"), ("KeyboardStretch", "0.1")
+]
+priv const DRIFT: [(str, str); 20] = [
+    ("Oscillator1_Type", "4"), ("Oscillator1_Transpose", "0"), ("Oscillator2_Type", "4"), ("Oscillator2_Transpose", "-1"), ("Oscillator2_Detune", "0.1")
+    ("Mixer_OscillatorGain1", "0.6"), ("Mixer_OscillatorGain2", "0.2"), ("Global_Volume", "0.5"), ("Envelope1_Attack", "0.01"), ("Envelope1_Decay", "0.4")
+    ("Envelope1_Sustain", "0.7"), ("Envelope1_Release", "0.3"), ("Envelope2_Attack", "0"), ("Envelope2_Decay", "0.25"), ("Envelope2_Sustain", "0.1")
+    ("Envelope2_Release", "0.2"), ("Filter_Frequency", "620"), ("Filter_Resonance", "0.4"), ("Filter_ModSource1", "1"), ("Filter_ModAmount1", "0.5")
+]
+priv const MELD: [(str, str); 12] = [
+    ("MeldVoice_EngineA_On", "true"), ("MeldVoice_EngineA_Oscillator_OscillatorType", "8"), ("MeldVoice_EngineA_Volume", "0.5"), ("MeldVoice_EngineB_On", "false")
+    ("MeldVoice_EngineA_AmpEnvelope_Times_Attack", "0.2"), ("MeldVoice_EngineA_AmpEnvelope_Times_Decay", "1"), ("MeldVoice_EngineA_AmpEnvelope_Sustain", "0.5")
+    ("MeldVoice_EngineA_AmpEnvelope_Times_Release", "2"), ("MeldVoice_EngineA_Filter_FilterType", "1"), ("MeldVoice_EngineA_Filter_Frequency", "1200"), ("MeldVoice_EngineA_Octave", "1"), ("Volume", "0.8")
+]
+
+test "Collision becomes Struck when its resonator is one that we have" {
+    let x = synth_of("Collision", COLLISION, [], moves_xml("MalletStiffness", [("0", "0.7"), ("4", "0.1")]))
+    assert wrong(x, catalog.STRUCK, [
+        (catalog.STRK_SHAPE, 0.0), (catalog.STRK_HARDNESS, 70.0), (catalog.STRK_RING, 1.5), (catalog.STRK_HIGH_DAMP, 80.0), (catalog.STRK_MATERIAL, 20.0)
+        (catalog.STRK_POSITION, 5.0), (catalog.STRK_DAMP, 0.0), (catalog.STRK_LEVEL, 50.0)
+    ]) == ""
+    assert x.effects.len() == 1 && x.effects[0].params[0] == -12.0 && x.lanes.len() == 1 && x.lanes[0].points[1].value == 10.0
+    assert told(x.changed, "check it by ear") && !told(x.changed, "second resonator")
+    for kind in ["2", "3"] { assert told(synth_of("Collision", COLLISION, [("Resonator1.Type", kind.clone())], "").changed, "is replaced by") }
+}
+
+test "Tension becomes Strings, but not when it is bowed" {
+    let x = synth_of("StringStudio", TENSION, [], "")
+    assert wrong(x, catalog.STRINGS, [(0, 0.0), (1, 0.4), (2, 0.8), (3, 0.275), (4, 0.75), (5, 2.5), (6, 3.0), (9, 0.6), (10, 0.5)]) == ""
+    assert x.effects[0].params[0] == -12.0 && told(x.changed, "the kind of body")
+    assert told(synth_of("StringStudio", TENSION, [("ExciterType", "0")], "").changed, "is replaced by")
+}
+
+test "Electric becomes the electric piano" {
+    let x = synth_of("LoungeLizard", ELECTRIC, [], "")
+    assert wrong(x, catalog.PIANO, [(0, 0.3), (1, 0.75), (2, 0.0), (catalog.PIANO_LEVEL, 0.3)]) == ""
+    assert x.effects[0].params[0] == 7.0 && told(x.changed, "Tine and Tone")
+}
+
+test "Drift becomes the Synth with both oscillators, filter and envelopes" {
+    let x = synth_of("Drift", DRIFT, [], "")
+    // The filter opens by half of six octaves. The second oscillator is a rectangle.
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_WAVE_1, 0.0), (catalog.SYNTH_WAVE_2, 1.0), (catalog.SYNTH_MIX, 0.25), (catalog.SYNTH_DETUNE, -1190.0), (catalog.SYNTH_LEVEL, 0.4)
+        (catalog.SYNTH_ATTACK, 0.01), (catalog.SYNTH_DECAY, 0.4), (catalog.SYNTH_SUSTAIN, 0.7), (catalog.SYNTH_RELEASE, 0.3), (catalog.SYNTH_CUTOFF, 620.0)
+        (catalog.SYNTH_RESONANCE, 0.4), (catalog.SYNTH_FILTER_AMOUNT, 3.0), (catalog.SYNTH_FILTER_DECAY, 0.25), (catalog.SYNTH_FILTER_SUSTAIN, 0.1), (catalog.SYNTH_UNISON, 1.0)
+    ]) == ""
+    assert told(x.changed, "how velocity changes the volume")
+    let wide = synth_of("Drift", DRIFT, [("Global_VoiceMode", "3"), ("PitchModulation_Amount1", "0.2")], "")
+    assert wrong(wide, catalog.SYNTH, [(catalog.SYNTH_UNISON, 4.0), (catalog.SYNTH_ONE_VOICE, 0.0)]) == "" && told(wide.changed, "what moves the pitch")
+}
+
+test "Meld becomes the Synth for plain waves and swarms" {
+    let x = synth_of("InstrumentMeld", MELD, [], "")
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_WAVE_2, 0.0), (catalog.SYNTH_MIX, 1.0), (catalog.SYNTH_DETUNE, 1200.0), (catalog.SYNTH_UNISON, 7.0), (catalog.SYNTH_LEVEL, 0.4), (catalog.SYNTH_ATTACK, 0.2)
+        (catalog.SYNTH_SUSTAIN, 0.5), (catalog.SYNTH_RELEASE, 2.0), (catalog.SYNTH_CUTOFF, 1200.0), (catalog.SYNTH_STEEP, 1.0)
+    ]) == ""
+    // Rain is no sound of the Synth.
+    assert told(synth_of("InstrumentMeld", MELD, [("MeldVoice_EngineA_Oscillator_OscillatorType", "22")], "").changed, "is replaced by")
+}
+
+test "Impulse becomes the drum machine with its recordings, and its notes move along" {
+    let slots = ""
+    for i in 0..8 {
+        let sample = if i < 2 { "<SampleRef><FileRef>${el("Path", "D:/$i.wav")}</FileRef>${el("DefaultDuration", "44100")}${el("DefaultSampleRate", "44100")}</SampleRef>" } else { "" }
+        slots.push("<Slot Id=\"$i\">$sample${knob_xml("Transpose", "3", "")}${knob_xml("Volume", "0.5", "")}${knob_xml("Decay", "200", "")}</Slot>")
+    }
+    let set = set_with("Drums", "<InstrumentImpulse><Slots>$slots</Slots></InstrumentImpulse>", "", note_xml(62, 100))
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [7, 8])
+    let kit = x.instrument ?? new_device(catalog.LIMITER)
+    assert kit.kind == catalog.DRUMS && x.moved.len() == 2
+    let pad = (x.key(62) - catalog.DRUM_FIRST).to_u64()
+    let at = pad * catalog.PAD_PARAMS.to_u64()
+    assert kit.params[at] == catalog.PAD_SAMPLE.to_f64() && kit.params[at + 1] == 3.0 && kit.params[at + 4] == 0.2 && kit.params[at + 6] == 0.5
+    let own = set.files.find_index({ f => f.path == "D:/1.wav" }) ?? 9
+    assert kit.samples[pad * catalog.PAD_LAYERS.to_u64()] == [7u32, 8][own] && told(x.changed, "Impulse became our")
+}
+
+test "the guessed instruments stand in without their settings, and damaged values stay in range" {
+    for (kind, all) in [("Collision", COLLISION.to_vec()), ("StringStudio", TENSION.to_vec()), ("LoungeLizard", ELECTRIC.to_vec()), ("Drift", DRIFT.to_vec()), ("InstrumentMeld", MELD.to_vec()), ("InstrumentImpulse", [])] {
+        assert told(synth_of(kind, [("Volume", "1"), ("Surprise.Type", "2")], [], "").changed, "is replaced by")
+        for value in ["NaN", "1e300", "-1e300", "inf", "", "1"] {
+            let x = synth_of(kind, [(name.clone(), value.clone()) for (name, _) in all], [], "")
+            let d = x.instrument ?? new_device(catalog.LIMITER)
+            assert d.kind != catalog.LIMITER
+            for i in 0..d.params.len() {
+                if catalog.param(d.kind, i.to_u32()) is .Some(p) { assert d.params[i] >= p.min && d.params[i] <= p.max }
+            }
+        }
+    }
+}

@@ -123,6 +123,10 @@ pub fn Reader.zones(mut r: Reader, list: u32, reach: Reach, mut found: Vec<Zone>
             r.cell(device, reach, mut found)
             continue
         }
+        if r.doc.is(device, "InstrumentImpulse") {
+            r.impulse(device, reach, mut found)
+            continue
+        }
         for b in r.branches(device) {
             if r.reach(b, reach) is .Some(inner) { r.zones(r.branch_devices(b), inner, mut found) }
         }
