@@ -47,7 +47,7 @@ pub fn Session.take_adds(mut s: Session) -> bool {
 pub fn Session.adds_notes(s: Session) -> bool { s.take is .Some(t) && t.adds }
 
 /// Lets the song play what has been added so far, until the next call or the end of the take. It changes neither the project nor
-/// its history. `others` has the same for the tracks of `take_others`. False without a take that adds notes.
+/// its history. `others` holds the notes of the other tracks passed to `begin_takes`. False without a take that adds notes.
 pub fn Session.try_added(mut s: Session, move x: AddedNotes, move others: Vec<(u32, AddedNotes)> = []) -> bool {
     let .Some(t) = s.take.clone() else { return false }
     if !t.adds { return false }
