@@ -726,7 +726,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
         Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
-        Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
+        Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })

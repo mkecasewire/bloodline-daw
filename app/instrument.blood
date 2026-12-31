@@ -244,7 +244,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
                 for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                     item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
                 } }
-                item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
+                item(mut v, "vst", "Plugin…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
                 item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
                 item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
                 if sfz { item(mut v, "sfz", "Save as SFZ…", 160.0, false, Msg.SaveSfz { msg: .Open }) }

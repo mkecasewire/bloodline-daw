@@ -964,15 +964,15 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
   and for Ubuntu, Fedora and Arch too, and finds the plugins made for that system. How to open it the first time is in
   [VST3 and CLAP plugins](plugins.md).
-- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which.
-  If you have the companion already, download it again. See [VST3 and CLAP plugins](plugins.md).
+- **Use CLAP plugins on Windows and Linux.** The companion finds them beside your VST3 plugins, and the search finds
+  **Plugin…** by **VST** and **CLAP**. If you have the companion already, download it again. [Add effect: Plugin…](app) See [VST3 and CLAP plugins](plugins.md).
 - **Use VST3 plugins.** A small companion app on your computer brings them into the song. **Launch Bloodline
   Companion App** at the top starts it. Without it, click **Download…** on the page that opens. [Preferences:
   Plugins](app) See [VST3 plugins](plugins.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while
   the song plays. [My sounds…](app) includes them in files and backups. See [VST3 plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the
-  last ten. [Add effect: VST3 plugin…](app) See [VST3 plugins](plugins.md).
+  last ten. [Add effect: Plugin…](app) See [VST3 plugins](plugins.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their
   own fader and effects. See [VST3 plugins](plugins.md).
 - **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, also while you play
