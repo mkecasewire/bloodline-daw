@@ -13,6 +13,9 @@ priv struct Reader {
     // Text events and the tracks that have words.
     said_bytes: u64 = 0
     voices: Vec<Voice> = []
+    title: Vec<u8> = []
+    language: Vec<u8> = []
+    tracks: u64 = 0
 }
 
 /// Read format 0 or 1. SMPTE timing needs a separate conversion from frames to beats.
@@ -112,7 +115,8 @@ priv fn Reader.track(mut r: Reader, data: [u8]) fails { Error } {
     let name = ""
     let prefix: Option<u8> = .None
     let ended = false
-    let (texts, lyrics) = (Voice { lyric: false }, Voice { lyric: true })
+    let (texts, lyrics) = (Voice { lyric: false, track: r.tracks }, Voice { lyric: true, track: r.tracks })
+    r.tracks += 1
     while at < data.len() {
         r.count_event()?
         // MAX_EVENTS times the largest delta is below 2^53. Convert only the total.
@@ -135,6 +139,8 @@ priv fn Reader.track(mut r: Reader, data: [u8]) fails { Error } {
             }
             if kind == 3 {
                 name = r.text(payload)?
+                texts.name = [b for b in payload]
+                lyrics.name = [b for b in payload]
             } else if kind == 1 {
                 r.said(mut texts, tick.to_f64() / r.division, payload)
             } else if kind == 5 {
@@ -243,6 +249,7 @@ priv fn Reader.text(mut r: Reader, bytes: [u8]) -> str fails { Error } {
     if bytes.len() > MAX_TEXT { fail .Limit }
     std.text.from_utf8_slice(bytes) catch {
         std.Malformed { .. } => {
+            if japanese_text(bytes) is .Some(text) { return text }
             r.repairs.push(.InvalidText)
             std.text.from_utf8_lossy(bytes)
         }

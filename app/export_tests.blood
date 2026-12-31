@@ -19,6 +19,13 @@ priv fn fill_in(mut r: Rig, detail: ExportDetail, text: str) {
         .Year => r.m.export_ui.year = move typed
         .Key => r.m.export_ui.key = move typed
         .Episode => r.m.export_ui.episode = move typed
+        .Number => r.m.export_ui.number = move typed
+        .Composer => r.m.export_ui.composer = move typed
+        .Lyricist => r.m.export_ui.lyricist = move typed
+        .Genre => r.m.export_ui.genre = move typed
+        .Language => r.m.export_ui.language = move typed
+        .Copyright => r.m.export_ui.copyright = move typed
+        .Isrc => r.m.export_ui.isrc = move typed
     }
 }
 
@@ -72,7 +79,7 @@ test "details go into the files, and only artist and album are remembered" {
     let r = dialog()
     assert r.m.song.set_name("Night")
     r.click_on(0, "Export\u{2026}")
-    r.click_on(0, "Title, artist, picture\u{2026}")
+    r.click_on(0, "Details\u{2026}")
     // A click beside a field leaves the dialog open.
     let (x, y, _, _) = r.controls("Artist")[0]
     r.click(0, x - 60.0, y + 5.0)

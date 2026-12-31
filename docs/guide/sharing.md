@@ -10,9 +10,10 @@ as a new song.
 
 1. Click the song name and choose **Save and send › A page to listen…**. The estimates show the file size and the memory needed to play it.
 2. For separate volume sliders, tick the group option. Each top-level group gets a slider. Tracks outside groups share one. With several groups, the page also carries one mix for normal playback. Moving a slider opens the audible groups separately. Turn groups down to zero before playing to save memory. Effects on Main or shared returns can sound different when the groups play separately.
-3. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
-4. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
-5. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. The notes are also in **To do**, where they stay with the song until you tick them off. [To do: notes to yourself](app)
+3. If the song has [lyrics](lyrics.md) with times, the page shows them while they are sung. Take the tick away to leave them out.
+4. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
+5. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
+6. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. The notes are also in **To do**, where they stay with the song until you tick them off. [To do: notes to yourself](app)
 
 The list in this window lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so paste a reply before you move a section. Notes in **To do** then move along.
 
@@ -48,7 +49,7 @@ notes in **To do**, credits and kept mixes stay behind.
 2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
 3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
 4. If your song has no clips yet and the file has another tempo or other bars, choose **That of the file** or **Mine**. You hear the difference when you listen.
-5. Below **Bring along from the other song**, tick **Parts**, **Lyrics** and **Chords**. They are ticked if your song has none. A tick at **instead of yours** replaces your own. The line that begins with **Stays behind** names what does not come along.
+5. Below **Bring along from the other song**, tick **Parts**, **Lyrics** and **Chords**. They are ticked if your song has none. A tick at **instead of yours** replaces your own. If your song has no clips and no key or tuning of its own, **Key** and **Tuning** have a tick too. The line that begins with **Stays behind** names what does not come along.
 6. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together with all they brought.
 
 Into a song without clips, the key and the tuning come along too, if yours has none.

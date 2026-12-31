@@ -5,6 +5,7 @@ import { createReferences } from './references.js'
 import { longest } from './master.js'
 import { toEars } from './to-ears.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 const FADE_S = 0.01
 /** Most seconds allowed for a reference song file (20 minutes). */
@@ -77,7 +78,7 @@ export async function matchMix({ plan, rate, goal, reference = null, amount, sam
     else if (data.error) settle.reject(Error(data.error))
     else settle.resolve(data.result)
   }
-  worker.onerror = (event) => settle?.reject(Error(event.message || 'The mix could not be matched.'))
+  worker.onerror = (event) => settle?.reject(Error(workerFault(event)))
   const ask = (message, transfer = []) =>
     Promise.race([
       stopped,
@@ -158,7 +159,7 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
 
   async function loadReference() {
     if (referenceModule) return referenceModule
-    const response = await fetch(new URL('./reference.wasm', import.meta.url))
+    const response = await fetchPart(new URL('./reference.wasm', import.meta.url))
     if (!response.ok) throw Error(`reference.wasm could not be loaded (${response.status})`)
     referenceModule = await WebAssembly.compile(await response.arrayBuffer())
     return referenceModule
