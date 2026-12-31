@@ -3302,9 +3302,11 @@ saved song; the page then drops those that the song does not use.
 
 `app/two_songs.blood` holds "Voice over other music…" and `web/two-songs.js` the work on the page. Effect `395` stops at 0, asks for a
 file for the voice at 1 and for the music at 2, which the page keeps and names with `app_two_songs_file(side, number, name)`, and begins
-at 3 with what `app_two_songs_request` describes as JSON. The page finds the beats (`beats.wasm`), the key and the four parts
+at 3 with what `app_two_songs_request` describes as JSON, with the tempo that a clip or its file knows. The page looks for a tempo in the
+tags and the name of a chosen file, and guesses only without one. It finds the beats (`beats.wasm`), the key and the four parts
 (`listen.wasm`) of both, and hands over the voice, drums, bass and rest with `app_two_songs(1, samples, heard)`. `heard` has tempo, key,
-the second of the first bar and how loud each beat of each part is. The app chooses pitch, tempo and starts in `plan_voice`. A negative
+the second of the first bar, how loud each beat of each part is and how loud those of the voice before the first bar are, so that
+they are not lost. The app chooses pitch, tempo and starts in `plan_voice`. A negative
 progress means a failure. The recordings are strays, and trying a start works as for a swell.
 
 ### Web effects on a clip

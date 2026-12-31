@@ -8,6 +8,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Find Split where you look for it.** The groups of effects have new names, and some effects moved: **Split**, **Channel strip**, **Glue** and
+  **Drum bus** stand under **Split, buses and more**. Read more in [Mixing](mixing.md).
+- **Put a voice over music at the right tempo.** **Voice over other music…** uses the tempo that a clip or a file names, and keeps what is
+  sung before the first bar. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
@@ -137,7 +141,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
-  place and brightness. Find it under **More** in **Effects**. Read more in [Mixing](mixing.md).
+  place and brightness. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Keep playing while a large Ableton set is read.** The page no longer stands still, shows how far it is, and has a
   **Cancel** button. Read more in [Ableton](ableton.md).
 - **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
@@ -174,8 +178,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel or a brighter tone.
   [Draw the pitch of single notes, on or off](app) Read more in [Play an instrument](playing.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction, height and distance
-  for headphones, or lets it go round in time with the song. **For speakers** checks the mix without them. Find it under **More** in
-  **Effects**. Read more in [Mixing](mixing.md).
+  for headphones, or lets it go round in time with the song. **For speakers** checks the mix without them. Find it under **Space and
+  voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
   menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
   Read more in [The arrangement](arrangement.md).
@@ -576,7 +580,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb and more.
   Compressor, gate, limiter and de-esser have handles to drag. Read more in [Mixing](mixing.md).
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also
-  while you record. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+  while you record. Find it under **Loudness and tone** in **Effects**. Read more in [Mixing](mixing.md).
 - **Watch what every effect does.** A moving meter beside each built-in effect shows the sound before and after it, and how
   much it turns down. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right
@@ -607,20 +611,20 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Pump without a second track.** The new effect **Volume shape** moves the volume along a curve on every beat. Find it
   under **Movement** in **Effects**. Read more in [Mixing](mixing.md).
 - **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones by itself and turns them down only
-  while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+  while they are there. Find it under **Loudness and tone** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by
   the loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Copy an instrument, or the whole sound of a track.** Select a track, press Ctrl+C, and paste onto one track or several,
   in another song too. Clips stay where they are. [Copy the sound of the track](app) Read more in [Choose an
   instrument](instruments.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a
-  release that adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+  release that adapts to the music. Find it under **Split, buses and more** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help
   to hard and instant. It adds no delay. Read more in [Mixing](mixing.md).
 - **Make one voice or guitar sound like several.** The new effect **Doubler** adds two to eight copies, each a little late
   and out of tune in its own way. Find it under **Movement** in **Effects**. Read more in [Mixing](mixing.md).
 - **Let the voice through.** The new effect **Make room** turns down only the frequencies that the voice has at that moment.
-  Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+  Find it under **Loudness and tone** in **Effects**. Read more in [Mixing](mixing.md).
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings, tubes,
   plates or bars that ring in the key of the song. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make huge, shimmering and frozen spaces.** The new effect **Space** rings for up to a minute, brings the sound back an
@@ -632,7 +636,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Make a sound wide without losing it in mono.** The new effect **Width** spreads even a mono track and shows how much
   would be lost on one speaker. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, and listen to
-  what is removed with **Hear cut**. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+  what is removed with **Hear cut**. Find it under **Loudness and tone** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a tape, a cassette, a record, an old radio
   or a cheap sampler. Its **Stop** slows a track to a halt. Read more in [Mixing](mixing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position or both, freely or in time with the song. Find it under

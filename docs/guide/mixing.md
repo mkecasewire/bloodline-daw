@@ -148,7 +148,7 @@ hear no difference there.
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
 
 **Even out…** needs a finished recording. For a microphone that you hear live, a stream or a whole group of voices, add the effect
-**Steady level** from **Loudness**. It listens to the last half second and moves the volume slowly, up and down.
+**Steady level** from **Loudness and tone**. It listens to the last half second and moves the volume slowly, up and down.
 
 - **Goal** is the loudness it aims for: about -20 LUFS for a voice in a song, -16 for a stream. **Raise at most** and **Lower at most**
   set how far it may go.
@@ -420,12 +420,12 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
-| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. Find it under **More**. |
+| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. Find it under **Space and voice**. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
-| **Split** | Send the sound through two to four branches side by side, each with effects of its own. More below. |
+| **Split** | Send the sound through two to four branches side by side, each with effects of its own. Find it under **Split, buses and more**. More below. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
-| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. Find it under **More**. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. Find it under **Colour**. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Split** divides the sound and adds it up again behind its last branch. Choose under **Split by** what each branch gets: the whole
@@ -451,7 +451,7 @@ turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
 
 ## Give a track all it usually needs
 
-**Channel strip** stands under **More** in the menu of effects. It does nothing until you turn something, so go from left to right:
+**Channel strip** stands under **Split, buses and more** in the menu of effects. It does nothing until you turn something, so go from left to right:
 
 1. Raise **Low cut** until the rumble is gone, and **Gate below** until the pauses are quiet.
 2. Raise **Compress** until loud and quiet moments lie closer together. The meter shows how far it turns the sound down.
@@ -489,7 +489,7 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 
 ## Draw a rhythm of echoes
 
-**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **More**, plays a pattern: every bar in the panel is one echo, and the
+**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **Space and voice**, plays a pattern: every bar in the panel is one echo, and the
 sound itself lies at the left edge.
 
 1. Choose **Dotted**, **Growing**, **Falling** or **Scattered** to start from.
@@ -505,7 +505,7 @@ song, plays twice as fast, or four times as fast, so that it fits.
 
 **Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
 
-1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+1. Add **Harshness** from **Loudness and tone** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
 2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
    Then switch it off.
 3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
@@ -551,7 +551,7 @@ In **Equaliser**, choose **Bell** to change a narrow area. Higher **Q** narrows 
 
 ## Eight bands and separate channels
 
-Add **Equaliser 8** under **Loudness**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
+Add **Equaliser 8** under **Loudness and tone**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
 The same four bands keep their settings and automation. Four more start switched off. Undo reverses the change.
 
 Choose a numbered band and click **Band off** to turn it on. Drag its point left or right to move the frequency.
@@ -675,7 +675,7 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
 shadow of the head and the first echoes by which you hear where something is. Everything is calculated for an average head, so
 some people hear front and back more clearly than others.
 
-1. Open **Effects**, click **+ Add**, and choose **Around the head** under **More**. Put on headphones.
+1. Open **Effects**, click **+ Add**, and choose **Around the head** under **Space and voice**. Put on headphones.
 2. Set **Direction**: 0 is in front, 90 at the right ear, -90 at the left and 180 behind. **Height** moves the sound above or below the ears.
 3. **Distance** goes from 20 cm to 10 m. Turn up **Room** if you cannot tell how far away it is: the echoes of the walls help.
 4. To make the sound go round, set **Turn** to **To the right** or **To the left**. **Every** is the time of one round in beats. Switch
@@ -867,7 +867,7 @@ still ring out.
 A capture is a small file in which somebody taught a computer how one amp or pedal sounds at one position of its knobs. Such files
 end in `.nam`. Many people make them and share them. Bloodline brings none, so check what its maker allows before you use one.
 
-1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **More**.
+1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **Colour**.
 2. Drop a `.nam` file on its panel, or click **Choose capture**. Until then the sound passes through.
 3. Turn **Input** until the amp responds to your playing: up for more drive, down for a cleaner sound.
 4. Set **Output** for the level in the mix. Raise **Gate below** if the amp hums between chords.

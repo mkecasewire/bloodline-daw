@@ -349,17 +349,22 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
   return { blocks, frames: outFrames, peak }
 }
 
-/** Brings a mix that was calculated at a finer rate down to `targetRate` with `convert/`. Its overtones above half of that are gone. With `loop` its ends stay neighbours. */
-export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, onProgress, signal } = {}) {
+/**
+ * Brings a mix, or one or two `channels` as its only block, to `targetRate` with `convert/`. Its overtones above half of that are gone.
+ * With `loop` its ends stay neighbours. The blocks of the result have `size` frames.
+ */
+export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, size = BLOCK, onProgress, signal } = {}) {
+  const stereo = mix.blocks[0].length === 2
   const handle = loop ? x.bl_resample_loop_open(sourceRate, targetRate, BigInt(mix.frames), BigInt(targetFrames))
-    : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), 2, 0)
-  if (!handle) throw Error(`The export cannot go from ${sourceRate} to ${targetRate} Hz`)
+    : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), stereo ? 2 : 1, 0)
+  // Rates and lengths that `convert/` does not take.
+  if (!handle) return
   const bytes = BLOCK * 4
   const memory = Array.from({ length: 4 }, () => alloc(x, bytes))
   const view = (i, length) => new Float32Array(x.memory.buffer, memory[i], length)
-  const blocks = Array.from({ length: Math.ceil(targetFrames / BLOCK) }, (_, i) => {
-    const length = Math.min(BLOCK, targetFrames - i * BLOCK)
-    return [new Float32Array(length), new Float32Array(length)]
+  const blocks = Array.from({ length: Math.ceil(targetFrames / size) }, (_, i) => {
+    const length = Math.min(size, targetFrames - i * size)
+    return mix.blocks[0].map(() => new Float32Array(length))
   })
   let peak = 0
   let written = 0
@@ -378,12 +383,13 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
         const from = next - start
         const length = Math.min(BLOCK, left.length - from)
         view(0, length).set(left.subarray(from, from + length))
-        view(1, length).set(right.subarray(from, from + length))
-        fed = Number(x.bl_resample_feed(handle, memory[0], length, memory[1], length))
+        if (stereo) view(1, length).set(right.subarray(from, from + length))
+        fed = Number(x.bl_resample_feed(handle, memory[0], length, stereo ? memory[1] : 0, stereo ? length : 0))
       }
-      const block = blocks[Math.floor(written / BLOCK)]
-      const at = written % BLOCK
-      const got = Number(x.bl_resample_read(handle, memory[2], block[0].length - at, memory[3], block[0].length - at))
+      const block = blocks[Math.floor(written / size)]
+      const at = written % size
+      const room = Math.min(BLOCK, block[0].length - at)
+      const got = Number(x.bl_resample_read(handle, memory[2], room, stereo ? memory[3] : 0, stereo ? room : 0))
       for (const [side, data] of block.entries()) {
         const out = view(2 + side, got)
         data.set(out, at)
@@ -403,6 +409,16 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
   }
   onProgress?.(1)
   return { blocks, frames: targetFrames, peak }
+}
+
+/** `resampleChannels` with the filter of `convert/`, which is longer and quicker. `x` is an engine. */
+export async function convertChannels(x, channels, sourceRate, targetRate, signal) {
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE) return resampleChannels(channels, sourceRate, targetRate)
+  const limited = channels.slice(0, 2)
+  const frames = limited[0].length
+  const size = Math.max(1, Math.round((frames * targetRate) / sourceRate))
+  const mix = await bringDown(x, { blocks: [limited], frames }, sourceRate, targetRate, size, { size, signal })
+  return mix ? mix.blocks[0] : resampleChannels(limited, sourceRate, targetRate)
 }
 
 /** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
@@ -959,7 +975,7 @@ export async function exportFiles({
         missing++
         continue
       }
-      const channels = resampleChannels(sample.channels, sample.rate, workRate)
+      const channels = await convertChannels(engine.x, sample.channels, sample.rate, workRate, signal)
       if (!engine.begin(id, channels.length, channels[0].length)) {
         throw Error(finer ? 'The project holds too much audio for a finer export. Turn Finer off.' : 'The project holds too much audio to export')
       }
@@ -1024,9 +1040,8 @@ export async function exportFiles({
         }
         const report = (p) => onProgress(0.5 + ((r + (i + p) / rendered.length) / rates.length) * 0.15, 'Resampling…')
         report(0)
-        made.push(finer
-          ? await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
-          : await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
+        made.push(await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
+          ?? await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
       const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)

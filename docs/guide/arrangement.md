@@ -392,7 +392,8 @@ The tracks keep the clip's timing and fades. **Undo** takes the whole group away
 Choose **Import › Voice over other music…** in the project menu. You can also select two audio clips first.
 
 1. Choose a file for the voice and one for the music. **Swap the two** turns them around. Press **Put together** and wait: both songs
-   are split into parts as above, and Bloodline looks for their beats and keys.
+   are split into parts as above, and Bloodline looks for their beats and keys. If a clip or a file names its tempo, such as `Song 112 BPM.wav`,
+   that one counts.
 2. The voice gets the tempo of the music, and moves up or down by the fewest steps that make the keys agree.
 3. Up to three bars are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
    listen, and again to stop.
