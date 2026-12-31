@@ -38,7 +38,7 @@ writes the chord at the start marker into the clip and moves the marker on. Pres
 
 ## Play along on guitar, ukulele or piano
 
-Click the project name and choose **Play and write › Chords to play**. It shows the chord that sounds now and the next one, large
+Click the project name and choose **Save and send › Chords to play**. It shows the chord that sounds now and the next one, large
 enough to read from a music stand, and follows the song. While nothing plays, it shows the chord at the start marker.
 [Chords to play: guitar, ukulele and piano](app)
 
