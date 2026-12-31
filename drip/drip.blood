@@ -87,7 +87,7 @@ priv fn Instrument.choose(mut i: Instrument, number: i32) {
     let deeps = [0.0f32; 384]
     sound_deeps(number, mut deeps)
     for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
-    i.trim = std.f32.exp2(correction(number.to_u32()).0 / 6.0206)
+    i.trim = trim_of(number.to_u32())
     if !i.active() { i.level = i.goal() }
     i.shape()
 }
