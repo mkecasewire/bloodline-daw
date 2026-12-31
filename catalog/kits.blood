@@ -1,10 +1,10 @@
-/// Sixteen kits for the drum machine, made of the one-shots of `sounds`. Each has the drums of the first kit on the same pads:
+/// Twenty-four kits for the drum machine, made of the one-shots of `sounds`. Each has the drums of the first kit on the same pads:
 /// kick, side stick, snare, clap, second snare, six toms from low to high, closed, foot and open hat, crash and ride. So a beat
 /// written for one works on all.
 namespace catalog
 
 /// How many kits there are besides those that the drum machine makes itself.
-pub const KIT_COUNT: u32 = 16
+pub const KIT_COUNT: u32 = 24
 
 /// A sound by its id in `sounds`, then the pitch, pan and level of the pad. The levels bring drums with the same job to the same
 /// loudness in every kit, and a beat to the same as a whole; engine/kits_tests.blood measures both.
@@ -14,7 +14,7 @@ priv struct Kit {
     pads: [(str, f64, f64, f64); 16]
 }
 
-priv const KITS: [Kit; 16] = [
+priv const KITS: [Kit; 24] = [
     Kit { name: "House", low_pass: 18000.0, pads: [
         ("kick-punch", 0.0, 0.0, 0.63),
         ("rim", 0.0, -0.2, 0.44),
@@ -303,10 +303,69 @@ priv const KITS: [Kit; 16] = [
         ("bongo-high", 0.0, -0.35, 1.0),
         ("agogo", 0.0, -0.35, 0.51),
     ] },
+    Kit { name: "Conga and bongos", low_pass: 17500.0, pads: [
+        ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("conga-open", 0.0, 0.0, 0.93), ("conga-slap", 0.0, 0.1, 0.86),
+        ("conga-mute", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("macho", 0.0, 0.18, 0.99),
+        ("caxixi-soft", 0.0, -0.2, 0.35), ("bongo-tap", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("conga-slap-strong", 0.0, -0.08, 1.0),
+        ("macho-strong", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
+    ] },
+    Kit { name: "Djembe and dunun", low_pass: 17750.0, pads: [
+        ("djembe-bass", 0.0, 0.0, 1.0), ("slit", 0.0, -0.12, 0.44), ("djembe-tone", 0.0, 0.0, 0.83), ("djembe-slap", 0.0, 0.1, 0.77),
+        ("kpanlogo", 0.0, -0.08, 0.71), ("dunun", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("djembe-bass-soft", 0.0, 0.18, 0.89),
+        ("axatse-pa-soft", 0.0, -0.2, 0.31), ("djembe-tone-strong", 0.0, 0.12, 0.9), ("shekere", 0.0, -0.21, 0.51), ("djembe-slap-strong", 0.0, -0.08, 0.92),
+        ("kpanlogo-strong", 0.0, -0.2, 0.93), ("gankogui-low", 0.0, 0.23, 0.65), ("gankogui-high", 0.0, -0.28, 0.95), ("slit-strong", 0.0, 0.18, 0.47),
+    ] },
+    Kit { name: "Darbuka and riq", low_pass: 18000.0, pads: [
+        ("darbuka-dum", 0.0, 0.0, 1.0), ("darbuka-ka", 0.0, -0.12, 0.44), ("darbuka-tek", 0.0, 0.0, 0.83), ("riq-tak", 0.0, 0.1, 0.77),
+        ("riq-dum", 0.0, -0.08, 0.71), ("bendir-dum", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("darbuka-dum-soft", 0.0, 0.18, 0.89),
+        ("riq-jingles-soft", 0.0, -0.2, 0.31), ("darbuka-tek-strong", 0.0, 0.12, 0.9), ("shekere", 0.0, -0.21, 0.51), ("darbuka-ka-strong", 0.0, -0.08, 0.92),
+        ("riq-tak-strong", 0.0, -0.2, 0.93), ("riq-jingles-strong", 0.0, 0.23, 0.65), ("bendir-edge", 0.0, -0.28, 0.95), ("daf", 0.0, 0.18, 0.47),
+    ] },
+    Kit { name: "Bendir and daf", low_pass: 18250.0, pads: [
+        ("bendir-dum", 0.0, 0.0, 1.0), ("bendir-edge", 0.0, -0.12, 0.49), ("daf", 0.0, 0.0, 0.93), ("riq-tak", 0.0, 0.1, 0.86),
+        ("riq-dum", 0.0, -0.08, 0.79), ("darbuka-dum", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("bendir-dum-soft", 0.0, 0.18, 0.99),
+        ("riq-jingles-soft", 0.0, -0.2, 0.35), ("bendir-edge-strong", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("darbuka-tek", 0.0, -0.08, 1.0),
+        ("darbuka-ka", 0.0, -0.2, 1.0), ("riq-jingles-strong", 0.0, 0.23, 0.72), ("daf-strong", 0.0, -0.28, 1.0), ("slit", 0.0, 0.18, 0.52),
+    ] },
+    Kit { name: "Tabla pair", low_pass: 18500.0, pads: [
+        ("tabla-ge", 0.0, 0.0, 1.0), ("tabla-ka", 0.0, -0.12, 0.44), ("tabla-na", 0.0, 0.0, 0.83), ("tabla-tin", 0.0, 0.1, 0.77),
+        ("tabla-ti", 0.0, -0.08, 0.71), ("tabla-dha", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("tabla-dhin", 0.0, 0.18, 0.89),
+        ("axatse-pa-soft", 0.0, -0.2, 0.31), ("tabla-ge-strong", 0.0, 0.12, 0.9), ("caxixi", 0.0, -0.21, 0.51), ("tabla-na-strong", 0.0, -0.08, 0.92),
+        ("tabla-tin-strong", 0.0, -0.2, 0.93), ("tabla-ti-strong", 0.0, 0.23, 0.65), ("tabla-ka-strong", 0.0, -0.28, 0.95), ("slit", 0.0, 0.18, 0.47),
+    ] },
+    Kit { name: "Gankogui and axatse", low_pass: 18750.0, pads: [
+        ("kpanlogo", 0.0, 0.0, 1.0), ("slit", 0.0, -0.12, 0.49), ("gankogui-high", 0.0, 0.0, 0.93), ("gankogui-low", 0.0, 0.1, 0.86),
+        ("axatse-pa", 0.0, -0.08, 0.79), ("dunun", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("djembe-bass", 0.0, 0.18, 0.99),
+        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("djembe-tone", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("djembe-slap", 0.0, -0.08, 1.0),
+        ("kpanlogo-strong", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
+    ] },
+    Kit { name: "Agogô and caxixi", low_pass: 19000.0, pads: [
+        ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("agogo-big", 0.0, 0.0, 0.93), ("agogo-small", 0.0, 0.1, 0.86),
+        ("claves-hollow", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("caxixi", 0.0, -0.21, 0.43), ("conga-open", 0.0, 0.18, 0.99),
+        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("conga-mute", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
+        ("conga-slap", 0.0, -0.2, 1.0), ("campana", 0.0, 0.23, 0.72), ("macho", 0.0, -0.28, 1.0), ("slit", 0.0, 0.18, 0.52),
+    ] },
+    Kit { name: "Claves and wood", low_pass: 19250.0, pads: [
+        ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("claves-hollow", 0.0, 0.0, 0.93), ("slit", 0.0, 0.1, 0.86),
+        ("conga-mute", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("conga-open", 0.0, 0.18, 0.99),
+        ("caxixi-soft", 0.0, -0.2, 0.35), ("macho", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
+        ("conga-slap", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
+    ] },
 ]
 
 // What the pads call the sounds. Only a few letters fit on a pad.
-priv const PAD_NAMES: [(str, str); 27] = [
+priv const PAD_NAMES: [(str, str); 67] = [
+    ("conga-bass", "Conga"), ("conga-open", "Open"), ("conga-slap", "Slap"), ("conga-mute", "Mute"),
+    ("macho", "Macho"), ("hembra", "Hembra"), ("bongo-tap", "Bongo"), ("djembe-bass", "Bass"),
+    ("djembe-tone", "Tone"), ("djembe-slap", "Slap"), ("dunun", "Dunun"), ("kpanlogo", "Kpan"),
+    ("darbuka-dum", "Dum"), ("darbuka-tek", "Tek"), ("darbuka-ka", "Ka"), ("riq-dum", "Riq dum"),
+    ("riq-tak", "Riq tak"), ("riq-jingles", "Jingle"), ("bendir-dum", "Bendir"), ("bendir-edge", "Edge"),
+    ("daf", "Daf"), ("tabla-ge", "Ge"), ("tabla-na", "Na"), ("tabla-tin", "Tin"),
+    ("tabla-ti", "Ti"), ("tabla-ka", "Ka"), ("tabla-dha", "Dha"), ("tabla-dhin", "Dhin"),
+    ("claves-rose", "Claves"), ("claves-hollow", "Hollow"), ("slit", "Slit"), ("agogo-big", "Agogo"),
+    ("agogo-small", "Agogo"), ("gankogui-low", "Low"), ("gankogui-high", "High"), ("campana", "Campana"),
+    ("axatse-pa", "Down"), ("axatse-ti", "Up"), ("shekere", "Shekere"), ("caxixi", "Caxixi"),
+
     ("kick-", "Kick"), ("snare-brush", "Brush"), ("snare-sweep", "Sweep"), ("snare-", "Snare"), ("clap-", "Clap"), ("snap", "Snap")
     ("hat-pedal", "Foot"), ("hat-live-foot", "Foot"), ("hat-open", "Open"), ("hat-air-open", "Open"), ("hat-steel-open", "Open")
     ("hat-live-open", "Open"), ("hat-dust-open", "Open"), ("hat-tight-open", "Open"), ("hat-", "Hat"), ("tom-", "Tom")
@@ -334,7 +393,7 @@ pub fn kit_value(kit: u32, index: u32) -> f64 {
         6 => level
         7 => KITS[kit.to_u64()].low_pass
         // The hats cut each other off, and a kick the one before it.
-        9 => if id.starts_with("hat-") { 1.0 } else { 0.0 }
+        9 => if id.starts_with("hat-") || (kit >= 16 && (pad == 6 || pad == 10)) { 1.0 } else { 0.0 }
         10 => if pad == 0 { 1.0 } else { 0.0 }
         _ => PAD_SETTINGS[control.to_u64()].default
     }
