@@ -1445,6 +1445,8 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
   inTurn: (run) => new Promise((resolve) => enqueue(() => run().finally(resolve))),
   report: show,
 }), 'stop', 'onEvent', 'problem')
+// The driver and the pair of outputs that the second output knows of. `sendDriver` may run while the page still starts.
+let driverSeen = ''
 const soundDriver = createSoundDriver({
   audio, settings, system: detectSystem(), onChange: sendDriver,
   trouble: (text) => trouble('driver', text), busy: () => songPlaying || !!take,
@@ -3035,8 +3037,6 @@ function sendSecond({ names, chosen, whole }) {
   ui.wake()
 }
 
-// The driver and the pair of outputs that the second output knows of.
-let driverSeen = ''
 function sendDriver({ names, chosen, words, runs }) {
   const seen = runs ? `${chosen} ${runs.numbers[6]}` : ''
   if (seen !== driverSeen) {
