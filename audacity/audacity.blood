@@ -1,0 +1,303 @@
+/// Reads Audacity projects: the text of an `.aup` file, or the document inside an `.aup3` file. The host fetches the audio.
+///
+/// Written from published descriptions of the two formats, not from Audacity's code.
+namespace audacity
+
+/// Largest document accepted, in bytes.
+pub const MAX_BYTES: u64 = 67108864
+/// Most recordings of a project. With more clips than this, the clips of a track share one.
+pub const MAX_SOUNDS: u64 = 1000
+/// Most points of a level line.
+pub const MAX_LINE: u64 = 32
+priv const MAX_TRACKS: u64 = 256
+priv const MAX_CLIPS: u64 = 10000
+priv const MAX_PIECES: u64 = 200000
+priv const MAX_POINTS: u64 = 200000
+priv const MAX_LABELS: u64 = 1000
+// As 32-bit numbers this is 8 GB, more than a browser gives to a page.
+priv const MAX_FRAMES: f64 = 2147483648.0
+priv const MAX_SECONDS: f64 = 1000000.0
+
+/// Why the project could not be read, a sentence for the user.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+/// A project. All times are in seconds.
+pub struct Project {
+    pub bpm: f64 = 120.0
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    /// The folder with the audio of an `.aup` file.
+    pub folder: str = ""
+    pub tracks: Vec<Track> = []
+    pub sounds: Vec<Sound> = []
+    /// Where labels begin, in order and no two at the same time.
+    pub labels: Vec<Label> = []
+    /// What stays behind, each a short text for the user.
+    pub left_out: Vec<str> = []
+}
+
+/// A mono or stereo track.
+pub struct Track {
+    pub name: str = ""
+    pub gain: f64 = 1.0
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    pub clips: Vec<Clip> = []
+}
+
+/// A clip. `offset` and `dur` count in its recording, and `stretch` says how many times longer that plays.
+pub struct Clip {
+    pub name: str = ""
+    pub sound: u64 = 0
+    pub start: f64 = 0.0
+    pub offset: f64 = 0.0
+    pub dur: f64 = 0.0
+    pub stretch: f64 = 1.0
+    pub cents: f64 = 0.0
+    /// Its level, in seconds of the recording. Straight from one point to the next.
+    pub line: Vec<Point> = []
+}
+
+/// A point of a level line.
+@derive(Copy, Eq, Show)
+pub struct Point { pub at: f64, pub level: f64 }
+
+/// A label, which becomes a named place.
+@derive(Eq, Show)
+pub struct Label { pub at: f64, pub name: str }
+
+/// A recording: one list of pieces for each channel, one or two.
+@derive(std.Json)
+pub struct Sound {
+    pub name: str
+    pub rate: f64
+    pub frames: u64
+    pub channels: Vec<Vec<Piece>>
+}
+
+/// A piece of a channel: a file of an `.aup` project, or a row of an `.aup3` one. Silent if it names neither.
+@derive(Eq, std.Json)
+pub struct Piece {
+    pub file: str = ""
+    pub id: u64 = 0
+    pub frames: u64 = 0
+}
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+/// Reads the text of an `.aup` file.
+pub fn read_text(data: [u8]) -> Project fails { Refused } {
+    if data.len() > MAX_BYTES { fail refuse("Its project file is too large.") }
+    let w = Work {}
+    parse(data, mut w)?
+    finish(move w)?
+}
+
+/// Reads the document of an `.aup3` file: its names, followed at once by its contents.
+pub fn read_packed(data: [u8]) -> Project fails { Refused } {
+    if data.len() > MAX_BYTES { fail refuse("Its project file is too large.") }
+    let w = Work {}
+    unpack(data, mut w)?
+    finish(move w)?
+}
+
+// An element with its attributes. Numbers of the packed form are already numbers.
+struct Element { name: str, attrs: Vec<Attr> = [] }
+struct Attr { name: str, text: str, number: Option<f64> }
+
+priv fn Element.text(e: Element, name: str) -> str {
+    for a in e.attrs { if a.name == name { return a.text.clone() } }
+    ""
+}
+
+// A number of the project. One that is missing or not finite is `other`.
+priv fn Element.number(e: Element, name: str, other: f64) -> f64 {
+    for a in e.attrs {
+        if a.name != name { continue }
+        let x = a.number ?? (std.num.parse_f64(a.text.trim()) catch { std.Malformed => other })
+        return if x.is_finite() { x } else { other }
+    }
+    other
+}
+
+priv fn Element.time(e: Element, name: str) -> f64 { std.f64.clamp(e.number(name, 0.0), -MAX_SECONDS, MAX_SECONDS) }
+
+priv fn Element.count(e: Element, name: str) -> f64 fails { Refused } {
+    let x = e.number(name, 0.0)
+    if x < 0.0 || x > MAX_FRAMES { fail refuse("Its lengths are damaged.") }
+    std.f64.floor(x)
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Project, Track, Clip, Sequence, Block, Envelope, Labels, Effects, Other }
+
+// A channel as the file has it. `linked` belongs together with the next one.
+struct Strip {
+    name: str, linked: bool, gain: f64, pan: f64, mute: bool, solo: bool, rate: f64, offset: f64
+    clips: Vec<Part> = []
+}
+
+// A clip of one channel.
+struct Part {
+    name: str = ""
+    offset: f64 = 0.0
+    left: f64 = 0.0
+    right: f64 = 0.0
+    stretch: f64 = 1.0
+    // The tempo of its audio, if it follows the tempo of the project.
+    follows: f64 = 0.0
+    cents: f64 = 0.0
+    frames: f64 = 0.0
+    // The pieces, each with its start.
+    pieces: Vec<Piece> = []
+    starts: Vec<f64> = []
+    points: Vec<Point> = []
+}
+
+// What is read of the project so far.
+struct Work {
+    p: Project = Project {}
+    strips: Vec<Strip> = []
+    open: Vec<Kind> = []
+    clips: u64 = 0
+    pieces: u64 = 0
+    points: u64 = 0
+    ranges: u64 = 0
+    linked: u64 = 0
+    seen: bool = false
+}
+
+priv fn Work.leave_out(mut w: Work, text: str) { if !w.p.left_out.contains(text) && w.p.left_out.len() < 200 { w.p.left_out.push(text.clone()) } }
+
+priv fn Work.part(mut w: Work, x: Part) fails { Refused } {
+    w.clips += 1
+    if w.clips > 2 * MAX_CLIPS { fail refuse("It has more clips than a song can hold.") }
+    w.strips[w.strips.len() - 1].clips.push(move x.clone())
+}
+
+// Opens an element. Its children come before `close`.
+fn Work.start(mut w: Work, e: Element) fails { Refused } {
+    let above = if w.open.is_empty() { Kind.Other } else { w.open[w.open.len() - 1] }
+    if w.open.is_empty() {
+        if e.name != "project" && e.name != "audacityproject" || w.seen { fail refuse("It is not an Audacity project.") }
+        w.seen = true
+        let bpm = e.number("time_signature_tempo", 120.0)
+        if bpm > 0.0 { w.p.bpm = bpm }
+        w.p.numerator = std.f64.clamp(e.number("time_signature_upper", 4.0), 1.0, 256.0).to_u32()
+        w.p.denominator = std.f64.clamp(e.number("time_signature_lower", 4.0), 1.0, 256.0).to_u32()
+        w.p.folder = e.text("projname")
+        w.open.push(.Project)
+        return
+    }
+    let kind = match e.name {
+        "wavetrack" if above == .Project => {
+            if w.strips.len() >= 2 * MAX_TRACKS { fail refuse("It has more tracks than a song can hold.") }
+            let rate = e.number("rate", 44100.0)
+            if rate < 1.0 || rate > 1000000.0 { fail refuse("The sample rate of a track is damaged.") }
+            w.strips.push(Strip {
+                name: e.text("name"), linked: e.number("linked", 0.0) > 0.0, gain: std.f64.max(e.number("gain", 1.0), 0.0), pan: std.f64.clamp(e.number("pan", 0.0), -1.0, 1.0)
+                mute: e.number("mute", 0.0) != 0.0, solo: e.number("solo", 0.0) != 0.0, rate, offset: e.time("offset")
+            })
+            Kind.Track
+        }
+        "waveclip" if above == .Track => {
+            let own = e.number("rawAudioTempo", 0.0)
+            let now = e.number("clipTempo", 0.0)
+            let ratio = e.number("clipStretchRatio", 1.0)
+            if ratio <= 0.0 { ratio = 1.0 }
+            let matches = e.number("clipStretchToMatchTempo", 0.0) != 0.0 || e.text("clipStretchToMatchTempo") == "true"
+            if own > 0.0 && now > 0.0 { ratio *= own / now }
+            w.part(Part {
+                name: e.text("name"), offset: e.time("offset"), left: std.f64.max(e.time("trimLeft"), 0.0), right: std.f64.max(e.time("trimRight"), 0.0)
+                stretch: ratio, follows: if matches && own > 0.0 && now <= 0.0 { own } else { 0.0 }, cents: e.number("centShift", 0.0)
+            })?
+            Kind.Clip
+        }
+        "sequence" if above == .Clip || above == .Track => {
+            // Audacity 1.2 has no clips.
+            if above == .Track { w.part(Part { offset: w.strips[w.strips.len() - 1].offset })? }
+            let k = w.strips.len() - 1
+            let last = w.strips[k].clips.len() - 1
+            w.strips[k].clips[last].frames = e.count("numsamples")?
+            Kind.Sequence
+        }
+        "waveblock" if above == .Sequence => {
+            w.pieces += 1
+            if w.pieces > MAX_PIECES { fail refuse("It has more pieces of audio than Bloodline can take.") }
+            let id = e.number("blockid", 0.0)
+            w.piece(Piece { id: if id >= 1.0 && id < 9.0e15 { id.to_u64() } else { 0u64 } }, e.count("start")?)
+            Kind.Block
+        }
+        "simpleblockfile" if above == .Block => {
+            let file = e.text("filename")
+            if file.is_empty() || file.len() > 255 { fail refuse("The name of a piece of audio is damaged.") }
+            w.name_piece(file)
+            Kind.Other
+        }
+        "pcmaliasblockfile" | "odpcmaliasblockfile" if above == .Block => { w.linked += 1; Kind.Other }
+        "oddecodeblockfile" if above == .Block => { w.linked += 1; Kind.Other }
+        "legacyblockfile" if above == .Block => fail refuse("It is of Audacity 1.1 or older. Save it with Audacity 2 first.")
+        "envelope" if above == .Clip || above == .Track => Kind.Envelope
+        "controlpoint" if above == .Envelope => {
+            w.points += 1
+            if w.points > MAX_POINTS { fail refuse("It has more envelope points than Bloodline can take.") }
+            let k = w.strips.len() - 1
+            // In version 1.2 the line may stand before the audio.
+            if w.strips[k].clips.is_empty() { w.leave_out("A level line without audio.") } else {
+                let last = w.strips[k].clips.len() - 1
+                w.strips[k].clips[last].points.push(Point { at: e.time("t"), level: std.f64.clamp(e.number("val", 1.0), 0.0, 2.0) })
+            }
+            Kind.Other
+        }
+        "labeltrack" if above == .Project => Kind.Labels
+        "label" if above == .Labels => {
+            if w.p.labels.len() < 10 * MAX_LABELS { w.p.labels.push(Label { at: e.time("t"), name: e.text("title") }) }
+            if e.number("t1", 0.0) > e.number("t", 0.0) { w.ranges += 1 }
+            Kind.Other
+        }
+        "timetrack" if above == .Project => { w.leave_out("The time track, which changes the speed."); Kind.Other }
+        "notetrack" if above == .Project => {
+            let name = e.text("name")
+            w.leave_out("The notes of ${if name.is_empty() { "a MIDI track" } else { name }}. Export them from Audacity as MIDI.")
+            Kind.Other
+        }
+        "effects" if above == .Project || above == .Track => Kind.Effects
+        "effect" if above == .Effects => {
+            let on = if w.open.len() == 2 { "the whole project" } else { track_name(w.strips[w.strips.len() - 1].name, w.strips.len() - 1) }
+            w.leave_out("The live effect ${effect_name(e.text("id"))} on $on.")
+            Kind.Other
+        }
+        // Also clips within clips, which are what a cut left behind.
+        _ => Kind.Other
+    }
+    w.open.push(kind)
+}
+
+fn Work.close(mut w: Work) { w.open.truncate(std.num.max(w.open.len(), 1) - 1) }
+
+priv fn Work.piece(mut w: Work, x: Piece, start: f64) {
+    let k = w.strips.len() - 1
+    let last = w.strips[k].clips.len() - 1
+    w.strips[k].clips[last].pieces.push(x.clone())
+    w.strips[k].clips[last].starts.push(start)
+}
+
+priv fn Work.name_piece(mut w: Work, file: str) {
+    let k = w.strips.len() - 1
+    let last = w.strips[k].clips.len() - 1
+    let n = w.strips[k].clips[last].pieces.len() - 1
+    w.strips[k].clips[last].pieces[n].file = file.clone()
+}
+
+// "Effect_Audacity_Audacity_Reverb_Built-in Effect: Reverb" is called Reverb.
+priv fn effect_name(id: str) -> str {
+    let parts = [p.clone() for p in id.split(": ")]
+    if parts.len() > 1 { return parts[parts.len() - 1].clone() }
+    let words = [p.clone() for p in id.split("_")]
+    if words.len() > 3 && !words[3].is_empty() { words[3].clone() } else if id.is_empty() { "without a name" } else { id.clone() }
+}
+
+/// The name of a track, or its number.
+pub fn track_name(name: str, k: u64) -> str { if name.trim().is_empty() { "Track ${k + 1}" } else { name.clone() } }

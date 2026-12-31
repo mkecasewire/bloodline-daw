@@ -1,0 +1,411 @@
+/// The files of Guitar Pro 3, 4 and 5: little-endian numbers and texts one after the other, without an index. One wrong
+/// length would shift everything after it, so every value is read even if nothing here uses it.
+namespace guitarpro
+
+priv struct Reader {
+    data: Vec<u8>
+    at: u64
+    major: u32
+    // Guitar Pro 5.10 stores more than 5.00.
+    later: bool
+    // Notes, turns and changes so far.
+    stored: u64 = 0
+}
+
+// A channel as the mixer of the file has it.
+@derive(Copy)
+priv struct Channel { program: u8, volume: u8, pan: u8 }
+
+// What a track needs to turn frets into keys.
+priv struct Neck { tuning: Vec<i32>, capo: i32, drums: bool, frets: Vec<i32> }
+
+priv fn Reader.skip(mut r: Reader, n: u64) fails { Refused } {
+    let left = r.data.len() - r.at
+    if n > left { fail damaged() }
+    r.at += n
+}
+
+priv fn Reader.store(mut r: Reader, n: u64) fails { Refused } {
+    r.stored += n
+    if r.stored > MAX_STORED { fail refuse("There are too many notes and changes in this file.") }
+}
+
+priv fn Reader.byte(mut r: Reader) -> u32 fails { Refused } {
+    r.skip(1)?
+    r.data[r.at - 1].to_u32()
+}
+
+priv fn Reader.signed(mut r: Reader) -> i32 fails { Refused } {
+    let b = r.byte()?.to_i32()
+    if b > 127 { b - 256 } else { b }
+}
+
+priv fn Reader.int(mut r: Reader) -> i32 fails { Refused } {
+    r.skip(4)?
+    let n = std.bytes.load_u32_le(r.data, r.at - 4).to_i64()
+    (if n > 0x7fffffff { n - 0x100000000 } else { n }).to_i32()
+}
+
+// A number that must lie within limits.
+priv fn Reader.count(mut r: Reader, most: u64) -> u64 fails { Refused } {
+    let n = r.int()?
+    if n < 0 || n.to_u64() > most { fail damaged() }
+    n.to_u64()
+}
+
+// The text of older files is in the character set of Western Windows.
+priv fn text_of(bytes: [u8]) -> str {
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(s) { return s.clone() }
+    let out: Vec<u8> = []
+    for b in bytes {
+        if b < 128 { out.push(b) } else {
+            out.push(0xC0 | (b >> 6))
+            out.push(0x80 | (b & 63))
+        }
+    }
+    std.text.from_utf8(out) catch { std.Malformed => "" }
+}
+
+// One byte with the length, then `size` bytes, or as many as the length says for 0.
+priv fn Reader.short_text(mut r: Reader, size: u64) -> str fails { Refused } {
+    let n = r.byte()?.to_u64()
+    let whole = if size == 0 { n } else { size }
+    r.skip(whole)?
+    let from = r.at - whole
+    text_of(r.data[from..from + std.num.min(n, whole)])
+}
+
+// A number that counts the length byte too, then a short text.
+priv fn Reader.text(mut r: Reader) -> str fails { Refused } {
+    let n = r.count(MAX_BYTES)?
+    r.short_text(if n == 0 { 0 } else { n - 1 })?
+}
+
+priv fn Reader.long_text(mut r: Reader) -> str fails { Refused } {
+    let n = r.count(MAX_BYTES)?
+    r.skip(n)?
+    text_of(r.data[r.at - n..r.at])
+}
+
+priv fn read_binary(data: [u8]) -> Score fails { Refused } {
+    let r = Reader { data: Vec.from_fn(data.len()) { i => data[i] }, at: 0, major: 0, later: false }
+    let name = r.short_text(30)?
+    if !name.starts_with("FICHIER GUITAR") { fail refuse("This is not a Guitar Pro file.") }
+    if name.len() < 4 { fail damaged() }
+    let digits = std.bytes.of_str(name)
+    let (major, minor) = (digits[digits.len() - 4], digits[digits.len() - 2])
+    if major < '3' || major > '5' { fail refuse("Only files of Guitar Pro 3 and later can be read.") }
+    r.major = (major - '0').to_u32()
+    r.later = r.major == 5 && minor >= '1'
+    let score = Score {}
+
+    for _ in 0..if r.major == 5 { 9u64 } else { 8 } { let _ = r.text()? }
+    for _ in 0..r.count(10_000)? { let _ = r.text()? }
+    if r.major < 5 { score.swing = r.byte()? != 0 }
+    if r.major > 3 {
+        let _ = r.int()?
+        for _ in 0..5u64 {
+            let _ = r.int()?
+            let line = r.long_text()?
+            if !line.trim().is_empty() { score.lyrics.push("${line.trim()}\n") }
+        }
+    }
+    if r.major == 5 {
+        // The sound of the whole mix, then the page.
+        r.skip(if r.later { 49 } else { 30 })?
+        for _ in 0..11u64 { let _ = r.text()? }
+    }
+    let bpm = r.int()?
+    if r.later { r.skip(1)? }
+    r.skip(if r.major == 3 { 4 } else { 5 })?
+    if bpm > 0 && bpm < 1000 { score.paces.push(Pace { bar: 0, at: 0.0, bpm: bpm.to_f64() }) }
+    let channels: Vec<Channel> = []
+    for _ in 0..64u64 {
+        let program = std.num.clamp(r.int()?, 0, 127).to_u8()
+        let volume = r.byte()?
+        let pan = r.byte()?
+        r.skip(6)?
+        channels.push(Channel { program, volume: level(volume.to_i32()), pan: level(pan.to_i32()) })
+    }
+    if r.major == 5 {
+        for _ in 0..19u64 { if r.byte()? + r.byte()? * 256 != 0xffff { score.jumps = true } }
+        r.skip(4)?
+    }
+    let bars = r.count(MAX_BARS)?
+    let parts = r.count(MAX_PARTS)?
+    if bars == 0 || parts == 0 { fail refuse("There are no bars or tracks in this file.") }
+    for i in 0..bars { r.bar(mut score, i)? }
+    let necks: Vec<Neck> = []
+    for i in 0..parts { r.track(mut score, mut necks, channels, i)? }
+    if r.major == 5 { r.skip(if r.later { 1 } else { 2 })? }
+    for i in 0..bars {
+        for p in 0..parts {
+            score.parts[p].bars.push([])
+            for _ in 0..if r.major == 5 { 2u64 } else { 1 } {
+                let at: f64 = 0.0
+                for _ in 0..r.count(4096)? { r.beat(mut score, mut necks[p], p, i, mut at)? }
+            }
+            // How the line breaks. Some files leave out the last one.
+            if r.major == 5 && r.at < r.data.len() { r.skip(1)? }
+        }
+    }
+    score
+}
+
+// Volume and pan go from 0 to 16.
+priv fn level(x: i32) -> u8 { std.num.clamp(x * 8, 0, 127).to_u8() }
+
+priv fn Reader.bar(mut r: Reader, mut score: Score, i: u64) fails { Refused } {
+    if r.major == 5 && i > 0 { r.skip(1)? }
+    let flags = r.byte()?
+    let b = Bar {}
+    if i > 0 { b.numerator = score.bars[i - 1].numerator; b.denominator = score.bars[i - 1].denominator }
+    if flags & 1 != 0 { b.numerator = r.byte()? }
+    if flags & 2 != 0 { b.denominator = r.byte()? }
+    if !b.valid() { fail damaged() }
+    b.open = flags & 4 != 0
+    // Older files count how often the music goes back.
+    if flags & 8 != 0 { b.plays = r.byte()? + if r.major == 5 { 0 } else { 1 } }
+    if r.major < 5 && flags & 16 != 0 { b.endings = older_ending(score.bars, r.byte()?) }
+    if flags & 32 != 0 { b.part = r.text()?.trim().clone(); r.skip(4)? }
+    if flags & 64 != 0 { r.skip(2)? }
+    if r.major == 5 {
+        if flags & 3 != 0 { r.skip(4)? }
+        b.endings = r.byte()?
+        if r.byte()? != 0 { score.swing = true }
+    }
+    score.bars.push(move b)
+}
+
+// An older file gives the number of the last round an ending is for: all up to it that no ending before it has.
+priv fn older_ending(bars: [Bar], number: u32) -> u32 {
+    let taken: u32 = 0
+    let i = bars.len()
+    while i > 0 {
+        i -= 1
+        taken = taken | bars[i].endings
+        if bars[i].open { break }
+    }
+    let all = (1u32 << std.num.min(number, 31)) - 1
+    all & (all ^ taken)
+}
+
+priv fn Reader.track(mut r: Reader, mut score: Score, mut necks: Vec<Neck>, channels: [Channel], i: u64) fails { Refused } {
+    if r.major == 5 && (i == 0 || !r.later) { r.skip(1)? }
+    let flags = r.byte()?
+    let name = r.short_text(40)?
+    let strings = r.count(7)?
+    let tuning: Vec<i32> = []
+    for k in 0..7u64 { let key = r.int()?; if k < strings { tuning.push(key) } }
+    let port = r.int()?.to_i64()
+    let channel = r.int()?.to_i64()
+    r.skip(8)?
+    let capo = r.int()?
+    r.skip(4)?
+    if r.major == 5 {
+        r.skip(if r.later { 49 } else { 44 })?
+        if r.later { let _ = r.text()?; let _ = r.text()? }
+    }
+    if capo < 0 || capo > 60 || tuning.any({ x => x < 0 || x > 127 }) { fail damaged() }
+    let drums = flags & 1 != 0 || channel == 10
+    let place = (port - 1) * 16 + channel - 1
+    let c = if place >= 0 && place < 64 { channels[place.to_u64()] } else { Channel { program: 25, volume: 100, pan: 64 } }
+    necks.push(Neck { tuning, capo: if drums { 0 } else { capo }, drums, frets: Vec.filled(7, 0i32) })
+    score.parts.push(Part { name: name.trim().clone(), program: if drums { 0 } else { c.program }, drums, volume: c.volume, pan: c.pan })
+}
+
+priv fn tuplet_part(n: i32) -> f64 fails { Refused } {
+    match n {
+        3 => 2.0 / 3.0
+        5 => 4.0 / 5.0
+        6 => 4.0 / 6.0
+        7 => 4.0 / 7.0
+        9 => 8.0 / 9.0
+        10 => 8.0 / 10.0
+        11 => 8.0 / 11.0
+        12 => 8.0 / 12.0
+        13 => 8.0 / 13.0
+        0 | 1 => 1.0
+        _ => fail damaged()
+    }
+}
+
+priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar: u64, mut at: f64) fails { Refused } {
+    let flags = r.byte()?
+    let status = if flags & 64 != 0 { r.byte()? } else { 1 }
+    let value = r.signed()?
+    if value < -2 || value > 6 { fail damaged() }
+    let length = value_beats(value)
+    if flags & 1 != 0 { length *= 1.5 }
+    if flags & 32 != 0 { length *= tuplet_part(r.int()?)? }
+    if flags & 2 != 0 { r.chord()? }
+    if flags & 4 != 0 { let _ = r.text()? }
+    let whammy: Vec<Turn> = []
+    let vibrato = false
+    if flags & 8 != 0 { r.beat_effects(mut whammy, mut vibrato)? }
+    if flags & 16 != 0 { r.mix_change(mut score, p, bar, at)? }
+    let strings = r.byte()?
+    let first = score.parts[p].bars[bar].len()
+    for k in 0..7u64 {
+        if (strings >> (6 - k).to_u32()) & 1 == 0 { continue }
+        r.note(mut score, mut neck, p, bar, k, at, length)?
+    }
+    // The bar of the guitar moves all strings; a note's own bend goes first.
+    if !whammy.is_empty() {
+        let from = score.parts[p].points.len()
+        score.parts[p].points.append_copy(whammy)
+        for k in first..score.parts[p].bars[bar].len() { if score.parts[p].bars[bar][k].bends == 0 { score.parts[p].bars[bar][k].bend = from; score.parts[p].bars[bar][k].bends = whammy.len() } }
+    }
+    if vibrato { for k in first..score.parts[p].bars[bar].len() { score.parts[p].bars[bar][k].vibrato = true } }
+    if r.major == 5 {
+        let _ = r.byte()?
+        if r.byte()? & 8 != 0 { r.skip(1)? }
+    }
+    // An empty place takes no time.
+    if status != 0 { at += length }
+}
+
+priv fn Reader.chord(mut r: Reader) fails { Refused } {
+    let newer = r.byte()? & 1 != 0 || r.major == 5
+    if !newer {
+        let _ = r.text()?
+        if r.int()? != 0 { r.skip(24)? }
+    } else if r.major == 3 {
+        r.skip(25)?
+        let _ = r.short_text(34)?
+        r.skip(4 + 24 + 36)?
+    } else {
+        r.skip(16)?
+        let _ = r.short_text(21)?
+        r.skip(4 + 4 + 28 + 32)?
+    }
+}
+
+priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool) fails { Refused } {
+    let flags = r.byte()?
+    let more = if r.major > 3 { r.byte()? } else { 0 }
+    vibrato = flags & 3 != 0
+    if flags & 32 != 0 {
+        let kind = r.byte()?
+        if r.major == 3 {
+            // A dip of the bar by so much, or how the string is hit.
+            let depth = r.int()?
+            if kind == 0 { whammy = [Turn { at: 0.0, value: 0.0 }, Turn { at: 0.5, value: semitones(depth) * -1.0 }, Turn { at: 1.0, value: 0.0 }] }
+        }
+    }
+    if more & 4 != 0 { whammy = r.bend()? }
+    if flags & 64 != 0 { r.skip(2)? }
+    if more & 2 != 0 { r.skip(1)? }
+}
+
+// 100 stands for a whole tone.
+priv fn semitones(value: i32) -> f64 { std.f64.clamp(value.to_f64() / 50.0, -BEND_RANGE, BEND_RANGE) }
+
+priv fn Reader.bend(mut r: Reader) -> Vec<Turn> fails { Refused } {
+    r.skip(5)?
+    let out: Vec<Turn> = []
+    let n = r.count(1000)?
+    r.store(n)?
+    for _ in 0..n {
+        let at = std.f64.clamp(r.int()?.to_f64() / 60.0, if out.is_empty() { 0.0 } else { out[out.len() - 1].at }, 1.0)
+        out.push(Turn { at, value: semitones(r.int()?) })
+        r.skip(1)?
+    }
+    out
+}
+
+priv fn Reader.mix_change(mut r: Reader, mut score: Score, p: u64, bar: u64, at: f64) fails { Refused } {
+    r.store(1)?
+    let program = r.signed()?
+    if r.major == 5 { r.skip(16)? }
+    let volume = r.signed()?
+    let pan = r.signed()?
+    let timed: u64 = 0
+    if volume >= 0 { timed += 1 }
+    if pan >= 0 { timed += 1 }
+    for _ in 0..4u64 { if r.signed()? >= 0 { timed += 1 } }
+    if r.major == 5 { let _ = r.text()? }
+    let bpm = r.int()?
+    // How long each change takes; here they all jump.
+    r.skip(timed)?
+    if bpm >= 0 { r.skip(if r.later { 2 } else { 1 })? }
+    if r.major > 3 { r.skip(1)? }
+    if r.major == 5 { r.skip(1)? }
+    if r.later { let _ = r.text()?; let _ = r.text()? }
+    if bpm > 0 && bpm < 1000 { score.paces.push(Pace { bar, at, bpm: bpm.to_f64() }) }
+    if program >= 0 && !score.parts[p].drums { score.parts[p].moves.push(Move { bar, at, number: PROGRAM, value: program.to_u8() }) }
+    if volume >= 0 { score.parts[p].moves.push(Move { bar, at, number: 7, value: level(volume) }) }
+    if pan >= 0 { score.parts[p].moves.push(Move { bar, at, number: 10, value: level(pan) }) }
+}
+
+// ppp is 1 and fff is 8.
+priv fn loudness(dynamic: i32) -> f64 { std.f64.clamp(15.0 + (dynamic - 1).to_f64() * 16.0, 15.0, 127.0) }
+
+priv fn Reader.note(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar: u64, string: u64, at: f64, long: f64) fails { Refused } {
+    r.store(1)?
+    let flags = r.byte()?
+    let kind = if flags & 32 != 0 { r.byte()? } else { 1 }
+    if r.major < 5 && flags & 1 != 0 { r.skip(2)? }
+    let x = Hit { at, length: long, string, key: 0 }
+    if flags & 16 != 0 { x.velocity = loudness(r.signed()?) }
+    let fret = if flags & 32 != 0 { r.signed()? } else { 0 }
+    if flags & 128 != 0 { r.skip(2)? }
+    if r.major == 5 {
+        if flags & 1 != 0 { r.skip(8)? }
+        r.skip(1)?
+    }
+    x.tie = kind == 2
+    if x.tie { fret = neck.frets[string] } else { neck.frets[string] = fret }
+    let open = if string < neck.tuning.len() { neck.tuning[string] + neck.capo } else if neck.drums { 0 } else { fail damaged() }
+    x.key = open + fret
+    if flags & 64 != 0 { x.velocity += 12.0 }
+    if flags & 2 != 0 { x.velocity += 24.0 }
+    if flags & 4 != 0 { x.velocity *= 0.5 }
+    // A dead string only clicks.
+    if kind == 3 { x.length = std.f64.min(x.length, 0.06); x.velocity *= 0.7 }
+    if flags & 8 != 0 { r.note_effects(mut score, mut x, p, bar, open, fret)? }
+    score.parts[p].bars[bar].push(x)
+}
+
+priv fn Reader.note_effects(mut r: Reader, mut score: Score, mut x: Hit, p: u64, bar: u64, open: i32, fret: i32) fails { Refused } {
+    let flags = r.byte()?
+    let more = if r.major > 3 { r.byte()? } else { 0 }
+    x.hammer = flags & 2 != 0
+    x.ring = flags & 8 != 0
+    if r.major == 3 && flags & 4 != 0 { x.slide = SLIDE_ON }
+    if flags & 1 != 0 {
+        let turns = r.bend()?
+        x.bend = score.parts[p].points.len()
+        x.bends = turns.len()
+        score.parts[p].points.append_copy(turns)
+    }
+    if flags & 16 != 0 {
+        let before = r.signed()?
+        let dynamic = r.signed()?
+        let transition = r.byte()?
+        let value = r.byte()?
+        let how = if r.major == 5 { r.byte()? } else { 0 }
+        let long = if value == 3 { 0.25 } else if value == 2 { 1.0 / 6.0 } else { 0.125 }
+        long = std.f64.min(long, x.length / 2.0)
+        let start = if how & 2 != 0 { x.at } else { x.at - long }
+        let grace = Hit { at: start, length: if how & 1 != 0 { std.f64.min(long, 0.06) } else { long }, string: x.string, key: open + before, velocity: loudness(dynamic), hammer: transition == 3 }
+        score.parts[p].bars[bar].push(grace)
+        if how & 2 != 0 { x.at += long; x.length -= long }
+    }
+    if more & 4 != 0 { r.skip(1)?; score.quick = true }
+    if more & 8 != 0 {
+        let how = r.signed()?
+        x.slide = if r.major == 5 { (how + 256).to_u32() & 63 } else {
+            match how { -2 => SLIDE_FROM_ABOVE, -1 => SLIDE_FROM_BELOW, 1 | 2 => SLIDE_ON, 3 => SLIDE_DOWN, 4 => SLIDE_UP, _ => 0 }
+        }
+    }
+    if more & 16 != 0 {
+        let kind = r.byte()?
+        if r.major == 5 { if kind == 2 { r.skip(3)? } else if kind == 3 { r.skip(1)? } }
+        x.key = if kind == 1 { open + harmonic(fret) } else { x.key + 12 }
+    }
+    if more & 32 != 0 { r.skip(2)?; score.quick = true }
+    if more & 64 != 0 { x.vibrato = true }
+    if more & 1 != 0 { x.length *= 0.5 }
+    if more & 2 != 0 { x.length = std.f64.min(x.length * 0.5, 0.25); x.ring = false }
+}

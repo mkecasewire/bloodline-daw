@@ -1,0 +1,75 @@
+/// The envelopes beside the columns of Chip, Harmonics, Accordion and Phase synth.
+namespace app;
+
+// Every setting is on a page or in a picture once, inside the window.
+priv fn side_all_there(kind: u32, w: f64, h: f64) {
+    let r = instrument_rig(kind)
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    let found: Vec<u32> = []
+    let size = page_size(r.m, kind)
+    for page in 0..rows_of(column_settings(kind).len(), size) { for shape in 0..if kind == catalog.PHASEBEND { 3u32 } else { 1 } {
+        instrument_command(mut r.m, .Page { page })
+        instrument_command(mut r.m, .Layer { layer: shape })
+        r.redraw()
+        for i in 0..catalog.param_count(kind) {
+            let .Some(p) = catalog.param(kind, i) else { continue }
+            for (x, y, cw, ch) in r.controls(p.name) {
+                if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
+                assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H
+                if !found.contains(i) { found.push(i) }
+            }
+        }
+    } }
+    // Settings that are at rest have no slider, and a switch is called "On" or "Off".
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    for i in 0..catalog.param_count(kind) { if catalog.param(kind, i) is .Some(p) { assert found.contains(i) || setting_idle(x.to_owned(), i) || is_chosen(p) && p.max == 1.0 } }
+}
+
+test "every setting beside an envelope can be reached, in a wide and a small window" {
+    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND] {
+        side_all_there(kind, 1600.0, 900.0)
+        side_all_there(kind, 1024.0, 640.0)
+    }
+}
+
+test "the envelope of Chip replaces its four sliders, and its square moves decay and sustain in one undo step" {
+    let r = instrument_rig(catalog.CHIP)
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    for name in ["Attack", "Decay", "Sustain", "Release"] { assert r.controls(name).len() == 1 }
+    let .Some(e) = side_envelope(catalog.CHIP) else { assert false; return }
+    let tall = std.f64.min(240.0, r.m.section_room()) - NUMBERED_H - 2.0
+    let (line, _) = r.m.envelope_line(x, e, SIDE_ENVELOPE_W, tall)
+    let (ax, ay, _, _) = r.control("Attack")
+    let at = (ax + line[2].0, ay - 2.0 - tall + line[2].1)
+    let before = r.m.song.save()
+    r.drag(0, at, (at.0 - 15.0, at.1 + 20.0))
+    assert turned_to(r, catalog.CHIP_DECAY) < x.params[catalog.CHIP_DECAY.to_u64()] && turned_to(r, catalog.CHIP_SUSTAIN) < x.params[catalog.CHIP_SUSTAIN.to_u64()]
+    one_step(mut r, before)
+}
+
+test "a square of the Phase synth moves the time and the value of its step, and the volume ends at silence" {
+    let r = instrument_rig(catalog.PHASEBEND)
+    let first = catalog.PHASE_VOLUME_ENV
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let h = r.m.phase_picture_h()
+    let (line, _) = r.m.phase_line(x, first, PHASE_SHAPE_W, h)
+    assert line.len() == 8 && line[7].1 == envelope_y(0.0, h) && line[5].1 == line[6].1
+    for k in 1..8 { assert line[k].0 >= line[k - 1].0 }
+    let (left, ty, _, _) = r.control("Volume time 1")
+    let at = (left + line[2].0, ty - 4.0 - h + line[2].1)
+    let before = r.m.song.save()
+    r.drag(0, at, (at.0 + 12.0, at.1 + 15.0))
+    assert turned_to(r, first + 2) > x.params[(first + 2).to_u64()] && turned_to(r, first + 3) < x.params[(first + 3).to_u64()]
+    one_step(mut r, before)
+    // The pitch begins in the middle, and its last value can be moved.
+    r.press_button("Pitch shape")
+    let (pitch, _) = r.m.phase_line(x, catalog.PHASE_PITCH_ENV, PHASE_SHAPE_W, h)
+    assert std.f64.abs(pitch[0].1 - envelope_y(0.5, h)) < 0.001
+    r.tab_to("Pitch 6")
+    r.key(0, END_KEY)
+    assert turned_to(r, catalog.PHASE_PITCH_ENV + 11) == 24.0
+}

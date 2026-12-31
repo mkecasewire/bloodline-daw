@@ -123,6 +123,16 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
       lookLater()
     },
 
+    // Request 256 carries a device and a one-based place in My sounds. Read the
+    // choice now, before a later save can move it in the list.
+    async preset(argument, sounds, tracks) {
+      const device = argument % 2 ** 32
+      const place = Math.floor(argument / 2 ** 32)
+      const plugin = place ? sounds.preset(place - 1) : null
+      if (place && !plugin) throw Error('This sound is no longer in My sounds.')
+      await tracks.preset(device, plugin)
+    },
+
     async showCode() {
       try {
         await companion?.showCode()

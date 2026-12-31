@@ -233,6 +233,36 @@ pub fn read_dawproject(data: [u8]) -> u32 {
     0
 }
 
+/// Checks what the readers of both forms of an Audacity project return. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_audacity")
+pub fn read_audacity(data: [u8]) -> u32 {
+    let text = !data.is_empty() && data[0] == '<'
+    let p = try { if text { audacity.read_text(data)? } else { audacity.read_packed(data)? } } catch { audacity.Refused { .. } => return 2 }
+    if !time(p.bpm) || p.bpm == 0.0 || p.sounds.len() > audacity.MAX_SOUNDS { return BAD_OUTPUT }
+    for s in p.sounds {
+        if s.channels.is_empty() || s.channels.len() > 2 || !time(s.rate) { return BAD_OUTPUT + 1 }
+        for c in s.channels {
+            let frames: u64 = 0
+            for x in c { frames += x.frames }
+            if frames != s.frames { return BAD_OUTPUT + 2 }
+        }
+    }
+    for t in p.tracks {
+        if !time(t.gain) || !t.pan.is_finite() { return BAD_OUTPUT + 3 }
+        for c in t.clips {
+            if c.sound >= p.sounds.len() || !time(c.start) || !time(c.offset) || !(c.dur > 0.0) || !(c.stretch > 0.0) || !c.cents.is_finite() { return BAD_OUTPUT + 4 }
+            let s: view audacity.Sound = p.sounds[c.sound]
+            if c.offset + c.dur > s.frames.to_f64() / s.rate + 0.000001 || c.line.len() > audacity.MAX_LINE { return BAD_OUTPUT + 5 }
+            for k in 0..c.line.len() {
+                if !time(c.line[k].at) || c.line[k].at > s.frames.to_f64() / s.rate + 0.000001 || !(c.line[k].level >= 0.0 && c.line[k].level <= 2.0) { return BAD_OUTPUT + 6 }
+                if k > 0 && c.line[k].at < c.line[k - 1].at + 0.0009 { return BAD_OUTPUT + 7 }
+            }
+        }
+    }
+    for k in 1..p.labels.len() { if !(p.labels[k].at > p.labels[k - 1].at) { return BAD_OUTPUT + 8 } }
+    0
+}
+
 /// Checks that everything the LMMS reader returns is finite, in range and names what exists.
 @export("read_lmms")
 pub fn read_lmms(data: [u8]) -> u32 {
@@ -276,6 +306,25 @@ pub fn read_score(data: [u8]) -> u32 {
     if total == 0 || total > scoreread.MAX_NOTES { return BAD_OUTPUT }
     if m.song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) || m.song.markers.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
     if m.song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) || m.song.keys.any({ k => k.sharps < -7 || k.sharps > 7 }) { return BAD_OUTPUT }
+    0
+}
+
+/// Reads a Guitar Pro file, and the `score.gpif` of a newer one. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_guitarpro")
+pub fn read_guitarpro(data: [u8]) -> u32 {
+    let got = guitarpro.read(data) catch { guitarpro.Refused { .. } => return 2 }
+    let song: view midi.Song = got.song
+    let notes: u64 = 0
+    for t in song.tracks {
+        notes += t.notes.len()
+        if t.channel > 15 || t.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 }) {
+            return BAD_OUTPUT
+        }
+        if t.controls.any({ c => !time(c.beat) || c.value > 127 }) || t.bends.any({ b => !time(b.beat) || b.value > 16383 }) { return BAD_OUTPUT }
+        if t.changes.any({ p => !time(p.beat) || p.number > 127 }) { return BAD_OUTPUT }
+    }
+    if notes > guitarpro.MAX_NOTES || song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if song.markers.any({ t => !time(t.beat) }) || song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) { return BAD_OUTPUT }
     0
 }
 

@@ -1,0 +1,186 @@
+/// Tests for the drummer. What hands and feet can do is checked from the notes alone.
+namespace patterns
+
+priv const ALL: [bool; 5] = [true, true, true, true, true]
+
+// Beats, note value and accents as the app gives them, for 2/4 to 7/4, the common eighths, and odd ones with groups.
+priv const METERS: [(u32, u32, u32); 17] = [
+    (4, 4, 15), (3, 4, 7), (2, 4, 3), (5, 4, 31), (6, 4, 63), (7, 4, 127), (6, 8, 9), (7, 8, 21), (12, 8, 585), (7, 8, 41)
+    (9, 8, 73), (5, 8, 5), (3, 8, 1), (5, 16, 5), (1, 4, 1), (5, 4, 9), (16, 2, 65535),
+]
+
+priv fn bars_of(count: u32, from: f64, sign: (u32, u32, u32), bpm: f64) -> Vec<DrumBar> {
+    let long = sign.0.to_f64() * 4.0 / sign.1.to_f64()
+    [DrumBar { start: from + i.to_f64() * long, beats: sign.0, value: sign.1, strong: sign.2, bpm } for i in 0..count]
+}
+
+priv fn part_of(count: u32, seed: u64) -> DrumPart {
+    DrumPart { seed, busy: 50, loud: 75, plays: ALL, crash: true, fill: .Short, bars: bars_of(count, 0.0, METERS[0], 120.0) }
+}
+
+priv fn end_of(p: DrumPart) -> f64 {
+    let b = p.bars[p.bars.len() - 1]
+    b.start + b.beats.to_f64() * 4.0 / b.value.to_f64()
+}
+
+// Notes of a song in order. Every hit of a hand is far enough from the last but one, and every hit of a foot from the last.
+priv fn check_limbs(xs: [Note], bpm: f64) {
+    let hands: Vec<f64> = []
+    let (kick, pedal) = (-100.0f64, -100.0f64)
+    let last: [f64; 128] = [-100.0; 128]
+    for n in xs {
+        let now = n.start * 60.0 / bpm
+        let key = n.pitch.to_u64()
+        assert n.velocity > 0.0 && n.velocity <= 1.0 && n.length > 0.0 && last[key] <= n.start
+        last[key] = n.start + n.length
+        if n.pitch == 36 { assert now - kick >= 0.0999; kick = now }
+        else if n.pitch == 44 { assert now - pedal >= 0.1799; pedal = now }
+        else {
+            assert n.pitch >= 37 && n.pitch <= 51
+            if hands.len() >= 2 { assert now - hands[hands.len() - 2] >= 0.0899 }
+            hands.push(now)
+        }
+    }
+}
+
+@timeout(ms: 180000)
+test "every style can be played by two hands and two feet, at every setting, in every meter and at every tempo" {
+    let count: u64 = 0
+    for style in 0..DRUMMER_COUNT { for m in 0..METERS.len() { for seed in 0..60u64 {
+        let bpm = [58.0f64, 92.0, 120.0, 174.0, 240.0, 400.0][seed % 6]
+        let at = 0.0f64
+        let song: Vec<Note> = []
+        // Two parts with choices of their own, the second in another meter, and a bass that plays anywhere.
+        let bass = [draw(seed, 5000 + i, 256).to_f64() / 256.0 + (i / 3).to_f64() for i in 0..60u64]
+        bass.sort_by { a, b => a.cmp(b) }
+        for k in 0..2u64 {
+            let pick = draw(seed, k, 1000000)
+            let p = DrumPart {
+                seed: seed * 7 + k, busy: (pick % 5).to_u32() * 25, loud: (pick / 5 % 5).to_u32() * 25
+                plays: [pick / 25 % 4 != 0, pick / 100 % 4 != 0, pick / 400 % 4 != 0, pick / 1600 % 4 != 0, pick / 6400 % 4 != 0]
+                crash: pick % 3 != 0, fill: [Fill.None, .Short, .Long][pick / 7 % 3], bars: bars_of(9, at, METERS[(m + k * 5) % METERS.len()], bpm)
+            }
+            let human = (pick / 11 % 5).to_u32() * 25
+            let under = if seed % 2 == 0 { bass[0..0] } else { bass.view_of() }
+            let notes = drum_part(style, human, under, p)
+            assert notes == drum_part(style, human, under, p)
+            let end = end_of(p)
+            let groups: [Vec<i32>; 5] = [[36], [37, 38], [42, 44, 46], [41, 43, 45, 47, 48, 50], [49, 51]]
+            for n in notes {
+                assert n.start >= at && n.start + n.length <= end + 0.0001
+                for g in 0..5u64 { if groups[g].contains(n.pitch) { assert p.plays[g] } }
+            }
+            count += notes.len()
+            song.append_move(move notes)
+            at = end
+        }
+        check_limbs(song, bpm)
+    } } }
+    assert count > 1000000
+}
+
+// The kicks and snares of the second bar at the calmest setting, in eighths from its beginning.
+priv fn beats_of(style: u32, sign: (u32, u32, u32)) -> str {
+    let p = DrumPart { busy: 0, crash: false, fill: .None, bars: bars_of(3, 10.0, sign, 100.0), ..part_of(1, 3) }
+    let (from, to) = (p.bars[1].start, p.bars[2].start)
+    let out = ""
+    for n in drum_part(style, 0, [], p) { if n.start >= from && n.start < to && n.pitch is 36 | 38 {
+        // Leaves out what is only likely.
+        let sure = n.velocity > 0.82 * 0.85
+        if sure { out.push("${if n.pitch == 36 { "K" } else { "S" }}${((n.start - from) * 2.0).to_u32()} ") }
+    } }
+    out.trim().clone()
+}
+
+test "bars of every meter have their own beat" {
+    let rock = [beats_of(0, METERS[i]) for i in 0..13u64]
+    assert rock == ["K0 S2 K4 S6", "K0 K2 S4", "K0 S2", "K0 K2 S4 K6 S8", "K0 S2 K4 S6 K8 S10", "K0 S2 K4 S6 K8 K10 S12", "K0 S3", "K0 K2 S4", "K0 S3 K6 S9", "K0 K3 S5", "K0 K3 S6", "K0 S2", "S0"]
+    // One backbeat in a bar, in the middle.
+    assert beats_of(8, METERS[0]) == "K0 S4" && beats_of(8, METERS[5]) == "K0 S8"
+    // A kick on every quarter.
+    let floor = drum_part(2, 0, [], DrumPart { busy: 0, bars: bars_of(2, 0.0, METERS[3], 100.0), ..part_of(1, 3) })
+    assert [n.start for n in floor if n.pitch == 36] == [i.to_f64() for i in 0..10u32]
+}
+
+priv fn in_fill(xs: [Note], from: f64) -> u64 { [n for n in xs if n.start >= from && n.pitch is 38 | 41 | 45 | 47 | 50].len() }
+
+test "a fill is longer before a chorus, and the part begins with a crash and a kick" {
+    for style in 0..DRUMMER_COUNT { for seed in 0..20u64 {
+        let (short, long, none) = (part_of(4, seed), DrumPart { fill: .Long, ..part_of(4, seed) }, DrumPart { fill: .None, crash: false, ..part_of(4, seed) })
+        let (a, b, c) = (drum_part(style, 0, [], short), drum_part(style, 0, [], long), drum_part(style, 0, [], none))
+        assert [n for n in a if n.start < 13.5] == [n for n in b if n.start < 13.5]
+        // The lead hand leaves for the length of the fill: one beat, or two.
+        for (xs, from) in [(a.view_of(), 15.0f64), (b.view_of(), 14.0)] {
+            assert !xs.any({ n => n.start >= from && n.pitch is 42 | 43 | 46 | 49 | 51 }) && in_fill(xs, from) >= 2
+            assert xs.any({ n => n.start < from && n.start >= from - 1.0 && n.pitch is 42 | 43 | 45 | 46 | 51 })
+        }
+        let first = [n.pitch for n in a if n.start == 0.0]
+        assert first.contains(49) && first.contains(36) && first.len() == 2
+        assert !c.view_of().any({ n => n.pitch == 49 })
+    } }
+}
+
+test "a quiet part is quieter, a busy one has more notes, and drums that do not play are silent" {
+    for style in 0..DRUMMER_COUNT { for seed in 0..10u64 {
+        let p = part_of(8, seed)
+        let calm = drum_part(style, 20, [], DrumPart { busy: 0, ..p.clone() })
+        let busy = drum_part(style, 20, [], DrumPart { busy: 100, ..p.clone() })
+        assert busy.len() > calm.len()
+        let soft = drum_part(style, 20, [], DrumPart { loud: 0, ..p.clone() })
+        let hard = drum_part(style, 20, [], DrumPart { loud: 100, ..p.clone() })
+        let (low, high) = (0.0f64, 0.0f64)
+        for n in soft { low += n.velocity / soft.len().to_f64() }
+        for n in hard { high += n.velocity / hard.len().to_f64() }
+        assert low < high * 0.7
+        assert drum_part(style, 20, [], DrumPart { plays: [false; 5], ..p.clone() }).is_empty()
+        assert drum_part(style, 20, [], DrumPart { plays: [true, false, false, false, false], ..p.clone() }).view_of().all({ n => n.pitch == 36 })
+    } }
+}
+
+test "the kick sits with the notes of the bass" {
+    let bass: Vec<f64> = [0.0, 0.75, 1.5, 2.5, 3.25, 4.01, 5.0, 6.75, 7.99, 9.5, 10.0]
+    for style in 0..DRUMMER_COUNT { for seed in 0..20u64 {
+        let g = DRUMMING[style.to_u64()]
+        let p = DrumPart { fill: .None, crash: false, ..part_of(4, seed) }
+        let kicks = [n.start for n in drum_part(style, 30, bass, p) if n.pitch == 36 && n.start < 11.9]
+        let on: u64 = 0
+        for k in kicks { if bass.contains(k) { on += 1 } else { assert g.steady || std.f64.rem_euclid(k + 0.05, 4.0) < 0.1 } }
+        assert on >= 4
+        // All of it is there on strong beats, exactly where the bass is.
+        for b in [0.0f64, 4.01, 7.99] { assert kicks.contains(b) }
+    } }
+}
+
+priv fn one_bar(xs: [Note], from: f64) -> Vec<(f64, i32)> { [(n.start - from, n.pitch) for n in xs if n.start >= from && n.start < from + 4.0] }
+
+test "a part keeps its rhythm, and another seed plays another one" {
+    let differ: u64 = 0
+    for style in 0..DRUMMER_COUNT {
+        let p = DrumPart { fill: .None, crash: false, ..part_of(8, 5) }
+        let xs = drum_part(style, 0, [], p)
+        assert one_bar(xs, 0.0) == one_bar(xs, 8.0) && one_bar(xs, 0.0) == one_bar(xs, 16.0) && one_bar(xs, 4.0) == one_bar(xs, 20.0)
+        if xs != drum_part(style, 0, [], DrumPart { seed: 6, ..p }) { differ += 1 }
+    }
+    assert differ >= 12
+}
+
+test "names of parts say how they are played" {
+    let chorus = drum_manner("Chorus 2")
+    let verse = drum_manner("Verse 1")
+    assert chorus.chorus && chorus.loud > verse.loud && chorus.busy > verse.busy && !verse.chorus
+    assert drum_manner("DROP").chorus && drum_manner("Refrein").chorus && !drum_manner("Pre-chorus").chorus && !drum_manner("Prechorus").chorus
+    assert !drum_manner("Intro").plays[SNARE] && drum_manner("").loud == 75
+    assert drum_seed(4, "Verse 1", 0) == drum_seed(4, "verse 1", 0) && drum_seed(4, "Verse", 0) != drum_seed(4, "Verse", 1) && drum_seed(4, "Verse", 0) != drum_seed(5, "Verse", 0)
+}
+
+test "impossible choices give nothing instead of stopping the app" {
+    let p = part_of(2, 1)
+    assert drum_part(DRUMMER_COUNT, 0, [], p).is_empty() && drummer_name(DRUMMER_COUNT).is_empty()
+    assert drum_part(0, 0, [], DrumPart { bars: [], ..p.clone() }).is_empty()
+    for b in [DrumBar { beats: 0, ..p.bars[0] }, DrumBar { value: 3, ..p.bars[0] }, DrumBar { value: 0, ..p.bars[0] }, DrumBar { beats: 40, ..p.bars[0] }, DrumBar { bpm: std.f64.NAN, ..p.bars[0] }, DrumBar { start: std.f64.INFINITY, ..p.bars[0] }] {
+        assert drum_part(0, 0, [], DrumPart { bars: [b], ..p.clone() }).is_empty()
+    }
+    assert drum_part(0, 4000000000, [std.f64.NAN, 1.0], DrumPart { busy: 4000000000, loud: 4000000000, ..p.clone() }).len() > 10
+    let names: Vec<str> = []
+    for i in 0..DRUMMER_COUNT { assert !names.contains(drummer_name(i)); names.push(drummer_name(i)) }
+}

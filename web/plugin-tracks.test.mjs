@@ -4,7 +4,7 @@ import test from 'node:test'
 import { Engine } from './engine.js'
 import { BEND, MODULATION } from './played-stream.js'
 import { CLOCK } from './plugin-clock.js'
-import { STATUS, createPluginTracks, movesIn, toBase64 } from './plugin-tracks.js'
+import { STATUS, addRange, createPluginTracks, gapAfter, mayStart, movesIn, toBase64 } from './plugin-tracks.js'
 
 const RATE = 8000
 const FIRST = 2 ** 30
@@ -99,7 +99,7 @@ function cellPlan(seconds, rounds, notes = []) {
   return Float64Array.from(words)
 }
 
-function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
+function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false }, recording = noise }) {
   const states = new Map()
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
@@ -107,6 +107,7 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
     list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, bus: row.track === 0, key: 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
     input: (device) => {
       const place = rows.findIndex((row) => row.device === device)
+      if (rows[place].plays) return rows[place].plays((id) => log.sounds.get(id)?.[0])
       // The main track plays what the track plays, dry until its plugins have a sound.
       if (rows[place].track === 0) return log.sounds.has(5) ? input(log.sounds.get(5)[0], 12) : input(7, 2)
       if (rows[place].words) return rows[place].words
@@ -142,7 +143,7 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
   }
   const audio = {
     sampleRate: () => RATE,
-    load: async (id) => tracks.sample(id) ?? { rate: RATE, channels: [noise] },
+    load: async (id) => tracks.sample(id) ?? { rate: RATE, channels: [recording] },
     playhead: () => playhead,
     provide: async () => {},
     patch: async (id, at, parts) => void log.patches.push([id, at, parts[0].length]),
@@ -266,7 +267,7 @@ test('a track is heard as soon as its own plugin is done, even if another takes 
 
 test('plugins count as loading until their track has its sound, and not if they are missing, refused or without a companion', async () => {
   const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }, { device: 7, track: 3, plugin: 'C' }]
-  const { tracks, log } = rig({ rows, openMs: 60 })
+  const { tracks, log } = rig({ rows, openMs: 400 })
   const companion = fakeCompanion()
   const { open } = companion
   companion.open = async (id) => (id === 'A' ? new Promise(() => {}) : open(id))
@@ -1342,6 +1343,146 @@ test('tempo changes go to a companion that knows them, and are said to be missin
   }
 })
 
+test('ranges are joined where they meet, and gaps are found from a place on', () => {
+  assert.deepEqual(addRange([[0, 10], [30, 40]], 10, 20), [[0, 20], [30, 40]])
+  assert.deepEqual(addRange([[0, 10], [30, 40]], 5, 35), [[0, 40]])
+  assert.deepEqual(addRange([[30, 40]], 0, 10), [[0, 10], [30, 40]])
+  assert.deepEqual(gapAfter([[0, 20], [30, 40]], 5, 100), [20, 30])
+  assert.deepEqual(gapAfter([[0, 20], [30, 40]], 35, 100), [40, 100])
+  assert.deepEqual(gapAfter([[30, 100]], 35, 100), [0, 30])
+  assert.equal(gapAfter([[0, 100]], 35, 100), undefined)
+})
+
+test('a song starts early only if the rest is made before it is heard', () => {
+  assert.equal(mayStart(10, 300, 0), false)
+  assert.equal(mayStart(10, 300, 5), true)
+  assert.equal(mayStart(4, 300, 5), false)
+  // As fast as it plays: only once nearly all is there.
+  assert.equal(mayStart(100, 300, 1), false)
+  assert.equal(mayStart(200, 300, 1), true)
+})
+
+const LONG = 60
+const hour = Float32Array.from({ length: RATE * LONG }, (_, i) => Math.sin((i % 9973) ** 2) * 0.4)
+/** Track 1 with a long recording, and the main track with that. Both have a plugin. */
+const longRows = () => [
+  { device: 5, end: LONG, words: input(7, LONG) },
+  { device: 9, track: 0, end: LONG, plays: (sound) => input(sound(5) ?? 7, LONG) },
+]
+/** A companion that leaves time for others between its answers. */
+function slowCompanion(latency) {
+  const companion = fakeCompanion(latency)
+  const { process } = companion
+  return Object.assign(companion, { process: async (...all) => (await new Promise((resolve) => setTimeout(resolve, 1)), process(...all)) })
+}
+const until = async (done) => {
+  for (let i = 0; !done(); i++) {
+    assert.ok(i < 2000, 'took too long')
+    await new Promise((resolve) => setTimeout(resolve, 2))
+  }
+}
+function sameAs(sound, gain) {
+  let worst = 0
+  // The clip ends with a short fade.
+  for (let i = 0; i < hour.length - 64; i++) worst = Math.max(worst, Math.abs(sound[i] - hour[i] * gain))
+  assert.ok(worst < 1e-4, `off by ${worst}`)
+}
+
+test('a long song is heard with its first seconds, and is whole in the end', async () => {
+  const { tracks, log, states, heard } = rig({ rows: longRows(), recording: hour })
+  states.set(5, toBase64(Uint8Array.of(2)))
+  states.set(9, toBase64(Uint8Array.of(1)))
+  // Play would start here.
+  tracks.loading(20)
+  tracks.sync()
+  tracks.use(slowCompanion(700), list)
+  await until(() => log.sounds.has(9))
+  for (const at of [21, 25]) close(heard(9)[at * RATE + 7], hour[at * RATE + 7] * 2)
+  assert.equal(heard(5)[50 * RATE + 7], 0)
+  assert.equal(log.status.get(5), STATUS.working)
+  await tracks.settled()
+  sameAs(heard(5), 2)
+  sameAs(heard(9), 2)
+  assert.deepEqual([log.status.get(5), tracks.loading(20), log.reports], [STATUS.ready, [], []])
+})
+
+test('a long song goes on where it is started, and with what changes meanwhile', async () => {
+  const { tracks, log, states, heard } = rig({ rows: longRows(), recording: hour })
+  tracks.sync()
+  tracks.use(slowCompanion(), list)
+  await until(() => log.sounds.has(9))
+  tracks.loading(45)
+  await until(() => heard(9)[46 * RATE + 7])
+  assert.equal(heard(9)[35 * RATE + 7], 0)
+  states.set(5, toBase64(Uint8Array.of(3)))
+  tracks.sync()
+  await tracks.settled()
+  sameAs(heard(5), 3)
+  sameAs(heard(9), 3)
+})
+
+test('a plugin that crashes half way through a long track leaves it heard without plugins', async () => {
+  const { tracks, log } = rig({ rows: longRows().slice(0, 1), recording: hour })
+  const companion = slowCompanion()
+  tracks.sync()
+  tracks.use(companion, list)
+  await until(() => log.sounds.has(5))
+  companion.open_.clear()
+  tracks.onEvent({ event: 'gone', plugin: 1 })
+  await tracks.settled()
+  assert.deepEqual([log.sounds.has(5), log.status.get(5), tracks.loading()], [false, STATUS.stopped, []])
+})
+
+test('a plugin that does not open does not keep the other long tracks short', async () => {
+  const rows = [{ device: 5, end: LONG, words: input(7, LONG) }, { device: 6, track: 2, plugin: 'B', end: LONG, words: input(7, LONG) }]
+  const { tracks, log, heard } = rig({ rows, recording: hour })
+  const companion = slowCompanion()
+  const { open } = companion
+  let answer
+  companion.open = async (id) => (id === 'B' && (await new Promise((resolve) => (answer = resolve))), open(id))
+  tracks.sync()
+  tracks.use(companion, list)
+  await until(() => heard(5)?.[(LONG - 1) * RATE + 7])
+  assert.equal(log.sounds.has(6), false)
+  answer()
+  await tracks.settled()
+  sameAs(heard(5), 1)
+  sameAs(heard(6), 1)
+})
+
+test('a clip that moves while a long song is still in pieces leaves nothing out', async () => {
+  const rows = longRows()
+  const { tracks, log, states, heard } = rig({ rows, recording: hour })
+  states.set(5, toBase64(Uint8Array.of(2)))
+  tracks.sync()
+  tracks.use(slowCompanion(), list)
+  await until(() => log.sounds.has(9))
+  assert.equal(heard(9)[50 * RATE + 7], 0)
+  // The recording now starts later, and what was before it is silent.
+  rows[0].words = input(7, LONG)
+  rows[0].words[28] = 15
+  tracks.sync()
+  await tracks.settled()
+  for (const at of [3, 12, 14]) assert.equal(heard(9)[at * RATE + 7], 0)
+  for (const at of [16, 30, 50, 59]) for (const id of [5, 9]) close(heard(id)[at * RATE + 7], hour[(at - 15) * RATE + 7] * 2)
+  assert.deepEqual(log.reports, [])
+})
+
+test('a long song that grows while it is in pieces is heard to its new end', async () => {
+  const rows = longRows()
+  const { tracks, log, heard } = rig({ rows, recording: hour })
+  tracks.sync()
+  tracks.use(slowCompanion(), list)
+  await until(() => log.sounds.has(9))
+  rows[0].words = input(7, LONG)
+  rows[0].words[28] = 15
+  for (const row of rows) row.end = LONG + 15
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[74 * RATE + 7], hour[59 * RATE + 7])
+  for (const id of [5, 9]) assert.ok(log.sounds.get(id)[1] >= LONG + 15, `${id} ends after ${log.sounds.get(id)[1]} s`)
+})
+
 test('moving a late clip keeps the earlier sound, even with a slow answer, and matches a full mix', async () => {
   const row = { device: 5, words: input(7, 2), end: 24 }
   row.words[28] = 20
@@ -1362,6 +1503,8 @@ test('moving a late clip keeps the earlier sound, even with a slow answer, and m
   await tracks.settled()
   const full = heard(5).slice()
   const clip = full.slice(20 * RATE, 22 * RATE)
+  // A track this long came in pieces. Only the moves count here.
+  log.patches.length = 0
   first = Infinity
   late = true
   let seed = 10
@@ -1427,4 +1570,36 @@ test('plugin cycles keep pitch at 90, 120 and 140 and prepare the next row first
   }
   assert.deepEqual([...seen].sort(), [120, 140, 90])
   assert.deepEqual(log.reports, [])
+})
+
+test('a plugin preset patches the playing mix, rejects other versions, and rolls back refusal', async () => {
+  const playhead = { position: 0, playing: false }
+  const { tracks, states, heard, log } = rig({ rows: [{ device: 5 }], playhead })
+  const companion = fakeCompanion()
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const original = log.sounds.get(5)[0]
+  const sound = { id: 'A', name: 'Gain', state: toBase64(Uint8Array.of(3)) }
+  await assert.rejects(tracks.preset(5, { ...sound, id: 'B' }), /different version/)
+  playhead.playing = true
+  await tracks.preset(5, sound)
+  await tracks.settled()
+  assert.equal(log.sounds.get(5)[0], original)
+  assert.deepEqual(log.dropped, [])
+  close(heard(5)[1000], noise[1000] * 3)
+  const change = companion.setState
+  companion.setState = async (n, bytes) => {
+    await change(n, bytes)
+    if (bytes[0] === 4) throw Error('Refused')
+  }
+  await assert.rejects(tracks.preset(5, { ...sound, state: toBase64(Uint8Array.of(4)) }), /Refused/)
+  assert.equal(companion.open_.get(1).gain, 3)
+  assert.equal(states.get(5), sound.state)
+  assert.deepEqual(log.kept, [5])
+  playhead.playing = false
+  states.delete(5)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[1000], noise[1000])
 })

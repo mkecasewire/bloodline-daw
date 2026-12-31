@@ -1,0 +1,146 @@
+namespace fx
+
+/// The level that Volume shape gives a steady 1 from a beat on.
+priv fn volume_shape_run(settings: [(u64, f64)], rate: f32, beat: f64, bpm: f64, frames: u64, block: u64) -> Vec<f32> {
+    let d = device(VOLUME_SHAPE, rate, settings)
+    let left = Vec.filled(frames, 1.0f32)
+    let right = left.clone()
+    volume_shape_play(mut d, mut left, mut right, rate, beat, bpm, block)
+    assert left == right
+    left
+}
+
+priv fn volume_shape_play(mut d: Device, mut left: [f32], mut right: [f32], rate: f32, beat: f64, bpm: f64, block: u64) {
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], beat + at.to_f64() * bpm / (60.0 * rate.to_f64()), bpm)
+        at += n
+    }
+}
+
+/// Own points: a slow way down and up again, with a corner in it.
+priv const VSHAPE_DRAWN: [(u64, f64); 10] = [
+    (1, 12.0), (3, 1.0), (8, 4.0),
+    (9, 10.0), (10, 100.0), (11, 40.0), (12, 20.0), (13, 60.0), (15, 90.0),
+    (16, 90.0),
+]
+
+test "the volume follows the drawn curve at every tempo, rate and block size, also after a jump" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for bpm in [60.0f64, 128.0, 200.0] {
+            for beat in [0.0f64, 7.3] {
+                let settings = VSHAPE_DRAWN.to_vec()
+                settings.push((14, 50.0))
+                let x = volume_shape_run(settings, rate, beat, bpm, 60_000, 512)
+                for i in 0..x.len() {
+                    let at = beat + i.to_f64() * bpm / (60.0 * rate.to_f64())
+                    let place = at - std.f64.floor(at)
+                    // At the seam it takes a moment to get from the last level to the first.
+                    if place < 0.01 && at > 0.1 { continue }
+                    let want = catalog.volume_shape_level([10.0, 100.0, 40.0, 20.0, 60.0, 50.0, 90.0, 90.0], 4, place)
+                    assert std.f64.abs(x[i].to_f64() - want) < 0.002
+                }
+                for block in [1u64, 37, 4096] { assert volume_shape_run(settings, rate, beat, bpm, 60_000, block) == x }
+            }
+        }
+    }
+}
+
+test "volume shape: a chop closes on its frame, and a new tempo moves it at once" {
+    // At 120 bpm and 48 kHz half of a beat lasts 12,000 frames.
+    let settings: [(u64, f64); 2] = [(1, 3.0), (3, 1.0)]
+    let x = volume_shape_run(settings, 48_000.0, 0.0, 120.0, 30_000, 512)
+    assert x[11_999] == 1.0 && x[12_000] < 1.0 && x[12_048] == 0.0 && x[23_999] == 0.0 && x[24_000] > 0.0 && x[24_048] == 1.0
+    let d = device(VOLUME_SHAPE, 48_000.0, settings)
+    let left = Vec.filled(20_000, 1.0f32)
+    let right = left.clone()
+    volume_shape_play(mut d, mut left[0..6000], mut right[0..6000], 48_000.0, 0.0, 120.0, 512)
+    // Half as fast from beat 0.25 on: the other quarter takes 12,000 frames.
+    volume_shape_play(mut d, mut left[6000..], mut right[6000..], 48_000.0, 0.25, 60.0, 512)
+    assert left[17_999] == 1.0 && left[18_000] < 1.0 && left[18_048] == 0.0
+}
+
+test "volume shape: at amount 0 the sound passes unchanged, with every part of it" {
+    let input = noise(8000, 0.9, 3)
+    input[50] = std.f32.MAX
+    for part in [0.0f64, 1.0, 2.0] { for start in [0.0f64, 1.0] {
+        let d = device(VOLUME_SHAPE, RATE, [(4, part), (6, start), (2, 0.0)])
+        let (l, r) = both(mut d, input)
+        assert l == input && r == input
+    } }
+    // Turned down to 0 while it plays, it ends there too.
+    let d = device(VOLUME_SHAPE, RATE, [(4, 1.0)])
+    let _ = both(mut d, noise(4000, 0.5, 4))
+    assert d.set(2, 0.0)
+    let quiet = noise(8000, 0.9, 5)
+    let (l, _) = both(mut d, quiet)
+    assert l[2000..] == quiet[2000..]
+}
+
+test "volume shape: only the lows or only the highs move" {
+    // The curve stays at silence, so what is left did not move.
+    let shut: [(u64, f64); 5] = [(1, 12.0), (8, 2.0), (10, 0.0), (12, 0.0), (5, 500.0)]
+    for (part, hz, stays) in [(1.0f64, 60.0f64, false), (1.0, 4000.0, true), (2.0, 60.0, true), (2.0, 4000.0, false)] {
+        let d = device(VOLUME_SHAPE, RATE, shut)
+        assert d.set(4, part)
+        let (l, _) = both(mut d, sine(24_000, hz, 0.5, 48_000.0))
+        let level = peak(l[12_000..])
+        if stays { assert (level - 0.5).abs() < 0.01 } else { assert level < 0.003 }
+    }
+}
+
+test "volume shape: a hit starts the curve, and a steady sound starts it only once" {
+    let d = device(VOLUME_SHAPE, RATE, [(0, 1.0), (1, 6.0), (3, 1.0), (6, 1.0), (7, -12.0)])
+    // At rest it stays where the curve ends, which is silence. A quarter of a second is the whole curve.
+    let left = silence(60_000)
+    for i in 10_000..30_000u64 { left[i] = 0.5 }
+    for i in 40_000..60_000u64 { left[i] = 0.5 }
+    let right = left.clone()
+    play(mut d, mut left, mut right, 512)
+    for from in [10_000u64, 40_000] {
+        assert (left[from + 1200] - 0.45).abs() < 0.01 && (left[from + 6000] - 0.25).abs() < 0.01 && left[from + 12_100] == 0.0 && left[from + 19_000] == 0.0
+    }
+    // Too quiet for a hit.
+    let low = Vec.filled(4000, 0.1f32)
+    let other = low.clone()
+    let still = device(VOLUME_SHAPE, RATE, [(1, 6.0), (6, 1.0), (7, -12.0)])
+    play(mut still, mut low, mut other, 512)
+    assert peak(low) == 0.0
+}
+
+test "volume shape: loud noise stays within its level with every setting at its ends" {
+    for p in 0..catalog.VSHAPE_PARAMS {
+        let .Some(x) = param(VOLUME_SHAPE, p) else { assert false; return }
+        for value in [x.min, x.max] {
+            let d = device(VOLUME_SHAPE, RATE, [(4, 1.0), (p.to_u64(), value)])
+            let (l, r) = both(mut d, noise(48_000, 1.0, p.to_u64()))
+            assert peak(l) < 3.0 && peak(r) < 3.0
+        }
+    }
+}
+
+test "volume shape: the time per 128 frames beside the reverb" {
+    let times: Vec<u64> = []
+    for kind in 0..3u64 {
+        let d = if kind == 2 { device(REVERB, RATE, lively(REVERB)) } else { device(VOLUME_SHAPE, RATE, [(4, kind.to_f64())]) }
+        let input = noise(128, 0.5, 1)
+        let l = input.clone()
+        let r = input.clone()
+        let best = std.u64.MAX
+        for _ in 0..20u64 {
+            let from = std.perf.now_ns()
+            for _ in 0..200u64 {
+                for i in 0..128u64 {
+                    l[i] = input[i]
+                    r[i] = input[i]
+                }
+                d.process(mut l, mut r)
+            }
+            best = std.num.min(best, (std.perf.now_ns() - from) / 200)
+        }
+        assert std.f32.is_finite(peak(l))
+        times.push(best)
+    }
+    let _ = dbg("TIMING 128 frames at 48 kHz: volume shape ${times[0]} ns, only the lows ${times[1]} ns, reverb ${times[2]} ns")
+}
