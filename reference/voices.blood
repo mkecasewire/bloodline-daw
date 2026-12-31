@@ -19,6 +19,8 @@ pub struct VoiceMatch {
     pub heard: Heard
     pub bands: [VoiceBand; 6]
     pub level_db: f64 = 0.0
+    /// The level that each recording to change needs by itself behind the same bands, in the order they were heard.
+    pub each_db: Vec<f64> = []
     pub source_room: f64 = 0.0
     pub goal_room: f64 = 0.0
 }
@@ -49,6 +51,8 @@ pub struct VoiceEar {
     priv short: f64 = 0.0
     priv short_count: u64 = 0
     priv pieces: Vec<Piece> = []
+    /// The first piece of each recording.
+    priv starts: Vec<u64> = []
     /// Power for every 10 ms of the recording that is being fed.
     priv shorts: Vec<f64> = []
     /// How far the level falls within 100 ms after words, in dB.
@@ -61,6 +65,7 @@ pub fn VoiceEar.begin(mut e: VoiceEar, rate: f32) -> bool {
     let .Some(m) = move meter.Meter.new(rate) else { return false }
     e.m = .Some(move m)
     e.rate = rate.to_f64()
+    e.starts.push(e.pieces.len())
     true
 }
 
@@ -145,7 +150,13 @@ priv struct Tone { bands: [f64; 31], usable: [bool; 31], room: f64 }
 // The average spectrum while the voice sounds, without the noise of the pauses. None for less than half a second of voice.
 priv fn VoiceEar.tone(mut e: VoiceEar) -> Option<Tone> {
     e.end()
-    let powers = [p.power for p in e.pieces]
+    let out = tone_of(e.pieces) ?? return .None
+    if e.falls.len() >= 3 { out.room = 6.0 / part_of(e.falls, 0.75) }
+    .Some(move out)
+}
+
+priv fn tone_of(pieces: [Piece]) -> Option<Tone> {
+    let powers = [p.power for p in pieces]
     let quiet = part_of(powers, 0.1)
     let loud = part_of(powers, 0.95)
     if loud < 1.0e-8 { return .None }
@@ -157,16 +168,15 @@ priv fn VoiceEar.tone(mut e: VoiceEar) -> Option<Tone> {
     let out = Tone { bands: [0.0; 31], usable: [false; 31], room: 0.0 }
     let most = 0.0f64
     for b in 0..31u64 {
-        let noise = if paused { part_of([power_in(p, b) for p in e.pieces], 0.1) } else { 0.0 }
+        let noise = if paused { part_of([power_in(p, b) for p in pieces], 0.1) } else { 0.0 }
         let sum = 0.0f64
-        for i in voiced { sum += power_in(e.pieces[i], b) }
+        for i in voiced { sum += power_in(pieces[i], b) }
         let mean = sum / voiced.len().to_f64()
         out.bands[b] = std.f64.max(0.0, mean - noise)
         out.usable[b] = mean > 2.0 * noise
         most = std.f64.max(most, out.bands[b])
     }
     for b in 0..31u64 { if out.bands[b] < most * 1.0e-5 || out.bands[b] < 1.0e-12 { out.usable[b] = false } }
-    if e.falls.len() >= 3 { out.room = 6.0 / part_of(e.falls, 0.75) }
     .Some(move out)
 }
 
@@ -183,16 +193,27 @@ pub fn match_voices(mut source: VoiceEar, mut goal: VoiceEar) -> VoiceMatch {
     }
     fit(mut out.bands, wish)
     // The level comes last, because the equaliser changes it too.
-    let (a, b) = (0.0f64, 0.0f64)
-    for i in 0..31u64 {
-        if !want.usable[i] || !have.usable[i] { continue }
-        a += have.bands[i] * weight(i) * std.f64.pow(10.0, answer(out.bands, hz_of(i)) / 10.0)
-        b += want.bands[i] * weight(i)
+    out.level_db = level_between(have, want, out.bands) ?? 0.0
+    for k in 0..source.starts.len() {
+        let end = if k + 1 < source.starts.len() { source.starts[k + 1] } else { source.pieces.len() }
+        let own = tone_of(source.pieces[source.starts[k]..end])
+        // One with too little voice of its own goes along with the others.
+        out.each_db.push(if own is .Some(t) { level_between(t, want, out.bands) ?? out.level_db } else { out.level_db })
     }
-    if a > 0.0 && b > 0.0 { out.level_db = std.f64.clamp(10.0 * std.f64.log10(b / a), -MOST_VOICE_DB, MOST_VOICE_DB) }
     out.source_room = have.room
     out.goal_room = want.room
     out
+}
+
+// How much louder `have` must be behind the bands. None if they have no band in common.
+priv fn level_between(have: Tone, want: Tone, bands: [VoiceBand]) -> Option<f64> {
+    let (a, b) = (0.0f64, 0.0f64)
+    for i in 0..31u64 {
+        if !want.usable[i] || !have.usable[i] { continue }
+        a += have.bands[i] * weight(i) * std.f64.pow(10.0, answer(bands, hz_of(i)) / 10.0)
+        b += want.bands[i] * weight(i)
+    }
+    if a > 0.0 && b > 0.0 { .Some(std.f64.clamp(10.0 * std.f64.log10(b / a), -MOST_VOICE_DB, MOST_VOICE_DB)) } else { .None }
 }
 
 priv fn hz_of(b: u64) -> f64 { meter.spectrum_band_hz(b).to_f64() }
@@ -255,7 +276,7 @@ priv fn fit(mut bands: [VoiceBand; 6], wish: [(u64, f64)]) {
 priv struct VoiceJob { source: VoiceEar = VoiceEar {}, goal: VoiceEar = VoiceEar {}, on_goal: bool = false, done: Option<VoiceMatch> = .None }
 
 /// Numbers written by `reference_voices_finish`: 0 for a result, 1 if the good recording and 2 if the others have too little voice;
-/// then shape, frequency, Q and gain of each band, the level and the two rooms.
+/// then shape, frequency, Q and gain of each band, the level and the two rooms. Behind them comes the level of each recording to change.
 pub const VOICES_LEN: u64 = 28
 
 /// Starts comparing recordings of a voice.
@@ -281,14 +302,16 @@ pub fn reference_voices_feed(handle: u64, left: [f32], right: [f32]) -> bool {
     if j.on_goal { j.goal.feed(left, right) } else { j.source.feed(left, right) }
 }
 
-/// Compares, and writes `VOICES_LEN` numbers if there is room. Returns how many there are, or 0 for a bad handle.
+/// Compares, and writes `VOICES_LEN` numbers and one for each recording to change, none of these without a result, if there is room.
+/// Returns how many there are, or 0 for a bad handle.
 @export("reference_voices_finish")
 pub fn reference_voices_finish(handle: u64, mut out: [f64]) -> u32 {
     let .Some(j) = std.hot.try_box_take<VoiceJob>(handle) else { return 0 }
     defer { std.hot.box_put<VoiceJob>(handle, move j) }
     if j.done.is_none() { j.done = .Some(match_voices(mut j.source, mut j.goal)) }
     let .Some(r) = j.done else { return 0 }
-    if out.len() >= VOICES_LEN {
+    let count = VOICES_LEN + r.each_db.len()
+    if out.len() >= count {
         out[0] = match r.heard { .Both => 0.0, .NoGoal => 1.0, .NoSource => 2.0 }
         for i in 0..VOICE_BANDS {
             let x = r.bands[i]
@@ -300,8 +323,9 @@ pub fn reference_voices_finish(handle: u64, mut out: [f64]) -> u32 {
         out[25] = r.level_db
         out[26] = r.source_room
         out[27] = r.goal_room
+        for i in 0..r.each_db.len() { out[VOICES_LEN + i] = r.each_db[i] }
     }
-    VOICES_LEN.to_u32()
+    count.to_u32()
 }
 
 /// Drops the job, finished or not.
