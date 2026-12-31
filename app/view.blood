@@ -3,6 +3,7 @@ namespace app;
 
 /// Draws the interface.
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    if m.stage.on { draw_stage(mut v, m); return }
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
     let base = fill(mut v, BASE)
@@ -216,6 +217,7 @@ pub fn status_text(m: Model) -> str {
         .Detail { .. } => "Click to set the start marker."
         .FadeCurve { clip, right } => if m.song.clip(clip) is .Some(c) { "${fade_curve_text(m, c, right)}. Drag the line up or down for another curve." } else { "" }
         .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
+        .Body { clip } if m.in_folded_row(clip) => "Click to select the clip. Drag to select time, or drag the name above to move the clip. Alt ignores the grid."
         .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time, or with Ctrl+Alt to slide the sound."
         .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
         .Level { clip, point } => m.level_hint(clip, point)

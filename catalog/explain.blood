@@ -55,6 +55,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LIVE_CLEAN => pick(LIVE_CLEAN_TEXTS, if index < CLEAN_NOISE { i } else { CLEAN_NOISE.to_u64() })
         DOUBLER => pick(DOUBLER_TEXTS, i)
         SOFTEN => pick(SOFTEN_TEXTS, i)
+        AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
@@ -1270,6 +1271,19 @@ priv const DOUBLER_TEXTS: [str; 11] = [
     "Takes the bass off the copies so the low end stays tight. Up keeps a voice from turning muddy; start at 120 Hz.",
     "How much quieter the softest copies are than the loudest. Up keeps them from sounding identical; start at 3 dB.",
     "How fast the copies drift when Wander is up. Low is slow and gentle, high wobbles nervously; start at 0.3 Hz.",
+]
+
+priv const AROUND_TEXTS: [str; 10] = [
+    "Where the sound comes from, for headphones. 0 is in front of you, 90 at your right ear, -90 at your left and 180 behind you.",
+    "How far above or below your ears the sound is. 90 is right over your head; try 40 for birds or rain.",
+    "How far away the sound is. Near is louder and stays at one ear, far is softer and duller; start at 1 m.",
+    "How loud the first echoes from the walls are. They make it easier to hear how far away the sound is; start at 30 %.",
+    "Whether the sound stays in its place or goes round you, to the right or to the left. It starts from Direction.",
+    "Whether a round lasts as many beats as Every says. Switched off, Speed counts instead.",
+    "How long one round takes, in beats of the song. 8 beats are two bars; long rounds are easier to follow.",
+    "How many rounds the sound makes in a second when it does not follow the song. 0.1 takes ten seconds for one.",
+    "Only moves the sound between two speakers, with the same settings. Switch it on to check the mix without headphones.",
+    MIX_TEXT,
 ]
 
 priv const SOFTEN_TEXTS: [str; 13] = [

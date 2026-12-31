@@ -157,6 +157,7 @@ A striped edge marks a missing recording.
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
 | Order songs and export them together | [Put together an album](album.md) |
+| Let my songs run into each other for a party or a stream | [Mix songs into a set](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why something is silent, late or gone | [Questions and answers](questions.md) |

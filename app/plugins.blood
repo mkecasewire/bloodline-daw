@@ -367,14 +367,16 @@ pub fn app_plugin_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
     copy_text(state, mut out[0..len])
 }
 
-/// Keeps new settings of a plugin, in base64, as one undo step. False during a drag, and for settings that are damaged or
-/// too large.
+/// Keeps new settings of a plugin, in base64, as one undo step, after closing practice, which would take them back. False
+/// during a drag, and for settings that are damaged or too large.
 @export("app_plugin_keep")
 pub fn app_plugin_keep(handle: u64, device: u32, state: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(state)? } catch { std.Malformed => return false }
-    s.model.drag.is_none() && s.model.song.set_plugin_state(device, text)
+    if s.model.drag.is_some() { return false }
+    close_practice(mut s.model)
+    s.model.song.set_plugin_state(device, text)
 }
 
 /// Says that a sample of the engine holds the first `seconds` of a track up to and including a plugin; 0 seconds takes
