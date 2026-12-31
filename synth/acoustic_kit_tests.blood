@@ -185,7 +185,7 @@ test "keys from the second kick to the edge of the ride play, and the others are
 
 test "every acoustic kit is as loud as the sounds of the synth, stays below full level and sounds alike at every rate" {
     for index in 0..catalog.preset_count(ACOUSTIC_KIT) {
-        let .Some(kit) = catalog.preset(ACOUSTIC_KIT, index) else { assert false; return }
+        let .Some(kit) = catalog.first_preset(ACOUSTIC_KIT, index) else { assert false; return }
         for rate in [48_000u32, 96_000] {
             // One of the kits is enough to compare the rates.
             if rate != 48_000 && index != 0 { continue }

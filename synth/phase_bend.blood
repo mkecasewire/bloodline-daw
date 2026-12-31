@@ -202,7 +202,7 @@ fn PhaseBend.tick(mut p: PhaseBend, mut notes: Notes, mut v: Values) {
         if !n.used { continue }
         let t = p.voices[i]
         if t.volume.point == 6 && t.volume.left == 0 { notes.slots[i].used = false; continue }
-        v.enter(PHASEBEND, n.pitch, notes.ages[i])
+        v.enter(PHASEBEND, n.pitch, n.hit, notes.ages[i])
         t.aim(v, n, p.rate)
         notes.slots[i].gain = n.target_gain(v.now(catalog.PHASE_VELOCITY), v.now(catalog.PHASE_LEVEL)) * n.louder(v)
         if n.held && t.volume.point > 1 { notes.slots[i].envelope.stage = .Decay }

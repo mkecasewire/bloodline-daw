@@ -140,19 +140,13 @@ priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
         let kit = index - PLAIN_KITS
         return .Some(catalog.Preset { name: catalog.kit_name(kit), values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(kind)] })
     }
+    if kind == catalog.DRUMS { return catalog.plain_kit(index) }
     let values = [p.default for p in catalog.params(kind)]
-    let name = if kind == catalog.SAMPLER { "Natural" } else { "Studio kit" }
+    let name = "Natural"
     if index == 1 {
-        if kind == catalog.SAMPLER {
-            name = "Slow swell"
-            values[catalog.SAMPLER_ATTACK.to_u64()] = 0.25
-            values[catalog.SAMPLER_RELEASE.to_u64()] = 1.5
-        } else {
-            name = "Tight kit"
-            for pad in 0..catalog.DRUM_PADS {
-                values[(pad * catalog.PAD_PARAMS + 4).to_u64()] *= 0.4
-            }
-        }
+        name = "Slow swell"
+        values[catalog.SAMPLER_ATTACK.to_u64()] = 0.25
+        values[catalog.SAMPLER_RELEASE.to_u64()] = 1.5
     }
     .Some(catalog.Preset { name, values })
 }
@@ -169,6 +163,8 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
     if x.kind == catalog.DRUMS && catalog.kit_of(x.params) is .Some(kit) { return .Some(PLAIN_KITS + kit) }
     for index in 0..if x.kind == catalog.DRUMS { PLAIN_KITS } else { sound_count(x.kind) } {
         if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
+        // Songs from before the sounds had one level.
+        if catalog.first_preset(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
     }
     .None
 }

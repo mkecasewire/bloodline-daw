@@ -30,7 +30,10 @@ priv struct Filter {
     frame: u64 = 0
     /// Discrete choices.
     kind: u32 = 0
-    steep: bool = false
+    /// A new type or slope comes in gradually: how much of the type has arrived, what was heard before it, and the share of the second stage.
+    turn: Glide
+    was: [f64; 3]
+    steep: Glide
     lfo_shape: u32 = 0
     lfo_sync: bool = false
     div_beats: f64 = 1.0
@@ -69,6 +72,9 @@ priv struct Filter {
 priv fn new_filter(rate: f64) -> Filter {
     let f = Filter {
         rate
+        turn: Glide { now: 1.0, target: 1.0 }
+        was: [0.0; 3]
+        steep: Glide {}
         cutoff: Glide { now: 1000.0, target: 1000.0, step: 1.0, left: 0 }
         resonance: Glide {}
         morph: Glide {}
@@ -94,8 +100,21 @@ priv fn new_filter(rate: f64) -> Filter {
 priv fn filter_set(mut u: Filter, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        catalog.FLT_TYPE => { u.kind = value.to_u32() }
-        catalog.FLT_SLOPE => { u.steep = value >= 0.5 }
+        catalog.FLT_TYPE => {
+            if u.kind != value.to_u32() {
+                u.was = filter_parts_heard(u)
+                u.kind = value.to_u32()
+                u.turn = Glide {}
+                glide_to(mut u.turn, 1.0, n)
+            }
+        }
+        catalog.FLT_SLOPE => {
+            if u.steep.now == 0.0 {
+                u.st_l2 = FilterStage {}
+                u.st_r2 = FilterStage {}
+            }
+            glide_to(mut u.steep, value, n)
+        }
         catalog.FLT_CUTOFF => exp_glide_to(mut u.cutoff, value, n)
         catalog.FLT_RESONANCE => glide_to(mut u.resonance, value / 100.0, n)
         catalog.FLT_MORPH => glide_to(mut u.morph, value / 100.0, n)
@@ -130,6 +149,8 @@ priv fn filter_place(u: Filter) -> (f64, f64) {
 
 @budget(max_heap_allocs: 0)
 priv fn filter_reset(mut u: Filter) {
+    glide_to(mut u.turn, 1.0, 0)
+    glide_to(mut u.steep, u.steep.target, 0)
     exp_glide_to(mut u.cutoff, u.cutoff.target, 0)
     glide_to(mut u.resonance, u.resonance.target, 0)
     glide_to(mut u.morph, u.morph.target, 0)
@@ -240,10 +261,22 @@ priv fn filter_tune(mut c: FilterCoeffs, pi_over_sr: f64, fc: f64, k: f64) {
     c.a3 = g * a2
 }
 
-/// Steps one 2-pole TPT SVF stage and selects the requested response (or morph blend with `morph_m3` in `[0, 3]`).
+/// How much low, band and high pass a type has, with `morph_m3` in `[0, 3]`.
+priv fn filter_parts(kind: u32, morph_m3: f64) -> [f64; 3] {
+    [filter_pick((1.0, 0.0, 0.0), kind, morph_m3), filter_pick((0.0, 1.0, 0.0), kind, morph_m3), filter_pick((0.0, 0.0, 1.0), kind, morph_m3)]
+}
+
+/// The same for what is heard now, perhaps between two types.
+priv fn filter_parts_heard(u: Filter) -> [f64; 3] {
+    let to = filter_parts(u.kind, std.num.clamp(u.morph.now, 0.0, 1.0) * 3.0)
+    let t = u.turn.now
+    [u.was[0] + (to[0] - u.was[0]) * t, u.was[1] + (to[1] - u.was[1]) * t, u.was[2] + (to[2] - u.was[2]) * t]
+}
+
+/// Steps one 2-pole TPT SVF stage and returns its low, band and high pass.
 /// Applies soft limiting on integrator states when energy exceeds +/-1.0 so self-oscillation stays bounded.
 @inline
-priv fn filter_stage_step(mut st: FilterStage, c: FilterCoeffs, x: f64, kind: u32, morph_m3: f64, limit_states: bool) -> f64 {
+priv fn filter_stage_step(mut st: FilterStage, c: FilterCoeffs, x: f64, limit_states: bool) -> (f64, f64, f64) {
     let v3 = x - st.s2
     let v1 = c.a1 * st.s1 + c.a2 * v3
     let v2 = st.s2 + c.a2 * st.s1 + c.a3 * v3
@@ -258,7 +291,13 @@ priv fn filter_stage_step(mut st: FilterStage, c: FilterCoeffs, x: f64, kind: u3
     }
     let lp = v2
     let bp = c.k * v1
-    let hp = x - bp - lp
+    (lp, bp, x - bp - lp)
+}
+
+/// Selects the requested response (or morph blend with `morph_m3` in `[0, 3]`).
+@inline
+priv fn filter_pick(parts: (f64, f64, f64), kind: u32, morph_m3: f64) -> f64 {
+    let (lp, bp, hp) = parts
     match kind {
         0 => lp
         1 => hp
@@ -281,11 +320,14 @@ priv fn filter_stage_step(mut st: FilterStage, c: FilterCoeffs, x: f64, kind: u3
 }
 
 @inline
+priv fn filter_blend(parts: (f64, f64, f64), share: [f64; 3]) -> f64 { parts.0 * share[0] + parts.1 * share[1] + parts.2 * share[2] }
+
+@inline
 priv fn filter_states_zero(u: Filter) -> bool {
     if u.env != 0.0 || u.st_l1.s1 != 0.0 || u.st_l1.s2 != 0.0 || u.st_r1.s1 != 0.0 || u.st_r1.s2 != 0.0 {
         return false
     }
-    if u.steep {
+    if u.steep.now > 0.0 {
         return u.st_l2.s1 == 0.0 && u.st_l2.s2 == 0.0 && u.st_r2.s1 == 0.0 && u.st_r2.s2 == 0.0
     }
     true
@@ -334,6 +376,8 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
         && u.stereo.left == 0
         && u.env_amount.left == 0
         && u.mix.left == 0
+        && u.turn.left == 0
+        && u.steep.left == 0
 
     if all_steady {
         let base_fc = u.cutoff.now
@@ -357,6 +401,7 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
             return
         }
 
+        let steep = u.steep.now > 0.0
         let inv_mix = 1.0 - mix
         let one_minus_res = 1.0 - res
         let k = FLT_SQRT2 * one_minus_res * one_minus_res
@@ -415,11 +460,11 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
             let x_l = if has_drive { filter_drive_apply(in_l, drive_g, drive_inv_norm) } else { in_l }
             let x_r = if has_drive { filter_drive_apply(in_r, drive_g, drive_inv_norm) } else { in_r }
 
-            let y_l = filter_stage_step(mut u.st_l1, u.coeff_l, x_l, u.kind, morph_m3, limit_states)
-            let y_r = filter_stage_step(mut u.st_r1, u.coeff_r, x_r, u.kind, morph_m3, limit_states)
-            if u.steep {
-                y_l = filter_stage_step(mut u.st_l2, u.coeff_l, y_l, u.kind, morph_m3, limit_states)
-                y_r = filter_stage_step(mut u.st_r2, u.coeff_r, y_r, u.kind, morph_m3, limit_states)
+            let y_l = filter_pick(filter_stage_step(mut u.st_l1, u.coeff_l, x_l, limit_states), u.kind, morph_m3)
+            let y_r = filter_pick(filter_stage_step(mut u.st_r1, u.coeff_r, x_r, limit_states), u.kind, morph_m3)
+            if steep {
+                y_l = filter_pick(filter_stage_step(mut u.st_l2, u.coeff_l, y_l, limit_states), u.kind, morph_m3)
+                y_r = filter_pick(filter_stage_step(mut u.st_r2, u.coeff_r, y_r, limit_states), u.kind, morph_m3)
             }
 
             let out_l = in_l * inv_mix + y_l * mix
@@ -526,11 +571,21 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
             in_r
         }
 
-        let y_l = filter_stage_step(mut u.st_l1, u.coeff_l, x_l, u.kind, morph_m3, limit_states)
-        let y_r = filter_stage_step(mut u.st_r1, u.coeff_r, x_r, u.kind, morph_m3, limit_states)
-        if u.steep {
-            y_l = filter_stage_step(mut u.st_l2, u.coeff_l, y_l, u.kind, morph_m3, limit_states)
-            y_r = filter_stage_step(mut u.st_r2, u.coeff_r, y_r, u.kind, morph_m3, limit_states)
+        let part_l = filter_stage_step(mut u.st_l1, u.coeff_l, x_l, limit_states)
+        let part_r = filter_stage_step(mut u.st_r1, u.coeff_r, x_r, limit_states)
+        let turning = u.turn.left > 0
+        let _ = glide_next(mut u.turn)
+        let heard = if turning { filter_parts_heard(u) } else { [0.0f64, 0.0, 0.0] }
+        let y_l = if turning { filter_blend(part_l, heard) } else { filter_pick(part_l, u.kind, morph_m3) }
+        let y_r = if turning { filter_blend(part_r, heard) } else { filter_pick(part_r, u.kind, morph_m3) }
+        let steep = glide_next(mut u.steep)
+        if steep > 0.0 {
+            part_l = filter_stage_step(mut u.st_l2, u.coeff_l, y_l, limit_states)
+            part_r = filter_stage_step(mut u.st_r2, u.coeff_r, y_r, limit_states)
+            let z_l = if turning { filter_blend(part_l, heard) } else { filter_pick(part_l, u.kind, morph_m3) }
+            let z_r = if turning { filter_blend(part_r, heard) } else { filter_pick(part_r, u.kind, morph_m3) }
+            y_l = if steep == 1.0 { z_l } else { y_l + (z_l - y_l) * steep }
+            y_r = if steep == 1.0 { z_r } else { y_r + (z_r - y_r) * steep }
         }
 
         let out_l = in_l * (1.0 - mix) + y_l * mix

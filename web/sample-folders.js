@@ -224,6 +224,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     root ??= roots.find((one) => one.kind === 'files' && one.name === name) ?? begin({ name, kind: 'files' })
     root.files = new Map(found.map((file) => [file.webkitRelativePath, file]))
     await read(root, treeOf(root.files.keys()))
+    return root
   }
 
   function begin(about) {
@@ -269,13 +270,17 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     tell()
   }
 
+  /** Resolves to the chosen folder. */
   async function choose() {
     await start()
     if (pickFolder) {
       const handle = await pickFolder()
       if (!handle) return
-      for (const root of roots) if (root.handle && (await root.handle.isSameEntry(handle))) return open(root, true)
-      return open(begin({ name: handle.name || 'Drive', kind: 'handle', handle }), true)
+      let known
+      for (const root of roots) if (root.handle && (await root.handle.isSameEntry(handle))) known ??= root
+      known ??= begin({ name: handle.name || 'Drive', kind: 'handle', handle })
+      await open(known, true)
+      return known
     }
     if (!companion()?.folders) return chooseAgain()
     return chooseInCompanion()
@@ -296,7 +301,8 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     if (!known && root?.name === chosen.name) root.key = chosen.id
     else root = known ?? begin({ name: chosen.name, kind: 'companion', key: chosen.id })
     root.state = STATE.reading
-    return open(root, true)
+    await open(root, true)
+    return root
   }
 
   /** Shows what was kept, and looks for changes where the browser does not have to ask. */
@@ -439,6 +445,16 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       const chosen = Object.defineProperty(new File([preset], name), 'webkitRelativePath', { value: folder + name })
       const recordings = files.filter(([owner, , file]) => owner === root && AUDIO_NAME.test(file))
       return [chosen, ...recordings.map((item) => ({ name: item[2], webkitRelativePath: item[1] + item[2], getFile: () => fileOf(item) }))]
+    },
+    /** The recordings of the folder with this id, or with 0 of one that the user chooses now. They are read when `getFile()` is called. */
+    async recordings(id) {
+      const root = id ? roots.find((one) => one.id === id) : await choose()
+      if (id && root && root.state !== STATE.ready) await open(root, true)
+      if (root?.state !== STATE.ready) return
+      return root.listing.flatMap(({ files }, i) => files.filter((name) => AUDIO_NAME.test(name)).map((name) => {
+        const { path } = root.places[i]
+        return { webkitRelativePath: `${root.name}/${path}${name}`, getFile: () => fileOf([root, path, name]) }
+      }))
     },
     /** What a request of `app_builtin_request` with a `file` asks for: audio with its `bpm`, or made ready for listening. */
     async make({ file, place }) {

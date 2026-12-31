@@ -332,3 +332,14 @@ test('the audio files of the list can be read by another part of the page, under
   assert.deepEqual(files.map(({ number }) => page.log.names[number]), ['Kick.wav', 'Beat.wav'])
   assert.equal((await page.mine.file(files[1].number)).name, 'Beat.wav')
 })
+
+test('the recordings of a folder are listed with their paths and read one by one', async () => {
+  const packs = folder('Packs', { 'Kick.wav': wave(1), 'Kit.dspreset': wave(1), Hats: { 'Open.wav': wave(2) } })
+  const { mine, log, ready } = host({ pickFolder: async () => packs })
+  const found = await mine.recordings(0)
+  await ready()
+  assert.deepEqual(found.map((file) => file.webkitRelativePath), ['Packs/Kick.wav', 'Packs/Hats/Open.wav'])
+  assert.equal((await found[1].getFile()).size, wave(2).size)
+  assert.equal((await mine.recordings(log.roots[0].id)).length, 2, 'it is in the list of sounds from now on')
+  assert.equal(await mine.recordings(99), undefined)
+})
