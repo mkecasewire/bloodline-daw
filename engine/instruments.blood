@@ -224,7 +224,7 @@ priv fn Player.release_due(mut p: Player, now: u64) {
 
 /// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 fn Player.release_all(mut p: Player) {
-    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED { return }
+    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH { return }
     if p.live_keys > 0 {
         for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
         p.soonest = NEVER
