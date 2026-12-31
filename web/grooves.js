@@ -1,4 +1,5 @@
 // A groove is a small list of hits. It can travel without any of the song or its recordings.
+import { toEars } from './to-ears.js'
 import { lend, pull } from './wasm.js'
 
 const KEY = 'bloodline-grooves'
@@ -30,7 +31,7 @@ export function playHats(ctx, hits) {
     gain.gain.value = strength
     source.buffer = sound
     source.connect(gain)
-    gain.connect(ctx.destination)
+    gain.connect(toEars(ctx))
     source.start(at + beat)
     return source
   })
