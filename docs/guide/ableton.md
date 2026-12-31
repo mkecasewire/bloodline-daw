@@ -58,7 +58,13 @@ project first, so that one folder is enough.
 | Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
 | Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
 | Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, and up to six connections from the envelopes and LFOs. It uses our tables, so it sounds different |
-| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Drift | The Synth, with both oscillators, noise, the envelopes, the low-pass filter with what moves it, glide and the voice modes |
+| Meld | The Synth, if its engines play basic shapes or swarms. It takes the envelope and the filter of the louder engine |
+| Collision | Struck, for Beam, Marimba, Plate, Pipe and Tube with a mallet. One of the two resonators comes along, with its decay, material, hit position and tuning |
+| Tension | Strings, for strings that are plucked or hit once: position, stiffness, damping, decay and the mix of the body |
+| Electric | The electric piano, with the stiffness of its hammer, the distance of its pickup, tuning and volume |
+| Impulse | The drum machine with its recordings: tuning, start, decay, low-pass filter, pan and volume. Stretch and Drive are left out |
+| Other instruments of Live, and these six where a set stores them in a form that we do not know | A sound that fits the name of the track, mostly from the Synth |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | A chain selector that moves, directly or by a macro | Volume automation on the tracks of the rack, with slopes where chains blend. A launcher clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |

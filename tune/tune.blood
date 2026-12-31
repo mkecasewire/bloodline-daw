@@ -7,8 +7,10 @@ priv const MAX_FRAMES: u64 = 28_800_000
 
 priv struct Job {
     listener: Option<stretch.Listener>
+    hearing: Option<stretch.Hearing> = .None
     voice: Option<stretch.Voice> = .None
     targets: Vec<f64> = []
+    tuner: Option<stretch.Tuner> = .None
     frames: u64 = 0
     rate: f64
 }
@@ -22,7 +24,7 @@ pub fn tune_open(rate: f64) -> u64 {
     std.hot.box_new<Job>(Job { listener: move made, rate })
 }
 
-/// Takes the next frames. False, taking nothing, once `tune_find` was called or beyond ten minutes at 48 kHz.
+/// Takes the next frames. False, taking nothing, once `tune_hear` or `tune_find` was called or beyond ten minutes at 48 kHz.
 @export("tune_feed")
 pub fn tune_feed(h: u64, left: [f32], right: [f32]) -> bool {
     let .Some(j) = std.hot.try_box_take<Job>(h) else { return false }
@@ -42,30 +44,69 @@ priv fn scale_of(root: u32, steps: u32) -> stretch.Scale {
     scale
 }
 
+// Ends the feeding, once.
+priv fn Job.begin(mut j: Job) {
+    let listener = std.mem.replace(mut j.listener, .None)
+    if move listener is .Some(l) { j.hearing = .Some(stretch.Listener.hear(move l)) }
+}
+
+/// Ends the feeding and looks for notes in the next `seconds` of the recording. Returns how much of it is done, up to 1, or
+/// -1 for a wrong job or time. `tune_first` has the notes found so far.
+@export("tune_hear")
+pub fn tune_hear(h: u64, seconds: f64) -> f64 {
+    if !(seconds > 0.0 && seconds <= 1.0e6) { return -1.0 }
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return -1.0 }
+    defer { std.hot.box_put<Job>(h, move j) }
+    j.begin()
+    let hearing = std.mem.replace(mut j.hearing, .None)
+    let .Some(heard) = move hearing else { return 1.0 }
+    let done = heard.go_on(seconds)
+    j.hearing = .Some(move heard)
+    done
+}
+
+/// The notes found so far, as `tune_find` writes them. More come behind them, but these stay.
+@export("tune_first")
+pub fn tune_first(h: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move j) }
+    let .Some(heard) = j.hearing else { return 0 }
+    let notes = heard.notes()
+    write_notes(notes, targets_of(notes, root, steps, own), mut out)
+}
+
 /// Ends the listening and chooses the targets. Bit `i` of `steps` stands for the note `i` semitones above `root`, 0 for C.
-/// `own` has a number for each note, or none at all: 0 for the nearest note of the scale, -1 to leave it as sung, or else
-/// the MIDI pitch to go to, at most an octave away. Writes start, end, pitch sung and target of each note if all of them fit.
-/// Returns the numbers there are: 0 if there is no single voice.
+/// `own` has a number for each of the first notes, or none at all: 0 for the nearest note of the scale, -1 to leave it as sung,
+/// or else the MIDI pitch to go to, at most an octave away. Writes start, end, pitch sung and target of each note if all of them
+/// fit. Returns the numbers there are: 0 if there is no single voice.
 @export("tune_find")
 pub fn tune_find(h: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32 {
     let .Some(j) = std.hot.try_box_take<Job>(h) else { return 0 }
     defer { std.hot.box_put<Job>(h, move j) }
-    let listener = std.mem.replace(mut j.listener, .None)
-    if move listener is .Some(l) { j.voice = .Some(stretch.Listener.finish(move l)) }
+    j.begin()
+    let hearing = std.mem.replace(mut j.hearing, .None)
+    if move hearing is .Some(heard) { j.voice = .Some(stretch.Hearing.finish(move heard)) }
     let .Some(voice) = j.voice else { return 0 }
-    let notes = voice.notes()
-    if !voice.is_suitable() || notes.is_empty() { return 0 }
-    let scale = scale_of(root, steps)
-    let targets = scale.targets(notes)
-    if own.len() == notes.len() {
-        for i in 0..notes.len() {
-            let to = own[i]
-            if to == -1.0 { targets[i] = stretch.AS_SUNG }
-            else if to > 0.0 && to <= 127.0 {
-                targets[i] = std.f64.clamp(to, notes[i].pitch - stretch.FARTHEST_TARGET, notes[i].pitch + stretch.FARTHEST_TARGET)
-            }
+    if !voice.is_suitable() { return 0 }
+    j.targets = targets_of(voice.notes(), root, steps, own)
+    write_notes(voice.notes(), j.targets, mut out)
+}
+
+priv fn targets_of(notes: [stretch.Note], root: u32, steps: u32, own: [f64]) -> Vec<f64> {
+    let targets = scale_of(root, steps).targets(notes)
+    // More than there are belong to something else.
+    if own.len() > notes.len() { return targets }
+    for i in 0..own.len() {
+        let to = own[i]
+        if to == -1.0 { targets[i] = stretch.AS_SUNG }
+        else if to > 0.0 && to <= 127.0 {
+            targets[i] = std.f64.clamp(to, notes[i].pitch - stretch.FARTHEST_TARGET, notes[i].pitch + stretch.FARTHEST_TARGET)
         }
     }
+    targets
+}
+
+priv fn write_notes(notes: [stretch.Note], targets: [f64], mut out: [f64]) -> u32 {
     if out.len() == 4 * notes.len() {
         for i in 0..notes.len() {
             let n = notes[i]
@@ -75,19 +116,40 @@ pub fn tune_find(h: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u
             out[4 * i + 3] = if targets[i] == stretch.AS_SUNG { n.pitch } else { targets[i] }
         }
     }
-    j.targets = move targets
     (4 * notes.len()).to_u32()
 }
 
-/// Writes the whole recording corrected to the targets of `tune_find`, given the same audio again. `strength` and `vibrato`
-/// run from 0 to 1, `glide` is in seconds. False if anything does not fit.
-@export("tune_correct")
-pub fn tune_correct(h: u64, strength: f64, glide: f64, vibrato: f64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> bool {
+/// Begins to correct the recording to the targets of `tune_find`. `strength` and `vibrato` run from 0 to 1, `glide` is in
+/// seconds. False if anything does not fit.
+@export("tune_start")
+pub fn tune_start(h: u64, strength: f64, glide: f64, vibrato: f64) -> bool {
     let .Some(j) = std.hot.try_box_take<Job>(h) else { return false }
     defer { std.hot.box_put<Job>(h, move j) }
     let .Some(voice) = j.voice else { return false }
     if j.targets.is_empty() { return false }
-    stretch.retune(voice, j.targets, stretch.Tuning { strength, glide, vibrato }, left, right, mut out_left, mut out_right)
+    let made = stretch.Tuner.new(voice, j.targets, stretch.Tuning { strength, glide, vibrato })
+    if made.is_none() { return false }
+    j.tuner = move made
+    true
+}
+
+/// Takes the next frames of the same recording again, and writes the next of the result. Returns how many it wrote: at first
+/// fewer than it took, the rest once more is fed. After the end, calls without new frames fetch what is left. 0 if anything
+/// does not fit.
+@export("tune_change")
+pub fn tune_change(h: u64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move j) }
+    let tuner = std.mem.replace(mut j.tuner, .None)
+    let .Some(t) = move tuner else { return 0 }
+    let fits = (right.is_empty() || right.len() == left.len()) && (out_right.is_empty() || out_right.len() == out_left.len())
+    let count: u64 = 0
+    if fits {
+        t.feed(left, right)
+        count = t.read(mut out_left, mut out_right)
+    }
+    j.tuner = .Some(move t)
+    count.to_u32()
 }
 
 /// Frees a job.
