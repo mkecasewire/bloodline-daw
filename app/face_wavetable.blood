@@ -1,7 +1,171 @@
-/// The face of Wavetable in its window. See `face.blood`.
+/// Both tables and their controls on one surface. The glass holds a fixed landscape
+/// of each source and one bright trace of the oscillator after its bend.
 namespace app;
 
-/// The width and height that it is drawn for.
-pub const WAVETABLE_FACE: (f64, f64) = (900.0, 560.0)
+/// The width and height that the face is drawn for.
+pub const WAVETABLE_FACE: (f64, f64) = (1104.0, 730.0)
 
-pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const WT_INK: u32 = 0xe5eef8
+priv const WT_MINT: u32 = 0x67f5d6
+priv const WT_GOLD: u32 = 0xffbf74
+priv const WT_GLASS: u32 = 0x08151f
+priv const WT_SCREEN_W: f64 = 506.0
+priv const WT_SCREEN_H: f64 = 176.0
+priv const WT_RISE: f64 = 94.0
+
+priv fn wt_plate(mut v: ui.View<Msg>, left: f64, top: f64, w: f64, h: f64, name: str, accent: u32) {
+    block(mut v, left, top, w, h, rgb(0x384456))
+    block(mut v, left + 1.0, top + 1.0, w - 2.0, h - 2.0, rgb(0x1c2633))
+    block(mut v, left + 12.0, top + 10.0, 4.0, 12.0, rgb(accent))
+    write(mut v, name, left + 23.0, top + 7.0, w - 32.0, 18.0, accent, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+}
+
+priv fn wt_dial(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, left: f64, top: f64, w: f64, size: f64) {
+    at_place(mut v, 100 + index.to_u64(), left, top) { mut v =>
+        picture_knob(mut v, m, x, index, name, "knob-black-64", size, w, WT_INK)
+    }
+}
+
+// The farther end is higher, narrower and shifted to the right. The pitch
+// of the perspective stays linear in the vertical drag distance.
+priv fn wt_trace(mut v: ui.View<Msg>, key: u64, ys: [f64], depth: f64, ink: u32, bright: bool) {
+    if ys.len() < 2 { return }
+    let left = 12.0 + 84.0 * depth
+    let wide = WT_SCREEN_W - 24.0 - 114.0 * depth
+    let centre = WT_SCREEN_H - 41.0 - WT_RISE * depth
+    let height = 37.0 - 9.0 * depth
+    let step = wide / (ys.len() - 1).to_f64()
+    v.col_ix(key, ui.Box { w: px(WT_SCREEN_W), h: px(WT_SCREEN_H) }) { mut v =>
+        v.decorative()
+        v.canvas_static("cycle", ui.Size { w: WT_SCREEN_W.to_f32(), h: WT_SCREEN_H.to_f32() }, |mut c| {
+            for k in 1..ys.len() {
+                let end = left + step * k.to_f64()
+                let a = ui.canvas.Pt.new((end - step).to_f32(), (centre - height * ys[k - 1]).to_f32())
+                let b = ui.canvas.Pt.new(end.to_f32(), (centre - height * ys[k]).to_f32())
+                if bright { c.line(a, b, ui.canvas.StrokeStyle { width: 6.0, ink: rgb(WT_GLASS) }) }
+                c.line(a, b, ui.canvas.StrokeStyle { width: if bright { 2.6 } else { 1.0 }, ink: rgb(ink) })
+            }
+        })
+    }
+}
+
+priv fn wt_landscape(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u64, accent: u32) {
+    let base = if side == 0 { catalog.WT_TABLE_A } else { catalog.WT_TABLE_B }
+    let index = base + 1
+    let id = x.id
+    let table = m.value_now(x, base).to_u32()
+    let set = m.value_now(x, index)
+    let position = if m.swing(m.setting_control(id, index), set) is .Some(s) { s.now ?? set } else { set }
+    let bend = m.value_now(x, base + 2)
+    let warp = if m.swing(m.setting_control(id, base + 2), bend) is .Some(s) { s.now ?? bend } else { bend }
+    let stamp = mix(table.to_u64(), side)
+    if table == catalog.WT_RECORDING { stamp = mix(mix(stamp, m.table.drawn), x.samples[side].to_u64()) }
+    v.stack("glass", ui.Box { w: px(WT_SCREEN_W), h: px(WT_SCREEN_H) }) { mut v =>
+        v.decorative()
+        if v.begin_memo("terrain", stamp) is .Some(memo) {
+            let own = if table == catalog.WT_RECORDING { table_points_of(m, x, side) } else { [] }
+            v.stack("field", ui.Box { w: px(WT_SCREEN_W), h: px(WT_SCREEN_H) }) { mut v =>
+                v.decorative()
+                block(mut v, 0.0, 0.0, WT_SCREEN_W, WT_SCREEN_H, rgb(WT_GLASS))
+                for i in 0..9u64 {
+                    block(mut v, 9.0, 40.0 + WT_RISE * i.to_f64() / 8.0, 5.0, 1.0, rgb(0x597285))
+                }
+                if table == catalog.WT_RECORDING && own.is_empty() {
+                    write(mut v, "Choose a recording with Own table…", 60.0, 80.0, 386.0, 16.0, WT_INK, ui.Font.aligned(12.0, 0, .Center))
+                }
+                let shades: [u32] = if side == 0 { [0x1c474f, 0x225962, 0x2b7073, 0x378883] } else { [0x49343b, 0x644345, 0x805448, 0x9d6a50] }
+                for i in 0..16u64 {
+                    let depth = 1.0 - i.to_f64() / 15.0
+                    wt_trace(mut v, i, stack_cycle(table, own, depth, 0.0), depth, shades[i / 4], false)
+                }
+            }
+            v.end_memo(move memo)
+        }
+        let live = mix(mix(mix(stamp, position.to_bits()), warp.to_bits()), if x.on { 1 } else { 0 })
+        if v.begin_memo("playing", live) is .Some(memo) {
+            let own = if table == catalog.WT_RECORDING { table_points_of(m, x, side) } else { [] }
+            wt_trace(mut v, 16, stack_cycle(table, own, position, warp), position, if x.on { accent } else { 0x8194a4 }, true)
+            v.end_memo(move memo)
+        }
+    }
+    v.on_input(|move e| {
+        e.rect.h = WT_RISE.to_f32()
+        pointer(m, e, .Handle { id, across: .None, up: .Some(index) })
+    })
+}
+
+priv fn wt_oscillator(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u64) {
+    let left = 16.0 + 542.0 * side.to_f64()
+    let a = side == 0
+    let base = if a { catalog.WT_TABLE_A } else { catalog.WT_TABLE_B }
+    let accent = if a { WT_MINT } else { WT_GOLD }
+    wt_plate(mut v, left, 14.0, 530.0, 322.0, if a { "OSCILLATOR   A" } else { "OSCILLATOR   B" }, accent)
+    at_place(mut v, 1 + side, left + 165.0, 20.0) { mut v =>
+        choice_button(mut v, m, x, base, .Field, 200.0, 23.0, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Tables { index: base } } } })
+    }
+    write(mut v, "Drag up or down", left + 376.0, 23.0, 142.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Right))
+    at_place(mut v, 3 + side, left + 12.0, 49.0) { mut v => wt_landscape(mut v, m, x, side, accent) }
+    wt_dial(mut v, m, x, base + 1, "Position", left + 12.0, 231.0, 106.0, 62.0)
+    wt_dial(mut v, m, x, base + 2, "Warp", left + 118.0, 235.0, 98.0, 54.0)
+    wt_dial(mut v, m, x, base + 3, "Tune", left + 216.0, 241.0, 98.0, 42.0)
+    wt_dial(mut v, m, x, if a { catalog.WT_MIX } else { catalog.WT_SUB }, if a { "A / B mix" } else { "Sub" }, left + 314.0, 241.0, 94.0, 42.0)
+    at_place(mut v, 5 + side, left + 417.0, 240.0) { mut v => own_buttons(mut v, m, x, side.to_u32(), 94.0, 80.0) }
+}
+
+priv fn wt_select(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, left: f64, top: f64, w: f64) {
+    at_place(mut v, 200 + index.to_u64(), left, top) { mut v =>
+        choice_button(mut v, m, x, index, .Field, w, 22.0, Msg.Open { menu: .Choice { index, x: left, y: top + 22.0 } })
+    }
+}
+
+/// All settings, with the six modulation connections beside their envelopes.
+pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = WAVETABLE_FACE
+    block(mut v, 0.0, 0.0, w, h, rgb(0x0c1119))
+    for side in 0..2u64 { wt_oscillator(mut v, m, x, side) }
+    wt_plate(mut v, 16.0, 348.0, 348.0, 192.0, "FILTER", WT_MINT)
+    at_place(mut v, 7, 27.0, 377.0) { mut v => choice_row(mut v, m, x, catalog.WT_FILTER, [], 258.0) }
+    at_place(mut v, 8, 289.0, 377.0) { mut v => switch_button(mut v, m, x, catalog.WT_STEEP, "Steep", 64.0, CHOICE_H) }
+    at_place(mut v, 9, 27.0, 405.0) { mut v => filter_box(mut v, m, x, WAVE_FILTER, 326.0, 53.0) }
+    let filters: [str] = ["Cutoff", "Resonance", "High pass", "HP resonance"]
+    for i in 0..filters.len() {
+        let name = filters[i]
+        wt_dial(mut v, m, x, catalog.WT_CUTOFF + i.to_u32(), name, 26.0 + 82.0 * i.to_f64(), 463.0, 82.0, 35.0)
+    }
+
+    wt_plate(mut v, 378.0, 348.0, 348.0, 192.0, "VOICES   /   OUTPUT", WT_INK)
+    let voice: [(u32, str)] = [(catalog.WT_UNISON, "Unison"), (catalog.WT_DETUNE, "Detune"), (catalog.WT_STEREO, "Width"), (catalog.WT_GLIDE, "Glide"), (catalog.WT_VELOCITY, "Velocity"), (catalog.WT_LEVEL, "Level")]
+    for i in 0..voice.len() {
+        let (index, name) = voice[i]
+        wt_dial(mut v, m, x, index, name, 384.0 + 84.0 * (i % 4).to_f64(), 377.0 + 81.0 * (i / 4).to_f64(), 84.0, 39.0)
+    }
+    at_place(mut v, 10, 558.0, 468.0) { mut v => switch_button(mut v, m, x, catalog.WT_ONE_VOICE, "One voice", 146.0, 22.0) }
+    write(mut v, "Pressure", 558.0, 501.0, 59.0, 22.0, WT_INK, ui.Font.sized(11.0, 0))
+    wt_select(mut v, m, x, catalog.WT_PRESSURE, 617.0, 501.0, 87.0)
+
+    wt_plate(mut v, 740.0, 348.0, 348.0, 192.0, "MOVEMENT", WT_GOLD)
+    for i in 0..3u32 {
+        let left = 750.0 + 82.0 * i.to_f64()
+        let index = catalog.WT_RATE + 2 * i
+        wt_dial(mut v, m, x, index, "LFO ${i + 1}", left, 381.0, 82.0, 45.0)
+        wt_select(mut v, m, x, index + 1, left + 2.0, 473.0, 78.0)
+        write(mut v, rate_words(wave_value(x, index), wave_value(x, index + 1)), left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
+    }
+    wt_dial(mut v, m, x, catalog.WT_BPM, "Tempo", 996.0, 381.0, 82.0, 45.0)
+    at_place(mut v, 11, 994.0, 473.0) { mut v => switch_button(mut v, m, x, catalog.WT_FOLLOW, "Song tempo", 86.0, 22.0) }
+
+    for i in 0..3u64 {
+        let left = 16.0 + i.to_f64() * 274.0
+        let first = catalog.WT_ATTACK + i.to_u32() * 4
+        wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
+        at_place(mut v, 12 + i, left + 10.0, 582.0) { mut v =>
+            envelope_box(mut v, m, x, Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) }, 242.0, 124.0)
+        }
+    }
+    wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
+    for r in 0..WAVE_ROUTES {
+        at_place(mut v, 20 + r.to_u64(), 851.0, 580.0 + WAVE_ROUTE_H * r.to_f64()) { mut v =>
+            route_line(mut v, m, x, r)
+        }
+    }
+}
