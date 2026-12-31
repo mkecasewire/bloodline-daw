@@ -394,8 +394,9 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   // The third row from the top, the fourth pad. It is asked for within the message itself, before anything else.
   pads.send([0x90, 64, 90])
   assert.deepEqual(asked, [[4, 0, 2, 3]])
+  // Letting go is told too, for cells that play only while held.
   pads.send([0x80, 64, 0])
-  assert.equal(asked.length, 1)
+  assert.deepEqual(asked.slice(1), [[4, 10, 2, 3]])
   // Notes of other keys still play.
   assert.ok(controls.takes('lp', [0x90, 64, 90]))
   assert.ok(!controls.takes('lp', [0x90, 19, 90]))

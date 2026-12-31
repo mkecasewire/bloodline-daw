@@ -94,7 +94,7 @@ In **Details…**, open **Start / follow…**. Choose **Grid** for the setting a
 or a step from a sixteenth note to eight bars. The setting applies when you start the cell by itself. Launching a row
 still uses the grid.
 
-- **Play on** starts the cell each time.
+- **Press once** starts the cell each time.
 - **While held** plays until you release **Go**, the **L** key or the pad.
 - **Toggle** alternates between starting and stopping.
 - **Repeat held** restarts on the chosen step while held. With **Now**, it repeats in sixteenths.

@@ -121,12 +121,12 @@ test "templates are renamed, replaced, deleted, and chosen for every new song" {
 }
 
 test "many templates turn pages inside a small window, and a damaged list changes nothing" {
-    let r = with_own(["A", "B", "C", "D"])
+    let r = with_own(["A", "B", "C", "D", "E", "F", "G"])
     open_templates(mut r)
     let (_, y, _, h) = r.control("Cancel")
-    assert y + h <= 720.0 && r.controls("Your template D").is_empty()
+    assert y + h <= 720.0 && r.controls("Your template G").is_empty()
     r.click_on(0, "More")
-    assert !r.controls("Your template D").is_empty() && r.controls("More").is_empty()
+    assert !r.controls("Your template G").is_empty() && r.controls("More").is_empty()
     for bad in ["", "{}", own_rows(["X"]).replace("0.75", "7.5"), own_rows(["X"]).replace("\"id\":7", "\"id\":0")] {
         assert !r.m.show_own_templates(std.bytes.of_str(bad)) && r.m.templates.rows.len() == 4
     }

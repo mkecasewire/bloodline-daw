@@ -190,7 +190,7 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_cell_launch_settings(mut v: ui.View<Msg>, x: session.CellLaunch) {
     group(mut v, "mode") { mut v =>
-        for (mode, name) in [(0u32, "Play on"), (1, "While held"), (2, "Toggle"), (3, "Repeat held")] {
+        for (mode, name) in [(0u32, "Press once"), (1, "While held"), (2, "Toggle"), (3, "Repeat held")] {
             button(mut v, name, name, if x.mode == mode { .On } else { .Plain }, 108.0, 22.0, true, act_of(.Start { settings: session.CellLaunch { mode, ..x } }))
         }
     }
