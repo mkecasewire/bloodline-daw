@@ -9,6 +9,8 @@ GitHub runs all of them in Firefox and in Chromium for a pull request with the l
 
 ## Run everything
 
+Not expected for a pull request: [AGENTS.md](../AGENTS.md#check-your-work) says what is. To repeat one test, name its file as below.
+
 ```sh
 npm --prefix e2e test
 ```
