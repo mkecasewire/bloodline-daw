@@ -1,0 +1,59 @@
+namespace app;
+
+// Gives the app of a host a track with a Kick maker.
+priv fn add_kick(h: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    let track = s.model.song.add_track("Kick") ?? 0
+    let id = s.model.song.set_instrument(track, catalog.KICK) ?? 0
+    std.hot.box_put<State>(h, move s)
+    id
+}
+
+priv fn level_of(h: u64, id: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[catalog.KICK_LEVEL.to_u64()] } else { -1.0 }
+}
+
+priv fn take_back(h: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return false }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.model.song.undo()
+}
+
+test "a knob in the window of an instrument changes the song, and undo in the page takes it back" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_kick(h)
+    let header = [0u32; 32]
+    assert !app_face_front(h, 1) && app_face_size(h, id) == 760 * 65536 + 400 && !app_face_waits(h)
+    assert app_face_open(h, id, 760.0, 400.0, true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    // Each knob is there for the keyboard and the screen reader.
+    let nodes: Vec<ui.engine.A11yNode> = []
+    assert read_surface_controls(h, mut nodes) >= 9
+    let before = level_of(h, id)
+    // The last knob, dragged up by 40 pixels.
+    let x: i32 = 700 * 16
+    let _ = step_surface(h, 2, 4, 0, x, 300 * 16, mut header)
+    let _ = step_surface(h, 3, 3, 0, x, 260 * 16, mut header)
+    let _ = step_surface(h, 4, 5, 0, x, 260 * 16, mut header)
+    assert level_of(h, id) > before && app_face_waits(h)
+    assert app_face_front(h, 0) && take_back(h)
+    assert level_of(h, id) == before
+    assert app_face_close(h) && !app_face_front(h, 1) && close_surface(h)
+}
+
+test "a window without its instrument says so and does not trap" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_kick(h)
+    let header = [0u32; 32]
+    assert !app_face_open(h, 9999, 100.0, 100.0, true) && !app_face_close(h) && !app_face_open(0, id, 1.0, 1.0, true)
+    assert app_face_open(h, id, 760.0, 400.0, true)
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        let track = s.model.song.project().tracks[0].id
+        let _ = s.model.song.delete_track(track)
+        std.hot.box_put<State>(h, move s)
+    }
+    assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0
+    assert close_surface(h)
+}

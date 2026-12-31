@@ -4053,6 +4053,27 @@ the keys or the panel is closed. Host request 234 tells each change: arg is the 
 `web/live-play.js` plays it as a note played by hand, from the source `panel`, so it is recorded and goes through effects on notes. It also
 ends the key when the window loses the focus or is hidden, and then waits for a new press.
 
+## Windows of the instruments
+
+**Window** in the title of an instrument opens its face: a larger, drawn front that floats over the song (`web/face-window.js`) or, with
+**Own window**, is a window of the system, for a second screen. Both show `web/face.html`.
+
+- **One app, two surfaces.** `web/face.js` draws a second `ui.web.Surface` of the same `app.wasm` with the same `Model` (`app/face.blood`). So a
+  knob there is a knob of the song, with undo, automation, macros, typing and the screen reader. Nothing is copied or sent.
+- **In front.** `app_face_front` puts the window in the place of the page for the calls that follow, and `facing` in `web/face-window.js` calls it
+  around each of them. It swaps what a surface has of its own: size, open panel, menu, what is under the pointer, drag, typing and focus. A new field of
+  `Model` of that kind belongs in `Face` too. `m.face.front` says who is in front.
+- **Waking.** After a message, or when `m.stale` was set, the surface behind is drawn again with its next frame (`tell_other`, `app_face_waits`).
+  Only the page moves the clock.
+- **A face** is `app/face_….blood`: `X_FACE`, the size it is drawn for, and `draw_x_face`. The page scales the whole of it, so places are fixed
+  numbers. `app/face_kick.blood` is the example. An instrument without one gets all its settings as knobs. A face has its own colours in every
+  theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
+- **Parts.** `picture_knob` is a knob from pictures, `picture` any picture; `knob`, `envelope_box`, `filter_box`, `choice_row` and `picture_handle`
+  of the panels work too. `at_place` puts a part somewhere.
+- **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
+  (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
+- Host request `470` opens the window with the instrument as its argument.
+
 ## Parts of an instrument's panel
 
 `app/instrument_parts.blood` has what the panels of the instruments share; `draw_strings` there is the example, and `app/breath_views.blood` has two more. Pass each part `m.heard(x)`.
@@ -4428,7 +4449,7 @@ SVG, escapes them. If a script got into the page all the same, the content secur
 | connections | the files of the app and the companion on this computer (`COMPANION_URL`) |
 | styles | the files of the app and those written in the page, which every panel has |
 | pictures, video | also `data:` and `blob:` addresses, as in the guide and for a video from disk |
-| frames | only the address that starts the companion |
+| frames | the window of an instrument (`web/face.html`), which has a policy of its own, and the address that starts the companion |
 
 Something new that the page loads from elsewhere needs a word in that policy. `node tools/offline_visit.mjs` fails if anything was
 refused. `player/index.html` and the page that `web/listening-page.js` saves have stricter policies of their own.
