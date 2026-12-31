@@ -1,6 +1,7 @@
 // The page keeps the editable pattern. Add to song stores only the notes and their instrument.
 import { loadLab } from './lab.js'
 import { signatureOf } from './plugin-clock.js'
+import { toEars } from './to-ears.js'
 import { alloc, changesAt, instantiate, lend, mixPlan, pull } from './wasm.js'
 
 const pads = ['Kick', 'Snare', 'Clap', 'Closed hat', 'Open hat', 'Low tom', 'High tom', 'Cymbal']
@@ -186,7 +187,7 @@ export function createSteps({ audio, readPlan, add }) {
       const gain = ctx.createGain()
       source.buffer = buffer
       source.loop = true
-      source.connect(gain).connect(ctx.destination)
+      source.connect(gain).connect(toEars(ctx))
       source.onended = () => gain.disconnect()
       const now = ctx.currentTime
       gain.gain.setValueAtTime(0, now).linearRampToValueAtTime(0.72, now + 0.004)
@@ -276,7 +277,7 @@ export function createSteps({ audio, readPlan, add }) {
         tap?.stop()
         tap = ctx.createBufferSource()
         tap.buffer = bufferOf(data.samples)
-        tap.connect(ctx.destination)
+        tap.connect(toEars(ctx))
         tap.start()
         return
       }

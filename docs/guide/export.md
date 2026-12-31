@@ -345,7 +345,7 @@ An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrume
 finished sound, and so do clips that follow the tempo or play at another pitch, one by one. The window says what becomes sound and
 what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
 and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
-its effects.
+its effects. Muted tracks come along and are heard in the other program; turn **Muted tracks** off to leave them out.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
 to 2 GB of audio.
