@@ -26,7 +26,16 @@ target_include_directories(cwasio_host SYSTEM PUBLIC ${CWASIO}/src)
 target_link_libraries(cwasio_host PUBLIC ole32 advapi32)
 set(has_drivers ON)
 
+# Says what the program is, whose and which version, in the properties of its file. The version is that of the Mac.
+enable_language(RC)
+file(READ src/mac/Info.plist.in about)
+string(REGEX MATCH "CFBundleShortVersionString</key>[^<]*<string>([0-9]+)\\.([0-9]+)" about "${about}")
+set(VERSION_MAJOR ${CMAKE_MATCH_1})
+set(VERSION_MINOR ${CMAKE_MATCH_2})
+configure_file(src/windows/about.rc.in ${CMAKE_BINARY_DIR}/about.rc @ONLY)
+
 function(finish_program program)
+  target_sources(${program} PRIVATE ${CMAKE_BINARY_DIR}/about.rc)
   target_link_libraries(${program} PRIVATE cwasio_host)
   target_link_libraries(${program} PRIVATE ws2_32 bcrypt gdi32 user32)
   if(MINGW)
