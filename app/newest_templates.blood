@@ -112,16 +112,16 @@ priv fn film_song(mut m: Model) {
 
 priv fn synth_pop_song(mut m: Model) {
     start_style(mut m, "New synth pop song", 118.0, 11, .NaturalMinor)
-    let rhythm = add_bus(mut m, "Drums", 1)
-    let beat = add_member(mut m, rhythm, "Computer", 0, 0.75, catalog.DRUM_SYNTH, BEATS_CRISP)
-    let extra = add_member(mut m, rhythm, "Percussion", 10, 0.7, catalog.DRUM_SYNTH, BEATS_CORNER)
+    let rhythm = add_bus(mut m, "Rhythm", 1)
+    let beat = add_member(mut m, rhythm, "Drums", 0, 0.85, catalog.DRUM_SYNTH, BEATS_CRISP)
+    let extra = add_member(mut m, rhythm, "Percussion", 10, 1.0, catalog.DRUM_SYNTH, BEATS_CORNER)
     let bass = add_part(mut m, "Pulse bass", 5, 0.45, catalog.BLOODSYNTH, BLOOD_PULSE)
     let synths = add_bus(mut m, "Synths", 7)
     let pad = add_member(mut m, synths, "Warm pad", 7, 0.34, catalog.BLOODSYNTH, BLOOD_WARM_PAD)
     let stabs = add_member(mut m, synths, "Synth brass", 1, 0.4, catalog.SIX, SIX_BRASS)
     let keys = add_member(mut m, synths, "Soft keys", 4, 0.4, catalog.SIX, SIX_PIANO)
-    let glass = add_member(mut m, synths, "Glass", 8, 0.6, catalog.PHASEBEND, PHASE_GLASS)
-    let lead = add_member(mut m, synths, "Lead", 3, 0.5, catalog.BLOODSYNTH, BLOOD_LEAD)
+    let glass = add_member(mut m, synths, "Glass", 8, 0.42, catalog.PHASEBEND, PHASE_GLASS)
+    let lead = add_member(mut m, synths, "Lead", 3, 0.62, catalog.BLOODSYNTH, BLOOD_LEAD)
     let room = add_reverb(mut m)
     let echo = add_echo(mut m, 0.75, 35.0)
     for (track, gain) in [(beat, 0.08f64), (pad, 0.25), (stabs, 0.2), (keys, 0.2), (glass, 0.2), (lead, 0.2)] { m.song.set_send(track, room, gain) }
