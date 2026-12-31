@@ -261,14 +261,14 @@ priv fn stopper_process(mut u: Stopper, mut left: [f32], mut right: [f32], beat:
             let now = place + i.to_f64()
             let since = now - round * std.f64.floor((now + STOPPER_ROUNDING) / round)
             let inside = since + STOPPER_ROUNDING >= round - own
-            u.held = inside && (u.held || u.ready)
+            // Starting exactly on the boundary needs no earlier sound.
+            u.held = inside && (u.held || u.ready || since - (round - own) < STOPPER_ROUNDING)
             u.ready = !inside
         }
         let gate = u.pressed || u.keys || u.held
         if fresh && i == 0 && gate {
-            // The song begins in the midst of a stop.
-            u.was = true
-            if u.after != 1 { u.phase = .Still; u.speed = 0.0; u.level = 0.0 }
+            // A switch held before the first frame has no earlier sound to slow down.
+            u.was = !u.held
         }
         if gate && !u.was { u.begin_stop(if u.held && !u.pressed && !u.keys { own } else { stop }, bpm) }
         if !gate && u.phase is .Stopping | .Still { u.begin_start(bpm) }
@@ -277,9 +277,14 @@ priv fn stopper_process(mut u: Stopper, mut left: [f32], mut right: [f32], beat:
         let mix = glide_next(mut u.mix)
         if u.lag == 0.0 && u.level == 1.0 && u.old_left == 0 { continue }
         let fade = u.old_left.to_f64() / (STOPPER_FADE_S * u.rate)
+        let speed = std.f64.abs(u.speed)
+        let before = u.lag.to_u64()
+        let (l, r) = if speed > 1.0 && before >= 15 && before + 16 < u.kept {
+            fast_pair(u.ring, u.ring, 2, u.head.wrapping_sub(before), u.lag - before.to_f64(), speed)
+        } else { (u.read(0, u.lag), u.read(1, u.lag)) }
         for side in 0..2u64 {
             let dry = if side == 0 { left[i].to_f64() } else { right[i].to_f64() }
-            let wet = if u.level > 0.0 { u.level * u.read(side, u.lag) } else { 0.0 }
+            let wet = u.level * if side == 0 { l } else { r }
             if u.old_left > 0 { wet += (u.read(side, u.old_lag) - wet) * std.f64.min(1.0, fade) }
             let out = std.f64.clamp(dry + (wet - dry) * mix, -LARGEST_F32.to_f64(), LARGEST_F32.to_f64()).to_f32()
             if side == 0 { left[i] = out } else { right[i] = out }
