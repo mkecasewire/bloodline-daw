@@ -109,6 +109,24 @@ test "volume shape: a hit starts the curve, and a steady sound starts it only on
     assert peak(low) == 0.0
 }
 
+test "volume shape: the first sound after a silence starts on the curve, also when the effect rested meanwhile" {
+    // Fall: from full at the start to silence at the end, with the slowest smoothing.
+    for hits in [0.0f64, 1.0] {
+        let d = device(VOLUME_SHAPE, 48_000.0, [(1, 6.0), (3, 100.0), (6, hits)])
+        let left = Vec.filled(24_000, 0.5f32)
+        // The end of the beat, in silence, leaves the level low.
+        for i in 12_000..24_000u64 { left[i] = 0.0 }
+        let right = left.clone()
+        volume_shape_play(mut d, mut left, mut right, 48_000.0, 0.0, 120.0, 512)
+        let next = Vec.filled(2400, 0.5f32)
+        // Such a front has frames that are not loud enough for a hit.
+        for i in 0..20u64 { next[i] = 0.025 * i.to_f32() }
+        let other = next.clone()
+        volume_shape_play(mut d, mut next, mut other, 48_000.0, 8.0, 120.0, 512)
+        assert next[20] > 0.49 && next[2399] > 0.44 && next[2399] < 0.46
+    }
+}
+
 test "volume shape: loud noise stays within its level with every setting at its ends" {
     for p in 0..catalog.VSHAPE_PARAMS {
         let .Some(x) = param(VOLUME_SHAPE, p) else { assert false; return }

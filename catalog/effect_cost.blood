@@ -9,7 +9,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIVE_CLEAN => 88
         SATURATOR => 83
         SPECTRAL => 80
-        SOFTEN => 78
+        SOFTEN => 71
         AMP => 65
         LIVE_TUNE => 50
         MAKE_ROOM => 48

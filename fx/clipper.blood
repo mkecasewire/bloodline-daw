@@ -71,11 +71,11 @@ priv struct Clipper {
     tp_l: [f64; 12]
     tp_r: [f64; 12]
     tp_pos: u64 = 0
-    /// Short look-ahead minimum-gain ring for true-peak overshoot protection.
-    tp_gains: [f64; 6]
+    /// Short look-ahead minimum-gain rings for true-peak overshoot protection: left, right, and the lower of both.
+    tp_gains: [[f64; 6]; 3]
     tp_ceil: [f64; 6]
     tp_g_pos: u64 = 0
-    tp_rel: f64 = 1.0
+    tp_rel: [f64; 3] = [1.0; 3]
     tp_decay: f64 = 0.0
     /// Raw dry delay line (27 frames) for bit-exact Mix 0 and aligned parallel/delta blend.
     dry_l: [f32; 27]
@@ -117,7 +117,7 @@ priv fn new_clipper(rate: f64) -> Clipper {
         pad4: [zero; 2]
         tp_l: [0.0; 12]
         tp_r: [0.0; 12]
-        tp_gains: [1.0; 6]
+        tp_gains: [[1.0; 6]; 3]
         tp_ceil: [def_ceil; 6]
         tp_decay: std.f64.exp(-1.0 / std.num.max(CLIP_TP_RELEASE_S * rate, 1.0))
         dry_l: [0.0f32; 27]
@@ -176,12 +176,12 @@ priv fn clipper_reset(mut u: Clipper) {
         u.tp_r[i] = 0.0
     }
     for i in 0..6u64 {
-        u.tp_gains[i] = 1.0
+        for c in 0..3u64 { u.tp_gains[c][i] = 1.0 }
         u.tp_ceil[i] = u.ceiling.now
     }
     u.tp_pos = 0
     u.tp_g_pos = 0
-    u.tp_rel = 1.0
+    u.tp_rel = [1.0; 3]
     for i in 0..CLIP_DRY_LEN {
         u.dry_l[i] = 0.0
         u.dry_r[i] = 0.0
@@ -459,40 +459,54 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
         // Smooth 6-frame micro-gain ceiling guard for post-FIR Gibbs overshoot.
         // In true-peak mode it checks 4x interpolated inter-sample peaks; in sample-peak mode it checks sample peaks.
         // Using smooth gain instead of a 1x hard clamp preserves 4x/8x oversampling anti-aliasing.
-        let pk = if use_tp {
-            std.num.max(clip_tp_peak(u.tp_l, oldest), clip_tp_peak(u.tp_r, oldest))
+        let (pk_l, pk_r) = if use_tp {
+            (clip_tp_peak(u.tp_l, oldest), clip_tp_peak(u.tp_r, oldest))
         } else {
-            std.num.max(std.f64.abs(out_l), std.f64.abs(out_r))
+            (std.f64.abs(out_l), std.f64.abs(out_r))
         }
-        let tp_req = if pk > out_ceil && pk > 0.0 {
-            let g = out_ceil / pk
-            if use_tp { g * 0.98 } else { g }
-        } else {
-            1.0
+        let peaks = [pk_l, pk_r, std.num.max(pk_l, pk_r)]
+        // The gains of a single channel are only heard for true peaks that are not fully linked.
+        let from = if use_tp && link_w < 1.0 { 0u64 } else { 2 }
+        for c in 0..from {
+            // Unheard, they rest open, so that an old peak does not come back with them.
+            u.tp_gains[c][u.tp_g_pos] = 1.0
+            u.tp_rel[c] = 1.0
         }
-        u.tp_gains[u.tp_g_pos] = tp_req
+        for c in from..3 {
+            u.tp_gains[c][u.tp_g_pos] = if peaks[c] > out_ceil && peaks[c] > 0.0 {
+                let g = out_ceil / peaks[c]
+                if use_tp { g * 0.98 } else { g }
+            } else {
+                1.0
+            }
+        }
         u.tp_ceil[u.tp_g_pos] = ceil
         u.tp_g_pos = if u.tp_g_pos + 1 == CLIP_TP_LATENCY { 0 } else { u.tp_g_pos + 1 }
 
-        let min_g = 1.0
-        for k in 0..CLIP_TP_LATENCY {
-            if u.tp_gains[k] < min_g { min_g = u.tp_gains[k] }
+        for c in from..3 {
+            let min_g = 1.0
+            for k in 0..CLIP_TP_LATENCY {
+                if u.tp_gains[c][k] < min_g { min_g = u.tp_gains[c][k] }
+            }
+            u.tp_rel[c] = std.num.min(min_g, min_g + u.tp_decay * (u.tp_rel[c] - min_g))
         }
-        u.tp_rel = std.num.min(min_g, min_g + u.tp_decay * (u.tp_rel - min_g))
-        if u.tp_rel < 1.0 {
-            if link_w > 0.0 {
-                let gl = 1.0 + link_w * (u.tp_rel - 1.0)
-                let gr = gl
+        let rel = u.tp_rel[2]
+        if rel < 1.0 {
+            if link_w > 0.0 || use_tp {
+                // A peak between samples needs the gain of its own channel, whether or not a sample is over the ceiling.
+                let (own_l, own_r) = if use_tp { (u.tp_rel[0], u.tp_rel[1]) } else { (1.0f64, 1.0f64) }
+                let gl = own_l + link_w * (rel - own_l)
+                let gr = own_r + link_w * (rel - own_r)
                 if std.f64.abs(out_l) * gl > out_ceil { gl = out_ceil / std.f64.abs(out_l) }
                 if std.f64.abs(out_r) * gr > out_ceil { gr = out_ceil / std.f64.abs(out_r) }
                 out_l *= gl
                 out_r *= gr
             } else {
                 // Unlinked: only apply guard gain to channels actually exceeding the ceiling.
-                if std.f64.abs(out_l) > out_ceil { out_l *= u.tp_rel }
-                if std.f64.abs(out_r) > out_ceil { out_r *= u.tp_rel }
+                if std.f64.abs(out_l) > out_ceil { out_l *= rel }
+                if std.f64.abs(out_r) > out_ceil { out_r *= rel }
             }
-            if u.tp_rel < u.frame_min_gain { u.frame_min_gain = u.tp_rel }
+            if rel < u.frame_min_gain { u.frame_min_gain = rel }
         }
 
         // Final sample-level ceiling safety guard against tiny post-FIR Gibbs overshoot.

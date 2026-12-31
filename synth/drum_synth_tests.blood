@@ -174,3 +174,8 @@ test "every kit is as loud as the sounds of the synth, stays below full level an
         }
     }
 }
+
+test "a snare without noise leaves no numbers behind that make the processor slow" {
+    let i = one_pad(48_000.0, [3.0, 0.0, 0.3, 2.0, 0.5, 0.0, 0.4, 0.0, 0.3])
+    for x in hit(mut i, 160_000) { assert x == 0.0 || x.abs() > 1.0e-30 }
+}
