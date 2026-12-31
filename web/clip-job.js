@@ -326,7 +326,8 @@ export function movedGaps(before, after, id) {
     const hi = Math.min(before.dur, start + before.gaps[i + 1])
     if (hi <= lo) continue
     const at = before.settings?.edit === 'Reverse' ? before.dur - hi : lo
-    rows.push(id, after.offset + at * scale, (hi - lo) * scale)
+    rows.push([id, after.offset + at * scale, (hi - lo) * scale])
   }
-  return rows
+  // The timeline paints from left to right. Reverse can put the last gap first.
+  return rows.sort((a, b) => a[1] - b[1]).flat()
 }

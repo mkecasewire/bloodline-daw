@@ -15,7 +15,7 @@ test('a held tone has no abrupt step across a 10 ms gap and a long loss only fad
   assert.equal(tone[4800], 0)
 })
 
-test('clip tools crop and reverse the marks with the sound', () => {
+test('clip tools crop and reverse marks in timeline order', () => {
   const clip = { offset: 2, dur: 4, gaps: [1, 1.5, 4, 1, 7, 1], settings: { edit: 'Reverse' } }
-  assert.deepEqual(movedGaps(clip, { offset: 0, dur: 4 }, 8), [8, 3.5, 0.5, 8, 1, 1])
+  assert.deepEqual(movedGaps(clip, { offset: 0, dur: 4 }, 8), [8, 1, 1, 8, 3.5, 0.5])
 })
