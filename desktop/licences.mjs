@@ -26,7 +26,7 @@ export function licences(out, packages, root = project) {
   add('Drip notices', join(site, 'drip/NOTICE.txt'))
   add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))
 
-  if (existsSync(join(resources, 'companion/BloodlineCompanion.exe'))) {
+  if (['BloodlineCompanion', 'BloodlineCompanion.exe'].some(file => existsSync(join(resources, 'companion', file)))) {
     const companion = join(root, 'companion')
     const notices = new Set(['LICENSE-clap.txt', 'LICENSE-vst3sdk.txt', ...readdirSync(companion).filter(file => /^(LICENSE|NOTICE)/i.test(file))])
     for (const file of notices) add('Companion · ' + file, join(companion, file))
