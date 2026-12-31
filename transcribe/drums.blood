@@ -18,43 +18,63 @@ priv struct Bands {
     air: f32 = 0.0
 }
 
-priv fn drum_bands(r: Recording, hop: u64) -> Vec<Bands> {
+/// Turns a recording into bands, as far as it has come.
+priv struct DrumEar {
+    rate: f64
+    hop: u64
+    window: Vec<f32>
+    bands: Vec<Bands> = []
+}
+
+pub fn DrumEar.new(rate: f64) -> DrumEar {
     let n: u64 = 128
-    while n.to_f64() < r.rate * 0.009 { n *= 2 }
-    let window: Vec<f32> = Vec.with_capacity(n)
-    for i in 0..n {
-        window.push((0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32())
-    }
-    let re: Vec<f32> = Vec.filled(n, 0.0)
-    let im: Vec<f32> = Vec.filled(n, 0.0)
-    let bands: Vec<Bands> = []
-    let at: u64 = 0
-    let split = std.num.min(5000.0, r.rate * 0.32)
-    while at < r.samples.len() {
+    while n.to_f64() < rate * 0.009 { n *= 2 }
+    let window = Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+    DrumEar { rate, hop: (0.003 * rate).to_u64(), window: move window }
+}
+
+/// Goes on as long as whole windows are there, or to the end of `samples` if they are `all`.
+pub fn DrumEar.hear(mut e: DrumEar, samples: [f32], all: bool) {
+    let n = e.window.len()
+    let fft = stretch.Fft.new(n)
+    let split = std.num.min(5000.0, e.rate * 0.32)
+    loop {
+        // Two moments share one transform, as its real and its imaginary part.
+        let at = e.bands.len() * e.hop
+        let last = at + e.hop
+        if at >= samples.len() || (!all && last + n / 2 > samples.len()) { return }
         for j in 0..n {
-            let index = at + j
-            re[j] = if index >= n / 2 && index - n / 2 < r.samples.len() {
-                window[j] * r.samples[index - n / 2]
-            } else { 0.0 }
-            im[j] = 0.0
+            fft.re[j] = e.window[j] * sample_at(samples, at + j, n / 2)
+            fft.im[j] = e.window[j] * sample_at(samples, last + j, n / 2)
         }
-        audio.fft_radix2_inplace(mut re, mut im, n)
-        let b = Bands {}
+        fft.transform()
+        let (one, two) = (Bands {}, Bands {})
         for j in 1..n / 2 {
-            let hz = j.to_f64() * r.rate / n.to_f64()
-            let p = re[j] * re[j] + im[j] * im[j]
-            if hz < 250.0 { b.low += p }
-            else if hz < 900.0 { b.body += p }
-            else if hz < split { b.mid += p }
-            else {
-                b.high += p
-                if hz >= 2.0 * split { b.air += p }
-            }
+            let hz = j.to_f64() * e.rate / n.to_f64()
+            let (a, b, c, d) = (fft.re[j], fft.im[j], fft.re[n - j], fft.im[n - j])
+            one.add(hz, split, 0.25 * ((a + c) * (a + c) + (b - d) * (b - d)))
+            two.add(hz, split, 0.25 * ((b + d) * (b + d) + (c - a) * (c - a)))
         }
-        bands.push(b)
-        at += hop
+        e.bands.push(one)
+        if last < samples.len() { e.bands.push(two) }
     }
-    bands
+}
+
+// The sample `index - before`, or silence beside the recording.
+@inline
+priv fn sample_at(samples: [f32], index: u64, before: u64) -> f32 {
+    if index >= before && index - before < samples.len() { samples[index - before] } else { 0.0 }
+}
+
+@inline
+priv fn Bands.add(mut b: Bands, hz: f64, split: f64, p: f32) {
+    if hz < 250.0 { b.low += p }
+    else if hz < 900.0 { b.body += p }
+    else if hz < split { b.mid += p }
+    else {
+        b.high += p
+        if hz >= 2.0 * split { b.air += p }
+    }
 }
 
 priv fn peaks(bands: [Bands], start: u64, end: u64) -> Bands {
@@ -84,8 +104,9 @@ priv fn power_sum(b: Bands) -> f32 { b.low + b.body + b.mid + b.high }
 
 /// Detect percussion attacks, retaining simultaneous hits in distinct bands.
 pub fn drums(r: Recording, bpm: Option<f64>) -> Vec<Hit> {
-    let hop = (0.003 * r.rate).to_u64()
-    let bands = drum_bands(r, hop)
+    let ear = r.drums.clone() ?? DrumEar.new(r.rate)
+    ear.hear(r.samples, true)
+    let (hop, bands) = (ear.hop, ear.bands.view_of())
     let max = peaks(bands, 0, bands.len())
     let out: Vec<Hit> = []
     let i: u64 = 0

@@ -287,6 +287,11 @@ priv fn Tuner.add_piece(mut t: Tuner, mark: f64, before: f64, after: f64, place:
     // Played faster, the sound must lose what would go beyond the highest frequency there is.
     let scale = std.f64.min(1.0, 1.0 / t.formant)
     let wide = std.f64.ceil(TAPS.to_f64() / scale).to_i64()
+    let first = std.f64.floor(mark + low.to_f64() - place).to_i64() - wide + 1
+    if t.formant == 1.0 && first >= t.source.base && first + (high - low) + 2 * wide <= Track.end(t.source) {
+        t.add_whole(mark - place, first, before, after, place, gain, low, high)
+        return
+    }
     for i in low..high {
         let off = (i.to_f64() - place) * t.formant
         let x = mark + off
@@ -303,6 +308,31 @@ priv fn Tuner.add_piece(mut t: Tuner, mark: f64, before: f64, after: f64, place:
         let k = Track.at(t.out, i)
         t.out.left[k] += w * l
         t.out.right[k] += w * r
+    }
+}
+
+/// `add_piece` at the speed of the source and away from its ends: every frame lies at the same place between two frames of
+/// the source, whose first one needed is `first`, and so has the same weights.
+priv fn Tuner.add_whole(mut t: Tuner, shift: f64, first: i64, before: f64, after: f64, place: f64, gain: f64, low: i64, high: i64) {
+    let x = low.to_f64() + shift
+    let c = [0.0f32; 16]
+    for j in 0..2 * TAPS {
+        let far = ((first + j.to_i64()).to_f64() - x).abs() * FINE.to_f64()
+        c[j] = t.kernel[std.num.min((far + 0.5).to_u64(), t.kernel.len() - 1)]
+    }
+    let from = Track.at(t.source, first)
+    let to = Track.at(t.out, low)
+    for i in 0..(high - low).to_u64() {
+        let off = (low + i.to_i64()).to_f64() - place
+        let w = (gain * bell(off.abs() / (if off < 0.0 { before } else { after }))).to_f32()
+        let (l, r) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0))
+        for j in 0u64..4 {
+            let weights = std.simd.f32x4.load_slice(c, 4 * j)
+            l = l + weights * std.simd.f32x4.load_slice(t.source.left, from + i + 4 * j)
+            r = r + weights * std.simd.f32x4.load_slice(t.source.right, from + i + 4 * j)
+        }
+        t.out.left[to + i] += w * std.simd.f32x4.reduce_add(l)
+        t.out.right[to + i] += w * std.simd.f32x4.reduce_add(r)
     }
 }
 
