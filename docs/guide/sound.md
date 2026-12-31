@@ -48,7 +48,7 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 
 ## When the sound breaks up
 
-Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
+Press **Play**, then choose **Project** › [What is heavy?](app) in the project menu.
 You can also click the message about fewer voices or effects being turned off.
 
 - **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
