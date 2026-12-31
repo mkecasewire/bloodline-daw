@@ -1,0 +1,6 @@
+/// Reads the modules of trackers into plain data. No UI, no host access.
+Package {
+    name: "tracker"
+    caps: []
+    deps: [Dep { name: "multisample", caps: [] }]
+}

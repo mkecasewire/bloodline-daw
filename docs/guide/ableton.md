@@ -3,7 +3,9 @@
 [First song and guide index](README.md) · [Coming from Ableton Live](from-ableton.md) · [Files and formats](files.md) · [Mixing](mixing.md)
 
 Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. It becomes a new song,
-and the one you had open stays under **Songs…** in the project menu.
+and the one you had open stays under **Project › Songs…** in the project menu.
+
+![Open the project menu and choose Import, then Import from Ableton.](ableton.png)
 
 1. Click the project name at the top left and choose **Import › Import from Ableton…**, then
    **Open one set…**. Or drop the `.als` file on the page. Easier still: drop the whole folder of the project, and its
@@ -46,7 +48,9 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
-| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop, filter and envelopes |
+| Filter and pitch envelopes in Simpler and Sampler | Attack, decay, sustain and release. A note can open or close the filter and bend in either direction |
+| Drive, a filter that follows note strength or a sine LFO in Hz | The sampled instrument, even with one recording. Drive softens the peaks before filtering. The LFO can move pitch, cutoff and volume |
+| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its crossfade, reverse, one-voice glide, filter and envelopes |
 | A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
@@ -58,7 +62,11 @@ project first, so that one folder is enough.
 | Racks | One chain: its devices, in place. Several chains: see below |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
-| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
+| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Echo | The closest effect, with its settings. Echo uses Delay |
+| Auto Filter and Auto Pan | Filter and Tremolo and pan, with the LFO speed in Hz or the nearest length in beats. The filter follows the sound of its own track |
+| Drum Buss and Overdrive | Drum bus and Distortion. Check drive, boom decay and compression by ear |
+| Frequency Shifter and Grain Delay | Shifter and Grain cloud. The grain delay time uses the opening tempo |
+| Resonators and Vinyl Distortion | Resonators with five notes, and Worn tape and vinyl. The stronger vinyl band colours the whole sound |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
@@ -109,8 +117,8 @@ The list stays until you close or reload the page.
 
 ## Changes of tempo
 
-Jumps of the tempo come across as they are, and so do slow changes, as slides. A stretched clip can only play at one
-tempo, so a warped clip is cut where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
+Jumps of the tempo come across as they are, and so do slow changes, as slides. The import cuts a warped
+clip where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
 instead, with every beat within 5 ms of its place. The list after the import says so.
 
 - The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
@@ -128,10 +136,16 @@ all of them.
 If one chain only passes the sound on, as for a parallel compressor, the track stays one track where that sounds the same.
 Each other chain becomes a return, and the send of the track is its level.
 
+On a top-level group or a return, a parallel effect rack can use one return per chain and another for their sum.
+The filters and plugins stay in their chains. The effects after the rack and the original mixer sit on the sum.
+The input and chain faders are down because their sends take the sound before the fader. Change the send to the
+sum to turn a chain up or down. A rack on Main first gathers the tracks in a group and includes existing returns
+when their routing allows it.
+
 - Chains that are switched off, passed over by the chain selector, or that no note reaches stay out. The list after the
   import names them.
-- Racks with several chains on groups, returns and Main stay as they are if sends cannot replace them. Our effects for
-  their chains stay out, and their plugins are kept, switched off.
+- A rack on a group inside another group, a rack that switches on and off, or a Main rack with returns that also feed
+  other returns can stay unsplit. The list names these racks. Their parallel effects stay out and their plugins stay off.
 - Racks inside racks are taken apart four deep, and up to 256 tracks, groups and returns in all.
 
 ## Plugins
@@ -151,13 +165,15 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 ## What stays behind
 
 - Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
-- The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
-  worked into the notes. It can differ a little from Live.
+- A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
+  its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
+  differ a little from Live.
 - The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
-- The LFO and the drive of Simpler and Sampler, and with a single recording the envelopes of filter and pitch. With several
-  recordings also reverse, glide and the crossfade of loops.
+- In Simpler and Sampler, repeating envelopes, other LFO shapes, rates in beats and LFO movement of pan. Drum pads keep
+  fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
+  12 dB. Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.

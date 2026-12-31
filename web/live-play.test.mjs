@@ -13,7 +13,7 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [] }
+  const seen = { pedals: [], keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
@@ -21,6 +21,7 @@ function rig(t) {
     play: (...note) => played.push(note.join(' ')),
     wheels: (...values) => seen.wheels.push(values),
     pedal: (...values) => seen.pedal.push(values),
+    hardwarePedal: (...values) => seen.pedals.push(values),
     onNote: (note) => notes.push(note),
     onWheels: (move) => seen.moves.push(move),
     onKeys: (keys) => seen.keys.push(keys),
@@ -216,4 +217,16 @@ test('a key below an instrument is a played note, and ends when the window or th
     end()
     assert.equal(take().length, 1)
   }
+})
+
+test('the hardware pedal follows all channels and lifts on blur', async (t) => {
+  const { live, midi, window, seen } = rig(t)
+  live.setTrack(3)
+  await live.useMidi()
+  midi([0xb0, 64, 127])
+  midi([0xb1, 64, 127])
+  midi([0xb0, 64, 0])
+  assert.deepEqual(seen.pedals, [[3, true]])
+  window.dispatchEvent(new Event('blur'))
+  assert.deepEqual(seen.pedals, [[3, true], [3, false]])
 })

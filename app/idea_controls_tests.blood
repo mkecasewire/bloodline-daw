@@ -1,0 +1,26 @@
+namespace app
+
+test "idea controls add seven parts, adjust density and vary one voice at a time" {
+    let r = idea_rig()
+    r.press_button("Style of the idea")
+    r.press_button("Long seven (7/4)")
+    for name in ["Second voice", "Broken chord", "Held layer"] { r.press_button(name) }
+    r.press_button("Calm")
+    let calm = r.m.idea_notes(5) ?? []
+    let (x, y, w, h) = r.control("Calm to busy")
+    r.drag(0, (x + 4.0, y + h / 2.0), (x + w - 4.0, y + h / 2.0))
+    assert !r.m.ideas.sliding && (r.m.idea_notes(5) ?? []).len() > calm.len()
+    let voice = r.m.idea_notes(4)
+    let lead = r.m.idea_notes(3)
+    r.press_button("More like this second voice")
+    assert r.m.idea_notes(4) != voice && r.m.idea_notes(3) == lead
+    r.press_button("Another second voice")
+    assert r.m.ideas.touches[4] == 0 && r.m.idea_notes(3) == lead
+    let request = r.m.idea_request()
+    assert request.contains("\"preset\":4294967295") && request.contains("\"beats\":28")
+    r.press_button("Add to song")
+    assert r.m.picked.len() == 7
+    for i in 0..7u64 {
+        assert (r.m.song.clip_notes(r.m.picked[i]) ?? []).to_vec() == (r.m.idea_notes(i) ?? [])
+    }
+}

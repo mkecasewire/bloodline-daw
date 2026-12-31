@@ -39,7 +39,9 @@ Use equal-length vectors in this order:
 ## Making a response
 
 For a calculated response call `preset(index, rate)` with an index below
-`PRESET_COUNT`. The three presets use filters, spaced echoes and damped noise.
+`RESPONSE_COUNT`, skipping `catalog.ROOM_RECORDING` (3). The first three use
+filters, spaced echoes and damped noise. The next twenty use six reflected
+paths and three bands of noise, each with its own decay time.
 
 For a measurement, play `sweep(rate, seconds)` once per input and record each
 output from the same start frame. Start at a low monitor level. For N taps,

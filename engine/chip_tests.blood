@@ -1,0 +1,58 @@
+/// The chip in a song.
+namespace engine
+
+priv fn chip_words(list: f64) -> Vec<f64> {
+    let written: [Placed; 5] = [note(0, 6000, 57), note(100, 6000, 60), note(333, 6000, 64), note(7000, 12_000, 69), note(7000, 12_000, 45)]
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, catalog.CHIP)])
+    words[settings_at(1) + catalog.CHIP_LIST.to_u64()] = list
+    words
+}
+
+test "a song with the chip is the same in every block size, so its freeze and its export are what was heard" {
+    for list in [0.0f64, 1.0, 8.0, 10.0] {
+        let once: (Vec<f32>, Vec<f32>) = ([], [])
+        for block in [128u64, 1, 501, 4096] {
+            let e = open()
+            assert e.set_plan(chip_words(list)) == PLAN_OK && e.play(0.0)
+            let heard = render(mut e, 16_000, block)
+            if block == 128 {
+                assert loudest(heard.0[1000..6000]) > 0.01 && loudest(heard.0[7200..9000]) > 0.01 && silent(heard.0[14_500..])
+                once = move heard
+            } else { assert heard == once }
+        }
+    }
+}
+
+test "the chip played by hand allocates nothing, also when a voice is taken away" {
+    let e = open()
+    let words = with_devices(plan([1.0], []), [(9.0, 0.0, catalog.CHIP)])
+    words[settings_at(1) + catalog.CHIP_LIST.to_u64()] = 13.0
+    assert e.set_plan(words) == PLAN_OK
+    for key in 40..56u32 { press(mut e, key) }
+    assert render_without_heap(mut e, 50) == 6400
+    press(mut e, 70)
+    assert e.wheels(1, 1.0, 1.0, 1.0)
+    assert render_without_heap(mut e, 50) == 6400 && e.voices() == 16
+}
+
+test "ten notes of the chip beside ten of the Synth" {
+    for (kind, wave, smooth) in [(catalog.SYNTH, 0.0f64, 0.0f64), (catalog.CHIP, 0.0, 0.0), (catalog.CHIP, 0.0, 1.0), (catalog.CHIP, 3.0, 1.0), (catalog.CHIP, 2.0, 1.0)] {
+        let h = bl_open(48_000.0)
+        let words = with_devices(with_notes(plan([1.0], []), Vec.from_fn(10) { k => note(0, 16_000, 48 + 3 * k.to_u32()) }), [(9.0, 0.0, kind)])
+        if kind == catalog.CHIP {
+            words[settings_at(1)] = wave
+            words[settings_at(1) + catalog.CHIP_SMOOTH.to_u64()] = smooth
+        }
+        assert bl_plan(h, words) == PLAN_OK && bl_play(h, 0.0)
+        let left: [f32; 128] = [0.0; 128]
+        let right: [f32; 128] = [0.0; 128]
+        for _ in 0..10 { assert bl_render(h, mut left, mut right) == 128 }
+        let start = std.perf.now_ns()
+        for _ in 0..400 { assert bl_render(h, mut left, mut right) == 128 }
+        let ns_per_block = (std.perf.now_ns() - start) / 400
+        let _ = dbg("kind=$kind wave=$wave smooth=$smooth ns_per_128_block=$ns_per_block")
+        // A block lasts 2.67 ms.
+        assert ns_per_block < 1_300_000 && loudest(left) > 0.01
+        assert bl_close(h)
+    }
+}

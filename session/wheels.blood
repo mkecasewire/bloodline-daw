@@ -11,7 +11,7 @@ priv const STEP_VALUE: f64 = 0.02
 // What thinning may change: one cent of bend, or of vibrato.
 priv const THIN: f64 = 0.005
 
-/// Curves in beats. Bend goes from −1 to 1 for two semitones either way, modulation and pressure from 0 to 1. An empty curve is a
+/// Curves in beats, whose lines can bend as those of automation do. Bend goes from −1 to 1 for two semitones either way, modulation and pressure from 0 to 1. An empty curve is a
 /// wheel at rest.
 @derive(Eq)
 pub struct Wheels {
@@ -71,7 +71,7 @@ priv fn push_turn(mut xs: Vec<Point>, x: Point) {
 }
 
 priv fn valid_turns(xs: [Point], low: f64) -> bool {
-    xs.len() <= MAX_TURNS && in_order(xs) && xs.all({ x => within(x.beat, 0.0, MAX_BEATS) && within(x.value, low, 1.0) })
+    xs.len() <= MAX_TURNS && in_order(xs) && xs.all({ x => within(x.beat, 0.0, MAX_BEATS) && within(x.value, low, 1.0) && within(x.bend, -1.0, 1.0) })
 }
 
 priv fn valid_wheels(w: Wheels) -> bool { valid_turns(w.bend, -1.0) && valid_turns(w.modulation, 0.0) && valid_turns(w.pressure, 0.0) }
@@ -99,9 +99,10 @@ pub fn Session.set_clip_wheels(mut s: Session, id: u32, w: Wheels) -> bool {
     finish(mut s, move before)
 }
 
-// The part of a curve that a clip shows, in beats of the song, with a point at both ends.
+// The part of a curve that a clip shows, in beats of the song and in straight pieces, with a point at both ends.
 priv fn placed_turns(xs: [Point], c: Clip, bpm: Tempo) -> Vec<Point> {
     if xs.is_empty() { return [] }
+    if has_bends(xs) { return placed_turns(straightened(xs), c, bpm) }
     let first = Point { beat: c.offset, value: leaving(xs, c.offset) }
     let last = Point { beat: c.offset + c.dur, value: arriving(xs, c.offset + c.dur) }
     let out: Vec<Point> = [Point { beat: c.start, value: first.value }]
@@ -114,7 +115,7 @@ priv fn placed_turns(xs: [Point], c: Clip, bpm: Tempo) -> Vec<Point> {
     out
 }
 
-/// How the wheels move while a clip plays, in beats of the song. Empty for an audio clip.
+/// How the wheels move while a clip plays, in beats of the song and in straight pieces. Empty for an audio clip.
 pub fn Session.placed_wheels(s: Session, c: Clip) -> Wheels {
     let .Some(k) = list_index(s.lists, c.sample) else { return Wheels {} }
     let w: view Wheels = s.lists[k].wheels
@@ -122,6 +123,7 @@ pub fn Session.placed_wheels(s: Session, c: Clip) -> Wheels {
 }
 
 priv fn turns_in(xs: [Point], c: Clip) -> u64 {
+    if has_bends(xs) { return turns_in(straightened(xs), c) }
     // The two ends, and the value that holds until the clip starts.
     if xs.is_empty() { 0 } else { 3 + first_after(xs, c.offset + c.dur) - first_after(xs, c.offset) }
 }
@@ -158,7 +160,7 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
     if !lists.any({ x => !x.wheels.is_empty() }) { return rows }
     for t in 0..p.tracks.len() {
         let id = p.tracks[t].id
-        if take.covers(id) { continue }
+        if take.silences(id) { continue }
         let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
         for param in 0..TURNS {
@@ -214,9 +216,28 @@ priv fn words_of(xs: [Point]) -> Vec<f64> {
     out
 }
 
+// The lines that bend: the number of the curve, the place of the point where the line begins, and its bend.
+priv fn bows_of(w: Wheels) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for param in 0..TURNS {
+        let xs = w.curve(param)
+        for i in 0..xs.len() { if xs[i].bend != 0.0 { for x in [param.to_f64(), i.to_f64(), xs[i].bend] { out.push(x) } } }
+    }
+    out
+}
+
 priv fn load_wheels(x: SavedList) -> Wheels fails { LoadError } {
     check(x.bend.len() % 2 == 0 && x.modulation.len() % 2 == 0 && x.pressure.len() % 2 == 0, "invalid wheel movements")?
     let w = Wheels { bend: points_in(x.bend), modulation: points_in(x.modulation), pressure: points_in(x.pressure) }
+    check(x.bows.len() % 3 == 0, "invalid wheel movements")?
+    for k in 0..x.bows.len() / 3 {
+        let row = x.bows[3 * k..3 * k + 3]
+        check(within(row[0], 0.0, 2.0) && std.f64.floor(row[0]) == row[0], "invalid wheel movements")?
+        let n = w.curve(row[0].to_u64()).len()
+        check(n > 0 && within(row[1], 0.0, n.to_f64() - 1.0) && std.f64.floor(row[1]) == row[1], "invalid wheel movements")?
+        let i = row[1].to_u64()
+        if row[0] == 0.0 { w.bend[i].bend = row[2] } else if row[0] == 1.0 { w.modulation[i].bend = row[2] } else { w.pressure[i].bend = row[2] }
+    }
     check(valid_wheels(w), "invalid wheel movements")?
     w
 }

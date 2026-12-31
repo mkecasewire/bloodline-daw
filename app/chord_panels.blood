@@ -17,6 +17,9 @@ priv fn chord_choice(mut v: ui.View<Msg>, label: str, text: str, on: bool, w: f6
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
+// The long names of kinds have the room that short ones leave.
+priv fn kind_width(i: u64) -> f64 { match i { 0 | 6 | 11 => 41.0, 1 | 8 | 12 | 13 | 14 | 15 => 27.0, 17 | 18 => 36.0, 10 | 19 => 39.0, _ => 33.0 } }
+
 /// Draws the panel for one chord, below the line.
 pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
     let d = m.chords.draft
@@ -51,9 +54,7 @@ pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
             v.col("kinds", ui.Box { h: px(2.0 * 21.0 + 2.0), gap: 2.0 }) { mut v => for half in 0..2u64 { v.row_ix(half, row) { mut v =>
                 for i in half * 10..half * 10 + 10 { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
                     let text = if i == 0 { "major" } else { session.CHORD_KINDS[i] }
-                    // The long names have the room that short ones leave.
-                    let w = match i { 0 | 6 | 11 => 41.0, 1 | 8 | 12 | 13 | 14 | 15 => 27.0, 17 | 18 => 36.0, 10 | 19 => 39.0, _ => 33.0 }
-                    chord_choice(mut v, "Kind $text", text, now is .Some(y) && y.kind.to_u64() == i, w, .Name { root: c.root, kind: i.to_u32(), bass: c.bass })
+                    chord_choice(mut v, "Kind $text", text, now is .Some(y) && y.kind.to_u64() == i, kind_width(i), .Name { root: c.root, kind: i.to_u32(), bass: c.bass })
                 } }
             } } }
             small_title(mut v, "bass", "Bass note")

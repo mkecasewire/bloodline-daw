@@ -75,7 +75,7 @@ priv fn limits_of(p: Project, id: Control) -> Option<ControlRange> {
     let level = Option<ControlRange>.Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
     if id.is_macro() { return if find_macro(p, id).is_some() { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
     if id.track == 0 {
-        if id.target == 0 { return if id.param == VOLUME { level } else { .None } }
+        if id.target == 0 { return if id.param == VOLUME { level } else if id.param == CROSSFADER { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
         return range_in(p.main_effects, id)
     }
     let .Some(i) = track_index(p, id.track) else { return .None }
@@ -261,7 +261,7 @@ priv fn setting_of(d: Device, index: u32) -> Option<f64> {
 priv fn stored_value(p: Project, id: Control) -> Option<f64> {
     if limits_of(p, id).is_none() { return .None }
     if find_macro(p, id) is .Some(m) { return .Some(m.value) }
-    if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
+    if id.track == 0 && id.target == 0 { return .Some(if id.param == CROSSFADER { p.fader().place } else { p.master_gain }) }
     for d in p.main_effects { if d.id == id.target { return setting_of(d, id.param) } }
     let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
     for d in track_devices(t) { if d.id == id.target { return setting_of(d, id.param) } }
@@ -276,17 +276,23 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     let .Some(r) = limits_of(s.p, id) else { return .None }
     if stored_value(s.p, id).is_none() { return .None }
     let v = fitted(r, value)
+    let was = held_fades(s)
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
-        if on_notes(s.p, id) { new_material(mut s) }
+        if on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
+}
+
+// The lanes of the crossfader while controls are held, which only a whole plan has.
+priv fn held_fades(s: Session) -> Vec<(u64, Vec<Point>)> {
+    if s.p.has_sides() { fades_of(with_held(s.p, s.held)).lanes } else { [] }
 }
 
 // Whether the control is a setting of an effect on notes. It changes the notes of the plan, which only a whole one has.
@@ -297,8 +303,9 @@ priv fn on_notes(p: Project, id: Control) -> bool {
 /// Ends `hold`: the lane has the say again.
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
+    let was = held_fades(s)
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     s.rev += 1
 }
 
@@ -325,7 +332,7 @@ priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
 }
 
 priv fn put_main(mut p: Project, id: Control, value: f64) {
-    if id.target == 0 { p.master_gain = value; return }
+    if id.target == 0 { if id.param == CROSSFADER { put_place(mut p, value) } else { p.master_gain = value }; return }
     for d in mut p.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
 }
 
@@ -377,7 +384,7 @@ pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back
     // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
     let recorded = s.wrote == 0
     s.wrote = if joins || recorded { pass } else { 0 }
-    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    if joins && recorded { merge_last_undo(mut s) }
     done
 }
 
@@ -476,10 +483,23 @@ priv fn between(xs: [Point], k: u64, beat: f64) -> f64 {
     a.towards(xs[k], beat)
 }
 
+// The first point at or later than a beat.
+priv fn first_at_or_after(xs: [Point], beat: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].beat < beat { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
 // The curve up to a beat, ending with a point there. Nothing lies before beat 0.
 priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() || beat <= 0.0 { return [] }
-    let out = [x for x in xs if x.beat < beat]
+    let n = first_at_or_after(xs, beat)
+    let out = Vec.with_capacity<Point>(n + 1)
+    for x in xs[0..n] { out.push(x) }
     if !out.is_empty() { out[out.len() - 1].bend = cut_bends(xs, beat).0 }
     out.push(Point { beat, value: arriving(xs, beat) })
     out
@@ -488,8 +508,10 @@ priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
 // The curve from a beat on, beginning with a point there.
 priv fn tail(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() { return [] }
-    let out = [Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 }]
-    for x in xs[first_after(xs, beat)..] { out.push(x) }
+    let k = first_after(xs, beat)
+    let out = Vec.with_capacity<Point>(xs.len() - k + 1)
+    out.push(Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 })
+    for x in xs[k..] { out.push(x) }
     out
 }
 
@@ -500,7 +522,9 @@ priv fn later(xs: [Point], by: f64) -> Vec<Point> { [Point { beat: x.beat + by, 
 // Puts parts of a curve one after the other. A part that begins as the one before it ends adds no point for that, but its
 // bend counts.
 priv fn joined(parts: [Vec<Point>]) -> Vec<Point> {
-    let out: Vec<Point> = []
+    let total: u64 = 0
+    for part in parts { total += part.len() }
+    let out = Vec.with_capacity<Point>(total)
     for part in parts {
         for x in part {
             let n = out.len()
@@ -516,8 +540,11 @@ priv fn splice(xs: [Point], from: f64, to: f64, move inner: Vec<Point>) -> Vec<P
 }
 
 priv fn without_range(xs: [Point], from: f64, to: f64) -> Vec<Point> {
-    if !xs.any({ x => within(x.beat, from, to) }) { return xs.to_vec() }
-    if xs.all({ x => within(x.beat, from, to) }) { return [] }
+    if xs.is_empty() { return [] }
+    let lo = first_at_or_after(xs, from)
+    let hi = first_after(xs, to)
+    if lo >= hi { return xs.to_vec() }
+    if lo == 0 && hi == xs.len() { return [] }
     splice(xs, from, to, [])
 }
 
@@ -669,6 +696,8 @@ priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])>
             } else {
                 devices.find_index({ d => d.0 == l.target })
             }
+            // The tracks have what comes of it.
+            if main && l.target == 0 && l.param == CROSSFADER { continue }
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if dev_idx is .Some(k) {

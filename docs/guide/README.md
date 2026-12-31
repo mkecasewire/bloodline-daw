@@ -9,15 +9,40 @@ it. You can do anything else meanwhile, and close the box with **×** at any tim
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
+## Try one thing
+
+Open a panel with a button below, then use the controls in the song.
+
+- **Make a beat.** On the empty page, choose **Beat** for eight bars of drums and bass. Press **Space**
+  to hear them. For a drum pattern of your own, open [Drum steps](app), click squares and choose **Add to song**.
+- **Add a bass.** Click the ruler where it should start. In [Ideas](app), leave only **Bass** blue.
+  Choose **Notes** and **Add to song**, then **Close**.
+- **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
+  **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
+- **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
+  record on a separate audio track. Each turn of the loop makes another [take](recording.md).
+- **Change a sound.** Select a track with notes and open [Instrument of the track](app).
+  Try **Next** to hear another sound without replacing the notes.
+- **Make a voice clearer.** Select the voice track, open [Effects of the track](app) and click **+ Add**.
+  Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Mixing](mixing.md).
+- **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
+  drag the small square below the top right corner of an audio clip to the left.
+- **Export an MP3?** Bloodline can open MP3 files but cannot export them. For a small download choose **Opus** or **AAC**
+  when available in [Export song or tracks as WAV…](app). Use **WAV** for the widest support.
+- **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
+  [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
+- **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
+  choose [Save a copy](app) and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+
 ## 1. Start with an empty project
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
 If a song is open, click its name at the top left and choose **New project**.
-The old one stays under **Songs…**.
+The old one stays under **Project › Songs…**.
 
 ## 2. Open Ideas
 
-Click **Untitled** at the top left and choose **Play and write › Ideas**.
+Open [Ideas](app), or click **Untitled** at the top left and choose **Play and write › Ideas**.
 Leave the tempo at 120 beats per minute and the time signature at 4/4.
 That gives you four beats in each bar.
 
@@ -26,7 +51,7 @@ That gives you four beats in each bar.
 Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
 **Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
 
-![Ideas with four bars selected and all four parts switched on.](ideas.png)
+![Ideas with all four parts on. Click Listen at the bottom to hear them.](ideas.png)
 
 ## 4. Listen first
 
@@ -44,7 +69,7 @@ Press **Ctrl+D** to duplicate all four clips. On a Mac, use **Command+D**.
 Press **W** to see the whole song. Each row should have two clips.
 The second set starts at bar 5.
 
-![Four rows of clips. Each part repeats once from bar 5.](arranged.png)
+![Each part repeats from bar 5. Click the name strip on the first Melody clip to select it.](arranged.png)
 
 ## 7. Let the melody enter late
 
@@ -52,7 +77,7 @@ On the Melody row, click the narrow name strip at the top of the **left** clip.
 Press **Delete**. The other three parts should still start together.
 If too much disappears, click the curved left arrow to undo and try again.
 
-![The first half of the Melody row is empty. Its only clip starts at bar 5.](ending.png)
+![The first half of the Melody row is empty. Click the Play triangle to hear the melody enter at bar 5.](ending.png)
 
 ## 8. Play it back
 
@@ -71,6 +96,8 @@ Click **Export…** at the top right, or choose it from the project menu. Keep *
 and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
 your song. You can send this mix to anyone with a WAV player.
 
+![Export audio in Chromium with WAV, FLAC and Opus available.](export-formats.png)
+
 ## Find your way around
 
 Open **Guide** from the project menu. Expand **Pages** or type in the search
@@ -84,13 +111,18 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+(**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
+Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
+track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
+in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
+setting takes precedence while it is on.
 
 | I want to… | Read |
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
-| Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
+| Try a pattern or build a beat | [Ideas, drummer and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
 | Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
 | Open a song from Ableton Live | [From Ableton Live](ableton.md) |
@@ -118,11 +150,10 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), available to download for Windows only. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
-- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
-- Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
+- A VST3 plugin can [listen to one track](plugins.md). In a prepared launcher cell the sidechain repeats with the cell.
+- For hardware MIDI synths, [record the return](instruments.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.

@@ -61,10 +61,14 @@ pub fn Model.written(m: Model, of: session.Control) -> Vec<Vec<session.Point>> {
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return [] }
     let h: view Held = m.moves.held[i]
     if !h.moved && m.song.lane(of).is_none() { return [] }
-    let out = h.runs.clone()
-    let now = h.thin.clone()
-    for x in h.raw { now.push(x) }
-    out.push(move now)
+    let has_now = !h.thin.is_empty() || !h.raw.is_empty()
+    if h.runs.is_empty() && !has_now { return [] }
+    let out: Vec<Vec<session.Point>> = if h.runs.is_empty() { [] } else { h.runs.clone() }
+    if has_now {
+        let now: Vec<session.Point> = if h.thin.is_empty() { h.raw.clone() } else { h.thin.clone() }
+        if !h.thin.is_empty() { for x in h.raw { now.push(x) } }
+        out.push(move now)
+    }
     out
 }
 
@@ -87,10 +91,10 @@ pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u
 
 /// A press takes hold of the controls under it, so that they stand still even before they are moved.
 pub fn Model.grasp(mut m: Model, grab: Grab) {
-    if !m.writes() { return }
     match grab {
-        .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) { take_hold(mut m, of, .None) }
-        .Setting { id, index, .. } | .Drawbar { id, index } => take_hold(mut m, m.setting_control(id, index), .None)
+        .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) && m.writes_to(of) { take_hold(mut m, of, .None) }
+        _ if !m.writes() => ()
+        .Setting { id, index, .. } | .PictureHandle { id, index } | .Drawbar { id, index } => take_hold(mut m, m.setting_control(id, index), .None)
         .Handle { id, across, up } => for index in [across, up] { if index is .Some(i) { take_hold(mut m, m.setting_control(id, i), .None) } }
         .Band { id, band } => {
             let first = band * catalog.BAND_PARAMS
@@ -125,7 +129,7 @@ priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f
 /// Sets a control that is being written. False if it is not, so that the caller sets it in the project.
 pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool {
     if m.held_value(of).is_none() {
-        if !m.writes() || m.song.control_range(of).is_none() { return false }
+        if !m.writes_to(of) || m.song.control_range(of).is_none() { return false }
         take_hold(mut m, of, .Some(m.clock.now + KEY_NS))
     }
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return false }
@@ -203,16 +207,17 @@ priv fn Held.track_playhead(mut h: Held, m: Model) {
     let p = m.song.project()
     let at = m.position()
     let went = (m.clock.now - h.seen).to_f64() / 1000000000.0
-    let from = session.beats_to_seconds(p.loop_start, p.bpm)
-    let to = session.beats_to_seconds(p.loop_end, p.bpm)
+    let (first, turn) = m.song.goes_round()
+    let from = session.beats_to_seconds(first, p.bpm)
+    let to = session.beats_to_seconds(turn, p.bpm)
     let last = h.at
     h.seen = m.clock.now
     h.at = at
     if std.f64.abs(at - last - went) > SEEK_S {
         let round = p.loop_on && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
-        if round { h.add(m, p.loop_end) }
+        if round { h.add(m, turn) }
         h.end_run(m)
-        h.raw.push(session.Point { beat: if round { p.loop_start } else { m.playhead() }, value: h.value })
+        h.raw.push(session.Point { beat: if round { first } else { m.playhead() }, value: h.value })
         if !round { return }
     }
     h.add(m, m.playhead())
@@ -249,13 +254,26 @@ priv fn Held.end_run(mut h: Held, m: Model) {
     h.runs.push(move run)
 }
 
+// All courses of a control that is let go.
+priv fn held_runs(m: Model, move h: Held) -> Vec<Vec<session.Point>> {
+    h.end_run(m)
+    std.mem.replace(mut h.runs, [])
+}
+
 // Letting go
 
 /// Writes what the hand has let go of.
 pub fn Model.let_go(mut m: Model) { if m.is_writing() { release_moves(mut m, true) } }
 
+// Lets go of the crossfader, because a performance ends.
+fn Model.settle_fade(mut m: Model) {
+    for h in mut m.moves.held { if h.of.is_crossfader() { h.ended = true } }
+    release_moves(mut m, false)
+}
+
 /// Writes everything that is held, before an undo and before **Write** goes off.
 pub fn Model.settle_moves(mut m: Model) {
+    m.end_fade(true)
     for h in mut m.moves.held { h.ended = true }
     release_moves(mut m, true)
 }
@@ -279,19 +297,26 @@ pub fn Model.drop_moves(mut m: Model) {
 priv fn write_held(mut m: Model, move h: Held) {
     m.song.let_go(h.of)
     let of = h.of
+    if of.is_crossfader() && !m.moves.on && m.capture.on { m.keep_fade(move h); return }
     let had = m.song.lane(of).is_some()
     // A mere click writes nothing, and neither does holding still what stands still.
     if !h.moved && (!had || h.seen - h.since < (BACK_S * 1000000000.0).to_u64()) { return }
     h.end_run(m)
     let keep = m.moves.fresh.contains(of)
-    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
-    // In a project that is nearly full of points a rougher curve is better than none.
     let runs: Vec<Vec<session.Point>> = []
     // Only the hand knows where a plugin's knob was before.
     if !had && m.song.control_value(of).is_none() { runs.push([session.Point { beat: h.runs[0][0].beat, value: h.from }]) }
     for r in move std.mem.replace(mut h.runs, []) { runs.push(move r) }
+    m.write_runs(of, move runs, keep, m.moves.pass)
+}
+
+// Writes courses over the lane of a control and shows it. `keep` and `pass` are those of `write_moves`.
+fn Model.write_runs(mut m: Model, of: session.Control, move runs: Vec<Vec<session.Point>>, keep: bool, pass: u64) {
+    let had = m.song.lane(of).is_some()
+    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
+    // In a project that is nearly full of points a rougher curve is better than none.
     for coarse in [4.0f64, 16.0, 0.0] {
-        if m.song.write_moves(of, runs, back, keep, m.moves.pass) {
+        if m.song.write_moves(of, runs, back, keep, pass) {
             if !had { m.add_lane(of) }
             return
         }

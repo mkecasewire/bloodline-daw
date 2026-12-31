@@ -1,0 +1,126 @@
+/// The XML of an `.aup` file: elements and attributes, everything else is skipped.
+namespace audacity
+
+priv const MAX_DEPTH: u64 = 64
+priv const MAX_ATTRS: u64 = 100
+
+priv fn damaged() -> Refused { refuse("Its project file is damaged or cut off.") }
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+priv fn find(data: [u8], at: u64, byte: u8) -> u64 fails { Refused } {
+    let i = if at < data.len() { std.bytes.find_byte(data, at, data.len(), byte) } else { data.len() }
+    if i >= data.len() { fail damaged() }
+    i
+}
+
+priv fn starts(data: [u8], at: u64, word: str) -> bool { at + word.len() <= data.len() && std.bytes.eq(data[at..at + word.len()], std.bytes.of_str(word)) }
+
+// Text that is not UTF-8 is an old name in letters that nobody can tell. It becomes empty.
+priv fn text_of(data: [u8]) -> str { std.text.from_utf8_slice(data) catch { std.Malformed => "" } }
+
+priv fn parse(data: [u8], mut w: Work) fails { Refused } {
+    let open: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        at = if at < data.len() { std.bytes.find_byte(data, at, data.len(), '<') } else { data.len() }
+        if at >= data.len() { break }
+        at += 1
+        if starts(data, at, "!--") {
+            at += 3
+            while !starts(data, at, "-->") { at = find(data, at + 1, '-')? }
+            at += 3
+        } else if starts(data, at, "!") || starts(data, at, "?") {
+            // The document type names only an address. One that defines words of its own is not Audacity's.
+            let end = find(data, at, '>')?
+            if std.bytes.find_byte(data, at, end, '[') < end { fail refuse("It is not an Audacity project.") }
+            at = end + 1
+        } else if starts(data, at, "/") {
+            let end = find(data, at, '>')?
+            let name = text_of(data[at + 1..end])
+            if open.is_empty() || name.trim() != open[open.len() - 1] { fail damaged() }
+            open.truncate(open.len() - 1)
+            w.close()
+            at = end + 1
+        } else {
+            let from = at
+            while at < data.len() && !is_space(data[at]) && data[at] != '>' && data[at] != '/' { at += 1 }
+            let e = Element { name: text_of(data[from..at]) }
+            if e.name.is_empty() { fail damaged() }
+            let closed = false
+            while true {
+                while at < data.len() && is_space(data[at]) { at += 1 }
+                if at >= data.len() { fail damaged() }
+                if data[at] == '>' { at += 1; break }
+                if data[at] == '/' {
+                    if !starts(data, at, "/>") { fail damaged() }
+                    at += 2
+                    closed = true
+                    break
+                }
+                let equals = find(data, at, '=')?
+                let name = text_of(data[at..equals])
+                let quote = equals + 1
+                while quote < data.len() && is_space(data[quote]) { quote += 1 }
+                if quote >= data.len() || data[quote] != '"' && data[quote] != '\'' { fail damaged() }
+                let end = find(data, quote + 1, data[quote])?
+                if e.attrs.len() >= MAX_ATTRS { fail damaged() }
+                e.attrs.push(Attr { name: name.trim().clone(), text: plain(text_of(data[quote + 1..end])), number: .None })
+                at = end + 1
+            }
+            w.start(e)?
+            if closed { w.close() } else {
+                if open.len() >= MAX_DEPTH { fail damaged() }
+                open.push(e.name.clone())
+            }
+        }
+    }
+    if !open.is_empty() { fail damaged() }
+}
+
+// Puts letters in the place of `&amp;` and its like.
+priv fn plain(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let first = true
+    for part in text.split("&") {
+        if first { out.push(part); first = false; continue }
+        let end = part.find(";") ?? 0
+        let word = part[0..end]
+        let letter = match word {
+            "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", _ => numbered(word)
+        }
+        if end == 0 || letter.is_empty() { out.push("&$part") } else { out.push("$letter${part[end + 1..]}") }
+    }
+    out
+}
+
+priv fn numbered(word: str) -> str {
+    if word.len() < 2 || word.len() > 8 || word.byte(0) != '#' { return "" }
+    let hex = word.byte(1) == 'x'
+    let value: u32 = 0
+    for k in (if hex { 2u64 } else { 1u64 })..word.len() {
+        let b = word.byte(k)
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if hex && b >= 'a' && b <= 'f' { b - 'a' + 10 } else if hex && b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return "" }
+        value = value * (if hex { 16u32 } else { 10u32 }) + digit.to_u32()
+    }
+    letter_of(value)
+}
+
+// A letter by its number, or nothing for one that is no letter.
+priv fn letter_of(value: u32) -> str {
+    if value < 32 || value >= 0xD800 && value < 0xE000 || value > 0x10FFFF { return "" }
+    let out: Vec<u8> = []
+    if value < 0x80 { out.push(value.to_u8()) } else if value < 0x800 {
+        out.push((0xC0 | (value >> 6)).to_u8())
+        out.push((0x80 | (value & 63)).to_u8())
+    } else {
+        if value < 0x10000 { out.push((0xE0 | (value >> 12)).to_u8()) } else {
+            out.push((0xF0 | (value >> 18)).to_u8())
+            out.push((0x80 | ((value >> 12) & 63)).to_u8())
+        }
+        out.push((0x80 | ((value >> 6) & 63)).to_u8())
+        out.push((0x80 | (value & 63)).to_u8())
+    }
+    text_of(out)
+}

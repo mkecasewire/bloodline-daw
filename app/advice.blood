@@ -31,6 +31,7 @@ priv const PAGE_SIZE: u64 = 5
 /// Stop any outstanding worker before replacing the project.
 pub fn clear_check(mut m: Model) {
     if m.check.running { m.ask(131, 0.0) }
+    if m.clashes.running { m.clashes.failed("Check stopped.") }
     m.check = MixCheck {}
 }
 
@@ -49,6 +50,7 @@ pub fn check_mix(mut m: Model, action: CheckAction) {
             if m.check.running { m.ask(131, 0.0) }
             m.check.running = false
             m.check.status = "Check stopped."
+            if m.clashes.running { m.clashes.failed("Check stopped.") }
         }
         .Previous => m.check.first = std.u64.saturating_sub(m.check.first, PAGE_SIZE)
         .Next => if m.check.first + PAGE_SIZE < m.check.rows.len() { m.check.first += PAGE_SIZE }
@@ -112,6 +114,10 @@ pub fn app_mix_check(handle: u64, progress: f64, data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.check.receive(progress, data) { return false }
+    if s.model.clashes.running {
+        if progress == -1.0 { s.model.clashes.failed(s.model.check.status.clone()) }
+        else if progress == 1.0 { s.model.clashes.failed("The clash report was missing. Check again.") }
+    }
     s.model.stale = true
     true
 }

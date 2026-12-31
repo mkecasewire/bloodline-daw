@@ -80,28 +80,36 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
 
 /// Switches the computer keys between notes and shortcuts.
 pub fn Model.use_keys(mut m: Model, on: bool) {
+    if on && m.chord_pads.on { m.use_pads(false) }
     m.live_play.on = on
     m.ask(USE_KEYS, if on { 1.0 } else { 0.0 })
+    m.tell_late()
 }
 
 /// Draws the panel at the bottom of the lanes. Everything around it stays in use.
 pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     if !m.live_play.on { return }
-    let play_h = PLAY_H + m.fingers_h()
+    let late = late_effects(m)
+    let play_h = PLAY_H + m.fingers_h() + if late.is_empty() { 0.0 } else { 28.0 }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let x = std.f64.max(0.0, (m.w - PLAY_W) / 2.0)
     let y = std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - play_h - 8.0)
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("live", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(PLAY_W), h: px(play_h), style: frame }) { mut v => draw_play(mut v, m, m.live_play, play_h) }
+        v.stack("box", ui.Box { w: px(PLAY_W), h: px(play_h), style: frame }) { mut v => draw_play(mut v, m, m.live_play, play_h, late) }
     }
 }
 
-priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
-    let chosen: Option<u32> = if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
+// The chosen track, if an instrument can be on it.
+priv fn track_to_play(m: Model) -> Option<u32> {
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
+}
+
+/// What the hand plays now, or why nothing sounds.
+pub fn Model.live_words(m: Model) -> str {
     let sounds = m.live_track()
-    let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
+    if track_to_play(m) is .Some(id) && m.song.track(id) is .Some(t) {
         if t.frozen.is_some() { "“${t.name}” is frozen." }
         else if sounds == 0 { "“${t.name}” has no instrument." }
         else if t.mute { "“${t.name}” is muted." }
@@ -109,6 +117,24 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
         else if t.instrument is .Some(d) && !m.outlet_problem(d).is_empty() { m.outlet_problem(d) }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }
+}
+
+/// Offers what is missing for a sound at the right end of a panel that is `w` wide.
+pub fn draw_sound_button(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let chosen = track_to_play(m)
+    if m.live_track() == 0 {
+        let pad = ui.Insets { left: w.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
+        v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
+            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
+            else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
+        }
+    }
+}
+
+priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<str>) {
+    let sounds = m.live_track()
+    let text = m.live_words()
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     draw_piano(mut v, x)
     let small = ui.Font.sized(11.0, 0)
@@ -119,14 +145,18 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
         draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
     }
-    if sounds == 0 {
-        let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
-        v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
-            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
-            else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
+    if !late.is_empty() {
+        let y = h - 64.0
+        let enabled = m.rec.hear.leave_late
+        let names = effect_list(late)
+        let pad = ui.Insets { left: 16.0, top: y.to_f32(), right: 0.0, bottom: 0.0 }
+        write(mut v, if m.rec.hear.told { "Left out: $names" } else { "Delay from $names" }, 152.0, y + 4.0, PLAY_W - 168.0, 14.0, DIM_TEXT, small)
+        v.row("late", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            button(mut v, "skip", "Leave out effects", if enabled { .On } else { .Plain }, 126.0, 22.0, false, Msg.LeaveLate)
+            v.describe(if enabled { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Skip effects that add delay across the song while playing by hand. $names.")
         }
     }
+    draw_sound_button(mut v, m, PLAY_W)
     let pad = ui.Insets { left: 16.0, top: (h - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
         if !x.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }

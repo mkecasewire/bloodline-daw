@@ -6,7 +6,7 @@ priv const FROZEN_NOTE: str = "This track is frozen. Unfreeze it in its menu to 
 
 /// What the menus of tracks and clips ask for.
 @derive(Copy)
-pub enum RenderMsg { Freeze { id: u32 }, Unfreeze { id: u32 }, Flatten { id: u32 }, FlattenNow { id: u32 }, Bounce }
+pub enum RenderMsg { RecordSynths, Freeze { id: u32 }, Unfreeze { id: u32 }, Flatten { id: u32 }, FlattenNow { id: u32 }, Bounce }
 
 /// The audio the host is making.
 pub struct Rendering {
@@ -22,12 +22,18 @@ priv struct RenderRow {
     // Where the audio should begin and where its last clip ends, in seconds.
     start: f64
     end: f64
+    hardware: u32
 }
 
 /// Handles a message of the menus.
 pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
     if m.taking() { m.notice = stop_first("turn anything into audio"); return }
     match msg {
+        .RecordSynths => {
+            m.menu = .Export
+            let parts = synth_parts(m)
+            if !parts.is_empty() { m.start_render(false, move parts) }
+        }
         .Freeze { id } => {
             let ids = m.song.can_freeze(id)
             if ids.is_empty() {
@@ -98,6 +104,8 @@ priv fn plugged(t: session.Track) -> bool {
 
 priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.Part>) {
     if m.render.is_some() { m.notice = "Bloodline is still making the audio you asked for before."; return }
+    let why = return_problem(m, parts)
+    if !why.is_empty() { m.notice = why; return }
     if parts.view_of().any({ part => m.song.stretches_first(part) }) {
         m.notice = "Bloodline is still stretching audio on this track. Try again in a moment."
         return
@@ -114,7 +122,8 @@ pub fn Model.render_request(m: Model) -> str {
     for part in r.parts {
         let name = if m.song.track(part.track()) is .Some(t) { t.name.clone() } else { "Track" }
         // A frozen track covers the song from its beginning.
-        rows.push(RenderRow { name, start: if r.bounce { m.song.part_start(part) ?? 0.0 } else { 0.0 }, end: m.song.part_end(part) })
+        let hardware = synth_return(m, part)
+        rows.push(RenderRow { name, hardware, start: if r.bounce || hardware != 0 { m.song.part_start(part) ?? 0.0 } else { 0.0 }, end: m.song.part_end(part) })
     }
     std.json.encode(rows)
 }
@@ -123,7 +132,11 @@ pub fn Model.render_request(m: Model) -> str {
 pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
     let .Some(r) = m.render else { return 0 }
     if place >= r.parts.len() { return 0 }
-    let part = r.parts[place].clone()
+    m.part_plan(r.parts[place].clone(), mut out)
+}
+
+// The plan of a part, or 0 after a notice that says which plugin is missing for it.
+fn Model.part_plan(mut m: Model, part: session.Part, mut out: [f64]) -> u64 {
     let needed = m.song.followed(part.track())
     needed.push(part.track())
     for id in needed {
@@ -149,7 +162,10 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
     if m.drag.is_some() && !samples.is_empty() { return 2 }
     let held = std.mem.replace(mut m.render, .None)
     let .Some(r) = move held else { return 0 }
-    if samples.is_empty() { return 0 }
+    if samples.is_empty() {
+        if r.parts.view_of().any({ part => synth_return(m, part) != 0 }) { m.notice = "No audio was added."; m.stale = true }
+        return 0
+    }
     m.stale = true
     let same = samples.len() == r.parts.len() && !r.parts.view_of().any({ part => !m.song.sounds_as(r.from, part.track()) })
     if !same {

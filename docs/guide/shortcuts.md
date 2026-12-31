@@ -6,13 +6,15 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 and **Option** for Alt. Finish typing or click outside the file filter first.
 Some keys change with the panel or control you're using.
 
+![The question mark between Mixer and the gear opens the shortcut list.](shortcuts.png)
+
 ## Change the keys
 
 Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" with **Ctrl+K**.
 
 1. Type part of a command's name, or the keys you want to look up.
 2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
-3. If another command has those keys, the page names it. **Use here instead** takes them from it.
+3. If another command has those keys, the page names it. Click **Use … here instead** to move them, or **Leave it** to cancel.
 
 **Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
@@ -62,6 +64,7 @@ For a whole track, click its name on the right.
 | Up or Down | Go to the nearest clip on the track above or below, or to the track itself if it is empty. Hold Shift to select it too. |
 | Ctrl+Left or Ctrl+Right | Move selected clips by one grid step, or a sixteenth with the grid off. Add Shift for a tenth of that distance. |
 | Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
+| Y or N | Mark the bar that plays, or the selected part, of a take as good or bad. |
 | Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
 | Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
 | A | Go to the automation of the selected track. |
@@ -170,7 +173,7 @@ Click in an [automation lane](automation.md) first, or press **A**. All but D, V
 | N | Add a point at the start marker, or at the playhead during playback. |
 | Left or Right | Move the selected points one grid step. Hold Ctrl+Shift for a tenth of it. |
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
-| Ctrl+Up or Ctrl+Down | Bend the line after the selected point up or down. Only in automation lanes. |
+| Ctrl+Up or Ctrl+Down | Bend the line after the selected point up or down. |
 | P or T | Type the place or the value of the point. |
 | J | Add a jump: a second point on the same beat. |
 | Ctrl+A | Select all points of the lane. |
@@ -226,5 +229,6 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
-| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
+| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
+| Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |
 | Guide search | Enter opens the first match. Esc closes the guide. |

@@ -7,6 +7,8 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 
 ## Place a recording
 
+![In the project menu, Import audio is the first item under Import.](files.png)
+
 - To line up several recordings, stop playback. Click the numbered ruler where they should
   start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
@@ -66,6 +68,30 @@ to open it, or type a name or a style, such as "house", above the list.
   drum pad. Double-click it to place it at the start marker.
 - Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
+- Type the name of a set to see the loops that belong together. They share a key and their chords, so the drums, bass, chords and
+  texture of one set fit at any tempo.
+
+| Set | Style |
+| --- | --- |
+| **Attic** | Lo-fi and hip-hop |
+| **Harbour** | House |
+| **Undertow** | Trap |
+| **Slipstream** | Drum and bass |
+| **Boulevard** | Synthwave, with an arpeggio |
+| **Courtyard** | Afro and Latin |
+| **Foundry** | Techno |
+| **Stairwell** | Garage |
+| **Lagoon** | Afro and dancehall |
+| **Skyline** | Synthwave, faster and with brass chords |
+| **Glacier** | Ambient and cinematic |
+| **Mirrorball** | Funk and disco |
+
+The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the chorus.
+Single sounds for these styles are in the other groups: try "afro", "vocal", "build" or "cinematic" in the search.
+
+Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
+Search for "thunder" to find a swell and its matching impact. Place the end of the swell
+and the start of the impact on the same beat.
 
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
@@ -148,6 +174,18 @@ click **Import**, or **Cancel** to leave the song as it is.
 Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
+## Import from Guitar Pro
+
+Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
+written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+
+Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
+one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
+
+Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
+(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+
 ## Import from Ableton Live
 
 Choose **Import › Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
@@ -156,7 +194,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 ## Import a REAPER project
 
-Import makes a new song. The one you have open stays in **Songs…** in the project menu.
+Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
 1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
@@ -188,8 +226,84 @@ Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
 
+## Import an Audacity project
+
+Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+you have open stays in **Songs…**.
+
+- **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
+- **Audacity 1.3 to 2.4:** drop the `.aup` file together with the folder of the same name that ends in `_data`, or drop the folder that
+  has both. If you choose only the `.aup` file, use **Choose folder…** in the preview.
+
+The preview shows the tracks, clips and length, and names what stays behind. Tracks keep their names, volume, pan and mute. Clips keep
+their places, their hidden ends, their stretch and pitch, and their volume envelopes as [level lines](arrangement.md). Labels become
+named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
+
+Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
+first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+
+The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
+memory of the browser.
+
+## Import an LMMS project
+
+Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
+
+1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
+   place in its own sample folder. Use **Choose folder…** and pick that folder to supply all of them at once.
+2. Click **Import**. It makes a new song, and the one you have open stays in **Songs…**. The list stays with the new song.
+
+What comes along:
+
+- Notes, sample tracks, tempo, time signature, volume, pan, and the automation of tempo, volume and pan.
+- Beats and basslines. Each of their instruments becomes a track, with the notes written out as often as the beat plays.
+- Channels of the mixer. A channel with several tracks becomes a group. One with a single track becomes part of that track.
+- AudioFileProcessor becomes our Sampler, TripleOscillator and Kicker our Synth, and LB302 our Bass line, with settings that come near.
+  Any other instrument gets the closest of ours. Expect to adjust the sounds.
+
+Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
+project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
+
+## Open a tracker module
+
+Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
+
+- Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
+  attack, decay, sustain and release.
+- Slides, vibrato and chords of quick notes bend the notes, and moves of the volume become automation. A track has one pitch
+  wheel and one fader, so where notes of the same instrument overlap, these moves are left out.
+- The song plays once, up to where it would start again. The main volume begins at −6 dB, because many channels add up.
+- Tremolo, moves from left to right, filters, and notes that begin inside a sample do not carry over.
+  **What the import changed…** counts them.
+
 ## Import a DAWproject
 
-Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+
+The mix comes along too:
+
+- Automation of volume, pan, mute, sends and the effects below. Bloodline has no lane for mute, so the volume goes to 0 instead.
+- Groups, returns and the sends to them, and changes of tempo that slide.
+- Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
+  four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
+
+Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
+
+## Open a Renoise song
+
+Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
+make a new song. The current song stays in **Songs**.
+
+Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
+When one track uses several instruments or sample offsets, Bloodline gives each its own track.
+A single sample plays in Sampler. Several samples use their key and velocity zones.
+WAV and FLAC playback depends on the browser.
+
+Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
+on note lines come across, but slides, plugin sounds, effects and sample loops do not.

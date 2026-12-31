@@ -2,6 +2,8 @@
 const MAX_PROJECT = 32 * 1024 * 1024 // reaper.read
 const MAX_EXPANDED = 512 * 1024 * 1024
 const MAX_ENTRIES = 10000
+// An older Audacity project has a file for every six seconds of each channel.
+const MAX_DROPPED = 50000
 const isProject = (file) => /\.rpp$/i.test(file.name)
 
 function located(file, path) {
@@ -15,7 +17,7 @@ export async function reaperDrop(entries) {
   let count = 0
   async function visit(entry, parent) {
     const path = parent + entry.name
-    if (++count > MAX_ENTRIES || path.length > 4096) throw Error('The dropped folder is too large.')
+    if (++count > MAX_DROPPED || path.length > 4096) throw Error('The dropped folder is too large.')
     if (entry.isFile) {
       const file = await new Promise((resolve, reject) => entry.file(resolve, reject))
       files.push(located(file, path))
