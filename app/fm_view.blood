@@ -256,7 +256,7 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
     let level = x.params[op_setting(op, 1).to_u64()]
     let style = button_style(mut v, if on { .On } else { .Field }, false, ui.Font.sized(0.0, 0))
     v.button_box("press", "Operator ${op + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad: op } })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${short_number(ratio, 3)}, level ${short_number(level, 3)}, ${op_part(order, op)}")
+    teach(mut v, m, .Operator, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${short_number(ratio, 3)}, level ${short_number(level, 3)}, ${op_part(order, op)}")
     v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         let ink = if on { CHALK } else if level > 0.0 { TEXT } else { OFF_TEXT }

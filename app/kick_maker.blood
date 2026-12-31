@@ -269,13 +269,14 @@ priv fn kick_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for i in 0..2u32 {
             let on = (i == 1) == m.kick_shows_level()
             button(mut v, "curve $i", ["Pitch curve", "Level curve"][i.to_u64()], if on { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            teach(mut v, m, .KickCurve, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         let key = m.song.song_key()
         let there = key is .Some(k) && kick_note(x, k.tonic) == x.params[catalog.KICK_TAIL.to_u64()] && x.params[catalog.KICK_FINE.to_u64()] == 0.0 && x.params[catalog.KICK_FOLLOW.to_u64()] == 0.0
         button(mut v, "key", if key is .Some(k) { "Tail in ${m.tone(k.tonic.to_i32())}" } else { "Key of the song…" }, if there { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Tune })
-        v.describe(0, if key.is_some() { "In the key of the song: end on its first note" } else { "The kick can end on the first note of the key of the song. Choose one first." })
+        teach(mut v, m, .TailKey, 0, if key.is_some() { "In the key of the song: end on its first note" } else { "The kick can end on the first note of the key of the song. Choose one first." })
         button(mut v, "sampler", "To Sampler…", .Plain, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Where })
+        teach(mut v, m, .KeepKick, 0, "")
     }
 }
 

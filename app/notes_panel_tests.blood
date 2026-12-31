@@ -77,6 +77,15 @@ test "notes are written, moved, taken back and found again" {
     assert r.m.notes.is_none() && written(r) == "" && r.m.song.project().tracks[0].instrument.is_none()
 }
 
+test "a drag right after a tap on the same clip moves it and leaves its notes closed" {
+    let r = writing()
+    r.key(0, 27.0)
+    r.press(0, at(6.0), strip(0.0))
+    r.send(5, 0, at(6.0), strip(0.0))
+    r.drag(0, (at(6.0), strip(0.0)), (at(10.0), strip(0.0)))
+    assert r.m.notes.is_none() && written(r).starts_with("8+4")
+}
+
 test "an edit is one undo step and keeps what is selected and in view" {
     let r = writing()
     let p = r.spot(5.1, 60)

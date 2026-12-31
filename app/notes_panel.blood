@@ -397,12 +397,14 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.shown = []
         m.name_keys(mut n.roll, c.track)
         if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
+        let old = n.roll.list.clone()
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
         n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         n.roll.refit()
+        n.roll.show_new(old)
         n.roll.settle()
         n.seen = m.song.revision()
     }

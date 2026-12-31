@@ -29,6 +29,12 @@ export async function packTracks(json, read, plugins) {
   return { file: await pack(TRACKS_ENTRY, json, samples, plugins), missing }
 }
 
+/** The names of recordings in the tracks' JSON of which the song uses a covered copy: with them goes out what was covered. */
+export function uncovered(json, song) {
+  const originals = new Set(recordings(song).map(({ covers }) => covers?.sample))
+  return recordings(json).filter(({ id }) => originals.has(id)).map(({ name }) => name)
+}
+
 /** Unpacks a Blob of `packTracks` into `{ json, samples }`. Throws an Error for the user if it is anything else. */
 export async function unpackTracks(blob) {
   const { json, samples, plugins } = await unpack(

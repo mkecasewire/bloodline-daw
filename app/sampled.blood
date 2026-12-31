@@ -526,7 +526,7 @@ priv fn draw_sampled(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
             v.describe(0, "Playing style: ${styles[at].1}")
         }
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
-        if pages > 1 { setting_pages(mut v, std.num.min(d.page.to_u64(), pages - 1), pages) }
+        if pages > 1 { setting_pages(mut v, m, std.num.min(d.page.to_u64(), pages - 1), pages) }
     }
     draw_zones(mut v, m, d, m.heard(x))
 }

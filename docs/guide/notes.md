@@ -116,7 +116,7 @@ Open **Preferences › Appearance**. Under the languages, choose one of three wa
 
 Beside **Middle C**, choose whether that key is C3, C4 or C5, as in the other programs you use. The choice holds for the piano
 keys, chords, the key of the song, grips, sheet music and the tuner. You also type names that way: with H and B chosen, `Bm7`
-means the chord on B flat, and `sol#m7` works with do re mi. Black keys keep # and b. This guide says C D E.
+means the chord on B flat, and `sol#m7` works with do re mi. Black keys keep their sharps and flats. This guide says C D E.
 
 Your song doesn't change, and saved files keep the usual names, because other programs read them. The list of undo steps does
 so too.
@@ -308,7 +308,8 @@ their place in the song.
 - **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
   changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
   A **Second voice** set to **On a new track** gets one new track for each track with a melody.
-- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
+- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note
+  that shows in the open clips. If two linked copies show different takes, both takes change. Takes that do not show stay as they are.
 - **Play only one** makes one group in each clip that has two or more selected notes.
 - The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip
   lies, and that one becomes active. A stroke with nothing selected goes on through the clips of the track.

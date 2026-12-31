@@ -58,7 +58,7 @@ priv fn draw_split_heads(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let add_w = if w < 130.0 { 21.0 } else { 46.0 }
             write(mut v, name, 0.0, 6.0, w - add_w - 4.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             button(mut v, "add", if w < 130.0 { "+" } else { "+ Add" }, .Plain, add_w, 21.0, false, Msg.Device { msg: .AddInto { branch: b } })
-            v.describe(0, "Add an effect to $name")
+            teach(mut v, m, .AddToBranch, 0, "Add an effect to $name")
         } }
     }
 }

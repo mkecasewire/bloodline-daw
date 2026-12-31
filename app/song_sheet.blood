@@ -53,6 +53,9 @@ pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
     let lines = m.song.lyrics()
     let started = false
     let end: f64 = 0.0
+    // How many rows there were after the last name from the parts of the song, and after the last from a line in brackets. One
+    // that follows the other directly with the same name is the same heading.
+    let (part, bracket): (u64, u64) = (0, 0)
     if lines.is_empty() { m.wordless(mut out, marks, mut used, 0.0, session.MAX_BEATS, false); return out }
     if lines.find_index({ x => x.beat.is_some() }) is .Some(i) { m.wordless(mut out, marks, mut used, 0.0, lines[i].beat ?? 0.0, false) }
     for i in 0..lines.len {
@@ -65,11 +68,17 @@ pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
             let to = next ?? if x.text.is_empty() { b } else { m.bpm().after(b, SHEET_LAST_S) }
             end = std.f64.max(end, to)
             while used < marks.len() && marks[used].0 <= (b + to) / 2.0 {
-                out.push(SheetRow { head: true, text: marks[used].1.clone() })
+                if bracket == 0 || bracket != out.len() || out[bracket - 1].text != marks[used].1 {
+                    out.push(SheetRow { head: true, text: marks[used].1.clone() })
+                    part = out.len()
+                }
                 used += 1
             }
             if x.text.is_empty() || name.is_some() {
-                if name is .Some(n) { out.push(SheetRow { head: true, text: n }) }
+                if name is .Some(n) {
+                    if part == 0 || part != out.len() || out[part - 1].text != n { out.push(SheetRow { head: true, text: n }) }
+                    bracket = out.len()
+                }
                 // Without words on this beat, only instruments play here.
                 if has_beat_chords(lines, i) && to > b { m.wordless(mut out, marks, mut used, b, to, false) }
                 continue
@@ -77,6 +86,7 @@ pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
             if words.is_empty() && has_beat_chords(lines, i) { words = m.chords_over(x.text, b, to, next.is_some()) }
         } else if name is .Some(n) {
             out.push(SheetRow { head: true, text: n })
+            bracket = out.len()
             continue
         }
         out.push(SheetRow { line: i.to_i64(), text: x.text, chords: words })

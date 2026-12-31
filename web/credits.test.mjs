@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { codeNote, creditSheet, pageCredits, shareNote, sheetCsv, sheetPage, sheetText, typedNames } from './credits.js'
+import { codeNote, creditSheet, openCredits, pageCredits, shareNote, sheetCsv, sheetPage, sheetText, typedNames } from './credits.js'
 import { flacTags, wavTags } from './file-tags.js'
 import { listeningFile, openListening } from './listening-page.js'
 import { tagsOf } from './wav.js'
@@ -110,4 +110,22 @@ test('the printed page holds names only as text', () => {
   const doc = { createElement: element, head: element(), body: element() }
   sheetPage(doc, creditSheet({ title: '<b>', credits }))
   assert.ok(doc.title === '<b> credits' && texts.some(([tag, text]) => tag === 'h1' && text === '<b>') && texts.some(([tag, text]) => tag === 'td' && text === '60%'))
+})
+
+test('the first typed name does not move the buttons', () => {
+  const nodes = {}, on = {}, names = []
+  const element = () => ({ style: {}, dataset: {}, value: '', hidden: false, rows: [], setAttribute() {}, append() {}, showModal() {}, replaceChildren() {},
+    addEventListener: (type, act) => { (on[type] ??= []).push(act) }, closest: () => ({}), querySelector: key => nodes[key] ??= Object.assign(element(), { parentElement: { style: {} }, tBodies: [{ rows: [], closest: () => ({}) }] }) })
+  const x = { memory: new WebAssembly.Memory({ initial: 1 }), blood_alloc: () => 8, blood_free() {} }
+  const json = new TextEncoder().encode(JSON.stringify({ title: '', credits: { ...credits, people: [], samples: [] }, tracks: [], samples: [] }))
+  x.app_credits = (_, ptr, length) => { if (length >= json.length) new Uint8Array(x.memory.buffer, ptr).set(json); return json.length }
+  globalThis.document = { createElement: element, body: element(), getElementById: () => null }
+  globalThis.Option = class {}
+  try {
+    openCredits({ exports: x, handle: 1 }, () => {}, { getItem: () => JSON.stringify(names), setItem: (_, text) => names.push(...JSON.parse(text)), removeItem() {} })
+    const room = () => !nodes['#forget'].parentElement.hidden
+    const before = room()
+    for (const act of on.change) act({ target: { id: 'artist', value: 'Ann' } })
+    assert.deepEqual([names, before, room()], [['Ann'], true, true])
+  } finally { delete globalThis.document; delete globalThis.Option }
 })
