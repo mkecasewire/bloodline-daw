@@ -23,6 +23,7 @@ pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bo
     if !valid_video(v) { return false }
     let before = s.p.clone()
     if !(before.video is .Some(old) && old.name == v.name && old.size == v.size) { s.cuts = [] }
+    if s.p.video != .Some(v.clone()) { for m in mut s.p.markers { m.film = .None } }
     s.p.video = .Some(move v)
     finish(mut s, move before)
 }
@@ -48,6 +49,7 @@ pub fn Session.set_video_clock(mut s: Session, seconds: f64) -> bool {
 pub fn Session.remove_video(mut s: Session) -> bool {
     if s.p.video.is_none() { return false }
     let before = s.p.clone()
+    for m in mut s.p.markers { m.film = .None }
     s.p.video = .None
     finish(mut s, move before)
 }
@@ -69,6 +71,10 @@ pub fn Session.set_film_cuts(mut s: Session, cuts: [f64]) { s.cuts = [x for x in
 // How far, in seconds, a name may stand from a cut and a piece of a recording from its place beside the video.
 priv const FILM_SLACK: f64 = 0.0005
 
+priv fn between_sixteenths(beat: f64) -> bool {
+    (beat * 4.0 - std.f64.round(beat * 4.0)).abs() > 40.0 * TOUCH
+}
+
 // After another tempo, what belongs to a picture stays with it, while the music keeps its beats. That is a name on a cut or
 // between two sixteenths, and a recording at its own speed that began with the video, such as its sound cut into pieces.
 priv fn keep_with_film(mut s: Session, before: Project) {
@@ -78,10 +84,13 @@ priv fn keep_with_film(mut s: Session, before: Project) {
     for i in 0..s.p.markers.len() {
         let x = s.p.markers[i].clone()
         let second = old.between(film.start, x.beat)
-        let between = (x.beat * 4.0 - std.f64.round(x.beat * 4.0)).abs() > 40.0 * TOUCH
-        if !between && !s.cuts.view_of().any({ cut => (cut - second).abs() <= FILM_SLACK }) { continue }
+        if x.film != .Some(true) && !between_sixteenths(x.beat) && !s.cuts.view_of().any({ cut => (cut - second).abs() <= FILM_SLACK }) { continue }
         let next = film_beat(film.start, x.beat, old, now)
-        if within(next, 0.0, MAX_BEATS) { s.p.markers[i].beat = next }
+        if within(next, 0.0, MAX_BEATS) {
+            s.p.markers[i].beat = next
+            // Off the grid the beat itself already identifies a picture cue.
+            s.p.markers[i].film = if between_sixteenths(next) { .None } else { .Some(true) }
+        }
     }
     sort_markers(mut s.p)
     // A name that the music keeps gives way by a hair, since no two may share a beat.

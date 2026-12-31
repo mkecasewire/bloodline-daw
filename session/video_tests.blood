@@ -40,6 +40,23 @@ test "the sound of a video goes on a new track where the video starts, in one st
 
 priv fn film_near(a: f64, b: f64) { assert (a - b).abs() < 0.00001 }
 
+test "a film cue keeps its picture through repeated tempo edits" {
+    let s = fixture()
+    assert s.set_bpm(120.0) && s.set_video("Film.mp4", 1000.0, 0.0)
+    // At 25 fps, 00:01:00:15 is 60.6 seconds into a continuous shot.
+    let id = s.add_marker(121.2, "Door opens") ?? 0
+    assert s.set_bpm(100.0)
+    assert s.marker(id) is .Some(line) && line.beat == 101.0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.set_bpm(120.0)
+    let .Some(cue) = copy.marker(id).cloned() else { assert false; return }
+    film_near(copy.project().bpm.between(0.0, cue.beat), 60.6)
+    // Moving the cue by hand onto another grid line makes it a musical marker again.
+    assert s.move_marker(id, 102.0) && s.set_bpm(120.0)
+    assert s.marker(id) is .Some(moved) && moved.beat == 102.0
+}
+
 test "another tempo leaves names and pieces of sound at their pictures, and the music on its beats" {
     let s = fixture()
     // Ten seconds of sound with the video from beat 4 on, at 60 BPM, cut into two pieces.
