@@ -15,6 +15,8 @@ pub struct DawprojectImport {
     pub found: Vec<bool>
     pub parts: Vec<renoise.Part> = []
     pub instruments: Vec<Vec<renoise.Zone>> = []
+    /// Frames per second of each recording as it was in a Renoise file; 0 or none if not known.
+    pub rates: Vec<f64> = []
     pub page: u64 = 0
     pub importing: bool = false
 }
@@ -102,7 +104,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
 pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import a project"); return false }
-    if name.ends_with(".xrns") { return m.open_renoise(name, data) }
+    if name.lower().ends_with(".xrns") { return m.open_renoise(name, data) }
     let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
         m.notice = "Cannot import $name. $reason."
         return false
@@ -644,7 +646,11 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 }
             }
         }
-        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen_ids.view_of().any({ id => id == t.id }), mut lost)
+        lost.motions += t.motions.len()
+        for s in t.sends { lost.motions += s.motions.len() }
+        let frozen = frozen_ids.view_of().any({ id => id == t.id })
+        if !frozen && t.instrument is .Some(d) { lost.motions += d.motions.len() }
+        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen, mut lost)
     }
 
     for c in p.clips {
@@ -686,6 +692,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
     }
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
+    lost.motions += p.main_motions.len()
     export_mix(mut main, p.main_effects, p.main_lanes, [], false, mut lost)
     tracks.push(main)
 

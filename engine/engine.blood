@@ -348,7 +348,7 @@ pub struct Engine {
     /// Effects between keys played by hand and the instrument.
     priv hand: Hand
     /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
-    priv repeat: Repeat = Repeat {}
+    priv repeat: Repeat
     priv due: Vec<Due>
     priv due_next: u64 = 0
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
@@ -376,6 +376,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         inputs: []
         played: new_input()
         hand: new_hand()
+        repeat: new_repeat()
         due: Vec.with_capacity<Due>(MAX_DUE)
     })
 }

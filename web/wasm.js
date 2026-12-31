@@ -289,6 +289,27 @@ export function mixPlan(plan) {
   return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
+// `catalog.takes_notes`: Filter, Pitch and harmony, and Resonators.
+const PLAYED = new Set([22, 25, 27])
+const KEEPS = 1024
+const CHORDS = 3
+
+/** Whether the notes of a track or the chords of the song play a device, from its row in the plan. */
+export const isPlayed = (row) => PLAYED.has(row[3]) && row[2] > 1
+
+/** Whether the chords of the song play it. */
+export const followsChords = (row) => isPlayed(row) && row[2] % KEEPS === CHORDS
+
+/** The row of the track that a device follows, by its sound or its notes, or -1. */
+export function followedRow(row) {
+  if (row[2] < 2 || followsChords(row)) return -1
+  const role = isPlayed(row) ? row[2] % KEEPS : row[2]
+  return role < 2 ? -1 : Math.floor((role - 2) / 2)
+}
+
+/** The role of a device whose track to follow has moved to row `to`. */
+export const roleFor = (row, to) => 2 + 2 * to + (isPlayed(row) ? row[2] - (row[2] % KEEPS) : row[2] % 2)
+
 let resting = false
 let restedAt = 0
 

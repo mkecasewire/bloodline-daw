@@ -1,0 +1,185 @@
+namespace fx
+
+/// One place without the room or a turn, with some settings changed.
+priv fn around_at(rate: f64, degrees: f64, changes: [(u32, f64)]) -> Device {
+    let d = device(AROUND, rate.to_f32(), [(catalog.AROUND_DIRECTION.to_u64(), degrees), (catalog.AROUND_ROOM.to_u64(), 0.0)])
+    for c in changes { assert d.set(c.0, c.1) }
+    d
+}
+
+/// What a frequency has in an answer to a click, as a real and an imaginary part.
+priv fn around_bin(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let (sin, cos) = std.f64.sin_cos(TAU_F64 * hz / rate)
+    let (c, s, re, im) = (1.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for x in xs {
+        re += c * x.to_f64()
+        im -= s * x.to_f64()
+        let next = c * cos - s * sin
+        s = s * cos + c * sin
+        c = next
+    }
+    (re, im)
+}
+priv fn around_size(x: (f64, f64)) -> f64 { std.f64.sqrt(x.0 * x.0 + x.1 * x.1) }
+
+/// By the published formulas: the level at one ear for a sound 1 m away, at an angle from the line into that ear, in degrees.
+/// `gap` is the frequency at which the far ear is turned down for mono, or 0.
+priv fn around_theory(degrees: f64, hz: f64, gap: f64) -> f64 {
+    let turn = PI_F64 / 180.0
+    let w = hz * 0.0875 / 686.0 * TAU_F64
+    let bright = 1.05 + 0.95 * std.f64.cos(degrees / 150.0 * PI_F64)
+    let shadow = std.f64.sqrt((1.0 + bright * bright * w * w) / (1.0 + w * w))
+    let near = 1.0 / std.f64.sqrt(1.0 + 0.0875 * 0.0875 - 2.0 * 0.0875 * std.f64.cos(degrees * turn))
+    if gap == 0.0 { return shadow * near }
+    // A bell that leaves 0.2 at its middle, with a Q of 0.25.
+    let x = (hz / gap - gap / hz) * 0.25
+    shadow * near * std.f64.sqrt((0.04 + x * x) / (1.0 + x * x))
+}
+
+test "around the head: the far ear is later and quieter by the published formulas in four directions" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        // How far each is from the line into the right ear.
+        for (degrees, right) in [(30.0f64, 60.0f64), (90.0, 0.0), (-60.0, 150.0), (150.0, 60.0)] {
+            let d = around_at(rate, degrees, [])
+            let click = silence(8192)
+            click[100] = 1.0
+            let (l, r) = both(mut d, click)
+            let (near, far) = if degrees > 0.0 { (r, l) } else { (l, r) }
+            let to_near = std.num.min(right, 180.0 - right)
+            let side = std.f64.cos(to_near / 180.0 * PI_F64)
+            let late = 0.0875 / 343.0 * (std.f64.asin(side) + side)
+            // The near ear hears at once. A delay between two frames spreads a click over the one before it.
+            assert peak(near[..100]) == 0.0 && near[100] != 0.0
+            let first = far.find_index({ x => x != 0.0 }) ?? 0
+            assert std.f64.abs(first.to_f64() + 1.5 - 100.0 - late * rate) <= 1.0
+            for hz in [150.0f64, 600.0, 2000.0, 6000.0] {
+                let got = 20.0 * std.f64.log10(around_size(around_bin(far, hz, rate)) / around_size(around_bin(near, hz, rate)))
+                let raw = 0.5 / late
+                let gap = raw * (0.65 + 0.2 * std.num.clamp((raw - 3600.0) / 4000.0, 0.0, 1.0))
+                let want = 20.0 * std.f64.log10(around_theory(180.0 - to_near, hz, gap) / around_theory(to_near, hz, 0.0))
+                assert std.f64.abs(got - want) < 0.5
+            }
+        }
+    }
+}
+
+test "around the head: no third of an octave is more than 6 dB weaker in mono than at the two ears" {
+    for (distance, room, height) in [(1.0f64, 0.0f64, 0.0f64), (0.2, 0.0, 0.0), (10.0, 0.0, 30.0), (1.0, 30.0, 0.0), (3.0, 100.0, 0.0)] {
+        let worst = 0.0f64
+        for degrees in [0.0f64, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0, 120.0, 150.0, 170.0, 180.0] {
+            let d = around_at(48_000.0, degrees, [(catalog.AROUND_DISTANCE, distance), (catalog.AROUND_ROOM, room), (catalog.AROUND_HEIGHT, height)])
+            let (l, r) = both(mut d, impulse(if room > 0.0 { 6000 } else { 1024 }))
+            for band in 0..22u64 {
+                let (mono, ears) = (0.0f64, 0.0f64)
+                for k in 0..9u64 {
+                    let hz = 100.0 * std.f64.pow(2.0, band.to_f64() / 3.0 + (k.to_f64() - 4.0) / 27.0)
+                    let a = around_bin(l, hz, 48_000.0)
+                    let b = around_bin(r, hz, 48_000.0)
+                    mono += around_size((a.0 + b.0, a.1 + b.1)) * around_size((a.0 + b.0, a.1 + b.1)) / 4.0
+                    ears += (around_size(a) * around_size(a) + around_size(b) * around_size(b)) / 2.0
+                }
+                let lost = 10.0 * std.f64.log10(mono / ears)
+                if lost < worst { worst = lost }
+            }
+        }
+        let _ = dbg("distance=$distance room=$room worst=$worst")
+        assert worst > -6.0
+    }
+}
+
+test "around the head: a full turn, a loop and a jump of the song make no click" {
+    let tone = sine(384_000, 110.0, 0.5, 48_000.0)
+    for (every, room) in [(0.0f64, 0.0f64), (2.0, 100.0), (3.0, 30.0)] {
+        let d = around_at(48_000.0, 0.0, [(catalog.AROUND_TURN, 1.0), (catalog.AROUND_EVERY, every), (catalog.AROUND_ROOM, room)])
+        let (left, right) = (tone.clone(), tone.clone())
+        let beat = 0.0f64
+        for k in 0..3000u64 {
+            // Twice round eight beats, then a loop that cuts every round short.
+            if k > 2000 && beat > 5.3 { beat = 4.0 }
+            d.process_at(mut left[k * 128..(k + 1) * 128], mut right[k * 128..(k + 1) * 128], beat, 120.0)
+            beat += 128.0 / 24_000.0
+        }
+        let _ = dbg("every=$every corner=${sharpest(left)} ${sharpest(right)}")
+        // The tone alone has 0.0001, and near one ear up to twice that.
+        assert sharpest(left) < 0.002 && sharpest(right) < 0.002
+    }
+}
+
+test "around the head: a turn in time is at the right ear after a quarter, the same in any block size" {
+    for bpm in [90.0f64, 140.0] {
+        let songs: Vec<Vec<f32>> = []
+        for block in [1u64, 128, 4096] {
+            let d = around_at(48_000.0, 0.0, [(catalog.AROUND_TURN, 1.0), (catalog.AROUND_EVERY, 6.0), (catalog.AROUND_ROOM, 50.0)])
+            let l = noise(24_000, 0.3, 5)
+            let r = l.clone()
+            let at = 0u64
+            // Sixteen of 64 beats.
+            while at < l.len() {
+                let n = std.num.min(block, l.len() - at)
+                d.process_at(mut l[at..at + n], mut r[at..at + n], 16.0 + at.to_f64() * bpm / 2_880_000.0, bpm)
+                at += n
+            }
+            assert db(std.f64.sqrt(power(r) / power(l))) > 6.0
+            songs.push(move l)
+        }
+        for song in songs { for i in 0..song.len() { assert (song[i] - songs[0][i]).abs() < 1.0e-6 } }
+    }
+}
+
+test "around the head: for speakers it is a plain pan" {
+    let input = noise(4000, 0.5, 8)
+    for (degrees, left, right) in [(0.0f64, 1.0f32, 1.0f32), (90.0, 0.0, 1.41421356), (-90.0, 1.41421356, 0.0), (180.0, 1.0, 1.0)] {
+        let d = around_at(48_000.0, degrees, [(catalog.AROUND_SPEAKERS, 1.0)])
+        let (l, r) = both(mut d, input)
+        for i in 0..l.len() { assert (l[i] - left * input[i]).abs() < 1.0e-5 && (r[i] - right * input[i]).abs() < 1.0e-5 }
+    }
+}
+
+/// How strong a frequency is at the left ear.
+priv fn around_left(degrees: f64, changes: [(u32, f64)], hz: f64) -> f64 {
+    let d = around_at(48_000.0, degrees, changes)
+    let (l, _) = both(mut d, impulse(2000))
+    around_size(around_bin(l, hz, 48_000.0))
+}
+
+test "around the head: further away is quieter and duller, behind is duller, and the room adds echoes" {
+    let far: Vec<(u32, f64)> = [(catalog.AROUND_DISTANCE, 8.0)]
+    assert around_left(0.0, far, 300.0) < 0.3 * around_left(0.0, [], 300.0)
+    assert around_left(0.0, far, 10_000.0) / around_left(0.0, far, 300.0) < 0.6 * around_left(0.0, [], 10_000.0) / around_left(0.0, [], 300.0)
+    assert around_left(180.0, [], 12_000.0) < 0.8 * around_left(0.0, [], 12_000.0)
+    let d = around_at(48_000.0, 40.0, [(catalog.AROUND_ROOM, 100.0)])
+    let (l, _) = both(mut d, impulse(6000))
+    assert peak(l[300..]) > 0.02
+}
+
+test "around the head: ten seconds of full noise with every setting at both ends stay finite and within the limit" {
+    let list = params(AROUND)
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let left = noise(rate.to_u64(), 1.0, 41)
+        let right = noise(rate.to_u64(), 1.0, 42)
+        let d = device(AROUND, rate.to_f32(), [])
+        for round in 0..10u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * 7 + i * 3) % 4 < 2 { list[i].max } else { list[i].min }) }
+            let (l, r) = (left.clone(), right.clone())
+            play(mut d, mut l, mut r, 4096)
+            assert peak(l) < 24.0 && peak(r) < 24.0
+        }
+    }
+}
+
+test "the time of around the head beside the reverb" {
+    for kind in [REVERB, AROUND] {
+        let d = device(kind, RATE, lively(kind))
+        let left = noise(128, 0.5, 1)
+        let right = noise(128, 0.5, 2)
+        for _ in 0..200 { d.process(mut left, mut right) }
+        let start = std.perf.now_ns()
+        for i in 0..2000u64 {
+            left[i % 128] = 0.3
+            d.process(mut left, mut right)
+        }
+        let ns = (std.perf.now_ns() - start) / 2000
+        let _ = dbg("kind=$kind ns_per_128_block=$ns")
+        assert ns < 1_300_000
+    }
+}

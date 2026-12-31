@@ -103,10 +103,11 @@ last until you copy something else or close the page.
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
-  For either colour, raise **Brightness** to hear the upper tones. Move **Odd to even**
-  left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
+  For either colour, raise **Bright** to hear the upper tones. Turn **Even**
+  down for a hollow reed or up for a stronger octave. **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
   Raise **Damping** to make the highest tones fade first.
+  The bars show the first 32 tones of each colour, odd ones in blue. Drag on them: up for brighter, right for more even tones.
 - **Organ** mixes nine drawbars. Pull one down for more of it: the ones on the left are low, the ones on
   the right are high and bright. Hold Shift for steps between the numbers. Under **Registration**, click
   the numbers to type all nine at once, such as 88 8000 000. **Rotor depth** adds a rotating speaker, and
@@ -138,6 +139,7 @@ last until you copy something else or close the page.
   while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Lead into the next part with Transitions
@@ -152,6 +154,8 @@ Lift the key to stop it early or use the pedal to keep it going.
   **Swish** rushes past in the middle of the note. **Snare roll** starts slowly and gets faster.
 - Set **Start bright** low and **End bright** high to open up the sound. Add **Roughness** for a noisier
   sound or **Width** to spread it across the speakers. **Tail** changes the decay inside the note.
+- The picture shows the pitch as a line and the loudness as an area, from the start of the note to its end. Drag the square on the
+  line for **Sweep** and the one on the area for **Tail**. A snare roll shows its strikes for the **Live length**.
 
 ## Shape how a note begins and ends
 
@@ -167,8 +171,8 @@ numbers are below the picture; click one to type it. The curve moves along when 
 
 ## Bend a wave with Phase synth
 
-Start with **Pearl keys**. Turn **Mix** left to hear A alone, or right to hear B. Choose **Wave A** and
-**Wave B** before playing. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
+Start with **Pearl keys**. Drag the picture under **What you hear** left for A alone, or right for B: that is **Mix**. Choose the
+shapes of **Wave A** and **Wave B** before playing, and drag their pictures up to bend them. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
 square, pulse, double sine or one of three whistles. The whistles squeeze several waves into a single cycle.
 They can sound like a moving filter. High notes get smoother to keep high overtones from folding back.
 
@@ -176,21 +180,24 @@ Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **R
 lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
 The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
 
-On the right are three pictures: **Volume shape**, **Bend shape** and **Pitch shape**. Each has six steps. Drag a square
+Under **Shape of a note** are three pictures: **Volume shape**, **Bend shape** and **Pitch shape**. Each has six steps. Drag a square
 sideways for the time to reach it, and up or down for its value, or click a number below to type it. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
 
 ## Play the instruments of Bloodsynth
 
-Choose **Bloodsynth** and pick an instrument under **Sound**, where they stand by family, or click the name of the
-sound to search. There are 90.
+Choose **Bloodsynth**, then a family and one of its ten sounds, or click the name of the sound to search. There are 90.
+With the keyboard on a family or a sound, the arrow keys go from sound to sound, and **Home** and **End** to the first and
+the last. The next note has the new sound. One **Undo** takes back the whole way through the list. **Listen** plays one
+note while the song is stopped, at the pitch that suits the sound.
 
 - **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
 - **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
-- **Articulation** plays the notes as they are, short, with an accent or softly.
+- **Natural**, **Short**, **Accent** and **Soft** set how every note is played.
 - **Dynamics** sets how much brighter a note gets when you play it harder.
 - **Round robin** gives repeated notes four small variations in turn. Turn it off to have every note the same.
+- **Level** sets how loud the instrument is.
 
 Drums ring on after a short note and fade when you press Stop.
 
@@ -213,12 +220,14 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
 - Try **Open harmonica** and use the modulation wheel to bend down by up to two semitones.
   Try **Cupped hands** to open your hands with the wheel instead. **Hands open** and **Bend down**
   also work without a wheel. For a lighter, hollow tone, try **School melodica**.
+- The picture shows the reeds that the register opens. Drag it sideways to move the middle pair apart, which makes them beat
+  faster, and up or down for **Bellows**.
 - **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
   The pitch wheel bends either way as usual.
 
 ## Play winds and brass
 
-Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.
 The sounds are calculated, not recorded.
 
 - **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
@@ -231,7 +240,6 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
-- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Play chip sounds
 
@@ -241,15 +249,16 @@ Choose **Chip** in the list of kinds, then click the name of the sound for leads
   With **Short noise** on, the noise repeats so quickly that it has the pitch of the key.
 - **List** changes the note in quick steps. **Major chord** plays three notes in turn so fast that one key sounds like a chord. **Kick**,
   **Snare** and **Hat** make drums, best with the triangle or noise. **Trill**, **Echo** and **Width sweep** do what they say.
-- **Hold each step** makes a list slower. It moves on 60 times a second, or 50 times with **60 Hz clock** off.
+- **Hold a step** makes a list slower. It moves on 60 times a second, or 50 times with **60 Hz clock** off.
 - **Smooth edges** takes away the roughness of high notes. Leave it off for the raw sound.
 
-Press **More** for the other settings:
+You can also:
 
-- **Write your own list.** Set **List** to **Own** and choose the number of **Own list steps**. Each step has a pitch in semitones from the key, a
+- **Write your own list.** Set **Quick changes** under **List** to **Own**, choose the number of **Steps** and drag across the three rows. Each step has a pitch in semitones from the key, a
   level from 0 to 15 and a pulse width. **Repeat from** is the step that follows the last one. On **Stay** the last one is held,
   and if its level is 0 the note ends.
-- **Draw a wave.** Set **Wave** to **Drawn** and move the 32 settings from **Wave 1** to **Wave 32**, the heights of one cycle.
+- **Draw a wave.** Set **Wave** to **Drawn** and drag across the 32 columns, the heights of one cycle. With **Pulse**, drag the picture
+  sideways for its width.
 - With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
 
 ## Make a synth wide or let it move
@@ -279,6 +288,8 @@ The sound can take several seconds to rise. Use **Fade in** and **Fade out** to 
   In a chord the lowest note takes most of the rumble and the highest takes most of the sparks.
 - **Wander** sets how much the four layers change while you hold a key. They move at different speeds.
   **Width** spreads the second voice and the sparks across the speakers.
+- The four bands show how the layers swell and shrink over a minute. Drag up or down on a band to change its level. Each key begins
+  at another place on this way.
 - Draw a line of [automation](automation.md) for **Brightness** to bring the upper tones forward, or for
   **Threat** to pull the voices further out of tune. Choose either one under **Wheel** to play that change
   with the modulation wheel. Pressure adds vibrato, and the pitch wheel bends the whole sound.
@@ -406,7 +417,8 @@ for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
 Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
 Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
-same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there. Eight more kits have
+hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play hand percussion](sound.md).
 
 - The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
   one after another; no connection is needed. Below the pads you see how many are still being made.
@@ -464,15 +476,21 @@ The pitch and modulation wheels bend the drums. Pressure and the tuning of the s
 recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
 **Brushes** or **Big rock**.
 
+The panel shows the kit from above, as the drummer sees it. Click a drum or a cymbal to hear it and to choose it: its **Tuning**,
+**Length** and **Level** stand beside the kit. Where you click matters, as with a stick: near the edge of the snare is its rim, and the
+middle of the ride its bell. The buttons below the knobs play the same, and some more, such as **Foot** for the hat. The pieces light
+up while the song plays. The three toms share their settings, and so do the two crashes.
+
 - **Played with** chooses sticks, brushes or mallets.
 - **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
-  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Length**
+  makes the room larger. You can also drag the microphones and the corner of the room in the drawing.
 - **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
 - **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
-- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
-- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+- Choose the snare for its **Wires**, the rattle, and **Buzz from others**, how much of it answers the kick and the toms.
+- Choose the hat for how far the open hat opens. A closed hat or the foot ends it.
 
-The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+A harder hit is brighter as well as louder. Each tom has two keys: the
 upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.
@@ -527,7 +545,7 @@ piano, strings or a drum kit. The panel shows which keys play which recordings. 
 ## Use a VST3 instrument
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
-your Windows computer. See [VST3 plugins](plugins.md).
+your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Play a synth or drum machine on your desk
 
@@ -539,6 +557,16 @@ whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said n
    pressure and the notes you play live all go to the device.
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Bloodline sends the program when you open the song and each time you press Play. If you switched the device on later or
+turned its knobs, press **Send now** to send the program and all values of the track again.
+
+To choose sounds by name, click **Programs…** beside the output. Type a name for the program that is set, or press
+**Open a list…** and choose a text file with one program to a line, such as `5 Electric piano`. A line `Bank 2` or
+`Bank 2 32` says in which bank the lines after it are. Then click a name to hear it on the device.
+
+For another sound later in the song, right-click **Program**, choose **Show automation lane** and add a point where it
+begins. The device keeps each program until the next point, and gets the new one just before the note.
 
 Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
 the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and

@@ -272,7 +272,10 @@ async function packToBlob(entries, totalSize) {
   return new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
 }
 
-/** The entries of an archive and its size, for `writeArchive`. */
+/**
+ * The entries of an archive and its size, for `writeArchive`. A sample may also be `{ sides, frames, read }`: then its audio is
+ * read only when its turn comes, and it has to be as long as this says.
+ */
 export function archive(jsonName, json, samples, plugins) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
   if (!(samples instanceof Map)) throw Error('Samples must be provided as a Map.')
@@ -285,9 +288,18 @@ export function archive(jsonName, json, samples, plugins) {
   const manifest = { format: FORMAT_VERSION, samples: [] }
   const audio = []
   for (const [id, sample] of samples) {
-    checkSample(id, sample)
     const name = `audio/${id}.wav`
     manifest.samples.push({ id, file: name })
+    if (sample?.read) {
+      const chunks = async function* () {
+        const whole = await sample.read()
+        checkSample(id, whole)
+        yield* wavChunks(whole)
+      }
+      audio.push({ name, size: WAV_HEADER_BYTES + sample.sides * sample.frames * 4, chunks })
+      continue
+    }
+    checkSample(id, sample)
     const size = WAV_HEADER_BYTES + sample.channels.length * sample.channels[0].byteLength
     audio.push({ name, size, chunks: () => wavChunks(sample) })
   }

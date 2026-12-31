@@ -1,0 +1,130 @@
+namespace beatbox
+
+/// The sounds of the made-up mouth: "boom", "ka", a slap of hands, "ts" and "tss".
+priv const SAID: [Drum; 5] = [.Kick, .Snare, .Clap, .ClosedHat, .OpenHat]
+
+// Adds one said sound at `at` seconds. No two are quite the same.
+priv fn say(mut x: Vec<f32>, rate: f64, at: f64, what: Drum, gain: f64, mut t: std.Tape) {
+    let from = (at * rate).to_u64()
+    let vary = 0.94 + 0.12 * t.pick(1000).to_f64() / 1000.0
+    let (seconds, phase, low, slow) = (0.4f64, 0.0f64, 0.0f64, 0.0f64)
+    for i in 0..(seconds * rate).to_u64() {
+        if from + i >= x.len() { break }
+        let s = i.to_f64() / rate
+        let noise = t.pick(20001).to_f64() / 10000.0 - 1.0
+        // One pole filters make the noise dark or bright.
+        low += (1.0 - std.f64.exp(-std.f64.TAU * 5000.0 * vary / rate)) * (noise - low)
+        slow += (1.0 - std.f64.exp(-std.f64.TAU * 900.0 * vary / rate)) * (low - slow)
+        let y = match what {
+            .Kick => {
+                phase += std.f64.TAU * (65.0 * vary + 90.0 * std.f64.exp(-s * 40.0)) / rate
+                std.f64.sin(phase) * std.f64.exp(-s * 14.0) + 0.05 * noise * std.f64.exp(-s * 300.0)
+            }
+            .Snare => {
+                phase += std.f64.TAU * 210.0 * vary / rate
+                0.5 * std.f64.sin(phase) * std.f64.exp(-s * 25.0) + 0.8 * low * std.f64.exp(-s * 28.0)
+            }
+            .Clap => 2.0 * (low - slow) * std.f64.exp(-s * 35.0)
+            .ClosedHat => (noise - low) * std.f64.exp(-s * 60.0)
+            .OpenHat => (noise - low) * std.f64.exp(-s * 9.0)
+        }
+        x[from + i] += (gain * y).to_f32()
+    }
+}
+
+// A little room: three short echoes that get darker, and the hiss of a microphone.
+priv fn in_a_room(x: [f32], rate: f64, mut t: std.Tape) -> Vec<f32> {
+    let out = x.to_vec()
+    for (ms, gain) in [(23.0f64, 0.3f32), (41.0, 0.18), (67.0, 0.1)] {
+        let by = (ms * rate / 1000.0).to_u64()
+        for i in by..x.len() { out[i] += gain * 0.5 * (x[i - by] + if i > by { x[i - by - 1] } else { 0.0 }) }
+    }
+    for i in 0..out.len() { out[i] += 0.001 * (t.pick(2001).to_f32() / 1000.0 - 1.0) }
+    out
+}
+
+// How many hits there are of which the kind and the time to 10 ms were found, and how many were found in all.
+priv fn right_ones(b: Beatbox, said: [(f64, Drum)]) -> (u64, u64) {
+    let good: u64 = 0
+    for (at, what) in said { if b.hits.view_of().any({ h => (h.time - at).abs() < 0.01 && b.groups[h.group] == what }) { good += 1 } }
+    (good, b.hits.len())
+}
+
+priv fn beat(rate: f64, bpm: f64, steps: [Drum], seed: u64, loose: f64) -> (Vec<f32>, Vec<(f64, Drum)>) {
+    let t = std.tape.fresh(seed)
+    let said: Vec<(f64, Drum)> = []
+    let x = Vec.filled<f32>(((steps.len().to_f64() * 30.0 / bpm + 1.0) * rate).to_u64(), 0.0)
+    for i in 0..steps.len() {
+        let at = 0.3 + i.to_f64() * 30.0 / bpm + loose * (t.pick(1001).to_f64() / 1000.0 - 0.5)
+        said.push((at, steps[i]))
+        say(mut x, rate, at, steps[i], 0.25 + 0.35 * t.pick(1000).to_f64() / 1000.0, mut t)
+    }
+    (in_a_room(x, rate, mut t), said)
+}
+
+test "nine of ten hits get their time and their drum, with three to five sounds in a small room" {
+    let (all, good, found) = (0u64, 0u64, 0u64)
+    let beats: [Vec<Drum>; 3] = [
+        [.Kick, .ClosedHat, .Snare, .ClosedHat, .Kick, .Kick, .Snare, .ClosedHat],
+        [.Kick, .ClosedHat, .Snare, .OpenHat, .Kick, .ClosedHat, .Snare, .ClosedHat],
+        [.Kick, .ClosedHat, .Snare, .ClosedHat, .Kick, .OpenHat, .Clap, .ClosedHat],
+    ]
+    for seed in 0..4u64 { for i in 0..3u64 {
+        let steps: Vec<Drum> = []
+        for _ in 0..3 { for d in beats[i] { steps.push(d) } }
+        let rate = if seed % 2 == 0 { 48_000.0 } else { 44_100.0 }
+        let (x, said) = beat(rate, 80.0 + 12.0 * seed.to_f64(), steps, 10 * seed + i, 0.02)
+        let .Some(b) = move hear(rate, x, []) else { assert false; return }
+        let (a, n) = right_ones(b, said)
+        all += said.len()
+        good += a
+        found += n
+    } }
+    assert good * 10 > all * 9 && found * 10 < all * 11
+}
+
+test "taps on a table become a kick, a snare and a hat" {
+    let rate = 48_000.0
+    let x = Vec.filled<f32>((9.0 * rate).to_u64(), 0.0)
+    let t = std.tape.fresh(3)
+    // The palm, the fingers and a knuckle.
+    let taps: [(f64, f64, Drum); 3] = [(95.0, 22.0, .Kick), (420.0, 40.0, .Snare), (1900.0, 90.0, .ClosedHat)]
+    let said: Vec<(f64, Drum)> = []
+    for i in 0..24u64 {
+        let (hz, decay, what) = taps[[0u64, 2, 1, 2][i % 4]]
+        let at = 0.2 + 0.33 * i.to_f64()
+        let vary = 0.96 + 0.08 * t.pick(1000).to_f64() / 1000.0
+        said.push((at, what))
+        let from = (at * rate).to_u64()
+        for k in 0..12_000u64 {
+            let s = k.to_f64() / rate
+            let click = (t.pick(2001).to_f64() / 1000.0 - 1.0) * std.f64.exp(-s * 900.0)
+            x[from + k] += (0.4 * std.f64.sin(std.f64.TAU * hz * vary * s) * std.f64.exp(-s * decay) + 0.04 * click).to_f32()
+        }
+    }
+    let .Some(b) = move hear(rate, in_a_room(x, rate, mut t), []) else { assert false; return }
+    let (good, found) = right_ones(b, said)
+    assert good >= 22 && found <= 26
+}
+
+test "the spoken tempo and its first beat are found although nobody speaks evenly" {
+    for (bpm, seed) in [(87.0f64, 1u64), (104.0, 2), (128.0, 3)] {
+        let steps: Vec<Drum> = []
+        for _ in 0..4 { for d in [Drum.Kick, .ClosedHat, .Snare, .ClosedHat] { steps.push(d) } }
+        let (x, said) = beat(48_000.0, bpm, steps, seed, 0.016)
+        let .Some(b) = move hear(48_000.0, x, x) else { assert false; return }
+        let .Some(p) = b.pace else { assert false; return }
+        assert (p.bpm - bpm).abs() < 1.5 && (p.start - 0.3).abs() < 0.03
+        assert b.hits[0].peak > 0.0 && (b.hits[0].time - said[0].0).abs() < 0.01
+    }
+}
+
+test "silence, noise and unreadable sound have no hits" {
+    let t = std.tape.fresh(5)
+    let hiss = Vec.from_fn<f32>(48_000) { _ => 0.1 * (t.pick(2001).to_f32() / 1000.0 - 1.0) }
+    for x in [Vec.filled<f32>(48_000, 0.0), hiss, Vec.filled<f32>(48_000, std.f32.NAN), []] {
+        let .Some(b) = move hear(48_000.0, x, []) else { assert false; return }
+        assert b.hits.len() <= 1 && b.pace.is_none()
+    }
+    assert hear(100.0, [0.0], []).is_none() && hear(48_000.0, [0.0], [0.0, 0.0]).is_none()
+}
