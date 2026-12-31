@@ -358,6 +358,7 @@ pub enum Msg {
     OpenFileNow
     ImportMidi
     ExportMidi { scope: MidiScope }
+    ShowSheet
     ExportSheet { scope: MidiScope }
     FindAudio
     /// Takes the recordings of a Live set that have only the right name.

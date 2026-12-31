@@ -53,6 +53,7 @@ import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
+import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
@@ -217,6 +218,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   saveSheet: 168,
+  showSheet: 252,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -1516,6 +1518,12 @@ function perform(effect, argument) {
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
+    case EFFECT.showSheet: {
+      const { exports, handle } = ui
+      const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
+      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)))
+      return
+    }
     case EFFECT.saveSheet:
       return saveSheet(argument)
     case EFFECT.newProject:
@@ -2102,6 +2110,7 @@ function onState(state) {
   // Before the transport, which may end what is being captured.
   if (switches) lend(exports, [switches], (ptr, length) => exports.app_switches(handle, ptr, length))
   exports.app_transport(handle, position, playing)
+  markSheet(position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
