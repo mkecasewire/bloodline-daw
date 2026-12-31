@@ -107,6 +107,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     place_cells(mut s, old, parts, lists, a.rows, a.cells, a.note_cells)
     // Whatever cannot be saved and opened again is refused here.
     if (try check_project(without_texts(s.p), s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
+    s.edit = .NewSong
     finish(mut s, move before)
 }
 

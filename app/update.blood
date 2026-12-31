@@ -52,6 +52,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
+    let _ = m.song.take_held()
     // The keys of the page paste whatever was copied last.
     if msg is .Paste && !m.desk.held.is_empty() { msg = .Chain { msg: .Paste { bare: false } } }
     let refused = m.refuses(msg)
@@ -600,6 +601,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
         .MuteClips => m.mute_clips()
+        .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()

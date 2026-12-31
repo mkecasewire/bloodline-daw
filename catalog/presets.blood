@@ -477,3 +477,19 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
     .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
 }
+
+/// Two sounds of Drip Synth for each of `DRIP_FAMILIES`, to be shown before the others: one that is like most of its family and one with
+/// another character. They were chosen by measurement, not by ear.
+pub const DRIP_FIRST: [u32; 24] = [
+    736, 306, 323, 702, 683, 280, 673, 359, 714, 275, 693, 347,
+    417, 699, 657, 423, 678, 362, 334, 404, 370, 424, 439, 437,
+]
+
+/// The places of the `count` factory sounds of an instrument in the order in which a list shows them. A place is saved with a star,
+/// so the sounds keep theirs.
+pub fn shown_order(kind: u32, count: u32) -> Vec<u32> {
+    let first: Vec<u32> = if kind == DRIP { [drip_place(n.to_f64()).to_u32() for n in DRIP_FIRST] } else { [] }
+    let rest = [i for i in 0..count if !first.contains(i)]
+    first.append_copy(rest)
+    first
+}
