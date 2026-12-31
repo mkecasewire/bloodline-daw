@@ -10,7 +10,7 @@ test "Drip Synth offers its sounds by group" {
     let named = catalog.DRIP_SOUNDS[catalog.drip_place(654.0)]
     assert named.number == 654
     r.press_button(named.name)
-    assert drip_now(r) == 654.0 && choice_text(catalog.DRIP, catalog.DRIP_SOUND, 654.0) == named.name
+    assert drip_now(r) == 654.0 && choice_text(NoteNames {}, catalog.DRIP, catalog.DRIP_SOUND, 654.0) == named.name
     // Another group shows its own sounds.
     let first = catalog.DRIP_SOUNDS[0]
     r.m.menu = .DripSounds { bank: drip_bank(654.0), x: 100.0, y: 20.0 }

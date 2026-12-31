@@ -556,6 +556,15 @@ pub fn app_language(handle: u64, code: u32) -> u32 {
     language_to_code(s.model.prefs.lang)
 }
 
+/// Gets or sets how notes are called, as `NoteNames.code` numbers it. Other values query without changing.
+@export("app_note_names")
+pub fn app_note_names(handle: u64, code: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = s.model.set_note_names(code)
+    s.model.prefs.notes.code()
+}
+
 /// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
 /// 4 ready, 5 looking for plugins. See `set_companion` for `text`. False changes nothing.
 @export("app_companion")
