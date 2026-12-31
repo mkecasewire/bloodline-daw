@@ -244,7 +244,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   nearest thirty among the built-in ones and your own folders. On a drum pad, **Try the next one** swaps the sound
   while the beat plays. [Find sounds like the clip…](app) See [Find and keep sounds](sounds.md).
 - **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep
-  all in My sounds. They play on the FM synth. See [Each instrument in detail](each-instrument.md).
+  all in My sounds. They play on the FM synth, and those with tremolo, a pitch envelope or levels that change over
+  the keyboard on **Six operators**. See [Each instrument in detail](each-instrument.md).
 - **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen
   instrument track, or on a new track if none is chosen. See [Find and keep sounds](sounds.md).
 - **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the
