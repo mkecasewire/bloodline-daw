@@ -263,7 +263,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
   const outputsOf = ({ stages: [instrument] }) => (instrument && usable(instrument) ? (instrument.routes ?? []).filter(([, pair]) => pair < instrument.names?.length) : [])
   /** Whether a track needs a sound of its own first, rather than changes in the one it has. */
   const needsNew = (track) =>
-    !track.sound || track.sound.routes !== track.routes || (track.sound.outputs?.length ?? 0) !== outputsOf(track).length || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
+    !track.sound || track.sound.borrowed > 0 || track.sound.routes !== track.routes || (track.sound.outputs?.length ?? 0) !== outputsOf(track).length || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
 
   /** Whether a plugin gets the sound of the track that it listens to. */
   const hears = (stage) => !!stage.side && usable(stage) && stage.listening
@@ -1582,7 +1582,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     const chain = track.stages.filter(usable)
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
     track.singing = null
-    sing(track)
+    // The stream has already ended if the engine has failed. The next change after that opens another one.
+    if (track.live) sing(track)
   }
 
   /**
@@ -2175,6 +2176,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     /** The processed sound of a track or a launcher cell by its id, as a sample. */
     sample: (id) => [...tracks.values(), ...cells.values()].find((one) => one.sound?.id === id)?.sound ??
       [...tracks.values()].flatMap((one) => one.sound?.outputs ?? []).find((pair) => pair.id === id),
+
+    /**
+     * The processed sound of all tracks as it is now, for an export: `sample(id)` as above. Until `done()`, a track that changes gets
+     * a new sound instead of a change in this one.
+     */
+    borrow() {
+      const sounds = [...tracks.values()].flatMap((one) => (one.sound ? [one.sound] : []))
+      for (const sound of sounds) sound.borrowed = (sound.borrowed ?? 0) + 1
+      return {
+        sample: (id) => sounds.flatMap((sound) => [sound, ...(sound.outputs ?? [])]).find((one) => one.id === id),
+        done() { for (const sound of sounds.splice(0)) sound.borrowed-- },
+      }
+    },
 
     /** Resolves once nothing is being processed. */
     async settled() {

@@ -280,8 +280,8 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
             paint_outside(mut v, r, h)
             if r.lane is .Bend {
                 // The scale, at the ends of the way.
-                write(mut v, r.curve.knob.text(1.0), 4.0, 2.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
-                write(mut v, r.curve.knob.text(-1.0), 4.0, h - 15.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+                write(mut v, r.curve.knob.text(r.note_names, 1.0), 4.0, 2.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+                write(mut v, r.curve.knob.text(r.note_names, -1.0), 4.0, h - 15.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
             }
             block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
         }

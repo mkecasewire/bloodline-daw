@@ -334,5 +334,5 @@ fn draw_note_check(mut v: ui.View<Msg>, m: Model) {
 // Where a note is: its pitch, its place and its clip.
 priv fn Model.checked_text(m: Model, x: CheckedNote) -> str {
     let name = if m.song.clip(x.clip) is .Some(c) { c.name.clone() } else if m.song.cell_of(x.clip) is .Some(c) && c.clip is .Some(k) { k.name.clone() } else { "" }
-    "${pitch_text(x.pitch)} at ${session.position_text(x.at, m.bars())} in $name"
+    "${m.pitch_text(x.pitch)} at ${session.position_text(x.at, m.bars())} in $name"
 }

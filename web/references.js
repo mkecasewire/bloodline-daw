@@ -25,9 +25,24 @@ function stamp(seconds) {
   return Math.floor(seconds / 60) + ':' + (Math.floor(seconds * 10) % 600 / 10).toFixed(1).padStart(4, '0')
 }
 
-/** Host request 259. Only names, marks and listening settings go to the panel. */
-export function createReferences({ pickFile, decode, measure, monitor, position, show, match, store = library }) {
+const ROUNDS = 5
+const NAMES = ['A', 'B']
+const when = (date) => new Date(date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times')
+
+/**
+ * Host request 259. Only names, marks and listening settings go to the panel. After the own songs come the `kept` exports
+ * of the open song, with an `id`, and `kept.tempo()` is its tempo now. `random` gives numbers from 0 to 1 for the blind test.
+ */
+export function createReferences({ pickFile, decode, measure, monitor, position, show, match, store = library,
+  kept = { list: () => [] }, random = Math.random }) {
   let songs
+  let earlier = []
+  // Those that were made at another tempo, so that their places no longer match.
+  let moved = new Set()
+  let stale = true
+  // The blind test: which of A and B is the export, for each round, and what was chosen.
+  let blind = null
   let chosen = 0
   let active = null
   let hearing = false
@@ -37,25 +52,92 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
   let busy = false
   let generation = 0
 
+  const all = () => [...(songs ?? []), ...earlier]
+
   function display(note = '') {
-    const song = songs?.[chosen]
-    const marks = song ? stamp(song.start) + ' – ' + stamp(song.end) : ''
-    show({ names: songs?.map(s => s.file.name) ?? [], chosen, hearing, bar, band, looped, marks, note })
+    const song = all()[chosen]
+    const marks = song && !song.id ? stamp(song.start) + ' – ' + stamp(song.end) : ''
+    const names = all().map(s => s.id ? s.name + ', ' + when(s.date) + (moved.has(s) ? ', at another tempo' : '') : s.file.name)
+    // In a blind test nothing here may differ between the two.
+    const secret = blind && { blind: blind.over ? 'end' : NAMES[blind.side], round: Math.min(ROUNDS, blind.picked.length + 1), rounds: blind.over ?? [] }
+    show({ names, exports: earlier.length, chosen, hearing: hearing && !blind, bar, band, looped, marks, note, ...secret })
+  }
+
+  /** The exports of the song that is open now. Those that are known stay the same objects. */
+  async function look() {
+    const song = all()[chosen]
+    const request = generation
+    const rows = await Promise.resolve(kept.list()).catch(() => [])
+    if (request !== generation) return
+    earlier = rows.map(row => earlier.find(old => old.id === row.id) ?? row)
+    const tempo = kept.tempo?.()
+    moved = new Set(earlier.filter(row => row.tempo && tempo && row.tempo !== tempo))
+    stale = false
+    chosen = Math.max(0, all().indexOf(song))
+    if (active?.id && !earlier.includes(active)) stop()
+  }
+
+  function listen(channels, delay = 0) {
+    monitor({ channels, lufs: active.profile?.[4], once: !!active.id, hearing, band, looped, start: active.start, end: active.end, delay })
+  }
+
+  function side(at, delay = 0) {
+    blind.side = at
+    hearing = blind.exports[blind.picked.length] === at
+    listen(undefined, delay)
+    display()
+  }
+
+  function judge(at) {
+    blind.picked.push(at)
+    if (blind.picked.length < ROUNDS) return side(0)
+    const older = blind.picked.filter((x, i) => x === blind.exports[i]).length
+    blind.over = blind.picked.map((x, i) => (i + 1) + '. You chose ' + NAMES[x] + ', and that was ' + (x === blind.exports[i] ? 'the export.' : 'the mix now.'))
+    hearing = false
+    listen()
+    const most = Math.max(older, ROUNDS - older)
+    display((older * 2 > ROUNDS ? 'You liked the export better ' : 'You liked the mix now better ') + times(most) + ' in five. '
+      + (most === ROUNDS ? 'Guessing gives that only once in 16 tests.' : 'That can still be chance.'))
+  }
+
+  function stop() {
+    generation++
+    if (active) monitor(null)
+    active = blind = null
+    hearing = bar = looped = false
+    band = 0
   }
 
   function reset() {
-    generation++
-    if (active) monitor(null)
-    active = null
-    hearing = bar = looped = false
-    band = 0
+    stop()
     if (songs) display()
+  }
+
+  /** Another song may be open: its own exports are looked up when they are asked for. */
+  function leave() {
+    earlier = []
+    stale = true
+    chosen = Math.max(0, Math.min(chosen, (songs?.length ?? 0) - 1))
+    reset()
   }
 
   async function perform(arg) {
     if (arg === 9) return reset()
     if (busy) return display('Wait for the song to load.')
-    const request = generation
+    if (blind) {
+      if (arg === 45) {
+        blind = null
+        hearing = false
+        listen()
+      } else if (arg === 40) blind = null
+      else if (blind.over) return
+      else if (arg === 2 || arg >= 1000) return side(1 - blind.side, arg >= 1000 ? (arg - 1000) / 1000 : 0)
+      else if (arg === 41 || arg === 42) return side(arg - 41)
+      else if (arg === 43 || arg === 44) return judge(arg - 43)
+      if (arg !== 40) return display()
+    }
+    if (arg > 40 && arg < 1000) return display()
+    let request = generation
     busy = true
     let note = ''
     try {
@@ -63,6 +145,11 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
       const files = arg === 1 ? await pickFile(true) : null
       songs ??= await store().catch(() => [])
       if (request !== generation) return
+      if (stale || arg === 0) {
+        await look()
+        if (stale) return
+        request = generation
+      }
       if (arg === 0) return display()
       let dirty = false
       let decoded
@@ -88,16 +175,24 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
         }
         if (!dirty) return display(note)
       } else if (arg === 8) {
-        if (!songs.length) return display()
-        songs.splice(chosen, 1)
-        chosen = Math.max(0, Math.min(chosen, songs.length - 1))
+        const song = all()[chosen]
+        if (!song) return display()
+        if (song.id) earlier = earlier.filter(x => x !== song)
+        else songs.splice(chosen, 1)
+        chosen = Math.max(0, Math.min(chosen, all().length - 1))
         reset()
+        if (song.id) {
+          await kept.remove(song.id)
+          return display(note)
+        }
         await store(songs).catch(() => { note = 'No room to keep this change after the tab closes.' })
         return display(note)
-      } else if (arg >= 20 && arg < 28) index = arg - 20
+      } else if (arg >= 20 && arg < 31) index = arg - 20
 
-      const song = songs[index]
+      const song = all()[index]
       if (!song) return display('Add a reference song first.')
+      // An export is measured while it plays, and loops with the song. The blind test needs one, and nothing else.
+      if (song.id ? arg >= 4 && arg <= 7 : arg === 40) return display()
       if (arg === 7) {
         reset()
         return match(song.file.name, song.profile)
@@ -135,8 +230,13 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
         if (song.end > song.start) looped = !looped
         else note = 'Mark the start and end first.'
       }
-      monitor({ channels: decoded?.channels, lufs: song.profile[4], hearing, band, looped,
-        start: song.start, end: song.end, delay: arg >= 1000 ? (arg - 1000) / 1000 : 0 })
+      if (arg === 40) {
+        blind = { exports: Array.from({ length: ROUNDS }, () => random() < 0.5 ? 0 : 1), picked: [], side: 0 }
+        hearing = blind.exports[0] === 0
+        bar = false
+        band = 0
+      }
+      listen(decoded?.channels, arg >= 1000 ? (arg - 1000) / 1000 : 0)
       if (dirty) await store(songs).catch(() => { note = 'No room to keep this change after the tab closes.' })
       display(note)
     } catch (error) {
@@ -146,5 +246,5 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
     }
   }
 
-  return { perform, reset }
+  return { perform, reset: leave }
 }

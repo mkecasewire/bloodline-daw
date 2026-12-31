@@ -253,7 +253,7 @@ pub fn Model.refuses_mark(mut m: Model, clip: u32) -> bool {
 
 /// Draws a thin line beside the colour of a track that is edited together with others.
 pub fn draw_together(mut v: ui.View<Msg>, t: session.Track, left: f64, tall: f64) {
-    if t.joined.is_some() { block(mut v, left + 8.0, 0.0, 2.0, tall, rgb(ON)) }
+    if t.joined.is_some() { block(mut v, left + 8.0, 0.0, 2.0, tall, rgb(LINK)) }
 }
 
 /// What a header adds for screen readers.

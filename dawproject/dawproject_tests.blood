@@ -250,7 +250,7 @@ test "reports plugins, unknown automation, warped audio, video, varying clip gai
     let lead = p.tracks[li]
     assert near(lead.gain, 0.5, 0.01)
     assert near(lead.pan, -0.5, 0.001)
-    assert lead.audio_clips.len() == 2
+    assert [c.mute for c in lead.audio_clips] == [false, false, true]
     assert near(lead.audio_clips[1].gain, 0.5, 0.01)
 
     let report = std.text.join(p.left_out, " | ")
@@ -261,7 +261,7 @@ test "reports plugins, unknown automation, warped audio, video, varying clip gai
     assert report.contains("video")
     assert report.contains("external")
     assert report.contains("unsafe")
-    assert report.contains("disabled")
+    assert !report.contains("disabled") && !report.contains("muted")
     assert report.contains("scene")
     assert report.contains("VCA")
 }

@@ -47,6 +47,25 @@ pub struct MixGaps {
 /// The ids and names of the mixes, the oldest first.
 pub fn Session.mixes(s: Session) -> Vec<(u32, str)> { [(x.id, x.name.clone()) for x in s.p.mixes] }
 
+/// Whether a mix sets everything as it does in another version of the song, whatever it is called. False if one of them lacks it.
+pub fn Session.same_mix(s: Session, other: Session, id: u32) -> bool {
+    let (.Some(i), .Some(k)) = (s.p.mixes.find_index({ x => x.id == id }), other.p.mixes.find_index({ x => x.id == id })) else { return false }
+    let (a, b): (view Mix, view Mix) = (s.p.mixes[i], other.p.mixes[k])
+    if a.gain != b.gain || a.macros != b.macros || a.tracks.len() != b.tracks.len() || !same_places(s.p, a.effects, other.p, b.effects) { return false }
+    for n in 0..a.tracks.len() {
+        let (x, y): (view MixTrack, view MixTrack) = (a.tracks[n], b.tracks[n])
+        if x.id != y.id || x.gain != y.gain || x.pan != y.pan || x.mute != y.mute || x.sends != y.sends || x.macros != y.macros || !same_places(s.p, x.effects, other.p, y.effects) { return false }
+    }
+    true
+}
+
+// The places of the effects can differ although the effects are the same.
+priv fn same_places(p: Project, a: [u32], q: Project, b: [u32]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if p.mix_devices[a[i].to_u64()] != q.mix_devices[b[i].to_u64()] { return false } }
+    true
+}
+
 /// Keeps the mix as it is now. `.None` for a blank name, with `MAX_MIXES`, and if the settings of plugins need too much room.
 pub fn Session.keep_mix(mut s: Session, name: str) -> Option<u32> {
     let .Some(own) = clean_name(name) else { return .None }

@@ -102,6 +102,9 @@ pub struct Track {
     /// The tracks it is edited together with; see `edit_together.blood`.
     @std.Json(omit_empty)
     pub joined: Option<Joined> = .None
+    /// `true` if it is locked, else nothing; see `lock.blood`.
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -158,6 +161,9 @@ pub struct Clip {
     /// `true` if it is silent, else nothing: a `false` would change the marks of renders in frozen songs.
     @std.Json(omit_empty)
     pub mute: Option<bool> = .None
+    /// `true` if it is locked, else nothing; see `lock.blood`.
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -213,6 +219,9 @@ pub struct Project {
     /// See `lyrics.blood`.
     @std.Json(omit_empty)
     pub lyrics: Vec<LyricLine> = []
+    /// See `song_details.blood`.
+    @std.Json(omit_empty)
+    pub details: Option<SongDetails> = .None
     /// See `credits.blood`; none while they are empty.
     @std.Json(omit_empty)
     pub credits: Option<Credits> = .None
@@ -272,8 +281,13 @@ pub struct Session {
     priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
+    // What stays of each recording in a copy that is given away; see `give_away.blood`.
+    priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
     priv refused: bool = false
+    // The same for the sake of a lock; see `take_held`. And what the edit under way may do.
+    priv stopped_by: Option<Held> = .None
+    priv edit: LockedEdit = .Usual
     // Saved, but not undone.
     priv stretches: Vec<Stretch> = []
     // The tempo a row of the launcher has brought, or 0.
@@ -604,7 +618,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 }
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
-// An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
+// An edit that outgrew the project limits or changed what is locked or on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
@@ -621,6 +635,8 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
+    open_copies(mut s.p, before)
+    if broken_lock(s.p, before, std.mem.replace(mut s.edit, .Usual)) is .Some(held) { s.refused = true; s.stopped_by = .Some(held); locked = true }
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
@@ -866,6 +882,8 @@ priv struct TrackPatch {
     output: std.FieldPatch<OutputPair> = .Unchanged
     @std.Json(omit_empty)
     joined: std.FieldPatch<Joined> = .Unchanged
+    @std.Json(omit_empty)
+    locked: std.FieldPatch<bool> = .Unchanged
 }
 
 @derive(std.Json)
@@ -901,6 +919,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         side: diff_patch(a.side, b.side)
         output: diff_patch(a.output, b.output)
         joined: diff_patch(a.joined, b.joined)
+        locked: diff_patch(a.locked, b.locked)
     })
 }
 
@@ -927,6 +946,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_patch(mut t.side, mut p.side)
     swap_patch(mut t.output, mut p.output)
     swap_patch(mut t.joined, mut p.joined)
+    swap_patch(mut t.locked, mut p.locked)
 }
 
 priv fn diff_tracks(before: [Track], after: [Track]) -> TrackListPatch {
@@ -1024,6 +1044,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
+    details: std.FieldPatch<SongDetails> = .Unchanged
+    @std.Json(omit_empty)
     credits: std.FieldPatch<Credits> = .Unchanged
     @std.Json(omit_empty)
     to_dos: Option<Vec<ToDo>> = .None
@@ -1070,6 +1092,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         take_books: diff_opt(a.take_books, b.take_books)
         imports: diff_opt(a.imports, b.imports)
         lyrics: diff_opt(a.lyrics, b.lyrics)
+        details: diff_patch(a.details, b.details)
         credits: diff_patch(a.credits, b.credits)
         to_dos: diff_opt(a.to_dos, b.to_dos)
         mixes: diff_opt(a.mixes, b.mixes)
@@ -1109,6 +1132,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.imports, mut d.imports)
     swap_opt(mut p.lyrics, mut d.lyrics)
+    swap_patch(mut p.details, mut d.details)
     swap_patch(mut p.credits, mut d.credits)
     swap_opt(mut p.to_dos, mut d.to_dos)
     swap_opt(mut p.mixes, mut d.mixes)
@@ -1181,7 +1205,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.imports is .Some(xs) { for x in xs { settings += x.lines.len() + x.lost.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
-    let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
+    let lyrics: u64 = 0
+    if d.lyrics is .Some(xs) { for x in xs { lyrics += 1 + x.words.len() }; lyrics /= 4 }
     let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
     let to_dos: u64 = if d.to_dos is .Some(xs) { xs.len() } else { 0 }
     clips + cells + markers + chords + lyrics + credits + to_dos + (settings + points) / 8
@@ -1703,7 +1728,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let in_beats = x.tempo != 0.0
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, flag(x.mute.is_none()), 0.0, 0.0
-                flag(x.once), 1.0, flag(in_beats), x.offset
+                flag(x.once), 1.0, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else if c.clip is .Some(x) && has_lists && list_index(lists, x.sample).is_some() {
             put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
@@ -1714,7 +1739,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, if x.mute.is_some() { 0.0 } else { x.gain }
-                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
+                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else {
             put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])

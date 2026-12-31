@@ -104,6 +104,15 @@ test('without room it drops what nothing plays and sends the sample again from i
   assert.deepEqual(s.dropped, [1])
   assert.deepEqual(s.log.slice(-3), ['1:0', '1:1', '1:2'])
 
+  // What only still sounds gives way the second time.
+  const forced = []
+  const uploads = createUploads({
+    readers: 4, load: async () => ({ rate: RATE, channels: [new Float32Array(CHUNK)] }), playhead: () => 0, makeRoom() {},
+    request: async ({ type, force }) => ({ ok: type !== 'begin' || !!(forced.push(force), force) }),
+  })
+  await uploads.provide(1)
+  assert.deepEqual(forced, [false, true])
+
   const none = setup({ seconds: { 1: 1 }, refuse: () => true })
   const failed = assert.rejects(none.uploads.provide(1), /too much audio/)
   await none.answer()
@@ -141,4 +150,24 @@ test('a provided sound that a plan plays meanwhile is still reported when it is 
   const done = uploads.provide(7)
   uploads.want(new Map([[7, undefined]]), assert.fail)
   await assert.rejects(done, /missing from storage/)
+})
+
+test('a sample that plans no longer use can go after a while, but not one that is back or still waits for its plan', async () => {
+  let time = 0
+  const uploads = createUploads({
+    readers: 4, load: async () => ({ rate: RATE, channels: [new Float32Array(CHUNK)] }), request: async () => ({ ok: true }),
+    playhead: () => 0, makeRoom: assert.fail, clock: () => time,
+  })
+  const plan = (...ids) => uploads.want(new Map(ids.map((id) => [id, []])), assert.fail)
+  uploads.provide(9)
+  plan(1, 2, 3)
+  await settled()
+  plan(1)
+  time = 29_000
+  assert.deepEqual(uploads.unused(), [])
+  plan(1, 3)
+  time = 31_000
+  assert.deepEqual(uploads.unused(), [2])
+  plan(1)
+  assert.deepEqual(uploads.unused(), [2])
 })

@@ -13,7 +13,7 @@ pub struct Place { pub row: u32, pub track: u32 }
 
 /// What can be put into a cell. A file of a known tempo follows the song; 0 is for one that does not.
 @derive(Copy, Eq)
-pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Phrase { index: u64 }, Song { clip: u32 }, Copy { from: Place }, Move { from: Place }, Block }
+pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Phrase { index: u64 }, Song { clip: u32 }, Copy { from: Place }, Move { from: Place }, Block, Chosen { from: Place, copy: bool } }
 
 /// What was copied. A clip is found by its id, so moving it does no harm. The cells of a block are in `Launcher.block`.
 @derive(Copy, Eq)
@@ -133,7 +133,8 @@ pub fn Model.list_grid(mut m: Model) {
         // Rows were deleted, or this is another song.
         if m.launch.pad_row >= m.launch.grid.rows.len() { m.launch.pad_row = 0 }
         // What only the second output has says so.
-        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = m.listens_first(m.launch.grid.tracks[i].id) }
+        let apart = if m.second.chosen == 0 { [] } else { m.set_apart() }
+        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = apart.contains(m.launch.grid.tracks[i].id) }
         for i in 0..m.launch.grid.cells.len() { if m.listens_first(m.launch.grid.cells[i].id) { m.launch.grid.cells[i].sign = "2nd out" } }
         m.launch.grid.w = w
         m.launch.grid.h = h
@@ -297,6 +298,7 @@ pub fn Model.launch_answer(mut m: Model, code: u32) {
 /// Handles a message of the grid.
 pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
     let at: Option<Touch> = if msg is .Pointer { t, .. } { .Some(t) } else { .None }
+    m.launch.grid.finger = m.fingers.now
     let _ = on_grid(mut m.launch.grid, move msg, ui.Cmds.new<GridMsg>())
     if at is .Some(t) && t.phase is .Up | .Cancel { let _ = m.release_cell(1) }
     if at is .Some(t) && t.phase is .Move && m.on_launch_button(t.x + FILES_W, t.y + BAR_H) && m.carry_cell(at) { return }
@@ -309,6 +311,8 @@ pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
     if m.launch.grid.action is .None | .Escape { return }
     m.finish_edit()
     m.notice = ""
+    // What a held finger is on is no longer the news.
+    if m.launch.grid.adds() { m.finger_hint = "" }
     m.menu = .None
     m.grid_action()
     m.prune()
@@ -410,7 +414,8 @@ pub fn Model.grid_action(mut m: Model) {
         .Move | .Copy => {
             let to = m.place_at(m.launch.grid.to)
             if from is .Some(a) && to is .Some(b) {
-                if a != b { m.ask_fill(if action is .Move { .Move { from: a } } else { .Copy { from: a } }, b) }
+                if a != b && m.launch.grid.several() && m.chosen_places().contains(a) { m.drop_chosen(a, b, action is .Copy) }
+                else if a != b { m.ask_fill(if action is .Move { .Move { from: a } } else { .Copy { from: a } }, b) }
                 else if m.clip_at(from) is .Some(id) { m.launch.copied = .Clip { id }; m.desk.held.clear() }
                 else if m.song.cell(a.row, a.track).is_some() { m.launch.copied = .Stop; m.desk.held.clear() }
                 else { m.notice = "This cell is empty." }
@@ -570,10 +575,11 @@ pub fn Model.ask_fill(mut m: Model, what: Filling, to: Place) {
 priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
     if what is .Notes { m.new_cell_notes(to); return }
     if what is .Block { m.fill_block(to); return }
+    if what is .Chosen { from, copy } { m.put_chosen(from, to, copy); return }
     m.song.begin()
     let ok = match what {
         .Stop => m.song.set_cell_stop(to.row, to.track)
-        .Notes | .Block => false
+        .Notes | .Block | .Chosen { .. } => false
         .File { sample, bpm } => m.put_file(to, sample, bpm)
         .Phrase { index } => m.phrase_in_cell(index, to)
         .Song { clip } => m.song.set_cell_clip(to.row, to.track, clip).is_some()
@@ -902,7 +908,7 @@ pub fn draw_drop(mut v: ui.View<Msg>, m: Model) {
     let y = BAR_H + GRID_TOP + (h.pos.row - g.first_row).to_f64() * g.row_h()
     let (w, tall) = (GRID_TRACK - 1.0, g.row_h() - 1.0)
     for (left, top, wide, high) in [(x, y, w, 2.0f64), (x, y + tall - 2.0, w, 2.0), (x, y, 2.0, tall), (x + w - 2.0, y, 2.0, tall)] {
-        block(mut v, left, top, wide, high, rgb(ON))
+        block(mut v, left, top, wide, high, rgb(LINK))
     }
 }
 
@@ -929,7 +935,8 @@ pub fn Model.launcher_hint(m: Model) -> str {
     }
     if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_stretches(id) { return "Stretching this cell. Until then it stays on the beat, but higher or lower than it should be." }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
-    if m.launch.grid.several() { return "${counted(m.launch.grid.picked.len(), "cell")} chosen. Copy, Delete, Details and the colour are for all of them. Esc chooses one again." }
+    if m.launch.grid.adds() { return "${counted(m.launch.grid.picked.len(), "cell")} chosen. Tap others to add them, drag Move to move them, or hold one for the menu." }
+    if m.launch.grid.several() { return "${counted(m.launch.grid.picked.len(), "cell")} chosen. Dragging, Copy, Delete, Details and the colour are for all of them. Esc chooses one again." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
     let g = m.launch.grid
     let shown = g.visible_cols()
@@ -952,7 +959,7 @@ priv fn on_cursor(action: GridAction) -> Msg { Msg.Launcher { act: .Do { action 
 pub fn ask_replace_cell(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
         v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", if m.launch.filling is .Some((.Block, _)) { "Replace what is in these cells?" } else { "Replace what is in this cell?" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "text", if m.launch.filling is .Some((.Block, _)) | .Some((.Chosen { .. }, _)) { "Replace what is in these cells?" } else { "Replace what is in this cell?" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
             line(mut v, "more", "You can undo it.", 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>

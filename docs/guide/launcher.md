@@ -67,7 +67,7 @@ to the launcher to take the automation over its length with it.
 ## Write notes in a cell
 
 1. Double-click an empty cell on a track with an instrument. On any other track, right-click the
-   cell and choose **New notes**; the track gets a synth if it has no instrument.
+   cell and choose **Edit › New notes**; the track gets a synth if it has no instrument.
 2. The note editor opens below the grid. Draw notes as you do for a [clip in the song](notes.md).
    You can go on while the cell plays.
 3. A new cell lasts one bar. To make it longer, right-click it, choose **Details…** and then
@@ -94,8 +94,21 @@ the change is heard at the latest when the cell comes round again, and nothing s
   its place in the round, so for one in the last bar you wait until then.
 - The length of the cell stays. After **Twice as fast** the second half is silent: choose a shorter length in **Details…**.
 
-One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there. For audio, copy the cell to
-the song, use the tools of the clip, and choose **Edit › Copy to launcher**.
+One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there.
+
+## Change the sound of a cell
+
+Right-click a cell of audio and point at **Sound**. The tools are those of a [clip in the song](arrangement.md): **Reverse**, **Effect…**,
+**Clean up…**, **Normalise…**, **Correct pitch…**, **Remove silence at the ends**, **Make mono**, **Swap left and right**, **Remove offset** and
+**Turn upside down…**.
+
+- A cell that plays goes on at the same place in the new sound, with a very short fade, and nothing stops. One **Undo** takes it back
+  in the same way.
+- After **Remove silence at the ends** the cell is shorter. It finishes its round first.
+- **Effect…** keeps the length of the cell. What rings on after its end, such as a long reverb, is cut off.
+
+The recording itself stays as it was, and so do other cells and clips that use it. For the other tools of a clip, copy the cell to the song,
+use them there, and choose **Edit › Copy to launcher**.
 
 ## Swing a cell
 
@@ -146,7 +159,7 @@ times slower or faster than a loop that follows it.
    does that for every track.
 
 A row leaves tracks without a cell alone. To make a row silence a track, right-click the empty
-cell and choose **Insert stop**.
+cell and choose **Edit › Insert stop**.
 
 What plays has the full colour of its track, and the row it is in has a dark name. If that row is out of view, the bottom line
 names it.
@@ -169,15 +182,17 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
+play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
 of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
 the click and the marked sounds.
 
-The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
-song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
+This browser remembers the marks for each song, also after a reload or a crash. They are not in the file of the song, so mark
+a guide track again on another computer. If the marks can't be read, a message says so, and a clock or timecode from another
+device does not start the song until you press Play. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 
@@ -340,14 +355,23 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 1. Click a cell by its name, then hold **Shift** and click another one: all cells between them are chosen. **Ctrl+click** adds one
    or takes it out. With the keyboard, hold **Ctrl+Shift** and press the arrow keys, or **Shift** with **Left** and **Right**.
    **Shift+Up** and **Shift+Down** still launch a row.
-2. Press **Enter**, or right-click one of them and choose **Details…**. There you set the length, how they start and what follows,
-   the colour, and for recordings the volume and stretching. What you change there changes all of them.
-3. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
+2. Drag one of them by its name, and all of them move and keep their places to each other. Hold **Ctrl** to copy them. If one does not
+   fit into the grid, nothing moves and the bottom line says why. Bloodline asks before it replaces other cells.
+3. Press **Enter**, or right-click one of them and choose **Details…**. There you set the start, the length, how they start and what
+   follows, the colour, and for recordings the volume, the tempo and stretching. What you change there changes all of them.
+4. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
    stay as they are if there is something else among the cells. Recordings that stretch like **Tape** keep their pitch.
+
+A box in **Details…** shows **different** while the cells differ. Type a start, a length or a tempo, and it holds for all of them. If one
+of them cannot have it, such as a length that its recording does not reach, nothing changes and the bottom line names that cell. The volume
+moves all recordings by the same step, so their balance stays. It stops when the loudest one is at the top.
+
+With a finger, hold a cell for half a second to choose it, then tap others to add them or to take them out. Drag **Move** on one of
+them to move them all, and tap **Ctrl** at the bottom first to copy. Hold a chosen cell to open the menu. A tap on an empty place ends it.
 
 **Ctrl+C** copies the cells as a block, with their Stops, and **Ctrl+V** puts it with its top left corner on the chosen cell. If there are too
 few rows, new ones are added. **Delete** empties all chosen cells. Each of these is one step for **Undo**. **Esc**, an arrow key or a click
-chooses one cell again. Dragging still moves only the cell under the pointer.
+chooses one cell again. Dragging to the **Launch** button takes only the cell under the pointer.
 
 ## Change a cell
 
@@ -364,7 +388,7 @@ and the bright part is what the cell plays.
 If the cell is playing, it finishes its round and goes on with the new part, so you can try things without a gap.
 
 There you also set volume, tempo and pitch, or play the cell once instead of repeating it. Right-click for more, such as
-**Colour…** for a colour that differs from the track.
+**Edit › Colour…** for a colour that differs from the track.
 
 A sound from the **Sounds** list whose beats are known follows the song's tempo at once. For other files, press **Follow**.
 

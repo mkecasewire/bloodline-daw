@@ -210,11 +210,10 @@ What sliding up and pressing harder do depends on the instrument:
 | Drip Synth | Sliding up is brighter. Pressing is brighter too, with vibrato |
 | Winds and brass, Accordion | Both give more breath or air. |
 | Voices | Both move the vowel towards U. Sliding down moves it towards A. |
-| Drone, Harmonics, Strings, Struck, Chip, Electric piano, Grains | Both are brighter. |
+| Drone, Harmonics, Strings, Struck, Chip, Electric piano, Piano, Grains | Both are brighter. |
 
-Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). The organ,
-the Bass line, Bloodsynth, drums, transitions, SF2 and SFZ instruments and plugins have one pitch for all their notes. They follow what your
-fingers do together, and the panel says so. A recording in the launcher keeps the notes but not the fingers.
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Instruments
+with one pitch for all their notes, such as the organ and plugins, follow what your fingers do together, and the panel says so. A recording in the launcher keeps the notes but not the fingers.
 
 ## Turn the sound with your knobs
 

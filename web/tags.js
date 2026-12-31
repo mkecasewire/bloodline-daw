@@ -174,6 +174,9 @@ const frameNames = new Map([
   ['TKEY', 'TKEY'],
 ])
 
+/** Counts a picture, whether it can be read or not. */
+const seen = (out) => { out.pictures = (out.pictures ?? 0) + 1 }
+
 // A picture of an ID3 frame: the encoding, the type of the file, what it shows and a description come before it.
 function id3Picture(b) {
   const kind = b.indexOf(0, 1)
@@ -232,6 +235,8 @@ async function id3(read, header, end, out) {
     if (!/^[A-Z0-9]+$/.test(name)) break
     const size = version === 2 ? u24(h, 3) : version === 3 ? u32(h, 4) : syncSize(h, 4)
     const field = frameNames.get(name)
+    if (out.all && name === 'CHAP') out.chapters = true
+    if (out.all && (name === 'APIC' || name === 'PIC')) seen(out)
     const picture = out.all && !out.picture && name === 'APIC'
     const skip = version === 3 ? h[9] & 192 : version === 4 && h[9] & 12
     let data = await take(size, skip ? 0 : picture ? size : field ? 1024 : 0)
@@ -310,6 +315,7 @@ async function items(read, at, end, out) {
       if (item.kind === 'tmpo') {
         if (raw.length === 2) put(out, 'BPM', String(raw[0] * 256 + raw[1]))
       } else if (item.kind === 'covr') {
+        seen(out)
         out.picture ??= new Blob([raw], { type: u32(data) === 14 ? 'image/png' : 'image/jpeg' })
       } else if (item.kind === 'trkn') {
         if (raw.length >= 6 && raw[2] * 256 + raw[3]) out.track = raw[2] * 256 + raw[3]
@@ -341,6 +347,10 @@ async function movie(read, size, out) {
         await walk(start, stop, next, depth + 1)
       } else if (['moov', 'mdia', 'minf', 'stbl', 'edts', 'udta', 'meta'].includes(kind)) {
         await walk(start + (kind === 'meta' ? 4 : 0), stop, track, depth + 1)
+      } else if (out.all && kind === 'tref' && track) {
+        for await (const link of boxes(read, start, stop)) if (link.kind === 'chap') out.chapters = true
+      } else if (out.all && kind === 'chpl') {
+        out.chapters = true
       } else if (kind === 'ilst') {
         await items(read, start, stop, out)
       } else if (kind === 'mvhd' || (track && kind === 'mdhd')) {
@@ -397,6 +407,9 @@ async function comments(read, at, end, out) {
     const eq = bytes.indexOf(61)
     if (eq > 0) {
       const name = ascii(bytes, 0, eq)
+      if (out.all && /^cuesheet$/i.test(name)) out.cueSheet = true
+      if (out.all && /^chapter\d+$/i.test(name)) out.chapters = true
+      if (out.all && /^(metadata_block_picture|coverart)$/i.test(name)) seen(out)
       if (/^(title|artist|bpm|tempo|key|initial ?key|album|date|year|tracknumber|tracktotal|totaltracks)$/i.test(name)) {
         const part = n <= 32 ? bytes.subarray(eq + 1) : await read(at + eq + 1, Math.min(n - eq - 1, 256), end)
         put(out, name, utf8.decode(part))
@@ -422,6 +435,8 @@ async function flac(read, size, out) {
       if (out.all) Object.assign(out, { rate: u24(b, 0) >> 4, sides: ((b[2] >> 1) & 7) + 1, bits: ((b[2] & 1) << 4) + (b[3] >> 4) + 1 })
     }
     if (type === 4) await comments(read, at, at + n, out)
+    if (type === 5 && out.all) out.cueSheet = true
+    if (type === 6 && out.all) seen(out)
     if (type === 6 && out.all && !out.picture) {
       const b = await read(at, n)
       const kind = 8 + u32(b, 4)
@@ -433,29 +448,70 @@ async function flac(read, size, out) {
   }
 }
 
-// What a sampler wants to know: the first forward loop as { start, end } in frames without the end itself, and the root as `note`.
+// What a sampler wants to know: the first forward loop as { start, end } in frames without the end itself, the others as `loops` with
+// their `kind` and how many `times` they play, and the root as `note`.
 function sampler(b, out) {
   if (b.length < 36) return
   if (le32(b, 12) < 128) out.note = le32(b, 12)
   for (let at = 36, left = le32(b, 28); left && at + 24 <= b.length; at += 24, left--) {
     const [mode, start, last] = [le32(b, at + 4), le32(b, at + 8), le32(b, at + 12)]
-    if (mode === 0 && start <= last) return void (out.loop = { start, end: last + 1 })
+    if (start > last) continue
+    if (mode === 0 && !out.loop) out.loop = { start, end: last + 1 }
+    else (out.loops ??= []).push({ start, end: last + 1, kind: mode, times: le32(b, at + 20) })
   }
 }
 
-// The same of an AIFF file, whose loop goes from one of its marks to another.
+// The names of the cue markers of a WAV file by their numbers, and which of them have a length.
+function labels(b, names, regions) {
+  for (let at = 4; at + 12 <= b.length; ) {
+    const size = le32(b, at + 4)
+    const id = le32(b, at + 8)
+    const kind = ascii(b, at, 4)
+    if (kind === 'labl') names.set(id, words(b.subarray(at + 12, at + 8 + size)))
+    if (kind === 'ltxt' && at + 16 <= b.length && le32(b, at + 12)) regions.add(id)
+    at += 8 + size + (size % 2)
+  }
+}
+
+// A name in UTF-8, or in the letters of old Windows programs.
+function words(b) {
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(b)
+  } catch {
+    text = new TextDecoder('windows-1252').decode(b)
+  }
+  return text.split('\0', 1)[0]
+}
+
+function cues(b) {
+  const found = []
+  for (let at = 4, left = b.length < 4 ? 0 : le32(b); left && at + 24 <= b.length; at += 24, left--) found.push([le32(b, at), le32(b, at + 20)])
+  return found
+}
+
+// The same of an AIFF file, whose loops go from one of its marks to another. It has one while a note is held and one after that.
 function instrument(b, marks, out) {
   if (b.length < 20) return
   if (b[0] < 128) out.note = b[0]
   const word = (at) => b[at] * 256 + b[at + 1]
-  const [start, end] = [marks.get(word(10)), marks.get(word(12))]
-  if (word(8) === 1 && start < end) out.loop = { start, end }
+  const ends = new Set()
+  for (const at of [8, 14]) {
+    const [mode, first, last] = [word(at), word(at + 2), word(at + 4)]
+    const [start, end] = [marks.get(first)?.frame, marks.get(last)?.frame]
+    if (!(mode === 1 || mode === 2) || !(start < end)) continue
+    if (at === 8 && mode === 1) out.loop = { start, end }
+    else (out.loops ??= []).push({ start, end, kind: mode - 1, times: 0 })
+    ends.add(first).add(last)
+  }
+  // The ends of the loops are no markers.
+  for (const id of ends) marks.delete(id)
 }
 
 function readMarks(b) {
   const marks = new Map()
   for (let at = 2, left = b[0] * 256 + b[1]; left && at + 7 <= b.length; left--) {
-    marks.set(b[at] * 256 + b[at + 1], u32(b, at + 2))
+    marks.set(b[at] * 256 + b[at + 1], { name: words(b.subarray(at + 7, at + 7 + b[at + 6])), frame: u32(b, at + 2) })
     at += 7 + b[at + 6] + ((b[at + 6] + 1) % 2)
   }
   return marks
@@ -471,7 +527,8 @@ function info(name, data, out) {
 
 // The ID3 tag that a WAV or AIFF file can hold in a chunk of its own. With everything, also what other chunks say.
 async function riff(read, blob, out, sizeOf) {
-  let marks = new Map(), root
+  let marks = new Map(), points = [], root
+  const names = new Map(), regions = new Set()
   for (let at = 12; at + 8 <= blob.size; ) {
     const header = await read(at, 8)
     const start = at + 8
@@ -483,11 +540,13 @@ async function riff(read, blob, out, sizeOf) {
       const h = await inner(0, 10)
       if (ascii(h, 0, 3) === 'ID3') await id3(inner, h, Math.min(10 + syncSize(h, 6), tag.size), out)
       if (!out.all) return
-    } else if (out.all && /^(fmt |smpl|acid|LIST|MARK|INST|NAME|AUTH)$/.test(name)) {
+    } else if (out.all && /^(fmt |smpl|acid|cue |LIST|MARK|INST|NAME|AUTH)$/.test(name)) {
       const b = await read(start, size)
       if (name === 'fmt ' && size >= 16) Object.assign(out, { sides: b[2], rate: le32(b, 4), bits: b[14] })
       if (name === 'smpl') sampler(b, out)
       if (name === 'acid' && size === 24) out.acid = b
+      if (name === 'cue ') points = cues(b)
+      if (name === 'LIST' && ascii(b, 0, 4) === 'adtl') labels(b, names, regions)
       if (name === 'LIST' && ascii(b, 0, 4) === 'INFO') {
         for (let i = 4; i + 8 <= size; i += 8 + le32(b, i + 4) + (le32(b, i + 4) % 2)) info(ascii(b, i, 4), b.subarray(i + 8, i + 8 + le32(b, i + 4)), out)
       }
@@ -498,6 +557,9 @@ async function riff(read, blob, out, sizeOf) {
     at = start + size + (size % 2)
   }
   if (root) instrument(root, marks, out)
+  const markers = [...points.map(([id, frame]) => ({ name: names.get(id) ?? '', frame })), ...marks.values()]
+  if (markers.length) out.markers = markers
+  if (points.some(([id]) => regions.has(id))) out.regions = points.filter(([id]) => regions.has(id)).length
 }
 
 // Ogg framing (RFC 3533), Vorbis I and Ogg Opus (RFC 7845). Map the
@@ -583,7 +645,9 @@ async function ogg(read, size, out) {
 /**
  * Read hints without decoding audio. Fields already read survive a malformed or unavailable range. With `all` come also the `album`,
  * `year`, `track` of so many `tracks`, the `picture` as a Blob, `rate`, `sides` and `bits` of the sound, and of a WAV or AIFF file the
- * `loop` { start, end }, the root as `note` and the `acid` chunk.
+ * `loop` { start, end }, the other `loops`, the `markers` { name, frame }, how many of them are `regions` with an end, the root as `note`
+ * and the `acid` chunk. `pictures` counts all of them, also those that cannot be read, and `chapters` says that there are some.
+ * `cueSheet` says that a FLAC or Ogg file has one.
  */
 export async function readTags(blob, { all = false } = {}) {
   const out = { all }

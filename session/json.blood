@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 136
+priv const VERSION: u64 = 139
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -342,6 +342,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         check_branches(t.effects)?
+        check(t.locked != .Some(false), "invalid track")?
         if t.frozen is .Some(f) {
             check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
@@ -368,7 +369,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0 && c.stretch_mode == STRETCH_FULL, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(valid_colour(c.colour), "invalid clip colour")?
-        check(c.mute != .Some(false), "invalid clip")?
+        check(c.mute != .Some(false) && c.locked != .Some(false), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(takes_fit(c, most) && only_fits(c, most), "invalid takes")?
         check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?
@@ -385,6 +386,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_lyrics(p)?
+    if p.details is .Some(d) { check(valid_details(d), "invalid details of the song")? }
     check_credits(p)?
     check_imports(p)?
     check_to_dos(p)?

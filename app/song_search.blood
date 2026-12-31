@@ -13,14 +13,14 @@ struct SongSearch {
     unreadable: bool = false
 }
 
-fn SongSearch.key_text(s: SongSearch) -> str {
-    if s.key is .Some(k) && k.tonic < 12 && k.scale.to_u64() < session.SONG_SCALES.len { key_words(k) } else { "" }
+fn SongSearch.key_text(s: SongSearch, names: NoteNames) -> str {
+    if s.key is .Some(k) && k.tonic < 12 && k.scale.to_u64() < session.SONG_SCALES.len { names.key(k) } else { "" }
 }
 
-fn SongSearch.matches(s: SongSearch, name: str, words: [str]) -> bool {
+fn SongSearch.matches(s: SongSearch, names: NoteNames, name: str, words: [str]) -> bool {
     if words.is_empty() { return true }
     let title = std.text.lower(name)
-    let key = std.text.lower(s.key_text())
+    let key = std.text.lower(s.key_text(names))
     let devices = std.text.join([std.text.lower(catalog.kind_name(k) ?? "") for k in s.kinds], " ")
     for w in words {
         if w.starts_with("bpm:") {
@@ -59,10 +59,10 @@ fn song_picture(mut v: ui.View<Msg>, s: SongSearch) {
     }
 }
 
-fn SongSearch.details(s: SongSearch) -> str {
+fn SongSearch.details(s: SongSearch, names: NoteNames) -> str {
     if s.unreadable { return "Cannot read this song" }
     if s.bpm == 0.0 { return "" }
-    "${tempo_text(s.bpm)}    ${if s.key.is_some() { s.key_text() } else { "No key" }}    ${counted(s.tracks, "track")}"
+    "${tempo_text(s.bpm)}    ${if s.key.is_some() { s.key_text(names) } else { "No key" }}    ${counted(s.tracks, "track")}"
 }
 
 // A stored song may have unused recordings, launcher cells and settings for Main. Only the
@@ -74,10 +74,10 @@ fn Model.open_saved_tracks(mut m: Model, json: [u8], audio: [u32]) -> bool {
     let source = session.Session.new()
     source.load(json) catch { session.LoadError { reason } => { m.notice = "Cannot take tracks: $reason."; return false } }
     let ids = [t.id for t in source.project().tracks]
-    let .Some(all) = source.export_tracks(ids) else { m.notice = "That song has no tracks."; return false }
+    let .Some(all) = source.export_tracks_along(ids, ALONG_ALL) else { m.notice = "That song has no tracks."; return false }
     if !m.open_tracks(source.project().name, std.bytes.of_str(all), audio) { return false }
     let held = std.mem.replace(mut m.swap.open, .None)
-    if move held is .Some(x) { x.from_song = true; m.swap.open = .Some(x) }
+    if move held is .Some(x) { x.from_song = true; x.left = .Some(source.stays_behind()); m.swap.open = .Some(x) }
     true
 }
 
@@ -92,17 +92,26 @@ fn Model.on_choose_song_clips(mut m: Model, action: SongClipAction) {
         let .Some(x) = m.swap.open else { return }
         if !x.from_song || !x.picking { return }
         let tracks = [t.id for t in x.file.project().tracks if x.file.project().clips.view_of().any({ c => c.track == t.id && x.picked.contains(c.id) })]
-        let .Some(file) = x.file.export_tracks(tracks) else { return }
+        let .Some(file) = x.file.export_tracks_along(tracks, ALONG_ALL) else { return }
         let source = session.Session.new()
         source.load(std.bytes.of_str(file)) catch { session.LoadError { .. } => return }
         let remove = [c.id for c in source.project().clips if !x.picked.contains(c.id)]
         // Keep the original automation at the selected clips' places.
         source.set_carries(false)
         if !remove.is_empty() && !source.delete_clips(remove) { m.notice = "Cannot separate these clips."; return }
-        let .Some(json) = source.export_tracks(tracks) else { return }
+        let .Some(json) = source.export_tracks_along(tracks, ALONG_ALL) else { return }
         let audio = x.audio.clone()
         let name = x.name.clone()
-        let _ = m.open_tracks(name, std.bytes.of_str(json), audio)
+        let (along, left) = (x.along, x.left.clone())
+        if !m.open_tracks(name, std.bytes.of_str(json), audio) { return }
+        let held = std.mem.replace(mut m.swap.open, .None)
+        if move held is .Some(y) {
+            y.stale = y.along != along
+            y.along = along
+            y.left = left
+            m.swap.open = .Some(y)
+            m.try_tracks()
+        }
         return
     }
     let held = std.mem.replace(mut m.swap.open, .None)
