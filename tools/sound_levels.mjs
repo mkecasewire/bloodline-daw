@@ -41,6 +41,7 @@ export const ACCEPTED = {
   'Wavetable: Wide anthem lead': { least: -23.4, why: CHORDS },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
+  'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
 // The phrases of the sound browser (`trial_phrase` in app/sound_browser.blood): start and length in seconds, and pitch.

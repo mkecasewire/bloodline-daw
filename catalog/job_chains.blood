@@ -153,7 +153,7 @@ priv fn job_effects(job: u64) -> Vec<ChainEffect> {
         // Voice sounds nasal
         9 => [
             bands([(BELL, 950.0, -4.0, 1.4), (BELL, 1900.0, -1.5, 1.2)]),
-            desk([80.0, -80.0, 20.0, 30.0], [1.5, 0.0, 0.0, 1.0], [200.0, 400.0, 2500.0, 9000.0], -0.1),
+            desk([80.0, -80.0, 20.0, 30.0], [1.5, 0.0, 0.0, 1.0], [200.0, 400.0, 2500.0, 9000.0], 0.5),
         ]
         // Voice sounds dull
         10 => [
@@ -223,8 +223,9 @@ priv fn job_effects(job: u64) -> Vec<ChainEffect> {
         ]
         // Bass booms
         22 => [
-            moving_bands([(BELL, 65.0, -6.0, -30.0), (BELL, 120.0, -7.0, -32.0)]),
-            desk([32.0, -80.0, 20.0, 0.0], [0.0, -1.5, 0.5, 0.0], [80.0, 250.0, 900.0, 9000.0], 5.8),
+            moving_bands([(BELL, 65.0, -4.0, -24.0), (BELL, 120.0, -4.0, -24.0)]),
+            desk([32.0, -80.0, 20.0, 0.0], [0.0, -1.0, 0.5, 0.0], [80.0, 250.0, 900.0, 9000.0], 4.6),
+            ceiling(120.0),
         ]
         // Bass fights the kick
         23 => [
@@ -253,7 +254,7 @@ priv fn job_effects(job: u64) -> Vec<ChainEffect> {
             punch(10.0, -50.0),
             with(GATE, [(GATE_THRESHOLD, -38.0), (GATE_RATIO, 2.0), (GATE_FLOOR, -14.0), (GATE_ATTACK, 2.0), (GATE_HOLD, 60.0), (GATE_RELEASE, 180.0)]),
             like(SOFTEN, SOFTEN_SOUNDS[3].values[..]),
-            desk([110.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 4.4),
+            desk([110.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 4.1),
         ]
         // Live recording with noise
         28 => [
@@ -302,7 +303,7 @@ priv fn job_effects(job: u64) -> Vec<ChainEffect> {
             bands([(HIGH_CUT, 420.0, 0.0, 0.71), (HIGH_CUT, 700.0, 0.0, 0.71), (BELL, 110.0, 3.0, 0.9)]),
             space(70.0, 0.9, 5.0, 80.0, 80.0, 25.0),
             stereo(30.0, 0.0),
-            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 2.0),
+            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 2.6),
         ]
         // Old radio in the kitchen
         37 => [
@@ -313,7 +314,7 @@ priv fn job_effects(job: u64) -> Vec<ChainEffect> {
         ]
         // Echoes in the gaps of a voice
         38 => [
-            changed(like(TAPS, taps_preset(0).values), [(TAPS_MIX.to_u64(), 22.0), (TAPS_ROUND.to_u64(), 25.0)]),
+            changed(like(TAPS, taps_preset(0).values), [(TAPS_MIX.to_u64(), 18.0), (TAPS_ROUND.to_u64(), 16.0)]),
             desk([85.0, -80.0, 35.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.1),
         ]
         // Music under speech
@@ -404,7 +405,7 @@ priv fn job_macros(job: u64) -> Vec<ChainMacro> {
         // Old radio in the kitchen
         37 => [turn("Smaller speaker", [(1, 2, 0.08), (1, 12, -0.08)]), turn("More crackle", [(0, WORN_CRACKLE, 0.18)]), turn("More room", [(2, REVERB_MIX, 0.12)])]
         // Echoes in the gaps of a voice
-        38 => [turn("More echo", [(0, TAPS_MIX.to_u64(), 0.18)]), turn("Longer", [(0, TAPS_ROUND.to_u64(), 0.24)])]
+        38 => [turn("More echo", [(0, TAPS_MIX.to_u64(), 0.18)]), turn("Longer", [(0, TAPS_ROUND.to_u64(), 0.16)])]
         // Music under speech
         _ => [turn("More room", [(0, MAKE_AMOUNT, 0.2), (1, 3, -0.07)]), turn("Softer top", [(2, STRIP_GAINS + 3, -0.15)])]
     }
