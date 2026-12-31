@@ -98,7 +98,7 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Draws the volume over every beat, or after every hit.
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Every kind, in menu order.
-pub const KINDS: [u32; 44] = catalog.EFFECTS
+pub const KINDS: [u32; 45] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
