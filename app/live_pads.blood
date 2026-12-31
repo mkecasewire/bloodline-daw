@@ -6,7 +6,7 @@ const NO_LIVE_ZONE: u64 = 1_000_000_000
 
 // What a pad plays from soft to loud: zones by number with the lowest strength of each, at most `catalog.PAD_LAYERS`. `covered` are
 // those that sound only together with a louder one, and `over` those without a place.
-struct LivePad { steps: Vec<(u64, u32)>, blend: bool, covered: Vec<u64>, over: Vec<u64> }
+struct LivePad { steps: Vec<(u64, u32)>, blend: bool, wide: bool, covered: Vec<u64>, over: Vec<u64> }
 
 // Our pad plays one recording at a time, so the loudest counts.
 fn live_pad(zones: [ableton.Zone], picks: [u64]) -> LivePad {
@@ -35,8 +35,14 @@ fn live_pad(zones: [ableton.Zone], picks: [u64]) -> LivePad {
     let over = [i for i in played if !steps.view_of().any({ x => x.0 == i })]
     // The pad has one switch for all its borders: most of them decide.
     let (soft, hard): (u64, u64) = (0, 0)
-    for k in 1..steps.len() { if zones_blend(zones, steps[k - 1].0, steps[k].0) { soft += 1 } else { hard += 1 } }
-    LivePad { blend: soft > 0 && soft >= hard, steps, covered, over }
+    let long = false
+    for k in 1..steps.len() { if zones_blend(zones, steps[k - 1].0, steps[k].0) {
+        soft += 1
+        let (a, b) = shared_strengths(zones, steps[k - 1].0, steps[k].0)
+        if (b - a).to_f64() >= 2.0 * catalog.BLEND_REACH { long = true }
+    } else { hard += 1 } }
+    let blend = soft > 0 && soft >= hard
+    LivePad { blend, wide: blend && long, steps, covered, over }
 }
 
 // The zone that is loudest at a strength. Of equals the one with fewer strengths, so that the other is still heard beside it.
@@ -55,10 +61,15 @@ priv fn loudest_zone(zones: [ableton.Zone], picks: [u64], strength: u32) -> u64 
     best
 }
 
+// The strengths at which two zones sound together, from the first to the last. There are none if they are the wrong way round.
+priv fn shared_strengths(zones: [ableton.Zone], below: u64, above: u64) -> (u32, u32) {
+    (std.num.max(zones[below].soft, zones[above].soft), std.num.min(zones[below].loud, zones[above].loud))
+}
+
 // Whether two zones sound together while one of them gets quieter towards the other.
 priv fn zones_blend(zones: [ableton.Zone], below: u64, above: u64) -> bool {
     if below == NO_LIVE_ZONE || above == NO_LIVE_ZONE { return false }
     let (a, b): (view ableton.Zone, view ableton.Zone) = (zones[below], zones[above])
-    let (from, to) = (std.num.max(a.soft, b.soft), std.num.min(a.loud, b.loud))
+    let (from, to) = shared_strengths(zones, below, above)
     from <= to && (a.velocity_fade.level(to.to_f64()) < 1.0 || b.velocity_fade.level(from.to_f64()) < 1.0)
 }
