@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { collectSite, PACKAGES } from '../tools/build.mjs'
+import { allowInlineScripts, collectSite, PACKAGES } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
 import { startOffline } from './offline.js'
 import { indexRows } from './song-search.js'
@@ -116,6 +116,18 @@ test('the worker covers only shipped files and changes when any of their content
     writeFileSync(path(file), file)
   }
   assert.deepEqual(build(), first)
+})
+
+test('the policy of the page allows the scripts written in it, also from a checkout with Windows line ends', () => {
+  const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const code = page.match(/<script>(.*?)<\/script>/s)[1]
+  const hash = `'sha256-${createHash('sha256').update(code).digest('base64')}'`
+  for (const html of [page, page.replaceAll('\n', '\r\n')]) {
+    const [, policy] = allowInlineScripts(html).match(/Content-Security-Policy" content="([^"]+)"/)
+    assert.match(policy, /^default-src 'none'; /)
+    const scripts = policy.split('; ').find((rule) => rule.startsWith('script-src '))
+    assert.equal(scripts, `script-src 'self' 'wasm-unsafe-eval' ${hash}`)
+  }
 })
 
 test('the page names a build that changes with the scripts alone, and a song that could not be read is tried again once', async (t) => {

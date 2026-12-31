@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
+  chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
@@ -442,6 +444,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Pull drawbars on the Organ.** Pull them with the pointer or type a registration such as 88 8000 000. The Electric piano shows its
+  hammer and pickup, and SF2 and SFZ instruments show which keys play what. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
+- **Play any instrument with the pointer.** Two octaves of keys are now below every instrument, and they show the notes that sound.
+  [Keys below the instrument on or off](app) Read more in [Instruments](instruments.md).
 - **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
   Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
 - **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
