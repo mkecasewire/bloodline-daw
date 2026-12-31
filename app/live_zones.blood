@@ -152,7 +152,9 @@ priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], 
     }
     let fade = stretched_place(map, z.loop_start + z.loop_fade) - stretched_place(map, z.loop_start)
     let backwards: Option<u64> = if z.reversed { .Some(zone_place(map, z.file.seconds)) } else { .None }
-    let (start, end) = zone_span(map, z.from, if loops { z.loop_end } else { z.to }, backwards)
+    // Backwards it begins at the end of the part, which can lie after the loop.
+    let (first, last) = if !loops { (z.from, z.to) } else if z.reversed { (std.f64.min(z.from, z.loop_start), std.f64.max(z.to, z.loop_end)) } else { (z.from, z.loop_end) }
+    let (start, end) = zone_span(map, first, last, backwards)
     let (loop_start, loop_end) = if loops { zone_span(map, z.loop_start, z.loop_end, backwards) } else { (0u64, 0u64) }
     let made = multisample.Zone {
         recording, root, tune: (z.semitones - baked + (root - low) * z.per_key) * 100.0, key_track: z.per_key * 100.0
