@@ -40,8 +40,6 @@ pub fn clean_band_hz(band: u32) -> f64 { 20.0 * std.f64.pow(10.0, (2 * band + 1)
 /// Whether the effect learned this setting from the sound. Choosing a sound to start from leaves it alone.
 pub fn is_learned(kind: u32, index: u32) -> bool { kind == LIVE_CLEAN && (index == CLEAN_FOLLOW || index >= CLEAN_NOISE) }
 
-/// Whether a setting decides how late the effect is. The engine makes the effect anew for it, so nothing can move it in a song.
-pub fn sets_delay(kind: u32, index: u32) -> bool { kind == LIVE_CLEAN && index == CLEAN_QUICK }
 
 priv fn live_clean_param(index: u32) -> Option<Param> {
     match index {

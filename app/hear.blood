@@ -40,12 +40,16 @@ fn Model.hear_armed(mut m: Model) {
 pub fn Model.leave_late(mut m: Model) {
     m.rec.hear.leave_late = !m.rec.hear.leave_late
     m.tell_late()
+    if !m.live_play.on && !m.rec.hear.on {
+        m.notice = if m.rec.hear.leave_late { "Effects that add delay will be left out when you open the piano panel or hear yourself." }
+            else { "You will hear all effects while you play." }
+    }
 }
 
 /// Tells the host whether to leave them out. A take keeps its timing, so a change waits for its end.
 fn Model.tell_late(mut m: Model) {
-    let want = m.rec.hear.on && m.rec.hear.leave_late
-    if m.taking() || want == m.rec.hear.told { return }
+    let want = (m.rec.hear.on || m.live_play.on) && m.rec.hear.leave_late
+    if m.taking() || m.cell_taking() || want == m.rec.hear.told { return }
     m.rec.hear.told = want
     m.ask(LEAVE_LATE, if want { 1.0 } else { 0.0 })
 }
@@ -100,7 +104,7 @@ fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
     write(mut v, if h.on { "${delay_text(h)}. Headphones only: speakers can howl." } else { "Use headphones. Through speakers, a microphone hears itself and howls." }, x, top + 4.0, room, 14.0, if h.on { TEXT } else { DIM_TEXT }, font)
     if !late.is_empty() {
         let names = effect_list(late)
-        write(mut v, if h.on && h.told { "Left out while you listen: $names." } else if late.len() == 1 { "$names adds to the delay." } else { "$names add to the delay." }, x, top + 30.0, room, 14.0, DIM_TEXT, font)
+        write(mut v, if h.told { "Left out while you listen: $names." } else if late.len() == 1 { "$names adds to the delay." } else { "$names add to the delay." }, x, top + 30.0, room, 14.0, DIM_TEXT, font)
     }
     v.col("hear", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         button(mut v, "on", "Hear yourself", if h.on { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.HearInput)

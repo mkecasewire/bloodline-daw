@@ -13,8 +13,13 @@ Your notes go through the selected track's instrument, effects and volume contro
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
+![The piano button between Launch and Mixer opens the keyboard for playing by hand.](playing.png)
+
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
+
+If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
 ## Use the computer keyboard
 
@@ -50,6 +55,54 @@ Bloodline tries to reconnect when you reload if the browser still allows access.
 Use Chrome, Edge or Firefox for MIDI. Safari does not support it. Firefox may first ask to add a
 permission for this site: allow that, and then MIDI itself.
 
+## Play chords with one key
+
+Open the project menu and choose **Play and write › Chord pads**. Hold a pad, and its chord sounds on the selected track.
+The seven pads at the top have the chords of the song's key. The five below are borrowed from other keys, for a surprise.
+Choose the key with **Key of the song…** in the command search (**Ctrl+K**). Without one, the pads use the key that fits your notes best.
+
+| To play | Use |
+| --- | --- |
+| The chords of the key | **1** to **7**, or the white keys of a MIDI keyboard from C to B |
+| The borrowed chords | **8**, **9**, **0**, **-** and **=**, or the black keys |
+
+While the panel is open, a MIDI keyboard plays only pads. Close it with **Close** or **Esc** to play single notes again.
+
+- **At once** starts all notes together, and **Strummed** one shortly after the other. **Every beat**, **Twice a beat** and **Off the beat**
+  repeat the chord in time with the song while you hold the pad.
+- **Change** opens the settings of the pad you played last: the **Kind** of chord, the **Order** of its notes, how wide apart they are,
+  and a **Bass** note below. **Nearest** keeps all pads close to each other, so changes sound smooth.
+- Drag a pad onto a track with an instrument to write one bar of it. Elsewhere on the lanes it gets a new track with a synth.
+  **Write as notes** does the same at the start marker.
+
+Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
+
+## Turn the sound with your knobs
+
+If your keyboard or controller has knobs, they can move whatever is open, without assigning each one.
+
+1. Press **Ctrl+K** and choose **Knobs of a controller follow the open panel…**. Allow MIDI if the browser asks.
+2. Turn each knob a little to the right, one after the other. After the eighth you're done. With fewer knobs, press
+   **That is all**.
+
+Now open an instrument or an effect. Small blue numbers beside the settings show which knob moves which one, and the line at
+the bottom shows the name and value while you turn. With no panel open, or on a track without
+effects, the knobs move the instrument of the selected track.
+
+- The first knobs get the settings that matter most. For the others, choose **Knobs: next settings** in the search, or go to
+  **Preferences**, **Controllers** and give two buttons of your controller this job with **Button for next…** and
+  **Button for previous…**.
+- **A knob takes over at the present value**: turn it until it gets there, so that the sound never jumps. The line at the bottom
+  says where the value and the knob are. If you'd rather hear it move at once, choose **From where it is**. Endless knobs always
+  move at once, and Bloodline finds out by itself which ones are endless.
+- **First on the knobs** puts the [macros of the track](mixing.md) before the other settings.
+- A knob that you assigned by hand to a volume, a pan or a macro keeps that job.
+- Turning is one step to undo. With **Write** on, it is written into the [automation](automation.md) while the song plays,
+  like moving a slider.
+
+The knobs are remembered in this browser, not in the song. A VST3 plugin has its own window for its settings, so the knobs
+reach only the macros that move them.
+
 ## Bend a note or add vibrato
 
 Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
@@ -71,16 +124,27 @@ The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## Press harder for more
 
-If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
-**Wavetable** says what that does:
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth**, the
+**Wavetable** and the **Bass line** says what that does:
 
 - **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
 - **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
 - **Level** makes the notes up to twice as loud.
 - **Nothing** for a keyboard that sends pressure when you don't want it.
 
-Other instruments get a little vibrato, and drums ignore it. If your keyboard tells the pressure of each key, the hardest one
+In **Winds and brass** it is more breath, so a held note swells. Other instruments get a little vibrato, and drums ignore it. A breath
+controller (MIDI controller 2) does the same as pressure. If your keyboard tells the pressure of each key, the hardest one
 counts for all. Pressure is recorded with the notes, like the wheels.
+
+## Bend each finger on its own (MPE)
+
+On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
+Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
+piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
+
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments
+have one pitch for all their notes. They follow what your fingers do together, and the panel says so. A recording in the launcher keeps
+the notes but not the fingers.
 
 ## Play a VST3 instrument
 
@@ -133,6 +197,34 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Rhythm** plays the chords you hold in a rhythm, with one of its own for the bass if you like. See
+  [Writing notes](notes.md).
+- **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
+- **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
+  [Writing notes](notes.md).
+- **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+- **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
+
+## Rhythms and melodies in steps
+
+Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
+and VST3 instruments play the same pattern.
+
+- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
+  there too.
+- **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
+  keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
+  key above the last one. Drag to draw a line.
+- **Shape it below.** Drag across **Octave**, **Velocity**, **Length** and **Chance**. **Tie** lets the note before go on, and
+  **Roll** repeats a note two to four times within its step.
+- **Spread notes evenly.** The minus and plus beside **Even notes** take away or add a note and space them all as evenly as they
+  go. Three over eight steps is a well-known rhythm.
+- **Steps**, **Step** and **Feel** set how many there are and how long each is. **Swing** makes every second one late.
+  **Direction** plays them forwards, backwards, there and back or at random.
+- **Hold** goes on after you let go, until you play a new chord. A new chord keeps the rhythm going where it is.
+
+With the keyboard, go to the grid with Tab. The arrow keys move, Enter puts a note or takes it away, Shift with up or down changes
+a value, and Delete makes a rest. Automation can move the settings on the left, but not single steps.
 
 ## When a device goes away
 

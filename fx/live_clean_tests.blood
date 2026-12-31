@@ -54,7 +54,6 @@ priv fn clean_white_levels(mut d: Device, level_db: f64, rate: f64) {
         let level = level_db + 3.01 + 10.0 * std.f64.log10(CLEAN_THIRD * catalog.clean_band_hz(b) / (rate / 2.0))
         assert d.set(catalog.CLEAN_NOISE + b, std.f64.clamp(level, catalog.CLEAN_NONE, 0.0))
     }
-    assert d.set(catalog.CLEAN_FOLLOW, 0.0)
 }
 
 /// How unsteady the bins of noise are: the mean square of their powers over the square of their mean, 2 for plain noise.
@@ -89,7 +88,10 @@ test "noise remover: noise alone falls by the amount, evenly and without warblin
             // At the other rates the two ways are enough.
             if rate != 48_000.0 && care != 60.0 { continue }
             let d = device(LIVE_CLEAN, rate.to_f32(), [(CLEAN_QUICK, quick), (CLEAN_CARE, care), (CLEAN_AMOUNT, 18.0)])
-            if !follow { clean_white_levels(mut d, clean_mean_db(hiss), rate) }
+            if !follow {
+                clean_white_levels(mut d, clean_mean_db(hiss), rate)
+                assert d.set(catalog.CLEAN_FOLLOW, 0.0)
+            }
             let (l, _) = both(mut d, hiss)
             let rest = l[n / 2..]
             assert (clean_mean_db(hiss) - clean_mean_db(rest) - 18.0).abs() < 0.5
@@ -98,6 +100,15 @@ test "noise remover: noise alone falls by the amount, evenly and without warblin
             if !follow { assert clean_mean_db(hiss) - clean_mean_db(l[2000..6000]) > 17.0 }
         }
     }
+}
+
+test "noise remover: opened with a learned noise while it follows, it knows that noise from the first moment" {
+    let hiss = noise(frames_in(1.0, 48_000.0), 0.002, 5)
+    // The engine gives a new effect all its settings in their order.
+    let d = device(LIVE_CLEAN, 48_000.0, [(CLEAN_FOLLOW, 1.0), (CLEAN_AMOUNT, 18.0)])
+    clean_white_levels(mut d, clean_mean_db(hiss), 48_000.0)
+    let (l, _) = both(mut d, hiss)
+    assert clean_mean_db(hiss) - clean_mean_db(l[2000..6000]) > 17.0
 }
 
 @timeout(ms: 120000)

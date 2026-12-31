@@ -99,7 +99,7 @@ function cellPlan(seconds, rounds, notes = []) {
   return Float64Array.from(words)
 }
 
-function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0, playing: false } }) {
+function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
@@ -121,11 +121,19 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     sound: (device, id, seconds) => (seconds ? log.sounds.set(device, [id, seconds]) : log.sounds.delete(device), true),
     status: (device, status) => log.status.set(device, status),
     cells: () => cells.map((cell) => ({ track: 1, seconds: 1, once: false, ...cell, sound: log.cells.get(cell.cell)?.id ?? 0 })),
-    cellInput: (id, device) => {
-      const { seconds = 1, once, notes } = cells.find((cell) => cell.cell === id)
-      return rows.findIndex((row) => row.device === device) ? input(FIRST, 12) : cellPlan(seconds, once ? 1 : 2, notes)
+    cellInput: (id, device, bpm) => {
+      const { seconds = 1, once, notes } = cells.find((cell) => cell.cell === id && cell.bpm === bpm)
+      const plan = rows.findIndex((row) => row.device === device) ? input(FIRST, 12) : cellPlan(seconds, once ? 1 : 2, notes)
+      if (bpm) plan[1] = bpm
+      return plan
     },
-    cellSound: (cell, device, id, seconds, ready) => (log.order.push([cell, ready]), seconds ? log.cells.set(cell, { device, id, seconds, ready }) : log.cells.delete(cell), true),
+    cellSound: (cell, device, id, seconds, ready, bpm) => {
+      const key = bpm ? `${cell}@${bpm}` : cell
+      log.order.push([key, ready])
+      if (seconds) log.cells.set(key, { device, id, seconds, ready })
+      else log.cells.delete(key)
+      return true
+    },
     settings: (device, all) => log.told.push([device, all]),
     texts: (device, setting, texts) => log.told.push([device, setting, texts.length, texts[250]]),
     moved: (device, setting) => log.told.push([device, 'moved', setting]),
@@ -147,7 +155,7 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     streamLanes: (change) => log.lanes.push(change),
     closeBus: (device) => log.buses.push(['close', device]),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
   return { tracks, log, states, heard, cell }
@@ -208,6 +216,62 @@ test('a track is heard as soon as its own plugin is done, even if another takes 
   slow()
   await tracks.settled()
   assert.equal(log.sounds.has(5), true)
+})
+
+test('plugins count as loading until their track has its sound, and not if they are missing, refused or without a companion', async () => {
+  const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }, { device: 7, track: 3, plugin: 'C' }]
+  const { tracks, log } = rig({ rows, openMs: 60 })
+  const companion = fakeCompanion()
+  const { open } = companion
+  companion.open = async (id) => (id === 'A' ? new Promise(() => {}) : open(id))
+  tracks.sync()
+  assert.deepEqual([tracks.used(), tracks.loading()], [true, []])
+  tracks.use(companion, list)
+  assert.deepEqual(tracks.loading().map(({ key }) => key).slice(0, 2), ['plugin 5', 'plugin 6'])
+  while (!log.sounds.has(6)) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(tracks.loading().map(({ key, name }) => [key, name]), [['plugin 5', 'Gain']])
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.refused)
+  assert.deepEqual(tracks.loading(), [])
+})
+
+test('a plugin that never opens holds up neither the others nor the next song', async () => {
+  const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B', words: input(7, 2) }]
+  const { tracks, log, heard } = rig({ rows, openMs: 20 })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let answer
+  const given = []
+  companion.open = (id, rate, signal) => (id === 'A' ? new Promise((resolve, reject) => {
+    let asked = true
+    answer = async () => ((asked = false), resolve(await open('A')))
+    signal.addEventListener('abort', () => asked && (given.push(id), reject(Error('The plugin was closed.'))))
+  }) : open(id))
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(6)[5000], noise[5000])
+  assert.deepEqual([log.status.get(5), log.status.get(6), log.reports.length], [STATUS.refused, STATUS.ready, 1])
+  // It has been asked to continue in its own window.
+  await answer()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.ready)
+  assert.equal(companion.open_.size, 2)
+  // The next song has the same devices, and must not get the sound or the plugins of this one.
+  const before = log.sounds.get(6)[0]
+  tracks.leave()
+  assert.equal(companion.open_.size, 0)
+  tracks.sync()
+  assert.equal(log.status.get(6), STATUS.working)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(given, [])
+  tracks.leave()
+  assert.deepEqual(given, ['A'])
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.status.get(6), STATUS.ready)
+  assert.notEqual(log.sounds.get(6)[0], before)
 })
 
 test('effects that look ahead before a plugin do not make the track late', async () => {
@@ -884,6 +948,56 @@ test('while a window is open, playing sound runs past its plugin in step, and th
   assert.equal(seen.length, 0)
 })
 
+test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async (t) => {
+  let began = 0
+  const playhead = { playing: false, get position() { return this.playing ? 0.3 + (Date.now() - began) / 1000 : 0.3 } }
+  // A song that plays on would keep a failed test from ending.
+  t.after(() => { playhead.playing = false })
+  const rows = [{ device: 5 }, { device: 9, plugin: 'B', track: 0 }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = fakeCompanion(64)
+  const { process } = companion
+  const seen = []
+  companion.process = function (n, block) {
+    if (n === 1) seen.push(block.at + block.left.length - playhead.position * RATE)
+    return process.call(this, n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const play = async (ms) => {
+    for (const until = Date.now() + ms; Date.now() < until; await wait(20)) tracks.watch()
+  }
+  tracks.show(5)
+  await wait(20)
+  // The sound lasts two seconds, so what came before must not count.
+  began = Date.now()
+  playhead.playing = true
+  await play(100)
+  seen.length = 0
+  companion.open_.get(1).gain = 2
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await play(200)
+  companion.open_.get(1).gain = 3
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 2 })
+  // Longer than a turn takes to end.
+  await play(1300)
+  assert.ok(seen.length > 20, `${seen.length} pieces`)
+  assert.ok(seen.every((ahead) => ahead < 0.2 * RATE), `${Math.max(...seen)} frames ahead`)
+  const now = Math.floor(playhead.position * RATE)
+  let i = now - 200
+  while (Math.abs(noise[i]) < 0.2) i++
+  for (const device of [5, 9]) close(heard(device)[i], noise[i] * 3)
+  close(heard(5)[100], noise[100])
+  assert.equal(log.status.get(5), STATUS.ready)
+  playhead.playing = false
+  await wait(300)
+  await tracks.settled()
+  for (const device of [5, 9]) for (const i of [100, 15000]) close(heard(device)[i], noise[i] * 3)
+  assert.deepEqual(log.reports, [])
+})
+
 test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
   const kept = memory()
   const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })
@@ -1171,4 +1285,37 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(seen.some((move) => move.setting === CLOCK && move.value === 90), sides)
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
+})
+
+test('plugin cycles keep pitch at 90, 120 and 140 and prepare the next row first', async () => {
+  const row = (cell, bpm, preferred) => ({ cell, bpm, preferred, seconds: 120 / bpm, playing: bpm === 120 })
+  const cells = [row(20, 120, true), row(21, 120, false), row(21, 90, true)]
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, end: 0 }], cells })
+  const companion = fakeCompanion()
+  const seen = new Set()
+  const process = companion.process.bind(companion)
+  companion.process = (id, block) => {
+    seen.add(block.bpm)
+    if (block.bpm === 140) assert.ok(log.cells.get('20@120')?.ready)
+    return process(id, block)
+  }
+  tracks.use(companion, list)
+  tracks.playCells([20], [21])
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.order.filter(([, ready]) => ready).map(([key]) => key), ['21@90', '20@120', '21@120'])
+  for (const bpm of [90, 120, 140]) {
+    if (bpm === 140) {
+      tracks.playCells([20])
+      cells[0] = row(20, 140, true)
+      tracks.sync()
+      await tracks.settled()
+      assert.ok(!log.cells.has('20@120'))
+    }
+    const data = cell(bpm === 140 ? '20@140' : `21@${bpm}`)
+    assert.equal(data.length, Math.round(RATE * 120 / bpm))
+    for (const i of [500, 501, 3000]) close(data[i], noise[i])
+  }
+  assert.deepEqual([...seen].sort(), [120, 140, 90])
+  assert.deepEqual(log.reports, [])
 })

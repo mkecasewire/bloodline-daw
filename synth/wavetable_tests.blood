@@ -2,7 +2,7 @@ namespace synth
 
 priv fn table_tone(bank: WaveBank, table: f64, pos: f64, warp: f64, hz: f64) -> Vec<f32> {
     let o = WaveOsc {}
-    aim_wave(mut o, bank, table, pos, warp, hz / 48_000.0, true)
+    aim_wave(mut o, osc_spectrum(bank, table, pos, warp), hz / 48_000.0, true)
     let out: Vec<f32> = Vec.with_capacity(16_384)
     for _ in 0..16_384 { out.push(next_wave(mut o)) }
     out
@@ -11,7 +11,8 @@ priv fn table_tone(bank: WaveBank, table: f64, pos: f64, warp: f64, hz: f64) -> 
 test "wavetable aliases stay below -80 dB through C8 at 48 kHz" {
     let bank = new_wave_bank()
     let worst = -200.0
-    for table in 0..20u64 {
+    for table in 0..TABLES {
+        if table == RECORDED { continue }
         for key in [45.0f64, 72.0, 84.0, 96.0, 100.0, 103.0, 108.0] {
             let hz = hertz(key)
             for warp in [0.0f64, 1.0, 2.0] {
@@ -27,7 +28,8 @@ test "wavetable aliases stay below -80 dB through C8 at 48 kHz" {
 
 test "wavetable sweeps interpolate across cycle boundaries" {
     let bank = new_wave_bank()
-    for table in 0..20u64 {
+    for table in 0..TABLES {
+        if table == RECORDED { continue }
         for other in 0..table { assert bank.cycles[table] != bank.cycles[other] }
         let first = table_tone(bank, table.to_f64(), 0.0, 0.0, 440.0)
         let last = table_tone(bank, table.to_f64(), 1.0, 0.0, 440.0)
@@ -36,7 +38,7 @@ test "wavetable sweeps interpolate across cycle boundaries" {
         let samples: Vec<f32> = []
         for tick in 0..120u64 {
             let position = tick.to_f64() / 119.0
-            aim_wave(mut o, bank, table.to_f64(), position, 0.0, 55.0 / 48_000.0, tick == 0)
+            aim_wave(mut o, osc_spectrum(bank, table.to_f64(), position, 0.0), 55.0 / 48_000.0, tick == 0)
             for _ in 0..TICK { samples.push(next_wave(mut o)) }
         }
         assert largest_step(samples) < 0.08
@@ -65,9 +67,10 @@ test "wavetable recording follows the changing harmonics of a mono sound" {
 test "wavetable pitch jumps leave no old harmonics above Nyquist" {
     let bank = new_wave_bank()
     let o = WaveOsc {}
-    aim_wave(mut o, bank, 0.0, 1.0, 0.0, 0.001, true)
+    let spec = osc_spectrum(bank, 0.0, 1.0, 0.0)
+    aim_wave(mut o, spec, 0.001, true)
     for _ in 0..TICK { let _ = next_wave(mut o) }
-    aim_wave(mut o, bank, 0.0, 1.0, 0.0, 0.5, false)
+    aim_wave(mut o, spec, 0.5, false)
     for _ in 0..TICK { assert next_wave(mut o) == 0.0 }
 }
 

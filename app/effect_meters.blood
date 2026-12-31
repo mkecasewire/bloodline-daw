@@ -14,7 +14,9 @@ priv const LOUD_IN: u64 = 4
 priv const LOUD_OUT: u64 = 5
 priv const BANDS_IN: u64 = 6
 priv const BANDS_OUT: u64 = BANDS_IN + BANDS
-priv const WATCHED: u64 = BANDS_OUT + BANDS
+priv const PEAK_IN: u64 = BANDS_OUT + BANDS
+priv const PEAK_OUT: u64 = PEAK_IN + 1
+priv const WATCHED: u64 = PEAK_OUT + 1
 
 // The host reports about 29 times a second. The most of the last three seconds is shown, and after a change the loudness of
 // three seconds counts only once all of them came after it.
@@ -33,14 +35,16 @@ pub struct EffectMeters {
     pub values: Vec<f32> = []
     /// How much it turned down in the last reports, the newest last.
     pub recent: Vec<f32> = []
+    /// The moving meter's last reports, the newest last.
+    pub passed: Vec<Passed> = []
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
 }
 
-/// Asks the host to measure the effect that is open now.
+/// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && x.on && catalog.is_effect(x.kind) { x.id } else { 0u32 }
+    let open = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
@@ -58,6 +62,7 @@ pub fn app_effect_meters(handle: u64, device: u32, values: [f32]) -> bool {
 
 /// See `app_effect_meters`.
 pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
+    if m.take_heads(device, values) { return true }
     if device == 0 && values.is_empty() {
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []
@@ -81,6 +86,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.recent = move recent
     m.effect_meters.values = [v for v in values]
     m.hear_noise(device, values)
+    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
+    if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
     true
 }
@@ -98,6 +105,7 @@ pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {
 // The settings that change the level after everything else in an effect.
 priv fn output_settings(x: session.Device) -> Vec<u32> {
     if x.kind == catalog.COMPRESSOR { return [catalog.COMP_MAKEUP.to_u32()] }
+    if x.kind == catalog.BUS_GLUE { return [catalog.GLUE_MAKEUP.to_u32()] }
     if x.kind == catalog.MULTIBAND {
         // The gain of each band in use.
         return [(catalog.MULTIBAND_GLOBALS + b * catalog.MULTIBAND_BAND_PARAMS + 5).to_u32() for b in 0..x.params[0].to_u64()]
@@ -143,7 +151,8 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let (has_b, _) = m.song.compared(d.device)
     let compare: f64 = 178.0 + (if has_b { 90.0 } else { 0.0 }) + (if has_b && m.w >= 1100.0 { 160.0 } else { 0.0 })
     let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
-    let cuts = catalog.turns_down(x.kind)
+    let mono = x.kind == catalog.SURROUND_WIDTH
+    let cuts = catalog.turns_down(x.kind) || mono
     let matches = !output_settings(x).is_empty()
     let button_w: f64 = if matches && room >= 84.0 { 84.0 } else { 0.0 }
     let needle: f64 = if !cuts || room - button_w < 186.0 { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
@@ -164,7 +173,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
             if needle > 0.0 {
-                write(mut v, "Turns down", 0.0, 9.0, 64.0, 14.0, TEXT, small)
+                write(mut v, if mono { "Mono loses" } else { "Turns down" }, 0.0, 9.0, 64.0, 14.0, TEXT, small)
                 write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 136.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
             }
             if words == 0.0 { return }
@@ -200,7 +209,7 @@ pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
 /// Level in against level out, with a dot for the level now. Dragging moves the threshold.
 priv fn draw_transfer(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, each) = m.columns(x)
-    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     if w < 120.0 { return }
     let index: u32 = if x.kind == catalog.GATE { catalog.GATE_THRESHOLD.to_u32() } else { catalog.COMP_THRESHOLD.to_u32() }
     let .Some(p) = catalog.param(x.kind, index) else { return }

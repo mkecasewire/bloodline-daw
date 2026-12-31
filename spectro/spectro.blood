@@ -39,43 +39,212 @@ priv struct Spectrum {
     window: Vec<f32>
     re: Vec<f32>
     im: Vec<f32>
+    bitrev: Vec<u32>
+    tw_re: Vec<f32>
+    tw_im: Vec<f32>
+    split_re: Vec<f32>
+    split_im: Vec<f32>
     peak: Vec<f64>
 }
 
 priv fn spectrum(n: u64) -> Spectrum {
+    let m = n / 2
     let window = Vec.filled<f32>(n, 0.0)
     for i in 0..n {
         // Periodic Hann with coherent amplitude normalisation for a real sine.
         let phase = std.f64.TAU * i.to_f64() / n.to_f64()
         window[i] = (2.0 * (1.0 - std.f64.cos(phase)) / n.to_f64()).to_f32()
     }
-    Spectrum { window, re: Vec.filled(n, 0.0), im: Vec.filled(n, 0.0), peak: Vec.filled(n / 2 + 1, 0.0) }
+    let bits: u64 = 0
+    let tmp = m
+    while tmp > 1 {
+        bits += 1
+        tmp >>= 1
+    }
+    let bitrev = Vec.filled<u32>(m, 0)
+    for i in 0..m {
+        let r: u64 = 0
+        let x = i
+        for _ in 0..bits {
+            r = (r << 1) | (x & 1)
+            x >>= 1
+        }
+        bitrev[i] = r.to_u32()
+    }
+    // Twiddle factors for length-m complex FFT packed by stage offset (m - 1 entries, index = half_len + j).
+    let tw_re = Vec.filled<f32>(m, 0.0)
+    let tw_im = Vec.filled<f32>(m, 0.0)
+    let len: u64 = 1
+    while len < m {
+        let ang = -std.f64.PI / len.to_f64()
+        for j in 0..len {
+            let a = ang * j.to_f64()
+            tw_re[len + j] = std.f64.cos(a).to_f32()
+            tw_im[len + j] = std.f64.sin(a).to_f32()
+        }
+        len <<= 1
+    }
+    // Split twiddles for unpacking the length-m complex FFT into length-n real FFT bins 1..m/2.
+    let q = m / 2
+    let split_re = Vec.filled<f32>(q + 1, 0.0)
+    let split_im = Vec.filled<f32>(q + 1, 0.0)
+    for k in 0..=q {
+        let a = -std.f64.TAU * k.to_f64() / n.to_f64()
+        split_re[k] = std.f64.cos(a).to_f32()
+        split_im[k] = std.f64.sin(a).to_f32()
+    }
+    Spectrum {
+        window,
+        re: Vec.filled(m, 0.0),
+        im: Vec.filled(m, 0.0),
+        bitrev,
+        tw_re,
+        tw_im,
+        split_re,
+        split_im,
+        peak: Vec.filled(m + 1, 0.0),
+    }
+}
+
+priv fn fft_packed(mut re: [f32], mut im: [f32], bitrev: [u32], tw_re: [f32], tw_im: [f32], m: u64) {
+    for i in 0..m {
+        let j = bitrev[i].to_u64()
+        if i < j {
+            let tr = re[i]
+            let ti = im[i]
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = tr
+            im[j] = ti
+        }
+    }
+    // Stage 1: half_len = 1, twiddle = (1, 0)
+    let i: u64 = 0
+    while i < m {
+        let ar = re[i]
+        let ai = im[i]
+        let br = re[i + 1]
+        let bi = im[i + 1]
+        re[i] = ar + br
+        im[i] = ai + bi
+        re[i + 1] = ar - br
+        im[i + 1] = ai - bi
+        i += 2
+    }
+    // Stage 2: half_len = 2, twiddles = (1, 0) and (0, -1)
+    if m >= 4 {
+        let i: u64 = 0
+        while i < m {
+            let ar0 = re[i]
+            let ai0 = im[i]
+            let br0 = re[i + 2]
+            let bi0 = im[i + 2]
+            re[i] = ar0 + br0
+            im[i] = ai0 + bi0
+            re[i + 2] = ar0 - br0
+            im[i + 2] = ai0 - bi0
+
+            let ar1 = re[i + 1]
+            let ai1 = im[i + 1]
+            let br1 = re[i + 3]
+            let bi1 = im[i + 3]
+            // (br1 + i*bi1) * (0 - i) = bi1 - i*br1
+            re[i + 1] = ar1 + bi1
+            im[i + 1] = ai1 - br1
+            re[i + 3] = ar1 - bi1
+            im[i + 3] = ai1 + br1
+            i += 4
+        }
+    }
+    let half_len: u64 = 4
+    while half_len < m {
+        let step = half_len << 1
+        let start: u64 = 0
+        while start < m {
+            for j in 0..half_len {
+                let wr = tw_re[half_len + j]
+                let wi = tw_im[half_len + j]
+                let a = start + j
+                let b = a + half_len
+                let br = re[b]
+                let bi = im[b]
+                let tr = br * wr - bi * wi
+                let ti = br * wi + bi * wr
+                let ar = re[a]
+                let ai = im[a]
+                re[a] = ar + tr
+                im[a] = ai + ti
+                re[b] = ar - tr
+                im[b] = ai - ti
+            }
+            start += step
+        }
+        half_len = step
+    }
+}
+
+priv fn update_peak(mut peak: [f64], k: u64, re: f32, im: f32) {
+    let r = re.to_f64()
+    let i = im.to_f64()
+    let power = r * r + i * i
+    if power.is_finite() && power > peak[k] { peak[k] = power }
 }
 
 /// Zero padding at the recording edges never shifts the time axis.
 priv fn analyse(mut s: Spectrum, audio_in: [f32], centre: u64) {
     let n = s.window.len()
-    let half = n / 2
-    for i in 0..n {
-        let at = centre + i
-        let x = if at >= half && at - half < audio_in.len() { audio_in[at - half] } else { 0.0f32 }
-        s.re[i] = if x.is_finite() { x * s.window[i] } else { 0.0 }
-        s.im[i] = 0.0
+    let m = n / 2
+    if centre >= m && centre + m <= audio_in.len() {
+        let base = centre - m
+        for i in 0..m {
+            let idx = i << 1
+            let x0 = audio_in[base + idx]
+            let x1 = audio_in[base + idx + 1]
+            s.re[i] = if x0.is_finite() { x0 * s.window[idx] } else { 0.0 }
+            s.im[i] = if x1.is_finite() { x1 * s.window[idx + 1] } else { 0.0 }
+        }
+    } else {
+        for i in 0..m {
+            let idx = i << 1
+            let at0 = centre + idx
+            let x0 = if at0 >= m && at0 - m < audio_in.len() { audio_in[at0 - m] } else { 0.0f32 }
+            let at1 = at0 + 1
+            let x1 = if at1 >= m && at1 - m < audio_in.len() { audio_in[at1 - m] } else { 0.0f32 }
+            s.re[i] = if x0.is_finite() { x0 * s.window[idx] } else { 0.0 }
+            s.im[i] = if x1.is_finite() { x1 * s.window[idx + 1] } else { 0.0 }
+        }
     }
-    audio.fft_radix2_inplace(mut s.re, mut s.im, n)
-    for k in 0..=half {
-        let re = s.re[k].to_f64()
-        let im = s.im[k].to_f64()
-        let power = re * re + im * im
-        if power.is_finite() && power > s.peak[k] { s.peak[k] = power }
+    fft_packed(mut s.re, mut s.im, s.bitrev, s.tw_re, s.tw_im, m)
+    // Unpack length-m complex FFT into length-n real spectrum bins 0..=m and track peak power.
+    let dc = s.re[0] + s.im[0]
+    let nyq = s.re[0] - s.im[0]
+    update_peak(mut s.peak, 0, dc, 0.0)
+    update_peak(mut s.peak, m, nyq, 0.0)
+    let q = m / 2
+    for k in 1..q {
+        let j = m - k
+        let r1 = s.re[k]
+        let i1 = s.im[k]
+        let r2 = s.re[j]
+        let i2 = s.im[j]
+        let er = 0.5f32 * (r1 + r2)
+        let ei = 0.5f32 * (i1 - i2)
+        let or_ = 0.5f32 * (i1 + i2)
+        let oi = -0.5f32 * (r1 - r2)
+        let wr = s.split_re[k]
+        let wi = s.split_im[k]
+        let tr = wr * or_ - wi * oi
+        let ti = wr * oi + wi * or_
+        update_peak(mut s.peak, k, er + tr, ei + ti)
+        update_peak(mut s.peak, j, er - tr, ti - ei)
     }
+    update_peak(mut s.peak, q, s.re[q], -s.im[q])
 }
 
 priv fn paint(mut peak: [f64], edges: [f64], mut out: [f32], x: u64, width: u64) {
     let half = peak.len() - 1
-    for k in 0..peak.len() { peak[k] = std.f64.sqrt(peak[k]) }
-    peak[0] *= 0.5
-    peak[half] *= 0.5
+    peak[0] *= 0.25
+    peak[half] *= 0.25
     let k: u64 = 1
     for row in 0..edges.len() - 1 {
         let lo = edges[row]
@@ -83,23 +252,29 @@ priv fn paint(mut peak: [f64], edges: [f64], mut out: [f32], x: u64, width: u64)
         // A narrow row between bins still gets an interpolated value.
         let mid = (lo + hi) / 2.0
         let a = std.num.min(half - 1, mid.to_u64())
-        let level = peak[a] + (peak[a + 1] - peak[a]) * (mid - a.to_f64())
+        let pa = std.f64.sqrt(peak[a])
+        let pb = std.f64.sqrt(peak[a + 1])
+        let level_sq = pa + (pb - pa) * (mid - a.to_f64())
+        let best_sq = level_sq * level_sq
         while k <= half && k.to_f64() <= hi {
-            if k.to_f64() >= lo {
-                level = std.f64.max(level, peak[k])
+            if k.to_f64() >= lo && peak[k] > best_sq {
+                best_sq = peak[k]
             }
             k += 1
         }
-        out[row * width + x] = (20.0 * std.f64.log10(std.f64.max(1.0e-6, level))).to_f32()
+        out[row * width + x] = (10.0 * std.f64.log10(std.f64.max(1.0e-12, best_sq))).to_f32()
     }
     // Recover a tone's position and level between bins from the Hann main lobe.
     let row: u64 = 0
     for i in 1..half {
-        let centre = peak[i]
-        if centre <= peak[i - 1] || centre < peak[i + 1] || centre < 1.0e-6 { continue }
+        let cp = peak[i]
+        if cp <= peak[i - 1] || cp < peak[i + 1] || cp < 1.0e-12 { continue }
+        let centre = std.f64.sqrt(cp)
+        let prev = std.f64.sqrt(peak[i - 1])
+        let next = std.f64.sqrt(peak[i + 1])
         // A broadband impulse is flat apart from FFT roundoff, so it needs no tone correction.
-        if peak[i - 1] + peak[i + 1] > 1.4 * centre { continue }
-        let d = 2.0 * (peak[i + 1] - peak[i - 1]) / (peak[i - 1] + 2.0 * centre + peak[i + 1])
+        if prev + next > 1.4 * centre { continue }
+        let d = 2.0 * (next - prev) / (prev + 2.0 * centre + next)
         let bin = i.to_f64() + d
         if bin < edges[0] || bin > edges[edges.len() - 1] { continue }
         while row + 2 < edges.len() && edges[row + 1] <= bin { row += 1 }
@@ -108,6 +283,59 @@ priv fn paint(mut peak: [f64], edges: [f64], mut out: [f32], x: u64, width: u64)
         let db = (20.0 * std.f64.log10(centre * correction)).to_f32()
         out[row * width + x] = std.f32.max(out[row * width + x], db)
     }
+}
+
+priv struct Plan {
+    n: u64
+    spec: Option<Spectrum>
+    edge_rate: u32
+    edge_rows: u32
+    edge_kind: u32
+    edge_n: u64
+    edge_low: f64
+    edge_high: f64
+    edges: Vec<f64>
+}
+
+priv fn scale_code(scale: Scale) -> u32 {
+    match scale { .Linear => 0, .Log => 1, .Mel => 2 }
+}
+
+priv fn Plan.ensure_spec(mut p: Plan, n: u64) -> Spectrum {
+    if p.n == n {
+        if p.spec.take() is .Some(s) {
+            return move s
+        }
+    }
+    p.n = n
+    spectrum(n)
+}
+
+priv fn Plan.ensure_edges(mut p: Plan, rate: u32, rows: u32, kind: u32, n: u64, low: f64, high: f64) {
+    if p.edge_rate == rate && p.edge_rows == rows && p.edge_kind == kind && p.edge_n == n &&
+        p.edge_low == low && p.edge_high == high && p.edges.len() == rows.to_u64() + 1 {
+        return
+    }
+    let height = rows.to_u64()
+    let edges = Vec.filled<f64>(height + 1, 0.0)
+    let nyq = rate.to_f64() * 0.5
+    if kind == 3 {
+        for i in 0..=height { edges[i] = low * std.f64.pow(high / low, i.to_f64() / height.to_f64()) }
+        edges[height] = high
+    } else {
+        let scale: Scale = match kind { 0 => .Linear, 1 => .Log, _ => .Mel }
+        for i in 0..=height { edges[i] = frequency(scale, nyq, i.to_f64() / height.to_f64()) }
+        edges[height] = nyq
+    }
+    let half = (n / 2).to_f64()
+    for x in mut edges { x = std.f64.min(half, x * half / nyq) }
+    p.edge_rate = rate
+    p.edge_rows = rows
+    p.edge_kind = kind
+    p.edge_n = n
+    p.edge_low = low
+    p.edge_high = high
+    p.edges = move edges
 }
 
 /// Writes row-major dBFS, floored at -120 dB. Origin and step count sample frames.
@@ -120,17 +348,13 @@ pub fn levels(samples: [f32], v: View, mut out: [f32]) -> bool {
     let edges = Vec.filled<f64>(height + 1, 0.0)
     for i in 0..=height { edges[i] = frequency(v.scale, v.rate.to_f64() * 0.5, i.to_f64() / height.to_f64()) }
     edges[height] = v.rate.to_f64() * 0.5
-    draw(samples, v, window_size(v), edges, mut out)
+    draw(samples, v, window_size(v), move edges, mut out)
     true
 }
 
-// Draws rows between these frequencies, up to half the rate, with windows of `n` frames.
-priv fn draw(samples: [f32], v: View, n: u64, move edges: Vec<f64>, mut out: [f32]) {
+priv fn draw_with(mut s: Spectrum, samples: [f32], v: View, edges: [f64], mut out: [f32]) {
     let width = v.columns.to_u64()
-    let half = n / 2
-    let high = v.rate.to_f64() * 0.5
-    for x in mut edges { x = std.f64.min(half.to_f64(), x * half.to_f64() / high) }
-    let s = spectrum(n)
+    let half = s.window.len() / 2
     // At least half overlap so every sample is near a window centre. Take the
     // per-bin maximum before mapping frequency rows, including on the last partial column.
     let count = std.f64.ceil(v.step / half.to_f64()).to_u64()
@@ -146,6 +370,76 @@ priv fn draw(samples: [f32], v: View, n: u64, move edges: Vec<f64>, mut out: [f3
         }
         paint(mut s.peak, edges, mut out, x, width)
     }
+}
+
+// Draws rows between these frequencies, up to half the rate, with windows of `n` frames.
+priv fn draw(samples: [f32], v: View, n: u64, move edges: Vec<f64>, mut out: [f32]) {
+    let half = n / 2
+    let high = v.rate.to_f64() * 0.5
+    for x in mut edges { x = std.f64.min(half.to_f64(), x * half.to_f64() / high) }
+    let s = spectrum(n)
+    draw_with(mut s, samples, v, edges, mut out)
+}
+
+/// Allocates a reusable analysis plan for repeated strip calls.
+@export("spectro_plan_open")
+pub fn spectro_plan_open() -> u64 {
+    std.hot.box_new<Plan>(Plan {
+        n: 0, spec: .None,
+        edge_rate: 0, edge_rows: 0, edge_kind: 99, edge_n: 0,
+        edge_low: 0.0, edge_high: 0.0, edges: [],
+    })
+}
+
+/// Releases a plan created with `spectro_plan_open`.
+@export("spectro_plan_close")
+pub fn spectro_plan_close(handle: u64) {
+    if handle != 0 {
+        let _ = std.hot.try_box_take<Plan>(handle)
+    }
+}
+
+/// Like `spectro_levels`, reusing window, FFT twiddles, and frequency edges from `handle`.
+@export("spectro_plan_levels")
+pub fn spectro_plan_levels(handle: u64, samples: [f32], rate: u32, origin: f64, step: f64, first: u32,
+    columns: u32, rows: u32, scale: u32, mut out: [f32]) -> bool {
+    let kind: Scale = match scale { 0 => .Linear, 1 => .Log, 2 => .Mel, _ => return false }
+    let v = View { rate, origin, step, first, columns, rows, scale: kind }
+    let width = v.columns.to_u64()
+    let height = v.rows.to_u64()
+    if v.rate < 8000 || v.rate > 192000 || width == 0 || height == 0 || height > 16384 ||
+        width * height > out.len() || !(v.origin >= 0.0 && v.origin < samples.len().to_f64()) ||
+        !(v.step > 0.0 && v.step <= samples.len().to_f64()) { return false }
+    let .Some(p) = std.hot.try_box_take<Plan>(handle) else { return false }
+    defer { std.hot.box_put<Plan>(handle, move p) }
+    let n = window_size(v)
+    p.ensure_edges(rate, rows, scale_code(kind), n, 0.0, 0.0)
+    let s = p.ensure_spec(n)
+    draw_with(mut s, samples, v, p.edges, mut out)
+    p.spec = .Some(move s)
+    true
+}
+
+/// Like `spectro_zoom`, reusing window, FFT twiddles, and frequency edges from `handle`.
+@export("spectro_plan_zoom")
+pub fn spectro_plan_zoom(handle: u64, samples: [f32], rate: u32, origin: f64, step: f64, first: u32,
+    columns: u32, rows: u32, low: f64, high: f64, mut out: [f32]) -> bool {
+    let v = View { rate, origin, step, first, columns, rows, scale: .Log }
+    let width = v.columns.to_u64()
+    let height = v.rows.to_u64()
+    let rate_f = v.rate.to_f64()
+    if v.rate < 8000 || v.rate > 192000 || width == 0 || height == 0 || height > 16384 ||
+        width * height > out.len() || !(v.origin >= 0.0 && v.origin < samples.len().to_f64()) ||
+        !(v.step > 0.0 && v.step <= samples.len().to_f64()) || !(low >= 1.0 && high >= low * 1.01 && high <= rate_f / 2.0) { return false }
+    let .Some(p) = std.hot.try_box_take<Plan>(handle) else { return false }
+    defer { std.hot.box_put<Plan>(handle, move p) }
+    let n: u64 = 256
+    while n.to_f64() < rate_f / 6.0 && (n.to_f64() < rate_f / 25.0 || n.to_f64() < 4.0 * v.step || n.to_f64() < rate_f * 40.0 / (high - low)) { n *= 2 }
+    p.ensure_edges(rate, rows, 3, n, low, high)
+    let s = p.ensure_spec(n)
+    draw_with(mut s, samples, v, p.edges, mut out)
+    p.spec = .Some(move s)
+    true
 }
 
 /// The worker passes 0 for linear frequency, 1 for log and 2 for mel.

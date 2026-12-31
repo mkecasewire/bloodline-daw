@@ -44,6 +44,8 @@ priv struct Deck {
     at: u64 = 0
     /// The cycles before this one since the cell was launched.
     round: u64 = 0
+    /// How a cell plays while the tempo slides.
+    bent: Option<Bent> = .None
 }
 
 /// The cells of one plan. Everything is allocated outside render.
@@ -60,6 +62,9 @@ priv struct Grid {
     /// The notes of cell `i` are `note_rows[i]..note_rows[i + 1]`, in frames from its beginning at tempo `bpm`.
     notes: Vec<Note>
     note_rows: Vec<u64>
+    /// Their curves, in beats.
+    curves: Vec<NoteCurve> = []
+    points: Vec<Point> = []
     bpm: f64
     /// The same notes in beats, and the tempo that each cell's frames are for.
     note_beats: Vec<(f64, f64)>
@@ -108,19 +113,22 @@ priv fn count_cell_notes(words: [f64]) -> Option<u64> {
 priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64) -> Option<Grid> {
     let clock = clock_of(plan)
     let beat = 60.0 * rate / clock.bpm
-    let beats: Vec<f64> = []
-    let from: Vec<f64> = []
-    let counts: Vec<f64> = []
-    let owners: Vec<TrackSpec> = []
-    let tracks: Vec<u32> = []
+    let cell_count = words.len() / CELL_WORDS
+    let beats: Vec<f64> = Vec.with_capacity(cell_count)
+    let from: Vec<f64> = Vec.with_capacity(cell_count)
+    let counts: Vec<f64> = Vec.with_capacity(cell_count)
+    let owners: Vec<TrackSpec> = Vec.with_capacity(cell_count)
+    let tracks: Vec<u32> = Vec.with_capacity(plan.tracks.len())
     for t in plan.tracks { if deck_id(t) is .Some(id) { tracks.push(id) } }
-    let table = read_rules(rules, words.len() / CELL_WORDS, rate) ?? return .None
+    let table = read_rules(rules, cell_count, rate) ?? return .None
     // In their order on the screen, if anything goes by it.
     let rows: Vec<u32> = table.rows.clone()
-    let cells: Vec<launch.Cell> = []
-    let clips: Vec<Clip> = []
+    let seen_rows = std.Set.with_capacity<u32>(rows.len() + cell_count)
+    for r in rows { seen_rows.insert(r) }
+    let cells: Vec<launch.Cell> = Vec.with_capacity(cell_count)
+    let clips: Vec<Clip> = Vec.with_capacity(cell_count)
     let max = std.u32.MAX.to_u64()
-    for i in 0..words.len() / CELL_WORDS {
+    for i in 0..cell_count {
         let c = words[i * CELL_WORDS..]
         let .Some(at) = whole(c[0], MAX_TRACKS) else { return .None }
         if at >= plan.tracks.len() { return .None }
@@ -133,9 +141,10 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
         let once = turns == 1
         let .Some(in_beats) = flag(c[11]) else { return .None }
         if !in_range(c[10], 1.0 / MAX_SPEED, MAX_SPEED) || !in_range(c[12], 0.0, MAX_SECONDS) { return .None }
-        for k in [4u64, 5, 7, 8] { if !in_range(c[k], 0.0, MAX_SECONDS) { return .None } }
+        if !in_range(c[4], 0.0, MAX_SECONDS) || !in_range(c[5], 0.0, MAX_SECONDS) || !in_range(c[7], 0.0, MAX_SECONDS) || !in_range(c[8], 0.0, MAX_SECONDS) { return .None }
         if !in_range(c[6], 0.0, MAX_GAIN) { return .None }
-        if !rows.contains(row.to_u32()) { rows.push(row.to_u32()) }
+        let row_u32 = row.to_u32()
+        if seen_rows.insert(row_u32) { rows.push(row_u32) }
         let noted = holds_notes(c)
         if noted && !in_beats { return .None }
         let duration: launch.Duration = if id == 0 { .Stop } else if in_beats { .Beats(c[5]) } else { .Seconds(c[5]) }
@@ -143,7 +152,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
         from.push(c[12])
         counts.push(if noted { c[4] } else { 0.0 })
         owners.push(plan.tracks[at])
-        cells.push(launch.Cell { track, row: row.to_u32(), id: id.to_u32(), duration, once, ready: false })
+        cells.push(launch.Cell { track, row: row_u32, id: id.to_u32(), duration, once, ready: false })
         let end = to_frame(c[5], if in_beats { beat } else { rate })
         clips.push(Clip {
             track: 0, sample: sample.to_u32(), start: 0, end, offset: to_frame(c[4], rate), gain: c[6].to_f32()
@@ -152,6 +161,10 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
         })
     }
     let .Some((written, note_rows)) = read_notes(counts, notes, owners, beat) else { return .None }
+    link_curves(mut written, plan.cell_curves)
+    let points: Vec<Point> = []
+    let curves: Vec<NoteCurve> = []
+    for c in plan.cell_curves { curves.push(copy_curve(c, plan.points, c.note, mut points)) }
     let material = std.num.max(1, plan.material)
     let .Some(launcher) = launch.Launcher.with_clock(rate.to_u32(), material, tracks, rows, cells, clock) else {
         return .None
@@ -163,7 +176,8 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
         let pieces = [launch.Piece { beat: p.beat, second: p.second, bpm: p.bpm, rise: p.rise } for p in plan.paces]
         if !launcher.set_song(pieces, [launch.Bars { beat: b.beat, beats: b.beats } for b in plan.bars]) { return .None }
     }
-    let first_variant: Vec<u64> = [0]
+    let first_variant: Vec<u64> = Vec.with_capacity(cells.len() + 1)
+    first_variant.push(0)
     for i in 0..cells.len() {
         let at = first_variant[i]
         while at < table.variants.len() && table.variants[at].cell == i { at += 1 }
@@ -172,7 +186,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     let decks = Vec.filled(tracks.len(), Deck {})
     .Some(Grid {
         launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks
-        beats: move beats, from: move from, notes: move written, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
+        beats: move beats, from: move from, notes: move written, curves: move curves, points: move points, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
         note_beats: [(notes[i * NOTE_WORDS], notes[i * NOTE_WORDS + 1]) for i in 0..notes.len() / NOTE_WORDS]
         noted_at: Vec.filled(cells.len(), clock.bpm), variants: table.variants.clone(), first_variant: move first_variant
     })
@@ -180,28 +194,46 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
 
 /// Puts the grid of a whole plan into the next mix and compares it with the one that plays.
 fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
-    for i in 0..grid.ids.len() {
-        let was = e.grid.launcher.cell_index(grid.ids[i])
+    let n_cells = grid.ids.len()
+    grid.same = Vec.with_capacity(n_cells)
+    let has_old_cells = !e.grid.ids.is_empty()
+    let has_past = !e.grid.past.is_empty()
+    let active_past: Map<u32, u64> = Map.new()
+    if has_past {
+        let past_by_place: Map<u64, u32> = Map.with_capacity(e.grid.past.len())
+        for x in e.grid.past { past_by_place.insert(x.1, x.0) }
+        for d in e.grid.decks {
+            if d.now is .Notes(k) {
+                if past_by_place.lookup(k) is .Some(id) { active_past.insert(id, k) }
+            }
+        }
+    }
+    for i in 0..n_cells {
+        let was = if has_old_cells { e.grid.launcher.cell_index(grid.ids[i]) } else { Option<u64>.None }
         grid.same.push(if was is .Some(j) {
             // An edit of its notes, another tempo, and its sound stretched or gone through plugins leave the window as it is.
             e.grid.from[j] == grid.from[i] && e.grid.beats[j] == grid.beats[i] && (grid.beats[i] > 0.0 || e.grid.clips[j].end == grid.clips[i].end)
         } else { false })
         if was is .Some(j) && grid.clips[i].sample == 0 {
             // What plays can be an even older window.
-            let place = j
-            for d in e.grid.decks { if d.now is .Notes(k) && e.grid.past.any({ x => x.0 == grid.ids[i] && x.1 == k }) { place = k } }
+            let place = if has_past { active_past.lookup(grid.ids[i]) ?? j } else { j }
             if place != j || !grid.same[i] { keep_notes(mut grid, i, e.grid, place) }
         }
     }
+    if !grid.curves.is_empty() { e.next.plan.bends = true }
     // The mix that plays can be an older one again, if a newer was replaced before it was heard.
     find_decks(mut e.current, e.grid)
     let _ = e.grid.launcher.set_clock(clock_of(e.current.plan))
     find_decks(mut e.next, grid)
     // A removed track dips while its cell plays, as one with effects does.
+    let kept = Vec.filled(e.current.strips.len(), false)
+    for s in e.next.strips {
+        if s.previous is .Some(j) { kept[j] = true }
+    }
     for j in 0..e.current.strips.len() {
         let k = e.current.strips[j].deck
-        if k == NO_UNIT || (e.grid.decks[k].now is .Song && e.grid.decks[k].left == 0) || e.next.dips.contains(j) { continue }
-        if !e.next.strips.any({ s => s.previous == .Some(j) }) { e.next.dips.push(j) }
+        if k == NO_UNIT || (e.grid.decks[k].now is .Song && e.grid.decks[k].left == 0) || kept[j] || e.next.dips.contains(j) { continue }
+        e.next.dips.push(j)
     }
     e.next.grid = [move grid]
     e.mark_ready()
@@ -211,7 +243,13 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
 priv fn keep_notes(mut g: Grid, cell: u64, old: Grid, place: u64) {
     g.past.push((g.ids[cell], g.note_rows.len() - 1))
     for i in old.note_rows[place]..old.note_rows[place + 1] {
-        g.notes.push(old.notes[i])
+        let n = old.notes[i]
+        if n.own != 0 {
+            let c = copy_curve(old.curves[n.own.to_u64() - 1], old.points, g.notes.len(), mut g.points)
+            g.curves.push(c)
+            n.own = g.curves.len().to_u32()
+        }
+        g.notes.push(n)
         g.note_beats.push(old.note_beats[i])
     }
     g.note_rows.push(g.notes.len())
@@ -281,7 +319,8 @@ fn Engine.install_grid(mut e: Engine) {
                 // The clip lies where it did, unless the tempo moved it.
                 let by = e.grid.launcher.bpm() / old.launcher.bpm()
                 if by != 1.0 && e.grid.beats[place] > 0.0 {
-                    let next = retimed(c, e.grid.launcher.began(id) ?? begin, e.grid.launcher.end(id) ?? c.end, by)
+                    let (began, end) = (e.grid.launcher.began(id) ?? begin, e.grid.launcher.end(id) ?? c.end)
+                    let next = if d.bent is .Some(b) { Bent.even(b, began, end, e.grid.launcher.bpm(), e.rate) } else { retimed(c, began, end, by) }
                     turn(mut d, .Cell(next, voice_of(next, e.samples, declick)), swap, true)
                 }
                 e.grid.decks[k] = move d
@@ -330,6 +369,7 @@ priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
     d.turned = true
     d.at = 0
     d.round = 0
+    d.bent = .None
 }
 
 /// The cycle of a cell that began at `begin` on the launcher's clock, which can be before its frame 0.
@@ -351,7 +391,7 @@ priv fn cell_turn(mut g: Grid, track: u32, cell: u32, begin: f64, samples: [Samp
 // A clip of a round that goes on at `by` times the tempo.
 priv fn retimed(c: Clip, begin: f64, end: u64, by: f64) -> Clip {
     let next = c
-    next.speed = (c.speed.to_f64() * by).to_f32()
+    if c.sample < PLUGIN_CYCLE { next.speed = (c.speed.to_f64() * by).to_f32() }
     next.start = (std.f64.max(0.0, begin) + 0.5001).to_u64()
     next.end = end
     if begin < 0.0 { next.offset += (-begin * next.speed.to_f64()).to_u64() }
@@ -380,6 +420,7 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
                 e.grid.decks[k].round += 1
             }
             e.grid.decks[k].now = move next
+            e.grid.decks[k].bent = .None
         } else if event.before != event.after || next is .Cell(_, _) | .Notes(_) {
             let frames = if next is .Nothing { e.jump_frames() } else { e.swap_frames() }
             let rise = next is .Song
@@ -387,7 +428,8 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
         }
     }
     e.follow_tempo(0)
-    let most = e.grid.launcher.next() - e.grid.launcher.frame()
+    let hop = e.bend_decks()
+    let most = std.num.min(hop, e.grid.launcher.next() - e.grid.launcher.frame())
     for d in e.grid.decks { if d.left > 0 { most = std.num.min(most, d.left) } }
     most
 }
@@ -549,7 +591,10 @@ pub fn Engine.read_launches(e: Engine, mut out: [f64]) -> u64 {
         if out.len() < need { continue }
         let row = [id.to_f64(), source_value(now), 0.0, 0.0, 0.0, 0.0]
         if now is .Cell(_) && e.grid.decks[e.grid.launcher.column(id) ?? 0].now is .Cell(c, _) {
-            let done = (e.grid.launcher.frame() - c.start).to_f64() / std.num.max(1, c.end - c.start).to_f64()
+            // At its own speed, a clip may begin elsewhere than its round.
+            let done = if e.grid.decks[e.grid.launcher.column(id) ?? 0].bent.is_some() && e.grid.launcher.began(id) is .Some(began) {
+                (e.grid.launcher.frame().to_f64() - began) / std.f64.max(1.0, c.end.to_f64() - began)
+            } else { (e.grid.launcher.frame() - c.start).to_f64() / std.num.max(1, c.end - c.start).to_f64() }
             row[2] = std.f64.min(1.0, done)
         }
         if e.grid.launcher.column(id) is .Some(k) && e.grid.decks[k].now is .Notes(c) {

@@ -7,8 +7,32 @@ const KINDS = {
   hum: 'No mains hum was found in this clip',
   clicks: 'No clicks were found in this clip',
   pauses: 'Nothing in this clip is quiet enough. More strength also silences louder pauses',
+  clipped: 'No clipped peaks were found in this clip',
 }
 const STEP = 65536
+
+function readInfo(x, handle) {
+  const ptr = alloc(x, 24)
+  try {
+    if (x.repair_info(handle, ptr, 3) !== 3) return null
+    const [repaired, longFlat, gainDb] = new Float64Array(x.memory.buffer, ptr, 3)
+    return { repaired, longFlat, gainDb }
+  } finally {
+    x.blood_free(ptr, 24)
+  }
+}
+
+function longFlatError(longFlat) {
+  const stretch = longFlat === 1 ? '1 long flat stretch was' : `${longFlat} long flat stretches were`
+  return `No short clipped peaks were found. ${stretch} left alone`
+}
+
+function clipMessage({ repaired, longFlat, gainDb }) {
+  const parts = [`Repaired ${repaired} clipped ${repaired === 1 ? 'peak' : 'peaks'}`]
+  if (longFlat > 0) parts.push(`${longFlat} long flat ${longFlat === 1 ? 'stretch' : 'stretches'} left alone`)
+  if (gainDb < 0) parts.push(`level lowered by ${Math.abs(gainDb).toFixed(1)} dB`)
+  return parts.join('. ') + '.'
+}
 
 /**
  * Repairs `{ settings, rate, channels, offset, dur }`, with times in seconds. `settings` holds the `kind`, the `amount` from 0
@@ -33,12 +57,18 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
       const [left, right = none] = input.map((data) => data.subarray(at, at + CHUNK))
       if (!lend(x, [left, right], (l, n, r, m) => x.repair_feed(handle, l, n, r, m))) throw Error('This clip cannot be cleaned up')
     }
-    if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) throw Error(nothing)
+    if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) {
+      const info = kind === 'clipped' && readInfo(x, handle)
+      if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
+      throw Error(nothing)
+    }
     for (let done = 0; done < 1; ) {
       done = x.repair_step(handle, STEP)
       if (done < 0) throw Error('This clip could not be cleaned up')
       progress(done)
     }
+    const info = kind === 'clipped' ? readInfo(x, handle) : null
+    if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
     let changed = false
     for (const _ of input) ptrs.push(alloc(x, CHUNK * 4))
     for (let at = 0; at < frames; at += CHUNK) {
@@ -52,23 +82,76 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
     }
     if (!changed) throw Error(nothing)
     // A clip that plays the whole recording needs no other copy of it.
-    return { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
+    const result = { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
+    if (info) {
+      result.info = info
+      result.message = clipMessage(info)
+    }
+    return result
   } finally {
     for (const ptr of ptrs) x.blood_free(ptr, CHUNK * 4)
     x.repair_close(handle)
   }
 }
 
+/**
+ * Finds `[start, end, ...]` sound frame pairs in `{ rate, left, right, threshold, gap, padding }`.
+ * Empty means silence. Audio that cannot be read is an error.
+ */
+export function findSound(x, { rate, left, right, threshold, gap = 0, padding = 0 }) {
+  if (!left?.length || !(rate >= 8000 && rate <= 192000) || !(threshold >= 0 && Number.isFinite(threshold))) throw Error('This clip cannot be read')
+  const frames = left.length
+  const stereo = Boolean(right && right.length === frames)
+  const none = new Float32Array(0)
+  const handle = x.repair_new(rate, stereo, frames)
+  if (!handle) throw Error('This clip cannot be read')
+  let ptr = 0
+  let bytes = 0
+  try {
+    for (let at = 0; at < frames; at += CHUNK) {
+      const l = left.subarray(at, at + CHUNK)
+      const r = stereo ? right.subarray(at, at + CHUNK) : none
+      if (!lend(x, [l, r], (lp, ln, rp, rn) => x.repair_feed(handle, lp, ln, rp, rn))) throw Error('This clip cannot be read')
+    }
+    const safeGap = Math.max(0, Math.round(Number(gap) || 0)) >>> 0
+    const safePad = Math.max(0, Math.round(Number(padding) || 0)) >>> 0
+    const needed = x.repair_sound(handle, threshold, safeGap, safePad, 0, 0) >>> 0
+    if (!needed) return new Uint32Array(0)
+    bytes = needed * 4
+    ptr = alloc(x, bytes)
+    const count = Math.min(needed, x.repair_sound(handle, threshold, safeGap, safePad, ptr, needed) >>> 0)
+    return new Uint32Array(x.memory.buffer, ptr, count).slice()
+  } finally {
+    if (ptr) x.blood_free(ptr, bytes)
+    x.repair_close(handle)
+  }
+}
+
+let cachedModule = null
+
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./repair.wasm', import.meta.url))
-      if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
-      const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
+      if (!cachedModule) {
+        const response = await fetch(new URL('./repair.wasm', import.meta.url))
+        if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
+        cachedModule = new WebAssembly.Module(await response.arrayBuffer())
+      }
+      const x = instantiate(cachedModule)
+      if (data?.type === 'sound') {
+        const spans = findSound(x, data)
+        postMessage({ type: 'sound', id: data.id, spans }, [spans.buffer])
+        return
+      }
       const result = cleanClip(x, data, (progress) => postMessage({ progress }))
       postMessage(result, result.channels.map((c) => c.buffer))
     } catch (error) {
-      postMessage({ error: error.message })
+      if (data?.type === 'sound') {
+        const spans = new Uint32Array(0)
+        postMessage({ type: 'sound', id: data.id, spans, error: error.message }, [spans.buffer])
+      } else {
+        postMessage({ error: error.message })
+      }
     }
   }
 }

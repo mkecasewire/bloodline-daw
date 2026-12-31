@@ -110,6 +110,7 @@ priv fn join_pieces(mut p: Project, track: u32, from: f64, to: f64) {
                 p.clips[first].dur += b.dur
                 p.clips[first].fade_out = b.fade_out
                 p.clips[first].cross_out = b.cross_out
+                p.clips[first].curve_out = b.curve_out
                 p.clips[j].dur = 0.0
             } else { first = j }
         }
@@ -256,7 +257,7 @@ pub fn Session.rescue_takes(mut s: Session, samples: [u32], beat: f64, offset: f
     let made: Vec<u32> = []
     for i in 0..samples.len() {
         let name = if samples.len() == 1 { "Rescued recording" } else { "Rescued recording ${i + 1}" }
-        if s.add_track(name) is .Some(track) && place_take(mut s, track, beat, samples[i], offset, takes) is .Some(id) { made.push(id) }
+        if s.add_track(name) is .Some(track) && place_take(mut s, track, beat, samples[i], offset, takes, .None) is .Some(id) { made.push(id) }
     }
     if !samples.is_empty() && made.len() == samples.len() { s.commit(); return made }
     s.cancel()

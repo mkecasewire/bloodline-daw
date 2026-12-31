@@ -39,20 +39,18 @@ priv struct ClipEffectSettings { name: str, kind: u32, values: Vec<f64>, bpm: f6
 
 priv const TAIL_S: f64 = 10.0
 priv const EFFECT_ROW_H: f64 = 38.0
+/// Steps of the step effect on a page.
+priv const CLIP_STEPS: u64 = 16
 priv const EFFECT_COLUMN: f64 = 184.0
 
-// One clip has no place for a recording of a room, so only the calculated ones are offered.
-priv fn clip_effect_param(kind: u32, index: u32) -> Option<catalog.Param> {
-    let .Some(p) = catalog.param(kind, index) else { return .None }
-    .Some(if kind == catalog.ROOM && index == catalog.ROOM_SOURCE { catalog.Param { max: catalog.ROOM_RECORDING.to_f64() - 1.0, ..p.clone() } } else { p.clone() })
-}
-
-// Effects with bands show the settings of one band at a time: how many come before the bands, and how many each has.
+// Effects with bands or resonators show the settings of one at a time: how many come before the bands, and how many each has.
 priv fn effect_pages(e: ClipEffect) -> (u64, u64, u64) {
     match e.kind {
         catalog.EQUALISER => (0, catalog.BAND_PARAMS, catalog.BANDS)
         catalog.DYNAMIC_EQ => (0, catalog.DYNEQ_BAND_PARAMS, catalog.DYNEQ_BANDS)
         catalog.MULTIBAND => (catalog.MULTIBAND_GLOBALS, catalog.MULTIBAND_BAND_PARAMS, e.values[0].to_u64() + 1)
+        catalog.RESONATORS => (catalog.RESON_FIRST, catalog.RESON_EACH, catalog.RESON_COUNT + 1)
+        catalog.STEP_FX => (catalog.STEP_LEVELS.to_u64(), CLIP_STEPS, 1 + 3 * catalog.STEP_MOST.to_u64() / CLIP_STEPS)
         _ => (0, e.values.len(), 1)
     }
 }
@@ -82,16 +80,17 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
         .Open | .Ignore => ()
         .Show { list } => m.clip_effect.list = if m.clip_effect.list == list { .Closed } else { list }
         .Choose { kind } => {
-            if clip_effect_param(kind, 0).is_none() { return }
+            if catalog.param(kind, 0).is_none() { return }
             m.clip_effect.list = .Closed
             if kind == m.clip_effect.kind { return }
             choose_effect(mut m, kind)
             run_effect(mut m)
         }
         .Sound { index } => {
-            let .Some(p) = catalog.preset(kind, index) else { return }
+            let .Some(p) = catalog.preset_at(kind, index, effect_bpm(m)) else { return }
             m.clip_effect.list = .Closed
-            use_values(mut m, p.values)
+            let values = sound_values(kind, p.values, m.clip_effect.values)
+            use_values(mut m, [if names_key(kind, i) { m.clip_effect.values[i] } else { values[i] } for i in 0..p.values.len()])
             run_effect(mut m)
         }
         .Page { page } => m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
@@ -100,7 +99,7 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
             if set_effect(mut m, index, value) { run_effect(mut m) }
         }
         .Slide { index, travel } => {
-            let .Some(p) = clip_effect_param(kind, index) else { return }
+            let .Some(p) = catalog.param(kind, index) else { return }
             m.clip_effect.held = .Some(index)
             let value = value_at(p, travel)
             let _ = set_effect(mut m, index, if p.whole { std.f64.round(value) } else { value })
@@ -111,7 +110,7 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
             run_effect(mut m)
         }
         .Nudge { index, up, fine } => {
-            let .Some(p) = clip_effect_param(kind, index) else { return }
+            let .Some(p) = catalog.param(kind, index) else { return }
             let old = m.clip_effect.values[index.to_u64()]
             let by: f64 = if fine { 0.002 } else { 0.02 }
             let value = if p.whole { std.f64.clamp(old + if up { 1.0 } else { -1.0 }, p.min, p.max) }
@@ -125,8 +124,12 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
 
 priv fn choose_effect(mut m: Model, kind: u32) {
     let values: Vec<f64> = []
-    while clip_effect_param(kind, values.len().to_u32()) is .Some(p) { values.push(p.default) }
+    while catalog.param(kind, values.len().to_u32()) is .Some(p) { values.push(p.default) }
     m.clip_effect = ClipEffect { kind }
+    if kind == catalog.PITCHER && m.song.song_key() is .Some(k) {
+        values[catalog.PITCHER_KEY] = k.tonic.to_f64()
+        values[catalog.PITCHER_SCALE] = k.scale.to_f64()
+    }
     use_values(mut m, values)
 }
 
@@ -139,12 +142,12 @@ priv fn use_values(mut m: Model, values: [f64]) {
 }
 
 priv fn show_value(mut m: Model, i: u64) {
-    if clip_effect_param(m.clip_effect.kind, i.to_u32()) is .Some(p) { m.clip_effect.fields[i].set(setting_text(p, m.clip_effect.values[i])) }
+    if catalog.param(m.clip_effect.kind, i.to_u32()) is .Some(p) { m.clip_effect.fields[i].set(setting_text(p, m.clip_effect.values[i])) }
 }
 
 // False if the value is not allowed or already there.
 priv fn set_effect(mut m: Model, index: u32, value: f64) -> bool {
-    let .Some(p) = clip_effect_param(m.clip_effect.kind, index) else { return false }
+    let .Some(p) = catalog.param(m.clip_effect.kind, index) else { return false }
     let i = index.to_u64()
     if !p.accepts(value) { return false }
     m.clip_effect.problem = ""
@@ -165,7 +168,7 @@ priv fn type_effect(mut m: Model, index: u32, change: ui.FieldChange) {
 
 priv fn typed_effect(mut m: Model, index: u32, text: str) {
     let i = index.to_u64()
-    let .Some(p) = clip_effect_param(m.clip_effect.kind, index) else { return }
+    let .Some(p) = catalog.param(m.clip_effect.kind, index) else { return }
     let .Some(value) = parse_setting(p, text) else {
         m.clip_effect.problem = "${p.name} goes from ${setting_text(p, p.min)} to ${setting_text(p, p.max)}. Still using ${setting_text(p, m.clip_effect.values[i])}."
         return
@@ -186,13 +189,19 @@ priv fn room_after(m: Model, c: session.Clip) -> f64 {
     std.f64.max(0.0, room)
 }
 
+// The tempo inside the recording of the chosen clip.
+priv fn effect_bpm(m: Model) -> f64 {
+    let tempo = if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) } } else { m.bpm().at(0.0) }
+    std.f64.clamp(tempo, 20.0, 400.0)
+}
+
 priv fn run_effect(mut m: Model) {
     if m.picked.len() != 1 { return }
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
     let e = m.clip_effect
     let settings = ClipEffectSettings {
         name: catalog.kind_name(e.kind) ?? "", kind: e.kind, values: e.values.clone()
-        bpm: std.f64.clamp(if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) }, 20.0, 400.0), beat: c.start, room: room_after(m, c), fade: c.fade_out
+        bpm: effect_bpm(m), beat: c.start, room: room_after(m, c), fade: c.fade_out
     }
     start_tool(mut m, .ClipEffect, "effect", std.json.encode(settings))
 }
@@ -201,6 +210,7 @@ priv fn run_effect(mut m: Model) {
 
 priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     let e = m.clip_effect
+    let bpm = effect_bpm(m)
     let (from, to) = shown_range(e)
     let (_, _, pages) = effect_pages(e)
     let kinds = catalog.EFFECTS
@@ -208,25 +218,28 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
         .Closed => rows_of(to - from, 2).to_f64() * EFFECT_ROW_H
         .Effects => rows_of(kinds.len(), 2).to_f64() * ITEM_H
         .Sounds => rows_of(catalog.preset_count(e.kind).to_u64(), 2).to_f64() * ITEM_H
-        .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) { rows_of(p.max.to_u64() + 1, 2).to_f64() * ITEM_H } else { 0.0 }
+        .Choices { index } => if catalog.param(e.kind, index) is .Some(p) { rows_of(p.max.to_u64() + 1, 2).to_f64() * ITEM_H } else { 0.0 }
     }
     let paged = e.list is .Closed && pages > 1
     tool_panel(mut v, m, "Effect", 54.0 + rows + if paged { 31.0 } else { 0.0 }) { mut v =>
         v.row("which", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
             opener(mut v, e, "Choose effect", catalog.kind_name(e.kind) ?? "", .Effects)
-            if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e), .Sounds) }
+            if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e, bpm), .Sounds) }
         }
         if paged { page_buttons(mut v, e, pages) }
         match e.list {
             .Closed => effect_settings(mut v, e, from, to)
             .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
             .Sounds => {
-                let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset(e.kind, i) is .Some(p)]
-                list_of(mut v, [(p.name.clone(), p.values == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
+                let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset_at(e.kind, i, bpm) is .Some(p)]
+                list_of(mut v, [(p.name.clone(), same_settings(e.kind, sound_values(e.kind, p.values, e.values), e.values)) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
             }
-            .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) {
-                let names = [(choice_text(e.kind, index, i.to_f64()), e.values[index.to_u64()] == i.to_f64()) for i in p.min.to_u64()..p.max.to_u64() + 1]
-                list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: p.min + i.to_f64() } })
+            .Choices { index } => if catalog.param(e.kind, index) is .Some(p) {
+                // A clip has no slot for a recording. Keep the other numbers the same as on a track.
+                let room = e.kind == catalog.ROOM && index == catalog.ROOM_SOURCE
+                let values = [i.to_f64() for i in p.min.to_u64()..=p.max.to_u64() if !room || i != catalog.ROOM_RECORDING.to_u64()]
+                let names = [(choice_text(e.kind, index, x), e.values[index.to_u64()] == x) for x in values]
+                list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: values[i] } })
             }
         }
         if e.problem.is_empty() { line(mut v, "hint", "What rings on is kept for up to 10 seconds, as far as there is room.", 11.0, 0, DIM_TEXT) }
@@ -234,8 +247,8 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn effect_sound_name(e: ClipEffect) -> str {
-    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && p.values == e.values { return p.name.clone() } }
+priv fn effect_sound_name(e: ClipEffect, bpm: f64) -> str {
+    for i in 0..catalog.preset_count(e.kind) { if catalog.preset_at(e.kind, i, bpm) is .Some(p) && same_settings(e.kind, sound_values(e.kind, p.values, e.values), e.values) { return p.name.clone() } }
     "Choose sound"
 }
 
@@ -249,8 +262,10 @@ priv fn page_buttons(mut v: ui.View<Msg>, e: ClipEffect, pages: u64) {
     let (head, _, _) = effect_pages(e)
     v.row("pages", ui.Box { h: px(28.0) }) { mut v => group(mut v, "bands") { mut v =>
         for page in 0..pages { v.col_ix(page, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let label = if head > 0 && page == 0 { "All" } else { "Band ${page + if head > 0 { 0 } else { 1 }}" }
-            button(mut v, "page", label, if page == e.page { .On } else { .Plain }, 56.0, 21.0, true, Msg.ClipEffect { msg: .Page { page } })
+            let label = if e.kind == catalog.STEP_FX && page > 0 {
+                "${["Level", "Move", "Tied"][(page - 1) / 2]} ${(page - 1) % 2 * CLIP_STEPS + 1}"
+            } else if head > 0 && page == 0 { "All" } else if e.kind == catalog.RESONATORS { "Note $page" } else { "Band ${page + if head > 0 { 0 } else { 1 }}" }
+            button(mut v, "page", label, if page == e.page { .On } else { .Plain }, if pages > 6 { 50.0 } else { 56.0 }, 21.0, true, Msg.ClipEffect { msg: .Page { page } })
             v.describe(if page == e.page { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         } }
     } }
@@ -272,7 +287,7 @@ priv fn effect_settings(mut v: ui.View<Msg>, e: ClipEffect, from: u64, to: u64) 
     v.col("settings", ui.Box { h: px(rows.to_f64() * EFFECT_ROW_H) }) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(EFFECT_ROW_H), gap: 20.0 }) { mut v =>
             for i in from + 2 * row..std.num.min(to, from + 2 * row + 2) {
-                if clip_effect_param(e.kind, i.to_u32()) is .Some(p) { clip_setting(mut v, e, i, p) }
+                if catalog.param(e.kind, i.to_u32()) is .Some(p) { clip_setting(mut v, e, i, p) }
             }
         } }
     }
@@ -284,7 +299,7 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
     let value = e.values[i]
     v.stack_at("setting", i, ui.Box { w: px(w), h: px(EFFECT_ROW_H) }) { mut v =>
         write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        let chosen = p.whole && p.max <= 20.0
+        let chosen = setting_choices(e.kind, index, p)
         if chosen {
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {

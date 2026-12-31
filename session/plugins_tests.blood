@@ -428,8 +428,17 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
     let wet = planned(s)
     assert wet.len() == dry.len() - 4 && wet[wet.len() - 10..wet.len() - 7] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
-    // At another tempo it no longer fits, and one that plays once is not repeated.
-    assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
+    // Keep the previous sound until a cycle at the new tempo is ready.
+    assert s.set_bpm(90.0) && planned(s).len() == wet.len() && s.cell_waits(cell)
+    assert s.set_row_tempo(row, 140.0)
+    let none: [f64; 0] = []
+    let cycle = Vec.filled<f64>(s.cycle_input(cell, id, 140.0, mut none[..]), 0.0)
+    let _ = s.cycle_input(cell, id, 140.0, mut cycle)
+    assert cycle[1] == 140.0 && std.f64.abs(cycle[cycle.len() - 4] - 5.0 * 60.0 / 140.0) < 1.0e-9
+    assert s.set_cycle(cell, id, FIRST_RENDER + 2, 240.0 / 140.0, true, 140.0)
+    assert !s.cell_waits(cell)
+    let row_plan = planned(s)
+    assert row_plan[row_plan.len() - 5..] == [140.0, FIRST_RENDER.to_f64() + 2.0, 0.0, 1.0, 0.0]
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
 }
 
@@ -560,4 +569,25 @@ test "an own effect in front of a plugin follows its track there too, unheard" {
     assert s.set_render(other, FIRST_RENDER + 9, 1.0)
     assert [c.1 for c in plan_clips(input_of(s, plugin))] == [1.0, FIRST_RENDER.to_f64() + 9.0]
     assert rows_of(s)[0].level > rows_of(s)[1].level
+}
+
+test "a compressor between a VST3 instrument and a plugin follows its sidechain track" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 40, velocity: 0.5 }]).is_some()
+    assert s.add_clip(2, 1, 0.0).is_some()
+    let bass = s.set_plugin_instrument(1, ID, "SubLabXL", "") ?? 0
+    assert s.add_effect(1, catalog.NOTE_SCALE, 99).is_some()
+    let own = s.add_effect(1, catalog.COMPRESSOR, 99) ?? 0
+    let off = s.add_plugin(1, ID, "Decapitator", "", 99) ?? 0
+    assert s.set_device_on(off, false)
+    let last = s.add_plugin(1, ID, "RBass Mono", "", 99) ?? 0
+    assert s.set_render(bass, FIRST_RENDER + 5, 9.0)
+    for before in [false, true] {
+        assert s.set_device_key(own, 2, before)
+        let words = input_of(s, last)
+        assert plan_kinds(words) == [catalog.COMPRESSOR.to_f64()]
+        // The compressor takes the sound of the other track, in the third row, before or after its effects.
+        assert words[20 + 6 * words[8].to_u64() + 2] == if before { 6.0 } else { 7.0 }
+        assert plan_clips(words) == [(2.0, 1.0), (0.0, FIRST_RENDER.to_f64())]
+    }
 }

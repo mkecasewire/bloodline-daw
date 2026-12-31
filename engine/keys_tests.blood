@@ -36,6 +36,17 @@ test "a muted kick ducks the bass from its first frame, however late either of t
     } } }
 }
 
+test "the bus compressor follows a muted kick from its first frame, at every block size" {
+    let words = duck_plan(false, false, false)
+    let own = with_devices(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)]), [(13.0, 1.0, catalog.BUS_GLUE)])
+    own[23] = 0.0
+    own[34] = words[34]
+    let (l, _) = render(mut duck_engine(own), 6000, 128)
+    for i in 40..1000u64 { assert near(l[i], 0.5) }
+    assert l[1000] < l[999] && l[3500] < 0.4 && l[3999] < l[5500]
+    for block in [7u64, 64, 4096] { assert render(mut duck_engine(own), 6000, block).0 == l }
+}
+
 test "a key reaches the main track, and comes from groups and returns" {
     // The kick plays into a group, sends to a return, and the compressor is on the main track.
     for key in 0..3u64 {
@@ -142,6 +153,30 @@ test "the ducker keeps to the beat it is heard with, after a late effect and aro
         assert near(l[beat + late - 1], 0.5) && l[beat + late] < 0.49 && near(l[beat + late + 30], 0.1)
     }
     for block in [7u64, 64, 4096] { assert ducked_loop(block) == l }
+}
+
+priv fn stepped_loop(block: u64) -> Vec<f32> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.STEP_FX)])
+    // Steps of a beat, 1000 frames each, the first half of every second one sounds. The loop goes from 500 to 3250.
+    words[1] = 480.0
+    words[4] = 1.0
+    words[5] = 500.0 / RATE
+    words[6] = 3250.0 / RATE
+    // One clip, two devices, and the settings of the limiter lie before them.
+    let first = 20 + 6 * 3 + catalog.param_count(catalog.LIMITER).to_u64()
+    for (index, value) in [(catalog.STEP_LENGTH, 3.0f64), (catalog.STEP_ATTACK, 0.0), (catalog.STEP_HOLD, 50.0), (catalog.STEP_RELEASE, 0.0)] { words[first + index.to_u64()] = value }
+    render(mut duck_engine(words), 7000, block).0
+}
+
+test "the step effect keeps to the beat it is heard with, after a late effect and around a loop" {
+    let l = stepped_loop(128)
+    let late = limiter_delay()
+    // The step at beat 2, then the loop goes round at frame 3250, and beat 2 comes again 1500 frames later.
+    for at in [2000u64, 4750] {
+        assert silent(l[at + late - 200..at + late]) && l[at + late] > 0.0 && near(l[at + late + 100], 0.5) && near(l[at + late + 499], 0.5)
+        assert silent(l[at + late + 600..at + late + 900])
+    }
+    for block in [7u64, 64, 4096] { assert stepped_loop(block) == l }
 }
 
 /// A synth of noise on track 1 with a vocoder, and a tone from frame 1000 to 4000 on track 0 that cannot be heard. A limiter

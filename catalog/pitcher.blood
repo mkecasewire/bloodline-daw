@@ -1,0 +1,122 @@
+/// Pitch and harmony: its settings in saved order, its scales and the sounds to start from.
+namespace catalog
+
+/// How far each voice moves, in semitones. Used while `PITCHER_IN_KEY` is off.
+pub const PITCHER_VOICE_1: u64 = 0
+/// Level of the first voice.
+pub const PITCHER_LEVEL_1: u64 = 1
+/// The second voice, in semitones.
+pub const PITCHER_VOICE_2: u64 = 2
+/// Level of the second voice.
+pub const PITCHER_LEVEL_2: u64 = 3
+/// Moves the voices by steps of the scale, for one note at a time.
+pub const PITCHER_IN_KEY: u64 = 4
+/// How far the first voice moves in key, in steps of the scale.
+pub const PITCHER_STEPS_1: u64 = 5
+/// The same for the second voice.
+pub const PITCHER_STEPS_2: u64 = 6
+/// The first note of the scale, C = 0.
+pub const PITCHER_KEY: u64 = 7
+/// A place in `PITCHER_SCALES`.
+pub const PITCHER_SCALE: u64 = 8
+/// Keeps the formants where they are, for one note at a time.
+pub const PITCHER_NATURAL: u64 = 9
+/// Level of two more copies of each voice that wander a little.
+pub const PITCHER_DOUBLE: u64 = 10
+/// 0 has little delay, for playing and singing. 1 takes longer pieces, for chords and deep notes. It decides how late the effect is, so it cannot move while the song plays.
+pub const PITCHER_WAY: u64 = 11
+/// Fine tuning in cents.
+pub const PITCHER_FINE_1: u64 = 12
+/// Fine tuning of the second voice.
+pub const PITCHER_FINE_2: u64 = 13
+/// Place of the first voice between left and right.
+pub const PITCHER_PAN_1: u64 = 14
+/// Place of the second voice.
+pub const PITCHER_PAN_2: u64 = 15
+/// How much later than the original the first voice sounds.
+pub const PITCHER_DELAY_1: u64 = 16
+/// The same for the second voice.
+pub const PITCHER_DELAY_2: u64 = 17
+/// The original at 0, the voices alone at 100.
+pub const PITCHER_MIX: u64 = 18
+/// Number of parameters.
+pub const PITCHER_PARAMS: u64 = 19
+
+/// Names of the scales and their notes above the first one, as bits. The order is that of the keys of a song.
+pub const PITCHER_SCALES: [(str, u32); 12] = [
+    ("Major", 0b101010110101), ("Minor", 0b010110101101), ("Harmonic minor", 0b100110101101), ("Melodic minor", 0b101010101101)
+    ("Dorian", 0b011010101101), ("Phrygian", 0b010110101011), ("Lydian", 0b101011010101), ("Mixolydian", 0b011010110101)
+    ("Locrian", 0b010101101011), ("Major pentatonic", 0b001010010101), ("Minor pentatonic", 0b010010101001), ("Blues", 0b010011101001)
+]
+
+/// One setting in saved order.
+pub fn pitcher_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        PITCHER_VOICE_1 => .Some(Param { name: "Voice 1", unit: "st", min: -24.0, max: 24.0, default: -12.0, whole: true })
+        PITCHER_LEVEL_1 => .Some(knob("Level 1", "%", 0.0, 100.0, 100.0))
+        PITCHER_VOICE_2 => .Some(Param { name: "Voice 2", unit: "st", min: -24.0, max: 24.0, default: 7.0, whole: true })
+        PITCHER_LEVEL_2 => .Some(knob("Level 2", "%", 0.0, 100.0, 0.0))
+        PITCHER_IN_KEY => .Some(choice("In key", 1.0, 0.0))
+        PITCHER_STEPS_1 => .Some(Param { name: "Steps 1", unit: "", min: -14.0, max: 14.0, default: 2.0, whole: true })
+        PITCHER_STEPS_2 => .Some(Param { name: "Steps 2", unit: "", min: -14.0, max: 14.0, default: 4.0, whole: true })
+        PITCHER_KEY => .Some(choice("Key", 11.0, 0.0))
+        PITCHER_SCALE => .Some(choice("Scale", 11.0, 0.0))
+        PITCHER_NATURAL => .Some(choice("Keep natural", 1.0, 0.0))
+        PITCHER_DOUBLE => .Some(knob("Double", "%", 0.0, 100.0, 0.0))
+        PITCHER_WAY => .Some(choice("Smooth", 1.0, 0.0))
+        PITCHER_FINE_1 => .Some(knob("Fine 1", "cents", -100.0, 100.0, 0.0))
+        PITCHER_FINE_2 => .Some(knob("Fine 2", "cents", -100.0, 100.0, 0.0))
+        PITCHER_PAN_1 => .Some(knob("Pan 1", "%", -100.0, 100.0, 0.0))
+        PITCHER_PAN_2 => .Some(knob("Pan 2", "%", -100.0, 100.0, 0.0))
+        PITCHER_DELAY_1 => .Some(knob("Delay 1", "ms", 0.0, 100.0, 0.0))
+        PITCHER_DELAY_2 => .Some(knob("Delay 2", "ms", 0.0, 100.0, 0.0))
+        PITCHER_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+/// Whether a setting decides how late an effect is. The engine then makes it anew, and nothing can move the setting.
+pub fn sets_delay(kind: u32, index: u32) -> bool { (kind == PITCHER && index.to_u64() == PITCHER_WAY) || (kind == LIVE_CLEAN && index == CLEAN_QUICK) }
+
+priv fn on_scale(scale: u32, tonic: i64, note: i64) -> bool {
+    let above = (note - tonic) % 12
+    (PITCHER_SCALES[scale.to_u64()].1 >> (if above < 0 { above + 12 } else { above }).to_u32()) & 1 == 1
+}
+
+/// The note of the scale nearest to a pitch in semitones, the lower one if two are as near.
+pub fn scale_note_near(scale: u32, tonic: u32, pitch: f64) -> i64 {
+    let below = std.f64.floor(pitch).to_i64()
+    while !on_scale(scale, tonic.to_i64(), below) { below -= 1 }
+    let above = std.f64.floor(pitch).to_i64() + 1
+    while !on_scale(scale, tonic.to_i64(), above) { above += 1 }
+    if above.to_f64() - pitch < pitch - below.to_f64() { above } else { below }
+}
+
+/// How many semitones lie between a note of the scale and the one so many steps away, at most two octaves.
+pub fn scale_steps(scale: u32, tonic: u32, note: i64, steps: i64) -> i64 {
+    let to = note
+    let left = steps
+    let way: i64 = if steps < 0 { -1 } else { 1 }
+    while left != 0 {
+        to += way
+        if on_scale(scale, tonic.to_i64(), to) { left -= way }
+    }
+    std.num.clamp(to - note, -24, 24)
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct PitchSound {
+    pub name: str
+    pub values: [f64; 19]
+}
+
+/// Six sounds to start from.
+pub const PITCHER_SOUNDS: [PitchSound; 6] = [
+    //                                    voice 1, level, voice 2, level, in key, steps, key, scale, natural, double, way, fine, pan, delay, mix
+    PitchSound { name: "Bass an octave down", values: [-12.0, 100.0, 7.0, 0.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 45.0] }
+    PitchSound { name: "Twelve strings", values: [12.0, 60.0, 0.0, 60.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, -7.0, 35.0, -35.0, 9.0, 16.0, 40.0] }
+    PitchSound { name: "Third and fifth above a voice", values: [4.0, 80.0, 7.0, 65.0, 1.0, 2.0, 4.0, 0.0, 0.0, 1.0, 0.0, 0.0, 4.0, -5.0, -45.0, 45.0, 14.0, 22.0, 45.0] }
+    PitchSound { name: "One voice sounds like three", values: [0.0, 40.0, 0.0, 0.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 100.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0] }
+    PitchSound { name: "Wide doubles for guitars", values: [0.0, 80.0, 0.0, 80.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.0, -9.0, -100.0, 100.0, 12.0, 19.0, 50.0] }
+    PitchSound { name: "Deep dark voice", values: [-7.0, 100.0, -12.0, 40.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0] }
+]

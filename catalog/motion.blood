@@ -33,6 +33,8 @@ pub struct Slider {
     pub log: bool
     /// It moves with the square root of the value, as for a level.
     pub root: bool = false
+    /// As in `Param.split`.
+    pub split: f64 = 0.0
 }
 
 /// Where 0 dB lies on the slider of a level.
@@ -45,7 +47,12 @@ pub const PAN_SLIDER: Slider = Slider { min: -1.0, max: 1.0, whole: false, log: 
 pub fn Param.slider(p: Param) -> Slider {
     let log = !p.whole && p.min >= 0.0 && p.unit != "bits"
         && (p.unit == "Hz" || p.unit == "ms" || p.unit == "s" || (p.min > 0.0 && p.max / p.min >= 20.0))
-    Slider { min: p.min, max: p.max, whole: p.whole, log }
+    Slider { min: p.min, max: p.max, whole: p.whole, log, split: p.split }
+}
+
+/// The part of the slider in which a motion moves this value: all of it, unless the choices have two parts.
+pub fn Slider.part(s: Slider, value: f64) -> Slider {
+    if s.split == 0.0 { s } else if value <= s.split { Slider { max: s.split, split: 0.0, ..s } } else { Slider { min: s.split + 1.0, split: 0.0, ..s } }
 }
 
 priv fn log_floor(s: Slider) -> f64 { if s.min > 0.0 { s.min } else { s.max / 1000.0 } }
@@ -173,10 +180,15 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
             || param == SYNTH_LFO_RATE || param == SYNTH_LFO_PITCH || param == SYNTH_LFO_FILTER || param == SYNTH_LEVEL
         SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL || param == SAMPLER_CUTOFF || param == SAMPLER_RESONANCE
             || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
+        ADDITIVE => param <= ADDITIVE_DAMP || param == ADDITIVE_LEVEL
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
         WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
+        PHASEBEND => (param >= PHASE_BEND_A && param <= PHASE_RATE) || param == PHASE_LEVEL
+        REEDBOX => (param >= REEDBOX_BEATING && param <= REEDBOX_SHAKE) || param == REEDBOX_HANDS || param == REEDBOX_DIP || param == REEDBOX_LEVEL
+        WINDS => (param >= WINDS_BREATH && param <= WINDS_VIBRATO) || param == WINDS_LEVEL
+        CHIP => param == CHIP_LEVEL || param == CHIP_VIBRATO || param == CHIP_VIBRATO_SPEED
         _ => false
     }
 }

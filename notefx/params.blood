@@ -4,7 +4,7 @@ namespace notefx
 
 /// The effects. Whoever saves them in a project gives them numbers.
 @derive(Copy, Eq, Show)
-pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random }
+pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random, Pass, Human, Pattern, Rhythm, FollowChords }
 
 /// The effect with a number of `catalog`.
 pub fn kind_of(code: u32) -> Option<Kind> { if KINDS.find_index({ k => k.code() == code }) is .Some(i) { .Some(KINDS[i]) } else { .None } }
@@ -20,11 +20,16 @@ pub fn Kind.code(kind: Kind) -> u32 {
         .Length => catalog.NOTE_LENGTH
         .Range => catalog.NOTE_PITCH
         .Random => catalog.NOTE_RANDOM
+        .Pass => catalog.NOTE_PASS
+        .Human => catalog.NOTE_HUMAN
+        .Pattern => catalog.NOTE_PATTERN
+        .Rhythm => catalog.NOTE_RHYTHM
+        .FollowChords => catalog.NOTE_FOLLOW_CHORDS
     }
 }
 
 /// Every kind, in menu order.
-pub const KINDS: [Kind; 8] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random]
+pub const KINDS: [Kind; 13] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pattern, .Human, .Pass, .Rhythm, .FollowChords]
 
 /// 0 up, 1 down, 2 up and down, 3 as played, 4 random, 5 down and up, 6 from the outside in, 7 from the inside out, 8 all at once.
 pub const ARP_ORDER: u32 = 0
@@ -157,8 +162,16 @@ pub fn Kind.name(kind: Kind) -> str {
         .Length => "Note length"
         .Range => "Range and transpose"
         .Random => "Random pitch"
+        .Pass => "Which notes"
+        .Human => "Human touch"
+        .Pattern => "Step pattern"
+        .Rhythm => "Rhythm"
+        .FollowChords => "Follow the chords"
     }
 }
+
+// The fastest song, in beats per minute.
+priv const FASTEST: f64 = 400.0
 
 /// The settings of an effect in index order.
 pub fn Kind.params(kind: Kind) -> Vec<catalog.Param> { catalog.params(kind.code()) }
@@ -168,6 +181,8 @@ pub fn Kind.tail(kind: Kind, values: [f64]) -> f64 {
     match kind {
         .Echo => values[ECHO_REPEATS.to_u64()] * step_beats(values[ECHO_STEP.to_u64()], values[ECHO_FEEL.to_u64()])
         .Length => values[LENGTH_BEATS.to_u64()]
+        .Human => (values[catalog.HUMAN_STRUM.to_u64()] + values[catalog.HUMAN_LATE.to_u64()]) * FASTEST / 60_000.0
+            + if values[catalog.HUMAN_LENGTH.to_u64()] > 0.0 { LONGER } else { 0.0 }
         _ => 0.0
     }
 }

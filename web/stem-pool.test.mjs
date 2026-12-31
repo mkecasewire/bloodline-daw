@@ -196,3 +196,139 @@ test('jobs keep to the room and to the memory, and a large one runs alone', asyn
   await Promise.all([1, 1, 1].map(job))
   assert.ok(seen.every((x) => x.running === 1))
 })
+
+function makeMemoryScratch({ failAfterBytes = Infinity } = {}) {
+  const files = new Map()
+  let used = 0
+  let discarded = false
+  return {
+    files,
+    get used() { return used },
+    get discarded() { return discarded },
+    spec: (i) => ({
+      async open() {
+        const chunks = []
+        let size = 0
+        return {
+          async write(bytes) {
+            if (used + bytes.byteLength > failAfterBytes) {
+              const err = new Error('Quota exceeded')
+              err.name = 'QuotaExceededError'
+              throw err
+            }
+            const copy = bytes.slice()
+            chunks.push(copy)
+            size += copy.byteLength
+            used += copy.byteLength
+          },
+          async finish() {
+            const merged = new Uint8Array(size)
+            let at = 0
+            for (const c of chunks) {
+              merged.set(c, at)
+              at += c.byteLength
+            }
+            chunks.length = 0
+            files.set(i, merged)
+          },
+          async discard() {
+            used -= size
+            size = 0
+            chunks.length = 0
+            files.delete(i)
+          },
+        }
+      },
+    }),
+    async openRead(i) {
+      const buf = files.get(i)
+      if (!buf) return null
+      return {
+        size: buf.byteLength,
+        async read(offset, length) {
+          return buf.subarray(offset, offset + length)
+        },
+        async close() {},
+      }
+    },
+    async remove(i) {
+      const buf = files.get(i)
+      if (buf) used -= buf.byteLength
+      files.delete(i)
+    },
+    async discard() {
+      discarded = true
+      files.clear()
+      used = 0
+    },
+  }
+}
+
+test('one-pass scratch caching renders each stem once and matches 24-bit and 32-bit output byte for byte', async () => {
+  const song = await kept(3)
+  for (const [bits, range] of [[24, 'song'], [32, 'song'], [24, [0.5, 2.5]]]) {
+    const scratch = makeMemoryScratch()
+    const want = await bytes(await exportStems({ ...song, range, bits, scratch: null }))
+    const got = await bytes(await exportStems({ ...song, range, bits, scratch }))
+    assert.ok(want.equals(got), `${bits}-bit ${String(range)}`)
+    assert.equal(scratch.files.size, 0, 'all scratch files removed after export')
+    assert.equal(scratch.discarded, true)
+  }
+})
+
+test('a full disk in the middle falls back to two passes, matches byte for byte and leaves nothing behind', async () => {
+  const song = await demo()
+  const want = await bytes(await exportStems({ ...song, range: [14, 18], bits: 24, scratch: null }))
+  const scratch = makeMemoryScratch({ failAfterBytes: 128 * 1024 })
+  const got = await bytes(await exportStems({ ...song, range: [14, 18], bits: 24, scratch }))
+  assert.ok(want.equals(got))
+  assert.equal(scratch.files.size, 0)
+  assert.equal(scratch.discarded, true)
+})
+
+test('stopping in the middle leaves nothing in scratch storage', async () => {
+  const song = await kept(55)
+  const scratch = makeMemoryScratch()
+  const stop = new AbortController()
+  const work = exportStems({ ...song, range: [0.5, 2.5], bits: 24, scratch }, (x) => {
+    if (x >= 0.3) stop.abort()
+  }, stop.signal)
+  await assert.rejects(work, { name: 'AbortError' })
+  assert.equal(scratch.files.size, 0)
+  assert.equal(scratch.discarded, true)
+})
+
+test('a worker that hangs without an error is noticed, stopped and named', async () => {
+  const warnings = []
+  const warn = console.warn
+  console.warn = (...args) => warnings.push(args)
+  let terminated = 0
+  let calls = 0
+  try {
+    const song = await demo()
+    const want = await bytes(await exportStems({ ...song, range: [14, 15], bits: 24, scratch: null }))
+    const got = await bytes(await exportStems({
+      ...song,
+      range: [14, 15],
+      bits: 24,
+      scratch: null,
+      room: () => 2,
+      budget: 2 ** 30,
+      workerTimeoutMs: 40,
+      start: () => {
+        if (calls++ === 0) {
+          return {
+            postMessage() {},
+            terminate() { terminated++ },
+          }
+        }
+        return start()
+      },
+    }))
+    assert.ok(want.equals(got))
+    assert.equal(terminated, 1)
+    assert.ok(warnings.some((args) => args.some((a) => String(a).includes('stopped responding'))), warnings.map(String).join('; '))
+  } finally {
+    console.warn = warn
+  }
+})

@@ -7,6 +7,8 @@ part makes the others hard to hear.
 
 ## Balance the tracks
 
+![Drag the volume slider to the right of the piano button on the Drums track.](mixing.png)
+
 In the arrangement, drag the long slider under a track name to change its volume.
 At **0.0 dB** the level stays the same. All the way left is **Off**.
 The short slider pans the sound between speakers. **C** is centre.
@@ -29,6 +31,12 @@ strip to reset the peaks of all, and play the passage again.
 
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
+
+Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
+Dragging a volume, pan, send or header moves all of them together, keeping their distances even if one hits an end.
+A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
+Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
+**Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
 ## See more of the mixer
 
@@ -85,6 +93,29 @@ the same timing. The mixer shows a delay beside where the track goes.
 Your microphone does not wait for these delays. An instrument that you play
 by hand does wait when another track is earlier, so set delays after recording.
 
+## Keep a voice at one level
+
+A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
+sounds less squeezed than a hard compressor.
+
+1. Select the clips of the voice and choose **Even out…** under **Sound** in the right-click menu. For all clips of a track use
+   the same entry in the track menu.
+2. The new line shows over the clips. Slide until it looks right: **Closeness** is how much of the difference goes away,
+   **New level every** is how long a part of a long phrase may be, and **At most** limits every step.
+3. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It listens to whole phrases, not to single syllables. Pauses, breaths and noise between phrases are never raised. The panel says
+how far the phrases are apart now and after. A line can raise a phrase by 6 dB and no more.
+
+**Above the other tracks** plays the song through silently and holds the voice at one distance from the rest, so that it grows with
+the chorus. It starts with the distance the voice usually has.
+
+If a clip already has a [level line](arrangement.md), choose **Replace the line** or **Keep it, add this**. What comes out is an
+ordinary level line: drag its points to change it. A line holds 32 points, so a long take is cut in some of its pauses. You
+hear no difference there.
+
+Put compressors and other effects after it as usual: they get an even voice and have less to do.
+
 ## Put a track in a room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
@@ -104,15 +135,40 @@ While you play, the old room continues until the next one is ready. Longer recor
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
 
-## Let the kick duck the bass
+## Pick a response
+
+- **Wood Cabin** gives a close guitar a little warmth.
+- **Tile Bath** lets a handclap bounce off hard walls.
+- **Curtain Booth** gives a spoken voice a space without a long ring.
+- **Stairway** sends footsteps up a tall shaft.
+- **Church** lets a choir hang in the air between phrases.
+- **Small Hall** brings a string quartet together.
+- **Middle Hall** places a band a few rows away.
+- **Grand Hall** gives an orchestra space for a big ending.
+- **Pine Forest** scatters a shout among faraway trees.
+- **Rail Tunnel** sends a drum hit far down the tracks.
+- **Bright Plate** adds shine to a lead vocal.
+- **Dark Plate** gives a sharp snare more body.
+- **Short Spring** adds a quick splash to picked notes.
+- **Long Spring** makes slow guitar chords ripple into each other.
+- **Gated Kit** gives drums a big tail that stops short.
+- **Reverse** swells up after a hit, so place the hit ahead of the beat.
+- **Table Radio** puts a voice through a small boxy speaker.
+- **Telephone** narrows a reply to the sound of a call.
+- **Brick Cellar** makes a bass drum rumble under a band.
+- **Glass Atrium** makes bells sparkle high overhead.
+
+## Let the kick duck the bass (sidechain)
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
 
 - **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
-  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  under **Sidechain**, at the top right of the panel. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
   **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
-  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
-  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Sidechain high cut** to about
+  120 Hz so that only the kick counts. **Listen to sidechain** plays what the compressor follows. Turn it off afterwards.
+  With **No track** the compressor goes by the sound of its own track. A plugin with a second input has the
+  [same field](plugins.md).
 - **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
@@ -144,6 +200,19 @@ In the mixer, the strip itself lists the effects:
 - The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
   strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
 
+## Start from a ready chain
+
+A good vocal sound is several effects in the right order. Open **FX** on a track, a group or Main and click **Chains**. Below
+your own chains are the ready ones, in groups: voice, drums, bass, guitar, keys, special ones such as an old tape or a
+telephone, and careful ones for Main. A line under each name says what it does. Click one to put it on the track.
+
+If the track has effects already, choose **Put behind** to add the new ones after them, or **Replace them** to take the old ones
+out. Effects on notes, such as an arpeggiator, stay either way. One **Undo** takes everything back.
+
+The chains expect a recording of usual loudness. If one does too much, raise **Threshold** of its compressor. If it does too little,
+lower it. All of its effects are ordinary ones that you can change, move or remove. To keep
+what you made of it, choose **Save chain…** in the same list.
+
 ## Use an effect on another track
 
 Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
@@ -156,6 +225,20 @@ To take several, hold **Ctrl** and click their names, or **Shift** to select all
 Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
+
+## Start from ready settings
+
+Every built-in effect but **Room** has settings to start from, and so do the effects on notes. Open the effect and click the
+button at the right above its controls: it says **Default** until you choose something. The names say what each is for, such as **Even out a
+voice** for the compressor, **Drums: live room** for the reverb or **Slapback** for the delay. **Undo** brings back what you
+had. After a change of your own the button says **Modified**.
+
+- They are a start. How far **Threshold** should go depends on how loud your track is, so adjust that first.
+- Settings that you save with **Save sound…** stand first in the list.
+- **Eighths**, **Dotted eighth** and the other named echoes fit the tempo at the start of the song. Choose them again after you
+  change the tempo.
+- **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
+- **For a return** plays only the room, for a reverb that several tracks share.
 
 ## Compare two settings
 
@@ -189,13 +272,19 @@ name if you want it. Any other change ends comparing too, and your song is as be
 
 Play the song and open an effect. The line above its controls shows what it does to the sound:
 
-- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus** or **Duck to the
-  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus**, **Glue** or
+  **Duck to the beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
 - **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
   quieter the effect makes the sound.
 - **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
   and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
   for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+At the right of every effect a meter moves with the sound. **In** and **Out** are the sound before and after the effect; the white
+marks are the loudest of the last three seconds. Effects that turn the sound down also have **Cut**, which grows from the top. Where
+there is room you see the last three seconds as well: grey is before, the line is after, and blue is what was turned down. The red
+line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In a narrow
+window only the bars are left, and an effect with many columns of settings leaves them out too.
 
 **Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
 move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
@@ -226,19 +315,82 @@ In a narrow window some of the numbers are left out.
 | **Amp** | Play a guitar or bass through an amplifier and a speaker. |
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
+| **Step effect** | Draw a pattern of steps that chops the sound, or moves its filter, side, pitch or echo. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Echo** | Tape-style stereo echo with ping-pong, age, ducking, blur, reverse and freeze. |
+| **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
+| **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Live tuning** | Correct the pitch of one voice, also while you sing. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Noise remover** | Take steady noise and hum out of a voice or a guitar while it plays or while you record. |
+| **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
+| **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
+| **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
+| **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
+| **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
+
+**Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
+**Release** on **Adaptive** it lets go quickly after a single hit and slowly after a long loud part. **At most** limits how far it
+goes. Raise **Less bass** if the kick pulls everything else down: it then hears less of what is below that frequency, but the bass
+itself stays. **Mid/side** treats the middle and the sides apart. **Colour** adds overtones while it turns down. It can follow
+another track, like the **Compressor**.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Make a sound speak
+
+**Vowels** gives a sound the resonances of a mouth. It needs something to work on: a bright synth, a distorted guitar or a
+noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a dull sound.
+
+- With **Movement** on **By hand**, drag **Vowel** from U through O, A and E to I, or draw its automation.
+- **In time** goes from the vowel in **From** to the one in **To** and back once in every **Time**. From I to O says "yoy".
+  **Path** makes it go one way only, or jump.
+- **By loudness** opens the mouth with each hit. A sound that reaches **Loud at** arrives at **To**. One that is 24 dB quieter stays
+  at **From**.
+
+**Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
+clearer and more electric. If it is too much, turn down **Mix**.
+
+## Take the whistle out of a sound
+
+**Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
+
+1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
+   Then switch it off.
+3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
+4. **Works from** and **Works up to** leave the rest of the sound alone. **Lows**, **Mids** and **Highs** give more or less of the strength
+   below 1.5 kHz, between, and above 6 kHz.
+5. If something wider should count too, raise **Widest peak**. **Attack** and **Release** set how fast it comes and goes.
+
+Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
+The song stays in time, but switch it off while you play or sing through the track.
+
+## Correct a voice while singing
+
+1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+   **Use …** goes back to the key of the song.
+2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
+3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
+4. Turn up **Keep vibrato** to keep the singer's own movement around each note. Turn up **Leave alone**
+   to touch only what is further off than that. **Amount** sets how much of the way it goes.
+5. **Formants** makes the voice smaller or larger without changing the notes.
+
+Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
+It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
+9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
+To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
 
 ## Distort a part of the sound
 
@@ -329,12 +481,61 @@ sounds, such as **Guitar into a pad**.
 
 The same song always gives the same cloud, also in an export. Raise **Mix** to 100 on a return.
 
+## Draw a pattern with Step effect
+
+Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under **Choose sound**. Then make it your own.
+
+- Drag across the upper lane to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
+  The pattern keeps to the bars of the song, wherever you start.
+- **Attack**, **Hold** and **Release** follow each other within a step, in percent of its length. With all of it in **Hold** the steps
+  are hard, with a long **Attack** and **Release** they flow. **Depth** lets some of the sound through between them.
+- **Tied** joins a step to the one before, so that both are one long step. **Swing** delays every second one.
+- **Moves** chooses what the lower lane does: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag up or down from its middle.
+  **Range** says how far a full move goes. That is five octaves of cutoff, an octave of pitch, or all the way to one side.
+  Only steps above the middle go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
+- With the keyboard, **Left** and **Right** go from step to step and **Up** and **Down** change one, with **Shift** a little at a time.
+  Double-click a step to type its value, or right-click it to automate it.
+
+**Pitch** suits single notes and short chords best. When it goes up, the sound of a step begins up to 40 milliseconds late.
+
+## Make a sound wide
+
+**Width** works on mono tracks too. What it adds cancels out in mono, so a phone plays the sound as it was.
+
+1. Add **Width** from **Space and voice** and choose a starting point such as **Mono synth or guitar** or **Backing voices**.
+2. Turn up one of the four ways, or mix them. **Wide by phase** is the least noticed. **Wide by pitch** shimmers like two players.
+   **Wide by time** sounds like a room, and **Wide by tone** gives each side a tone of its own.
+3. **Middle below** keeps the bass in the middle. Raise **Widen above** to spread only the highs.
+4. **Turn** moves the whole picture to the left or right.
+5. Look at **Mono loses** at the top of the panel. It says how much quieter the sound is on one speaker than on two. Around 3 dB is common for a wide
+   sound. If it is much more, turn up **Narrow if too wide**, which turns the sides down whenever they are louder than the middle.
+
+**Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
+
+## Hold and blur a sound
+
+**Freeze and blur** takes the sound apart into its frequencies. Until you change a setting you hear no difference.
+
+- Turn **Freeze** on to hold the moment that you hear, for as long as you like. **Fade** sets how long the way there and
+  back takes. Turn it off and on again to go over to another moment. In silence it waits for the next sound. Automate the
+  switch to catch the same moment each time.
+- **Blur** lets every frequency linger for up to 10 seconds, like a reverb without a room. **Smear** spreads each tone over
+  its neighbours until it is only breath.
+- **Tones to keep** plays only the **Strongest** tones of each moment, or **The rest** without them. **Strongest tones**
+  says how many that are.
+- **Gate** silences each frequency that is quieter than this, such as hiss between the notes.
+- **Shift** moves all frequencies by the same number of hertz, which sounds metallic. **Stretch** multiplies them.
+- A longer **Window** tells tones apart better, and a shorter one keeps hits crisper. A new window lets go of a held moment.
+
+The effect needs a moment to listen ahead: about a fifth of a second. Bloodline makes all other tracks wait, so the song
+stays in time, but you hear changes and what you play by hand that much later. While you record, you can leave such effects out.
+
 ## Make a synth speak
 
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
 
 1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
-2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Sidechain**.
    Until you do, the synth plays unchanged.
 3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
    fader down.
@@ -344,6 +545,43 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Add an octave, a harmony or doubles
+
+**Pitch and harmony** puts two voices at other pitches beside the sound.
+
+1. Open the **Effects** panel of the track, choose **+ Add**, then **Pitch and harmony** under **Space and voice**.
+2. Pick a starting point with **Choose sound**, such as **Bass an octave down** or **Wide doubles for guitars**.
+3. Set **Voice 1** and **Voice 2** in semitones, and how loud each one is. **Mix** blends them with the original.
+
+For a harmony that fits the melody, turn on **In key**. The voices then move by steps of the scale: **Steps 1** at 2 is a
+third above, at -2 a third below. The effect starts in the key of the song. If that changes later, press **Use the song’s key**.
+In key needs one note at a time, such as a singer, a bass or a lead.
+
+- **Keep natural** keeps the character of a voice when its pitch changes. It also needs one note at a time.
+- **Double** adds copies that wander a little, so that one singer sounds like several.
+- **Smooth** suits chords and deep notes. Turned off, the effect delays the sound less, which helps while you play or sing.
+  Other tracks wait for the effect, so the song stays in time either way.
+
+Each voice also has fine tuning in cents, a place between left and right, and up to 100 ms of delay. Automation can move
+everything but **Smooth**.
+
+## Let drums and noise sing
+
+**Resonators** are six strings, tubes, plates or bars that ring with whatever you play into them. A drum loop then rings
+in the chord of the song, and noise becomes a melody.
+
+1. Add **Resonators** to a drum track and choose **Drums that ring in a chord** from its sounds.
+2. If the song has a key, a new effect begins in it. After choosing another sound, click **Use** with the name of the key.
+   Or set **Root** and **Chord** yourself. **Spread** moves the upper three notes one, two or three octaves up.
+3. **Decay** sets how long the notes ring, and **Mix** how much of the drums is left. **Brightness** and **Struck at** change
+   the tone. A thing struck near its end sounds thin and bright, and in the middle hollow and dark.
+
+Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
+**Chord** to give each its own **Note**. They begin with the notes of the chord.
+
+For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
+keeps the ringing below the maximum level when a sound hits the notes exactly.
 
 ## Make drums hit
 
@@ -360,6 +598,33 @@ Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choo
 
 **Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
 level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
+
+## Make it sound old
+
+1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole loop.
+2. Choose the **Kind**: studio tape, cassette, vinyl, old radio or cheap sampler. Each bends, hisses and fails in its own way.
+3. Turn **Wear** to make all of it weaker or stronger together. At 100% each fault is as strong as its own setting says.
+
+**Wow** is a slow drift of the pitch and **Flutter** a quick one; 100 cents are a semitone. **Crackle**, **Hiss** and
+**Hum** are heard only while the track plays. Turn **Noise follows** off to let them go on through the rests until you stop.
+The noise is the same in every export, and each track has its own.
+
+To stop the track like a record, turn **Stop** on. **Stop time** sets how long that takes. Turn it off and the track gets up to
+speed again, then crosses over to where the song is now. Draw **Stop** as automation to do it at the same place every time. Keep **Mix** at
+100% for this, or the plain sound plays on.
+
+## Hear a bass on small speakers
+
+Small speakers cannot play a deep bass, and an equaliser cannot turn up treble that was never recorded.
+**Bass and air** makes new overtones from what is there. The track stays as loud as it was, so compare it
+freely with the effect off.
+
+1. Add **Bass and air** and choose **Bass on small speakers** from its sounds.
+2. Turn on **Listen** to hear only what is added. Turn **Bass overtones** until the tune of the bass is clear.
+3. Turn **Listen** off again.
+
+**Octave below** puts a new tone under a kick that is thin. **Air** adds overtones above **Air above**.
+A higher **Edge** makes them sharper. **Spare S sounds** holds the air back where a voice hisses.
 
 ## Play through an amp
 
@@ -480,6 +745,16 @@ red bar marks where both are loud, and the text names the frequencies. Turn one 
 gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
 and another song starts in stereo.
 
+## Find clashes
+
+Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
+lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
+
+Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your solos.
+**Ducker** uses the first track to turn down the second. **Dynamic EQ** reduces the band they share.
+You can also try **EQ cut**,
+**Pan apart** or **Up an octave**. Undo takes back one change at a time. After each change, Bloodline measures again and reports whether it helped.
+
 ## Check the mix
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
@@ -489,12 +764,29 @@ that gets lost in mono. Each line says what you can try.
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
 
+## Compare with a finished song
+
+Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
+Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
+The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.
+
+- Choose **Bass**, **Middle** or **Highs** to hear the same part of the sound on both sides.
+  **Full sound** brings back the other frequencies.
+- While listening to the reference, press **Mark start**, then **Mark end**. Turn on **Loop marks**
+  to repeat that passage. The marks stay with the reference in this browser.
+- **Match a song…** uses the whole reference as the goal for the settings below.
+- **End comparison** returns to the unfiltered mix. **Remove** forgets the selected reference.
+
+Only one reference is decoded at a time. The files and marks stay out of the project. Switching and
+filtering change only what you hear. Recordings and exports never contain the reference.
+
 ## Match a song
 
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
-computer. The song file is only measured on your computer and is never stored or added to
-the project. Choose an **Amount** and press **Start** to see what differs in plain words
+computer. A file opened directly in **Match a song…** is only measured on your computer.
+It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
 and the suggested settings for an equaliser, a compressor and a limiter.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.

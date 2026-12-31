@@ -181,7 +181,7 @@ priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
     r.filter = filter_for(r.speed)
     if tone == 0 { return }
     let octaves = v.now(catalog.SAMPLER_CUTOFF) + r.sweep.level * v.now(catalog.SAMPLER_FILTER_AMOUNT)
-        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
+        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY) + n.brighter(v)
     let hz = audio.fast_exp2(octaves.to_f32())
     // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
     let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())
@@ -219,6 +219,19 @@ fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
         s.readers[i] = move r
         v.leave()
     }
+}
+
+/// Where each voice is in a recording of `frames`, from 0 to 1. Writes them if `out` holds them and returns how many there are.
+fn Sampler.heads(s: Sampler, notes: Notes, frames: u64, mut out: [f32]) -> u64 {
+    let count: u64 = 0
+    for i in 0..s.readers.len() {
+        if !notes.slots[i].used { continue }
+        let .Some(at) = s.readers[i].at else { continue }
+        let place = std.f64.clamp(at / frames.to_f64(), 0.0, 1.0)
+        if count < out.len() { out[count] = (if s.readers[i].part.backwards { 1.0 - place } else { place }).to_f32() }
+        count += 1
+    }
+    count
 }
 
 /// Adds `left.len()` frames, which begin `at` frames into the current tick.

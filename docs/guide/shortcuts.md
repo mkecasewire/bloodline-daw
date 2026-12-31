@@ -6,13 +6,15 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 and **Option** for Alt. Finish typing or click outside the file filter first.
 Some keys change with the panel or control you're using.
 
+![The question mark between Mixer and the gear opens the shortcut list.](shortcuts.png)
+
 ## Change the keys
 
 Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" with **Ctrl+K**.
 
 1. Type part of a command's name, or the keys you want to look up.
 2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
-3. If another command has those keys, the page names it. **Use here instead** takes them from it.
+3. If another command has those keys, the page names it. Click **Use … here instead** to move them, or **Leave it** to cancel.
 
 **Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
@@ -82,7 +84,7 @@ act on the selected track. With a mixer strip in focus, use **Left** or
 | W or double-click the song map | Fit the song in the window. |
 | Z | Fit the selected clips or time range. With neither selected, fit the loop. |
 | Shift+Z | Return to the zoom and position you had before pressing Z. |
-| `+` or `-` | Zoom in or out around the start marker, or the playhead during playback. |
+| `+` or `-`, also with Ctrl | Zoom in or out around the start marker, or the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
 | Shift+M | Name the part of the song that begins at the start marker. |
 | Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
@@ -125,6 +127,7 @@ using the letter keys. See [Writing notes](notes.md).
 | Keys | What happens |
 | --- | --- |
 | D or V | Switch to Draw or Select. |
+| P | Draw the pitch of single notes, or stop that. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
 | Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
@@ -225,5 +228,6 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
-| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
+| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
+| Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |
 | Guide search | Enter opens the first match. Esc closes the guide. |

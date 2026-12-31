@@ -3,10 +3,12 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your computer, run **Bloodline Companion** on it. The companion is currently
-built for Windows only.
+plugins installed on your computer, run **Bloodline Companion** on it. The download is currently
+for Windows only.
 
 ## Connect the companion
+
+![Open Preferences and choose Plugins between Files and Controllers.](plugins.png)
 
 1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
@@ -43,6 +45,18 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 - Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
 - A few plugins that macOS does not let the companion load. The Plugins page lists them with the reason.
 
+## Open a song with plugins
+
+When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
+
+- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
+- **Stop** or **Escape** ends the waiting.
+- A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
+- A track that has not changed since last time plays its stored sound, so it need not wait for its plugins.
+
+Without the companion nothing is waited for.
+
 ## Put an effect on a track
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
@@ -51,14 +65,15 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
-   the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
+   the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
+   the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
 
-## Let a plugin listen to another track
+## Let a plugin listen to another track (sidechain)
 
 A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
-panel shows **Listens to**.
+panel shows **Sidechain** at the top right, as our own **Compressor** does.
 
-1. Select the plugin in the chain and click the field beside **Listens to**. Choose the track.
+1. Select the plugin in the chain and click the field beside **Sidechain**. Choose the track.
 2. Choose whether it hears that track **Before its effects** or **After its effects**.
 3. Switch the plugin itself to its external sidechain, in its own window. Each maker calls that something else.
 
@@ -116,5 +131,5 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
-- The companion is currently built for Windows only. On macOS and Linux, songs still play stored
+- There is no download for macOS or Linux yet. On macOS and Linux, songs still play stored
   plugin audio, and **Look again** finds a companion you built yourself.

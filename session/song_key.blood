@@ -1,4 +1,5 @@
-/// The key of the whole song. It is where the places that ask for a key begin; no note depends on it.
+/// The key of the whole song. It is where the places that ask for a key begin; of the notes, only those behind the
+/// effect Follow the chords depend on it.
 namespace session
 
 /// The scales a song can have. Their place here is the number in saved files, so new ones go at the end.
@@ -113,14 +114,14 @@ priv fn tuned_windows(s: Session) -> Vec<TunedWindow> {
 priv fn drum_tracks(p: Project) -> Vec<u32> {
     let ids: Vec<u32> = []
     for t in p.tracks {
-        let machine = t.instrument is .Some(d) && d.kind == catalog.DRUMS
+        let machine = t.instrument is .Some(d) && catalog.is_drums(d.kind)
         let kit = p.tracks.view_of().any({ g => g.id == t.group && names_drums(g.name) })
         if machine || kit || names_drums(t.name) { ids.push(t.id) }
     }
     ids
 }
 
-priv fn names_drums(name: str) -> bool {
+pub fn names_drums(name: str) -> bool {
     let word = ""
     for c in "${std.text.lower(name)} ".chars() {
         if c >= 'a' && c <= 'z' { word.push_char(c); continue }

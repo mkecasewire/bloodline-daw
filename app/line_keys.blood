@@ -65,7 +65,7 @@ priv fn bend_key(name: str, keys: str, move msg: LaneMsg) -> Command {
     Command { name: "Point: $name", keys: keys.clone(), msg: .LaneRange { msg }, reach: .Line, needs: .AutoLane, lanes: true }
 }
 
-/// The keys of a line. `keys_of` says which ones a command has: two at most.
+/// The keys of a line. `keys_of` says which ones a command has.
 pub fn line_keys(keys_of: |Command| -> Vec<str>) -> Vec<LineKey> {
     let out: Vec<LineKey> = []
     let all = line_commands()
@@ -375,7 +375,7 @@ pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
     let top = std.f64.max(0.0, rows[row].y + CLIP_HEAD_H)
     let tall = std.f64.min(h, rows[row].y + rows[row].h - 1.0) - top
-    if to <= from || tall <= 0.0 || rows[row].folded_by.is_some() { return }
+    if to <= from || tall <= 0.0 || rows[row].h == 0.0 { return }
     let here = m.level_point(c)
     v.col_at("level", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         let clear = invisible(mut v)

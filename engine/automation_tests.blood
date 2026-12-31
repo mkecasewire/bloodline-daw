@@ -306,3 +306,98 @@ test "refusing an automation edit leaves the active ramp unchanged" {
     let (a, b) = render(mut reference, 2000, 128)
     assert l == a && r == b
 }
+
+test "lane_value handles constant, edge, 2-point, flat and jump lanes" {
+    let one = [Point { at: 2.0, value: 0.42 }]
+    assert lane_value(one, 0.0) == 0.42
+    assert lane_value(one, 2.0) == 0.42
+    assert lane_value(one, 5.0) == 0.42
+
+    let two = [Point { at: 1.0, value: 0.2 }, Point { at: 3.0, value: 0.8 }]
+    assert lane_value(two, 0.5) == 0.2
+    assert lane_value(two, 1.0) == 0.2
+    assert (lane_value(two, 2.0) - 0.5).abs() < 1.0e-12
+    assert lane_value(two, 3.0) == 0.8
+    assert lane_value(two, 4.0) == 0.8
+
+    let jump = [
+        Point { at: 0.0, value: 0.0 },
+        Point { at: 1.0, value: 0.25 },
+        Point { at: 1.0, value: 0.75 },
+        Point { at: 2.0, value: 0.75 },
+    ]
+    assert (lane_value(jump, 0.5) - 0.125).abs() < 1.0e-12
+    assert lane_value(jump, 1.0) == 0.75
+    assert lane_value(jump, 1.5) == 0.75
+    assert lane_value(jump, 3.0) == 0.75
+}
+
+test "shape handles far-ahead first point, flat segments, slopes and tail" {
+    let pts = [
+        Point { at: 500.0, value: 0.25 },
+        Point { at: 508.0, value: 0.25 },
+        Point { at: 516.0, value: 0.75 },
+    ]
+    // Far ahead of first point (gap >= n)
+    let far = [1.0f32; 16]
+    shape(pts, 0, mut far)
+    for x in far { assert near(x, 0.25) }
+
+    // Crossing before -> flat -> slope -> tail
+    let cross = [1.0f32; 32]
+    shape(pts, 496, mut cross)
+    for i in 0..12u64 { assert near(cross[i], 0.25) }
+    for i in 12..20u64 {
+        let want = (0.25 + 0.5 * (i - 12).to_f64() / 8.0).to_f32()
+        assert near(cross[i], want)
+    }
+    for i in 20..32u64 { assert near(cross[i], 0.75) }
+}
+
+
+// One track whose lanes have a param and points as frame and value.
+priv fn faded_track(lanes: [(f64, Vec<(f64, f64)>)]) -> Vec<f64> {
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    words[17] = lanes.len().to_f64()
+    for (param, points) in lanes {
+        words[18] += points.len().to_f64()
+        words.append_copy([0.0, 0.0, param, points.len().to_f64()])
+    }
+    for (_, points) in lanes { for (frame, value) in points { words.append_copy([frame / RATE, value]) } }
+    words
+}
+
+test "a fade multiplies the volume of a track, whatever moves it, and leaves its pan alone" {
+    let way = [(0.0f64, 1.0f64), (4000.0, 0.0)]
+    // Volume, pan and fade together: half the volume, all to the right.
+    let e = play_automated(faded_track([(0.0, [(0.0, 0.5)]), (1.0, [(0.0, 1.0)]), (3.0, way.to_vec())]))
+    let (l, r) = render(mut e, 5000, 128)
+    assert silent(l[64..]) && silent(r[4096..])
+    for i in [1000u64, 2047, 3000] { assert near(r[i], 0.5 * 0.5 * std.f32.sqrt(2.0) * (1.0 - (i + 1).to_f32() / 4000.0)) }
+    // Alone it is what the same lane of the volume is.
+    let alone = play_automated(faded_track([(3.0, way.to_vec())]))
+    let same = play_automated(volume_curve(way))
+    let (got, _) = render(mut alone, 1000, 128)
+    let (want, _) = render(mut same, 1000, 128)
+    assert got == want
+}
+
+test "a motion around the volume cannot be heard on the silent side" {
+    let words = faded_track([(3.0, [(0.0, 0.0)])])
+    words.append_copy([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0])
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, r) = render(mut e, 8000, 128)
+    assert silent(l) && silent(r)
+}
+
+test "a fade louder than the track, below silence or on the main track is refused" {
+    let e = open()
+    for x in [1.01f64, -0.01] { assert e.set_plan(faded_track([(3.0, [(0.0, x)])])) != PLAN_OK }
+    let main = faded_track([(3.0, [(0.0, 1.0)])])
+    let at = main.len() - 6
+    main[at + 1] = 1.0
+    assert e.set_plan(main) != PLAN_OK
+    assert e.set_plan(faded_track([(4.0, [(0.0, 1.0)])])) != PLAN_OK && e.set_plan(faded_track([(3.0, [(0.0, 1.0)])])) == PLAN_OK
+}

@@ -74,6 +74,8 @@ pub struct OwnSounds {
     /// The sounds marked for a file.
     pub marks: Vec<u32> = []
     pub offer: Option<SoundOffer> = .None
+    /// The group of ready chains that was chosen, after the track it was chosen for.
+    pub group: Option<(u32, u64)> = .None
 }
 
 /// The menus and panels of own sounds.
@@ -86,6 +88,8 @@ pub enum SoundsView {
     All
     /// What is in a file.
     Offer
+    /// Where a ready chain goes on a track that has effects.
+    Ready { index: u32 }
 }
 
 /// What their controls ask for.
@@ -108,6 +112,7 @@ pub enum MySoundMsg {
     ToFile
     FromFile
     Offer { msg: OfferMsg }
+    Ready { msg: ReadyMsg }
 }
 
 // Comparing
@@ -188,7 +193,7 @@ pub fn Model.sound_total(m: Model, x: session.Device) -> u32 { m.own_for(x).len(
 pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
     let own = m.own_for(x)
     if own.find_index({ k => m.holds(x, m.own.book.sounds[k].devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
-    if current_sound(x) is .Some(i) { .Some(own.len().to_u32() + i) } else { .None }
+    if m.start_now(x) is .Some(i) && m.kit_holds(x, i) { .Some(own.len().to_u32() + i) } else { .None }
 }
 
 /// The name of a sound in that list and the message that chooses it.
@@ -208,7 +213,8 @@ pub fn Model.sound_label(m: Model, x: session.Device) -> str {
     }
     for k in m.own_for(x) { if m.holds(x, m.own.book.sounds[k].devices[0]) { return m.own.book.sounds[k].name.clone() } }
     if x.plugin.is_some() { return "Sounds" }
-    if x.params == [p.default for p in catalog.params(x.kind)] { "Default" } else { "Modified" }
+    if x.params == [p.default for p in catalog.params(x.kind)] { return "Default" }
+    if m.start_now(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Modified" }
 }
 
 // Saving
@@ -541,6 +547,7 @@ pub fn Model.on_my_sound(mut m: Model, move msg: MySoundMsg, mut cmds: ui.Cmds<M
         .FromFile => m.ask(SOUND_FILE, 1.0)
         .Mark { id } => if m.own.marks.contains(id) { m.own.marks.retain { x => x != id } } else { m.own.marks.push(id) }
         .Offer { msg: asked } => m.on_offer(asked)
+        .Ready { msg: asked } => m.on_ready(asked)
     }
 }
 
@@ -566,8 +573,9 @@ pub fn sound_commands(mut v: ui.View<Msg>, label: str, chain: bool, w: f64) {
 /// The button of an effect that shows its sound and opens their list.
 pub fn effect_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = m.sound_label(x)
+    let list: Menu = if catalog.preset_count(x.kind) > 0 { .Instrument { menu: .Sounds { first: 0 } } } else { .MySounds { view: .List { chain: false, first: 0 } } }
     group(mut v, "sound") { mut v =>
-        value_button(mut v, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+        value_button(mut v, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: list })
     }
 }
 
@@ -578,6 +586,7 @@ pub fn draw_my_sounds(mut v: ui.View<Msg>, m: Model, view: SoundsView) {
         .Name { chain, id } => draw_sound_name(mut v, m, chain, id)
         .All => draw_all_sounds(mut v, m)
         .Offer => draw_sound_offer(mut v, m)
+        .Ready { index } => ask_ready(mut v, m, index)
     }
 }
 
@@ -592,20 +601,22 @@ priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) 
     if !chain && open.is_empty() { return }
     let sounds = if chain { m.own_chains() } else { [m.own.book.sounds[k].clone() for k in m.own_for(open[0])] }
     let plain = !chain && open[0].plugin.is_none()
-    let end = std.num.min(first + LIST_ROWS, sounds.len())
+    let (w, most) = if chain { (READY_W, OWN_ROWS) } else { (LIST_W, LIST_ROWS) }
+    let end = std.num.min(first + most, sounds.len())
     let rows = std.u64.saturating_sub(end, first) + 2 + (if plain { 1 } else { 0 }) + (if first > 0 { 1 } else { 0 }) + (if end < sounds.len() { 1 } else { 0 })
-    let x = if chain { 8.0 } else { m.w - LIST_W - 14.0 }
+    let x = if chain { 8.0 } else { m.w - w - 14.0 }
     let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
-    panel(mut v, m, x, y, LIST_W, rows.to_f64() * ITEM_H) { mut v =>
-        if first > 0 { item(mut v, "earlier", "Earlier sounds", LIST_W, false, Msg.Open { menu: .MySounds { view: .List { chain, first: std.u64.saturating_sub(first, LIST_ROWS) } } }) }
+    panel(mut v, m, x, y, w, rows.to_f64() * ITEM_H + if chain { READY_H } else { 0.0 }) { mut v =>
+        if first > 0 { item(mut v, "earlier", "Earlier sounds", w, false, Msg.Open { menu: .MySounds { view: .List { chain, first: std.u64.saturating_sub(first, most) } } }) }
         for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
             let s = sounds[i].clone()
             let on = if chain { m.holds_chain(open, s) } else { m.holds(open[0], s.devices[0]) }
-            item(mut v, "sound", s.name, LIST_W, on, Msg.MySound { msg: .Use { id: s.id, here: true } })
+            item(mut v, "sound", s.name, w, on, Msg.MySound { msg: .Use { id: s.id, here: true } })
         } }
-        if end < sounds.len() { item(mut v, "more", "More sounds", LIST_W, false, Msg.Open { menu: .MySounds { view: .List { chain, first: end } } }) }
-        if plain { item(mut v, "default", "Default", LIST_W, m.sound_label(open[0]) == "Default", Msg.MySound { msg: .Default }) }
-        sound_commands(mut v, if chain { "Save chain…" } else { "Save sound…" }, chain, LIST_W)
+        if end < sounds.len() { item(mut v, "more", "More sounds", w, false, Msg.Open { menu: .MySounds { view: .List { chain, first: end } } }) }
+        if plain { item(mut v, "default", "Default", w, m.sound_label(open[0]) == "Default", Msg.MySound { msg: .Default }) }
+        sound_commands(mut v, if chain { "Save chain…" } else { "Save sound…" }, chain, w)
+        if chain { draw_ready_chains(mut v, m, d.track) }
     }
 }
 

@@ -3,36 +3,37 @@ namespace app;
 
 /// Languages known to Bloodline. English is the source language and fallback.
 @derive(Copy, Eq)
-pub enum Language { En, De, Es }
+pub enum Language { En, De, Es, Nl }
 
-/// Returns the language for a numeric code (0 En, 1 De, 2 Es).
+/// Returns the language for a numeric code (0 En, 1 De, 2 Es, 6 Nl; 3 to 5 are taken by languages on the way).
 pub fn language_from_code(code: u32) -> Option<Language> {
     match code {
         0 => .Some(.En)
         1 => .Some(.De)
         2 => .Some(.Es)
+        6 => .Some(.Nl)
         _ => .None
     }
 }
 
 /// Returns the numeric code for a language used by `app_language`.
 pub fn language_to_code(lang: Language) -> u32 {
-    match lang { .En => 0, .De => 1, .Es => 2 }
+    match lang { .En => 0, .De => 1, .Es => 2, .Nl => 6 }
 }
 
 /// Returns the BCP 47 tag for a language.
 pub fn language_tag(lang: Language) -> str {
-    match lang { .En => "en", .De => "de", .Es => "es" }
+    match lang { .En => "en", .De => "de", .Es => "es", .Nl => "nl" }
 }
 
 /// Returns the language's own name.
 pub fn language_name(lang: Language) -> str {
-    match lang { .En => "English", .De => "Deutsch", .Es => "Español" }
+    match lang { .En => "English", .De => "Deutsch", .Es => "Español", .Nl => "Nederlands" }
 }
 
 /// Whether a native speaker has reviewed this language's translations.
 pub fn language_reviewed(lang: Language) -> bool {
-    match lang { .En => true, .De => false, .Es => false }
+    match lang { .En => true, .De => false, .Es => false, .Nl => false }
 }
 
 /// Returns the selector label, marking unreviewed languages.
@@ -41,11 +42,12 @@ pub fn language_label(lang: Language) -> str {
         .En => "English"
         .De => "Deutsch (ungeprüft)"
         .Es => "Español (sin revisar)"
+        .Nl => "Nederlands (niet nagekeken)"
     }
 }
 
 /// All supported languages in selector order.
-pub fn all_languages() -> Vec<Language> { [.En, .De, .Es] }
+pub fn all_languages() -> Vec<Language> { [.En, .De, .Es, .Nl] }
 
 /// Looks up a string by meaning key, falling back to English if missing.
 pub fn tr(lang: Language, key: str) -> str {
@@ -53,6 +55,7 @@ pub fn tr(lang: Language, key: str) -> str {
         .En => en_text(key)
         .De => de_text(key)
         .Es => es_text(key)
+        .Nl => nl_text(key)
     }
     if found is .Some(text) { return text }
     en_text(key) ?? key
@@ -64,6 +67,7 @@ pub fn tr_has(lang: Language, key: str) -> bool {
         .En => en_text(key).is_some()
         .De => de_text(key).is_some()
         .Es => es_text(key).is_some()
+        .Nl => nl_text(key).is_some()
     }
 }
 
@@ -81,7 +85,7 @@ pub fn tr2(lang: Language, key: str, a: str, b: str) -> str {
 /// Picks the singular or plural translation key for `n` in `lang`.
 pub fn plural_key(lang: Language, n: u64, one_key: str, other_key: str) -> str {
     match lang {
-        .En | .De | .Es => if n == 1 { one_key.clone() } else { other_key.clone() }
+        .En | .De | .Es | .Nl => if n == 1 { one_key.clone() } else { other_key.clone() }
     }
 }
 
@@ -96,7 +100,7 @@ priv fn replace_placeholder(template: str, token: str, value: str) -> str {
 
 /// Returns the decimal separator for `lang`.
 pub fn decimal_sep(lang: Language) -> str {
-    match lang { .En => ".", .De | .Es => "," }
+    match lang { .En => ".", .De | .Es | .Nl => "," }
 }
 
 /// Formats a number with fixed decimal places using the language's decimal separator.
@@ -122,6 +126,7 @@ pub fn fmt_date(lang: Language, year: u32, month: u32, day: u32) -> str {
         .En => "$y-$m-$d"
         .De => "$d.$m.$y"
         .Es => "$d/$m/$y"
+        .Nl => "$d-$m-$y"
     }
 }
 
@@ -324,6 +329,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.edit_audio"
     "menu.group.time"
     "menu.group.notes"
+    "menu.group.single_notes"
     "menu.group.takes"
     "menu.group.send_delay"
     "menu.group.freeze_flatten"
@@ -456,6 +462,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Edit audio")
         "menu.group.time" => .Some("Time")
         "menu.group.notes" => .Some("Notes")
+        "menu.group.single_notes" => .Some("Single notes")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send and delay")
         "menu.group.freeze_flatten" => .Some("Freeze and flatten")
@@ -591,6 +598,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Audio bearbeiten")
         "menu.group.time" => .Some("Zeit")
         "menu.group.notes" => .Some("Noten")
+        "menu.group.single_notes" => .Some("Einzelne Noten")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send und Verzögerung")
         "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
@@ -726,6 +734,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Editar audio")
         "menu.group.time" => .Some("Tiempo")
         "menu.group.notes" => .Some("Notas")
+        "menu.group.single_notes" => .Some("Notas sueltas")
         "menu.group.takes" => .Some("Tomas")
         "menu.group.send_delay" => .Some("Envío y retardo")
         "menu.group.freeze_flatten" => .Some("Congelar y aplanar")

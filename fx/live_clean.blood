@@ -282,7 +282,12 @@ priv fn live_clean_set(mut u: LiveClean, index: u64, value: f64, snap: bool) {
         catalog.CLEAN_OVERTONES => { u.overtones = value.to_u64() }
         catalog.CLEAN_QUICK => glide_to(mut u.quick, value, n)
         catalog.CLEAN_MIX => glide_to(mut u.mix, value / 100.0, n)
-        _ => { u.taught[index - catalog.CLEAN_NOISE.to_u64()] = if value <= catalog.CLEAN_NONE { CLEAN_SILENT } else { value } }
+        _ => {
+            let band = index - catalog.CLEAN_NOISE.to_u64()
+            u.taught[band] = if value <= catalog.CLEAN_NONE { CLEAN_SILENT } else { value }
+            // A new device follows already when it gets its levels, so it begins with them.
+            if snap { u.found[band] = u.taught[band] }
+        }
     }
 }
 

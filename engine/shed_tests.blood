@@ -74,10 +74,12 @@ test "the costliest effects of ordinary tracks go first, an eighth at each level
 
 test "at most 32 and then 16 voices play, and the quietest go first on every instrument" {
     for kind in synth.KINDS {
+        // It has one voice; see `bass_line_tests`.
+        if kind == catalog.ACID { continue }
         let e = open()
-        // Granular has eight voices, so three tracks of it stay below the first limit.
-        let few = kind == catalog.GRANULAR
-        let count = if few { 8u64 } else if kind == catalog.DRUMS { 16 } else { 14 }
+        // Granular and the winds have eight voices, so three tracks of them stay below the first limit.
+        let few = kind == catalog.GRANULAR || kind == catalog.WINDS
+        let count = if few { 8u64 } else if catalog.is_drums(kind) { 16 } else { 14 }
         let notes: Vec<Placed> = []
         for t in 0..3u64 {
             for k in 0..count {
@@ -98,20 +100,20 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         let _ = render(mut e, 128, 128)
         let all = e.voices()
         // Some drums share a choke group.
-        assert if kind == catalog.DRUMS { all > 36 } else { all == 3 * count }
+        assert if catalog.is_drums(kind) { all > 36 } else { all == 3 * count }
         assert e.shed(1) == (if few { SHED_NOTHING } else { SHED_VOICES })
         let _ = render(mut e, 256, 128)
         assert e.voices() == std.num.min(32, 3 * count)
         let slot = e.current.players[1]
         let quiet = e.players[slot].instrument.voices()
-        if kind != catalog.DRUMS { assert quiet == std.num.min(32, 3 * count) - 2 * count }
+        if !catalog.is_drums(kind) { assert quiet == std.num.min(32, 3 * count) - 2 * count }
         // Enough voices are gone, so another call finds nothing to do at this level.
         assert e.shed(1) == SHED_NOTHING
         assert e.shed(2) == SHED_VOICES
         let _ = render(mut e, 384, 128)
         assert e.voices() == 16
-        assert e.players[slot].instrument.voices() < quiet
-        if kind != catalog.DRUMS { assert e.players[slot].instrument.voices() == 0 }
+        assert quiet == 0 || e.players[slot].instrument.voices() < quiet
+        if !catalog.is_drums(kind) { assert e.players[slot].instrument.voices() == 0 }
     }
 }
 

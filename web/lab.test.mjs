@@ -129,7 +129,7 @@ test('bad input is refused', () => {
   for (const wrong of [{ start: -1 }, { start: 4 }, { length: 0 }, { length: NaN }, { pitch: 128 }, { pitch: NaN }, { velocity: 2 }]) {
     bad.push({ notes: [{ ...note, ...wrong }], beats: 4 })
   }
-  for (const wrong of [{ beats: 0 }, { beats: Infinity }, { preset: 18 }, { sound: [1] }, { sound: Array(47).fill(1e9) }]) {
+  for (const wrong of [{ beats: 0 }, { beats: Infinity }, { preset: 78 }, { sound: [1] }, { sound: Array(47).fill(1e9) }]) {
     bad.push({ notes: [note], beats: 4, ...wrong })
   }
   for (const settings of bad) assert.throws(() => make(settings), Error, JSON.stringify(settings))

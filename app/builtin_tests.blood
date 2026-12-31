@@ -29,16 +29,20 @@ priv fn look_for(mut r: Rig, text: str) {
 test "groups open and close, the filter finds by name and tag, and the wheel scrolls" {
     let r = Rig.new()
     r.press_button("Sounds")
-    assert r.m.builtin.rows.len() == 14 && r.controls("Kicks").len() == 1
+    assert r.m.builtin.rows.len() == 19 && r.controls("Kicks").len() == 1
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 21 && r.controls("Round Kick").len() == 1
-    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 21.0 * 24.0 { 0 } else { 2 }
+    assert r.m.builtin.rows.len() == 65 && r.controls("Round Kick").len() == 1
+    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 65.0 * 24.0 { 0 } else { 2 }
     r.m.builtin.top = 0
     r.redraw()
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 14
+    assert r.m.builtin.rows.len() == 19
     look_for(mut r, "acid")
-    assert r.m.builtin.rows == [.Group { index: 6 }, .Sound { index: 41 }]
+    assert r.m.builtin.rows == [.Group { index: 6 }, .Sound { index: 41 }, .Group { index: 11 }, .Sound { index: 289 }]
+    assert sounds.SOUNDS[289].name == "Foundry Bass"
+    // A set comes together: two of drums, two of bass, chords and a texture, each kind below its heading.
+    look_for(mut r, "foundry")
+    assert r.m.builtin.rows.len() == 10
     look_for(mut r, "nothing like it")
     assert r.m.builtin.rows.is_empty()
     r.press_button("Project audio")

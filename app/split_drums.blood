@@ -4,7 +4,7 @@ namespace app;
 /// Splits the drum machine of a track, or takes out one pad, and shows what came of it.
 pub fn Model.split_drums(mut m: Model, track: u32, only: Option<u32>) {
     let .Some(t) = m.song.track(track) else { return }
-    let names: Vec<str> = if t.instrument is .Some(x) && x.kind == catalog.DRUMS { m.pad_names(x) } else { [] }
+    let names: Vec<str> = if t.instrument is .Some(x) && catalog.has_pads(x.kind) { m.pad_names(x) } else { [] }
     let made = match m.song.split_drums(track, only, names) {
         .Ok(x) => x
         .Err(why) => {

@@ -1,5 +1,11 @@
 # Your first song
 
+If you'd rather learn in the app, take a short tour: in an empty song, click **New here? Take a short tour**, or choose
+**Project › First steps…** from the project menu. There are four, of two to three minutes each: make a beat, record or drop a
+sound, write a melody, and mix and export. A small box says one thing to do, and a blue frame shows where. It goes on once you've done
+it. You can do anything else meanwhile, and close the box with **×** at any time.
+
+
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
@@ -7,7 +13,7 @@ You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
 If a song is open, click its name at the top left and choose **New project**.
-The old one stays under **Songs…**.
+The old one stays under **Project › Songs…**.
 
 ## 2. Open Ideas
 
@@ -20,7 +26,7 @@ That gives you four beats in each bar.
 Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
 **Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
 
-![Ideas with four bars selected and all four parts switched on.](ideas.png)
+![Ideas with all four parts on. Click Listen at the bottom to hear them.](ideas.png)
 
 ## 4. Listen first
 
@@ -38,7 +44,7 @@ Press **Ctrl+D** to duplicate all four clips. On a Mac, use **Command+D**.
 Press **W** to see the whole song. Each row should have two clips.
 The second set starts at bar 5.
 
-![Four rows of clips. Each part repeats once from bar 5.](arranged.png)
+![Each part repeats from bar 5. Click the name strip on the first Melody clip to select it.](arranged.png)
 
 ## 7. Let the melody enter late
 
@@ -46,7 +52,7 @@ On the Melody row, click the narrow name strip at the top of the **left** clip.
 Press **Delete**. The other three parts should still start together.
 If too much disappears, click the curved left arrow to undo and try again.
 
-![The first half of the Melody row is empty. Its only clip starts at bar 5.](ending.png)
+![The first half of the Melody row is empty. Click the Play triangle to hear the melody enter at bar 5.](ending.png)
 
 ## 8. Play it back
 
@@ -78,7 +84,12 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+(**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
+Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
+track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
+in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
+setting takes precedence while it is on.
 
 | I want to… | Read |
 | --- | --- |
@@ -112,13 +123,12 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), available to download for Windows only. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
-- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
+- While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
-- Compressed SoundFonts (SF3), encrypted instruments, and comb or shelf filters in SF2/SFZ files are not supported.
+- Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
-- REAPER imports leave out playback rate, pitch changes, effects, MIDI and automation. See [Files and formats](files.md).
+- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

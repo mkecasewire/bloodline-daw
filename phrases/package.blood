@@ -1,0 +1,5 @@
+/// Short phrases as notes: chords, bass lines, arpeggios, melodies and drums that fit any key.
+Package {
+    name: "phrases"
+    deps: [Dep { name: "notes", caps: [] }]
+}
