@@ -193,14 +193,14 @@ A plugin needs names for its keys first, or a kick and a snare on the usual keys
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Sound and layers**, **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Sound and layers › Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
 ## Tune the drums to the song
 
 A kick that rings on a note outside the key makes the bass muddy. Give the song a key with **Key of the song…** first. Then open the
-menu of the track and choose **Sound and layers**, **Tune to the song…**. It is in the menu of a pad too. It works for the drum
+menu of the track and choose **Sound and layers › Tune to the song…**. It is in the menu of a pad too. It works for the drum
 machine, the drum synth, the acoustic drums and sampled drums with one drum on each key.
 
 - Bloodline plays each drum once, silently, and shows the note it rings on. Hats, claps and most snares have **no clear pitch** and
@@ -211,13 +211,13 @@ machine, the drum synth, the acoustic drums and sampled drums with one drum on e
 - **Leave** keeps one drum as it is. **Apply** changes the pitch settings of the instrument, and one undo takes all of it back.
 
 The toms of the acoustic drums share one setting, so they move together, by the middle one. For a loop, right-click the clip and choose
-**Stretch**, **Pitch of the kick…**. It says what the kick rings on and changes nothing.
+**Stretch › Pitch of the kick…**. It says what the kick rings on and changes nothing.
 
 ## Put a second sound under a recorded drum
 
 A recorded kick that is too thin often gets a better one under it. **Support with a sound…** does that without drawing notes.
 
-1. Select the clips of the drum and choose **Support with a sound…** under **Stretch** in the right-click menu. For all clips of a
+1. Select the clips of the drum and choose **Stretch › Support with a sound…** in the right-click menu. For all clips of a
    track use the same entry under **Sound and layers** in the track menu.
 2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
    Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.

@@ -44,7 +44,7 @@ pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
     let k = if kind == 7 { 1.0 } else { 16.0 }
     r.m.tick(r.t)
-    let _ = r.s.step_with(mut r.m, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw, on)
+    let _ = step_app(mut r.m, mut r.s, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32())
 }
 
 pub fn Rig.redraw(mut r: Rig) {

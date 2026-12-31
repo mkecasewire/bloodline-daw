@@ -8,7 +8,9 @@ priv const DELETE_VERSION: u32 = 53
 priv const COMPARE: u32 = 54
 priv const NAME_VERSION: u32 = 58
 priv const PAGE: u64 = 6
-priv const VERSIONS_W: f64 = 680.0
+priv const VERSIONS_W: f64 = 748.0
+// The words of a row lie to the left of its four buttons.
+priv const VERSION_TEXT_W: f64 = VERSIONS_W - 28.0 - 312.0 - 32.0
 
 @derive(std.Json)
 priv struct Version { id: u64, time: str, name: str, tracks: u64, clips: u64, seconds: f64 }
@@ -177,6 +179,15 @@ priv fn label(mut v: ui.View<Msg>, key: str, text: str, bold: bool) {
     v.text_box(key, text, .Fill, px(16.0), style)
 }
 
+priv const RESTORE_HINT: str = "Restoring ends undo. The song as it is now then stays in this list, and you can go back to it. A name pins a version."
+
+priv fn version_details(x: Version) -> str {
+    let time = if x.name.is_empty() { "" } else { "Pinned    ${x.time}    " }
+    let tracks = if x.tracks == 1 { "1 track" } else { "${x.tracks} tracks" }
+    let clips = if x.clips == 1 { "1 clip" } else { "${x.clips} clips" }
+    "${time}${tracks}    ${clips}    ${clock_text(x.seconds, 1)}"
+}
+
 priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, state: Versions) {
     v.row_ix(x.id, ui.Box { w: .Fill, h: px(37.0), gap: 8.0, align: .Center }) { mut v =>
         if state.naming == .Some(x.id) {
@@ -190,10 +201,7 @@ priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, state: Vers
         }
         v.col("summary", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
             label(mut v, "name", if x.name.is_empty() { x.time } else { x.name }, true)
-            let time = if x.name.is_empty() { "" } else { "Pinned    ${x.time}    " }
-            let tracks = if x.tracks == 1 { "1 track" } else { "${x.tracks} tracks" }
-            let clips = if x.clips == 1 { "1 clip" } else { "${x.clips} clips" }
-            label(mut v, "details", "${time}${tracks}    ${clips}    ${clock_text(x.seconds, 1)}", false)
+            label(mut v, "details", version_details(x), false)
         }
         let deleting = state.deleting == .Some(x.id)
         if !deleting { button(mut v, "compare", "What changed", .Plain, 98.0, 24.0, false, Msg.Version { action: .Compare { id: x.id } }) }
@@ -237,7 +245,7 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
                         else if state.deleting.is_some() { "Delete this version? You cannot undo this." }
                         else if m.taking() { stop_first("open another project") }
                         else if state.field.value.len() > MOST_VERSION_NAME { "Use a shorter name." }
-                        else { "Restoring keeps the current project here so you can go back. A name pins a version." }
+                        else { RESTORE_HINT }
                     label(mut v, "hint", hint, false)
                 } else {
                     label(mut v, "readonly", "Read-only in this tab. You can view versions but cannot change them.", false)

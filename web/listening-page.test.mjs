@@ -98,6 +98,7 @@ async function playerWith(decode = () => ({ duration: 300 }), parts = []) {
     createBufferSource() { return { connect() {}, start(at, from) { starts.push(from) }, stop() {} } }
   }
   runInNewContext(html.split('<script>')[1].split('</script>')[0], {
+    getComputedStyle: () => ({ getPropertyValue() {} }), matchMedia: () => ({ addEventListener() {} }),
     document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
   })
   return { play: nodes['#play'], inputs, buttons, starts, decoded, connected }

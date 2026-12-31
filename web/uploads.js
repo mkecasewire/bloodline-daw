@@ -10,6 +10,9 @@ const STEP = 0.25
 // When a sample is needed that no clip ahead plays, and one that only cells play. Both come after everything ahead.
 const BEHIND = 1e9
 const UNKNOWN = 1e12
+// How long the audio thread keeps a sample that the song no longer uses: undo brings it back at once, and a cell of the
+// launcher plays its old window to the end.
+const KEEP_MS = 30_000
 
 /**
  * When the audio from second `at` of a sample on is heard next, in seconds of the song. `clips` are its places in the
@@ -29,9 +32,10 @@ export function neededAt(clips, at, now) {
 /**
  * `load(id)` resolves to `{ rate, channels }` or undefined, `request(message, transfer)` to the audio thread's `{ ok }`.
  * `playhead()` is the place in the song in seconds, `makeRoom(id)` drops what nothing plays, and `readers` is how many
- * samples are read at the same time. `changed()` hears that a sample has arrived or is no longer wanted.
+ * samples are read at the same time. `changed()` hears that a sample has arrived or is no longer wanted. `clock()` tells the
+ * time in milliseconds.
  */
-export function createUploads({ load, request, playhead, makeRoom, readers, changed = () => {} }) {
+export function createUploads({ load, request, playhead, makeRoom, readers, changed = () => {}, clock = () => performance.now() }) {
   // Every sample that the audio thread has or gets, by its id.
   const entries = new Map()
   const waiting = new Set()
@@ -171,12 +175,17 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
      */
     want(samples, failed) {
       const soon = []
+      for (const [id, entry] of entries) if (entry.wanted && !samples.has(id)) entry.idle ??= clock()
       for (const [id, clips] of samples) {
         const entry = entries.get(id)
         if (entry) {
           entry.clips = clips
           entry.wanted = true
-        } else add(id, clips).catch((error) => failed(error, id))
+          entry.idle = undefined
+        } else {
+          add(id, clips).catch((error) => failed(error, id))
+          entries.get(id).wanted = true
+        }
         if (!clips) soon.push(entries.get(id).done.catch(() => {}))
       }
       ordered = NaN
@@ -198,6 +207,9 @@ export function createUploads({ load, request, playhead, makeRoom, readers, chan
         if (current(entry)) entries.delete(id)
       })
     },
+
+    /** Those that plans have used, but none for a while. One that was provided and still waits for its plan is not among them. */
+    unused: () => [...entries.values()].filter(({ idle }) => clock() - idle >= KEEP_MS).map(({ id }) => id),
 
     /** Forgets a sample. What is on its way does no harm. */
     drop(id) {

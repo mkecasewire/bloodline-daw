@@ -141,7 +141,7 @@ pub fn draw_programs(mut v: ui.View<Msg>, m: Model) {
                 placed(mut v, "typing", 12.0, 36.0) { mut v =>
                     v.row("row", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                         v.text_box("number", "Name of program ${program.to_u32()}", px(126.0), px(16.0), v.style(ui.Style { font: small, color: .Some(rgb(TEXT)) }))
-                        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                         let spec = ui.FieldSpec { w: px(256.0), h: px(24.0), style, font: .Some(small) }
                         v.text_field("name", "Name of the program", m.midi_out.programs.name, spec, |move change| program_msg(.Type { change }))
                         v.on_key(.Escape, ui.Mods {}, Msg.Escape)

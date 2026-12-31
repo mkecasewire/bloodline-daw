@@ -221,7 +221,8 @@ export function openCredits(ui, download, storage = localStorage) {
   function offer() {
     const names = typed.list()
     find('credit-names').replaceChildren(...names.map(name => new Option('', name)))
-    find('forget').parentElement.hidden = !names.length
+    // It keeps its room: the first name comes as a button is pressed, which must not move away then.
+    find('forget').parentElement.style.visibility = names.length ? '' : 'hidden'
   }
 
   function field(label, value, type) {

@@ -325,7 +325,7 @@ priv fn draw_synth_movement(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.D
     let tall = std.f64.clamp(std.f64.floor((room.h - 2.0 * SYNTH_ROW_GAP - (3.0 - moving) * SYNTH_RESTS_H) / std.f64.max(1.0, moving)), SYNTH_MOVES_H, 64.0)
     v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
         v.col("movers", ui.Box { w: px(w), gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
-            for k in 0..3 { draw_synth_mover(mut v, k, ["LFO 1", "LFO 2", "Pitch envelope"][k], all[k], open == k, w, if all[k].what.is_empty() { SYNTH_RESTS_H } else { tall }) }
+            for k in 0..3 { draw_synth_mover(mut v, m, k, ["LFO 1", "LFO 2", "Pitch envelope"][k], all[k], open == k, w, if all[k].what.is_empty() { SYNTH_RESTS_H } else { tall }) }
         }
         if open == 2 {
             v.row("envelope", ui.Box {}) { mut v =>
@@ -352,16 +352,16 @@ priv fn draw_synth_movement(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.D
     }
 }
 
-priv fn draw_synth_mover(mut v: ui.View<Msg>, k: u64, name: str, a: SynthMover, open: bool, w: f64, h: f64) {
+priv fn draw_synth_mover(mut v: ui.View<Msg>, m: Model, k: u64, name: str, a: SynthMover, open: bool, w: f64, h: f64) {
     let rests = a.what.is_empty()
     v.stack_at("mover", k, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, if open { .Field } else { .Plain }, false, ui.Font.sized(0.0, 0))
         // The knob for how far it goes is called "Pitch envelope" already.
         v.button_box("press", ["Show LFO 1", "Show LFO 2", "Show pitch envelope"][k], .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer: k.to_u32() } })
-        v.describe(if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if rests { "Moves nothing" } else { "${a.what}, ${a.how}" })
+        teach(mut v, m, .Mover, if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if rests { "Moves nothing" } else { "${a.what}, ${a.how}" })
         v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            if open { block(mut v, 0.0, 0.0, 3.0, h, rgb(ON)) }
+            if open { block(mut v, 0.0, 0.0, 3.0, h, rgb(LINK)) }
             let ink = if rests { OFF_TEXT } else { TEXT }
             if rests {
                 write(mut v, name, 9.0, 5.0, 90.0, 14.0, ink, ui.Font.sized(11.0, 0))
