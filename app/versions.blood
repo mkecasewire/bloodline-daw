@@ -124,7 +124,7 @@ pub fn Model.compare_version(mut m: Model, id: u64, json: [u8]) -> bool {
     let then = session.Session.new()
     try { then.load(json)? } catch { session.LoadError { .. } => return false }
     let lines: Vec<str> = []
-    for text in differences(then, m.song) { wrap_said(mut lines, text) }
+    for text in differences(then, m.song) { wrap_said(mut lines, text, SAID_LETTERS) }
     if lines.is_empty() { lines.push("No track, clip or setting is different.") }
     m.versions.settle()
     m.versions.busy = false
@@ -133,11 +133,11 @@ pub fn Model.compare_version(mut m: Model, id: u64, json: [u8]) -> bool {
     true
 }
 
-// Cuts a long sentence between words.
-priv fn wrap_said(mut lines: Vec<str>, text: str) {
+// Cuts a long sentence between words, before a line has more than so many letters.
+priv fn wrap_said(mut lines: Vec<str>, text: str, most: u64) {
     let line = ""
     for word in text.split(" ") {
-        if !line.is_empty() && line.len() + word.len() >= SAID_LETTERS { lines.push(std.mem.replace(mut line, "    ")) }
+        if !line.is_empty() && line.len() + word.len() >= most { lines.push(std.mem.replace(mut line, "    ")) }
         else if !line.is_empty() { line.push(" ") }
         line.push(word)
     }

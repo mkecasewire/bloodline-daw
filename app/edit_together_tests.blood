@@ -148,3 +148,23 @@ test "the menu of a track joins the selected tracks, marks their headers and par
     r.ask_app(.Together { msg: .Turn { track: id } })
     assert r.m.song.joined_tracks(id).is_empty()
 }
+
+test "the menu of a track or of its group puts the hits of all microphones on the grid" {
+    let r = mikes_rig()
+    let tracks = [t.id for t in r.m.song.project().tracks]
+    assert r.m.song.find_hits_on(tracks[0], true)
+    let start = r.m.song.save()
+    for open in tracks[0..2] {
+        r.ask_app(.Open { menu: .Track { id: open } })
+        r.click_on(0, "Tracks together")
+        r.click_on(0, "Put hits on the grid")
+        assert kit_agrees(r) && r.m.song.project().clips.len() >= 20 && r.m.notice.starts_with("Moved the hits on 5 tracks")
+        assert r.m.song.undo() && r.m.song.save() == start
+    }
+    let group = r.m.song.add_group("Kit") ?? 0
+    for id in tracks { assert r.m.song.set_track_group(id, group) }
+    r.ask_app(.Open { menu: .Track { id: group } })
+    r.click_on(0, "Tracks together")
+    r.click_on(0, "Put hits on the grid")
+    assert r.m.song.project().clips.len() >= 20
+}

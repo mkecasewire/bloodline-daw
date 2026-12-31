@@ -301,6 +301,8 @@ pub enum Msg {
     Hear { action: HearAction }
     Beats { action: BeatsAction }
     Align { action: AlignAction }
+    /// Gives each of several files that belong together a track.
+    Multitrack { act: MultitrackAct }
     /// Puts recordings at the time their files name; see `on_recorded`.
     Recorded { act: RecordedAct }
     EditSound { edit: SoundEdit }
@@ -827,6 +829,7 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub drums: DrumView = DrumView {}
     pub recorded: Recorded = Recorded {}
+    pub multitrack: Multitrack = Multitrack {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
     pub learning: NoiseLearning = NoiseLearning {}
@@ -974,6 +977,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.dropped = .None
     m.drums = DrumView {}
     m.recorded = Recorded {}
+    m.multitrack = Multitrack {}
     m.marker = 0.0
     m.clock = Clock {}
     m.top = 0.0

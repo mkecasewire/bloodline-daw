@@ -107,6 +107,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .SaveSfz { msg: asked } => if m.drag.is_none() { m.on_sfz(asked) }
         .Zones { msg: asked } => if m.drag.is_none() { on_zones(mut m, asked) }
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
+        .Multitrack { act } => if m.drag.is_none() { m.on_multitrack(act) }
         .Recorded { act } => if m.drag.is_none() { m.on_recorded(act) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
@@ -364,7 +365,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
-            if menu is .Track { id } { choose_track(mut m, id) }
+            // The menu is for all selected tracks if this is one of them.
+            if menu is .Track { id } && !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
             m.menu = menu
         }
         .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Marker) }

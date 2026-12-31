@@ -1,0 +1,35 @@
+/// Files that came in together and are equally long.
+namespace app;
+
+priv fn come_in(mut r: Rig, files: [(str, f64)]) {
+    r.m.host_notice("\u{1f}Importing audio")
+    for (name, seconds) in files { let _ = sample(mut r.m, name, seconds) }
+    r.m.host_notice("Imported ${files.len()} files.")
+    r.m.host_notice("\u{1f}")
+    r.redraw()
+}
+
+test "eight microphones of equal length get a track each with one click, as one undo step" {
+    let r = Rig.empty()
+    r.m.marker = 4.0
+    come_in(mut r, [("${8 - i} Mic", 60.0 + i.to_f64() * 0.01) for i in 0..8u64])
+    r.click_on(0, "Put each on a track")
+    let p = r.m.song.project()
+    assert p.tracks.len() == 8 && p.clips.len() == 8 && p.clips.view_of().all({ c => c.start == 4.0 })
+    // In the order of their names, not in that of their arrival.
+    assert p.tracks[0].name == "1 Mic" && p.tracks[7].name == "8 Mic"
+    assert r.controls("Put each on a track").is_empty() && r.m.picked.len() == 8
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.is_empty()
+}
+
+test "sounds of a pack and files of different length only go to the list" {
+    let r = Rig.empty()
+    come_in(mut r, [("Kick", 1.0), ("Snare", 1.0), ("Hat", 1.0)])
+    assert r.controls("Put each on a track").is_empty()
+    come_in(mut r, [("Song", 180.0), ("Other song", 200.0)])
+    assert r.controls("Put each on a track").is_empty()
+    come_in(mut r, [("Left", 30.0), ("Right", 30.0)])
+    r.click_on(0, "Leave the files on the list")
+    assert r.controls("Put each on a track").is_empty() && r.m.song.project().clips.is_empty()
+}

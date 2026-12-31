@@ -8,6 +8,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Bring in a drum kit in one go.** Drop the recordings of all microphones together and click **Put each on a track**. Read more in
+  [Files](files.md).
+- **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
+  right where the last one ends. Read more in [Recording](recording.md).
+- **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and choose **Tracks
+  together › Put hits on the grid**. Read more in [The arrangement](arrangement.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

@@ -100,7 +100,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
 
 1. Set the **loop** around the part and turn it on.
 2. Press **Record**. The recording starts where the loop starts, and goes round until you stop it. If the start marker
-   is behind the loop, it starts there and does not go round.
+   is behind the loop, it starts there and does not go round. The Recording panel says where it will begin.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
 To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
@@ -134,11 +134,12 @@ With the launcher open, **Record** writes into its cells instead of the song, an
 
 Pick the best part of each take and let them play as one.
 
-1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Takes › Show takes**.
+1. After the recording, click **Show 5 takes** in the Recording panel. With the panel closed, select the clip and click **Take 5 of 5**
+   at the bottom left, or right-click it and choose **Takes › Show takes**.
    Each take gets a lane below the track. What plays is bright, the rest is pale.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
-3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
+3. Drag the edge between two parts to move it, best in a lane that plays beside it. Hold **Alt** to ignore the grid.
 4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
@@ -173,6 +174,9 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
   **Remove unused audio files…** in the command search to free its space.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
+
+**Correct pitch…**, **Clean up…** and other tools work on one recording at a time. To use them on a take that is made of several parts,
+select the parts and choose **Edit › Bounce in place** in the right-click menu first.
 
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
