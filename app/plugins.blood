@@ -370,7 +370,7 @@ pub fn app_plugin_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
     copy_text(state, mut out[0..len])
 }
 
-/// Keeps new settings of a plugin, in base64, as one undo step, after closing practice, which would take them back. False
+/// Keeps new settings of a plugin, in base64, as one undo step, after closing practice and an ear game, which would take them back. False
 /// during a drag, and for settings that are damaged or too large.
 @export("app_plugin_keep")
 pub fn app_plugin_keep(handle: u64, device: u32, state: [u8]) -> bool {
@@ -379,6 +379,7 @@ pub fn app_plugin_keep(handle: u64, device: u32, state: [u8]) -> bool {
     let text = try { std.text.from_utf8_slice(state)? } catch { std.Malformed => return false }
     if s.model.drag.is_some() { return false }
     close_practice(mut s.model)
+    if s.model.ears.open { s.model.close_ears() }
     s.model.song.set_plugin_state(device, text)
 }
 
