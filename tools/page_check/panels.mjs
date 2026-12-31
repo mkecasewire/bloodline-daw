@@ -331,6 +331,7 @@ export const PANELS = [
   { name: 'something went wrong', open: ['Something went wrong…'], after: [{ run: "document.getElementById('fault')?.close()" }] },
   { name: 'built-in sounds', open: ['Built-in sounds'], after: ['Project audio'] },
   panel('unused files', 'Remove unused audio files…'),
+  panel('replace a recording', audio, 'Replace a recording everywhere…'),
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('cut out pauses', audio, 'Cut out pauses…'),
