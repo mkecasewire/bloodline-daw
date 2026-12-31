@@ -465,7 +465,9 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
             (std.f64.abs(out_l), std.f64.abs(out_r))
         }
         let peaks = [pk_l, pk_r, std.num.max(pk_l, pk_r)]
-        for c in 0..3u64 {
+        // The gains of a single channel are only heard for true peaks that are not fully linked.
+        let from = if use_tp && link_w < 1.0 { 0u64 } else { 2 }
+        for c in from..3 {
             u.tp_gains[c][u.tp_g_pos] = if peaks[c] > out_ceil && peaks[c] > 0.0 {
                 let g = out_ceil / peaks[c]
                 if use_tp { g * 0.98 } else { g }
@@ -476,7 +478,7 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
         u.tp_ceil[u.tp_g_pos] = ceil
         u.tp_g_pos = if u.tp_g_pos + 1 == CLIP_TP_LATENCY { 0 } else { u.tp_g_pos + 1 }
 
-        for c in 0..3u64 {
+        for c in from..3 {
             let min_g = 1.0
             for k in 0..CLIP_TP_LATENCY {
                 if u.tp_gains[c][k] < min_g { min_g = u.tp_gains[c][k] }
