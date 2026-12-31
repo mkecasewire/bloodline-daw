@@ -7,10 +7,10 @@ priv const HEAR_BUILTIN: u32 = 75
 priv const HUSH_BUILTIN: u32 = 76
 priv const PLACE_BUILTIN: u32 = 77
 
-priv const GROUPS: [(sounds.Category, str); 14] = [
+priv const GROUPS: [(sounds.Category, str); 15] = [
     (.Kick, "Kicks"), (.Snare, "Snares"), (.Clap, "Claps"), (.Hat, "Hats and cymbals"), (.Tom, "Toms"), (.Percussion, "Percussion"),
     (.Bass, "Bass notes"), (.Stab, "Stabs and voices"), (.Riser, "Risers"), (.Impact, "Impacts"),
-    (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"),
+    (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"), (.Place, "Places"),
 ]
 
 /// A row of the list: a heading that opens and closes, or a sound by its place in `sounds.SOUNDS`. Numbers after the end of
@@ -52,7 +52,7 @@ pub struct Builtin {
     /// The list shows these sounds, not the files of the project.
     pub shown: bool = false
     /// Of `GROUPS`, then of `PHRASE_GROUPS`, then the playable loops.
-    pub opened: [bool; 20] = [false; 20]
+    pub opened: [bool; 21] = [false; 21]
     pub rows: Vec<BuiltinRow> = []
     pub top: u64 = 0
     /// The row chosen last.
@@ -89,7 +89,7 @@ pub enum BuiltinMsg {
 }
 
 @derive(std.Json)
-priv struct BuiltinRequest { id: str, name: str, bpm: f64, semitones: i32, stereo: bool, repeats: bool }
+priv struct BuiltinRequest { id: str, name: str, bpm: f64, semitones: i32, stereo: bool, repeats: bool, place: bool }
 
 /// Handles one message.
 pub fn Model.on_builtin(mut m: Model, msg: BuiltinMsg, mut cmds: ui.Cmds<Msg>) {
@@ -242,7 +242,7 @@ priv fn shift_to(from: u32, tonic: Option<u32>) -> i32 {
     if up > 6 { up.to_i32() - 12 } else { up.to_i32() }
 }
 
-// A loop's key and tempo as they will be made, "" for a one-shot.
+// A loop's key and tempo as they will be made, the length of a place, "" for a one-shot.
 priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
     if phrase_of(index) is .Some(p) { return m.phrase_details(p) }
     if played_index(index) is .Some(i) {
@@ -250,6 +250,7 @@ priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
         return "2 bars, ${key_words(m.played_key())}"
     }
     if m.sample_file(index).is_some() { return m.file_details(index) }
+    if sounds.SOUNDS[index].seconds > 0.0 { return "${short_number(sounds.SOUNDS[index].seconds, 0)} seconds, repeats" }
     if sounds.SOUNDS[index].timing.is_none() { return "" }
     let key = if written_key(index) is .Some((root, mode)) { ", ${KEYS[(tonic ?? root).to_u64()]}$mode" } else { "" }
     "${tempo_text(m.tempo_here().bpm)}$key"
@@ -275,7 +276,7 @@ pub fn Model.builtin_request(m: Model, wish: u32) -> str {
         // One-shots do not change with the tempo.
         bpm: if repeats { m.tempo_here().bpm } else { 120.0 }
         semitones: if written_key(index) is .Some((root, _)) { shift_to(root, tonic) } else { 0 }
-        stereo: s.stereo, repeats
+        stereo: s.stereo, repeats, place: s.seconds > 0.0
     })
 }
 
@@ -485,7 +486,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
 pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
     let details = m.builtin_details(index, m.builtin.tonic)
     let bar = m.bars().at(m.marker)
-    let long = if played_index(index).is_some() || m.sample_file(index).is_some() || phrase_of(index).is_some() { details } else if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
+    let long = if played_index(index).is_some() || m.sample_file(index).is_some() || phrase_of(index).is_some() { details } else if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else if details.is_empty() { "One-shot" } else { details }
     write(mut v, m.sound_title(index), 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     write(mut v, long, 0.0, 12.0, 160.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
 }

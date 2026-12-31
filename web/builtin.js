@@ -168,7 +168,7 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
         })
         if (mine !== turn) return
         const made = await sample
-        heard = { ...made, id: --lastId, loop: made.loop ?? JSON.parse(text).repeats }
+        heard = { ...made, id: --lastId, loop: made.loop ?? (JSON.parse(text).repeats || JSON.parse(text).place) }
         preview().select(heard.id)
         preview().play()
       } catch (error) {

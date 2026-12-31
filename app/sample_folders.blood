@@ -167,7 +167,8 @@ pub fn Model.sound_beats(m: Model, index: u64) -> f64 {
     if phrase_of(index) is .Some(p) { return p.beats() }
     if played_index(index).is_some() { return m.played_beats() }
     if m.sample_file(index) is .Some(f) { return f.seconds * f.bpm / 60.0 }
-    if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { 0.0 }
+    if index >= sounds.SOUNDS.len() { return 0.0 }
+    if sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { sounds.SOUNDS[index].seconds * m.tempo_here().bpm / 60.0 }
 }
 
 /// The tempo that a file names, if it is a loop of whole beats; otherwise 0. The host hears it at the tempo of the song.

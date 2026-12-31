@@ -38,6 +38,13 @@ test "ids stay as they are, in the same order" {
         "gankogui-low-soft gankogui-low gankogui-low-strong gankogui-high-soft gankogui-high gankogui-high-strong",
         "campana-soft campana campana-strong axatse-pa-soft axatse-pa axatse-pa-strong axatse-ti-soft axatse-ti",
         "axatse-ti-strong shekere-soft shekere-medium shekere-strong caxixi-soft caxixi caxixi-strong",
+        "place-rain-light place-rain-heavy place-rain-roof place-rain-window place-rain-woods place-wind-soft",
+        "place-wind-storm place-wind-whistle place-wind-leaves place-waves-shore place-waves-far place-jetty",
+        "place-stream place-river place-waterfall place-underwater place-cave place-campfire place-fireplace",
+        "place-thunder-far place-thunder-rain place-crickets place-meadow place-frogs place-birds-far",
+        "place-birds-dawn place-room-quiet place-hall-empty place-fan place-fridge place-vent place-train",
+        "place-plane place-street-far place-street-wet place-crowd place-cafe place-applause place-machine-hall",
+        "place-space",
     ]
     let at: u64 = 0
     for line in ids {

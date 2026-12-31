@@ -20,6 +20,8 @@ priv fn assert_sound(index: u64, tempo: f64, rate: f64) -> Audio needs { std.tes
     if s.timing is .Some(t) {
         let exact = t.beats.to_f64() * 60.0 / tempo * rate
         if (n.to_f64() - exact).abs() > 0.5 { std.test.fail_msg("length: ${label}") }
+    } else if s.seconds > 0.0 {
+        if n.to_f64() != s.seconds * rate { std.test.fail_msg("length: ${label}") }
     } else if n.to_f64() < 0.03 * rate || n.to_f64() > 5.0 * rate {
         std.test.fail_msg("length: ${label}")
     }
@@ -29,7 +31,7 @@ priv fn assert_sound(index: u64, tempo: f64, rate: f64) -> Audio needs { std.tes
         let m = audio.measure_chunk(side)
         if m.level_db < -45.0 { std.test.fail_msg("silent: ${label}") }
         if m.mean.abs() > 0.0001 { std.test.fail_msg("offset: ${label}") }
-        if s.timing.is_some() {
+        if s.timing.is_some() || s.seconds > 0.0 {
             // The step over the seam is like the ones beside it.
             let beside = std.num.max(largest_step(side, 0, 200), largest_step(side, n - 200, n))
             if (side[0] - side[n - 1]).abs() > beside * 1.5 { std.test.fail_msg("seam: ${label}") }
@@ -46,7 +48,8 @@ priv fn quarter_of(index: u64) -> u64 { (index + index / 4) % 4 }
 /// One case per entry, with rates and tempos taking turns.
 priv fn assert_quarter(quarter: u64) needs { std.test.Asserts } {
     for i in 0..SOUNDS.len() {
-        if quarter_of(i) == quarter { assert_sound(i, TEMPOS[i % 4], RATES[(i + i / 8) % 2]) }
+        // The places have tests of their own.
+        if quarter_of(i) == quarter && SOUNDS[i].category != .Place { assert_sound(i, TEMPOS[i % 4], RATES[(i + i / 8) % 2]) }
     }
 }
 

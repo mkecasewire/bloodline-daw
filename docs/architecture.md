@@ -2403,7 +2403,7 @@ the same name have the same seed (`drum_seed`), so they are played alike until a
 `app/builtin.blood` lists `sounds.SOUNDS` in the column of the project's files, and `web/builtin.js` has them made by `bl_sound`
 in one worker. Which list shows, the open groups and the key belong to the window and are not saved.
 
-- A request holds `{ id, name, bpm, semitones, stereo, repeats }`. Its text says all that the audio depends on, so the app and
+- A request holds `{ id, name, bpm, semitones, stereo, repeats, place }`. A place repeats in the player but has no tempo. Its text says all that the audio depends on, so the app and
   the host compare texts to see whether the tempo of the song has changed since.
 - Listening goes through `web/preview.js` under a negative id, like an idea. A playing loop is made again for a new tempo or key.
 - Each drop, double click or Enter is a *wish* with its own number and goal: a place on a track, a cell or a slot of a sampler.

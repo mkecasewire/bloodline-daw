@@ -6,7 +6,7 @@ namespace sounds
 @derive(Copy, Eq, Show)
 pub enum Category {
     Kick, Snare, Clap, Hat, Tom, Percussion, Bass, Stab, Riser, Impact
-    DrumLoop, BassLoop, ChordLoop, Texture
+    DrumLoop, BassLoop, ChordLoop, Texture, Place
 }
 
 /// What a loop fits with. Loops of one `set` share a key, a swing and a chord sequence.
@@ -30,8 +30,10 @@ pub struct Sound {
     pub stereo: bool
     /// MIDI note of a pitched sound: its root.
     pub root: Option<u8> = .None
-    /// `.None` for a one-shot.
+    /// `.None` for a one-shot and a place.
     pub timing: Option<Loop> = .None
+    /// How long a place lasts. It repeats like a loop, whatever the tempo. 0 for all other sounds.
+    pub seconds: f64 = 0.0
     priv recipe: Recipe
 }
 
@@ -40,6 +42,7 @@ priv enum Recipe {
     Shot(Shot)
     Hand(u64, u32)
     Loop(Set, Part)
+    Place(Place)
 }
 
 /// Finished audio. `right` is empty when the sound is mono.
@@ -58,7 +61,7 @@ pub fn find(id: str) -> Option<Sound> {
 }
 
 /// Makes a sound. A loop lasts exactly its beats at `tempo`, to the nearest frame, and repeats without a seam;
-/// one-shots ignore `tempo`. The same arguments always give the same samples.
+/// places and one-shots ignore `tempo`. The same arguments always give the same samples.
 /// `.None` for an unknown id, a tempo outside 20 to 400 or a rate outside 8000 to 192000.
 pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> { render_shifted(id, tempo, rate, 0) }
 
@@ -84,6 +87,12 @@ pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<
             b.finish(sound)
             .Some(b.convert((seconds * rate + 0.5).to_u64(), rate, sound.stereo))
         }
+        .Place(place) => {
+            let b = build_place(place, sound.seconds)
+            b.finish(sound)
+            b.place_resample((sound.seconds * rate + 0.5).to_u64())
+            .Some(b.convert(b.frames, rate, sound.stereo))
+        }
     }
 }
 
@@ -92,6 +101,7 @@ pub fn frames(id: str, tempo: f64, rate: f64) -> u64 {
     let .Some(sound) = find(id) else { return 0 }
     if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return 0 }
     if sound.timing is .Some(info) { return (info.beats.to_f64() * 60.0 / tempo * rate + 0.5).to_u64() }
+    if sound.seconds > 0.0 { return (sound.seconds * rate + 0.5).to_u64() }
     if render(id, tempo, rate) is .Some(a) { a.left.len() } else { 0 }
 }
 
@@ -127,5 +137,6 @@ priv fn loudness_of(category: Category) -> f32 {
         .BassLoop => -25.0
         .ChordLoop => -27.0
         .Texture => -34.0
+        .Place => -32.0
     }
 }

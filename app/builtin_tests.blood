@@ -29,14 +29,14 @@ priv fn look_for(mut r: Rig, text: str) {
 test "groups open and close, the filter finds by name and tag, and the wheel scrolls" {
     let r = Rig.new()
     r.press_button("Sounds")
-    assert r.m.builtin.rows.len() == 20 && r.controls("Kicks").len() == 1
+    assert r.m.builtin.rows.len() == 21 && r.controls("Kicks").len() == 1
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 66 && r.controls("Round Kick").len() == 1
-    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 66.0 * 24.0 { 0 } else { 2 }
+    assert r.m.builtin.rows.len() == 67 && r.controls("Round Kick").len() == 1
+    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 67.0 * 24.0 { 0 } else { 2 }
     r.m.builtin.top = 0
     r.redraw()
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 20
+    assert r.m.builtin.rows.len() == 21
     look_for(mut r, "acid")
     assert r.m.builtin.rows == [.Group { index: 6 }, .Sound { index: 41 }, .Group { index: 11 }, .Sound { index: 289 }]
     assert sounds.SOUNDS[289].name == "Foundry Bass"
@@ -79,6 +79,21 @@ test "a sound is heard by click and arrow, and a loop follows the tempo and the 
     assert !r.m.builtin_request(0).contains("minor") && r.m.builtin_request(0).contains("\"semitones\":0")
     r.key(0, 13.0)
     assert host_asked(mut r, 77) == [1.0]
+}
+
+test "a place is found by a word, repeats while it is heard, and keeps its own length" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "forest rain")
+    assert r.m.builtin.rows.len() == 2 && r.controls("Places").len() == 1 && r.controls("Rain in the woods").len() == 1
+    r.click(0, 60.0, row(1.0))
+    let index = r.m.preview.sound ?? 0
+    assert r.m.builtin_request(0).contains("\"repeats\":false,\"place\":true") && r.m.builtin_details(index, .None) == "36 seconds, repeats"
+    // 36 seconds are 72 beats at 120 BPM.
+    assert r.m.sound_beats(index) == 72.0
+    let before = r.m.builtin_request(0)
+    assert r.m.song.set_bpm(90.0)
+    assert r.m.builtin_request(0) == before && r.m.sound_beats(index) == 54.0
 }
 
 test "a dropped sound lands when it is made, after the drag under way" {
