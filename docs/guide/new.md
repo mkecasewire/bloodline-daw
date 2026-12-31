@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep playing while a large Ableton set is read.** The page no longer stands still, shows how far it is, and has a
+  **Cancel** button. Read more in [Ableton](ableton.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 

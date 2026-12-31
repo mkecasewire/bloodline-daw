@@ -1,0 +1,100 @@
+/// Reads a Live set in small steps, so that a page can draw and play between them.
+namespace ableton
+
+// How much of the XML one step looks through. A few hundred kilobytes take about a millisecond.
+priv const STEP: u64 = 262144
+// The elements of clips that one step may go through before it stops.
+priv const MANY: u32 = 4000
+// The share of the work that is done once the elements are found, roughly.
+priv const FOUND: f64 = 0.3
+
+priv enum Stage { Elements, Song, Tracks { next: u32 }, Rest, Done }
+
+/// A set that is being read.
+pub struct Reading {
+    parsing: Parsing
+    reader: Reader = Reader { doc: Doc { data: [], nodes: [] }, set: Set {} }
+    stage: Stage = .Elements
+    live: u32 = 0
+    half: Option<HalfTrack> = .None
+}
+
+/// Begins with an empty set and room for `size` bytes of XML.
+pub fn Reading.new(size: u64) -> Reading { Reading { parsing: Parsing.new(std.num.min(size, MAX_BYTES)) } }
+
+/// Takes the next bytes of the XML. All must be there before the first step.
+pub fn Reading.add(mut x: Reading, bytes: [u8]) fails { Refused } {
+    if x.parsing.doc.data.len() + bytes.len() > MAX_BYTES { fail refuse("the set is too large") }
+    x.parsing.doc.data.push_bytes(bytes)
+}
+
+/// Does a little more of the work: a piece of the XML, a track or a clip. True when all of it is done.
+pub fn Reading.step(mut x: Reading) -> bool fails { Refused } {
+    match x.stage {
+        .Elements => {
+            x.parsing.go(x.parsing.at + STEP)?
+            if x.parsing.at < x.parsing.doc.data.len() { return false }
+            x.parsing.done()?
+            x.reader.doc = std.mem.replace(mut x.parsing.doc, Doc { data: [], nodes: [] })
+            x.live = x.reader.doc.find(0, "Ableton/LiveSet")
+            if x.live == 0 || x.reader.doc.find(x.live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
+            x.stage = .Song
+        }
+        .Song => {
+            x.reader.song(x.live)
+            x.reader.grooves(x.live)
+            x.stage = .Tracks { next: x.reader.doc.first(x.reader.doc.child(x.live, "Tracks")) }
+        }
+        .Tracks { next } => x.track(next)
+        .Rest => {
+            x.reader.returns(x.live)
+            x.reader.scenes(x.live)
+            x.reader.groove_report()
+            x.reader.report()
+            x.stage = .Done
+        }
+        .Done => {}
+    }
+    x.stage is .Done
+}
+
+priv fn Reading.track(mut x: Reading, node: u32) {
+    if std.mem.replace(mut x.half, .None) is .Some(half) {
+        let from = half.element()
+        while x.reader.clip(mut half) {
+            // A project can have ten thousand clips, and most are tiny.
+            if half.element() < from || half.element() > from + MANY {
+                x.half = .Some(half)
+                return
+            }
+        }
+        x.reader.set.tracks.push(half.track)
+    } else if node == 0 || x.reader.enough {
+        x.stage = .Rest
+    } else {
+        x.half = x.reader.track(node)
+        x.stage = .Tracks { next: x.reader.doc.next(node) }
+    }
+}
+
+/// How much of the work is done, from 0 to 1.
+pub fn Reading.share(x: Reading) -> f64 {
+    match x.stage {
+        .Elements => FOUND * x.parsing.at.to_f64() / std.num.max(x.parsing.doc.data.len(), 1).to_f64()
+        .Song => FOUND
+        // The elements lie in the order of the file.
+        .Tracks { next } => if next == 0 { 1.0 } else { FOUND + (1.0 - FOUND) * next.to_f64() / x.reader.doc.nodes.len().to_f64() }
+        .Rest | .Done => 1.0
+    }
+}
+
+/// The set, once all steps are done.
+pub fn Reading.set(move x: Reading) -> Set { x.reader.set }
+
+/// Reads the XML of a Live set at once.
+pub fn read(xml: [u8]) -> Set fails { Refused } {
+    let x = Reading.new(xml.len())
+    x.add(xml)?
+    while !x.step()? {}
+    x.set()
+}

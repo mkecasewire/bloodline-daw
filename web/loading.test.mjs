@@ -7,7 +7,8 @@ globalThis.requestAnimationFrame = (run) => setTimeout(run)
 function make() {
   const card = { hidden: true }
   const detail = { textContent: '' }
-  return { card, detail, loading: createLoading(card, detail) }
+  const button = { hidden: true }
+  return { card, detail, button, loading: createLoading(card, detail, button) }
 }
 
 test('the card shows before the work begins and goes when it is done', async () => {
@@ -48,4 +49,16 @@ test('the last text stays, and a new card starts without it', () => {
   loading.tell('Saving a copy…')
   loading.start()
   assert.equal(detail.textContent, '')
+})
+
+test('Cancel stands on the card only while the work can be stopped', () => {
+  const { button, loading } = make()
+  let stopped = 0
+  const end = loading.cancellable(() => stopped++)
+  assert.equal(button.hidden, false)
+  button.onclick()
+  assert.deepEqual([stopped, button.hidden], [1, true])
+  loading.cancellable(() => stopped++)()
+  assert.equal(button.hidden, true)
+  end()
 })

@@ -16,7 +16,7 @@ struct Node { name: u32, name_end: u32, end: u32, child: u32, next: u32 }
 
 // Node 0 stands above the outermost element.
 // `forced` holds the values of `Manual` elements that others decide, such as the macro of a rack.
-struct Doc { data: view [u8], nodes: Vec<Node>, forced: Map<u32, str> = Map.new<u32, str>() }
+struct Doc { data: Vec<u8>, nodes: Vec<Node>, forced: Map<u32, str> = Map.new<u32, str>() }
 
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
 
@@ -41,11 +41,30 @@ priv fn starts(data: [u8], at: u64, word: [u8]) -> bool {
 }
 
 priv fn parse(data: [u8]) -> Doc fails { Refused } {
-    let nodes: Vec<Node> = [Node { name: 0, name_end: 0, end: 0, child: 0, next: 0 }]
+    let p = Parsing.new(data.len())
+    p.doc.data.push_bytes(data)
+    p.go(data.len())?
+    p.done()?
+    move p.doc
+}
+
+// The elements found so far.
+struct Parsing {
+    doc: Doc
     // Open elements, and the last child seen of each.
-    let open: Vec<(u32, u32)> = [(0, 0)]
-    let at: u64 = 0
-    while at < data.len() {
+    open: Vec<(u32, u32)>
+    at: u64 = 0
+}
+
+fn Parsing.new(size: u64) -> Parsing {
+    Parsing { doc: Doc { data: Vec.with_capacity<u8>(size), nodes: [Node { name: 0, name_end: 0, end: 0, child: 0, next: 0 }] }, open: [(0, 0)] }
+}
+
+// Goes on until `until` or a little further. All of the file must be there.
+fn Parsing.go(mut p: Parsing, until: u64) fails { Refused } {
+    let data = p.doc.data
+    let at = p.at
+    while at < until && at < data.len() {
         if data[at] != '<' {
             // The settings of a plugin are megabytes between two elements.
             at = std.bytes.find_byte(data, at, data.len(), '<')
@@ -63,12 +82,12 @@ priv fn parse(data: [u8]) -> Doc fails { Refused } {
             at += 3
         } else if data[at] == '/' {
             let end = seek(data, at, '>')?
-            if open.len() < 2 { fail refuse("the file is damaged") }
-            let n = nodes[open[open.len() - 1].0.to_u64()]
+            if p.open.len() < 2 { fail refuse("the file is damaged") }
+            let n = p.doc.nodes[p.open[p.open.len() - 1].0.to_u64()]
             let last = end
             while last > at + 1 && is_space(data[last - 1]) { last -= 1 }
             if !same(data[at + 1..last], data[n.name.to_u64()..n.name_end.to_u64()]) { fail refuse("the file is damaged") }
-            open.truncate(open.len() - 1)
+            p.open.truncate(p.open.len() - 1)
             at = end + 1
         } else {
             let name = at
@@ -80,22 +99,26 @@ priv fn parse(data: [u8]) -> Doc fails { Refused } {
                 at += 1
             }
             if at >= data.len() || name == name_end { fail refuse("the file is damaged") }
-            if nodes.len() == MAX_NODES { fail refuse("the set is too large") }
-            let id = nodes.len().to_u32()
-            nodes.push(Node { name: name.to_u32(), name_end: name_end.to_u32(), end: at.to_u32(), child: 0, next: 0 })
-            let top = open.len() - 1
-            let (parent, last) = open[top]
-            if last == 0 { nodes[parent.to_u64()].child = id } else { nodes[last.to_u64()].next = id }
-            open[top] = (parent, id)
+            if p.doc.nodes.len() == MAX_NODES { fail refuse("the set is too large") }
+            let id = p.doc.nodes.len().to_u32()
+            p.doc.nodes.push(Node { name: name.to_u32(), name_end: name_end.to_u32(), end: at.to_u32(), child: 0, next: 0 })
+            let top = p.open.len() - 1
+            let (parent, last) = p.open[top]
+            if last == 0 { p.doc.nodes[parent.to_u64()].child = id } else { p.doc.nodes[last.to_u64()].next = id }
+            p.open[top] = (parent, id)
             if data[at - 1] != '/' {
-                if open.len() == MAX_DEPTH { fail refuse("the set is nested too deeply") }
-                open.push((id, 0))
+                if p.open.len() == MAX_DEPTH { fail refuse("the set is nested too deeply") }
+                p.open.push((id, 0))
             }
             at += 1
         }
     }
-    if open.len() != 1 || nodes.len() == 1 { fail refuse("the file is damaged") }
-    Doc { data, nodes }
+    p.at = at
+}
+
+// Every element must have been closed.
+fn Parsing.done(p: Parsing) fails { Refused } {
+    if p.open.len() != 1 || p.doc.nodes.len() == 1 { fail refuse("the file is damaged") }
 }
 
 pub fn Doc.first(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].child }

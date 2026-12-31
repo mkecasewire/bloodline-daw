@@ -29,26 +29,26 @@ pub struct NoteClip {
     pub envelopes: Vec<Envelope>
 }
 
-// The note clips of a track's arrangement, and the envelopes of its audio clips.
-pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
-    let targets = r.targets(node)
-    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"), "MidiClip") {
-        let .Some(place) = r.place(clip) else { continue }
-        let .Some(made) = r.note_clip(clip, place, targets) else { return }
-        track.note_clips.push(move made)
+// A note clip of a track's arrangement. False once there are too many.
+fn Reader.note_part(mut r: Reader, mut track: Track, clip: u32, targets: Vec<Target>) -> bool {
+    let .Some(place) = r.place(clip) else { return true }
+    let .Some(made) = r.note_clip(clip, place, targets) else { return false }
+    track.note_clips.push(move made)
+    true
+}
+
+// The envelopes of an audio clip.
+fn Reader.clip_moves(mut r: Reader, mut track: Track, clip: u32, targets: Vec<Target>) {
+    if r.doc.on(clip, "Disabled") { return }
+    let .Some(place) = r.place(clip) else { return }
+    let envelopes = r.envelopes(clip, place, targets)
+    let warped = r.doc.on(clip, "IsWarped")
+    for e in mut envelopes {
+        // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
+        let pitch = e.target == "clip transposition"
+        if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
     }
-    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
-        if r.doc.on(clip, "Disabled") { continue }
-        let .Some(place) = r.place(clip) else { continue }
-        let envelopes = r.envelopes(clip, place, targets)
-        let warped = r.doc.on(clip, "IsWarped")
-        for e in mut envelopes {
-            // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
-            let pitch = e.target == "clip transposition"
-            if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
-        }
-        if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
-    }
+    if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
 }
 
 // `.None` once there are too many.

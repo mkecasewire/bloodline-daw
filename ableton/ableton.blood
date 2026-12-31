@@ -163,6 +163,22 @@ struct Reader {
     turned: Map<u32, Turned> = Map.new<u32, Turned>()
     // Settings of plugins that an automated macro moves.
     foreign_moves: u64 = 0
+    groups: Vec<Group> = []
+    // There are more tracks than a project can hold.
+    enough: bool = false
+}
+
+// A clip that is still to be read. An audio clip comes twice, first for what moves in it.
+@derive(Copy)
+enum Part { Notes(u32), Moves(u32), Audio(u32), Slot(u32) }
+
+// A track of which the parts before `next` were read. It is `full` once the set has too many note clips.
+struct HalfTrack { track: Track, targets: Vec<Target>, parts: Vec<Part>, next: u64 = 0, full: bool = false }
+
+// The number of the element that is read next, 0 at the end.
+fn HalfTrack.element(h: HalfTrack) -> u32 {
+    if h.next == h.parts.len() { return 0 }
+    match h.parts[h.next] { .Notes(c) | .Moves(c) | .Audio(c) | .Slot(c) => c }
 }
 
 // A group's own state together with that of the groups around it.
@@ -174,23 +190,6 @@ priv const MIN_BPM: f64 = 20.0
 priv const MAX_BPM: f64 = 400.0
 priv const MAX_STRETCH: f64 = 4.0
 priv const MAX_PITCH: f64 = 24.0
-
-/// Reads the XML of a Live set.
-pub fn read(xml: [u8]) -> Set fails { Refused } {
-    if xml.len() > MAX_BYTES { fail refuse("the set is too large") }
-    let doc = parse(xml)?
-    let live = doc.find(0, "Ableton/LiveSet")
-    if live == 0 || doc.find(live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
-    let r = Reader { doc: move doc, set: Set {} }
-    r.song(live)
-    r.grooves(live)
-    r.tracks(live)
-    r.returns(live)
-    r.scenes(live)
-    r.groove_report()
-    r.report()
-    move r.set
-}
 
 pub fn Reader.leave(mut r: Reader, move text: str) { r.set.left_out.push(move text) }
 
@@ -275,55 +274,63 @@ pub fn Reader.device_name(r: Reader, d: u32) -> str {
     if name.is_empty() { "a plugin" } else { "$name (plugin)" }
 }
 
-pub fn Reader.tracks(mut r: Reader, live: u32) {
-    let groups: Vec<Group> = []
-    let t = r.doc.first(r.doc.child(live, "Tracks"))
-    while t != 0 {
-        let node = t
-        t = r.doc.next(t)
-        let mixer = r.doc.find(node, "DeviceChain/Mixer")
-        let gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
-        let mute = r.doc.text(mixer, "Speaker/Manual") == "false"
-        let parent = r.doc.num(node, "TrackGroupId") ?? -1.0
-        let out = r.doc.text(node, "DeviceChain/AudioOutputRouting/Target")
-        if !out.is_empty() && out != "AudioOut/Master" && out != "AudioOut/Main" && out != "AudioOut/GroupTrack" { r.rerouted += 1 }
-        // A group comes before its members.
-        for g in groups {
-            if g.id == parent {
-                gain *= g.gain
-                mute = mute || g.mute
-            }
+// Reads all of a track but its clips, whose elements it returns. None for a group, and for what is no track.
+fn Reader.track(mut r: Reader, node: u32) -> Option<HalfTrack> {
+    let mixer = r.doc.find(node, "DeviceChain/Mixer")
+    let gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
+    let mute = r.doc.text(mixer, "Speaker/Manual") == "false"
+    let parent = r.doc.num(node, "TrackGroupId") ?? -1.0
+    let out = r.doc.text(node, "DeviceChain/AudioOutputRouting/Target")
+    if !out.is_empty() && out != "AudioOut/Master" && out != "AudioOut/Main" && out != "AudioOut/GroupTrack" { r.rerouted += 1 }
+    // A group comes before its members.
+    for g in r.groups {
+        if g.id == parent {
+            gain *= g.gain
+            mute = mute || g.mute
         }
-        let inside = groups.find_index({ g => g.id == parent })
-        let name = r.track_name(node)
-        if r.doc.is(node, "GroupTrack") {
-            groups.push(Group { id: r.doc.amount(node, "Id") ?? -2.0, gain, mute })
-            r.set.groups.push(r.strip(node, inside))
-            continue
-        }
-        let notes = r.doc.is(node, "MidiTrack")
-        if !notes && !r.doc.is(node, "AudioTrack") { continue }
-        if r.set.tracks.len() == MAX_TRACKS {
-            r.leave("Tracks after the first $MAX_TRACKS.")
-            break
-        }
-        let track = Track {
-            name: name.clone()
-            colour: r.colour(node)
-            gain, mute
-            pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
-            solo: r.doc.on(mixer, "SoloSink")
-            clips: [], strip: r.strip(node, inside)
-        }
-        r.contents(mut track, node)
-        if !notes {
-            for c in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
-                r.audio_clip(mut track, c)
-            }
-        }
-        r.slots(mut track, node)
-        r.set.tracks.push(move track)
     }
+    let inside = r.groups.find_index({ g => g.id == parent })
+    let name = r.track_name(node)
+    if r.doc.is(node, "GroupTrack") {
+        r.groups.push(Group { id: r.doc.amount(node, "Id") ?? -2.0, gain, mute })
+        r.set.groups.push(r.strip(node, inside))
+        return .None
+    }
+    let notes = r.doc.is(node, "MidiTrack")
+    if !notes && !r.doc.is(node, "AudioTrack") { return .None }
+    if r.set.tracks.len() == MAX_TRACKS {
+        r.leave("Tracks after the first $MAX_TRACKS.")
+        r.enough = true
+        return .None
+    }
+    let track = Track {
+        name: name.clone()
+        colour: r.colour(node)
+        gain, mute
+        pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
+        solo: r.doc.on(mixer, "SoloSink")
+        clips: [], strip: r.strip(node, inside)
+    }
+    let main = r.doc.find(node, "DeviceChain/MainSequencer")
+    let parts: Vec<Part> = [Part.Notes(c) for c in r.doc.all(r.doc.find(main, "ClipTimeable/ArrangerAutomation/Events"), "MidiClip")]
+    let audio = r.doc.all(r.doc.find(main, "Sample/ArrangerAutomation/Events"), "AudioClip")
+    for c in audio { parts.push(.Moves(c)) }
+    if !notes { for c in audio { parts.push(.Audio(c)) } }
+    for c in r.doc.all(r.doc.child(main, "ClipSlotList"), "ClipSlot") { parts.push(.Slot(c)) }
+    .Some(HalfTrack { track, targets: r.targets(node), parts })
+}
+
+// Reads the next clip of a track. False at its end.
+fn Reader.clip(mut r: Reader, mut half: HalfTrack) -> bool {
+    if half.next == half.parts.len() { return false }
+    match half.parts[half.next] {
+        .Notes(c) => if !half.full && !r.note_part(mut half.track, c, half.targets) { half.full = true }
+        .Moves(c) => if !half.full { r.clip_moves(mut half.track, c, half.targets) }
+        .Audio(c) => r.audio_clip(mut half.track, c)
+        .Slot(c) => r.slot(mut half.track, c, half.targets)
+    }
+    half.next += 1
+    true
 }
 
 pub fn Reader.track_name(r: Reader, track: u32) -> str {

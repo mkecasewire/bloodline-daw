@@ -1448,7 +1448,12 @@ app_audacity_open(h, packed: bool, name: [u8], data: [u8]) -> bool  preview the 
 app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings as JSON, each a list of pieces for each channel
 app_audacity_found(h, pieces: u32, missing: u32) -> bool  how many pieces of audio there are, and how many cannot be found
 app_audacity_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and its missing pieces
-app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
+app_live_begin(h, name: [u8], size: u32) -> bool  begins to read a Live set in steps; `size` is about how long its XML is
+app_live_add(h, bytes: [u8]) -> bool  takes the next piece of the XML; false after a notice if there is too much
+app_live_read(h) -> f64      reads for a millisecond or so and returns the share that is done: at 1 the app asks for the audio; below 0 the set is
+                             refused, after a notice that says why. It waits just before 1 while something is dragged
+app_live_drop(h)             forgets the set that is being read
+app_live_open(h, name: [u8], xml: [u8]) -> bool  does all that at once, for the tools
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
 app_live_settings(h, source: u32, json: [u8]) -> bool     what that VST3 version calls its settings, a list of { id, name, value }, for its automation
@@ -2707,7 +2712,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 `web/loading.js` shows a card with a turning wheel while the host reads a set and while it builds the song. The wheel moves only by
 `transform`, so it goes on turning while a call into the app holds up the page.
 
-1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
+1. `web/set-reader.js` unpacks the `.als` file (gzip), hands the XML to `app_live_add` in pieces and calls `app_live_read`,
+   for at most 8 ms at a time, so that the page moves. The song can be changed meanwhile. `ableton.Reading` turns the arrangement,
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
    those paths, so the [companion app](design/companion.md) hands over those it finds there (`look`, `read`). For the
