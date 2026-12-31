@@ -88,7 +88,7 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
 
 /// Shows what is in a file, with those chosen that are not here yet.
 fn Model.show_offer(mut m: Model, move offer: SoundOffer) {
-    let theirs = SoundBook { version: BOOK_VERSION, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
+    let theirs = SoundBook { version: BOOK_VERSION, plain_levels: true, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
     // Combine repeated rows of the file before comparing their details with the library.
     let within: Map<u32, u32> = Map.new()
     for x in theirs.samples { within.insert(x.id, x.id) }
@@ -145,7 +145,7 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
         .Add => {
             let new = [x.sound.clone() for x in o.rows if x.chosen && !x.update]
             let updates = [x.sound.clone() for x in o.rows if x.chosen && x.update]
-            if (!new.is_empty() || !updates.is_empty()) && m.add_sounds(new, updates, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }, o.matches) {
+            if (!new.is_empty() || !updates.is_empty()) && m.add_sounds(new, updates, SoundBook { version: BOOK_VERSION, plain_levels: true, sounds: [], samples: o.samples.clone() }, o.matches) {
                 m.show_all_sounds()
                 m.ask(SOUND_FILE, KEEP_CHOSEN)
                 return
@@ -403,7 +403,7 @@ fn Model.chosen_book(m: Model) -> SoundBook {
     let sounds = [s.clone() for s in m.own.book.sounds if marked.is_empty() || marked.contains(s.id)]
     let used: Map<u32, bool> = Map.new()
     for s in sounds { for id in recordings_of(s.devices) { used.insert(id, true) } }
-    SoundBook { version: BOOK_VERSION, sounds, samples: [x.clone() for x in m.own.book.samples if used.get(x.id) ?? false] }
+    SoundBook { version: BOOK_VERSION, plain_levels: true, sounds, samples: [x.clone() for x in m.own.book.samples if used.get(x.id) ?? false] }
 }
 
 // The ids of the sounds that are marked for a file and still here.
