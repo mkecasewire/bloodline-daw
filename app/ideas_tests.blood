@@ -178,7 +178,7 @@ test "a song in 7/8 has the styles in seven first, and their beats go into it as
     r.redraw()
     r.press_button("Style of the idea")
     // From the top down, and then the next column.
-    let ((x, first, _, _), (left, second, _, _), (right, last, _, _)) = (r.control("Seven up front (7/8)"), r.control("Seven from the back (7/8)"), r.control("Backbeat (4/4)"))
+    let ((x, first, _, _), (left, second, _, _), (right, last, _, _)) = (r.control("Seven up front (7/8)"), r.control("Seven from the back (7/8)"), r.control("Backbeat"))
     assert x == left && first < second && (last > second || right > x)
     r.press_button("Seven up front (7/8)")
     r.press_button("Add to song")
