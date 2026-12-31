@@ -735,6 +735,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
         Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
+        Command { name: "Tune the Deep end of a kick to the key of the song", msg: .Device { msg: .TuneDeep } },
         Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {
