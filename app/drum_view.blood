@@ -374,8 +374,10 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
     let .Some((d, x)) = m.open_drums() else { return }
     let names = m.pad_names(x)
     match menu {
-        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (7 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
+        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (9 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } })
+            item(mut v, "similar", "Find similar…", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: false } })
+            item(mut v, "next", "Try the next one", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: true } })
             item(mut v, "copy", "Copy to another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } })
             item(mut v, "swap", "Swap with another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Swap { pad, x: left, y: top } } })
             item(mut v, "clear", "Clear pad", DRUM_PAD_MENU_W, false, Msg.Drum { msg: .Clear { pad } })
@@ -410,6 +412,8 @@ pub fn pad_commands(m: Model) -> Vec<Command> {
     let .Pad { pad, x: left, y: top } = pad_menu_at(m, d.pad) else { return [] }
     [
         Command { name: "Rename pad", msg: .Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } } },
+        Command { name: "Find sounds like the pad…", msg: .Similar { msg: .Pad { pad, next: false } } },
+        Command { name: "Try the next sound on the pad", msg: .Similar { msg: .Pad { pad, next: true } } },
         Command { name: "Copy to another pad…", msg: .Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } } },
         Command { name: "Swap with another pad…", msg: .Open { menu: .Drum { menu: .Swap { pad, x: left, y: top } } } },
         Command { name: "Clear pad", msg: .Drum { msg: .Clear { pad } } },
@@ -510,13 +514,13 @@ priv fn drum_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock, 
                 (y, y)
             }
             let (up, down) = (half * std.f64.min(1.0, top), half * std.f64.min(1.0, low))
-            block(mut v, at, middle - up, if taped { 2.0 } else { 1.0 }, 1.0 + up + down, rgb(if at < a || at > b { SOFT_RULE } else { DARK }))
+            block(mut v, at, middle - up, if taped { 2.0 } else { 1.0 }, 1.0 + up + down, rgb(if at < a || at > b { SOFT_RULE } else { WAVE }))
         }
-        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(ON))
-        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(ON))
+        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(LINK))
+        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(LINK))
         if taped && x.on {
             let line = [(a + (b - a) * k.to_f64() / 40.0, middle - half * std.f64.exp(-fall * (b - a) * k.to_f64() / 40.0 / inside * seconds)) for k in 0..41]
-            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, ON) })
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, LINK) })
         }
         picture_handle(mut v, m, x.id, 0, std.f64.max(9.0, std.f64.min(b, w - 9.0)), h - 10.0, .Some(first + DRUM_PAD_LENGTH), .None, inside - 1.0, h)
         picture_handle(mut v, m, x.id, 1, std.f64.max(9.0, std.f64.min(a, w - 9.0)), 10.0, .Some(first + DRUM_PAD_START), .None, inside - 1.0, h)

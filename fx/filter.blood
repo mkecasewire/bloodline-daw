@@ -39,6 +39,9 @@ priv struct Filter {
     div_beats: f64 = 1.0
     /// Smoothed continuous parameters.
     cutoff: Glide
+    /// The setting, and by how much the note that plays the filter moves it.
+    cutoff_set: f64 = 1000.0
+    cutoff_keyed: f64 = 1.0
     resonance: Glide
     morph: Glide
     drive: Glide
@@ -115,7 +118,7 @@ priv fn filter_set(mut u: Filter, index: u64, value: f64, snap: bool) {
             }
             glide_to(mut u.steep, value, n)
         }
-        catalog.FLT_CUTOFF => exp_glide_to(mut u.cutoff, value, n)
+        catalog.FLT_CUTOFF => { u.cutoff_set = value; filter_aim(mut u, n) }
         catalog.FLT_RESONANCE => glide_to(mut u.resonance, value / 100.0, n)
         catalog.FLT_MORPH => glide_to(mut u.morph, value / 100.0, n)
         catalog.FLT_DRIVE => glide_to(mut u.drive, value / 100.0, n)
@@ -134,6 +137,19 @@ priv fn filter_set(mut u: Filter, index: u64, value: f64, snap: bool) {
         catalog.FLT_ENV_RELEASE => { u.env_c_rel = decay_of(std.num.clamp(value, 10.0, 1000.0), u.rate) }
         _ => ()
     }
+}
+
+/// Sends the cutoff to where the setting and the note have it.
+priv fn filter_aim(mut u: Filter, frames: u64) {
+    exp_glide_to(mut u.cutoff, std.f64.clamp(u.cutoff_set * u.cutoff_keyed, FLT_MIN_FC, FLT_MAX_FC), frames)
+}
+
+/// The newest note moves the cutoff as far as it is from middle C; among notes that begin together, the highest.
+priv fn filter_play(mut u: Filter, keys: [PlayedKey], snap: bool) {
+    let moved = if keys.is_empty() { 1.0 } else { std.f64.exp2((keys[keys.len() - 1].pitch - 60.0) / 12.0) }
+    if moved == u.cutoff_keyed { return }
+    u.cutoff_keyed = moved
+    filter_aim(mut u, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
 }
 
 @budget(max_heap_allocs: 0)

@@ -76,9 +76,12 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 
 - Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Alt+Shift+.** and **Alt+Shift+,** go to the next and the previous cut. **W** shows the whole film, and then every cut is looked for.
+- To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
 - **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
+  Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
@@ -172,6 +175,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Find sounds that are like this one
+
+Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
+
+- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+  at the start marker.
+- For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
+- For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the
+  nearest sound on the pad at once. Play the beat and press it again for the next sound. **Keep it** makes all of this one undo step;
+  **Cancel** or **Esc** gives the pad its old sound back.
+
+The first search listens to every sound once and shows the nearest so far. This can take minutes for a large
+collection, and you can go on when the list has what you need. The browser remembers what it heard, so later searches are quick and only
+listen to new or changed files. Loudness makes no difference. Files over 60 MB are left out, and of long ones the first 30 seconds count.
+
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
@@ -233,7 +251,8 @@ click **Import**, or **Cancel** to leave the song as it is.
 Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
 repeats several bars at once, stay out, and so do notes that are set not to play.
 
-Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
+Words such as "rit." and "rall." slow the tempo down to three quarters until "a tempo" or the next tempo, in a song without clips.
+Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Paste a tune in ABC notation
@@ -424,6 +443,13 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
+Recordings come in where they are heard, also from clips inside clips, as Bitwig Studio saves them:
+
+- A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
+- Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
+  four times as fast or as slow as it was made keeps its own speed.
+- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
+
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
@@ -438,7 +464,8 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
+WAV and FLAC playback depends on the browser. Loops in samples play forward or back and forth.
+The preview says when one only went backwards, which plays forward instead.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
 on note lines come across, but slides, plugin sounds and effects do not.
