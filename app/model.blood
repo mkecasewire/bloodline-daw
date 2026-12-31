@@ -1170,6 +1170,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.microphones = .None
     m.marker = 0.0
     m.clock = Clock {}
+    m.ringing = Ringing {}
     m.top = 0.0
     m.heights = Map.new()
     m.autos = Autos.new()

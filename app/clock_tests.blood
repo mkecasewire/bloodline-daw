@@ -24,3 +24,19 @@ test "a long echo after Stop is shown after a second, and another Stop reaches t
     let _ = on(mut r.m, .Stop, ui.Cmds.new<Msg>())
     assert !r.m.effects.any({ e => e.0 == STOP })
 }
+
+test "replacing the song resets a running echo timer and its warning" {
+    let r = Rig.new()
+    r.m.clock.now = 2_000_000_000
+    r.m.ring(true)
+    r.m.reset_view()
+    // A worklet report may arrive before the first tick of the new song.
+    r.m.ring(true)
+    assert r.m.ringing.since == 0 && r.m.ring_text().is_empty()
+    r.m.clock.now += 1_100_000_000
+    r.m.meters([0.2, 0.2])
+    r.m.ring(true)
+    assert !r.m.ring_text().is_empty()
+    r.m.reset_view()
+    assert r.m.ring_text().is_empty()
+}
