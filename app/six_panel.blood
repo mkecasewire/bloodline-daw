@@ -350,5 +350,7 @@ pub fn app_six_open(handle: u64, name: [u8], data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
-    s.model.open_six_file(text, data)
+    let opened = s.model.open_six_file(text, data)
+    if opened { let _ = s.surface.win.eph.focus_to(sound_search_id()) }
+    opened
 }

@@ -1,4 +1,5 @@
 // Every panel and dialog, and how to open it. A new panel is one line in PANELS.
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -42,6 +43,17 @@ const midiPorts = `(() => {
 const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
+
+// Answers the next file window with voices that were made up for the tests.
+const voices = `(() => {
+  const click = HTMLInputElement.prototype.click
+  HTMLInputElement.prototype.click = function () {
+    HTMLInputElement.prototype.click = click
+    const bytes = Uint8Array.from(atob('${readFileSync(new URL('../fuzz/sample.syx', import.meta.url)).toString('base64')}'), (c) => c.charCodeAt(0))
+    Object.defineProperty(this, 'files', { value: [new File([bytes], 'Made up.syx')] })
+    this.onchange()
+  }
+})()`
 
 export const PANELS = [
   panel('arrangement'),
@@ -178,6 +190,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Bloodsynth', 'Six operators', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, sounds', open: [...instrument('Bloodsynth').open, { click: 'Sound' }] },
+  { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
   { name: 'instrument Six operators, algorithms', open: [...instrument('Six operators').open, { click: 'Algorithm 6' }] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },

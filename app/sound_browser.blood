@@ -185,13 +185,13 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
         .All { on } => {
             m.browse.all = on
             m.find_sounds()
-            cmds.focus(browser_id().child("head").child("search").child("text"))
+            cmds.focus(sound_search_id())
         }
         .Group { at, stay } => {
             m.browse.group = std.num.min(at, GROUP_COUNT - 1)
             m.find_sounds()
             cmds.focus(if stay { browser_id().child("middle").child("groups").child("group").index(m.browse.group).child("press") }
-                else { browser_id().child("head").child("search").child("text") })
+                else { sound_search_id() })
         }
         .Step { by } => if !m.browse.found.is_empty() {
             let last = m.browse.found.len().to_i64() - 1
@@ -200,12 +200,12 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
         .Pick { at } => {
             m.try_sound(at)
             // The arrow keys go on from here.
-            cmds.focus(browser_id().child("head").child("search").child("text"))
+            cmds.focus(sound_search_id())
         }
         .Enter => m.enter_sound()
         .Back => {
             m.browse.asking = false
-            cmds.focus(browser_id().child("head").child("search").child("text"))
+            cmds.focus(sound_search_id())
         }
         .Star { at } => if at < m.browse.found.len() && !m.browse.from_bank {
             m.toggle_sound_star(m.browse.rows[m.browse.found[at]].of)
@@ -245,7 +245,10 @@ fn Model.open_bank(mut m: Model) -> bool {
     m.browse.open
 }
 
-fn Model.focus_sounds(m: Model, mut cmds: ui.Cmds<Msg>) { if m.browse.open { cmds.focus(browser_id().child("head").child("search").child("text")) } }
+fn Model.focus_sounds(m: Model, mut cmds: ui.Cmds<Msg>) { if m.browse.open { cmds.focus(sound_search_id()) } }
+
+// The field that takes Enter, Escape and the arrows for the whole panel.
+fn sound_search_id() -> ui.Id { browser_id().child("head").child("search").child("text") }
 
 /// Lists all sounds for the open instrument, with the search ready to type in.
 fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {

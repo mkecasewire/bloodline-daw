@@ -29,15 +29,17 @@ test "a bank opens as a list, a voice is tried, taken back and kept" {
     let file = six_bank()
     assert file.len() == 4104 && r.m.open_six_file("Mine", file)
     assert r.m.menu is .SoundBrowser && r.m.browse.found.len() == 32 && r.m.browse.rows[4].name == "INVENTED14"
+    let _ = r.s.win.eph.focus_to(sound_search_id())
     r.redraw()
-    r.m.try_sound(4)
+    for _ in 0..5 { r.key(0, DOWN) }
     let x = synth(r)
     assert x.kind == catalog.SIX && x.params[catalog.SIX_ALGORITHM.to_u64()] == 4.0
     assert x.params[catalog.six_op(0).to_u64() + catalog.SIX_COARSE.to_u64()] == 4.0
-    r.redraw()
     r.key(0, 27.0)
     assert r.m.song.save() == before
     assert r.m.open_six_file("Mine", file)
+    let _ = r.s.win.eph.focus_to(sound_search_id())
+    r.redraw()
     r.m.try_sound(31)
     r.key(0, 13.0)
     assert !(r.m.menu is .SoundBrowser) && synth(r).params[catalog.SIX_ALGORITHM.to_u64()] == 31.0
