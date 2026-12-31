@@ -167,14 +167,16 @@ what you made of it, choose **Save chain…** in the same list.
 
 ## Use an effect on another track
 
-Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Drag the name of an effect onto another track, in the arrangement, the mixer or the clip launcher, or onto **Main**. It moves there.
 Hold **Ctrl** when you let go to copy it instead.
 
 Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
 **Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
 To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+With several tracks selected, **Ctrl+V** pastes onto all of them. You can copy an
+instrument or the whole sound of a track the same way: see [Choose an instrument](instruments.md).
 
-Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+Settings, movement, macros, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
 

@@ -802,7 +802,7 @@ pub fn Model.reset_view(mut m: Model) {
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
-    m.desk = EffectDesk {}
+    m.desk = m.desk.in_other_song()
     m.copied_motion = .None
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone(), tempo: m.launch.tempo }
     m.chords = ChordLine { shown: !m.song.chords().is_empty() }

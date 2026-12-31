@@ -978,3 +978,20 @@ test('variants stop at four and a failed switch leaves every variant intact', as
   assert.deepEqual(await s.variants(), before)
   assert.deepEqual(await s.project(), song('last'))
 })
+
+test('audio of a song can be read after another one was opened, until no song has it', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('first', [{ id: 1 }]))
+  const first = s.song()
+  const later = s.later([1, 9])
+  assert.deepEqual([...later.keys()], [1])
+  await s.newSong()
+  // The same number stands for something else here.
+  await s.putSample(1, audio(2))
+  await s.saveProject(song('second', [{ id: 1 }]))
+  assert.deepEqual(await later.get(1)(), audio(1))
+  assert.equal(await s.deleteSong(first), true)
+  assert.equal(await later.get(1)(), undefined)
+})

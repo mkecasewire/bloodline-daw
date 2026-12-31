@@ -80,6 +80,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         if m.launch.open {
             block(mut v, FILES_W - 1.0, BAR_H, 1.0, m.launcher_h(), rgb(RULE))
             draw_drop(mut v, m)
+            draw_effect_goal(mut v, m)
             return
         }
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))

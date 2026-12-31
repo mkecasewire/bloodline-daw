@@ -541,6 +541,11 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     jobs = result.catch(() => {})
     return result
   }
+  function decoded(record) {
+    if (!record || record.format !== 'flac') return record
+    if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
+    return flac.decode(record)
+  }
   const audioKey = ({ revision }, id, of = song) => (of === FIRST ? `audio:${revision}:${id}` : `audio:${of}:${revision}:${id}`)
   function stage(next, samples, id, sample) {
     const key = audioKey(next, id)
@@ -962,9 +967,20 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         if (key === undefined) return
         return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
       })
-      if (!record || record.format !== 'flac') return record
-      if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
-      return flac.decode(record)
+      return decoded(record)
+    },
+
+    /** Reads audio of the active project later, also once another one is open: a Map from id to a function that gives the
+     * sample, or nothing if no song has the audio any more. */
+    later(ids) {
+      const readers = new Map()
+      for (const id of ids) {
+        const waiting = unsaved.get(id)
+        const key = history?.staged.get(id) ?? history?.links.get(id)
+        if (waiting) readers.set(id, async () => waiting)
+        else if (key !== undefined) readers.set(id, async () => decoded(await enqueue(() => transaction(db, 'readonly', (_, samples) => getSample(samples, key)))))
+      }
+      return readers
     },
 
     /** Whether there is audio for an id in the active project, without reading it. */

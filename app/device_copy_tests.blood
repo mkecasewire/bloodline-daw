@@ -138,3 +138,170 @@ test "A and B are switched and matched in the panel, and Reset brings the first 
     press_on(mut r, "Reset settings", 0)
     assert feedback(r, id) == first
 }
+
+priv const PLAYER_HANDLE: str = "Copy, paste or move the instrument"
+
+// An instrument and an effect on the first of three tracks, with the instrument tab open.
+priv fn player_rig() -> Rig {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_track("C").is_some() && r.m.song.set_instrument(track, catalog.FM).is_some() && r.m.song.add_effect(track, catalog.DELAY, 0).is_some()
+    r.m.dock = .Some(Dock { track, instrument: true })
+    r.m.check_dock()
+    r.redraw()
+    r
+}
+
+priv fn copy_plays(r: Rig, row: u64) -> u32 { if r.m.song.project().tracks[row].instrument is .Some(d) { d.kind } else { 0 } }
+
+test "an instrument is copied, cut, pasted and duplicated with the usual keys" {
+    let r = player_rig()
+    r.click_on(0, PLAYER_HANDLE)
+    assert r.m.menu is .None
+    r.key(CTRL, 99.0)
+    assert r.m.notice == "Copied the instrument of A." && r.m.desk.held.len() == 1
+    r.click(0, m_head_x(), head(1.0))
+    assert r.m.dock is .Some(d) && d.track == track_id(r, 1)
+    r.key(CTRL, 118.0)
+    assert copy_plays(r, 1) == catalog.FM && kinds_of(r, 1).is_empty() && r.m.dock is .Some(e) && e.instrument
+    r.click_on(0, PLAYER_HANDLE)
+    r.key(CTRL, 120.0)
+    assert copy_plays(r, 1) == 0 && copy_plays(r, 0) == catalog.FM
+    r.key(CTRL, 118.0)
+    assert copy_plays(r, 1) == catalog.FM
+    let clips = r.m.song.project().clips.len()
+    r.click_on(0, PLAYER_HANDLE)
+    r.key(CTRL, 100.0)
+    assert r.m.song.project().tracks.len() == 4 && copy_plays(r, 2) == catalog.FM && r.m.song.project().tracks[2].name == "B"
+    assert r.m.song.project().clips.len() == clips && r.m.dock is .Some(f) && f.track == track_id(r, 2)
+}
+
+test "the sound of a track is copied from its menu and pasted onto several tracks in one step" {
+    let r = player_rig()
+    r.m.dock = .None
+    r.redraw()
+    r.click_on(0, "B menu")
+    assert !r.listed("Paste")
+    r.key(0, 27.0)
+    r.click_on(0, "A menu")
+    r.click_on(0, "Copy the sound")
+    assert r.m.notice == "Copied the sound of A."
+    r.click(0, m_head_x(), head(1.0))
+    r.click(CTRL, m_head_x(), head(2.0))
+    assert r.m.chosen_tracks().len() == 2
+    let before = r.m.song.save()
+    r.key(CTRL, 118.0)
+    assert copy_plays(r, 1) == catalog.FM && copy_plays(r, 2) == catalog.FM && kinds_of(r, 1) == [catalog.DELAY] && kinds_of(r, 2) == [catalog.DELAY]
+    assert r.m.notice == "Pasted the sound of a track onto 2 tracks."
+    // Again, it takes the place of what is there.
+    r.key(CTRL, 118.0)
+    assert kinds_of(r, 1) == [catalog.DELAY]
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    let now = r.m.song.save()
+    assert copy_plays(r, 1) == 0 && copy_plays(r, 2) == 0 && kinds_of(r, 2).is_empty() && now.len() == before.len()
+}
+
+test "with a track selected, Ctrl+C copies its sound, in the mixer too" {
+    let r = player_rig()
+    r.m.dock = .None
+    r.redraw()
+    r.click(0, m_head_x(), head(0.0))
+    r.key(CTRL, 99.0)
+    assert r.m.notice == "Copied the sound of A." && r.m.desk.whole
+    r.click(0, m_head_x(), head(1.0))
+    r.key(CTRL, 99.0)
+    assert r.m.notice == "This track has no instrument and no effects." && r.m.desk.held.len() == 2
+    r.m.mixer = true
+    r.redraw()
+    r.click(0, r.m.strip_x(0) + 20.0, TITLE_END - 8.0)
+    r.m.desk.held.clear()
+    r.key(CTRL, 99.0)
+    assert r.m.desk.held.len() == 2 && r.m.mixer
+    r.click(0, r.m.strip_x(2) + 20.0, TITLE_END - 8.0)
+    r.key(CTRL, 118.0)
+    assert copy_plays(r, 2) == catalog.FM && kinds_of(r, 2) == [catalog.DELAY] && r.m.mixer
+}
+
+test "pasting onto a group and a track changes neither, and only the settings come if that is asked for" {
+    let r = player_rig()
+    let track = track_id(r, 0)
+    let fm = r.m.dock
+    let id = if fm is .Some(d) { d.device } else { 0 }
+    let of = session.Control { track, target: id, param: 0 }
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 4.0, value: 1.0 }])
+    let group = r.m.song.add_group("G") ?? 0
+    r.redraw()
+    r.click_on(0, PLAYER_HANDLE)
+    r.key(CTRL, 99.0)
+    r.m.dock = .None
+    let before = r.m.song.save()
+    let _ = on(mut r.m, .Chain { msg: .Put { track: group, bare: false } }, ui.Cmds.new())
+    assert r.m.notice == "Only audio and instrument tracks can play an instrument." && r.m.song.save() == before
+    r.m.track = .Some(track_id(r, 1))
+    r.m.on_track = true
+    r.m.tracks_picked = [track_id(r, 1), group]
+    let _ = on(mut r.m, .Chain { msg: .Put { track: group, bare: false } }, ui.Cmds.new())
+    assert copy_plays(r, 1) == 0 && r.m.song.project().tracks.len() == 4
+    r.m.tracks_picked = []
+    let _ = on(mut r.m, .Chain { msg: .Put { track: track_id(r, 1), bare: true } }, ui.Cmds.new())
+    assert copy_plays(r, 1) == catalog.FM && r.m.song.project().tracks[1].lanes.is_empty()
+    let _ = on(mut r.m, .Chain { msg: .Put { track: track_id(r, 1), bare: false } }, ui.Cmds.new())
+    assert r.m.song.project().tracks[1].lanes.len() == 1
+}
+
+test "effects and instruments are dropped on and pasted into tracks of the launcher" {
+    let r = player_rig()
+    assert r.m.song.add_row("Row 1").is_some()
+    r.m.show_launcher(true)
+    r.redraw()
+    let over = (FILES_W + GRID_LEFT + GRID_TRACK + 20.0, BAR_H + 100.0)
+    let (x, y, _, h) = r.control(PLAYER_HANDLE)
+    r.press(CTRL, x + 40.0, y + h / 2.0)
+    r.move_to(CTRL, over.0, over.1)
+    assert r.m.desk.over == .Some(track_id(r, 1)) && r.m.desk.copying
+    r.redraw()
+    r.lift(CTRL, over.0, over.1)
+    assert copy_plays(r, 1) == catalog.FM && copy_plays(r, 0) == catalog.FM && r.m.dock is .Some(d) && d.track == track_id(r, 1)
+    // Without Ctrl it moves, as one step.
+    let (x2, y2, _, h2) = r.control(PLAYER_HANDLE)
+    r.drag(0, (x2 + 40.0, y2 + h2 / 2.0), (over.0 + GRID_TRACK, over.1))
+    assert copy_plays(r, 1) == 0 && copy_plays(r, 2) == catalog.FM
+    r.key(CTRL, 122.0)
+    assert copy_plays(r, 1) == catalog.FM && copy_plays(r, 2) == 0
+    r.m.target_effects(track_id(r, 0))
+    r.redraw()
+    r.drag(0, row_at(r, "Delay"), over)
+    assert kinds_of(r, 0).is_empty() && kinds_of(r, 1) == [catalog.DELAY]
+    // Pasted at the cursor of the grid, until a cell is copied.
+    let _ = on(mut r.m, .Chain { msg: .Take { track: track_id(r, 1), what: .Sound, cut: false } }, ui.Cmds.new())
+    r.m.launch.grid.cursor = GridPos { row: 0, col: 2 }
+    r.m.launcher_act(.Do { action: .Paste })
+    assert copy_plays(r, 2) == catalog.FM && kinds_of(r, 2) == [catalog.DELAY]
+    let (row, track) = (r.m.song.project().rows[0].id, track_id(r, 2))
+    assert r.m.song.set_cell_stop(row, track)
+    r.m.launcher_act(.Do { action: .Copy })
+    assert r.m.desk.held.is_empty() && r.m.launch.copied is .Stop
+}
+
+test "copies go into another song, with their recordings once the host has brought them" {
+    let r = player_rig()
+    let track = track_id(r, 0)
+    let id = r.m.song.set_instrument(track, catalog.SAMPLER) ?? 0
+    let tone = r.m.song.project().clips[0].sample
+    assert r.m.song.set_device_sample(id, 0, tone)
+    let _ = on(mut r.m, .Chain { msg: .Take { track, what: .Sound, cut: false } }, ui.Cmds.new())
+    assert r.m.desk.audio.len() == 1 && !r.m.desk.abroad
+    assert r.m.song.reset([])
+    r.m.reset_view()
+    let made = r.m.song.add_track("New") ?? 0
+    assert r.m.desk.abroad && r.m.desk.held.len() == 2
+    r.m.effects.clear()
+    let _ = on(mut r.m, .Chain { msg: .Put { track: made, bare: false } }, ui.Cmds.new())
+    assert kinds_of(r, 0).is_empty() && r.m.desk.goal.is_some() && !r.m.effects.is_empty()
+    let here = sample(mut r.m, "loop", 2.0)
+    assert r.m.place_copied([(tone, here)]) && kinds_of(r, 0) == [catalog.DELAY]
+    assert r.m.song.project().tracks[0].instrument is .Some(d) && d.samples == [here] && r.m.notice != "A recording is missing, so a part of the sound is silent."
+    // Now it is at home here, and nothing waits any more.
+    assert !r.m.desk.abroad && !r.m.place_copied([(tone, here)]) && r.m.desk.audio[0].id == here
+}
