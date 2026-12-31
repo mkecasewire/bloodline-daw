@@ -76,3 +76,23 @@ test "bad effects, settings and pieces are refused" {
         assert j.run(mut left[0..8], mut right[0..8]) && !j.set(0, 50.0)
     }
 }
+
+test "a recording far too loud stays finite with every setting at its most" {
+    let wrong: Vec<u32> = []
+    for kind in catalog.EFFECTS {
+        let .Some(j) = move Job.new(kind, RATE, 120.0, 0.0) else { fail NotFound {} }
+        let index = 0u32
+        while catalog.param(kind, index) is .Some(p) {
+            let _ = j.set(index, p.max)
+            index += 1
+        }
+        let good = true
+        for _ in 0..8 {
+            let left: Vec<f32> = [if i % 100 < 50 { 3.0e38f32 } else { -3.0e38 } for i in 0..4096u64]
+            let right = left.clone()
+            good = j.run(mut left[0..], mut right[0..]) && left.view_of().all({ x => x.is_finite() }) && right.view_of().all({ x => x.is_finite() }) && good
+        }
+        if !good { wrong.push(kind) }
+    }
+    assert wrong.is_empty()
+}

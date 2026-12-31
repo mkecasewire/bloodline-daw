@@ -1,0 +1,33 @@
+/// Keeps the sum of many loud notes near full level. Below full level it changes nothing.
+namespace synth
+
+/// How far above full level the loudest sum can come, 3 dB.
+priv const CROWD_ROOM: f32 = 0.4
+/// How long it takes to let go, in seconds.
+priv const CROWD_RELEASE_S: f64 = 0.2
+
+/// The loudest peak of the notes together, which falls slowly.
+struct Crowd {
+    loudest: f32 = 0.0
+    release: f32
+}
+
+fn Crowd.new(rate: f64) -> Crowd { Crowd { release: std.f64.exp(-1.0 / (CROWD_RELEASE_S * rate)).to_f32() } }
+
+/// Forgets what was loud, for the first note after a silence.
+fn Crowd.reset(mut c: Crowd) { c.loudest = 0.0 }
+
+/// Adds the frame `l` and `r` of all notes to `left` and `right`.
+@inline
+fn Crowd.add(mut c: Crowd, l: f32, r: f32, mut left: f32, mut right: f32) {
+    c.loudest = std.num.max(c.loudest * c.release, std.num.max(l.abs(), r.abs()))
+    if c.loudest <= 1.0 {
+        left += l
+        right += r
+        return
+    }
+    let over = (c.loudest - 1.0) / CROWD_ROOM
+    let gain = (1.0 + CROWD_ROOM * over / (1.0 + over)) / c.loudest
+    left += l * gain
+    right += r * gain
+}

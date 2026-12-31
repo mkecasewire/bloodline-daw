@@ -400,7 +400,8 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                     }
                     if narrow { write(mut v, if m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
                     else {
-                        title(mut v, t.name, "", w, chosen)
+                        // The arrow of a group stands between its name and what it is.
+                        title(mut v, t.name, "", if t.kind == session.GROUP { w - 18.0 } else { w }, chosen)
                         v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                             if t.kind == session.GROUP { fold_button(mut v, m, t, m.is_folded(id)) }
                             value_button(mut v, "narrow", "Make the strip of ${t.name} narrow", kind, .Bare, 40.0, STRIP_TITLE_H, ui.Font.aligned(10.0, 0, .Right), Msg.Strips { msg: .NarrowOne { id } })
