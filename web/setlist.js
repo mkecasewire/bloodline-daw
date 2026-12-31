@@ -3,8 +3,8 @@
 import { clockOf, nextBeat } from './plugin-clock.js'
 import { mixPlan, planSamples, planSeconds } from './wasm.js'
 
-const names = 'C C♯ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
-const scales = ['major', 'minor', 'harmonic minor', 'melodic minor', 'Dorian', 'Phrygian', 'Lydian',
+export const names = 'C C♯ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
+export const scales = ['major', 'minor', 'harmonic minor', 'melodic minor', 'Dorian', 'Phrygian', 'Lydian',
   'Mixolydian', 'Locrian', 'major pentatonic', 'minor pentatonic', 'blues']
 
 function details(json) {

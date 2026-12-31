@@ -1,0 +1,146 @@
+namespace fx
+
+/// The gain in dB of a tone of `hz` that has settled.
+priv fn strip_gain(settings: [(u64, f64)], hz: f64, level: f64, rate: f64) -> f64 {
+    let d = device(STRIP, rate.to_f32(), settings)
+    let n = rate.to_u64()
+    let tone = sine(n, hz, level, rate)
+    let (l, r) = both(mut d, tone)
+    assert l == r
+    0.5 * db(power(l[n / 2..]) / power(tone[n / 2..]))
+}
+
+test "with every part switched off the strip passes the sound unchanged, whatever the settings" {
+    let input = noise(9000, 0.9, 3)
+    input[50] = std.f32.MAX
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(STRIP, rate, lively(STRIP))
+        assert d.set(catalog.STRIP_MIX.to_u32(), 100.0)
+        for i in catalog.STRIP_CUT_ON..catalog.STRIP_TONE_FIRST { assert d.set(i.to_u32(), 0.0) }
+        let (l, r) = both(mut d, input)
+        assert l == input && r == input && d.reduction() == 0.0
+        // Also when they are switched off while it plays, once each has let go.
+        for i in catalog.STRIP_CUT_ON..catalog.STRIP_TONE_FIRST { assert d.set(i.to_u32(), 1.0) }
+        let (a, _) = both(mut d, input)
+        assert a[3000..] != input[3000..]
+        for i in catalog.STRIP_CUT_ON..catalog.STRIP_TONE_FIRST { assert d.set(i.to_u32(), 0.0) }
+        let _ = both(mut d, noise(rate.to_u64(), 0.5, 4))
+        let (b, _) = both(mut d, input)
+        assert b == input
+    }
+}
+
+test "the low cut and the four bands of the strip do what they say at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        // 3 dB down at its frequency and 12 dB for each octave below.
+        assert std.f64.abs(strip_gain([(catalog.STRIP_CUT, 200.0)], 200.0, 0.3, rate) + 3.0) < 0.1
+        assert std.f64.abs(strip_gain([(catalog.STRIP_CUT, 200.0)], 50.0, 0.3, rate) + 24.1) < 0.5
+        assert std.f64.abs(strip_gain([(catalog.STRIP_CUT, 200.0)], 2000.0, 0.3, rate)) < 0.1
+        for (band, hz) in [(0u64, 40.0f64), (1, 400.0), (2, 2500.0), (3, 17_000.0)] {
+            for gain in [6.0f64, -9.0] {
+                let settings: Vec<(u64, f64)> = [(catalog.STRIP_GAINS + band, gain), (18, 200.0), (21, 6000.0)]
+                assert std.f64.abs(strip_gain(settings, hz, 0.1, rate) - gain) < 0.6
+                assert std.f64.abs(strip_gain(settings, if band < 2 { 12_000.0 } else { 100.0 }, 0.1, rate)) < 0.6
+            }
+        }
+    }
+}
+
+test "the gate of the strip closes the pauses and leaves what is louder" {
+    let settings: Vec<(u64, f64)> = [(catalog.STRIP_GATE, -40.0)]
+    assert strip_gain(settings, 300.0, 0.001, 48_000.0) < -35.0
+    assert std.f64.abs(strip_gain(settings, 300.0, 0.05, 48_000.0)) < 0.01
+}
+
+test "more compression brings loud and quiet closer together, and the strip tells how much" {
+    let last = 0.1f64
+    for amount in [10.0f64, 30.0, 60.0, 100.0] {
+        let settings: Vec<(u64, f64)> = [(catalog.STRIP_SQUEEZE, amount)]
+        let closer = strip_gain(settings, 1000.0, 0.02, 48_000.0) - strip_gain(settings, 1000.0, 0.8, 48_000.0)
+        assert closer > last + 0.5
+        last = closer
+        let d = device(STRIP, RATE, settings)
+        let _ = both(mut d, sine(48_000, 1000.0, 0.8, 48_000.0))
+        assert d.reduction() > 1.0
+        assert d.set(catalog.STRIP_SQUEEZE_ON.to_u32(), 0.0)
+        let _ = both(mut d, silence(2000))
+        assert d.reduction() == 0.0
+    }
+    assert last > 15.0
+}
+
+test "the warmth of the strip adds overtones to the lows, few at the top, and keeps the level" {
+    let settings: Vec<(u64, f64)> = [(catalog.STRIP_WARMTH, 100.0)]
+    assert std.f64.abs(strip_gain(settings, 200.0, 0.25, 48_000.0)) < 1.5
+    let d = device(STRIP, RATE, settings)
+    let (low, _) = both(mut d, sine(96_000, 200.0, 0.25, 48_000.0))
+    let own = spectrum_at(low[48_000..], 200.0, 48_000.0)
+    for n in [2.0f64, 3.0] {
+        let share = db(spectrum_at(low[48_000..], 200.0 * n, 48_000.0) / own)
+        assert share > -45.0 && share < -15.0
+    }
+    // The third overtone of 9 kHz would lie at 27 kHz and come back at 21.
+    d.reset()
+    let (high, _) = both(mut d, sine(96_000, 9000.0, 0.5, 48_000.0))
+    assert db(spectrum_at(high[48_000..], 21_000.0, 48_000.0) / spectrum_at(high[48_000..], 9000.0, 48_000.0)) < -45.0
+}
+
+test "the level of the strip and the order of its parts" {
+    assert std.f64.abs(strip_gain([(catalog.STRIP_LEVEL, -7.0)], 500.0, 0.3, 48_000.0) + 7.0) < 0.001
+    // A boost before the compressor is held by it, one after it is not.
+    let boosted: Vec<(u64, f64)> = [(catalog.STRIP_SQUEEZE, 80.0), (4, 12.0)]
+    let after = strip_gain(boosted, 400.0, 0.2, 48_000.0)
+    boosted.push((catalog.STRIP_TONE_FIRST, 1.0))
+    assert after - strip_gain(boosted, 400.0, 0.2, 48_000.0) > 5.0
+    // Swapped while it plays it ends up as one that began that way.
+    let d = device(STRIP, RATE, boosted)
+    assert d.set(catalog.STRIP_TONE_FIRST.to_u32(), 0.0)
+    let e = device(STRIP, RATE, boosted[..2])
+    let tone = sine(96_000, 400.0, 0.2, 48_000.0)
+    let _ = both(mut e, tone[..1000])
+    let _ = both(mut d, tone[..1000])
+    assert d.set(catalog.STRIP_TONE_FIRST.to_u32(), 1.0) && d.set(catalog.STRIP_TONE_FIRST.to_u32(), 0.0)
+    let (a, _) = both(mut d, tone[1000..])
+    let (b, _) = both(mut e, tone[1000..])
+    for i in 90_000..a.len() { assert (a[i] - b[i]).abs() < 0.0001 }
+}
+
+test "ten seconds of noise at full level stay finite with every setting of the strip at its ends" {
+    let list = params(STRIP)
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(STRIP, rate, [])
+        let state = 12u64
+        let n = (rate / 4.0).to_u64()
+        for round in 0..40u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * (2 * i + 1) / 3 + i) % 2 == 0 { list[i].max } else { list[i].min }) }
+            let left = noise(n, 1.0, round + 1)
+            let right = noise(n, 1.0, round + 100)
+            play(mut d, mut left, mut right, 1 + (audio.rng_u01(mut state) * 4095.0).to_u64())
+            assert peak(left) < bound(STRIP) && peak(right) < bound(STRIP)
+        }
+    }
+}
+
+priv fn strip_time(move chain: Vec<Device>) -> u64 {
+    let least = std.u64.MAX
+    for _ in 0..20 {
+        let left = noise(128, 0.5, 1)
+        let right = noise(128, 0.5, 2)
+        let start = std.perf.now_ns()
+        for _ in 0..200 {
+            for i in 0..128u64 { left[i] = 0.4 * right[127 - i] + 0.1 }
+            for d in mut chain { d.process(mut left, mut right) }
+        }
+        least = std.num.min(least, (std.perf.now_ns() - start) / 200)
+    }
+    least
+}
+
+test "the strip costs less than its five effects one after the other, and next to nothing when it is off" {
+    let one = strip_time([device(STRIP, RATE, lively(STRIP))])
+    let five = strip_time([device(EQUALISER, RATE, [(BAND_ON, 1.0), (BAND_SHAPE, 3.0)]), device(GATE, RATE, lively(GATE)), device(COMPRESSOR, RATE, lively(COMPRESSOR)), device(EQUALISER, RATE, lively(EQUALISER)), device(WARMTH, RATE, lively(WARMTH))])
+    let off = strip_time([device(STRIP, RATE, [])])
+    let reverb = strip_time([device(REVERB, RATE, lively(REVERB))])
+    let _ = dbg("ns per 128 frames: strip $one, five effects $five, off $off, reverb $reverb")
+    assert one < five && off * 8 < one
+}
