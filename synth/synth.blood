@@ -62,7 +62,7 @@ pub const PIANOFORTE: u32 = catalog.PIANOFORTE
 /// Finds the grip of a chord and strums it.
 pub const STRUMMED: u32 = catalog.STRUMMED
 /// Every kind of instrument.
-pub const KINDS: [u32; 29] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 30] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
