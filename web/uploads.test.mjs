@@ -337,7 +337,6 @@ test('removed pending clips are excluded from missing until re-added', async () 
   await settled()
 })
 
-
 /** Two recordings of three minutes that the store gives in parts. `heard` has the chunks as they arrive, and `read` what was read, in chunks. */
 function inParts(format) {
   const LENGTH = 180
@@ -413,6 +412,7 @@ test('while the song plays there is a chunk for each of the four blocks that a s
     await settled()
     assert.equal(flying, most)
   }
+})
 
 test('the start of the loop is needed soon when playback is about to jump back to it, and is waited for', async () => {
   const written = [], answers = []
