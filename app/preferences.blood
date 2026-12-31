@@ -54,6 +54,8 @@ pub struct Prefs {
     pub copies: FolderCopies = FolderCopies {}
     pub companion: Companion = .Looking
     pub system: System = .Unknown
+    /// Whether the browser is Firefox, which keeps some keys for itself.
+    pub firefox: bool = false
     /// How many plugins the companion found, and the files it could not open, each with the reason.
     pub plugins: u32 = 0
     pub failed: Vec<str> = []

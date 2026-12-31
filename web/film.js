@@ -61,6 +61,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
   let file = null
   // The file in the player, which has none while the window is closed.
   let exporting = false
+  let covers = false
   let shown = null
   let parts = null
   // Below the strip with its pictures.
@@ -168,7 +169,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     if (!visible && !parts) return
     if (!parts) build()
     const { box, element, title, missing, start, sound, player } = parts
-    box.hidden = !visible || exporting
+    box.hidden = !visible || exporting || covers
     const wanted = visible ? file : null
     if (wanted !== shown) {
       shown = wanted
@@ -239,6 +240,12 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     // Keep the player and the user’s window preference intact during export.
     exporting(on) {
       exporting = on
+      draw()
+    },
+    /** Whether the window would lie over the preferences. It waits until they are closed. */
+    covers(now) {
+      if (now === covers) return
+      covers = now
       draw()
     },
     /** The file of the video, once it is there, and where the song has it, in seconds. */
