@@ -690,6 +690,8 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     if t.meter > 0.0 {
         grid_block(mut v, x + 5.0, bottom + 38.0, std.f64.round(27.0 * std.f64.min(t.meter, 1.0)), 4.0, rgb(METER_LEVEL))
     }
+    // Where it gets too loud.
+    grid_block(mut v, x + 5.0 + std.f64.round(27.0 * UNITY), bottom + 37.0, 1.0, 6.0, rgb(TEXT))
     grid_face(mut v, x + 34.0, bottom, 34.0, GRID_BOTTOM, "R", if t.armed { .Record } else { .Plain })
     grid_face(mut v, x + 68.0, bottom, 34.0, GRID_BOTTOM, "M", if t.mute { .Muted } else { .Plain })
     grid_face(mut v, x + 102.0, bottom, 34.0, GRID_BOTTOM, "S", if t.solo { .On } else { .Plain })

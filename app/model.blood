@@ -564,7 +564,7 @@ pub enum Msg {
     Preferences { page: Page }
     /// For MIDI clock and timecode; see `on_sync`.
     Sync { msg: SyncMsg }
-    /// The theme by its number in `app_appearance`, and the size of the interface in percent.
+    /// The theme by its number in `app_appearance`, or 9 and 10 for the usual and the second track colours, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
     UseMotion { motion: u32 }

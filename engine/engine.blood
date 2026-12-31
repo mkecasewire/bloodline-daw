@@ -260,6 +260,8 @@ priv struct Mix {
     voices: Vec<Voice>
     order: Vec<u64> = []
     buses: Vec<Bus> = []
+    /// Tracks in marked groups and the returns used only by them. Empty without a marked group.
+    grouped: Vec<bool> = []
     taps: Vec<Tap> = []
     dips: Vec<u64> = []
     /// The unit of each device of the plan.
@@ -491,6 +493,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     prepare_leads(mut e.next, mut e.units)
     prepare_delays(mut e.next, e.current)
     time_leads(mut e.next, e.units)
+    if !e.second.is_empty() { mark_groups(mut e.next, e.second[0].marks) }
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
     e.pending = true
@@ -785,15 +788,33 @@ pub fn Engine.write_sample(mut e: Engine, id: u32, channel: u32, at: u32, data: 
 priv fn store_values(mut to: Vec<f32>, frames: u64, from: u64, data: [f32]) {
     to.reserve(frames + 1 - to.len())
     while to.len() < from { to.push(0.0) }
-    for i in 0..data.len() {
-        let x: f32 = if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }
-        if from + i < to.len() { to[from + i] = x } else { to.push(x) }
-    }
+    // The audio thread takes in long recordings while it plays, so whole pieces are copied at once.
+    let over = std.num.min(data.len(), to.len() - from)
+    std.slice.copy_from(mut to[from..from + over], data[0..over])
+    to.append_copy(data[over..].to_vec())
+    clean(mut to[from..from + data.len()])
     if to.len() >= frames {
         let last = to[frames - 1]
         to.truncate(frames)
         to.push(last)
     }
+}
+
+/// Makes values that are not finite 0.
+priv fn clean(mut data: [f32]) {
+    let n = data.len()
+    let i = 0u64
+    let zero = std.simd.f32x4.splat(0.0)
+    // Stays 0 as long as all are finite.
+    while i + 16 <= n {
+        let sum = std.simd.f32x4.load_slice(data, i) * zero + std.simd.f32x4.load_slice(data, i + 4) * zero
+            + std.simd.f32x4.load_slice(data, i + 8) * zero + std.simd.f32x4.load_slice(data, i + 12) * zero
+        if std.simd.f32x4.reduce_add(sum) != 0.0 {
+            for j in i..i + 16 { if !std.f32.is_finite(data[j]) { data[j] = 0.0 } }
+        }
+        i += 16
+    }
+    for j in i..n { if !std.f32.is_finite(data[j]) { data[j] = 0.0 } }
 }
 
 /// Forgets a sample; clips that use it fall silent. False if there was none.
@@ -1354,7 +1375,14 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         e.fill_outlets(i, n)
-        if !e.second.is_empty() || e.current.strips[i].aside.is_busy() { e.take_aside(i, n) }
+        if !e.second.is_empty() || e.current.strips[i].aside.is_busy() {
+            if in_marked_group(e.current, i) {
+                e.hear_group(i, n)
+                let _ = e.skip(i)
+                continue
+            }
+            e.take_aside(i, n)
+        }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
         // Once a mute has arrived, the next run or the next plan finds the strip switched off.
@@ -1449,12 +1477,9 @@ priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
 /// Fades clips before a stop or seek. Effects ring on.
 priv fn Engine.fade_sources(mut e: Engine, n: u64) {
     if e.jump is .None { return }
-    let length = e.jump_frames().to_f32()
-    for i in 0..n {
-        let fade = (e.jump_left - i).to_f32() / length
-        e.mix_l[i] *= fade
-        e.mix_r[i] *= fade
-    }
+    let length = e.jump_frames()
+    fade_down(mut e.mix_l[0..n], e.jump_left, length, false)
+    fade_down(mut e.mix_r[0..n], e.jump_left, length, false)
 }
 
 priv fn Engine.measure(mut e: Engine, left: [f32], right: [f32]) {
@@ -1591,6 +1616,9 @@ priv fn Engine.stand_in(mut e: Engine, slot: u64, now: Stand, was: Stand, coming
     let stands = now.first < now.limit
     let stood = if e.swap_left > 0 { was.first < was.limit } else { stands }
     if !stands && !stood { return }
+    // A saved bus mix can contain the marked group. Keep the live buffers from its first marked frame,
+    // even if the normal fade to live sound is still waiting for a delayed bus.
+    if !e.current.grouped.is_empty() { return }
     std.slice.fill(mut e.mix_l[0..n], 0.0)
     std.slice.fill(mut e.mix_r[0..n], 0.0)
     if e.playing {
@@ -1761,32 +1789,61 @@ priv fn mix_channel_src(v: Voice, src: [f32], edge: Edge, from: u64, to: u64, st
     let late = v.start < edge.origin && edge.since < edge.jump
     let wrap_in = v.start < edge.loop_start && from >= edge.loop_start && from < edge.loop_start + edge.fade
     let wrap_out = to <= edge.loop_end && stop > edge.loop_end && to + edge.fade > edge.loop_end
-    if from >= v.start + v.fade_in && to + v.fade_out <= v.end && !late && !wrap_in && !wrap_out {
-        if edge.swap_left == 0 {
-            mix_steady(src, v.gain, mut out[at..at + n])
-        } else {
-            let remaining = edge.swap_left - at
-            for i in 0..n {
-                let old = (remaining - i).to_f32() / edge.swap.to_f32()
-                let weight = if edge.leaving { old } else { 1.0 - old }
-                out[at + i] += src[i] * (v.gain * weight)
-            }
-        }
+    if from >= v.start + v.fade_in && to + v.fade_out <= v.end && !late && !wrap_in && !wrap_out && edge.swap_left == 0 {
+        mix_steady(src, v.gain, mut out[at..at + n])
         return
     }
-    for i in 0..n {
-        let t = from + i
-        let g = v.gain
-        if t - v.start < v.fade_in { g *= fade_level((t - v.start).to_f32() / v.fade_in.to_f32(), v.curve_in) }
-        if v.end - t < v.fade_out { g *= fade_level((v.end - t).to_f32() / v.fade_out.to_f32(), v.curve_out) }
-        if wrap_in && t - edge.loop_start < edge.fade { g *= (t - edge.loop_start).to_f32() / edge.fade.to_f32() }
-        if wrap_out && edge.loop_end - t < edge.fade { g *= (edge.loop_end - t).to_f32() / edge.fade.to_f32() }
-        if late { g *= std.num.min(1.0, (edge.since + at + i).to_f32() / edge.jump.to_f32()) }
-        if edge.swap_left > 0 {
-            let old = (edge.swap_left - (at + i)).to_f32() / edge.swap.to_f32()
-            g *= if edge.leaving { old } else { 1.0 - old }
+    // Every fade goes over the gains of the whole run, and only as far as it reaches.
+    let gains = [v.gain; 64]
+    if from - v.start < v.fade_in {
+        for i in 0..std.num.min(n, v.start + v.fade_in - from) {
+            gains[i] *= fade_level((from + i - v.start).to_f32() / v.fade_in.to_f32(), v.curve_in)
         }
-        out[at + i] += src[i] * g
+    }
+    if to + v.fade_out > v.end {
+        for i in std.u64.saturating_sub(v.end + 1, from + v.fade_out)..n {
+            gains[i] *= fade_level((v.end - from - i).to_f32() / v.fade_out.to_f32(), v.curve_out)
+        }
+    }
+    if wrap_in { fade_up(mut gains[0..std.num.min(n, edge.loop_start + edge.fade - from)], from - edge.loop_start, edge.fade) }
+    if wrap_out {
+        let first = std.u64.saturating_sub(edge.loop_end + 1, from + edge.fade)
+        fade_down(mut gains[first..n], edge.loop_end - from - first, edge.fade, false)
+    }
+    if late && edge.since + at < edge.jump { fade_up(mut gains[0..std.num.min(n, edge.jump - edge.since - at)], edge.since + at, edge.jump) }
+    if edge.swap_left > 0 { fade_down(mut gains[0..n], edge.swap_left - at, edge.swap, !edge.leaving) }
+    add_scaled(src, gains[0..n], mut out[at..at + n])
+}
+
+/// Multiplies gains with a fade of `length` frames from 0 to 1 that has got to frame `at`.
+priv fn fade_up(mut gains: [f32], at: u64, length: u64) {
+    let whole = std.simd.f32x4.splat(length.to_f32())
+    let i = 0u64
+    // Fades between clips, plans and places are far shorter than the frames that an f32 counts exactly.
+    let place = std.simd.f32x4.splat(at.to_f32()) + std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    while i + 4 <= gains.len() {
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(gains, i) * (place / whole), mut gains, i)
+        place = place + std.simd.f32x4.splat(4.0)
+        i += 4
+    }
+    for j in i..gains.len() { gains[j] *= (at + j).to_f32() / length.to_f32() }
+}
+
+/// The same with a fade from 1 to 0 that has `left` frames to go, or with what such a fade leaves for another sound.
+priv fn fade_down(mut gains: [f32], left: u64, length: u64, rest: bool) {
+    let whole = std.simd.f32x4.splat(length.to_f32())
+    let one = std.simd.f32x4.splat(1.0)
+    let place = std.simd.f32x4.splat(left.to_f32()) - std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let i = 0u64
+    while i + 4 <= gains.len() {
+        let old = place / whole
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(gains, i) * (if rest { one - old } else { old }), mut gains, i)
+        place = place - std.simd.f32x4.splat(4.0)
+        i += 4
+    }
+    for j in i..gains.len() {
+        let old = (left - j).to_f32() / length.to_f32()
+        gains[j] *= if rest { 1.0 - old } else { old }
     }
 }
 

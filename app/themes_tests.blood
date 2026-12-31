@@ -39,7 +39,7 @@ priv fn faint(r: Rig, theme: Theme, need: f64) -> Vec<str> {
     let quads = r.s.shell.core.fb.quads.clone()
     let runs = r.s.shell.core.fb.runs.clone()
     let words = r.s.shell.core.fb.runs.view_of()
-    if Repaint.of(theme) is .Some(p) { p.quads(mut quads); p.runs(mut runs) }
+    if Repaint.of(theme, false) is .Some(p) { p.quads(mut quads); p.runs(mut runs) }
     let out: Vec<str> = []
     for i in 0..runs.len() {
         let at = std.simd.f32x4.to_array(runs[i].rect)
@@ -87,14 +87,16 @@ test "text stands out from what is under it in every theme" {
     }
     // The names of tracks and clips on every track colour, also while the track is not heard.
     for (theme, need) in [(Theme.Light, 4.5f64), (.Dark, 4.5), (.Contrast, 7.0)] {
-        let p = Repaint.of(theme)
-        for i in 0..12 {
-            for quiet in [false, true] {
-                let head = hex(ClipInks.of(track_colour(i.to_u32()), quiet).head)
-                let back = if p is .Some(x) { x.area(head) } else { head }
-                for ink in [TEXT, DARK] {
-                    if ink == DARK && !quiet { continue }
-                    if contrast(theme_ink(theme, ink), back) < need { bad.push("track $i") }
+        for apart in [false, true] {
+            let p = Repaint.of(theme, apart)
+            for i in 0..12 {
+                for quiet in [false, true] {
+                    let head = hex(ClipInks.of(track_colour(i.to_u32()), quiet).head)
+                    let back = if p is .Some(x) { x.area(head) } else { head }
+                    for ink in [TEXT, DARK] {
+                        if ink == DARK && !quiet { continue }
+                        if contrast(theme_ink(theme, ink), back) < need { bad.push("track $i apart $apart") }
+                    }
                 }
             }
         }
@@ -118,8 +120,8 @@ test "the appearance page asks for a theme and a size, and neither is a change o
 }
 
 test "a theme repaints areas and text by their own tables, and keeps how see-through they are" {
-    assert Repaint.of(.Light).is_none()
-    let .Some(p) = Repaint.of(.Dark) else { assert false
+    assert Repaint.of(.Light, false).is_none()
+    let .Some(p) = Repaint.of(.Dark, false) else { assert false
  return }
     let half = rgb(ON).with_alpha(0.35)
     let q = [ui.engine.quad(ui.Rect.new(0.0, 0.0, 9.0, 9.0), ui.Rect.zero(), 0, 0, 0.0, 1.0, half, rgb(TEXT), 0.0, 0.0, 0.0, 1.0)]
@@ -206,18 +208,105 @@ test "the lines and bars of a picture, a waveform and a plain button stand out f
 test "the bars of a step pattern stand out in high contrast" {
     let r = pattern_rig()
     let quads = r.s.shell.core.fb.quads.clone()
-    if Repaint.of(.Contrast) is .Some(p) { p.quads(mut quads) }
+    if Repaint.of(.Contrast, false) is .Some(p) { p.quads(mut quads) }
     let (x, y) = cell_middle(r, 0, VELOCITY_ROW)
     let (gx, gy) = cell_middle(r, 0, 4)
     assert contrast(under(quads, x.to_f32(), y.to_f32() + 4.0, false), under(quads, gx.to_f32(), gy.to_f32(), false)) >= 3.0
+}
+
+test "the second track colours are chosen under Appearance, and the song keeps its own" {
+    let r = Rig.new()
+    let (before, revision) = (r.m.song.save(), r.m.song.revision())
+    r.click_on(0, "Open preferences")
+    r.click_on(0, "Appearance")
+    r.click_on(0, "Easy to tell apart")
+    assert [e for e in r.m.effects if e.0 == 88] == [(88, 10.0)]
+    r.m.prefs.apart = true
+    r.redraw()
+    assert r.m.song.save() == before && r.m.song.revision() == revision && track_colour(3) == rgb(TRACK_COLOURS[3])
+    let .Some(p) = Repaint.of(.Light, true) else { assert false; return }
+    for i in 0..12 { assert p.area(TRACK_COLOURS[i]) == APART_LIGHT[i] }
+    // Everything else stays as it is in the light theme, also what is in no table.
+    for (light, _, _) in SHADES { assert p.area(light) == light && p.ink(light) == light }
+    assert p.area(0xF0F0F1) == 0xF0F0F1
+}
+
+test "the page can choose the second track colours for a theme and for own colours" {
+    let h = open_surface(800.0, 600.0, false)
+    assert app_track_colours(h, 1) && !app_track_colours(h, 2)
+    for (text, want) in [("", APART_DARK[2]), ("warm-dark", hex(rgb(mix_track_strength(APART_DARK[2], derive_palette(READY_OWN[0].theme).base_col, 85))))] {
+        assert app_appearance(h, 1, 1, 100, 0, false) && app_own_theme(h, std.bytes.of_str(text))
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        let .Some(p) = s.repaint else { assert false; return }
+        assert p.area(TRACK_COLOURS[2]) == want
+        std.hot.box_put<State>(h, move s)
+    }
+    assert close_surface(h)
+}
+
+// What the right meter of the first header shows: the line at 0 dB, the pixel under it, and what is just under its peak.
+priv fn meter_marks(mut r: Rig, gain: f32) -> (u32, u32, u32) {
+    r.m.meters([0.0, 0.0, gain, gain])
+    r.redraw()
+    let q = r.s.shell.core.fb.quads.view_of()
+    let full = ROW_H - 1.0 - 8.0
+    let foot = r.m.lanes_y() + r.m.row_y(0) + 4.0 + full
+    let left = (r.m.w - 20.0 + 9.0).to_f32()
+    let limit = (foot - std.f64.round(full * UNITY)).to_f32()
+    let peak = (foot - std.f64.round(full * std.f64.min(1.0, level_at(gain.to_f64())))).to_f32()
+    (under(q, left, limit + 0.5, false), under(q, left, limit + 1.5, false), under(q, left, peak + 2.5, false))
+}
+
+test "meters have a line at 0 dB, and a peak above it also has another shape" {
+    let r = Rig.new()
+    let low = meter_marks(mut r, 0.1)
+    assert low.0 == METER_PEAK && low.1 == METER && low.2 != SIGNAL
+    let high = meter_marks(mut r, 1.3)
+    assert high.0 == METER_PEAK && high.1 == METER && high.2 == SIGNAL
+}
+
+// Twelve pixels of the first track's volume slider, so far down in it.
+priv fn slider_pixels(r: Rig, down: f64) -> Vec<u32> {
+    let (x, y, _, _) = r.controls("A volume")[0]
+    let q = r.s.shell.core.fb.quads.view_of()
+    [under(q, (x + 1.5 + i.to_f64()).to_f32(), (y + 16.0 + down).to_f32(), false) for i in 0..12]
+}
+
+test "a slider that a lane moves has a line along it, and one that the hand writes has gaps" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    assert slider_pixels(r, 3.5).view_of().all({ c => c == FILL })
+    assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 1.0 }])
+    r.redraw()
+    assert slider_pixels(r, 3.5).view_of().all({ c => c == ON_LINK }) && slider_pixels(r, 1.5).view_of().all({ c => c == LINK })
+    r.write_from(1.0)
+    r.m.set_knob(.Volume { id: a }, 0.8)
+    r.redraw()
+    assert slider_pixels(r, 1.5).contains(SIGNAL) && slider_pixels(r, 1.5).contains(ON_LINK)
+}
+
+test "a muted clip has a letter and a muted note a line through it" {
+    let r = Rig.new()
+    assert !painted_text(r).contains("M · loop") && r.m.song.set_clip_mute([r.m.song.project().clips[0].id], true)
+    r.redraw()
+    assert painted_text(r).contains("M · loop")
+    for mute in [false, true] {
+        let d = RollRig.with([notes.Note { mute, ..roll_note(1.0, 2.0, 60) }])
+        let (x, y) = d.at(2.0, 60)
+        let q = d.s.shell.core.fb.quads.view_of()
+        // `at` is the middle of the row of the note, 16 pixels high.
+        let shades: Vec<u32> = []
+        for i in 0..9 { let c = under(q, x.to_f32(), (y - 4.0 + i.to_f64()).to_f32(), false); if !shades.contains(c) { shades.push(c) } }
+        assert (shades.len() > 1) == mute
+    }
 }
 
 // The colour of an area in a ready theme or in one of a person's own.
 priv fn mark_colour(p: Option<Repaint>, c: u32) -> u32 { if p is .Some(x) { x.area(c) } else { c } }
 
 test "bars and marks stand out from what lies behind them in all themes" {
-    let looks: Vec<(str, Option<Repaint>, f64)> = [("light", .None, 4.5), ("dark", Repaint.of(.Dark), 4.5), ("contrast", Repaint.of(.Contrast), 7.0)]
-    for own in READY_OWN { looks.push((own.name.clone(), .Some(Repaint.of_own(own.theme)), if own.theme.base is .Contrast { 7.0 } else { 4.5 })) }
+    let looks: Vec<(str, Option<Repaint>, f64)> = [("light", .None, 4.5), ("dark", Repaint.of(.Dark, false), 4.5), ("contrast", Repaint.of(.Contrast, false), 7.0)]
+    for own in READY_OWN { looks.push((own.name.clone(), .Some(Repaint.of_own(own.theme, false)), if own.theme.base is .Contrast { 7.0 } else { 4.5 })) }
     let grounds = [BASE, PANEL, FIELD, WHITE, LANE, MAIN, TROUGH, PAPER, PAPER_DARK]
     let pairs: Vec<(u32, Vec<u32>, f64)> = [
         (LINK, [g for g in grounds], 3.0), (ON_EDGE, [g for g in grounds], 3.0), (SIGNAL, [g for g in grounds], 3.0)
@@ -264,7 +353,7 @@ test "a progress bar, a selected range and the chosen track are painted in colou
  return }
     for theme in [Theme.Light, .Dark, .Contrast] {
         let (a, b) = (bar.s.shell.core.fb.quads.clone(), lines.s.shell.core.fb.quads.clone())
-        if Repaint.of(theme) is .Some(p) { p.quads(mut a); p.quads(mut b) }
+        if Repaint.of(theme, false) is .Some(p) { p.quads(mut a); p.quads(mut b) }
         assert contrast(under(a, x, y, true), under(a, x, y + 5.0, true)) >= 3.0
         assert contrast(under(a, x, y, true), under(a, rest, y, true)) >= 3.0
         assert contrast(under(b, line.to_f32() + 0.5, row.to_f32(), false), under(b, line.to_f32() - 2.0, row.to_f32(), false)) >= 3.0

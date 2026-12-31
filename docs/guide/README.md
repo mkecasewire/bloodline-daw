@@ -142,8 +142,13 @@ setting takes precedence while it is on.
 stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
 Choose **Full motion** to allow scrolling and animation again.
 
+If some tracks look alike to you, choose **Easy to tell apart** beside **Track colours**. Tracks with neighbouring colours in
+the list then also differ in brightness. Only what you see changes: the song, and what others see of it, stays the same.
+
 An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
 the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A line across the meters shows where it gets too loud, and a peak above it has a red block. A muted clip has an **M** before
+its name, and a muted note a line through it. A slider with a thin line along it follows automation; one with gaps is being written.
 A striped edge marks a missing recording.
 
 ## All pages

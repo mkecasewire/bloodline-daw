@@ -369,6 +369,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
+        Command { name: "Track colours: Usual", msg: .UseTheme { theme: 9 } },
+        Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Plugin list…", msg: .PluginList, words: "failures crashes formats" },
