@@ -1,0 +1,56 @@
+/// The strummed guitar in a song: saved and opened, playing the chords of the song, frozen and in parts.
+namespace session
+
+// Track 1 as a guitar with its first pattern, and two chords from beat 4 to 12.
+priv fn with_guitar() -> (Session, u32) {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.STRUMMED) ?? 0
+    assert s.set_device_param(id, catalog.STRUM_PATTERN, 1.0)
+    assert s.fill_chords(4.0, 12.0, [SongChord { beat: 4.0, length: 4.0, root: 9, kind: 0, bass: 9 }, SongChord { beat: 8.0, length: 4.0, root: 2, kind: 0, bass: 4 }])
+    (s, id)
+}
+
+test "a strummed guitar keeps its settings when saved and opened" {
+    let (s, id) = with_guitar()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.device(id) is .Some(d) && d.kind == 130 && d.params[0] == 1.0
+}
+
+// The beats of the last `n` points of a plan, which are those of the chords.
+priv fn last_beats(xs: Vec<f64>, n: u64) -> Vec<f64> { [xs[xs.len() - 2 * n + 2 * k] for k in 0..n] }
+
+test "the engine gets the chords for a strummed guitar, with their roots, and a new plan when they change" {
+    let (s, id) = with_guitar()
+    let points = chord_points(s.p)
+    assert points[1] == Point { beat: 4.0, value: (0b1000010010u32 | 9 << 12 | 1 << 16 | 9 << 17).to_f64() }
+    assert points[2].value.to_u64() >> 12 == (4 | 1 << 4 | 2 << 5)
+    let with = planned(s)
+    s.set_device_on(id, false)
+    assert planned(s).len() < with.len()
+    s.set_device_on(id, true)
+    let posted = s.material
+    assert s.rename_chord(4.0, 0, 0, 0) && s.material != posted
+}
+
+test "a guitar that strums the chords makes the song as long as they are, and is frozen and flattened without a clip" {
+    let (s, _) = with_guitar()
+    assert s.project().length() == 12.0 && s.part_start(.Track { id: 1 }) == .Some(4.0) && s.part_end(.Track { id: 1 }) == 12.0
+    assert part_plan(s, Part.Track { id: 1 }).len() > 20 && s.can_freeze(1) == [1]
+    let render = add_sample(mut s, 104_000)
+    assert s.freeze([(1, render)]) && s.outdated() == 0
+    // Other chords or a chord more make the render out of date.
+    assert s.rename_chord(4.0, 0, 0, 0) && s.outdated() == 1 && s.undo() && s.outdated() == 0
+    assert s.flatten(1) && s.project().clips.len() == 1 && s.project().clips[0].start == 4.0
+    // With the pattern off it sounds only where it has notes.
+    let (still, own) = with_guitar()
+    assert still.set_device_param(own, catalog.STRUM_PATTERN, 0.0) && still.project().length() == 0.0 && still.can_freeze(1).is_empty()
+}
+
+test "a part of a strummed track has only the chords inside it" {
+    let (s, _) = with_guitar()
+    assert s.add_note_clip(1, "", 6.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let words = part_plan(s, Part.Range { track: 1, from: 6.0, to: 9.0 })
+    let whole = part_plan(s, Part.Track { id: 1 })
+    assert last_beats(words, 4) == [0.0, 6.0, 8.0, 9.0] && last_beats(whole, 4) == [0.0, 4.0, 8.0, 12.0]
+}

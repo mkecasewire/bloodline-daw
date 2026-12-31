@@ -26,6 +26,8 @@ const DROPOUT_FRAMES = 64
 const DROPOUT_LEVEL = 0.003
 // How much of the level of a frame still counts one frame later: next to nothing after 2 ms.
 const LEVEL_DECAY = 0.95
+// An input that was just opened may take this long until its first sound.
+const OPENING_SECONDS = 0.1
 // Audio time that falls behind the clock by more than this within one window means lost sound.
 const SLIP_MS = 20
 const SLIPS_PER_SECOND = 2
@@ -323,7 +325,8 @@ export function findDelay(channels, rate) {
 }
 
 /**
- * `context` is the running AudioContext; all times are in its `currentTime`. `onLevel(peaks)` hears the peak of each
+ * With a driver, the recorder runs on the worker's clock and reads its input channels directly. Otherwise it runs
+ * on the browser's AudioContext. `onLevel(peaks)` hears the peak of each
  * channel about 30 times a second while an input is open. `onProblem(text, ended, passing)` tells the user about problems;
  * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
  * `onSolved(text)` hears that a problem is over, and `onLost()` that the input went away by itself.
@@ -332,8 +335,11 @@ export function findDelay(channels, rate) {
  * anything done to it on the way there. `listenToSong(node)` connects the sound of the song to the second input of a node.
  * With `song`, `onLevel` gets the peaks of the song's channels second.
  */
-export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, beforeRecord = () => {},
-  listenToSong = () => {}, listen = (node) => node.connect(context.destination) }) {
+export function createRecorder({ context: browser, driver = null, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, beforeRecord = () => {},
+  listenToSong = () => {}, listen = (node) => node.connect(browser.destination) }) {
+  const context = driver?.clock ?? browser
+  const channelNames = driver ? driver.info.inputs.slice(0, MAX_CHANNELS).map((name, i) => name || `Input ${i + 1}`) : []
+  const deviceName = driver?.info.name || 'Sound driver'
   const rate = context.sampleRate
   let worklet = null
   // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
@@ -348,7 +354,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   // After a failure, wait for a new recording or a change of sources before trying the song alone again.
   let retrySong = false
 
-  context.addEventListener('statechange', () => {
+  context.addEventListener?.('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the system paused the sound.')
   })
   // Keeps the screen on while something is recorded, because a phone that locks itself stops the sound.
@@ -374,6 +380,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   const recording = () => !!take && !take.over
 
   function loadWorklet() {
+    if (driver) return
     worklet ??= context.audioWorklet.addModule(new URL('./recorder-worklet.js', import.meta.url)).catch((error) => {
       worklet = null
       throw Error(NOT_LOADED, { cause: error })
@@ -384,6 +391,14 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   async function open(deviceId) {
     if (take) throw Error('Stop recording before you change the input.')
     close()
+    if (driver) {
+      if (driver.info.listening === false) throw Error('Allow inputs in the companion window, then reopen the sound driver.')
+      const channels = channelNames.length
+      if (!channels) throw Error('Choose inputs for the sound driver in Preferences.')
+      const node = createNode(channels)
+      input = attach({ node, nodes: [node], channels })
+      return { label: deviceName, channels }
+    }
     const mine = (request = {})
     if (typeof navigator.mediaDevices?.getUserMedia !== 'function' || !context.audioWorklet) {
       throw Error(globalThis.isSecureContext ? NO_INPUT : NOT_SECURE)
@@ -423,7 +438,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
   /** The node that records: the device at its first input, the song at its second. */
   function createNode(channels) {
-    const node = new AudioWorkletNode(context, 'bloodline-recorder', {
+    const options = {
       numberOfInputs: 2,
       channelCount: MAX_CHANNELS,
       // Each input as many channels as it has: nothing is mixed.
@@ -431,7 +446,9 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       channelInterpretation: 'discrete',
       outputChannelCount: [1],
       processorOptions: { channels },
-    })
+    }
+    if (driver) return driver.node('bloodline-recorder', options)
+    const node = new AudioWorkletNode(context, 'bloodline-recorder', options)
     node.connect(context.destination)
     return node
   }
@@ -485,7 +502,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
     // A node for the song alone that fails would be made and fail again without end.
-    retrySong = !from.track
+    retrySong = !from.channels
     close()
     onLost()
   }
@@ -493,13 +510,13 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   function close() {
     request = null
     if (!input) return
-    const { track, node, nodes } = input
+    const { track, node, nodes, channels } = input
     input = null
     track?.stop()
     if (recording()) cut()
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
-    if (track) onLevel(new Float32Array(0))
+    if (channels) onLevel(new Float32Array(0))
     if (songs && !retrySong) openSong().catch((error) => onProblem(error.message, false))
   }
 
@@ -512,12 +529,27 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     take.quiet = 0
     if (message.type === 'begin') {
       take.audio.begin(message.at)
+      take.opening = message.opening
       take.kept = message.at
       take.onBegin?.(message.at)
+    } else if (message.type === 'gap') {
+      const at = message.at - take.audio.from
+      const last = take.gaps.at(-1)
+      if (last && last.at + last.frames === at) {
+        last.frames += message.frames
+        take.longest = Math.max(take.longest, last.frames)
+      } else reportLoss({ at, frames: message.frames })
     } else if (message.type === 'audio') {
       // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
       const clock = performance.now() - (Date.now() - message.clock)
       for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
+      if (driver && !driver.info.gaps && driver.info.late > take.late) {
+        // An older companion reports a count, without saying where. A newer one leaves out the lost frames, and `add` finds them. Mark the affected length at the latest recorded block.
+        const recorded = take.audio.next - take.audio.from
+        const frames = Math.min(recorded, (driver.info.late - take.late) * driver.info.buffer)
+        take.late = driver.info.late
+        if (frames > 0) reportLoss({ at: recorded - frames, frames })
+      }
       from.node.port.postMessage({ type: 'spare', spare: message.parts.map((part) => new Float32Array(part.buffer)) }, message.parts.map((part) => part.buffer))
       const { next } = take.audio
       if (take.onPiece && next - take.kept >= PIECE_SECONDS * rate) {
@@ -537,11 +569,14 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
   function reportLoss({ at, frames, silent }) {
     if (measuring) return
+    // Firefox needs a moment until a new input delivers. Nobody has begun by then.
+    if (take.opening && at === 0 && frames <= rate * OPENING_SECONDS) return
     const place = at < rate / 10 ? 'at the start of the recording' : `${seconds(at / rate)} into the recording`
     if (frames === Infinity) {
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
       return
     }
+    if (silent && take.gaps.some((g) => g.at <= at && g.at + g.frames >= at + frames)) return
     take.gaps.push({ at, frames })
     // The first and any longer one at once, the total when the recording is stopped.
     if (frames <= take.longest) return
@@ -570,7 +605,9 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       interrupted: false,
       over: false,
       gaps: [],
+      late: driver?.info.late ?? 0,
       longest: 0,
+      opening: false,
       quiet: 0,
       timer: 0,
       result: null,
@@ -699,6 +736,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
   async function measure(use, signal) {
     requireReady()
+    if (driver && !use) throw Error('The sound driver reports the delay. No measurement is needed.')
+    if (driver) throw Error('Check the input with the recording panel meters while using a sound driver.')
     if (!input.track) throw Error('Choose an input first.')
     if (use?.some(channel => channel >= input.channels)) throw Error('Choose an input that is available.')
     const settings = input.track.getSettings()
@@ -720,8 +759,11 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   }
 
   return {
-    /** The inputs as `{ id, label }`. Browsers hide the names until an input has been opened once. */
+    driver,
+    channelNames,
+    /** The devices as `{ id, label }`. The driver exposes its channels separately, all on one device. */
     async inputs() {
+      if (driver) return [{ id: 'driver', label: deviceName }]
       if (!navigator.mediaDevices) throw Error(globalThis.isSecureContext ? NO_INPUT : NOT_SECURE)
       if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return []
       const devices = await navigator.mediaDevices.enumerateDevices()
@@ -737,7 +779,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     open: (deviceId = '') => open(deviceId),
 
     /** Whether an input is open. */
-    opened: () => !!input?.track,
+    opened: () => !!input?.channels,
     // Let Talk exclude this device, including the system default, without sharing the stream.
     inputDevice: () => input?.track?.getSettings(),
     inputChannels: () => input?.channels ?? 0,
@@ -745,7 +787,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
     async song(channels) {
       songs = channels
-      if (!channels && input && !input.track) return close()
+      if (!channels && input && !input.channels) return close()
       if (!input) return channels ? openSong() : undefined
       listenToSong(channels ? input.node : null)
       input.node.port.postMessage({ type: 'song', channels })
@@ -814,6 +856,10 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * when the browser does not say, and `total` is then too small.
      */
     latency() {
+      if (driver) {
+        const { in: from, out, margin } = driver.info
+        return { total: (from + out + margin) / rate, input: from / rate, output: (out + margin) / rate }
+      }
       const output = (context.baseLatency || 0) + outputDelay(context)
       const from = input?.track?.getSettings().latency ?? null
       return { total: output + (from ?? 0), output, input: from }

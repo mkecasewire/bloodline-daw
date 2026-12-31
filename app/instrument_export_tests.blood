@@ -42,6 +42,7 @@ test "a drum kit is written with a key for each pad, its layers and choke groups
         (0u32, 0u32, 6.0f64), (0, DRUM_PAD_LAYERS_USED, 2.0), (0, DRUM_PAD_PITCH, -3.0), (0, DRUM_PAD_LEVEL, 0.5), (0, DRUM_PAD_PAN, 0.0), (0, DRUM_PAD_DECAY, 2.0), (0, DRUM_PAD_LOW_PASS, 900.0)
         (1, 0, 6.0), (1, DRUM_PAD_CHOKE, 3.0), (1, DRUM_PAD_START, 0.25), (1, DRUM_PAD_LENGTH, 0.5)
     ] { assert r.m.song.set_device_param(id, pad * catalog.PAD_PARAMS + index, value) }
+    assert r.m.song.set_layer_mixes(id, 0, [session.LayerMix {}, session.LayerMix { level: -20.0, tune: 2.0 }])
     choose_track(mut r.m, track)
     on(mut r.m, .SaveSfz { msg: .Open }, ui.Cmds.new())
     r.redraw()
@@ -51,6 +52,8 @@ test "a drum kit is written with a key for each pad, its layers and choke groups
     assert sfz_near(zones[0].tune + 100.0 * (36.0 - zones[0].root), -300.0) && sfz_near(zones[0].amp.decay, 2.0) && zones[0].filter is .Some(f) && sfz_near(f.cutoff, 900.0)
     // One channel in the middle: as loud on both sides as the pad plays it.
     assert sfz_near(zones[0].pan, 0.0) && sfz_near(zones[0].gain * std.f64.sqrt(0.5), 0.5)
+    // Each layer has its own level and tuning.
+    assert sfz_near(zones[1].gain * std.f64.sqrt(0.5), 0.05) && sfz_near(zones[1].tune + 100.0 * (36.0 - zones[1].root), -100.0)
     assert zones[2].key_low == 37 && zones[2].group == 3 && zones[2].stopped_by == 3 && zones[2].start > 0 && zones[2].end.is_some()
     assert text.contains("sample=samples/Été _ _1 _ _x_.wav\n")
     assert lost[0].starts_with("the pads without a recording (") && lost[1].starts_with("pads of a choke group") && lost[2] == "the curve of the velocity"
