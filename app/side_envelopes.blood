@@ -44,7 +44,7 @@ priv fn draw_phase_shape(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.col("shapes", ui.Box { w: px(BENT_SHAPE_BUTTON_W), gap: 6.0 }) { mut v =>
             for i in 0..3 {
                 button(mut v, "shape $i", ["Volume shape", "Bend shape", "Pitch shape"][i], if i == shape { .On } else { .Plain }, BENT_SHAPE_BUTTON_W, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i.to_u32() } })
-                v.describe(if i == shape { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                teach(mut v, m, .Shape, if i == shape { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
         v.col("picture and numbers", ui.Box { w: px(PHASE_SHAPE_W), h: .Fill, gap: 4.0 }) { mut v =>

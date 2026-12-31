@@ -57,6 +57,19 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// The tracks of a friend with parts, lyrics and a chord, dropped on the page.
+const friendsTracks = `(async () => {
+  const { pack, TRACKS_ENTRY } = await import('./bundle.js')
+  const track = (id, name, kind, group) => ({ id, name, colour: id, gain: 1, pan: 0, mute: false, solo: false, kind, group, sends: [], instrument: null, effects: [], lanes: [], motions: [], macros: [], delay: 0, frozen: null })
+  const project = { name: 'Night walk', bpm: 90, beats_per_bar: 4, loop_on: false, loop_start: 0, loop_end: 16, metronome: false, master_gain: 1, next_id: 20, clips: [],
+    tracks: [track(1, 'Band', 1, 0), track(2, 'Keys', 0, 1), track(3, 'Voice', 0, 0)], key: { tonic: 9, scale: 1 },
+    markers: [{ id: 10, beat: 0, name: 'Verse', colour: 1 }], lyrics: [{ text: 'Walking home', beat: 2 }], chords: [{ beat: 0, length: 4, root: 9, kind: 1, bass: 9 }] }
+  const json = new TextEncoder().encode(JSON.stringify({ version: 131, project, samples: [] }))
+  const dt = new DataTransfer()
+  dt.items.add(new File([await pack(TRACKS_ENTRY, json, new Map())], 'Night walk.bloodtracks'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // A game controller that holds a chord, bends it and moves a setting, and a second one, which this computer lacks.
 const heldController = `navigator.getGamepads = () => [0, 1].map((index) => ({
   index, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
@@ -87,6 +100,20 @@ const voices = `(() => {
   }
 })()`
 
+// One export of the open song, as `web/kept-exports.js` keeps it: a second of silence as a WAV file.
+const earlierExport = `new Promise((done) => {
+  const wav = new DataView(new ArrayBuffer(16044))
+  const head = [0x46464952, 16036, 0x45564157, 0x20746d66, 16, 0x10001, 8000, 16000, 0x100002, 0x61746164, 16000]
+  head.forEach((word, i) => wav.setUint32(i * 4, word, true))
+  const request = indexedDB.open('bloodline-exports', 1)
+  request.onupgradeneeded = () => request.result.createObjectStore('files', { keyPath: 'id' })
+  request.onsuccess = () => {
+    const tx = request.result.transaction('files', 'readwrite')
+    tx.objectStore('files').put({ id: 'one', song: 1, name: 'Song of yesterday', date: 1.8e12, file: new Blob([wav]) })
+    tx.oncomplete = () => { request.result.close(); done() }
+  }
+})`
+
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
@@ -110,6 +137,8 @@ export const PANELS = [
   { name: 'launcher several cells', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell fill', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Use instrument: Drum machine', { click: 'Replace instrument' }, 'Launcher: Add a fill to the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher cell effect', open: [audio, 'Copy to launcher', 'Clip launcher or arrangement', 'Launcher: Effect on the cell…'], after: ['Clip launcher or arrangement', undo] },
+  { name: 'launcher cell clean up', open: [audio, 'Copy to launcher', 'Clip launcher or arrangement', 'Launcher: Clean up the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell start', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: How the cell starts…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell automation', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Cell automation…'], after: ['Clip launcher or arrangement'] },
@@ -137,6 +166,8 @@ export const PANELS = [
   { name: 'game controller held', open: [notes, 'Play with a game controller', { click: 'Shoulders play chords' }, { run: heldController + ";dispatchEvent(new Event('gamepadconnected'))" }],
     // Its stick moved a setting. With a changed sound, each later choice of an instrument would only ask first.
     after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller', undo] },
+  panel('wait for sound', 'Wait for sound…'),
+  panel('menu of record', { menu: 'Record' }),
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   { name: 'drum steps in 7/8', open: ['Time signature: 7/8', 'Drum steps', stepsFilled, { click: 'Stop loop' }], after: [undo] },
@@ -161,6 +192,7 @@ export const PANELS = [
   panel('listening page', 'A page to listen…'),
   panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'What changed' }),
   panel('export', 'Export song or tracks as WAV…'),
+  { name: 'export details', open: ['Export song or tracks as WAV…', { click: 'Details…' }, { click: 'Yes' }], after: [undo] },
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   panel('export as DAWproject', 'Export song or tracks as WAV…', { click: 'DAWproject' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
@@ -190,10 +222,15 @@ export const PANELS = [
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('reference songs', 'Reference songs…'),
+  { name: 'earlier exports', open: [{ run: earlierExport }, 'Reference songs…'], after: [] },
+  { name: 'blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }], after: ['Reference songs…', { click: 'End test' }, { press: 'Escape' }] },
+  { name: 'end of the blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }, ...Array(5).fill({ click: 'A is better' })],
+    after: ['Reference songs…', { click: 'Back to the list' }, { press: 'Escape' }, { run: "new Promise((done) => { indexedDB.deleteDatabase('bloodline-exports').onsuccess = done })" }] },
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
+  panel('copy for somebody else', 'Save a copy for somebody else…', { click: 'Leave out what cannot be heard' }),
   panel('credits', 'Credits: who wrote, played and sang…', { click: 'Add the tracks' }),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),
@@ -280,7 +317,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
   { name: 'instrument Drip Synth, sounds', open: [...instrument('Drip Synth').open, { click: 'Sound' }, { click: 'Wave' }] },
   { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
@@ -299,6 +336,7 @@ export const PANELS = [
   { name: 'move by itself', open: [notes, 'Add effect: Delay', { menu: 'Mix' }, { click: 'Move by itself' }], after: [undo, undo] },
   { name: 'move by itself, played', open: [notes, 'Use instrument: Synth', 'Instrument of the track', { menu: 'Cutoff' }, { click: 'Move by itself' }, { click: 'Strength' }], after: [undo, undo, undo] },
   { name: 'fit the phase', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…'], after: [undo] },
+  { name: 'fit the phase, listening', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…', { click: 'Bass' }, { click: 'Stop and return to the start marker' }], after: [undo, undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
@@ -307,6 +345,7 @@ export const PANELS = [
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
   { name: 'preview of sheet music', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.musicxml', import.meta.url)) }], after: [] },
   { name: 'words of a karaoke file', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }, { drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }], after: ['Lyrics: Show or hide the lane', undo] },
+  { name: 'tracks of a friend', open: ['Name this part', { press: 'Enter' }, { run: friendsTracks }], after: [undo] },
   { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
@@ -333,7 +372,7 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Piano'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
@@ -347,7 +386,7 @@ export const PANELS = [
   { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
   { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
-  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
+  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'Noise remover, follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]
@@ -390,6 +429,9 @@ export const LEFT_OUT = {
   'Export the video with the music…': 'needs a Chrome-decodable video file (ffmpeg is not available here to generate one)',
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
+  'Launcher: Normalise the cell…': 'the panel of "Edit audio: Normalise…"',
+  'Launcher: Correct the pitch of the cell…': 'the panel of "Correct pitch…"',
+  'Launcher: Turn the cell upside down…': 'the panel of "Turn upside down…"',
   'Launcher: Row: next and tempo…': 'a menu',
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
@@ -411,6 +453,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
+  [/^fit the phase, listening: Controls overlap: .*"Dismiss"/, 'it plays, and a computer without a sound output says so over the clips'],
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/^preferences Sync with timecode: Cut off: "01:00:\d\d;\d\d"$/, 'the last time above the tracks ends at the edge of a small window'],
@@ -761,6 +804,8 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
     await step(page, 'Load the demo song')
     // Six pages make the demo song at once, which takes 11 seconds on a quick computer.
     await find(page, 'Drums menu', '', 'body', 60000)
+    // Until the demo is whole, the page takes no edits; see `web/hold.js`.
+    for (const end = Date.now() + 60000; Date.now() < end && await page.run("document.getElementById('hold')?.open === true"); ) await delay(30)
     for (const what of ['Add return', 'Add instrument track', 'Rename track', { type: 'Melody' }, { press: 'Enter' }, { click: 'Synth' }, { press: 'Escape' }, 'New note clip on the track']) await step(page, what)
     for (const { name, open: steps, after = [] } of only) {
       const from = page.errors.length

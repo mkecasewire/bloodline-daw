@@ -74,7 +74,6 @@ struct Draft {
     beats: f64 = 0.0
 }
 
-priv const EVERY_LAYER: u64 = 8
 // The filters that make a cut of 48 dB per octave out of four of 12 dB: an eighth-order Butterworth.
 priv const STEEP: [f64; 4] = [0.5098, 0.6013, 0.9, 2.5629]
 priv const PLAIN_Q: f64 = 0.71
@@ -221,7 +220,7 @@ priv fn used_zones(strip: ableton.Strip, notes: [ableton.NoteClip]) -> Vec<u64> 
     if kit_of(strip, notes) is .Some(d) {
         let (pads, _) = pads_of(strip, d, notes)
         let made: Vec<u64> = []
-        for p in pads { for z in p.zones { made.push(z) } }
+        for p in pads { for (z, _) in live_pad(strip.zones, p.zones).steps { if z != NO_LIVE_ZONE && !made.contains(z) { made.push(z) } } }
         return made
     }
     let several = layered_zones(strip)
@@ -358,15 +357,19 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     let kit = new_device(catalog.DRUMS)
     // Without a pad in the rack a key is silent.
     for k in 0..catalog.DRUM_PADS { set_pad(mut kit, k, 6, 0.0) }
+    let layers = [live_pad(strip.zones, p.zones) for p in pads]
     let loudest = 1.0
-    for p in pads { for i in p.zones { loudest = std.f64.max(loudest, strip.zones[i].gain) } }
+    for x in layers { for (i, _) in x.steps { if i != NO_LIVE_ZONE { loudest = std.f64.max(loudest, strip.zones[i].gain) } } }
     let boost = boost_over(loudest)
     let lost: Vec<str> = []
     let made: u64 = 0
     let held: u64 = 0
-    let layered: u64 = 0
+    let uneven: u64 = 0
     let bent: u64 = 0
-    for p in pads {
+    let covered: Vec<str> = []
+    let over: Vec<str> = []
+    for n in 0..pads.len() {
+        let p: view Pad = pads[n]
         let k = p.to - catalog.DRUM_FIRST
         if p.to != p.from { out.moved.push((p.from, p.to)) }
         if p.zones.is_empty() {
@@ -380,29 +383,36 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
             set_pad(mut kit, k, 9, 0.0)
             continue
         }
-        let layers = layers_of(strip.zones, p.zones)
-        if layers.1 { layered += 1 }
-        let z: view ableton.Zone = strip.zones[layers.0[0]]
-        note_lost(mut lost, z)
-        let (map, baked) = stretch_of(z, notes)
-        let pitch = z.semitones - baked
-        if z.reversed && !lost.contains("playing backwards") { lost.push("playing backwards") }
-        if z.cutoff > 0.0 && z.filter.kind != 1 && !lost.contains("the filter") { lost.push("the filter") }
-        if pitch.abs() > 24.0 { bent += 1 }
-        if z.playback == .Held && z.sustain >= 0.01 { held += 1 }
-        let seconds = std.f64.max(stretched_place(map, z.file.seconds), 0.000001)
-        let from = stretched_place(map, z.from)
-        let values = [
-            catalog.PAD_SAMPLE.to_f64(), pitch, from / seconds, (stretched_place(map, z.to) - from) / seconds
-            // Our pads have no sustain: the longest decay is the closest to none.
-            if z.sustain < 0.01 { z.decay } else { 8.0 }
-            z.pan, z.gain / boost, if z.cutoff > 0.0 && z.filter.kind == 1 { z.cutoff } else { 20000.0 }, z.velocity, z.choke.to_f64(), 0.0
-            layers.0.len().to_f64(), 0.0
-        ]
-        for i in 0..values.len() { set_pad(mut kit, k, i.to_u32(), values[i]) }
-        for i in 0..layers.0.len() {
-            kit.samples[(k * catalog.PAD_LAYERS).to_u64() + i] = sample_for(set, strip.zones[layers.0[i]], notes, ids)
+        let x: view LivePad = layers[n]
+        for i in x.covered { covered.push(file_name(strip.zones[i].file.path)) }
+        for i in x.over { over.push(file_name(strip.zones[i].file.path)) }
+        // All layers share the settings of the pad: those of the loudest.
+        let best = NO_LIVE_ZONE
+        for (i, _) in x.steps { if i != NO_LIVE_ZONE && (best == NO_LIVE_ZONE || strip.zones[i].gain > strip.zones[best].gain) { best = i } }
+        // No strength plays anything.
+        if best == NO_LIVE_ZONE { continue }
+        let z: view ableton.Zone = strip.zones[best]
+        let values = pad_values(z, notes, boost)
+        let same = true
+        for j in 0..x.steps.len() {
+            let i = x.steps[j].0
+            if i == NO_LIVE_ZONE { continue }
+            let one: view ableton.Zone = strip.zones[i]
+            note_lost(mut lost, one)
+            if one.reversed && !lost.contains("playing backwards") { lost.push("playing backwards") }
+            if one.cutoff > 0.0 && one.filter.kind != 1 && !lost.contains("the filter") { lost.push("the filter") }
+            let own = pad_values(one, notes, boost)
+            for q in 0..values.len() { if (own[q] - values[q]).abs() > 0.001 { same = false } }
+            kit.samples[(k * catalog.PAD_LAYERS).to_u64() + j] = sample_for(set, one, notes, ids)
         }
+        if !same { uneven += 1 }
+        if values[1].abs() > 24.0 { bent += 1 }
+        if z.playback == .Held && z.sustain >= 0.01 { held += 1 }
+        for i in 0..values.len() { set_pad(mut kit, k, i.to_u32(), values[i]) }
+        set_pad(mut kit, k, 10, 0.0)
+        set_pad(mut kit, k, 11, x.steps.len().to_f64())
+        set_pad(mut kit, k, 12, 0.0)
+        kit.set_layer_borders(k, [y.1 for y in x.steps[1..]], x.blend)
     }
     out.instrument = .Some(kit)
     add_boost(mut out, boost)
@@ -417,25 +427,25 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     if !out.moved.is_empty() { out.changed.push("${many(out.moved.len(), "pad")} of $whose moved to other keys, with their notes.") }
     if made > 0 { out.changed.push("${many(made, "pad")} without a recording got a drum of our own.") }
     if held > 0 { out.changed.push("${many(held, "pad")} that stopped with the note in Live, now playing to the end of the recording.") }
-    if layered > 0 { out.changed.push("${many(layered, "pad")} with several recordings: they share the strength of the notes evenly, or only the loudest plays.") }
+    if uneven > 0 { out.changed.push("${many(uneven, "pad")} with several recordings: all have the level, tuning and part of the loudest.") }
     if bent > 0 { out.changed.push("${many(bent, "pad")} tuned by more than two octaves, which is the most here.") }
     if left > 0 { out.left_out.push("${many(left, "pad")} of $whose, because the drum machine has ${catalog.DRUM_PADS}.") }
+    if !covered.is_empty() { out.left_out.push("${many(covered.len(), "recording")} of pads that only ${if covered.len() == 1 { "sounds" } else { "sound" }} together with a louder one: ${some_names(covered)}.") }
+    if !over.is_empty() { out.left_out.push("${many(over.len(), "recording")} of pads with more than ${catalog.PAD_LAYERS} layers: ${some_names(over)}.") }
     if !lost.is_empty() { out.left_out.push("Of the pads: ${std.text.join(lost, ", ")}.") }
 }
 
-// The recordings of a pad from soft to loud, and whether that is not quite what Live plays. Recordings that sound together
-// are too many for a pad: the loudest stays.
-priv fn layers_of(zones: [ableton.Zone], picks: [u64]) -> (Vec<u64>, bool) {
-    let sorted = picks.to_vec()
-    sorted.sort_by { a, b => zones[a].soft.cmp(zones[b].soft) }
-    let apart = sorted.len() <= EVERY_LAYER
-    for i in 1..sorted.len() { if zones[sorted[i]].soft <= zones[sorted[i - 1]].loud { apart = false } }
-    if !apart {
-        let best = sorted[0]
-        for i in sorted { if zones[i].gain > zones[best].gain { best = i } }
-        return ([best], true)
-    }
-    (sorted.clone(), sorted.len() > 1)
+// The settings of a pad for one recording, from the source to the choke group.
+priv fn pad_values(z: ableton.Zone, notes: [ableton.NoteClip], boost: f64) -> [f64; 10] {
+    let (map, baked) = stretch_of(z, notes)
+    let seconds = std.f64.max(stretched_place(map, z.file.seconds), 0.000001)
+    let from = stretched_place(map, z.from)
+    [
+        catalog.PAD_SAMPLE.to_f64(), z.semitones - baked, from / seconds, (stretched_place(map, z.to) - from) / seconds
+        // Our pads have no sustain: the longest decay is the closest to none.
+        if z.sustain < 0.01 { z.decay } else { 8.0 }
+        z.pan, z.gain / boost, if z.cutoff > 0.0 && z.filter.kind == 1 { z.cutoff } else { 20000.0 }, z.velocity, z.choke.to_f64()
+    ]
 }
 
 priv fn set_pad(mut kit: session.Device, pad: u32, setting: u32, value: f64) {

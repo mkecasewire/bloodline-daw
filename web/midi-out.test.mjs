@@ -375,6 +375,27 @@ test('the end of all notes reaches every key', async () => {
   assert.equal(new Set(s.ports[0].got.filter(({ data }) => data[0] === 0x80).map(({ data }) => data[1])).size, 128)
 })
 
+test('the end of all notes lifts a pedal that was let go while its cable was out', async () => {
+  const s = await studio([row()]).open()
+  s.out.pedal(1, true)
+  s.ports[0].state = 'disconnected'
+  s.out.pedal(1, false)
+  s.ports[0].state = 'connected'
+  s.midi.dispatchEvent(new Event('statechange'))
+  s.out.endNotes()
+  assert.equal(s.ports[0].got.findLast(({ data }) => data[0] === 0xb0 && data[1] === 64).data[2], 0)
+})
+
+test('another output ends the notes that two players hold on the one before', async () => {
+  const s = await studio([row(), row({ track: 2, device: 20 })], { ports: ['Box', 'Other'] }).open()
+  s.out.play(1, 48, 1, true)
+  s.out.play(2, 50, 1, true)
+  s.song.tracks[1].port = 'Other'
+  s.out.changed()
+  s.run(30)
+  assert.deepEqual(s.hanging(), [48])
+})
+
 test('nothing is asked before the user wants it, and a refusal is told', async () => {
   const s = await studio([row({ notes: [0, 1, 60, 1] })], { granted: false }).open()
   s.play(0)

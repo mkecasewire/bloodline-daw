@@ -258,7 +258,7 @@ pub fn Model.aaf_save_plan(mut m: Model, rate: f64) -> str {
             let wide = m.song.wider(c, early[k], late[k])
             let from = bpm.between(0.0, wide.start)
             let to = from + wide.heard_for(0.0, wide.dur, bpm)
-            let clip = aaf.OutClip { name: c.name.clone(), start: aaf_frames(from, rate), gain: c.loudness(), fade_in: aaf_frames(c.heard_for(0.0, c.fade_in, bpm), rate), fade_out: aaf_frames(c.heard_for(c.dur - c.fade_out, c.dur, bpm), rate) }
+            let clip = aaf.OutClip { name: c.name.clone(), start: aaf_frames(from, rate), gain: c.gain, mute: c.mute.is_some(), fade_in: aaf_frames(c.heard_for(0.0, c.fade_in, bpm), rate), fade_out: aaf_frames(c.heard_for(c.dur - c.fade_out, c.dur, bpm), rate) }
             clip.len = std.num.max(aaf_frames(to, rate), clip.start) - clip.start
             if clip.len == 0 { continue }
             if !c.line.is_empty() {
@@ -275,7 +275,7 @@ pub fn Model.aaf_save_plan(mut m: Model, rate: f64) -> str {
                 if lane == lanes.len() { lanes.push((AafJob { name: t.name.clone(), first: 0, end: 0.0, pieces: [] }, [], 0.0)) }
                 lanes[lane].0.pieces.push(AafPiece { file: clip.file, first: clip.start, frames: clip.len })
                 lanes[lane].0.end = to
-                lanes[lane].1.push(wide)
+                lanes[lane].1.push(session.Clip { mute: .None, ..wide })
                 lanes[lane].2 = to
             } else {
                 let found = plan.files.find_index({ x => x.sample == c.sample })

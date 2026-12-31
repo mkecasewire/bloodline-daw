@@ -36,11 +36,9 @@ pub struct SongKeyPanel {
     priv seen: Option<session.SongKey> = .None
 }
 
-/// A key in words, such as "F# minor".
-pub fn key_words(k: session.SongKey) -> str { "${PITCH_NAMES[k.tonic.to_u64()]} ${ROLL_SCALES[k.scale.to_u64()].0}" }
 
 /// The key of the song in words, "" without one.
-pub fn Model.song_key_text(m: Model) -> str { if m.song.song_key() is .Some(k) { key_words(k) } else { "" } }
+pub fn Model.song_key_text(m: Model) -> str { if m.song.song_key() is .Some(k) { m.key_words(k) } else { "" } }
 
 /// Lets the four places begin with the key of the song once it has changed, also by undo.
 pub fn Model.follow_song_key(mut m: Model) { if m.song.song_key() != m.song_key.seen { m.start_in_key() } }
@@ -118,7 +116,7 @@ pub fn on_song_key(mut m: Model, msg: SongKeyMsg) {
                 }
                 m.move_loops(from, to)
                 m.song.commit()
-                m.notice = "${notes_and_loops(n, loops)} moved to ${key_words(to)}. ${if loops > 0 { "Other recordings" } else { "Recordings" }} and drums stayed."
+                m.notice = "${notes_and_loops(n, loops)} moved to ${m.key_words(to)}. ${if loops > 0 { "Other recordings" } else { "Recordings" }} and drums stayed."
             }
             m.menu = .None
         }
@@ -142,7 +140,7 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
     if x.asking && many + loops > 0 && x.before is .Some(from) && now is .Some(to) {
         panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
             v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                line(mut v, "text", "Move the $what from ${key_words(from)} to ${key_words(to)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "text", "Move the $what from ${m.key_words(from)} to ${m.key_words(to)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "count", "${notes_and_loops(many, loops)}${if many > 0 && loops == 0 { " on ${counted(tracks, "track")}" } else { "" }} will change, in the song and the launcher.", 11.0, 0, TEXT)
                 line(mut v, "more", "${if loops > 0 { "Other recordings" } else { "Recordings" }} and drums stay as they are, so recordings may no longer fit.", 11.0, 0, DIM_TEXT)
                 v.space()
@@ -159,7 +157,7 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("head", ui.Box { w: .Fill, h: px(66.0) }) { mut v =>
             write(mut v, "Key of the song", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
-            write(mut v, if now is .Some(k) { "The song is in ${key_words(k)}." } else { "The song has no key yet." }, 16.0, 34.0, w - 32.0, 15.0, TEXT, small)
+            write(mut v, if now is .Some(k) { "The song is in ${m.key_words(k)}." } else { "The song has no key yet." }, 16.0, 34.0, w - 32.0, 15.0, TEXT, small)
             write(mut v, "Ideas, the note editor, Correct pitch and the built-in loops begin with it.", 16.0, 50.0, w - 32.0, 15.0, DIM_TEXT, small)
         }
         v.row("likely", ui.Box { w: .Fill, h: px(SONG_KEY_HEAD - 66.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -172,7 +170,7 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
             if x.likely.is_empty() { line(mut v, "none", "Once the song has notes of a melody or chords, likely keys show here.", 11.0, 0, DIM_TEXT); return }
             line(mut v, "from", "From the notes:", 11.0, 0, TEXT)
             for i in 0..x.likely.len() { v.col_ix(i, ui.Box {}) { mut v =>
-                let words = key_words(x.likely[i])
+                let words = m.key_words(x.likely[i])
                 group(mut v, "suggested") { mut v =>
                     value_button(mut v, "key", "Suggested: $words", words, if x.chosen == x.likely[i] { .On } else { .Plain }, 84.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.SongKey { msg: .Pick { key: x.likely[i] } })
                 }
@@ -181,7 +179,7 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
         v.row("choices", ui.Box { w: .Fill, h: px(12.0 * ITEM_H) }) { mut v =>
             v.col("tonics", ui.Box { w: px(SONG_TONIC_W), h: .Fill }) { mut v =>
                 for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box {}) { mut v =>
-                    item(mut v, "tonic", PITCH_NAMES[i.to_u64()], SONG_TONIC_W, x.chosen.tonic == i, Msg.SongKey { msg: .Tonic { tonic: i } })
+                    item(mut v, "tonic", m.tone(i.to_i32()), SONG_TONIC_W, x.chosen.tonic == i, Msg.SongKey { msg: .Tonic { tonic: i } })
                 } }
             }
             v.col("scales", ui.Box { w: px(w - SONG_TONIC_W), h: .Fill }) { mut v =>
@@ -194,7 +192,7 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
             if now.is_some() { button(mut v, "clear", "No key", .Plain, 70.0, 26.0, false, Msg.SongKey { msg: .Clear }) }
             v.space()
             button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
-            if now != .Some(x.chosen) { button(mut v, "use", "Use ${key_words(x.chosen)}", .On, 150.0, 26.0, false, Msg.SongKey { msg: .Use }) }
+            if now != .Some(x.chosen) { button(mut v, "use", "Use ${m.key_words(x.chosen)}", .On, 150.0, 26.0, false, Msg.SongKey { msg: .Use }) }
         }
     }
 }

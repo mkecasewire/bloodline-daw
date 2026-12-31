@@ -525,7 +525,7 @@ priv fn support_slider(mut v: ui.View<Msg>, x: Supporting, knob: SupportKnob, na
             block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", name, .Fill, .Fill, clear, Msg.Support { msg: .LetGo })
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Support { msg: .Nudge { knob, up } }) }
             v.on_input(|move e| {
                 let slide = Msg.Support { msg: .Slide { knob, at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }

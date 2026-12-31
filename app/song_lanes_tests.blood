@@ -99,10 +99,7 @@ test "a switch of an effect has the menu too" {
     let (kind, i) = found[0]
     let id = r.m.song.add_effect(a, kind, 0) ?? 0
     r.click_on(0, "Effects of A")
-    let on = if r.m.song.device(id) is .Some(x) { x.params[i.to_u64()] != 0.0 } else { false }
-    // The switch of the whole effect comes first.
-    let all = r.controls(if on { "On" } else { "Off" })
-    let (x, y, w, h) = all[all.len() - 1]
+    let (x, y, w, h) = r.controls(switch_of(kind, .Some(i)))[0]
     r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
     r.press_button("Show automation lane")
     assert r.m.autos.open.view_of().any({ o => o.of == session.Control { track: a, target: id, param: i } })

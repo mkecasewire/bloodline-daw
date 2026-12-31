@@ -80,7 +80,7 @@ test "a plugin and a second Split stay out of the branches and say so" {
     assert r.m.song.device(delay) is .Some(e) && e.branch == 0
 }
 
-priv fn name_over(r: Rig, branch: u32) -> str { if r.m.song.device(edited(r)) is .Some(x) { branch_name(x, branch) } else { "" } }
+priv fn name_over(r: Rig, branch: u32) -> str { if r.m.song.device(edited(r)) is .Some(x) { branch_name(NoteNames {}, x, branch) } else { "" } }
 
 test "the panel names the ranges and shows the settings of the branches in use" {
     let r = split_rig()
