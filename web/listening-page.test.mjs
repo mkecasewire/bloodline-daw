@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { groupPlan, listeningFile, pageBytes, readNotes } from './listening-page.js'
 
 test('a title or part stays text even when it looks like an end tag', async () => {
@@ -41,4 +42,42 @@ test('each group includes its nested tracks once, keeps mutes and shares returns
   assert.deepEqual(audible(groupPlan(plan, 10)), [1, 1, 1, 0, 0, 1])
   assert.deepEqual(audible(groupPlan(plan, 0)), [0, 0, 0, 0, 1, 1])
   assert.deepEqual(audible(plan), [1, 1, 1, 0, 1, 1])
+})
+
+test('the fallback copy box stays hidden and out of the tab order until needed', async () => {
+  const html = await listeningFile({}).text()
+  assert.match(html, /id="manual"[^>]* hidden/)
+  assert.match(html, /textarea:not\(\[hidden\]\)\{[^}]*display:block/)
+})
+
+test('a greeting, sign-off and quoted brackets leave the complete note intact', () => {
+  const note = 'Try "]]" here'
+  const text = 'Hi!\nBloodline 1 ' + JSON.stringify([[1700, 'Jo', note]]) + '\nThanks [Jo]'
+  assert.deepEqual(readNotes(text, 3), [{ ms: 1700, name: 'Jo', note, done: false }])
+})
+
+test('Play opens only the mix, then only the group left audible after a mute', async () => {
+  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts: [], peaks: [], seconds: 300 }
+  const html = await listeningFile(song).text()
+  const nodes = { '#song': { textContent: JSON.stringify(song), remove() {} }, canvas: { getContext: () => ({ clearRect() {}, fillRect() {} }) } }
+  const inputs = [], decoded = []
+  const document = {
+    querySelector: key => nodes[key] ??= { append() {} },
+    createElement: tag => { const el = { append() {} }; if (tag === 'input') inputs.push(el); return el },
+  }
+  class AudioContext {
+    currentTime = 0
+    resume() {}
+    decodeAudioData(bytes) { decoded.push(String.fromCharCode(...new Uint8Array(bytes))); return { duration: 300 } }
+    createGain() { return { gain: {}, connect() {}, disconnect() {} } }
+    createBufferSource() { return { connect() {}, start() {}, stop() {} } }
+  }
+  runInNewContext(html.split('<script>')[1].split('</script>')[0], {
+    document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
+  })
+  await nodes['#play'].onclick()
+  assert.deepEqual(decoded, ['mix'])
+  inputs[0].value = 0
+  await inputs[0].oninput()
+  assert.deepEqual(decoded, ['mix', 'two'])
 })
