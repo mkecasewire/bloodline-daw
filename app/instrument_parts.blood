@@ -35,7 +35,7 @@ priv fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
     m.led(m.setting_control(x.id, index)) ?? stored
 }
 
-priv fn Model.travel_now(m: Model, x: session.Device, index: u32) -> f64 {
+fn Model.travel_now(m: Model, x: session.Device, index: u32) -> f64 {
     if catalog.param(x.kind, index) is .Some(p) { std.f64.clamp(travel_of(p, m.value_now(x, index)), 0.0, 1.0) } else { 0.0 }
 }
 
@@ -454,7 +454,7 @@ pub fn section(mut v: ui.View<Msg>, key: u64, title: str, w: f64, h: f64, body: 
 /// The height inside the sections of the open panel. It grows with the panel.
 pub fn Model.section_room(m: Model) -> f64 { m.section_h() - SECTION_TITLE_H - 6.0 }
 
-priv fn Model.section_h(m: Model) -> f64 { m.editor_h() - 1.0 - TABS_H - TITLE_H - 6.0 }
+fn Model.section_h(m: Model) -> f64 { m.editor_h() - 1.0 - TABS_H - TITLE_H - 6.0 }
 
 /// The page of each section when they stand in a row that breaks into pages where the window ends.
 pub fn Model.section_pages(m: Model, widths: [f64]) -> Vec<u64> {

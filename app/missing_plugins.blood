@@ -79,7 +79,7 @@ priv fn key_of(p: session.Plugin, plays: bool) -> str {
     if p.id.is_empty() { "$kind name ${plain(p.name)}" } else { "$kind ${std.text.lower(p.id)}" }
 }
 
-priv fn Vst.has(v: Vst, id: str) -> bool {
+fn Vst.has(v: Vst, id: str) -> bool {
     let wanted = std.text.lower(id)
     v.known.view_of().any { k => std.text.lower(k.id) == wanted }
 }

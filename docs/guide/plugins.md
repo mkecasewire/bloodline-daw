@@ -103,6 +103,14 @@ instruments, get the newest one.
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
+## Keep and share plugin sounds
+
+1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
+2. Type part of a name in **Find a sound**. Open the list or use **Previous** and **Next**. The up and down arrows step through matches while you are in the search box. Try sounds while the song plays. **Undo** brings back the previous settings.
+3. In **My sounds…**, tick the sounds you want to share and save them to a file. On the other computer, choose **Add from a file…**. Backups include these sounds too.
+
+Only sounds for the same VST3 class appear on a plugin. Two versions with the same name can have different classes. The file contains the settings. The other computer needs the matching plugin and its own copies of any recordings the plugin uses.
+
 ## Replace plugins that you do not have
 
 Search for **Missing plugins…** with Ctrl+K, or open the list from **Preferences**, **Plugins**, or after an Ableton import.
