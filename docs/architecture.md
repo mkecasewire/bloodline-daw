@@ -1642,6 +1642,9 @@ app_builtin_state(h, position_s: f64, playing: bool)      the built-in sound in 
 app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample of a wish, 0 gives it up; false if it is not wanted
 app_kits_coming(h, mut out: [u32]) -> u32         ids of the drum machines that wait for sounds of their kit; how many there are
 app_kits_finish(h, devices: [u32]) -> u32         asks again for the sounds they waited for when the page closed; how many
+app_sounds_coming(h, mut out: [u8]) -> u32       JSON of the sounds and phrases that are not placed yet; bytes needed, 0 without any
+app_sounds_finish(h, json: [u8]) -> u32          asks for them again on the next page, and names files that it cannot read; how many come
+app_escape(h)                                    does what Escape does, for Cancel on the card of `web/hold.js`
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
@@ -2255,6 +2258,10 @@ its audio. Nothing in the app opens it: it is there for a repair.
   all versions, made in one transaction. It goes on counting revisions, because those are the numbers of the versions.
 - A new project, the demo, a project file, a Live set and a REAPER project each get a song of their own, unless the open
   one is empty. `switchSong` in `web/main.js` saves the open song, and stays with it if that or the next one fails.
+- Whatever ends in another song goes through `hold.replace` (`web/hold.js`), from the click until the song is there. A dialog lies over
+  the page meanwhile, and controllers, dropped files and commands are refused, because an edit made then would be missing in the song
+  that comes. It has a Cancel until `switchSong` begins. What is added to the open song (a loop, a kit, a clip) is
+  an edit of the song as it is by then, so it holds nothing.
 - Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
@@ -2768,7 +2775,7 @@ samples and loads them again. Autosave waits meanwhile. Audio that arrives with 
 still belongs to the song before, so `keepLate` stores it there.
 
 While an Ableton set, a REAPER project, a DAWproject or the demo is imported, `web/strays.js` keeps its audio out of the open
-song. The app shows each file at once and `store.hold` plays it from memory. The new song and its audio are then stored in one
+song. The app shows each file at once and `store.hold` plays it from memory, but nothing can be changed (`web/hold.js`). The new song and its audio are then stored in one
 transaction, so an import that is stopped or cut off leaves nothing, except files that the open song uses by then. `store.importing`
 leaves the name of a set or REAPER project in `localStorage` meanwhile, and `store.cutOff` tells the next page about it, and about
 audio that the page before listed in the song but could not store.
@@ -3137,7 +3144,8 @@ in one worker. Which list shows, the open groups and the key belong to the windo
   Another project forgets all wishes.
 - A page that closes meanwhile notes in `localStorage` (`bloodline.unfinished`) what each imported sound was made from until its
   audio is stored, and the drum machines that wait for sounds. The next page makes those sounds before it opens the song,
-  and asks for the rest of the kits after it.
+  and asks for the rest of the kits after it. Sounds and phrases that were not placed yet are noted too (`app/unfinished.blood`) and
+  placed where they were dropped. A file of the person's own folders is only named, because the page may not read it again by itself.
 - New lists fit in as more groups of `BuiltinRow`.
 
 ### Kits of the drum machine
@@ -3504,7 +3512,8 @@ and project files keep the clicks.
 "Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
 `app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
 files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
-or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+or down and writes, with the readers and writers of the import and the export. With "Hold the peaks" a file whose peaks keep it from its goal goes
+through `master_hold` of `master.wasm`, which is only loaded then. What the new file has no place for comes back as `lost`, for the list. The page itself decodes what only the browser can read.
 A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
 
 ## Finishing a mix
@@ -3517,6 +3526,7 @@ the work at any point. `master_run` is one long call, so the second step cannot 
 master_open(rate: f32, frames: u32) -> u64       stereo, up to 130,000,000 frames; 0 if refused
 master_feed(h, left: [f32], right: [f32]) -> bool    in order, until every declared frame is there
 master_run(h, target: u32, amount: f64) -> bool  once, targets as in effect 148; allocates, takes seconds
+master_hold(h, lufs: f64, ceiling_dbtp: f64) -> f64    in place of master_run: only gain and limiter; by how many dB the highest peak was held, or -1
 master_report(h, mut out: [f64]) -> u32          10 numbers: LUFS, dBTP and reference LUFS before, the same after, goal LUFS, ceiling dBTP, LU missing or -1, 1 if reached
 master_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
 master_close(h) -> bool
@@ -3551,6 +3561,18 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 (`0` stop/discard, `1` choose reference file). The host reports back through `app_match(h, state, values, text)`:
 `0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
+
+## Comparing with references and earlier exports
+
+`app/reference.blood` asks with request `259`, and `web/references.js` answers with the whole state through `app_references(h, json)`.
+The list has up to eight own files, then the `exports` last names, which are earlier exports of the open song. `web/kept-exports.js`
+keeps those: three for each song and 200 MB in all, as Opus. `web/reference-monitor.js` plays the chosen one behind the engine, for the
+speakers only. It compares an own file by the loudness of the whole of it, and an export by the passage that both have just played.
+
+The arguments of the request are `0` open, `1` add, `2` switch (or 1000 and the milliseconds to wait), `3` on the bar, `4` and `5` marks,
+`6` loop, `7` match, `8` remove, `9` end, `10` to `13` bands, `20` and more a song. For the blind test: `40` start, `41` and `42` hear A or B, `43` and
+`44` choose A or B, `45` end. Until it is over, its reports are the same whichever side the export is, and never say that the reference
+is heard; `app_references` refuses one that does. Only the last one has `rounds`, with what each side was.
 
 ## Importing an Ableton Live set
 

@@ -1,8 +1,8 @@
-// Run after `node tools/build.mjs engine`: node --test web/convert-files.test.mjs
+// Run after `node tools/build.mjs engine master`: node --test web/convert-files.test.mjs
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { convertFile, createConvertFiles, describe } from './convert-files.js'
+import { convertFile, createConvertFiles, describe, describeChanges } from './convert-files.js'
 import { decodeWaveBlob } from './decode.js'
 import { aiffTags, join, wavTags } from './file-tags.js'
 import { unzip } from './reaper.js'
@@ -12,8 +12,9 @@ import { toAiff, wavPlace } from './wav-place.js'
 import { encodeWav } from './wav.js'
 
 const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+const master = await readFile(new URL('../dist/master.wasm', import.meta.url))
 const x = instantiate(new WebAssembly.Module(wasm))
-const CHOICES = { format: 'wav', bits: 24, bitrate: 192000, rate: 0, sides: 'keep', goal: 0, ceiling: -1, cut: 0, fade: 0 }
+const CHOICES = { format: 'wav', bits: 24, bitrate: 192000, rate: 0, sides: 'keep', goal: 0, ceiling: -1, hold: false, cut: 0, fade: 0 }
 
 /** A tone with silence before and after it, as the parts of a file. */
 async function sound({ rate = 44100, seconds = 3, quiet = 0, level = 0.1, right = level, mono = false, bits = 16, after }) {
@@ -25,7 +26,11 @@ async function sound({ rate = 44100, seconds = 3, quiet = 0, level = 0.1, right 
   return encodeWav({ blocks: [[left, side(right)]], frames: left.length, peak: level, mono }, rate, { bits, after })
 }
 const wave = async (name, of) => new File(await sound(of), name)
-const convert = async (file, settings) => convertFile({ wasm, file, tags: await readTags(file.slice(), { all: true }), settings: { ...CHOICES, ...settings } })
+const convert = async (file, settings) => {
+  // Node cannot make a cover smaller.
+  const { picture, ...tags } = await readTags(file.slice(), { all: true })
+  return convertFile({ wasm, master, file, tags, settings: { ...CHOICES, ...settings } })
+}
 const heard = (file) => convertFile({ wasm, file })
 
 /** The panel without an app: `news` has all that it was told. */
@@ -34,7 +39,7 @@ function panel(plan, more = {}) {
   const saved = []
   const files = createConvertFiles({
     app: { tell: (one) => news.push(one), plan: () => ({ ...CHOICES, ...plan }), takes: () => true },
-    loadEngine: async () => wasm, download: (blob, name) => saved.push({ blob, name }), make: convertFile, pickFolder: null,
+    loadEngine: async () => wasm, loadMaster: async () => master, download: (blob, name) => saved.push({ blob, name }), make: convertFile, pickFolder: null,
     decode: async () => { throw Error('it is damaged, or the browser cannot read this kind of file') }, ...more,
   })
   const last = (id) => news.flatMap(({ files = [] }) => files).filter((one) => one.id === id).at(-1)
@@ -71,6 +76,73 @@ test('peaks stay under their ceiling, and the list says that this kept a file fr
   assert.ok(made.held && describe(made).endsWith('held by its peaks'))
   const { peak, loudness } = await heard(made.blob)
   assert.ok(peak <= -2.95 && peak > -3.2 && Math.abs(loudness - made.loudness) < 0.1, `${peak} dBTP, ${loudness} LUFS`)
+})
+
+/** A quiet tone with a short, loud knock twice a second. */
+async function knocks({ rate = 44100, seconds = 6, mono = false } = {}) {
+  const left = Float32Array.from({ length: seconds * rate }, (_, i) => {
+    const t = i / rate
+    const since = t % 0.5
+    return 0.1 * Math.sin(2 * Math.PI * 330 * t) + (since < 0.01 ? 0.85 * Math.sin(2 * Math.PI * 900 * since) * (1 - since / 0.01) : 0)
+  })
+  return new File(await encodeWav({ blocks: [[left, left]], frames: left.length, peak: 1, mono }, rate, { bits: 24 }), 'knocks.wav')
+}
+
+test('a file with high peaks meets its loudness when they are held, and the list says by how much', async () => {
+  const plan = { goal: -14, to: 'files', files: [{ id: 1, path: 'a' }] }
+  for (const [mono, rate] of [[false, 0], [true, 48000]]) {
+    const file = await knocks({ mono })
+    const open = await convert(file, { goal: -14, rate })
+    assert.ok(open.held && open.loudness < -16 && describeChanges(open) === '', `${open.loudness} LUFS without the limiter`)
+    const { saved, files, last } = panel({ ...plan, rate, hold: true })
+    await files.add([file])
+    await files.perform(1)
+    const made = await heard(saved[0].blob)
+    assert.ok(Math.abs(made.loudness + 14) < 0.5 && made.peak <= -0.95, `${made.loudness} LUFS, ${made.peak} dBTP`)
+    assert.deepEqual([made.seconds, made.sides], [6, mono ? 1 : 2])
+    assert.match(last(1).about, /−1[34]\.\d LUFS$/)
+    const [, by] = /^Peaks held by (\d+\.\d) dB\.$/.exec(last(1).more)
+    assert.ok(by > 1 && by < 12, last(1).more)
+  }
+  // 50 ms are too short for the meter, but the peak in them is held all the same.
+  const short = await convert(await knocks({ seconds: 0.05 }), { goal: -8, hold: true })
+  assert.ok(short.peaks > 1 && (await heard(short.blob)).peak <= -0.95)
+  // A file with room for its loudness is the same with and without the tick.
+  const quiet = await wave('a.wav', { level: 0.05 })
+  const [off, on] = await Promise.all([false, true].map(async (hold) => Buffer.from(await (await convert(quiet, { goal: -16, hold })).blob.arrayBuffer())))
+  assert.ok(off.equals(on))
+})
+
+test('markers and all loops go from WAV to WAV, markers and one loop to AIFF, and the list names what is lost', async () => {
+  const loops = [{ start: 30000, end: 60000, kind: 1, times: 3 }, { start: 44100, end: 50000, kind: 0, times: 0 }]
+  const place = { rate: 44100, start: 0, frames: 88200, loop: { start: 22050, end: 66150 }, loops, note: 57, markers: [{ name: 'Vers ä', s: 0.6 }, { name: 'In the silence', s: 0.1 }, { name: 'End', s: 1.5 }] }
+  const chapters = [{ start_s: 0, end_s: 1, name: 'One' }]
+  const picture = { data: Uint8Array.of(255, 216, 255, 217), width: 1, height: 1 }
+  const file = new File(await sound({ seconds: 1, quiet: 0.5, after: join(wavPlace(place), wavTags({ title: 'x', chapters, picture })) }), 'x.wav')
+  const lossOf = async (from, settings) => describeChanges(await convert(from, settings))
+  const wav = await convert(file, { rate: 88200 })
+  const tags = await readTags(wav.blob, { all: true })
+  assert.deepEqual(tags.markers, [{ name: 'Vers ä', frame: 52920 }, { name: 'In the silence', frame: 8820 }, { name: 'End', frame: 132300 }])
+  assert.deepEqual([tags.loop, tags.loops], [{ start: 44100, end: 132300 }, [{ start: 60000, end: 120000, kind: 1, times: 3 }, { start: 88200, end: 100000, kind: 0, times: 0 }]])
+  assert.equal(describeChanges(wav), 'Lost: the chapters, 1 picture.')
+  const aiff = await convert(file, { format: 'aiff', cut: -60 })
+  const { markers, loop } = await readTags(aiff.blob, { all: true })
+  // The silence before 0.495 s is gone, with the marker in it.
+  assert.deepEqual([markers, loop], [[{ name: 'Vers ä', frame: 4631 }, { name: 'End', frame: 44321 }], { start: 221, end: 44321 }])
+  assert.equal(describeChanges(aiff), 'Lost: 1 marker, 2 loops, the chapters, 1 picture.')
+  // From AIFF the ends of the loop are no markers.
+  assert.equal(await lossOf(aiff.blob, { format: 'aiff' }), '')
+  assert.equal(await lossOf(aiff.blob, { format: 'flac' }), 'Lost: 2 markers, 1 loop.')
+})
+
+test('more than two channels are said to be lost', async () => {
+  const wav = Buffer.concat(await sound({ seconds: 0.5 }))
+  // The same bytes read as four channels are half as long.
+  wav.writeUInt16LE(4, 22)
+  wav.writeUInt32LE(44100 * 8, 28)
+  wav.writeUInt16LE(8, 32)
+  const made = await convert(new File([wav], 'a.wav'))
+  assert.deepEqual([made.sides, describeChanges(made)], [2, 'Lost: 2 of 4 channels.'])
 })
 
 test('silence at both ends goes, the ends fade, and stereo becomes mono', async () => {
@@ -178,8 +250,8 @@ test('a cue sheet in a FLAC file is named as lost', async () => {
   // An empty block of the type of cue sheets, behind the first block.
   const file = new Blob([flac.subarray(0, 42), Uint8Array.of(5, 0, 0, 0), flac.subarray(42)])
   const settings = { ...CHOICES, format: 'flac' }
-  const about = async (blob) => describe(await convertFile({ wasm, sound: { rate: 44100, channels: [new Float32Array(22050).fill(0.1)] }, tags: await readTags(blob, { all: true }), settings }))
-  assert.match(await about(file), /cue sheet lost$/)
+  const about = async (blob) => describeChanges(await convertFile({ wasm, sound: { rate: 44100, channels: [new Float32Array(22050).fill(0.1)] }, tags: await readTags(blob, { all: true }), settings }))
+  assert.match(await about(file), /^Lost: the cue sheet\.$/)
   assert.doesNotMatch(await about(new Blob([flac])), /cue sheet/)
 })
 

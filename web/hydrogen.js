@@ -156,7 +156,7 @@ export function findRecordings(paths, found, files, folder) {
 }
 
 /** The import in the app: `open(files)` shows the preview, and `ask(argument)` answers the app's `HYDROGEN_FILE`. */
-export function connectHydrogen({ app, lend, pull, status, enqueue, buildSet }) {
+export function connectHydrogen({ app, lend, pull, status, enqueue, importSong, buildSet }) {
   let set = null
 
   function add(files) {
@@ -210,7 +210,8 @@ export function connectHydrogen({ app, lend, pull, status, enqueue, buildSet }) 
     if (argument < 0) set = null
     else if (argument === 1) {
       const pending = set
-      enqueue(() => build(pending))
+      // A kit goes into the open song.
+      ;(pending?.kit ? enqueue : importSong)(() => build(pending), pending?.kit ? undefined : () => (set = null))
     } else choose(argument > 1, argument === 3)
   }
 
