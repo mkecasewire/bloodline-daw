@@ -45,7 +45,7 @@ priv fn Player.forget(mut p: Player) {
 /// Pass u32.MAX for the default sound of any kind. A failed change leaves the previous sound playing.
 @export("play_choose")
 pub fn play_choose(h: u64, kind: u32, preset: u32) -> bool {
-    if !(kind is catalog.SYNTH | catalog.DRUMS | catalog.DRUM_SYNTH | catalog.FM | catalog.WAVETABLE | catalog.PHASEBEND | catalog.REEDBOX) { return false }
+    if !(kind is catalog.SYNTH | catalog.DRUMS | catalog.DRUM_SYNTH | catalog.FM | catalog.WAVETABLE | catalog.PHASEBEND | catalog.REEDBOX | catalog.ADDITIVE) { return false }
     let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
     defer { std.hot.box_put<Player>(h, move p) }
     let .Some(sound) = synth.Instrument.new(kind, p.rate) else { return false }

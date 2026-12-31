@@ -22,6 +22,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Play anything, and it fits the chords of the song.** The new effect **Follow the chords** moves every note to the chord of the bar, or
   to its scale, while you play and when you change the chords later. Play one hand shape in C, and it becomes every chord. Find it under
   **Notes** in **Effects**. Read more in [Chords of the song](chords.md).
+- **Blend two colours in Harmonics.** Choose a sound, then blend its two colours with **A to B** or set a pace for the change.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

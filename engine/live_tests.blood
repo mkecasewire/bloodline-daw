@@ -166,6 +166,11 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
     } else if kind == catalog.PHASEBEND {
         words[at + catalog.PHASE_BEND_A.to_u64()] = 0.0
         words[at + catalog.PHASE_MIX.to_u64()] = 0.0
+    } else if kind == catalog.ADDITIVE {
+        for index in [catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_NOISE_A, catalog.ADDITIVE_MIX, catalog.ADDITIVE_MOTION] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
     } else if kind == catalog.CHOIR {
         // One singer who keeps still, and as little above the note as there can be.
         for (index, value) in [

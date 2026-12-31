@@ -228,6 +228,7 @@ pub fn preset_count(kind: u32) -> u32 {
         GRANULAR => (GRANULAR_PRESETS.len() + MORE_GRAINS.len()).to_u32()
         NOTE_PATTERN => PATTERN_STARTS.len.to_u32()
         PHASEBEND => PHASE_SOUNDS
+        ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
@@ -339,6 +340,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         if index >= FM_EARLIER { return .Some(more_fm_preset(index - FM_EARLIER)) }
         if i >= FM_PRESETS.len() { return .Some(new_fm_preset(index - FM_PRESETS.len().to_u32())) }
         return .Some(filled(FM, FM_PRESETS[i].name, FM_PRESETS[i].values, []))
+    }
+    if kind == ADDITIVE {
+        let p = ADDITIVE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == STRINGS {
         let p = if i < STRINGS_PRESETS.len() { STRINGS_PRESETS[i] } else { MORE_STRINGS[i - STRINGS_PRESETS.len()] }
