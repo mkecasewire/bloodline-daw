@@ -2,11 +2,14 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { renderBuiltin } from './builtin.js'
+import { createPlayer } from './capture-worker.js'
 import { clipHits, createSupport, fitSound } from './support.js'
-import { instantiate } from './wasm.js'
+import { chunks, drainEffects, instantiate, lend, planSamples, pull, withoutTracks } from './wasm.js'
 
-const load = async (name) => instantiate(new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
+const wasm = (name) => readFile(new URL(`../dist/${name}.wasm`, import.meta.url))
+const load = async (name) => instantiate(new WebAssembly.Module(await wasm(name)))
 const x = await load('listen')
 const engine = await load('engine')
 const RATE = 48000
@@ -38,18 +41,141 @@ test('the hits of a clip are within a millisecond, as loud as they were, and onl
   assert.throws(() => clipHits(x, { rate: 100, channels, lead: 0, dur: 1 }))
 })
 
-test('a sound upside down cancels the hits of every clip', () => {
+test('a sound is moved and turned over to where it adds most to each hit, but not to before the clip', () => {
   const kick = sound('kick-punch')
-  const channels = [take([[kick, [[0.1, 0.8], [0.6, 0.8]]]], 1)]
-  const clip = { rate: RATE, channels, lead: 0, rows: clipHits(x, { rate: RATE, channels, lead: 0, dur: 1 }) }
-  const none = { ...clip, rows: new Float64Array(0) }
-  const same = fitSound(x, [none, clip, clip], { rate: RATE, channels: [kick] })
-  const turned = fitSound(x, [clip], { rate: RATE, channels: [kick.map((s) => -s)] })
-  assert.equal(same.length, 10)
-  assert.equal(turned.length, 6)
-  for (let i = 2; i < 10; i += 2) assert.ok(same[i] > 0.8 * same[i + 1])
-  for (let i = 2; i < 6; i += 2) assert.ok(turned[i] < -0.8 * turned[i + 1])
-  assert.equal(fitSound(x, [clip], { rate: RATE, channels: [new Float32Array(100)] }).length, 0)
+  // The third hit begins with the clip.
+  const channels = [take([[kick, [[0.1, 0.8], [0.6, 0.4], [1.1, 0.8]]]], 2)]
+  const listened = (lead) => ({ rate: RATE, channels, lead, rows: clipHits(x, { rate: RATE, channels, lead, dur: 2 - lead }) })
+  const none = { ...listened(0), rows: new Float64Array(0) }
+  const cut = listened(1.1)
+  const same = fitSound(x, [none, listened(0), cut], { rate: RATE, channels: [kick] })
+  const turned = fitSound(x, [listened(0)], { rate: RATE, channels: [kick.map((s) => -s)] })
+  assert.equal(same.length, 2 + 5 * 4)
+  assert.equal(turned.length, 2 + 5 * 3)
+  for (let i = 2; i < same.length; i += 5) assert.ok(Math.abs(same[i]) < 0.0005 && same[i + 1] > 0.9 * same[i + 4] && same[i + 3] < same[i + 1])
+  for (let i = 2; i < turned.length; i += 5) assert.ok(Math.abs(turned[i + 2]) < 0.0005 && turned[i + 3] > 0.9 * turned[i + 4])
+  assert.ok(cut.rows[0] + same[17] >= 0 && cut.rows[0] + same[19] >= 0)
+  // One that begins later in its hits than another comes earlier.
+  const late = Float32Array.from({ length: 48000 }, (_, i) => (i < 48 ? 0.021 * kick[0] || 0.03 : kick[i - 48] ?? 0))
+  assert.ok(Math.abs(fitSound(x, [listened(0)], { rate: RATE, channels: [late] })[2] + 0.001) < 0.0005)
+  assert.equal(fitSound(x, [listened(0)], { rate: RATE, channels: [new Float32Array(100)] }).length, 0)
+})
+
+// The app with a recording on a track and a sound beside it, and the panel open.
+async function panelOn(recorded, dull) {
+  const app = instantiate(new WebAssembly.Module(await wasm('app')))
+  const handle = app.open_surface(1440, 900, 0)
+  app.app_host_state(handle, 0, 1, RATE)
+  const samples = new Map()
+  const text = (data) => new TextDecoder().decode(data)
+  const read = (name, Type, ...args) => pull(app, Type, (ptr, n) => app[name](handle, ...args, ptr, n))
+  let now = 0n
+  const step = (kind = 0, mods = 0, a = 0, b = 0) => {
+    now += 1_000_000_000n
+    lend(app, [new Uint32Array(32)], (ptr, n) => app.step_surface(handle, now, kind, mods, a, b, ptr, n))
+  }
+  const bring = (name, data) => {
+    const id = lend(app, [new TextEncoder().encode(name)], (ptr, n) => app.app_import_begin(handle, ptr, n, RATE, 1, data.length))
+    for (const { parts } of chunks([data])) assert.ok(lend(app, [parts[0], parts[0]], (...slices) => app.app_import_feed(handle, id, ...slices)))
+    samples.set(id, { rate: RATE, channels: [data] })
+    return id
+  }
+  const press = (name) => {
+    step()
+    const names = app.blood_alloc(65536, 16) >>> 0
+    const nodes = app.blood_alloc(500 * STRIDE.control, 16) >>> 0
+    const length = app.read_surface_names(handle, names, 65536)
+    const count = app.read_surface_controls(handle, nodes, 500)
+    const view = new DataView(app.memory.buffer, nodes)
+    let found
+    for (let at = 0; at < count * STRIDE.control; at += STRIDE.control) {
+      const from = view.getUint32(at + A11Y.labelAt, true)
+      if (text(new Uint8Array(app.memory.buffer, names, length).slice(from, from + view.getUint32(at + A11Y.labelLen, true))) !== name) continue
+      const [left, top, w, h] = [0, 4, 8, 12].map((k) => view.getFloat32(at + A11Y.x + k, true))
+      found = [(left + w / 2) * 16, (top + h / 2) * 16]
+    }
+    app.blood_free(names, 65536)
+    app.blood_free(nodes, 500 * STRIDE.control)
+    assert.ok(found, `there is no "${name}"`)
+    for (const kind of [3, 4, 5]) step(kind, 0, ...found)
+  }
+  step()
+  app.app_import_end(handle, bring('Kick mic', recorded), 500, 150)
+  bring('Better kick', dull)
+  // The worker, without a thread.
+  const clips = []
+  const start = () => {
+    const worker = {
+      terminate() {},
+      postMessage(data) {
+        const rows = data.sound ? undefined : clipHits(x, data)
+        if (rows) clips.push({ ...data, rows })
+        queueMicrotask(() => worker.onmessage({ data: rows ? { clip: data.clip, rows } : { sound: data.sound, words: fitSound(x, clips, data) } }))
+      },
+    }
+    return worker
+  }
+  const support = createSupport({ ui: () => ({ exports: app, handle, wake() {} }), read: async (id) => samples.get(id), report: assert.fail, start })
+  /** Does what the app asked of the host. */
+  const answer = async () => {
+    step()
+    for (const [effect, argument] of drainEffects(app, handle)) {
+      if (effect === 291 && argument) await support.listen()
+      if (effect === 292) await support.compare(argument)
+    }
+    await new Promise((resolve) => setTimeout(resolve))
+    step()
+  }
+  const player = await createPlayer({ wasm: await wasm('engine'), rate: RATE })
+  return {
+    press, answer,
+    json: () => JSON.parse(text(read('app_save', Uint8Array))),
+    undo: () => step(7, 1, 122),
+    run: (name) => assert.ok(lend(app, [new TextEncoder().encode(name)], (ptr, n) => app.app_run(handle, ptr, n)), name),
+    /** What the engine plays with only these tracks heard. */
+    play(tracks, seconds) {
+      const others = this.json().project.tracks.filter((_, i) => !tracks.includes(i)).map(({ id }) => id)
+      const plan = withoutTracks(read('app_plan', Float64Array, 0), others)
+      for (const id of planSamples(plan)) player.load(id, samples.get(id).channels)
+      return player.play(plan, seconds * RATE)[0]
+    },
+  }
+}
+
+test('16 kicks with a leaking snare: all get the sound and nothing else does, and the engine plays the sum louder than each alone', async (t) => {
+  const kicks = Array.from({ length: 16 }, (_, i) => [0.1 + 0.5 * i + 0.0113 * (i % 3), [0.8, 0.35, 0.6, 0.25][i % 4]])
+  // Louder than the softest kicks, and as dull as through the skin of a kick drum every second time.
+  const snare = sound('snare-live')
+  let [a, b] = [0, 0]
+  const dull = snare.map((s) => (b += 0.1 * ((a += 0.1 * (s - a)) - b)))
+  const leaks = (odd) => kicks.filter((_, i) => i % 2 === odd).map(([at]) => [at + 0.25, 0.45])
+  const recorded = take([[sound('kick-live'), kicks], [snare, leaks(0)], [dull, leaks(1)]], 8.5)
+  for (const way of [1, -1]) {
+    const app = await panelOn(recorded, sound('kick-knock').map((s) => way * s))
+    app.run('Support with a sound…')
+    await app.answer()
+    app.press('Your own')
+    app.press('Better kick')
+    await app.answer()
+    const before = app.json()
+    app.press('Apply')
+    const json = app.json()
+    assert.equal(json.project.tracks.length, 2)
+    const [{ notes }] = json.notes
+    const starts = Array.from({ length: notes.length / 5 }, (_, i) => notes[5 * i] / 2)
+    assert.equal(starts.length, 16)
+    starts.forEach((at, i) => assert.ok(Math.abs(at - kicks[i][0]) < 0.0035, `${at}`))
+    assert.equal(json.project.tracks[1].effects.length, way === 1 ? 0 : 1)
+    const from = json.project.clips[0].start / 2
+    const [own, under, both] = [[0], [1], [0, 1]].map((tracks) => app.play(tracks, from + 8.5).subarray(from * RATE))
+    app.undo()
+    assert.deepEqual(app.json().project.tracks, before.project.tracks)
+    const energy = (data, at) => data.subarray(Math.round((at - 0.003) * RATE), Math.round((at + 0.05) * RATE)).reduce((sum, s) => sum + s * s, 0)
+    const gains = kicks.map(([at]) => 10 * Math.log10(energy(both, at) / Math.max(energy(own, at), energy(under, at))))
+    t.diagnostic(`${way === 1 ? 'as it is' : 'upside down'}: the sum is ${Math.min(...gains).toFixed(1)} to ${Math.max(...gains).toFixed(1)} dB louder`)
+    // Where the hits were found, without the move, the least is 2.8 dB.
+    assert.ok(gains.every((gain) => gain > 3.5), gains.map((gain) => gain.toFixed(1)).join())
+  }
 })
 
 test('clips are sent one after another, a lost recording closes the panel, and nothing is answered after a stop', async () => {

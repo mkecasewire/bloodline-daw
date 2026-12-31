@@ -9,6 +9,7 @@ let ears = null
 // Whether a sound that is far too loud fades out, and what hears that it did.
 let guarded = true
 let onTooLoud = () => {}
+let onMissing = () => {}
 
 function way({ context, input, last }) {
   const gain = context.createGain()
@@ -37,44 +38,71 @@ function way({ context, input, last }) {
   return { gain, first: split }
 }
 
-/** Puts the guard before the speakers once the browser has it. Until then, or if it cannot, sounds go there directly. */
+/** Joins the last part to the speakers: through the guard, or directly if nobody wants one. A sound that should pass a guard and has none stays silent. */
+function join(ears) {
+  const { context, last, node } = ears
+  last.disconnect()
+  if (node) last.connect(node)
+  else if (!guarded) last.connect(context.destination)
+  if (ears.failed && guarded && !ears.told) {
+    ears.told = true
+    onMissing()
+  }
+}
+
+/** Gets the guard from the browser. */
 async function guard(ears) {
-  const { context, last } = ears
+  const { context } = ears
   try {
     await context.audioWorklet.addModule(new URL('./guard-worklet.js', import.meta.url))
     const node = new AudioWorkletNode(context, 'bloodline-preview-guard', { channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] })
     node.port.onmessage = () => guarded && onTooLoud()
     node.port.postMessage(guarded)
     node.connect(context.destination)
-    last.connect(node)
-    last.disconnect(context.destination)
-    ears.guard = node.port
+    ears.node = node
   } catch (error) {
     console.warn('Previews have no guard against loud noise:', error)
+    ears.failed = true
   }
+  ears.ready = null
+  join(ears)
 }
 
-/** Whether a preview that is far too loud fades out. `heard`, if given, is called when one did. */
-export function guardPreviews(on, heard = onTooLoud) {
+/** Whether a preview that is far too loud fades out. `heard` is called when one did, and `missing` when previews stay silent because the browser
+ * could not load the guard. */
+export function guardPreviews(on, heard = onTooLoud, missing = onMissing) {
   guarded = on
   onTooLoud = heard
-  ears?.guard?.postMessage(on)
+  onMissing = missing
+  if (!ears) return
+  ears.node?.port.postMessage(on)
+  join(ears)
+}
+
+/** Gets an output ready for `toEars`, so that its guard is there before the first sound. */
+export function prepareEars(context) {
+  if (typeof AudioContext !== 'function' || !(context instanceof AudioContext) || ears?.context === context) return
+  const input = context.createGain()
+  input.channelCount = 2
+  input.channelCountMode = 'explicit'
+  ears = { context, input, last: context.createGain() }
+  ears.way = way(ears)
+  join(ears)
+  ears.ready = guard(ears)
+}
+
+/** What to wait for before a sound begins, or it would lose its beginning; null once the guard is there or cannot be had. */
+export function earsReady(context) {
+  prepareEars(context)
+  return ears?.context === context ? ears.ready : null
 }
 
 /** Where to connect a sound that only the person at this computer hears, instead of to `context.destination`. To be asked for each
  * new sound, because that ends the silence after one that was far too loud. */
 export function toEars(context) {
-  if (typeof AudioContext !== 'function' || !(context instanceof AudioContext)) return context.destination
-  if (ears?.context !== context) {
-    const input = context.createGain()
-    input.channelCount = 2
-    input.channelCountMode = 'explicit'
-    ears = { context, input, last: context.createGain() }
-    ears.last.connect(context.destination)
-    ears.way = way(ears)
-    guard(ears)
-  }
-  ears.guard?.postMessage('goOn')
+  prepareEars(context)
+  if (ears?.context !== context) return context.destination
+  ears.node?.port.postMessage('goOn')
   return ears.input
 }
 

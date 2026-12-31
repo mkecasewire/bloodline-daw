@@ -4,10 +4,10 @@ import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
-import { evenPreviews, guardPreviews } from './to-ears.js'
+import { evenPreviews, guardPreviews, prepareEars } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
-import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { encodeWav, framesAtRate, monoFiles, partNeeded, partsAtRate, renderMix } from './wav.js'
 import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
@@ -52,7 +52,7 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+/** `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. */
 async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
@@ -247,15 +247,29 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
   let loop = null
+  // What the store says of the recordings that the engine gets in pieces.
+  const inParts = new Map()
   const uploads = createUploads({
     loop: () => loop,
-    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
     async info(id) {
       if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
       const meta = await store.sampleInfo?.(id)
-      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+      const rate = context?.sampleRate
+      if (!meta || (meta.format && !meta.ranged) || meta.channels > 2 || (meta.rate !== rate && !partsAtRate(meta.rate, rate))) return
+      inParts.set(id, meta)
+      return { ...meta, rate, frames: framesAtRate(meta, rate) }
     },
-    readRange: (id, from, count) => store.sampleRange(id, from, count),
+    async readRange(id, from, count) {
+      const meta = inParts.get(id)
+      const { sampleRate } = context
+      if (meta.rate === sampleRate) return store.sampleRange(id, from, count)
+      const { at, length, skip } = partNeeded(meta, sampleRate, from, count)
+      const sample = await store.sampleRange(id, at, length)
+      if (sample?.channels[0].length !== length) return
+      const result = await decodeWithWorker({ sample, part: { skip, count } }, sampleRate)
+      if (!result.ok) throw Error(result.error)
+      return result.sample
+    },
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
@@ -283,6 +297,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
+    prepareEars(made)
     if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
     made.addEventListener('statechange', () => {
       if (made !== context) return
@@ -511,7 +526,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   // Send keys and wheels in order, including those played while the worklet starts.
   function sendLive(message, transfer = []) {
-    if (failed) return endPlayed()
+    // While a new engine is on its way, it gets what waits.
+    if (failed && !opening) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
       .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
@@ -519,6 +535,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         endPlayed()
         report(error.message)
       })
+  }
+
+  /** For the engine that is there or on its way, but no reason to start one. */
+  function whenOpen(message, transfer) {
+    if (port) port.postMessage(message, transfer)
+    else opening?.then(() => port?.postMessage(message, transfer), () => {})
   }
 
   function silence() {
@@ -707,6 +729,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive(pedal)
     },
 
+    /** Moves a controller of an instrument in the companion, from 0 to 1. */
+    control(track, setting, value) {
+      sendLive({ type: 'control', track, setting, value })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
@@ -738,7 +765,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Sends what leaves at the place of a device through a stream of the companion, as in `BusStream`, until `closeBus`. */
     openBus(stream) {
-      port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
+      whenOpen({ type: 'openBus', ...stream }, [stream.port])
     },
 
     /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
@@ -752,7 +779,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     closeBus(device) {
-      port?.postMessage({ type: 'closeBus', device })
+      whenOpen({ type: 'closeBus', device })
     },
 
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
@@ -909,7 +936,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
     guard(on) {
       guarded = on
-      guardPreviews(on, () => report('This preview was far too loud, so it was faded out.'))
+      guardPreviews(on, () => report('This preview was far too loud, so it was faded out.'),
+        () => report('Previews are silent, because the guard against loud noise could not be loaded. Load the page again, or switch off “Loud noise fades out” in Preferences, Audio.'))
       port?.postMessage({ type: 'guard', on })
     },
     /** Brings the sound back after `onTooLoud`. */

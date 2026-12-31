@@ -319,6 +319,9 @@ class Player extends AudioWorkletProcessor {
         if (!message.streamOnly && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
+      case 'control':
+        if (Number.isInteger(message.setting) && Number.isFinite(message.value)) this.played.get(message.track)?.stream.control(message.setting, message.value)
+        return
       case 'launch':
         this.launches.push(message)
         return
@@ -525,7 +528,7 @@ class Player extends AudioWorkletProcessor {
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, ringing: !playing && !!x.bl_ringing(handle), mixing: !!x.bl_mixes_live(handle), peaks }
     // How long a count-in still goes on.
     const wait = (this.starts - currentFrame - ahead) / sampleRate
     if (wait > 0) state.wait = wait
@@ -593,6 +596,7 @@ class Player extends AudioWorkletProcessor {
       }
       for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      if (!this.incoming.length) this.engine.x.bl_warm_step?.(this.engine.handle)
       const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()

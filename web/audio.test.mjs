@@ -70,6 +70,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     constructor() {
       this.sampleRate = 48000
       this.state = 'running'
@@ -176,6 +177,7 @@ test('createAudio keeps at most two chunk writes in flight at once', async () =>
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     constructor() {
       this.sampleRate = 48000
       this.state = 'running'
@@ -256,6 +258,54 @@ test('one worker decodes file after file, and by a new one after a failure', asy
     assert.deepEqual(ended, made)
     assert.equal(await audio.decodeAt('c', 48000), 'c')
     assert.equal(made.length, 2)
+    // Leaves no worker for the next test.
+    await assert.rejects(audio.decodeAt('broken', 48000))
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})
+
+test('after a crash the streams of plugins wait for the new engine, and none starts one by itself', async () => {
+  const saved = { document: globalThis.document, AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, fetch: globalThis.fetch }
+  const nodes = []
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })
+  globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
+    sampleRate = 48000
+    state = 'running'
+    destination = {}
+    audioWorklet = { addModule: async () => {} }
+    addEventListener() {}
+    async resume() {}
+  }
+  globalThis.AudioWorkletNode = class {
+    sent = []
+    port = { postMessage: ({ type }) => this.sent.push(type) }
+    // Previews have a guard of their own.
+    constructor(context, name) { if (name !== 'bloodline-preview-guard') nodes.push(this) }
+    connect() {}
+    disconnect() {}
+  }
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 20))
+  try {
+    const ended = []
+    const audio = createAudio({ store: {}, readPlan: () => new Float64Array(20), report: (text) => { throw Error(text) }, onState() {}, onSound() {}, onEngineError() {}, onPlayed: (track) => ended.push(track) })
+    const stream = () => {
+      audio.playStream({ track: 1, port: {} })
+      audio.openBus({ device: 9, port: {} })
+    }
+    audio.gesture()
+    await wait()
+    nodes[0].port.onmessage({ data: { type: 'failed', message: 'broken' } })
+    stream()
+    await wait()
+    assert.deepEqual([nodes.length, ended], [1, [1]])
+    // The next gesture starts a new engine, and a key is played before it is there.
+    audio.gesture()
+    stream()
+    await wait()
+    assert.deepEqual([nodes.length, ended, nodes[1].sent.filter((type) => type === 'played' || type === 'openBus')], [2, [1], ['played', 'openBus']])
   } finally {
     Object.assign(globalThis, saved)
   }
@@ -268,6 +318,7 @@ test('one live plan streams long PCM through advancing reports and seek, but lau
   let port, plans = 0
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer })
   globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
     sampleRate = 48000
     state = 'running'
     audioWorklet = { addModule: async () => {} }
@@ -318,4 +369,64 @@ test('one live plan streams long PCM through advancing reports and seek, but lau
   assert.deepEqual(ready.slice(2), [[1, 2], [1, 3], [1, 4], [1, 21], [1, 22]])
   assert.equal(plans, 1)
   assert.deepEqual(errors, [])
+})
+
+test('packed recordings and those at another rate are read in pieces', async t => {
+  const saved = { AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, Worker: globalThis.Worker, fetch: globalThis.fetch }
+  t.after(() => Object.assign(globalThis, saved))
+  const ready = [], begun = [], errors = [], asked = [], parts = []
+  let port
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer })
+  globalThis.AudioContext = class {
+    createGain = () => ({ connect() {}, disconnect() {}, gain: {} })
+    sampleRate = 48000
+    state = 'running'
+    audioWorklet = { addModule: async () => {} }
+    addEventListener() {}
+  }
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      this.port = port = {
+        postMessage(msg) {
+          if (msg.type === 'beginPaged') begun.push([msg.id, msg.frames])
+          if (msg.type === 'readyPiece') ready.push([msg.id, msg.piece])
+          if (['begin', 'write', 'beginPaged', 'writePiece', 'readyPiece'].includes(msg.type)) {
+            queueMicrotask(() => port.onmessage({ data: { type: 'answer', ok: true } }))
+          }
+        },
+      }
+    }
+    connect() {}
+  }
+  globalThis.Worker = class {
+    postMessage({ part, rate }) {
+      parts.push(part)
+      queueMicrotask(() => this.onmessage({ data: { ok: true, sample: { rate, channels: [new Float32Array(part.count)] } } }))
+    }
+    terminate() {}
+  }
+  const rates = { 1: 48000, 2: 44100 }
+  const clip = id => [0, id, 0, 0, 3600, 1, 0, 0, 1]
+  const audio = createAudio({
+    store: {
+      sampleInfo: async id => ({ rate: rates[id], channels: 1, frames: 3600 * rates[id], format: 'flac', ranged: true }),
+      sampleRange: async (id, from, count) => {
+        asked.push([id, from, count])
+        return { rate: rates[id], channels: [new Float32Array(count)] }
+      },
+      sample: async () => assert.fail('read whole'),
+    },
+    readPlan: () => Float64Array.from([
+      2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0, 0,
+      1, 1, 0, 1, 0, 1, ...clip(1), ...clip(2), 0,
+    ]),
+    onSound() {}, onState() {}, report: text => errors.push(text),
+  })
+  audio.planChanged()
+  for (let i = 0; i < 100 && ready.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 2))
+  assert.deepEqual(errors, [])
+  assert.deepEqual(begun.sort(), [[1, 3600 * 48000], [2, 3600 * 48000]])
+  assert.deepEqual(ready.sort(), [[1, 0], [1, 1], [2, 0], [2, 1]])
+  assert.ok(asked.every(([, , count]) => count <= 262144))
+  assert.deepEqual(parts.map(({ count }) => count), [262144, 262144])
 })

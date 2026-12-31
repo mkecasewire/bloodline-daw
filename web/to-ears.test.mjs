@@ -45,7 +45,10 @@ function ways(node, side = 'both', filters = []) {
     ways(next, node.kind === 'split' ? from : side, node.kind === 'filter' ? [...filters, [node.frequency.value, node.gain.value, node.Q.value]] : filters))
 }
 
-test('previews and the album go through the bands of their side, also after a change and with a new output', async () => {
+test('previews and the album go through the bands of their side, also after a change and with a new output', async (t) => {
+  // This stand-in has no guard, and without one only a person who switched it off hears previews.
+  guardPreviews(false)
+  t.after(() => guardPreviews(true))
   for (const context of [new Page(), new Page()]) {
     evenPreviews(null)
     createPreview({ context: () => context, store: {}, report() {}, onState() {} })
@@ -79,6 +82,45 @@ test('an export is the same with and without the evened room', async () => {
   const offline = new Output()
   assert.equal(toEars(offline), offline.destination)
   assert.equal(offline.sources.length, 0)
+})
+
+test('without a guard nothing reaches the speakers: not while it loads, and not if it cannot be loaded', async (t) => {
+  t.after(() => delete globalThis.AudioWorkletNode)
+  globalThis.AudioWorkletNode = class extends Node {
+    port = { postMessage() {} }
+    constructor() { super('guard') }
+  }
+  t.mock.method(console, 'warn', () => {})
+  evenPreviews(null)
+  const speakers = (node) => ways(node).length
+  let missing = 0
+  guardPreviews(true, () => {}, () => missing++)
+  for (const works of [true, false]) {
+    const context = new Page()
+    let settle
+    context.audioWorklet = { addModule: () => new Promise((resolve, reject) => (settle = works ? resolve : () => reject(Error('blocked')))) }
+    const preview = createPreview({ context: () => context, store: { sample: async () => ({ channels: [new Float32Array(9)], rate: 48000 }) }, report() {}, onState() {} })
+    t.after(() => preview.stop())
+    preview.select(1)
+    await preview.play()
+    await new Promise((resolve) => setTimeout(resolve))
+    assert.deepEqual([context.sources.length, speakers(toEars(context))], [0, 0], 'it waits for the guard')
+    settle()
+    await new Promise((resolve) => setTimeout(resolve))
+    assert.equal(context.sources.length, 1)
+    assert.equal(speakers(toEars(context)), works ? 1 : 0)
+    assert.equal(missing, works ? 0 : 1)
+    preview.stop()
+  }
+  // Whoever switches the guard off hears previews again.
+  const context = new Page()
+  context.audioWorklet = { addModule: async () => { throw Error('blocked') } }
+  toEars(context)
+  await new Promise((resolve) => setTimeout(resolve))
+  guardPreviews(false)
+  assert.equal(speakers(toEars(context)), 1)
+  guardPreviews(true)
+  assert.equal(speakers(toEars(context)), 0)
 })
 
 test('a preview that is far too loud fades out, and the next one is heard', async (t) => {

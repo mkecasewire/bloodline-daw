@@ -1,5 +1,6 @@
 // SF2, SF3, SFZ, Decent Sampler and MPC instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
 // the chosen sound plays. A file can be hundreds of megabytes, so nothing else is taken into memory.
+import { wording } from './desktop.js'
 import { sameAudio } from './exchange.js'
 import { AUDIO_NAME, isProgram } from './gather.js'
 import { unzip } from './reaper.js'
@@ -168,13 +169,14 @@ export async function readHeader(file) {
       about.rate = format.getUint32(4, true)
       bytes = format.getUint16(12, true)
     } else if (id === 'data' && bytes) about.frames = Math.floor(Math.min(size, file.size - at) / bytes)
-    else if (id === 'smpl' && size >= 60 && at + 60 <= file.size) {
-      const smpl = await view(file, at, at + 60)
+    else if (id === 'smpl' && size >= 36 && at + 36 <= file.size) {
+      // The 36-byte sampler header carries the key even when there are no loop records.
+      const smpl = await view(file, at, Math.min(at + size, at + 60, file.size))
       const root = smpl.getUint32(12, true)
       // 0 is what programs write that do not know it.
       if (root > 0 && root < 128) about.root = root
       // The last frame of the loop is played.
-      if (smpl.getUint32(28, true)) about.loop = [smpl.getUint32(44, true), smpl.getUint32(48, true) + 1]
+      if (smpl.byteLength >= 60 && smpl.getUint32(28, true)) about.loop = [smpl.getUint32(44, true), smpl.getUint32(48, true) + 1]
     }
   }
   return about
@@ -325,7 +327,7 @@ export async function loadSampled(source, song) {
     }
     if (!song.needs()) throw null
     if (packed && !opened && packed === recordings.length) {
-      throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and this browser cannot read them, or they are damaged. Try another browser, or the SF2 file of the same instrument.`)
+      throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and ${wording('this browser', 'Bloodline')} cannot read them, or they are damaged. Try the SF2 file of the same instrument.`)
     }
     const about = [...headers.flatMap(({ rate, loop }) => [rate, ...(loop ?? [-1, -1])]), ...headers.map(({ root }) => root ?? -1)]
     if (!song.finish(ids, Float64Array.from(about))) throw null

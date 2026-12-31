@@ -1,0 +1,46 @@
+/// The strummed guitar in the engine: the chords of the song on their frames, Stop, and by hand.
+namespace engine
+
+// A track without notes whose guitar strums on every beat of 4000 frames. C sounds from beat 1, G from 2.5, and nothing from 4.
+priv fn strum_words() -> Vec<f64> {
+    let words = with_devices(plan([1.0], []), [(9.0, 0.0, catalog.STRUMMED)])
+    for (index, value) in [(catalog.STRUM_PATTERN, 2.0f64), (catalog.STRUM_LOOSE, 0.0), (catalog.STRUM_FINGERS, 0.0)] { words[settings_at(1) + index.to_u64()] = value }
+    words[17] = 1.0
+    words[18] = 4.0
+    let (c, g) = ((0b10010001u64 | 1 << 16).to_f64(), (0b100010000100u64 | 7 << 12 | 1 << 16 | 7 << 17).to_f64())
+    words.append_copy([0.0, 1.0, 4.0, 4.0])
+    words.append_copy([0.0, 0.0, 4000.0 / RATE, c, 10_000.0 / RATE, g, 16_000.0 / RATE, 0.0])
+    words
+}
+
+priv fn strum_player() -> Engine {
+    let e = open()
+    assert e.set_plan(strum_words()) == PLAN_OK
+    e
+}
+
+test "a pattern strums the chords of the song on their frames, in any blocks" {
+    let once: Vec<f32> = []
+    for block in [128u64, 1, 4096] {
+        let e = strum_player()
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 20_000, block)
+        assert silent(l[0..4000]) && loudest(l[4000..4100]) > 0.001
+        // G begins between two beats: the strings change without a stroke, and the next beat strikes them.
+        assert wheel_level(l[12_200..16_000], 98.0) > 3.0 * wheel_level(l[8200..10_000], 98.0)
+        assert loudest(l[19_900..]) < 0.02 * loudest(l)
+        if block == 128 { once = move l } else { assert l == once }
+    }
+}
+
+test "Stop ends a strummed pattern, and without the song a held chord plays it" {
+    let e = strum_player()
+    assert e.play(4000.0 / RATE)
+    let _ = render(mut e, 3000, 128)
+    assert sounds_for(mut e, 500)
+    e.stop()
+    let _ = render(mut e, 6000, 128)
+    assert !e.is_ringing() && !sounds_for(mut e, 9000)
+    for key in [48u32, 52, 55] { press(mut e, key) }
+    assert sounds_for(mut e, 500) && sounds_for(mut e, 9000)
+}

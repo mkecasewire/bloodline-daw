@@ -91,7 +91,7 @@ function createTar(put, time) {
  * songs and templates, `without` those (if any) that had room only without `plugins`, the sound of plugins that `read` gave;
  * `versions` counts those that went in and `lost` those that could not be read.
  */
-export async function writeBackup({ songs, read, history, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
+export async function writeBackup({ songs, read, history, sounds, settings, personalFile, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
   const result = { files: 0, saved: 0, missing: 0, failed: [], versions: 0, lost: 0 }
   let file = null
   let tar
@@ -104,17 +104,17 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
     count = 0
     kept = 0
     earlier = 0
-    await tar.json(HEAD, { format: FORMAT, made: now })
+    await tar.json(HEAD, { format: FORMAT, made: now, part: result.files })
   }
-  async function finish() {
-    await tar.json(END, { songs: count, templates: kept, versions: earlier })
+  async function finish(more) {
+    await tar.json(END, { songs: count, templates: kept, versions: earlier, more })
     await tar.end()
     await file.close()
     file = null
   }
   async function room(size) {
     if (!(count || kept) || tar.size() + size <= file.most) return
-    await finish()
+    await finish(true)
     await begin()
   }
   /** Each version has only the recordings that neither its song nor a version before it in the file has. */
@@ -150,6 +150,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
     await begin()
     if (sounds) await tar.blob(SOUNDS, sounds)
     await tar.json(SETTINGS, personal(settings))
+    if (personalFile) await tar.blob('personal.bloodsettings', personalFile)
     for (const [i, row] of songs.entries()) {
       signal?.throwIfAborted()
       progress(i)
@@ -260,7 +261,8 @@ export async function readBackup(blob) {
       const { name, size, file, next } = entry
       if (at === 0) {
         if (name !== HEAD) throw Error('This file is not a Bloodline backup.')
-        const { format, made } = await json(size)
+        const { format, made, part } = await json(size)
+        if (Number.isSafeInteger(part) && part > 0) found.part = part
         if (format !== FORMAT) throw Error('This backup was made by a different version of Bloodline.')
         found.made = Number.isFinite(made) ? made : 0
       }
@@ -287,8 +289,10 @@ export async function readBackup(blob) {
       else if (piece) found.templates.push({ name: nameOf(rows.get(`template ${template}`)), file })
       else if (name === SOUNDS) found.sounds = file
       else if (name === SETTINGS) found.settings = personal(await json(size))
+      else if (name === 'personal.bloodsettings') found.personalFile = file
       else if (name === END) {
-        const { songs: all, templates = 0, versions = 0 } = await json(size)
+        const { songs: all, templates = 0, versions = 0, more } = await json(size)
+        if (more === true) found.more = true
         found.complete = all === found.songs.length && templates === found.templates.length && versions === earlier
       }
       at = next

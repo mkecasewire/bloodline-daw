@@ -7,7 +7,7 @@ export const NL_MESSAGES = {
   'status.notSaved': 'Niet bewaard',
   'status.ready': 'Klaar',
   'status.loading': 'Bloodline wordt geladen…',
-  'status.audioUnavailable': 'Audio kon niet starten in deze browser.',
+  'status.audioUnavailable': 'Audio kon hier niet starten.',
   'storage.kept': 'De browser zal je projecten bewaren.',
   'storage.refused': 'De browser heeft geen blijvende opslag toegestaan.',
   'plugins.foundOne': '1 plugin gevonden.',

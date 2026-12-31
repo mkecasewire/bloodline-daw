@@ -34,7 +34,7 @@ export function openBeforeStore() {
         const tx = db.transaction('copies', mode, { durability: mode === 'readwrite' ? 'strict' : 'default' })
         const request = work(tx.objectStore('copies'))
         tx.oncomplete = () => resolve(request.result)
-        tx.onabort = () => reject(tx.error ?? Error('the browser stopped it'))
+        tx.onabort = () => reject(tx.error ?? Error('the operation stopped'))
       })
     } finally {
       db.close()
@@ -257,7 +257,7 @@ export function createWayBack({ host, templates, sounds, changed, store = openBe
       const last = await newest()
       if (last?.id !== id) {
         await tell()
-        throw Error('Nothing was changed: the kept settings are not the same any more. You may have gone back in another tab.')
+        throw Error('Nothing was changed: the kept settings are not the same any more. You may have gone back in another window.')
       }
       const { go } = await added(last.copy)
       const { problems, stored } = putBack(last.copy, host())

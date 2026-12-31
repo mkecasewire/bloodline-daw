@@ -169,7 +169,7 @@ priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: 
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
     if a.branch != b.branch { out.push(if b.branch == 0 { "$what is no longer in a branch of a Split." } else { "$what is now in branch ${b.branch} of a Split." }) }
     if a.plugin != b.plugin { out.push("$what has other settings.") }
-    if a.pad_borders != b.pad_borders { out.push("$what plays the layers of its pads at other strengths.") }
+    if a.pad_borders != b.pad_borders { out.push("$what has other strengths, levels, places or tunings for the layers of its pads.") }
     if a.samples != b.samples { out.push("$what plays other sounds.") }
     if catalog.takes_notes(b.kind) { if a.key != b.key || a.played != b.played { out.push("$what is played by other notes.") } }
     else if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
@@ -358,7 +358,7 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
     }
     if a.beats_per_bar != b.beats_per_bar {
         let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
-        out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
+        out.push(if x.to_vec() == y.to_vec() { "Another bar is called bar 1." } else if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
     }
     if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { out.names.key(k) } else { "not set" }, if b.key is .Some(k) { out.names.key(k) } else { "not set" })) }
     if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }

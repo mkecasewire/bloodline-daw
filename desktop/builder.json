@@ -1,0 +1,40 @@
+{
+  "appId": "io.github.mkecasewire.bloodline",
+  "directories": { "output": "../out/desktop", "buildResources": "../out/wizard" },
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json"],
+  "extraResources": [
+    {
+      "from": "../dist",
+      "to": "site",
+      "filter": ["**/*", "!**/*.{map,blood,pem,key,pfx,p12,cpp,h,hpp,c,cc,ts,tsx,ps1,nsh}", "!**/*.test.*", "!**/node_modules/**"]
+    },
+    {
+      "from": "../out/companion/Release",
+      "to": "companion",
+      "filter": ["BloodlineCompanion.exe"]
+    }
+  ],
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false
+  },
+  "win": {
+    "target": "nsis",
+    "icon": "../web/icons/bloodline-512.png",
+    "signExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "runAfterFinish": true,
+    "deleteAppDataOnUninstall": false,
+    "include": "installer.nsh",
+    "license": "license.txt",
+    "artifactName": "Bloodline-Setup-${version}.${ext}"
+  }
+}
