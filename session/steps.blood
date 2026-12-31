@@ -96,6 +96,7 @@ priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.marke
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
     if a.chords != b.chords { return compare_chords(a.chords, b.chords) }
+    if a.lyrics != b.lyrics { return compare_lyrics(a.lyrics, b.lyrics) }
     if a.bpm != b.bpm {
         let (x, y) = (a.bpm.points(), b.bpm.points())
         if x.len() == 1 && y.len() == 1 { return step("Change the tempo to ${short(b.bpm.start())}") }
@@ -250,7 +251,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         let cut = from.get_view(c.track) is .Some(own) && own.any({ i => is_tail(c, a.clips[i]) })
         if cut { tails.push(k) } else { fresh.push(k) }
     }
-    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
+    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.lyrics != b.lyrics || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
         let later = both.view_of().any({ x => x.1 == moved[0] && b.clips[x.1].start > a.clips[x.0].start })
         return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
     }

@@ -25,6 +25,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   and **Trim**, which raises or lowers what is there. Copy automation to another control or track, and move all of a track at once.
   Moves are written while you record, too. Read more in [Automation](automation.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
+- **Sing from the screen.** Paste the words of your song, play it and press **T** when each line begins. A large view then shows the
+  present line and the next one, also while you record. Lyrics open from and save to LRC and SRT files. [Lyrics](app) Read more in
+  [Lyrics](lyrics.md).
 - **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
   **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
   bars. [Beats…](app) Read more in [Time and tempo](time.md).
@@ -246,6 +249,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
   and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
+- **Make one voice or guitar sound like several.** The new effect **Doubler** adds two to eight copies that come a little late, a little
+  out of tune, each in its own way, from a second take to a small choir. Find it under **Movement** in **Effects**.
+  Read more in [Mixing](mixing.md).
 - **Let the voice through.** The new effect **Make room** on the guitars, or on all instruments, turns down only the frequencies that
   the voice has at that moment, and only while somebody sings. Find it under **Loudness** in **Effects**. Read more in
   [Mixing](mixing.md).
