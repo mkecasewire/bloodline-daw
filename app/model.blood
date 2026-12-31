@@ -505,6 +505,7 @@ pub enum Msg {
     /// Moves the report of an import by lines.
     ScrollReport { by: i64 }
     Tuner
+    Sing { id: u32 }
     /// Shows a text about a fault to copy or save.
     TellFault
     OpenAlbum
@@ -562,7 +563,7 @@ pub enum Msg {
     Preferences { page: Page }
     /// For MIDI clock and timecode; see `on_sync`.
     Sync { msg: SyncMsg }
-    /// The theme by its number in `app_appearance`, and the size of the interface in percent.
+    /// The theme by its number in `app_appearance`, or 9 and 10 for the usual and the second track colours, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
     UseMotion { motion: u32 }
@@ -586,6 +587,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    PluginList
     Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
@@ -890,6 +892,8 @@ pub struct Model {
     pub cover: CoverPanel = CoverPanel {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
+    /// Risers and crashes made for this project, across all visits to the sketch panel.
+    priv sketch_samples: Vec<u32> = []
     pub harmony: Harmonies = Harmonies {}
     pub words: WordsPanel = WordsPanel {}
     pub swell: SwellBefore = SwellBefore {}
@@ -1077,6 +1081,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
     m.loading = SongLoading {}
+    m.sketch_samples.clear()
     if m.menu is .Practice { m.menu = .None }
     m.practice = Practice {}
     if m.menu is .EarGames { m.menu = .None }

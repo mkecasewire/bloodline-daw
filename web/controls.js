@@ -1,5 +1,6 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
-import { connectControllers } from './controllers.js'
+import { connectControllers, findSurfacePairs } from './controllers.js'
+import { bankStep } from './surface.js'
 import { GAMEPAD, GAMEPAD_BUTTONS, GAMEPAD_NAME } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
@@ -44,6 +45,7 @@ const KIND = {
   crossfader: 32,
   // With the id of the linked fader in place of a track's.
   link: 33,
+  send: 34, // First return, in mixer order.
 }
 
 const PRESS = {
@@ -92,6 +94,7 @@ function parseSnapshot(text) {
     knobs: [],
     colours: [],
     tracks: [],
+    returns: [],
     macros: new Map(),
     // From 0 for side A to 1 for side B, or null while no track is on either.
     crossfader: null,
@@ -118,6 +121,7 @@ function parseSnapshot(text) {
     } else if (cols[0] === 'T' && cols.length >= 10) {
       const track = {
         id: Number(cols[1]),
+        sends: new Map(),
         gain: Number(cols[2]),
         pan: Number(cols[3]),
         mute: cols[4] === '1',
@@ -129,6 +133,13 @@ function parseSnapshot(text) {
       }
       snap.tracks.push(track)
       snap.byId.set(track.id, track)
+    } else if (cols[0] === 'H') {
+      const track = snap.byId.get(Number(cols[1]))
+      if (track) track.hidden = true
+    } else if (cols[0] === 'R') {
+      snap.returns.push(Number(cols[1]))
+    } else if (cols[0] === 'S') {
+      snap.byId.get(Number(cols[1]))?.sends.set(Number(cols[2]), Number(cols[3]))
     } else if (cols[0] === 'X' && cols.length >= 2) {
       snap.crossfader = Number(cols[1])
     } else if (cols[0] === 'L' && cols.length >= 4) {
@@ -153,7 +164,18 @@ function parseSaved(raw) {
   return { assignments, surfaces, knobs: parseKnobs(raw?.knobs), names }
 }
 
+function sendTarget(snap, key) {
+  const match = /^track\.(\d+)\.send\.(\d+)\.gain$/.exec(key)
+  if (!match) return null
+  const track = snap.tracks[Number(match[1])]
+  const slot = Number(match[2])
+  const to = snap.returns[slot]
+  return track && to && track.id !== to ? { track, to, slot } : null
+}
+
 function resolveTarget(snap, key) {
+  const send = sendTarget(snap, key)
+  if (send) return { kind: KIND.send + send.slot, trackId: send.track.id }
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
   if (key === 'crossfader') return snap.crossfader === null ? null : { kind: KIND.crossfader, trackId: 0 }
   if (snap.links.has(key)) return { kind: KIND.link, trackId: snap.links.get(key).trackId }
@@ -237,7 +259,7 @@ function formatBinding(a) {
 
 /**
  * Manages Web MIDI controllers and Mackie Control desks for the app.
- * Only resume saved pads if MIDI permission has already been granted.
+ * Only resume saved controls if MIDI permission has already been granted.
  */
 export function createControls({
   settings,
@@ -266,9 +288,12 @@ export function createControls({
   /** What is saved, with `inputOf` and `outputOf` in place of the ids of ports. */
   function renamed(inputOf, outputOf) {
     const named = (item) => ({ ...item, input: inputOf(item.input) })
+    // Two desks of the same model can have identical names in an imported settings file.
+    const usedIns = new Set(saved.surfaces.map(s => s.input))
+    const usedOuts = new Set(saved.surfaces.map(s => s.output))
     return {
       assignments: saved.assignments.map(named),
-      surfaces: saved.surfaces.map((pair) => ({ input: inputOf(pair.input), output: outputOf(pair.output) })),
+      surfaces: saved.surfaces.map((pair) => ({ input: inputOf(pair.input, usedIns), output: outputOf(pair.output, usedOuts) })),
       knobs: { ...saved.knobs, list: saved.knobs.list.map(named) },
     }
   }
@@ -289,9 +314,10 @@ export function createControls({
   /** Finds ports that are only known by name. True if there was one. What was assigned here since stays as it is. */
   function findPorts() {
     let found = false
-    const byName = (ports) => (id) => {
+    const byName = (ports) => (id, used) => {
       if (!id.startsWith(BY_NAME)) return id
-      const port = [...ports.values()].find((one) => one.state !== 'disconnected' && one.name === id.slice(BY_NAME.length))
+      const port = [...ports.values()].find((one) => one.state !== 'disconnected' && one.name === id.slice(BY_NAME.length) && !used?.has(one.id))
+      if (port) used?.add(port.id)
       found ||= !!port
       return port?.id ?? id
     }
@@ -401,8 +427,7 @@ export function createControls({
     }
   }
 
-  function currentPairIndices() {
-    const pair = saved.surfaces[0]
+  function pairIndices(pair) {
     if (!pair) return [0, 0]
     const inIx = inputs.findIndex((p) => p.id === pair.input)
     const outIx = outputs.findIndex((p) => p.id === pair.output)
@@ -422,7 +447,11 @@ export function createControls({
   function emitState() {
     refreshSnapshot()
     readPorts()
-    const [pairIn, pairOut] = currentPairIndices()
+    const [pairIn, pairOut] = pairIndices(saved.surfaces[0])
+    const suggestion = findSurfacePairs(
+      inputs.filter(p => !saved.surfaces.some(s => s.input === p.id)),
+      outputs.filter(p => !saved.surfaces.some(s => s.output === p.id)),
+    )[0]
     const lines = []
     if (error) lines.push(`E${error}`)
     if (learningKey) {
@@ -439,7 +468,8 @@ export function createControls({
     if (saved.assignments.some(a => a.parameter.startsWith('pad.cell.') && inputs.some(i => i.id === a.input))) lines.push('D')
     for (const port of inputs) lines.push(`I${port.name}`)
     for (const port of outputs) lines.push(`O${port.name}`)
-    lines.push(`P${pairIn} ${pairOut}`)
+    lines.push(`P${pairIn} ${pairOut}`, `B${saved.surfaces.length}`)
+    if (suggestion) lines.push('N' + pairIndices(suggestion).join(' '))
     lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
     for (const list of listed()) {
       const [a] = list
@@ -480,6 +510,7 @@ export function createControls({
   const program = {
     // One snapshot per grid, not one round trip through wasm for each individual lamp.
     refreshPads: refreshSnapshot,
+    refreshSurface: refreshSnapshot,
     colour(key) {
       const pad = padOf(key)
       if (pad?.name === 'cell') return parseInt(snap.colours[pad.row]?.[pad.col], 16)
@@ -488,7 +519,14 @@ export function createControls({
       const pad = padOf(key)
       if (pad) return lampOf(snap, pad)
       refreshSnapshot()
+      return program.peek(key)
+    },
+    // Called for every lamp and fader, from a single snapshot shared by both desks.
+    peek(key) {
       if (key === 'tracks') return snap.tracks.length
+      if (key === 'sends') return snap.returns.length
+      const send = sendTarget(snap, key)
+      if (send) return send.track.sends.get(send.to) ?? 0
       if (key === 'master.gain') return snap.masterGain
       if (key === 'play') return snap.playing
       if (key === 'stop') return !snap.playing
@@ -516,14 +554,14 @@ export function createControls({
         active.set(key, null)
         return
       }
-      if (coalescing && coalescing.key === key) {
+      if (coalescing && coalescing.key === key && coalescing.target.trackId === target.trackId) {
         clearCoalescingTimer()
         active.set(key, { target, coalesced: true })
         return
       }
       flushCoalescing()
       endTurn()
-      gesture(OP.begin, target.kind, target.trackId, 0)
+      if (gesture(OP.begin, target.kind, target.trackId, 0) === false) return
       active.set(key, { target, coalesced: false })
     },
     set(key, value) {
@@ -635,7 +673,9 @@ export function createControls({
       connected.close()
       connected = null
     }
-    const pairs = saved.surfaces.filter((s) => s.input && s.output && s.input !== s.output)
+    const pairs = saved.surfaces
+      .map((desk, i) => ({ ...desk, offset: 8 * i, step: bankStep(saved.surfaces.length) }))
+      .filter(s => s.input && s.output && !waits(s) && !s.output.startsWith(BY_NAME))
     try {
       connected = await connectControllers(program, {
         navigator: wrapNavigator(),
@@ -681,7 +721,7 @@ export function createControls({
   return {
     async resume(permissions = navigator?.permissions) {
       const pads = saved.assignments.some(a => a.parameter.startsWith('pad.'))
-      if (connected || learningKey || (!pads && !saved.knobs.list.length)) return true
+      if (connected || learningKey || (!pads && !saved.knobs.list.length && !saved.surfaces.length)) return true
       const permission = await permissions?.query({ name: 'midi', sysex: saved.surfaces.length > 0 }).catch(() => null)
       if (connected || learningKey) return true
       // Knobs alone wait without a word.
@@ -795,12 +835,12 @@ export function createControls({
         emitState()
         return
       }
-      if (input.id === output.id) {
+      if (saved.surfaces.length >= 2 || saved.surfaces.some(s => s.input === input.id || s.output === output.id)) {
         error = 'Each surface needs its own MIDI input and output.'
         emitState()
         return
       }
-      saved = { ...saved, surfaces: [{ input: input.id, output: output.id }] }
+      saved = { ...saved, surfaces: [...saved.surfaces, { input: input.id, output: output.id }] }
       save()
       error = ''
       if (connected) return reconnect()
@@ -813,6 +853,7 @@ export function createControls({
      */
     takes(input, [status, number]) {
       if (!connected) return false
+      if (saved.surfaces.some(s => s.input === input)) return true
       const type = status >> 4 === 11 ? 'cc' : 'note'
       if (saved.assignments.some((a) => a.type === type && a.input === input && a.channel === (status & 15) && a.number === number)) return true
       if (!learningKey || input !== GAMEPAD || (type === 'note' && number < GAMEPAD_BUTTONS)) return !!learningKey
