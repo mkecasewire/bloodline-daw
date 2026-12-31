@@ -94,7 +94,8 @@ choose **Takes › Draw the wave…**. [Draw the wave…](app)
    With **One side**, only the one you draw or select on changes.
 5. **Before** and **After** play half a second on both sides of the last change. **Apply** puts a new recording in the clip, as one step.
 
-The original recording stays in the project, and other clips that use it stay as they are. The picture shows the recording
+The original recording stays in the project, and other clips that use it stay as they are. If the clip has linked copies, **Apply**
+makes it independent of them in the same step. The picture shows the recording
 without the level, fades, tempo and pitch of the clip.
 
 ## Play hand percussion

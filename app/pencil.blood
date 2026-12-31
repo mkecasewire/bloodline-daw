@@ -427,6 +427,7 @@ priv fn pencil_hint(m: Model) -> str {
     if !m.tool.request.is_empty() {
         if m.tool.progress < 0.0 { return "This did not work. Undo the last change, or try again." }
         if m.tool.progress < 1.0 { return "Working… ${(m.tool.progress * 100.0).to_u32()}%" }
+        if m.has_link([m.tool.clip]) { return "${counted(p.steps.len(), "change")}. Apply changes only this clip and makes it independent of its linked copies." }
         return "${counted(p.steps.len(), "change")}. Before and After play half a second around the last one. Go on, or Apply."
     }
     if !p.select { return "Drag to draw the samples anew. Ctrl and the wheel zoom in time, Alt and the wheel in height." }

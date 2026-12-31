@@ -136,6 +136,32 @@ test "a drawn wave is one undo step, and other clips of the recording stay" {
     assert r.m.song.undo() && r.m.song.project().clips == before
 }
 
+test "a drawn wave leaves linked copies of the clip alone" {
+    let r = pencil_rig()
+    let clip = r.m.tool.clip
+    let old = r.m.tool.sample
+    on(mut r.m, .Escape, ui.Cmds.new())
+    // Three copies, so that the others stay linked to each other.
+    let copies = [r.m.song.duplicate_linked([clip])[0], r.m.song.duplicate_linked([clip])[0]]
+    let before = r.m.song.project().clips.clone()
+    r.m.picked = [clip]
+    on(mut r.m, .Pencil { msg: .Open }, ui.Cmds.new())
+    show_pencil(mut r.m, 0.1, 0.004)
+    pencil_feed(mut r)
+    r.drag(0, pencil_spot(r, 4790, 0.0), pencil_spot(r, 4800, 0.0))
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    assert pencil_hint(r.m).contains("independent of its linked copies")
+    press_on(mut r, "Apply", 0)
+    let made = sample(mut r.m, "Wave drawn", 0.5)
+    assert take_result(mut r.m, clip, made, 0.0, 0.5)
+    assert r.m.song.clip(clip) is .Some(c) && c.sample == made && c.link.is_none()
+    for x in before { if x.id != clip { assert r.m.song.clip(x.id) is .Some(c) && c == x } }
+    assert r.m.song.clip(copies[0]) is .Some(c) && c.sample == old && r.m.has_link(copies)
+    // The link comes back in the same step.
+    assert r.m.song.undo() && r.m.song.project().clips == before
+}
+
 test "wrong samples are refused and change nothing" {
     let r = pencil_rig()
     show_pencil(mut r.m, 0.1, 0.004)
