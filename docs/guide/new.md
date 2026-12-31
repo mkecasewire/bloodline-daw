@@ -36,6 +36,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Make beats, chords and melodies
 
+- **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
+  changes along with the time signature. **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
+  [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
   blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or
@@ -229,6 +232,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
+  drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
+  [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
+  FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
+  [Choose an instrument](instruments.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
@@ -456,6 +465,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Clean up and correct recordings
 
+- **Clean up and tune a best take in one go.** **Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take, or on all
+  clips that you select, and your takes stay. **Clean up…** stays open for the next fault. [Clean up the clip…](app)
+  Read more in [Recording](recording.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
   over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
   [Change and repair recordings](repair.md).
@@ -738,6 +750,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
+- **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
+  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  [Open songs from other programs](import.md).
+- **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
+  A file with too many clips brings the tracks that fit. Read more in
+  [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { connectBeats, withClicks } from './beats.js'
-import { findBeats, hearBeats, straightenClip } from './beats-worker.js'
+import { findBeats, hearBeats, hearPart, likelyBeats, straightenClip } from './beats-worker.js'
 import { instantiate } from './wasm.js'
 
 const load = async (name) => instantiate(await WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
@@ -191,4 +191,21 @@ test('a groove moves the hits of a recording and keeps its length', () => {
   const [before, after] = [starts(audio), starts(result.channels[0])]
   assert.equal(after.length, before.length)
   after.forEach((time, k) => assert.ok(Math.abs(time - before[k] - (k % 2 ? 0.02 : 0)) < 0.003, `hit ${k}: ${time - before[k]}`))
+})
+
+test('the parts of a song give every likely tempo, one after the other', () => {
+  const job = x.beats_parts_open(rate)
+  const beat = 60 / 110
+  const at = (places) => Float32Array.from(clicks(Array.from({ length: 11 }, (_, bar) => places.map((place) => 0.5 + (4 * bar + place) * beat)).flat(), 25))
+  try {
+    hearPart(x, job, { part: 'hits', channels: [at([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5])] })
+    hearPart(x, job, { part: 'snare', channels: [at([1, 3]), at([1, 3])] })
+    const words = likelyBeats(x, job)
+    assert.ok(Math.abs(words[3] - words[2] - beat) < 0.001)
+    assert.ok(words.length > 2 + 2 * words[1] + 2)
+    assert.throws(() => hearPart(x, job, { part: 'bass', channels: [at([0])] }))
+  } finally {
+    assert.ok(x.beats_parts_close(job))
+  }
+  assert.equal(x.beats_parts_open(1), 0n)
 })

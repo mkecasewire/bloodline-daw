@@ -208,6 +208,28 @@ test('a missing output is named, the rest plays, and it goes on once it is back'
   assert.equal(s.notes().filter(([what]) => what === 'on').length, 2)
 })
 
+for (const late of [false, true]) test(`a device that was unplugged hears the end of what it still plays once it is back${late ? ', also if sending failed first' : ''}`, async () => {
+  const s = await studio([row({ notes: [0, 2, 40, 0.8] })]).open()
+  const plugged = (state) => {
+    s.ports[0].state = state
+    if (late && state === 'disconnected') s.out.wheels(1, 0.5, 0, 0)
+    s.midi.dispatchEvent(new Event('statechange'))
+  }
+  s.play(0)
+  s.out.play(1, 50, 0.8, true)
+  s.out.pedal(1, true)
+  s.run(500)
+  plugged('disconnected')
+  s.out.play(1, 50, 0, false)
+  s.stop()
+  s.run(500)
+  assert.deepEqual(s.hanging(), [40, 50])
+  plugged('connected')
+  s.run(200)
+  assert.deepEqual(s.hanging(), [])
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] === 0xb0 && data[1] === 64).at(-1).data, [0xb0, 64, 0])
+})
+
 test('bank, program and controllers are sent when they change, and curves in steps', async () => {
   const settings = SETTINGS.with(1, 2).with(3, 5).with(5, 90).with(13, 74).with(14, 71)
   const s = await studio([row({ settings, notes: [0, 1, 60, 1], moves: [{ what: 3, points: [0, 0, 0.1, 127] }, { what: 0, points: [0, -1, 0.05, 1] }] })]).open()

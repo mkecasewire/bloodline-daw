@@ -241,6 +241,44 @@ test "a copy has room for all its grains before the first one starts" {
     assert copy.voices.all({ v => v.grains.cap() >= MAX_GRAINS })
 }
 
+test "where the recording is silent, nothing stays just above nothing" {
+    // Half a second of noise, then silence, which the head reaches again and again.
+    let sample = noise(5)
+    for k in 24_000..48_000u64 { sample[k] = 0.0 }
+    let i = instrument(48_000.0)
+    apply(mut i, [(LOOP, 1.0), (DENSITY, 8.0), (LENGTH, 50.0), (CUTOFF, 4500.0), (SPEED, 0.2), (SUSTAIN, 1.0)])
+    for key in [48u32, 55, 60] { assert i.note_on(key, 0.8) }
+    i.touch(60, 0.0, 0.5)
+    let rested = 0u64
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    // The powers need some 3 s to get there.
+    for _ in 0..2200u64 {
+        assert i.render(mut l, mut r, sample, sample)
+        for v in i.voices {
+            if v.order == 0 { continue }
+            for x in [v.filtered.l, v.filtered.r, v.low.l, v.low.r, v.input_power, v.mix_power] { assert x == 0.0 || x.abs() > 1.2e-38 }
+            if v.filtered.l == 0.0 { rested += 1 }
+        }
+    }
+    assert rested > 1000
+}
+
+test "a held chord fills the shared grains in the first second and keeps that number" {
+    let i = instrument(48_000.0)
+    let .Some(p) = move preset(7) else { assert false; return }
+    assert p.name == "Silver swarm"
+    for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+    let x = noise(9)
+    for key in 60u32..68 { assert i.note_on(key, 0.7) }
+    let none: [f32; 0] = []
+    for _ in 0..10 {
+        for _ in 0..4 { play(mut i, x, [], 12_000, 4000) }
+        let count = i.heads(x.len(), mut none)
+        assert count >= 56 && count <= MAX_GRAINS
+    }
+}
+
 /// The sharpest corner of a held tone in the 30 ms after a setting has changed.
 priv fn corner_after(settings: [(u32, f64)], index: u32, value: f64) -> f64 {
     let i = instrument(48_000.0)

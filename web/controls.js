@@ -1,6 +1,6 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
-import { GAMEPAD, GAMEPAD_NAME } from './gamepad.js'
+import { GAMEPAD, GAMEPAD_BUTTONS, GAMEPAD_NAME } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
@@ -223,8 +223,13 @@ function formatTarget(snap, parameter) {
 }
 
 function formatBinding(a) {
-  // app/gamepad.blood looks for these words.
-  if (a.input === GAMEPAD) return `game controller button ${a.number + 1}`
+  // app/gamepad.blood looks for these words. The numbers are those of web/gamepad.js.
+  if (a.input === GAMEPAD) {
+    const stick = (left) => `game controller ${left ? 'left' : 'right'} stick`
+    if (a.type === 'cc') return `${stick(a.number < 2)} ${a.number % 2 ? 'up and down' : 'sideways'}`
+    if (a.number >= GAMEPAD_BUTTONS) return `${stick(a.number < GAMEPAD_BUTTONS + 4)} ${['left', 'right', 'up', 'down'][(a.number - GAMEPAD_BUTTONS) % 4]}`
+    return `game controller button ${a.number + 1}`
+  }
   const kind = a.type === 'note' ? 'Note' : 'CC'
   const ch = Number.isInteger(a.channel) ? a.channel + 1 : 1
   return `${kind} ${a.number}, ch ${ch}`
@@ -613,6 +618,8 @@ export function createControls({
       const original = port.onmidimessage
       if (!original || original._bloodlineWrapped) continue
       const wrapped = (event) => {
+        // A stick moves a value while it is pushed, like an endless knob.
+        if (port.id === GAMEPAD && learningKey && event.data[0] >> 4 === 11) connected?.learn(learningKey, 'twos-complement')
         original(event)
         if (learningKey) persistLearnedIfDone()
       }
@@ -800,8 +807,17 @@ export function createControls({
       emitState()
     },
     sync,
-    /** Whether a press of a note is for a control, or is being learned, so that it must not play. */
-    takes: (input, [status, number]) => !!connected && (!!learningKey || saved.assignments.some((a) => a.type === 'note' && a.input === input && a.channel === (status & 15) && a.number === number)),
+    /**
+     * Whether a press of a note is for a control, or is being learned, so that it must not play. A stick of a game controller is a button
+     * for what is pressed, and a knob for what has a value.
+     */
+    takes(input, [status, number]) {
+      if (!connected) return false
+      const type = status >> 4 === 11 ? 'cc' : 'note'
+      if (saved.assignments.some((a) => a.type === type && a.input === input && a.channel === (status & 15) && a.number === number)) return true
+      if (!learningKey || input !== GAMEPAD || (type === 'note' && number < GAMEPAD_BUTTONS)) return !!learningKey
+      return learningKey !== LEARN_KNOBS && learningKey.startsWith('pad.') === (type === 'note')
+    },
     refresh: emitState,
     close() {
       flushCoalescing()

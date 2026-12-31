@@ -8,7 +8,13 @@ export const GAMEPAD = 'gamepad'
 export const GAMEPAD_NAME = 'Game controller'
 /** Sticks never rest exactly in the middle, so this much of their way counts as the middle. */
 export const QUIET = 0.15
-const BUTTONS = 17
+/** How many buttons there are. */
+export const GAMEPAD_BUTTONS = 17
+// What a stick has learned to do when it is pushed one way counts as a button after those: left, right, up and down of the left
+// stick, then of the right one. It goes down past the first share of the way and up again before the second.
+const WAYS = 8
+const PUSHED = 0.5
+const BACK = 0.35
 const LEFT_TRIGGER = 6
 const RIGHT_TRIGGER = 7
 // How hard a note starts without the left trigger, of 127, and with all of it.
@@ -19,7 +25,7 @@ const LOOSE = 0.04
 const SWEEP_MS = 2000
 // A stick that stood still for a while, or a page that was hidden, makes no jump.
 const LONGEST_MS = 50
-// Buttons that are learned have a MIDI channel of their own, so that they are never taken for notes.
+// Buttons and sticks that are learned have a MIDI channel of their own, so that they are never taken for notes.
 const LEARNED = 15
 
 const share = (value) => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0)
@@ -35,10 +41,12 @@ export function stickAt(value) {
  * `hear(bytes, at)` takes a MIDI message as a keyboard sends it, with the time on the page's clock in milliseconds, and
  * `gone()` ends all of it. `button(index, down)` tells the app about a button: 1 for down, 0 for up and 2 for one that
  * `takes(bytes)` says is for a learned control. It returns the keys to play as one number, see `unpackChord`. `stick(bytes)` turns a
- * setting like an endless knob, with the controller number 0 or 1. `ready()` is called when a controller appears. If
+ * setting like an endless knob, with the controller number 0 or 1, in steps that can be parts of one. `ready()` is called when a controller appears. If
  * it returns a promise, buttons wait until that ends, so that learned ones do not play a note before. `moved(connected, ...sticks, left, right)` is for the picture.
+ * `found(id)` hears the browser's name for the kind of a controller before anything is read from it.
+ * With `first`, another of these, it reads a controller that `first` does not read, and shares what buttons and sticks have learned.
  */
-export function createGamepad({ hear, gone, button, takes, stick, ready = () => null, moved, navigator = globalThis.navigator, window = globalThis.window, frame = (run) => requestAnimationFrame(run), cancel = (id) => cancelAnimationFrame(id), now = () => performance.now() }) {
+export function createGamepad({ hear, gone, button, takes, stick, ready = () => null, moved, found = () => {}, first = null, navigator = globalThis.navigator, window = globalThis.window, frame = (run) => requestAnimationFrame(run), cancel = (id) => cancelAnimationFrame(id), now = () => performance.now() }) {
   let wanted = false
   let timer = null
   // The place of the controller that is read, or null.
@@ -47,20 +55,24 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
   let shown = ''
   let bend = 0
   let pressure = 0
-  // A part of a step of each setting that is not sent yet.
-  let rest = [0, 0]
   // Each button that is down, to the notes it began.
   const held = new Map()
   // The buttons that went down while `ready` was not done, each to how hard, or null.
   let early = null
+  // What `ready` is doing.
+  let settling = null
   // What has asked for MIDI devices with `midi` below.
   let access = null
   // Whether the browser gave real MIDI devices already.
   let given = false
   // Takes learned buttons, like a MIDI input.
-  const port = { id: GAMEPAD, name: GAMEPAD_NAME, type: 'input', state: 'connected', onmidimessage: null }
+  const port = first ? first.port : { id: GAMEPAD, name: GAMEPAD_NAME, type: 'input', state: 'connected', onmidimessage: null }
 
-  const pads = () => [...(navigator?.getGamepads?.() ?? [])].filter((pad) => pad?.connected)
+  const pads = () => [...(navigator?.getGamepads?.() ?? [])].filter((pad) => pad?.connected && (!first || (first.place() !== null && pad.index !== first.place())))
+
+  // Which of the ways of the sticks an axis goes with this value, and whether that is learned.
+  const learnedWay = (axis, value) => !!value && takes([0x90 | LEARNED, GAMEPAD_BUTTONS + 2 * axis + (value > 0 ? 1 : 0), 127])
+  const learnedAxis = (axis) => takes([0xb0 | LEARNED, axis, 1])
 
   function send(data) {
     port.onmidimessage?.({ data })
@@ -100,7 +112,6 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     early = null
     bend = 0
     pressure = 0
-    rest = [0, 0]
   }
 
   function unplug() {
@@ -122,7 +133,10 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
       const value = share(pad.buttons[i]?.value)
       return value > LOOSE ? value : 0
     })
-    const wheel = Math.min(16383, Math.round(8192 + x * 8192))
+    const sticks = [x, y, across, along]
+    // Until the learned ones are known, a stick does nothing.
+    const free = sticks.map((value, axis) => (early || learnedWay(axis, value) || learnedAxis(axis) ? 0 : value))
+    const wheel = Math.min(16383, Math.round(8192 + free[0] * 8192))
     if (wheel - 8192 !== bend) {
       bend = wheel - 8192
       hear([0xe0, wheel & 127, wheel >> 7], at)
@@ -136,31 +150,38 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     const velocity = Math.round(SOFT + pull * (127 - SOFT))
     // Those that go up first, so that a note that goes from one button to another starts anew. The shoulders are before the
     // notes, so that a chord is one from its start.
-    const order = [4, 5, ...Array(BUTTONS).keys()]
-    const down = (index) => !!pad.buttons[index]?.pressed
+    const order = [4, 5, ...Array(GAMEPAD_BUTTONS + WAYS).keys()]
+    const down = (index) => {
+      if (index < GAMEPAD_BUTTONS) return !!pad.buttons[index]?.pressed
+      const way = index - GAMEPAD_BUTTONS
+      const value = sticks[way >> 1] * (way & 1 ? 1 : -1)
+      return held.has(index) ? value > BACK : value > PUSHED && (!!early || learnedWay(way >> 1, sticks[way >> 1]))
+    }
     if (early) for (const index of order) if (down(index) && !early.has(index)) early.set(index, velocity)
     for (const index of [...held.keys()]) if (!down(index)) release(index, at)
     if (!early) for (const index of order) if (down(index) && !held.has(index)) press(index, velocity, at)
-    // Up is more.
-    ;[across, -along].forEach((value, i) => {
-      rest[i] = value ? rest[i] + (value * 127 * passed) / SWEEP_MS : 0
-      const steps = Math.trunc(rest[i])
-      if (!steps) return
-      rest[i] -= steps
-      stick([0xb0, i, (steps + 128) % 128])
+    if (!early) sticks.forEach((value, axis) => {
+      if (!value) return
+      // Up is more. A step can be a part of one, which no MIDI knob sends.
+      const step = ((axis & 1 ? -value : value) * 127 * passed) / SWEEP_MS
+      const data = (step + 128) % 128
+      if (learnedAxis(axis)) send([0xb0 | LEARNED, axis, data])
+      else if (axis > 1 && free[axis]) stick([0xb0, axis - 2, data])
     })
     show(pad.mapping === 'standard' ? 1 : 2, [x, y, across, along, left, right])
   }
 
   async function getReady() {
-    const work = ready()
+    const work = first ? first.settled() : ready()
     if (!work) return
+    settling = work
     const waiting = (early = new Map())
     await work
+    settling = null
     // Another controller, or none, by now.
     if (early !== waiting) return
     early = null
-    for (const [index, velocity] of waiting) press(index, velocity, now())
+    for (const [index, velocity] of waiting) if (index < GAMEPAD_BUTTONS || takes([0x90 | LEARNED, index, 127])) press(index, velocity, now())
   }
 
   function look() {
@@ -172,6 +193,7 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     else if (all.length) {
       place = all[0].index
       last = now()
+      found(all[0].id ?? '')
       access?.onstatechange?.()
       getReady()
       read(all[0])
@@ -211,6 +233,11 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
   }
 
   return {
+    // For the one that reads a second controller.
+    port,
+    place: () => place,
+    settled: () => settling,
+
     /** Reads the controller from now on, or lets go of everything and stops. */
     want(on) {
       if (on === wanted) return
@@ -241,6 +268,47 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     /** From now on the browser may ask about MIDI devices, because the person has chosen to connect them. */
     askMidi() {
       given = true
+    },
+  }
+}
+
+/**
+ * Keeps the switches of the panel in this browser, for each kind of controller. `read()` gives them as the app's number and
+ * `use(player, choices)` sets them for the first (0) or second (1) controller.
+ */
+export function createGamepadChoices({ settings, read, use }) {
+  const saved = settings.get(GAMEPAD)
+  const kinds = new Map(Object.entries(saved?.kinds ?? {}).filter(([, choices]) => Number.isInteger(choices) && choices >= 0 && choices < 16))
+  // The kinds of the two controllers. Without the first, it is the one that was there last.
+  const here = [typeof saved?.last === 'string' ? saved.last : '', null]
+  let seen = null
+
+  function begin() {
+    if (seen !== null) return
+    if (kinds.has(here[0])) use(0, kinds.get(here[0]))
+    seen = read()
+  }
+
+  const save = () => settings.set(GAMEPAD, { last: here[0], kinds: Object.fromEntries(kinds) })
+
+  return {
+    /** A controller of this kind is there. One that was never seen begins with the switches as they are. */
+    found(player, kind) {
+      begin()
+      here[player] = kind
+      use(player, kinds.get(kind) ?? seen)
+      seen = read()
+      if (player === 0) save()
+    },
+    /** Looks whether the person has changed a switch. */
+    keep() {
+      begin()
+      const now = read()
+      if (now === seen) return
+      seen = now
+      kinds.set(here[0], now)
+      if (here[1] === here[0]) use(1, now)
+      save()
     },
   }
 }
