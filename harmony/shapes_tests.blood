@@ -1,0 +1,46 @@
+/// The grips that everybody knows, and the notes of all others.
+namespace harmony
+
+// The notes above the root of major, minor, 7, m7, maj7, sus4, dim, dim7, 5, m9 and 9, as bits.
+priv const GRIP_KINDS: [u32; 11] = [0b10010001, 0b10001001, 0b10010010001, 0b10010001001, 0b100010010001, 0b10100001, 0b1001001, 0b1001001001, 0b10000001, 0b10010001101, 0b10010010101]
+
+priv fn grip_tones(root: u32, kind: u64) -> u32 { let bits = GRIP_KINDS[kind] << root; (bits | bits >> 12) & 0xfff }
+
+priv fn first_grip(root: u32, kind: u64, capo: u32) -> str { find_grip_shapes(GUITAR_STRINGS, root, grip_tones(root, kind), .Some(root), capo, 3)[0].text() }
+
+test "the open chords of a guitar are those that everybody knows" {
+    assert [first_grip(r, k, 0) for (r, k) in [(0u32, 0u64), (7, 0), (2, 0), (9, 1), (4, 1), (5, 0)]] == ["x32010", "320003", "xx0232", "x02210", "022000", "133211"]
+    assert [first_grip(r, k, 0) for (r, k) in [(9u32, 0u64), (4, 0), (2, 1), (4, 2), (9, 2), (11, 2), (10, 0), (11, 1)]] == ["x02220", "022100", "xx0231", "020100", "x02020", "x21202", "x13331", "x24432"]
+    assert find_grip_shapes(GUITAR_STRINGS, 5, grip_tones(5, 0), .Some(5), 0, 1)[0].barre_span() == .Some((0u64, 5u64))
+    // C, G, Am and F of a ukulele.
+    let uke = [find_grip_shapes(UKULELE_STRINGS, r, grip_tones(r, k), .None, 0, 1)[0].text() for (r, k) in [(0u32, 0u64), (7, 0), (9, 1), (5, 0)]]
+    assert uke == ["0003", "0232", "2000", "2010"]
+}
+
+test "each grip can be held and has only notes of its chord and its bass" {
+    for root in 0..12u32 { for kind in 0..GRIP_KINDS.len { for ukulele in [false, true] { for step in [0u32, 4, 7] {
+        if ukulele && step > 0 { continue }
+        let bass = (root + step) % 12
+        let strings = if ukulele { UKULELE_STRINGS[0..] } else { GUITAR_STRINGS[0..] }
+        let all = grip_tones(root, kind) | 1u32 << bass
+        let xs = find_grip_shapes(strings, root, all, if ukulele { .None } else { .Some(bass) }, 0, 3)
+        assert !xs.is_empty()
+        for i in 0..xs.len() {
+            let g = xs[i]
+            let heard = g.pitches(strings, 0)
+            for p in heard { assert (all >> (p % 12).to_u32()) & 1 == 1 }
+            assert ukulele || (heard[0] % 12).to_u32() == bass
+            assert i == 0 || g.cost >= xs[i - 1].cost
+            for f in g.frets { assert f <= 0 || f >= g.low && f <= g.low + 3 }
+        }
+    } } } }
+}
+
+test "a capo moves the grips" {
+    // A# sounds with the grip of G on fret 3, and F with that of C on fret 5.
+    assert first_grip(10, 0, 3) == "320003" && first_grip(5, 0, 5) == "x32010"
+    let g = find_grip_shapes(GUITAR_STRINGS, 10, grip_tones(10, 0), .Some(10), 3, 1)[0]
+    assert g.pitches(GUITAR_STRINGS, 3) == [46, 50, 53, 58, 62, 70]
+    for capo in 0..=MAX_CAPO { for root in 0..12u32 { assert first_grip((root + capo) % 12, 1, capo) == first_grip(root, 1, 0) } }
+    assert find_grip_shapes(GUITAR_STRINGS, 0, 145, .Some(0), 8, 3).is_empty() && find_grip_shapes([], 0, 145, .None, 0, 3).is_empty()
+}

@@ -1,0 +1,128 @@
+/// Where the fingers go for a chord on a guitar or a ukulele, calculated from the strings.
+namespace harmony
+
+/// The open strings of a guitar, from the lowest, as MIDI pitches.
+pub const GUITAR_STRINGS: [i32; 6] = [40, 45, 50, 55, 59, 64]
+/// The open strings of a ukulele in the order of its neck. The first is not the lowest.
+pub const UKULELE_STRINGS: [i32; 4] = [67, 60, 64, 69]
+/// The highest place of a capo.
+pub const MAX_CAPO: u32 = 7
+
+// The highest fret, counted from the capo, where the first finger lies.
+priv const LAST_PLACE: i32 = 12
+// What makes a grip hard, in fingers.
+priv const BARRE_COST: f64 = 1.5
+priv const LOW_MUTE_COST: f64 = 1.25
+priv const HIGH_MUTE_COST: f64 = 3.0
+priv const PLACE_COST: f64 = 0.5
+priv const SPAN_COST: f64 = 0.25
+
+/// One way to hold a chord.
+@derive(Copy, Eq, Show)
+pub struct GripShape {
+    /// For each string the fret counted from the capo: 0 is open, −1 is not played.
+    pub frets: [i32; 6] = [-1; 6]
+    /// How many strings the instrument has.
+    pub strings: u64 = 6
+    /// Whether the first finger lies over all strings from the first one on `low` to the last.
+    pub barre: bool = false
+    /// The lowest fret that is pressed, 0 if none is.
+    pub low: i32 = 0
+    /// How hard it is; the easiest have the least.
+    pub cost: f64 = 0.0
+}
+
+/// How it is written: `x32010`, with frets above 9 between brackets.
+pub fn GripShape.text(g: GripShape) -> str {
+    let out = ""
+    for i in 0..g.strings { out.push(if g.frets[i] < 0 { "x" } else if g.frets[i] > 9 { "(${g.frets[i]})" } else { "${g.frets[i]}" }) }
+    out
+}
+
+/// The strings that the first finger presses when it lies flat: the first and the last.
+pub fn GripShape.barre_span(g: GripShape) -> Option<(u64, u64)> {
+    if !g.barre { return .None }
+    let (first, last) = (g.strings, 0u64)
+    for i in 0..g.strings { if g.frets[i] == g.low { first = std.num.min(first, i); last = i } }
+    .Some((first, last))
+}
+
+/// What a grip sounds on these strings with a capo, from the first string to the last.
+pub fn GripShape.pitches(g: GripShape, strings: [i32], capo: u32) -> Vec<i32> {
+    [strings[i] + g.frets[i] + capo.to_i32() for i in 0..std.num.min(g.strings, strings.len) if g.frets[i] >= 0]
+}
+
+/// The grips for a chord, the easiest first, at most `most`. `tones` has its notes as bits, C = 1. `bass` is the note of the
+/// lowest string that sounds; a ukulele has none.
+pub fn find_grip_shapes(strings: [i32], root: u32, tones: u32, bass: Option<u32>, capo: u32, most: u64) -> Vec<GripShape> {
+    let out: Vec<GripShape> = []
+    if strings.len == 0 || strings.len > 6 || root > 11 || capo > MAX_CAPO || strings.any({ p => p < 0 || p > 100 }) { return out }
+    let open = [p + capo.to_i32() for p in strings]
+    let all = tones & 0xfff | if bass is .Some(b) { 1u32 << (b % 12) } else { 0 }
+    // Longer chords go without their fifth. The longest leave their root to somebody else unless it is the bass.
+    let count = tones_in(all)
+    let fifth = 1u32 << ((root + 7) % 12)
+    let need = if count > 3 { all & ~fifth } else { all }
+    if count > 4 { need = need & ~(1u32 << root) }
+    for place in 1..=LAST_PLACE { hold_string(mut out, GripShape { strings: strings.len }, 0, place, open, all, need, bass) }
+    out.sort_by { a, b => a.cost.cmp(b.cost) }
+    out.truncate(std.num.min(most, out.len()))
+    out
+}
+
+priv fn tones_in(bits: u32) -> i32 {
+    let n = 0i32
+    for i in 0..12u32 { if (bits >> i) & 1 == 1 { n += 1 } }
+    n
+}
+
+// Tries everything that string `at` can do while the first finger is on fret `place`.
+priv fn hold_string(mut out: Vec<GripShape>, g: GripShape, at: u64, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
+    if at == g.strings { judge_grip(mut out, g, place, open, all, need); return }
+    let began = false
+    for i in 0..at { if g.frets[i] >= 0 { began = true } }
+    // Strings are left out only at the sides, where the hand can miss them, and never on a ukulele.
+    if bass.is_some() && (!began && at < 2 || began && at + 1 == g.strings) { hold_string(mut out, g, at + 1, place, open, all, need, bass) }
+    for fret in 0..=place + 3 {
+        if fret > 0 && fret < place { continue }
+        let class = ((open[at] + fret) % 12).to_u32()
+        if (all >> class) & 1 == 0 || !began && bass is .Some(b) && b != class { continue }
+        let next = g
+        next.frets[at] = fret
+        hold_string(mut out, next, at + 1, place, open, all, need, bass)
+    }
+}
+
+// Keeps a grip that has the notes it needs and can be held with four fingers.
+priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32], all: u32, need: u32) {
+    let heard = 0u32
+    let (low_mutes, high_mutes, opens, pressed, on_low, top) = (0.0f64, 0.0f64, 0i32, 0i32, 0i32, 0i32)
+    let (first, last) = (0u64, 0u64)
+    for i in 0..g.strings {
+        let fret = g.frets[i]
+        if fret < 0 { if i == g.strings - 1 { high_mutes += 1.0 } else { low_mutes += 1.0 }; continue }
+        heard |= 1u32 << ((open[i] + fret) % 12).to_u32()
+        if fret == 0 { opens += 1; continue }
+        pressed += 1
+        top = std.num.max(top, fret)
+        if fret == place { if on_low == 0 { first = i }; last = i; on_low += 1 }
+    }
+    if heard & need != need { return }
+    // Without a finger on its first fret it is found at another place, and one of open strings only at the first.
+    if on_low == 0 && (pressed > 0 || place > 1) { return }
+    let (flat, over) = (on_low > 1, false)
+    for i in first..last { if g.frets[i] <= 0 { flat = false }; if g.frets[i] > place { over = true } }
+    let apart = pressed.to_f64() + if over && last - first > 2 { 2.5 } else { 0.0 }
+    let lying = (pressed - on_low + 1).to_f64() + BARRE_COST
+    let barre = flat && pressed - on_low < 4 && (pressed > 4 || lying < apart)
+    if !barre && pressed > 4 { return }
+    let cost = if barre { lying } else { apart }
+    cost += low_mutes * LOW_MUTE_COST + high_mutes * HIGH_MUTE_COST
+    if heard != all { cost += 1.0 }
+    if pressed > 0 {
+        cost += (place - 1).to_f64() * PLACE_COST + ((top - place) * (top - place)).to_f64() * SPAN_COST
+        // On a long neck, open strings beside a hand further up sound odd.
+        if opens > 0 && top > 3 && g.strings > 4 { cost += 2.0 }
+    }
+    out.push(GripShape { barre, low: if pressed > 0 { place } else { 0 }, cost, ..g })
+}
