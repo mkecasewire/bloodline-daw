@@ -241,11 +241,12 @@ test('after a crash the unfinished file goes, and the next start copies what was
   await first.pass(MINUTE)
   assert.equal(first.folder.names().filter((x) => x.endsWith('.part')).length, 1)
   first.folder.crash = false
+  first.folder.add(`${first.folder.names().find((x) => x.endsWith('.part'))}.crswap`, 'half')
   // The lock of a page that is gone is free.
   const next = page({ ...first, locks: madeLocks() })
   await next.copies.start()
   await next.pass(MINUTE)
-  assert.equal(next.folder.names().filter((x) => x.endsWith('.part')).length, 0)
+  assert.ok(next.folder.names().every((x) => x.endsWith('.bloodline')))
   assert.equal(next.folder.names().length, 2)
   await next.pass(20 * MINUTE)
   assert.equal(next.folder.names().length, 2)

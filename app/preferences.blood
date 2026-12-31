@@ -318,7 +318,7 @@ pub fn app_folder_copies(handle: u64, state: u32, text: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
-    if state > 4 || words.len() > MOST_COPIES_TEXT || [x for x in words.split("\n")].len() > 2 { return false }
+    if state > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
     s.model.prefs.copies = FolderCopies { state, text: words.clone() }
     s.model.stale = true
     true

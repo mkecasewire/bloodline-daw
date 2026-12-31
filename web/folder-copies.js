@@ -135,6 +135,8 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
   async function tidy(folder) {
     const left = await storage.get('writing')
     if (!left || left.folder !== folder.id) return
+    // Chrome writes beside the file until it is closed, and leaves that part too.
+    await folder.handle.removeEntry(`${left.part}.crswap`).catch(() => {})
     if (await fileAt(folder.handle, left.part)) await folder.handle.removeEntry(left.part)
     else if (left.copy) {
       const file = await (await fileAt(folder.handle, left.copy.name))?.getFile()
