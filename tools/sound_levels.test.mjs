@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clicksOf, faults, offsetOf, peakOf, ringOf, trimOf } from './sound_levels.mjs'
+import { clicksOf, faults, measure, missing, offsetOf, peakOf, ringOf, trimOf } from './sound_levels.mjs'
 
 const RATE = 48000
 // A tone of 220 Hz from 0.1 to 2.1 seconds that fades in and out over 5 ms, with something added.
@@ -36,4 +36,26 @@ test('a sound is told what is wrong with it, and its trim stops at full level an
   assert.equal(trimOf({ group: 'Keys', sound, found }), 7)
   assert.equal(trimOf({ group: 'Keys', sound, found: { ...found, peak: -3 } }), 3.9)
   assert.equal(trimOf({ group: 'Keys', sound: { ...sound, values: [0.8] }, found }), 2.9)
+})
+
+test('an accepted sound may only be too quiet, and only by as much as is known', () => {
+  const title = 'Struck: Thunder plate'
+  const found = { lufs: -25.2, peak: -0.1, offset: -90, start: 0, release: 0, end: 0 }
+  assert.deepEqual(faults({ title, group: 'Effect', found }), [])
+  assert.equal(faults({ title, group: 'Effect', found: { ...found, lufs: -27 } }).length, 1)
+  assert.equal(faults({ title, group: 'Effect', found: { ...found, lufs: -12 } }).length, 1)
+  assert.equal(faults({ title, group: 'Effect', found: { ...found, peak: 1, offset: -30, start: 20 } }).length, 3)
+  assert.deepEqual(faults({ title, group: 'Effect', found: { error: 'no sound' } }), ['no sound'])
+})
+
+test('clicks of a chain and the offset of drums are measured', async () => {
+  const click = (at) => (at >= 0.1 && at < 0.11 ? 0.2 * (1 - (at - 0.1) / 0.01) : 0)
+  const chain = await measure(async (_, rows, { effects = [] } = {}) => tone(effects.length ? click : undefined), { chain: { effects: [{}] }, source: { group: 'Keys' } })
+  assert.ok(chain.start > 12)
+  const drums = await measure(async () => tone((at) => (at > 0.1 && at < 2.1 ? 0.02 : 0)), { sound: { group: 'Drums' } })
+  assert.ok(Math.abs(drums.offset + 34) < 1)
+})
+
+test('a sound that the list leaves out is named', () => {
+  assert.deepEqual(missing([{ instrument: 'Drum machine', index: 0 }, { instrument: 'Drum machine', index: 2 }]), ['Drum machine 1'])
 })

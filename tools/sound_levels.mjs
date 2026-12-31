@@ -6,7 +6,7 @@
 //   node tools/sound_levels.mjs --save out/x.json  keeps the numbers; --table prints them all
 //
 // A new sound or instrument: build, run with --write, build, run again. The level of a sound is that of a phrase that suits it, at
-// strength 100, on a track at 0 dB. A sound that has to be outside the limits goes in ACCEPTED with its reason.
+// strength 100, on a track at 0 dB. A sound that has to be quieter goes in ACCEPTED with its reason.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,11 +29,17 @@ const GRANULAR = 109
 /** What a sound may be, in LUFS, dBFS and dB. Drums have the level of the kits, whose settings are in many songs. */
 export const LIMITS = { level: -18, around: 2, drums: -24.8, aroundDrums: 1.5, chain: 2, peak: 0, offset: -40, click: 12 }
 
-/** Sounds outside the limits on purpose, by "instrument: name": what is outside, and why. */
+/** Sounds that are too quiet on purpose, by "instrument: name": the least LUFS each may have, and why. All other limits hold. */
+const CHORDS = 'a chord of its many voices reaches full level long before one line is loud'
 const ONE_HIT = 'one hard hit, which reaches full level on a chord long before the whole is loud'
 export const ACCEPTED = {
-  'Transitions: Steel gate': ONE_HIT, 'Transitions: Back draft': ONE_HIT, 'Struck: Thunder plate': ONE_HIT,
-  'Strings: Dry wood tick': 'a tick of a twentieth of a second, already at the top of its level control',
+  'Transitions: Steel gate': { least: -25.5, why: ONE_HIT },
+  'Transitions: Back draft': { least: -25.5, why: ONE_HIT },
+  'Struck: Thunder plate': { least: -25.5, why: ONE_HIT },
+  'Wavetable: Ribbon lead': { least: -22.7, why: CHORDS },
+  'Wavetable: Wide anthem lead': { least: -23.4, why: CHORDS },
+  'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
+  'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
 }
 
 // The phrases of the sound browser (`trial_phrase` in app/sound_browser.blood): start and length in seconds, and pitch.
@@ -201,17 +207,25 @@ export function ringOf(sides, off) {
   return Math.max(0, Math.max(...sides.map((side) => side.findLastIndex((x) => Math.abs(x) > loud / 1000))) / RATE - off)
 }
 
-async function measure(play, { sound, chain, source }) {
+/** The level of a sound, and of a chain with the sound that stands for its track. */
+const goalOf = (group) => group === 'Drums' ? LIMITS.drums : LIMITS.level
+
+export async function measure(play, { sound, chain, source }) {
   if (chain) {
-    const { phrase } = parts(source.group)
-    const [before, after] = [await play(source, phrase), await play(source, phrase, { effects: chain.effects })]
-    return { lufs: loudness(after) - loudness(before) + LIMITS.level, peak: peakOf(after) - loudness(before) + LIMITS.level, offset: offsetOf(after), start: 0, release: 0, end: 0, ring: ringOf(after, 2.3) }
+    const { phrase, note, chord } = parts(source.group)
+    const before = loudness(await play(source, phrase))
+    const [melody, single, together] = [await play(source, phrase, chain), await play(source, note, chain), await play(source, chord, chain)]
+    const up = goalOf(source.group) - before
+    return {
+      lufs: loudness(melody) + up, alone: loudness(single) + up, chord: loudness(together) + up, peak: Math.max(...[melody, single, together].map(peakOf)) + up,
+      offset: Math.max(offsetOf(single), offsetOf(together)), ...clicksOf(single, LEAD, LEAD + 2), ring: ringOf(single, LEAD + 2),
+    }
   }
   const { phrase, note, chord } = parts(sound.group)
   const [melody, single, together] = [await play(sound, phrase), await play(sound, note), await play(sound, chord)]
   return {
     lufs: loudness(melody), alone: loudness(single), chord: loudness(together), peak: Math.max(...[melody, single, together].map(peakOf)),
-    offset: sound.group === 'Drums' ? db(0) : Math.max(offsetOf(single), offsetOf(together)), ...clicksOf(single, LEAD, LEAD + 2), ring: ringOf(single, LEAD + 2),
+    offset: Math.max(offsetOf(single), offsetOf(together)), ...clicksOf(single, LEAD, LEAD + 2), ring: ringOf(single, LEAD + 2),
   }
 }
 
@@ -222,21 +236,32 @@ if (!isMainThread) {
 }
 
 /** What is wrong with a sound, in words. */
-export function faults({ group, chain, found }) {
+export function faults({ title, group, chain, found }) {
   if (found.error) return [found.error]
-  const drums = group === 'Drums' && !chain
-  const [level, around] = chain ? [LIMITS.level, LIMITS.chain] : drums ? [LIMITS.drums, LIMITS.aroundDrums] : [LIMITS.level, LIMITS.around]
+  const level = goalOf(group)
+  const around = chain ? LIMITS.chain : group === 'Drums' ? LIMITS.aroundDrums : LIMITS.around
   const off = found.lufs - level
+  const allowed = off < 0 && found.lufs >= ACCEPTED[title]?.least
   return [
-    !(Math.abs(off) <= around) && (chain ? `changes the level by ${off.toFixed(1)} dB` : `${found.lufs.toFixed(1)} LUFS instead of ${level}`),
+    !allowed && !(Math.abs(off) <= around) && (chain ? `changes the level by ${off.toFixed(1)} dB` : `${found.lufs.toFixed(1)} LUFS instead of ${level}`),
     found.peak > LIMITS.peak && `passes full level by ${found.peak.toFixed(1)} dB`,
     found.offset > LIMITS.offset && `has an offset of ${found.offset.toFixed(0)} dBFS`,
     ...Object.entries({ start: 'begins', release: 'is let go', end: 'ends' }).map(([at, words]) => found[at] > LIMITS.click && `clicks when it ${words} (${found[at].toFixed(0)} dB)`),
   ].filter(Boolean)
 }
 
+/** The places of sounds that a list leaves out, by instrument. */
+export function missing(sounds) {
+  return [...new Set(sounds.map(({ instrument }) => instrument))].flatMap((instrument) => {
+    const has = new Set(sounds.filter((sound) => sound.instrument === instrument).map(({ index }) => index))
+    return Array.from({ length: Math.max(...has) + 1 }, (_, i) => i).filter((i) => !has.has(i)).map((i) => `${instrument} ${i}`)
+  })
+}
+
 async function measureAll(only = '') {
   const { sounds, chains } = list()
+  const gaps = missing(sounds)
+  if (gaps.length) throw Error(`The list leaves out ${gaps.join(', ')}`)
   const jobs = [
     ...sounds.map((sound) => ({ title: `${sound.instrument}: ${sound.name}`, group: sound.group, sound })),
     ...chains.map((chain) => ({ title: `Chain: ${chain.name}`, group: chain.group, chain, source: sounds.find(({ instrument, name }) => `${instrument}: ${name}`.includes(SOURCES[chain.group])) })),
@@ -263,9 +288,8 @@ const [FROM, TO] = ['// The lists, written by the tool.\n', '// The end of the l
 
 /** The trim that brings a sound to its level without passing full level on a chord or the end of its control. */
 export function trimOf({ group, sound, found }) {
-  const goal = group === 'Drums' ? LIMITS.drums : LIMITS.level
   const room = sound.level < 0 ? Infinity : 20 * Math.log10(sound.top / sound.values[sound.level])
-  const by = Math.min(goal - found.lufs, LIMITS.peak - 0.1 - found.peak, room)
+  const by = Math.min(goalOf(group) - found.lufs, LIMITS.peak - 0.1 - found.peak, room)
   return Math.round((sound.trim + by) * 10) / 10
 }
 
@@ -307,11 +331,11 @@ async function main() {
   let failed = 0
   for (const job of jobs) {
     const wrong = faults(job)
-    if (!wrong.length || ACCEPTED[job.title]) continue
+    if (!wrong.length) continue
     failed++
     console.log(`${job.title}: ${wrong.join(', ')}`)
   }
-  const stale = options.only ? [] : Object.keys(ACCEPTED).filter((title) => !jobs.some((job) => job.title === title && faults(job).length))
+  const stale = options.only ? [] : Object.keys(ACCEPTED).filter((title) => !jobs.some((job) => job.title === title && faults({ ...job, title: '' }).length))
   for (const title of stale) console.log(`${title}: is in ACCEPTED, but keeps to the limits or is gone`)
   console.log(`${jobs.length} measured, ${failed} outside the limits, ${jobs.filter((job) => ACCEPTED[job.title]).length} accepted`)
   if (failed || stale.length) process.exitCode = 1

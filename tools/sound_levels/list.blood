@@ -30,10 +30,12 @@ priv fn all_sounds() -> str {
             }
         }
     }
-    list.push(ListedPlayer { kind: catalog.DRUMS, index: 0, instrument: "Drum machine", name: "Studio kit", group: "Drums", level: -1, top: 1.0, trim: 0.0, values: [p.default for p in catalog.params(catalog.DRUMS)], pads: [], slots: catalog.sample_count(catalog.DRUMS) })
+    for index in 0..catalog.PLAIN_KITS {
+        if catalog.plain_kit(index) is .Some(p) { list.push(ListedPlayer { kind: catalog.DRUMS, index, instrument: "Drum machine", name: p.name.clone(), group: "Drums", level: -1, top: 1.0, trim: 0.0, values: p.values.clone(), pads: [], slots: catalog.sample_count(catalog.DRUMS) }) }
+    }
     for kit in 0..catalog.KIT_COUNT {
         list.push(ListedPlayer {
-            kind: catalog.DRUMS, index: kit + 2, instrument: "Drum machine", name: catalog.kit_name(kit), group: "Drums", level: -1, top: 1.0, trim: 0.0
+            kind: catalog.DRUMS, index: catalog.PLAIN_KITS + kit, instrument: "Drum machine", name: catalog.kit_name(kit), group: "Drums", level: -1, top: 1.0, trim: 0.0
             values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(catalog.DRUMS)]
             pads: [catalog.kit_sound(kit, pad) for pad in 0..catalog.DRUM_PADS], slots: catalog.sample_count(catalog.DRUMS)
         })
