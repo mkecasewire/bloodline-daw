@@ -120,3 +120,20 @@ test "Live sampler motion selects the player and names only what is still missin
         if !held { assert x.left_out.is_empty() && z.lfos[0].cutoff == 1800.0 }
     }
 }
+
+test "a reversed Live zone keeps its off-centre part and loop after stretching" {
+    let z = ableton.Zone {
+        file: ableton.File { path: "part.wav", size: 0, seconds: 10.0 }
+        low_key: 60, high_key: 60, soft: 1, loud: 127, semitones: 0.0, per_key: 1.0
+        from: 1.0, to: 2.0, loop_start: 1.5, loop_end: 2.0, playback: .Held, reversed: true
+        map: [0.0, 0.0, 2.0, 4.0, 10.0, 14.0]
+        gain: 1.0, pan: 0.0, mute: false, choke: 0, velocity: 0.0
+        attack: 0.0, decay: 0.0, sustain: 1.0, release: 0.0
+    }
+    // The stretched part spans seconds 2–4 of 14, and the loop spans seconds 3–4.
+    let pieces = zone_pieces(z, 0, [], false)
+    let second = ZONE_PLACES.to_u64()
+    assert pieces.len() == 1 && pieces[0].reversed
+    assert pieces[0].start == 10 * second && pieces[0].end == .Some(12 * second)
+    assert pieces[0].loop_start == .Some(10 * second) && pieces[0].loop_end == .Some(11 * second)
+}

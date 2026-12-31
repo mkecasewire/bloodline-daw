@@ -151,11 +151,14 @@ priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], 
         })
     }
     let fade = stretched_place(map, z.loop_start + z.loop_fade) - stretched_place(map, z.loop_start)
+    let backwards: Option<u64> = if z.reversed { .Some(zone_place(map, z.file.seconds)) } else { .None }
+    let (start, end) = zone_span(map, z.from, if loops { z.loop_end } else { z.to }, backwards)
+    let (loop_start, loop_end) = if loops { zone_span(map, z.loop_start, z.loop_end, backwards) } else { (0u64, 0u64) }
     let made = multisample.Zone {
         recording, root, tune: (z.semitones - baked + (root - low) * z.per_key) * 100.0, key_track: z.per_key * 100.0
-        start: zone_place(map, z.from), end: .Some(zone_place(map, if loops { z.loop_end } else { z.to }))
+        start, end: .Some(end)
         loop_kind: if whole { .OneShot } else if loops { .Always } else { .Off }
-        loop_start: .Some(zone_place(map, z.loop_start)), loop_end: .Some(zone_place(map, z.loop_end))
+        loop_start: .Some(loop_start), loop_end: .Some(loop_end)
         reversed: z.reversed, glide: if z.one_voice { z.glide } else { 0.0 }, drive: z.filter.drive, lfos
         loop_fade: if loops { std.f64.clamp(fade, 0.0, 1000.0) } else { 0.002 }
         pan: z.pan, velocity_depth: z.velocity, velocity_curve: 1.0, group, stopped_by: group
@@ -178,6 +181,16 @@ priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], 
         }
     }
     out
+}
+
+// A backwards player counts both boundaries from the end of the stretched recording.
+priv fn zone_span(map: [f64], from: f64, to: f64, backwards: Option<u64>) -> (u64, u64) {
+    let start = zone_place(map, from)
+    let end = zone_place(map, to)
+    if backwards is .Some(length) {
+        return (length - std.num.min(length, end), length - std.num.min(length, start))
+    }
+    (start, end)
 }
 
 // A place in a stretched recording, in frames.
