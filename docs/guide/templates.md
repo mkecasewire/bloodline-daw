@@ -8,6 +8,8 @@ click **More styles…** for all of them. At any other time, click the song's na
 
 Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
 
+![Choose New from template in the Project submenu below Back up all songs.](templates.png)
+
 | Template | What you get |
 | --- | --- |
 | **Beat** | Eight bars of drums and bass that repeat, at 94 BPM |

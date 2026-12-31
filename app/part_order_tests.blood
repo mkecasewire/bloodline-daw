@@ -1,0 +1,67 @@
+/// Drives "Order of the parts…" with real events.
+namespace app
+
+// Beats 0 to 12 hold clips. The parts are Start of 2 beats, Verse of 6 and Chorus.
+priv fn order_rig() -> Rig {
+    let r = Rig.new()
+    for (beat, name) in [(2.0f64, "Verse"), (8.0, "Chorus")] { assert r.m.song.add_marker(beat, name).is_some() }
+    r.m.on_order(.Open)
+    r.redraw()
+    r
+}
+
+priv fn blocks_of(r: Rig) -> str { std.text.join([r.m.part_order.parts[b.1].name.clone() for b in r.m.part_order.blocks], " ") }
+
+priv fn names_of(r: Rig) -> str { std.text.join([x.name.clone() for x in r.m.song.project().markers], " ") }
+
+// Drags a block down by a number of blocks.
+priv fn drag_block(mut r: Rig, name: str, by: f64, mods: u32) {
+    let (x, y, _, h) = r.control(name)
+    r.press(mods, x + 20.0, y + h / 2.0)
+    r.move_to(mods, x + 20.0, y + h / 2.0 + by * BLOCK_H)
+    r.lift(mods, x + 20.0, y + h / 2.0 + by * BLOCK_H)
+    r.redraw()
+}
+
+test "parts are dragged, copied and left out, and Apply is one step" {
+    let r = order_rig()
+    let before = r.m.song.save()
+    drag_block(mut r, "Chorus, place 3", -1.0, 0)
+    assert blocks_of(r) == "Start Chorus Verse" && r.m.song.save() == before
+    drag_block(mut r, "Start, place 1", 2.6, CTRL)
+    assert blocks_of(r) == "Start Chorus Verse Start"
+    r.press_button("Leave out Start, place 1")
+    r.press_button("Copy Chorus, place 1")
+    assert blocks_of(r) == "Chorus Chorus Verse Start"
+    r.press_button("Apply")
+    assert r.m.menu is .None && names_of(r) == "Chorus Chorus Verse Start"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "listening plays the new order from the chosen part and leaves the song as it is" {
+    let r = order_rig()
+    let before = r.m.song.save()
+    drag_block(mut r, "Chorus, place 3", -2.0, 0)
+    r.press_button("Verse, place 3")
+    r.press_button("Listen")
+    let long = r.m.part_order.parts[2].to - 8.0
+    assert long == 4.0 && r.m.clock.playing && names_of(r) == "Chorus Start Verse"
+    assert r.m.clock.at == 3.0
+    // What is saved is the song, not what is being tried.
+    assert r.m.saved() == before
+    r.press_button("Leave out Start, place 2")
+    assert r.m.clock.playing && names_of(r) == "Chorus Verse"
+    r.press_button("Stop listening")
+    assert !r.m.clock.playing && r.m.menu is .PartOrder && r.m.song.save() == before
+    r.press_button("Listen")
+    r.key(0, 27.0)
+    r.redraw()
+    assert !r.m.clock.playing && r.m.menu is .None && r.m.song.save() == before && r.m.part_order.parts.is_empty()
+}
+
+test "without named parts the panel says how to name one" {
+    let r = Rig.new()
+    r.m.on_order(.Open)
+    assert r.m.menu is .None && r.m.notice.contains("no named parts")
+}

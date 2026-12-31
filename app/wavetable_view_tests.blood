@@ -1,0 +1,242 @@
+/// Drives the panel of the wavetable with pointer and keys, and checks the settings that come out.
+namespace app;
+
+priv fn table_rig(w: f64, h: f64) -> Rig {
+    let r = instrument_rig(catalog.WAVETABLE)
+    // The first sound uses connections. Begin with the defaults, where all are free.
+    for i in 0..catalog.WT_COUNT { if catalog.param(catalog.WAVETABLE, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+priv fn Rig.wave_page(mut r: Rig, page: u64) {
+    instrument_command(mut r.m, .Page { page })
+    r.redraw()
+}
+
+// Reaches a control with Tab alone. The handles of the pictures take a Tab too, more than `Rig.tab_to` allows for.
+priv fn Rig.tab_near(mut r: Rig, name: str) {
+    let labels = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut labels).to_u64() <= labels.len()
+    let id = 0u64
+    for n in r.s.controls {
+        let at = n.label_at.to_u64()
+        if labels[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { id = n.id }
+    }
+    assert id != 0
+    for _ in 0..r.s.controls.len() + 12 {
+        if r.s.win.focused().bits == id { return }
+        r.send(7, 0, 9.0, 0.0)
+    }
+    assert false
+}
+
+// The middle of a control on the page that has it.
+priv fn Rig.wave_find(mut r: Rig, name: str) -> (f64, f64) {
+    for page in 0..r.m.section_count(wave_sections()) {
+        r.wave_page(page)
+        let all = r.controls(name)
+        if !all.is_empty() { return (all[0].0 + all[0].2 / 2.0, all[0].1 + all[0].3 / 2.0) }
+    }
+    assert false
+    (0.0, 0.0)
+}
+
+// Types over what the open field has.
+priv fn type_over(mut r: Rig, text: str) {
+    let field = ui.TextField {}
+    field.set(text)
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move field, focused: true }) } else { assert false }
+}
+
+// The connection with this number: source, target and amount.
+priv fn route(r: Rig, i: u32) -> (f64, f64, f64) {
+    let at = catalog.WT_SOURCE + 3 * i
+    (turned_to(r, at), turned_to(r, at + 1), turned_to(r, at + 2))
+}
+
+test "every setting of the wavetable is on one page or in the list of connections, inside the window" {
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (1024.0, 640.0), (960.0, 600.0)] {
+        let r = table_rig(w, h)
+        for i in 0..catalog.WT_COUNT {
+            let .Some(p) = catalog.param(catalog.WAVETABLE, i) else { assert false; return }
+            if i == catalog.WT_FILTER {
+                let _ = r.wave_find("Low pass")
+                for name in ["Low pass", "Band pass", "High pass", "Notch"] { assert r.controls(name).len() == 1 }
+                continue
+            }
+            let _ = r.wave_find(p.name)
+            let all = r.controls(p.name)
+            assert all.len() == 1
+            let (x, y, cw, ch) = all[0]
+            assert x >= 0.0 && x + cw <= w && y > r.m.dock_top() && y + ch <= h - STATUS_H
+        }
+    }
+}
+
+test "every number of the wavetable reaches both ends with the keyboard" {
+    let r = table_rig(1280.0, 720.0)
+    for i in 0..catalog.WT_COUNT {
+        let .Some(p) = catalog.param(catalog.WAVETABLE, i) else { assert false; return }
+        // These are lists and switches.
+        if p.whole && i != catalog.WT_UNISON { continue }
+        let _ = r.wave_find(p.name)
+        r.tab_near(p.name)
+        r.key(0, END_KEY)
+        assert turned_to(r, i) == p.max
+        r.key(0, HOME)
+        assert turned_to(r, i) == p.min
+    }
+}
+
+test "a drag on the picture of a table moves the position with the pointer, as one undo step" {
+    let r = table_rig(1280.0, 720.0)
+    for (name, index) in [("Osc A table", catalog.WT_POSITION_A), ("Osc B table", catalog.WT_POSITION_B)] {
+        let (x, y) = r.wave_find(name)
+        let before = r.m.song.save()
+        let rise = wave_rise(r.m.section_room() - CHOICE_H - 6.0)
+        r.drag(0, (x, y + 60.0), (x, y + 60.0 - 0.3 * rise))
+        assert std.f64.abs(turned_to(r, index) - 0.8) < 0.006
+        one_step(mut r, before)
+        r.drag(0, (x, y + 60.0), (x, y + 400.0))
+        assert turned_to(r, index) == 0.0
+        r.twice((x, y + 60.0))
+        assert turned_to(r, index) == 0.5
+    }
+}
+
+test "a table is chosen by its name from a list with every table, as one undo step" {
+    let r = table_rig(1280.0, 720.0)
+    let (x, y) = r.wave_find("Osc B table")
+    let before = r.m.song.save()
+    r.click(0, x, y)
+    for i in 0..catalog.wave_table_count() { assert !r.controls(table_name(i)).is_empty() }
+    r.press_button("Vowel")
+    assert turned_to(r, catalog.WT_TABLE_B) == 6.0 && r.m.menu is .None
+    assert r.has_control_value("Osc B table", "Vowel")
+    one_step(mut r, before)
+}
+
+test "a source dropped on a control moves it with the next free connection, as one undo step" {
+    let r = table_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    let (lx, ly) = knob_middle(r.control("LFO 2"))
+    let from = (lx, ly - 25.0)
+    let (x, y) = r.wave_find("Osc A warp")
+    r.press(0, from.0, from.1)
+    r.move_to(0, x, y)
+    assert status_text(r.m) == "Drop it to move Osc A warp."
+    r.lift(0, x, y)
+    assert route(r, 0) == (4.0, catalog.WT_WARP_A.to_f64(), 0.25)
+    one_step(mut r, before)
+    r.drag(0, from, (x, y))
+    // The same again says so and changes nothing.
+    let one = r.m.song.save()
+    r.drag(0, from, (x, y))
+    assert r.m.song.save() == one && r.m.notice.contains("already")
+    r.m.notice = ""
+    r.move_to(0, x, y)
+    assert status_text(r.m) == "Osc A warp is moved by LFO 2 by 0.25. The connections are on the left."
+    // Beside the controls, and on one that nothing can move, it does nothing.
+    let (gx, gy) = r.wave_find("Glide")
+    r.drag(0, from, (gx, gy))
+    assert r.m.song.save() == one && r.m.notice.contains("Nothing can move Glide")
+    r.drag(0, from, (gx, 200.0))
+    assert r.m.song.save() == one
+}
+
+test "the keyboard connects a source, and a seventh connection is refused" {
+    let r = table_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    r.tab_near("Env 2")
+    r.key(0, 13.0)
+    r.tab_near("Pitch")
+    r.key(0, 13.0)
+    assert route(r, 0) == (1.0, catalog.WT_TO_PITCH.to_f64(), 0.25)
+    one_step(mut r, before)
+    for i in 0..WAVE_ROUTES { r.m.connect_wave(i, catalog.WT_CUTOFF) }
+    let full = r.m.song.save()
+    r.m.connect_wave(0, catalog.WT_LEVEL)
+    assert r.m.song.save() == full && r.m.notice.contains("All 6 connections")
+    // One that is set to 0 is free again.
+    r.m.song.set_device_param(edited(r), catalog.WT_AMOUNT + 6, 0.0)
+    r.m.connect_wave(0, catalog.WT_LEVEL)
+    assert route(r, 2) == (0.0, catalog.WT_LEVEL.to_f64(), 0.25)
+}
+
+test "source, target and amount of a connection change in its line" {
+    let r = table_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    r.press_button("Mod 3 source")
+    // The first of that name is the source above the list.
+    let all = r.controls("LFO 1")
+    let (lx, ly, lw, lh) = all[all.len() - 1]
+    r.click(0, lx + lw / 2.0, ly + lh / 2.0)
+    assert route(r, 2).0 == 3.0
+    one_step(mut r, before)
+    r.press_button("Mod 3 destination")
+    r.press_button("Env 2 decay")
+    assert route(r, 2).1 == catalog.WT_DECAY_2.to_f64()
+    one_step(mut r, before)
+    let (x, y, _, h) = r.control("Mod 3 amount")
+    r.drag(0, (x + 8.0, y + h / 2.0), (x + 8.0, y + h / 2.0 - 40.0))
+    assert route(r, 2).2 == 0.5
+    one_step(mut r, before)
+    r.click(0, x + 45.0, y + h / 2.0)
+    assert r.m.edit is .Some(e) && e.focused && e.what is .Turned { index: i, .. } && i == catalog.WT_AMOUNT + 6
+    type_over(mut r, "-0.4")
+    r.key(0, 13.0)
+    assert route(r, 2).2 == -0.4
+    one_step(mut r, before)
+}
+
+test "a switch, a sync and a kind of filter change with a click and with the keys" {
+    let r = table_rig(1280.0, 720.0)
+    for (name, choice, index, value) in [
+        ("One voice", "", catalog.WT_ONE_VOICE, 1.0f64), ("Steep filter", "", catalog.WT_STEEP, 1.0), ("Song tempo", "", catalog.WT_FOLLOW, 1.0)
+        ("LFO 2 sync", "2 beats", catalog.WT_SYNC_2, 5.0), ("Pressure", "Level", catalog.WT_PRESSURE, 2.0), ("Notch", "", catalog.WT_FILTER, 3.0)
+    ] {
+        let (x, y) = r.wave_find(name)
+        let before = r.m.song.save()
+        r.click(0, x, y)
+        if !choice.is_empty() { press_on(mut r, choice, r.controls(choice).len() - 1) }
+        assert turned_to(r, index) == value
+        one_step(mut r, before)
+        r.tab_near(name)
+        r.key(0, 13.0)
+        if !choice.is_empty() { r.key(0, 27.0) } else { assert turned_to(r, index) == value; one_step(mut r, before) }
+    }
+}
+
+test "automation and macros reach the wavetable from its picture, its lists and its amounts" {
+    let r = table_rig(1280.0, 720.0)
+    let id = edited(r)
+    for (name, down, index) in [("Osc A table", 60.0f64, catalog.WT_POSITION_A), ("Osc A table", 0.0, catalog.WT_TABLE_A), ("Osc A tune", 0.0, catalog.WT_TUNE_A), ("Mod 1 destination", 0.0, catalog.WT_DESTINATION), ("Mod 1 amount", 0.0, catalog.WT_AMOUNT)] {
+        let (x, y) = r.wave_find(name)
+        r.click(RIGHT_BUTTON, x, y + down)
+        assert r.m.menu is .Control { of, .. } && of == r.m.setting_control(id, index)
+        r.key(0, 27.0)
+    }
+    let of = r.m.setting_control(id, catalog.WT_POSITION_A)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.25 }])
+    r.redraw()
+    assert r.has_control_value("Osc A position", "\u{1}slider\u{1}25\u{1}0.25")
+    let before = r.m.song.save()
+    let (x, y) = r.wave_find("Osc A table")
+    r.drag(0, (x, y + 60.0), (x, y + 40.0))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    // A connection whose amount has a lane is not free.
+    assert r.m.song.set_lane_points(r.m.setting_control(id, catalog.WT_AMOUNT), [session.Point { beat: 0.0, value: 0.0 }])
+    r.m.connect_wave(1, catalog.WT_MIX)
+    assert route(r, 0).1 == catalog.WT_POSITION_A.to_f64() && route(r, 1) == (1.0, catalog.WT_MIX.to_f64(), 0.25)
+}
+
+test "the rate of an LFO is said in words" {
+    for (hz, sync, words) in [
+        (5.0f64, 0.0f64, "5 times a second"), (1.0, 0.0, "Once a second"), (2.0, 0.0, "Twice a second"), (0.5, 0.0, "Once in 2 s")
+        (0.01, 0.0, "Once in 100 s"), (17.3, 0.0, "17 times a second"), (5.0, 1.0, "8 times a beat"), (5.0, 4.0, "Once a beat"), (5.0, 7.0, "Every 8 beats")
+    ] { assert rate_words(hz, sync) == words }
+}

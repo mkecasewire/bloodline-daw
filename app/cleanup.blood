@@ -1,16 +1,16 @@
-/// "Clean up…" of one audio clip: noise, hum, clicks or the pauses, how strongly, and where to learn the noise from.
+/// "Clean up…" of one audio clip: noise, hum, clicks, pauses or clipped peaks, how strongly, and where to learn the noise from.
 /// The work is done by `web/repair-worker.js`.
 namespace app
 
 /// What to remove.
 @derive(Copy, Eq)
-pub enum Fault { Noise, Hum, Clicks, Pauses, Room }
+pub enum Fault { Noise, Hum, Clicks, Pauses, Room, Peaks }
 
 /// What the panel holds. It belongs to the window: neither saved nor undone.
 pub struct Cleanup {
     fault: Fault = .Noise
     /// The strength for each fault, in the order of `Fault`, up to 1.
-    strengths: Vec<f64> = [1.0, 1.0, 1.0, 0.5, 0.7]
+    strengths: Vec<f64> = [1.0, 1.0, 1.0, 0.5, 0.7, 1.0]
     /// The part of the clip, from 0 to 1, that holds only noise. Without one the worker looks for it.
     place: Option<(f64, f64)> = .None
     held: CleanHold = .Nothing
@@ -38,13 +38,13 @@ pub enum CleanupMsg {
 @derive(std.Json)
 priv struct CleanupSettings { name: str, kind: str, amount: f64, from: f64, to: f64 }
 
-priv const FAULTS: [(Fault, str); 5] = [(.Noise, "Noise"), (.Hum, "Hum"), (.Clicks, "Clicks"), (.Pauses, "Silence"), (.Room, "Less room")]
+priv const FAULTS: [(Fault, str); 6] = [(.Noise, "Noise"), (.Hum, "Hum"), (.Clicks, "Clicks"), (.Pauses, "Silence"), (.Room, "Less room"), (.Peaks, "Peaks")]
 priv const CLEAN_W: f64 = 388.0
 priv const STRIP_H: f64 = 48.0
 // Seconds. A shorter place says too little about the noise.
 priv const LEAST_PLACE: f64 = 0.1
 
-priv fn fault_index(f: Fault) -> u64 { match f { .Noise => 0, .Hum => 1, .Clicks => 2, .Pauses => 3, .Room => 4 } }
+priv fn fault_index(f: Fault) -> u64 { match f { .Noise => 0, .Hum => 1, .Clicks => 2, .Pauses => 3, .Room => 4, .Peaks => 5 } }
 
 priv fn strength(c: Cleanup) -> f64 { c.strengths[fault_index(c.fault)] }
 
@@ -124,6 +124,7 @@ priv fn run_cleanup(mut m: Model) {
         .Clicks => ("Clicks removed", "clicks")
         .Pauses => ("Pauses silenced", "pauses")
         .Room => ("Less room", "room")
+        .Peaks => ("Peaks repaired", "clipped")
     }
     let settings = CleanupSettings { name, kind, amount: strength(m.cleanup), from: from * dur, to: to * dur }
     start_tool(mut m, .Cleanup, "cleanup", std.json.encode(settings))
@@ -139,7 +140,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
         v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
             for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 let (fault, name) = FAULTS[i]
-                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, if fault is .Room { 92.0 } else { 74.0 }, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
+                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, if fault is .Room { 80.0 } else { 61.0 }, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
                 v.describe(if fault == c.fault { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             } }
         } }
@@ -150,6 +151,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
             .Clicks => "Mends short clicks and crackle."
             .Room => "Softens room reflections after a word. Check the ends of words."
             .Pauses => "Pauses below ${std.f64.round(-80.0 + 50.0 * strength(c)).to_i64()} dB become silent. Nothing moves."
+            .Peaks => "Rebuilds clipped peaks and lowers the level if needed."
         }
         line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
         if noise { noise_strip(mut v, m, c) }

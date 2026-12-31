@@ -8,12 +8,14 @@ where you left off.
 
 ## Several songs
 
-Open the project menu and choose **Songs…** to see every song with its length and size.
+Open the project menu and choose **Project › Songs…** to see every song with its length and size.
 **Open** switches to one, and Bloodline saves the song you leave. **Copy** makes a second one to
 try things on, with all its earlier versions. Both songs share their recordings, so a copy takes little
 space, and deleting one never takes a recording that the other still needs. **Delete…** asks first, and you can't undo it. The song you used last opens by itself.
 
-**New project**, **Load the demo song**, **Open file** and the imports from Ableton and REAPER
+![Open Project and choose Songs, just below Rename.](storage.png)
+
+**New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
 start a new song. The one you had open stays in the list.
 
 ## Try a variant
@@ -32,9 +34,24 @@ in the new one. Up to four variants share the recordings in this browser.
 **Back up all songs…** includes each other variant as a separate song with its recordings.
 They come back as independent songs. **Save a copy** includes only the open variant.
 
+## Find a song or take something from it
+
+In **Songs…**, type words from the song name, tracks, clips, parts, recordings or notepad,
+including imported lyrics. Each word must match. The small picture shows where the tracks play.
+The list gives the opening tempo, key and track count. Try these filters together or on their own.
+
+- `bpm:120` finds songs that start at 120 BPM.
+- `key:Aminor` finds songs in A minor. Use sharps and leave out spaces.
+- `uses:piano` finds a piano even on a renamed track. Try the name of a plugin too.
+
+Choose **Take from this song…** beside another song. Tick the tracks you want, or use
+**Choose clips…** and **Preview clips…** for individual clips. Listen alone or with the open song.
+**Add to song** brings in the tracks and their recordings in one undo step. The other song stays as it was.
+See [Swapping tracks](sharing.md) for the tempo and plugin choices.
+
 ## Back up all songs
 
-Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
+Open the project menu and choose **Project › Back up all songs…**, then **Back up**. You get one
 `.bloodbackup` file with all songs, their recordings, your own templates and sounds, and your theme and size.
 Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
 download it, and more than 1 GB comes as several files. Keep all of them.

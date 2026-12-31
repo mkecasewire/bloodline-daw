@@ -93,7 +93,7 @@ pub fn Session.set_row_tempo(mut s: Session, id: u32, bpm: f64) -> bool {
 pub fn Session.set_pace(mut s: Session, bpm: f64) {
     if s.pace == bpm || !bpm.is_finite() { return }
     s.pace = bpm
-    let follows = s.p.cells.view_of().any({ c => c.clip is .Some(x) && x.tempo != 0.0 && list_index(s.lists, x.sample).is_none() })
+    let follows = s.p.cells.view_of().any({ c => c.clip is .Some(x) && (last_plugin(s.p, c.track).is_some() || (x.tempo != 0.0 && list_index(s.lists, x.sample).is_none())) })
     if !follows { return }
     s.rev += 1
     new_material(mut s)
@@ -135,19 +135,51 @@ priv fn paces_of(p: Project, c: Cell, pace: f64) -> Vec<f64> {
     out
 }
 
+// Even instruments and fixed-length cells can have tempo-synced effects.
+priv fn plugin_paces(p: Project, c: Cell, live: f64) -> Vec<f64> {
+    let out: Vec<f64> = [p.bpm.start()]
+    let wanted = p.bpm.others(MOST_PACES)
+    wanted.push(row_tempo(p, c.row))
+    wanted.push(live)
+    for bpm in wanted { if bpm > 0.0 && !out.contains(bpm) { out.push(bpm) } }
+    out
+}
+
+// Prefer a finished cycle over dry input while the next tempo is being made.
+priv fn playing_cycle(p: Project, all: Vec<Render>, c: Cell) -> Option<Render> {
+    let x = c.clip ?? return .None
+    let last = last_plugin(p, c.track) ?? return .None
+    let found: Option<Render> = .None
+    for r in all {
+        if r.cell != x.id || r.device != last || std.f64.abs(r.seconds - x.seconds(Tempo.steady(r.bpm))) >= 0.000001 { continue }
+        if found is .Some(was) && was.ready && (!r.ready || was.bpm == p.bpm.start()) { continue }
+        found = .Some(r)
+    }
+    found
+}
+
 // The table behind the cells of a plan: what follows, the tempos of the rows, and audio for them. Nothing if there is none of it.
-priv fn rule_words(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Option<Render>>, take: Take, pace: f64) -> Vec<f64> {
+priv fn rule_words(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Option<Render>>, all: Vec<Render>, take: Take, pace: f64) -> Vec<f64> {
     let thens: Vec<[f64; 6]> = []
     let variants: Vec<[f64; 6]> = []
     let place = 0u64
     for c in p.cells {
         if take.covers(c.track) { continue }
         let at = place.to_f64()
-        let plugins = ready[place].is_some()
+        let plugins = ready[place]
         place += 1
         let x = c.clip ?? continue
         if x.then is .Some(t) { thens.push([at, t.after, flag(t.rounds), t.first.to_f64(), t.second.to_f64(), t.chance]) }
-        if plugins || x.tempo == 0.0 || list_index(lists, x.sample).is_some() { continue }
+        if plugins is .Some(base) {
+            for bpm in plugin_paces(p, c, pace) {
+                if bpm == p.bpm.start() { continue }
+                if cell_render(p, all, c, bpm) is .Some(r) && (r.ready || !base.ready) {
+                    variants.push([at, bpm, r.sample.to_f64(), 0.0, 1.0, 0.0])
+                }
+            }
+            continue
+        }
+        if x.tempo == 0.0 || list_index(lists, x.sample).is_some() { continue }
         for bpm in paces_of(p, c, pace)[1..] {
             let (sample, offset, speed) = source_of(samples, stretches, clip_of(x, c.track, 0.0), Tempo.steady(bpm))
             variants.push([at, bpm, sample.to_f64(), offset, speed, flag(is_seamless(stretches, x, sample))])

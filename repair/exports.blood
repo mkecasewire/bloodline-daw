@@ -32,8 +32,8 @@ pub fn repair_feed(handle: u64, left: [f32], right: [f32]) -> bool {
     true
 }
 
-/// Starts a repair once all audio is there: 0 noise, 1 hum, 2 clicks, 3 pauses, 4 less room. Noise is learned from the frames `from` to
-/// `to`, or found if they are equal. True if there is something to do.
+/// Starts a repair once all audio is there: 0 noise, 1 hum, 2 clicks, 3 pauses, 4 less room, 5 clipped. Noise is learned from the frames
+/// `from` to `to`, or found if they are equal. True if there is something to do.
 @export("repair_start")
 pub fn repair_start(handle: u64, kind: u32, amount: f32, from: u32, to: u32) -> bool {
     let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return false }
@@ -45,6 +45,7 @@ pub fn repair_start(handle: u64, kind: u32, amount: f32, from: u32, to: u32) -> 
         2 => Kind.Clicks
         3 => Kind.Pauses
         4 => Kind.Room
+        5 => Kind.Clipped
         _ => return false
     }
     let job = b.take.repair(what, amount)
@@ -84,6 +85,19 @@ pub fn repair_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> b
     for i in 0..n { left[i] = j.out.left[from + i] }
     for i in 0..right.len() { right[i] = j.out.right[from + i] }
     true
+}
+
+/// Writes `[repaired, long_flat, gain_db]` for the current repair. Returns 3, or 0 for a bad handle, no job, or short slice.
+@export("repair_info")
+pub fn repair_info(handle: u64, mut out: [f64]) -> u32 {
+    if out.len() < 3 { return 0 }
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return 0 }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    let .Some(j) = b.job else { return 0 }
+    out[0] = j.report.repaired.to_f64()
+    out[1] = j.report.long_flat.to_f64()
+    out[2] = j.report.gain_db
+    3
 }
 
 /// Writes [start, end, ...] frame pairs found by `Sample.sound` into `out`.

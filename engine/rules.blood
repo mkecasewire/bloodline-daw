@@ -96,10 +96,24 @@ priv fn read_rules(words: [f64], cells: u64, rate: f64) -> Option<Rules> {
     .Some(r)
 }
 
+// Plugin cycles are already rendered at their own tempo (session.FIRST_RENDER).
+priv const PLUGIN_CYCLE: u32 = 1073741824
+
 /// Gives a clip the audio made for this tempo, or the closest there is at the speed that keeps it in time.
 priv fn tune(g: Grid, cell: u64, mut c: Clip, samples: [Sample]) {
     let bpm = g.launcher.bpm()
-    if g.beats[cell] == 0.0 || bpm == g.bpm { return }
+    if bpm == g.bpm { return }
+    if c.sample >= PLUGIN_CYCLE {
+        // The previous cycle stays at concert pitch until the new one arrives.
+        for v in g.variants[g.first_variant[cell]..g.first_variant[cell + 1]] {
+            if v.bpm == bpm && samples.any({ s => s.id == v.sample && s.channels.view_of().all({ ch => ch.len() > s.frames }) }) {
+                c.sample = v.sample
+                break
+            }
+        }
+        return
+    }
+    if g.beats[cell] == 0.0 { return }
     let made = g.bpm
     let speed = c.speed.to_f64()
     let far = std.f64.max(made / bpm, bpm / made)

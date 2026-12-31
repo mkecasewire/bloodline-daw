@@ -143,8 +143,13 @@ test "Room offers the calculated responses and a project recording in one undo s
     let r = effects_rig()
     add_named(mut r, "Room")
     let id = edited(r)
-    for (name, value) in [("Wide Slaps", 1.0f64), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
+    for (name, value) in [("Glass Atrium", 23.0f64), ("Wide Slaps", 1.0), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
         r.press_button("Response")
+        if value == 23.0 {
+            let first = r.control("Paper Baffle")
+            let last = r.control(name)
+            assert last.0 > first.0 && last.1 - first.1 <= 11.0 * ITEM_H
+        }
         r.press_button(name)
         assert r.m.song.device(id) is .Some(x) && x.params[catalog.ROOM_SOURCE.to_u64()] == value
     }
@@ -379,6 +384,31 @@ test "Room keeps the original sound on a track and gives a return the room alone
     r.redraw()
     add_named(mut r, "Room")
     assert r.m.song.device(edited(r)) is .Some(x) && x.params[6] == 0.0 && x.params[7] == 100.0
+}
+
+test "the tables of the wavetable synth are chosen by name, in a menu that fits every window" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let id = edited(r)
+    for (h, columns) in [(900.0f64, 1u64), (720.0, 2), (420.0, 3)] {
+        r.m.h = h
+        assert (catalog.WT_TABLES.len() + r.m.choice_rows(catalog.WT_TABLE_A) - 1) / r.m.choice_rows(catalog.WT_TABLE_A) == columns
+        assert r.m.choice_size(catalog.WT_TABLE_A).1 <= h - 20.0
+    }
+    r.m.h = 720.0
+    r.redraw()
+    r.press_button("Osc A table")
+    r.press_button("Plucked string")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 32.0
+    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Recording"
+}
+
+test "the picture of a motion of a table stays among the new tables, as in the engine" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let id = edited(r)
+    let of = session.Control { track: r.m.song.project().tracks[0].id, target: id, param: catalog.WT_TABLE_A }
+    assert r.m.song.set_motion(of, session.Motion { param: of.param, shape: 0, beats: 4.0, depth: 1.0 })
+    assert r.m.swing(of, 25.0) is .Some(new) && new.low == 21.0 && new.high == 32.0
+    assert r.m.swing(of, 15.0) is .Some(old) && old.low == 0.0 && old.high == 20.0
 }
 
 test "pitch and harmony begins in the key of the song and takes a new one with a press" {
