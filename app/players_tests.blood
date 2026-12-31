@@ -1,0 +1,152 @@
+/// Two keyboards on two tracks, with the test in the place of the host.
+namespace app;
+
+// The synths "Lead" and "Bass" and the song at 120, with two keyboards of which each has one of them.
+priv fn two_players() -> (Rig, u32, u32) {
+    let r = Rig.empty()
+    assert r.m.song.set_bpm(120.0)
+    let made: Vec<u32> = []
+    for name in ["Lead", "Bass"] {
+        let id = r.m.song.add_track(name) ?? 0
+        assert r.m.song.set_instrument(id, catalog.SYNTH).is_some()
+        made.push(id)
+    }
+    assert take_players(mut r.m, "0\t${made[0]}\tLead\tKeys\n0\t${made[1]}\tBass\tKeys (2)")
+    choose_track(mut r.m, made[0])
+    r.m.effects.clear()
+    (r, made[0], made[1])
+}
+
+test "two players are recorded at once, each into a clip of their own, in one undo step" {
+    let (r, lead, bass) = two_players()
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    // Choosing the second would have a third keyboard play it too.
+    assert r.m.is_armed(lead) && r.m.is_armed(bass) && r.m.track == .Some(lead)
+    let before = r.m.song.save()
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    assert r.m.note_tracks() == [lead, bass] && r.m.live_track() == lead
+    // The same key, held by both at once.
+    assert r.m.take_note(0.0, 60, 0.5, true, false, lead) && r.m.take_note(0.25, 60, 0.5, true, false, bass)
+    assert r.m.take_note(0.5, 60, 0.0, false, false, lead) && r.m.take_note(1.0, 60, 0.0, false, false, bass)
+    assert r.m.take_wheels(0.5, 1.0, 0.0, 0.0, bass)
+    assert !r.m.take_note(0.5, 60, 0.5, true, false, 999)
+    pass(mut r, 1.5)
+    r.redraw()
+    r.m.record()
+    assert sheet(r, lead) == "0+4 0:1:60" && sheet(r, bass) == "0+4 0.5:1.5:60" && bends(r, lead) == "" && !bends(r, bass).is_empty()
+    assert r.m.picked.len() == 2 && r.m.song.undo() && r.m.song.save() == before
+    // Only one of them plays: the clip of the other stays.
+    assert r.m.song.add_note_clip(bass, "Old", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 0.5 }]).is_some()
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.0, 72, 0.5, true, false, lead)
+    pass(mut r, 1.5)
+    r.m.record()
+    assert sheet(r, bass) == "0+4 0:1:40" && sheet(r, lead).ends_with(":72") && r.m.notice == ""
+    // Nobody plays.
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    pass(mut r, 1.0)
+    r.m.record()
+    assert r.m.notice == "No notes were played."
+}
+
+test "a locked second track keeps both players out of a take until it is unlocked" {
+    let (r, lead, bass) = two_players()
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    assert r.m.song.set_track_locked(bass, true)
+    r.m.record()
+    assert !r.m.taking() && r.m.song.take_held() is .Some(h) && h.track == bass
+    assert r.m.song.set_track_locked(bass, false)
+    r.m.record()
+    assert r.m.taking() && r.m.note_tracks() == [lead, bass]
+}
+
+test "two players add notes to the clips that are there, and undo takes back the last round of both" {
+    let (r, lead, bass) = two_players()
+    for id in [lead, bass] { assert r.m.song.add_note_clip(id, "Old", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 0.5 }]).is_some() }
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    r.m.add_to_clips(true)
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    for id in [lead, bass] { assert r.m.take_note(0.5, 60, 0.5, true, false, id) && r.m.take_note(1.0, 60, 0.0, false, false, id) }
+    for _ in 0..5 { pass(mut r, 0.5) }
+    assert r.m.take_note(2.5, 72, 0.5, true, false, bass) && r.m.take_note(2.75, 72, 0.0, false, false, bass)
+    r.redraw()
+    assert r.m.undo_round() && r.m.effects.view_of().any({ e => e == (EFF_TAKE_BACK, -3.0) })
+    r.m.record()
+    assert sheet(r, lead) == "0+4 0:1:40 1:1:60" && sheet(r, bass) == sheet(r, lead)
+    assert r.m.song.undo() && sheet(r, lead) == "0+4 0:1:40" && sheet(r, bass) == sheet(r, lead)
+}
+
+test "without recording, what both played is kept in one undo step and stays together" {
+    let (r, lead, bass) = two_players()
+    let before = r.m.song.save()
+    let events = keys_at([0.0f64, 1.0], 60)
+    let all: Vec<f64> = [bass.to_f64(), 4.0]
+    for x in keys_at([0.5f64, 1.5], 40) { all.push(x) }
+    assert r.m.keep_played(lead, false, 0.0, 0.0, 0.0, events, all)
+    assert sheet(r, lead) == "0+4 0:0.8:60 2:0.8:60" && sheet(r, bass) == "0+4 1:0.8:40 3:0.8:40" && forgot(r)
+    assert r.m.notice == "What you played is on Lead and Bass."
+    assert r.m.song.undo() && r.m.song.save() == before
+    // A place that is taken on the second track counts too.
+    assert r.m.song.add_note_clip(bass, "Old", 0.0, 4.0, []).is_some()
+    assert r.m.keep_played(lead, false, 0.0, 0.0, 0.0, events, all) && r.m.menu is .KeepPlayed && sheet(r, lead) == ""
+    r.m.on_keep(.Replace)
+    assert sheet(r, lead) != "" && sheet(r, bass) == "0+4 1:0.8:40 3:0.8:40"
+    // Numbers that make no sense.
+    assert !r.m.keep_played(lead, false, 0.0, 0.0, 0.0, events, [bass.to_f64()]) && !r.m.keep_played(lead, false, 0.0, 0.0, 0.0, events, [bass.to_f64(), 9.0, 1.0])
+    assert !r.m.keep_played(lead, false, 0.0, 0.0, 0.0, events, [std.f64.NAN, 1.0, 1.0, 0.0, 60.0, 1.0])
+}
+
+test "a second track is armed only for somebody who plays it, and whoever has none plays the free one" {
+    let (r, lead, bass) = two_players()
+    assert take_players(mut r.m, "0\t$lead\tLead\tKeys\n0\t0\t\tPad")
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    assert r.m.is_armed(lead) && r.m.is_armed(bass)
+    choose_track(mut r.m, lead)
+    r.m.marker = 0.0
+    r.m.record()
+    assert r.m.live_track() == bass && r.m.note_tracks() == [bass, lead]
+    // Nothing changes meanwhile.
+    on_players(mut r.m, .Tie { player: 0, track: 0 })
+    assert r.m.notice.starts_with("Stop recording") && r.m.player_track(0) == .Some(lead)
+    r.m.finish_take()
+    // R on an armed one lets go of that one only.
+    r.m.press_arm(bass, true)
+    assert r.m.is_armed(lead) && !r.m.is_armed(bass)
+    // Without anybody who has a track of their own there is one at a time.
+    assert take_players(mut r.m, "")
+    r.m.press_arm(bass, true)
+    assert !r.m.is_armed(lead) && r.m.is_armed(bass)
+}
+
+test "the list gives a keyboard a track, which in another song is found by its name" {
+    let (r, lead, bass) = two_players()
+    assert take_players(mut r.m, "0\t0\t\tKeys") && r.m.player_track(0).is_none()
+    on_players(mut r.m, .Open)
+    r.redraw()
+    // Asking for the keyboards leaves the list open.
+    r.click_on(0, "Use a MIDI keyboard")
+    assert r.m.menu is .Players
+    r.redraw()
+    r.click_on(0, "Track of Keys")
+    r.redraw()
+    r.click_on(0, "Bass")
+    assert r.m.menu is .Players && r.m.player_track(0) == .Some(bass) && r.m.effects.view_of().any({ e => e.0 == KEEP_TIES })
+    r.redraw()
+    // Its number says nothing in another song.
+    assert take_players(mut r.m, "0\t0\tLead\tKeys") && r.m.player_track(0) == .Some(lead)
+    assert take_players(mut r.m, "0\t0\tOrgan\tKeys") && r.m.player_track(0).is_none()
+    assert !take_players(mut r.m, "0\t0\tKeys") && !take_players(mut r.m, "3\t0\t\tKeys") && r.m.players.len() == 1
+    // A track that cannot sound is silent, instead of playing another one.
+    assert take_players(mut r.m, "0\t$bass\tBass\tKeys")
+    let synth = if r.m.song.track(bass) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    assert r.m.song.remove_device(synth) && r.m.player_track(0) == .Some(0)
+}
