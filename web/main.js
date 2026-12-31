@@ -3410,11 +3410,13 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
   try {
     if (!id) {
       const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
-      const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
+      const bpm = tags.oneShot ? 0 : tags.bpm || await resolveImportTempo(file, sample, { findTempo })
+      const measured = tags.loopBpm ? await findTempo(sample) : 0
       if (signal.aborted) return
       // The song lists it from the last piece on. A save before it is stored takes it from here.
       id = await importSample(name, sample, (made) => store.hold(fresh = made, sample))
-      if (bpm) exports.app_import_tempo(handle, id, bpm)
+      if (tags.loopBpm) exports.app_import_loop(handle, id, bpm, tags.key?.tonic ?? -1, tags.key?.minor == null ? -1 : Number(tags.key.minor), measured)
+      else if (bpm) exports.app_import_tempo(handle, id, bpm)
       if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
       like = await storedTwin(id, sample)
     }

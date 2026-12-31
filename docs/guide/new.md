@@ -826,6 +826,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   a recording. When one track alone is too long, the first 10,000 clips still come in. [Import DAWproject…](app)
 - **Hear a tremolo across a bar line.** Open a score with two chords that take turns across the bar line. Slides in
   MuseScore 1 and 2 files play too. [Import sheet music…](app)
+- **Tagged loops follow the song tempo.** Use the measured tempo instead if the file got it wrong. See [Drop a loop](import.md).
+
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
