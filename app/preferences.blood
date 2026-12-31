@@ -83,13 +83,14 @@ pub struct Prefs {
 /// What the host says of the copies in a folder: 0 the browser cannot write to one, 1 off, 2 on, 3 the browser has to be asked
 /// again, 4 the last copy failed. `text` has up to two lines.
 pub struct FolderCopies {
+    pub installed: bool = false
     pub state: u32 = 0
     pub text: str = ""
 }
 
-/// The kinds of request 299, in its argument.
+/// Requests for copies (299) and showing a song in its folder (468).
 @derive(Copy, Eq)
-pub enum CopiesAction { Choose, Again, Stop, SaveCopy }
+pub enum CopiesAction { Choose, Again, Stop, SaveCopy, Show { id: u64 } }
 
 priv const FOLDER_COPIES: u32 = 299
 priv const MOST_COPIES_TEXT: u64 = 600
@@ -344,8 +345,18 @@ priv fn folder_copies_buttons(mut v: ui.View<Msg>, c: FolderCopies) {
 
 /// Asks the host for a folder, to allow it again, to stop, or to save a copy.
 pub fn Model.use_folder_copies(mut m: Model, action: CopiesAction) {
+    let number = match action {
+        .Show { id } => {
+            if m.prefs.copies.installed { m.ask(468, id.to_f64()) }
+            return
+        }
+        .Choose => 0.0f64
+        .Again => 1.0
+        .Stop => 2.0
+        .SaveCopy => 3.0
+    }
     m.menu = .Preferences { page: .Files }
-    m.ask(FOLDER_COPIES, match action { .Choose => 0.0, .Again => 1.0, .Stop => 2.0, .SaveCopy => 3.0 })
+    m.ask(FOLDER_COPIES, number)
 }
 
 /// Shows how the copies in a folder are. False, and no change, for an unknown state or too much text.
@@ -354,8 +365,10 @@ pub fn app_folder_copies(handle: u64, state: u32, text: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
-    if state > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
-    s.model.prefs.copies = FolderCopies { state, text: words.clone() }
+    let installed = state >= 8
+    let mode = if installed { state - 8 } else { state }
+    if mode > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
+    s.model.prefs.copies = FolderCopies { installed, state: mode, text: words.clone() }
     s.model.stale = true
     true
 }

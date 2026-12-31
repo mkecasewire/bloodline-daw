@@ -2466,6 +2466,9 @@ counts the time of work in `sessionStorage` instead.
 - After a start or another song, `changed` in the list of songs says whether a copy is due.
 - Effect `299`: 0 chooses a folder, 1 asks for it again or tries again, 2 stops and 3 saves a copy.
   `app_folder_copies(h, state, text) -> bool` fills the preferences: 0 this browser cannot, 1 off, 2 on, 3 needs to be allowed, 4 failed.
+  In the installed program add 8 to the state. Effect 468 shows a song in its folder (0 for the open song, otherwise its id).
+  The same scheduler sends archive pieces to the installed program with `ask('copies', …)`; the native side keeps its own
+  folder choice and list of checksummed files, publishes only completed copies and reveals only files from that list.
 
 ## Earlier versions
 

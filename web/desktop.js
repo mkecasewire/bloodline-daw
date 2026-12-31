@@ -42,3 +42,8 @@ export function followWindow(read, save) {
   const timer = setInterval(report, 250)
   addEventListener('pagehide', () => clearInterval(timer), { once: true })
 }
+export const desktopCopies = desktop && (async (action, data) => {
+  const { value, error } = await desktop.ask('copies', action, data)
+  if (error) throw Error(error)
+  return value
+})
