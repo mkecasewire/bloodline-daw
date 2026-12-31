@@ -1,5 +1,6 @@
 // Copies of the open song in a folder of the computer, and a reminder where a browser cannot write to one. See "Copies in a
 // folder" in docs/architecture.md.
+import { wording } from './desktop.js'
 import { archive, crcUpdate, PROJECT_ENTRY, writeArchive } from './bundle.js'
 import { whyNotStored, written } from './song-space.js'
 
@@ -273,7 +274,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
   }
 
   function needAsk(folder) {
-    tell(COPIES.ask, `No new copies: the browser has to be allowed to use\nthe folder “${short(folder.handle.name)}” again.`)
+    tell(COPIES.ask, `No new copies: Bloodline has to be allowed to use\nthe folder “${short(folder.handle.name)}” again.`)
     if (!asked) ask(folder.handle.name)
     asked = true
   }
@@ -326,7 +327,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
         // The file is there and in the list. What is left can wait for the next copy, and another choice has said its own words.
         if (!stop()) await prune(folder, made, stop)
         if (mine !== choice) return
-        warn(lost.size ? `The copy of “${song.title}” is without ${lost.size} audio ${lost.size === 1 ? 'file' : 'files'} that this browser has lost. Complete copies from before stay in “${folder.handle.name}”.` : '')
+        warn(lost.size ? `The copy of “${song.title}” is without ${lost.size} audio ${lost.size === 1 ? 'file' : 'files'} that ${wording('this browser', 'Bloodline')} has lost. Complete copies from before stay in “${folder.handle.name}”.` : '')
         sayOn(folder, made)
       } catch (error) {
         const again = () => {
@@ -361,7 +362,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       : error.name === 'NotAllowedError' || error.name === 'NoModificationAllowedError' ? [`the folder ${place} cannot be written to`, 'Choose another folder.']
       : [`the folder ${place} gave an error (${error.message})`, 'Bloodline tries again.']
     tell(COPIES.failed, `No new copy: ${why[0]}.\n${why[1]}`)
-    warn(`${what} was not copied: ${why[0]}. ${why[1]} The song is still in this browser, and earlier copies stay.`)
+    warn(`${what} was not copied: ${why[0]}. ${why[1]} The song is still ${wording('in this browser', 'saved here')}, and earlier copies stay.`)
   }
 
   /** Makes a copy soon, because the open song may have changed while no copy could be made. */

@@ -1,0 +1,57 @@
+// electron-builder afterPack. Keep the notices in the site, so About needs no access to the file system.
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const project = fileURLToPath(new URL('../', import.meta.url))
+
+export function licences(out, packages, root = project) {
+  const resources = join(out, 'resources')
+  const site = join(resources, 'site')
+  const folder = join(site, 'licences')
+  mkdirSync(folder, { recursive: true })
+  const list = []
+  function add(name, path, contents = readFileSync(path)) {
+    if (!contents.toString().trim()) throw Error('Empty licence: ' + path)
+    const file = 'licences/' + list.length + (path.endsWith('.html') ? '.html' : '.txt')
+    writeFileSync(join(site, file), contents)
+    list.push({ name, file })
+  }
+  add('Bloodline', join(root, 'LICENSE'))
+  add('Bloodline notices', join(root, 'NOTICE'))
+  add('Electron', join(out, existsSync(join(out, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
+  add('Chromium', join(out, 'LICENSES.chromium.html'))
+  add('Bloodsynth', join(site, 'bloodsynth/LICENSE.txt'))
+  add('Drip', join(site, 'drip/LICENSE.txt'))
+  add('Drip notices', join(site, 'drip/NOTICE.txt'))
+  add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))
+
+  if (existsSync(join(resources, 'companion/BloodlineCompanion.exe'))) {
+    const companion = join(root, 'companion')
+    const notices = new Set(['LICENSE-clap.txt', 'LICENSE-vst3sdk.txt', ...readdirSync(companion).filter(file => /^(LICENSE|NOTICE)/i.test(file))])
+    for (const file of notices) add('Companion · ' + file, join(companion, file))
+  }
+
+  // Use the installed modules, including nested dependencies. Development tools are not shipped.
+  for (const path of packages.files.filter(path => /(^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(path))) {
+    const dir = path.slice(0, -'package.json'.length)
+    const { name, version } = JSON.parse(packages.read(path))
+    const notices = packages.files.filter(file => file.startsWith(dir) && /^(licen[sc]e|notice)([.-][^/]*)?$/i.test(file.slice(dir.length)))
+    if (!notices.length) throw Error('Missing licence for ' + name)
+    for (const file of notices) add(name + ' ' + version + ' · ' + file.slice(dir.length), file, packages.read(file))
+  }
+  writeFileSync(join(folder, 'index.json'), JSON.stringify(list))
+  return list
+}
+
+export default async function afterPack({ appOutDir }) {
+  const app = join(appOutDir, 'resources/app')
+  if (existsSync(app + '.asar')) {
+    const { listPackage, extractFile } = await import('@electron/asar')
+    const files = listPackage(app + '.asar', { isPack: false }).map(path => path.replaceAll('\\', '/').replace(/^\//, ''))
+    licences(appOutDir, { files, read: file => extractFile(app + '.asar', file) })
+  } else {
+    const files = readdirSync(app, { recursive: true }).map(path => path.replaceAll('\\', '/'))
+    licences(appOutDir, { files, read: file => readFileSync(join(app, file)) })
+  }
+}

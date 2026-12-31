@@ -103,7 +103,7 @@ function job(message, options, compiling) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) throw Error('Plugin job stopped')
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000) throw Error('Invalid plugin timeout')
-    if (!WorkerCtor) throw Error('This browser cannot start a plugin worker')
+    if (!WorkerCtor) throw Error('Bloodline cannot start a plugin worker')
     const worker = new WorkerCtor(new URL('./web-effects-worker.js', import.meta.url), { type: 'module' })
     let timer
     let done = false

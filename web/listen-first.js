@@ -7,7 +7,7 @@ const MOST = 65536
 const isId = (id) => Number.isInteger(id) && id > 0 && id < 2 ** 32
 
 const UNREADABLE = 'It could not be read which tracks are marked “Listen first”, so Bloodline does not start by itself when another device does. Check the marks and the second output, then press Play.'
-const UNKEPT = 'The marks “Listen first” could not be stored. They last until you reload the page: mark the tracks again after that.'
+const UNKEPT = 'The marks “Listen first” could not be stored. They last until you restart Bloodline: mark the tracks again after that.'
 
 /**
  * `song()` is the number of the open song, undefined if the browser stores none. `app` has `marks()`, the ids that a person marked,

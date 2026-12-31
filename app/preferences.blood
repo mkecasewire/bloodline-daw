@@ -317,7 +317,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
 priv fn folder_copies_text(mut v: ui.View<Msg>, c: FolderCopies) {
     write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let text = match c.state {
-        0 => "This browser cannot write to a folder; Chrome and Edge can.\nAfter an hour of work it reminds you to save a copy."
+        0 => "Writing to a folder is unavailable here.\nAfter an hour of work Bloodline reminds you to save a copy."
         1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
         _ => c.text.clone()
     }
