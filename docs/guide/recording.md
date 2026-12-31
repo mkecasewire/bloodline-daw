@@ -40,6 +40,18 @@ It adds an equaliser that you can undo. It leaves the recording itself alone.
 **Listen once** plays the check back. The check stays on this computer and is discarded after playback,
 when you start another check or when you close the window. The input stays open while the track is armed.
 
+## Record through a sound driver on Windows
+
+With an ASIO driver selected in **Preferences**, allow inputs in the companion window. If you declined, allow them
+there and reopen the driver. Click the input beside each armed track to choose a channel by name or a stereo pair.
+Bloodline can record up to 32 inputs together. Use **Hear yourself** with headphones to listen through the track effects.
+
+The driver reports both input and output delay. Bloodline includes the extra time set aside for the sound to travel
+to the companion and back, so you can skip **Measure delay**. You can still move a clip by hand. Your browser
+input keeps its own measurement. If the driver reports a late block, check the marked area in the recording.
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.
+
 ## If inputs are missing
 
 Your interface has eight inputs and Bloodline shows two? A web page only gets the inputs that the browser passes on.
@@ -224,7 +236,7 @@ Click **Hear yourself** in the Recording panel to hear every armed track's input
   switch it on, and off again whenever an input is opened. If your audio interface already plays the input to you,
   turn that off or leave this off, or you hear yourself twice.
 - The recording stays without effects, so you can change them later.
-- The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
+- The panel shows how late you hear yourself. With browser audio it uses an estimate until you use **Measure delay**.
 - Some effects, such as **Pitch and harmony** or **Noise remover**, add a delay that you can feel, wherever in the song they are. The
   panel names them, and **Leave out** plays the song without them while you hear yourself. Exports always have them.
 - **Distortion**, **Saturator**, **Clipper** and **Limiter** are so quick that they stay: you hear your guitar through them. Only

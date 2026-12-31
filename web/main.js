@@ -2040,6 +2040,7 @@ function perform(effect, argument) {
     case EFFECT.input:
       return openInput(argument > 0)
     case EFFECT.chooseInput:
+      if (recorder?.driver) return
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
@@ -2675,6 +2676,8 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 /** There is a new output. The recorder belongs to the old one. */
 function renewed(switching) {
   matcher.resetReferences()
+  // Switching away from the driver must not silently open a browser microphone.
+  const leftDriver = recorder?.driver && !audio.driver?.()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
@@ -2682,7 +2685,7 @@ function renewed(switching) {
   songPlaying = false
   if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
-  if (inputWanted) settle(openInput(inputWanted))
+  if (inputWanted && !leftDriver) settle(openInput(inputWanted))
   songSources()
 }
 
@@ -3574,7 +3577,7 @@ function onRecordingProblem(text, ended, passing) {
 
 function makeRecorder() {
   recorder ??= createRecorder({
-    context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
+    context: audio.context(), driver: audio.driver?.(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
     onSolved: takeBack,
     onLost: () => (inputLost = lastProblem),
   })
@@ -3613,8 +3616,10 @@ async function openInput(wanted) {
   inputs = found
   const { id } = inputSettings()
   const used = inputs.findIndex((one) => (state === INPUT.open ? one.label === inputName : one.id === id))
-  const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
-  lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
+  const labels = inputs.map((one) => one.label)
+  if (recorder?.driver) labels.push(...recorder.channelNames)
+  const names = new TextEncoder().encode(labels.map((name) => name.replaceAll('\n', ' ')).join('\n'))
+  lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, recorder?.channelNames.length ? 0xffffffff : Math.max(0, used)))
   inputState(state, channels)
 }
 
@@ -3644,8 +3649,8 @@ async function reopenInput() {
   if (recorder?.opened()) takeBack(said)
 }
 
-/** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
-const recordingDelay = () => inputSettings().delays[inputName] ?? recorder.latency().total
+/** The driver reports the trip in frames. A saved browser measurement belongs only to the browser input. */
+const recordingDelay = () => recorder.driver ? recorder.latency().total : inputSettings().delays[inputName] ?? recorder.latency().total
 
 /**
  * Tells the app how late you hear yourself: a sound takes as long from the input to the output as from the output to the
@@ -3655,7 +3660,7 @@ let delayTold = 0
 function sendDelay(latency) {
   if (!recorder || performance.now() - delayTold < 500) return
   delayTold = performance.now()
-  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), inputName in inputSettings().delays)
+  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), !!recorder.driver || inputName in inputSettings().delays)
 }
 
 async function measureDelay() {
