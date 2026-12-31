@@ -1,7 +1,41 @@
+import { kWeighting } from './k-weighting.js'
+
+// Energy of a tenth of a second at -60 LUFS. Quieter ones say nothing about how loud a song is.
+const AUDIBLE = 10 ** ((-60 + 0.691) / 10)
+
+/** The loudness of one stereo signal, without its fades and pauses: the energy after the filters of ITU-R BS.1770. */
+class Ear {
+  constructor({ s1, s2 }) {
+    this.stages = [s1, s2]
+    this.state = new Float64Array(8)
+    this.sum = 0
+  }
+
+  hear(left, right) {
+    const z = this.state
+    for (let side = 0; side < 2; side++) {
+      let x = side ? right : left
+      for (let stage = 0; stage < 2; stage++) {
+        const at = side * 4 + stage * 2
+        const f = this.stages[stage]
+        const y = f.b0 * x + z[at]
+        z[at] = f.b1 * x - f.a1 * y + z[at + 1]
+        z[at + 1] = f.b2 * x - f.a2 * y
+        x = y
+      }
+      this.sum += x * x
+    }
+  }
+}
+
 // Speaker output only, after the engine has handed the recorder its separate channels.
 // The reference is decoded at the output rate. Only the selected file crosses to the audio thread.
 export class ReferenceMonitor {
-  constructor(rate, { channels, lufs }) {
+  /**
+   * With `once` it is an export of the same song. It ends where it ends, and both are compared by the loudness of the
+   * passage that plays, so that they are equally loud in a quiet verse too.
+   */
+  constructor(rate, { channels, lufs, once }) {
     this.rate = rate
     this.left = channels[0]
     this.right = channels[1] ?? this.left
@@ -15,6 +49,23 @@ export class ReferenceMonitor {
     this.low = 1 - Math.exp(-2 * Math.PI * 200 / rate)
     this.high = 1 - Math.exp(-2 * Math.PI * 4000 / rate)
     this.bassL = this.bassR = this.topL = this.topR = 0
+    if (once) {
+      const filters = kWeighting(rate)
+      this.ears = [new Ear(filters), new Ear(filters)]
+      this.means = [0, 0]
+      this.tenth = Math.round(rate / 10)
+      this.heard = this.tenths = 0
+    }
+  }
+
+  // Follows both over about the last ten seconds, by the tenths in which both can be heard.
+  weigh() {
+    const [mix, ref] = this.ears.map((ear) => ear.sum / this.tenth)
+    this.ears[0].sum = this.ears[1].sum = this.heard = 0
+    if (mix < AUDIBLE || ref < AUDIBLE) return
+    const part = 1 / Math.min(100, ++this.tenths)
+    this.means[0] += part * (mix - this.means[0])
+    this.means[1] += part * (ref - this.means[1])
   }
 
   select({ hearing, delay, band, looped, start, end }) {
@@ -31,9 +82,10 @@ export class ReferenceMonitor {
   // The reference keeps pace with the transport even while the listener hears the mix.
   apply(left, right, position, playing) {
     const n = left.length
-    let at = this.start + Math.max(0, Math.round(position * this.rate)) % (this.end - this.start)
+    const place = Math.max(0, Math.round(position * this.rate))
+    let at = this.ears ? place : this.start + place % (this.end - this.start)
     if (!playing) this.wait = 0
-    const change = 10 ** ((this.mix - this.lufs) / 20)
+    const change = !this.ears ? 10 ** ((this.mix - this.lufs) / 20) : this.tenths ? Math.sqrt(this.means[0] / this.means[1]) : 1
     const mix = Math.min(1, 1 / change)
     const ref = Math.min(1, change)
     const mixStep = (mix - this.mixGain) / n
@@ -45,9 +97,16 @@ export class ReferenceMonitor {
       this.refGain += refStep
       const dry = this.mixGain * (1 - this.amount)
       const wet = this.refGain * this.amount
-      const l = left[i] * dry + this.left[at] * wet
-      const r = right[i] * dry + this.right[at] * wet
-      if (++at >= this.end) at = this.start
+      const refL = at < this.left.length ? this.left[at] : 0
+      const refR = at < this.left.length ? this.right[at] : 0
+      if (this.ears && playing) {
+        this.ears[0].hear(left[i], right[i])
+        this.ears[1].hear(refL, refR)
+        if (++this.heard === this.tenth) this.weigh()
+      }
+      const l = left[i] * dry + refL * wet
+      const r = right[i] * dry + refR * wet
+      if (++at >= this.end && !this.ears) at = this.start
       this.bassL += this.low * (l - this.bassL)
       this.bassR += this.low * (r - this.bassR)
       this.topL += this.high * (l - this.topL)

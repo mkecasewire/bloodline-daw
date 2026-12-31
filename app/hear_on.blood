@@ -1,11 +1,32 @@
-/// The row of the Meters panel that plays the mix as a phone, a laptop, a kitchen radio, a car, a large room or one ear has it.
+/// The row of the Meters panel that plays the mix as a phone, a car, a club and other places have it, and says what to listen for there.
 /// `web/speakers.js` makes the sound, for the ears only.
 namespace app;
 
 /// The first place in `EARS`, after stereo, mono and the sides.
 pub const FIRST_SPEAKER: u64 = 5
 priv const SPEAKERS_Y: f64 = 392.0
-priv const SPEAKER_WIDTHS: [f64; 6] = [54.0, 58.0, 92.0, 44.0, 82.0, 62.0]
+priv const SPEAKER_WIDTHS: [f64; 8] = [54.0, 58.0, 92.0, 44.0, 82.0, 62.0, 74.0, 46.0]
+/// The command that goes round the places.
+pub const NEXT_PLACE: str = "Hear the mix on the next of phone, laptop, car and others"
+// What to listen for in each place.
+priv const HEAR_FOR: [str; 8] = [
+    "Can you still hear the bass line? This speaker plays nothing below 350 Hz."
+    "Can you understand every word, and is the snare too sharp?"
+    "This is one small speaker. Is anything gone that was only wide?"
+    "Does the bass boom, and does it cover the voice?"
+    "Are the voice and the drums still clear between the echoes?"
+    "Is a part missing that plays on one side only?"
+    "Are the S sounds and cymbals too sharp, and is anything too far to one side?"
+    "Can you tell the kick from the bass, or do they run into each other?"
+]
+
+/// What to listen for in the place that is on, or how to begin.
+pub fn Model.hear_text(m: Model) -> str {
+    let ears = m.mix_view.ears.to_u64()
+    if ears >= FIRST_SPEAKER { return HEAR_FOR[ears - FIRST_SPEAKER] }
+    let keys = m.key_or("Shift+Q", "")
+    if keys == "" { "Each place is as loud as the mix, so you compare only the sound." } else { "$keys goes round these places and back to the mix, also while this panel is closed." }
+}
 
 /// Draws the buttons. Pressing the one that is on goes back to stereo.
 pub fn draw_speakers(mut v: ui.View<Msg>, m: Model) {
@@ -18,6 +39,9 @@ pub fn draw_speakers(mut v: ui.View<Msg>, m: Model) {
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "For your ears only, never in an export")
             }
         }
+    }
+    v.row("hear", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: (SPEAKERS_Y + 28.0).to_f32(), right: 16.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("text", m.hear_text(), px(540.0), px(22.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) }))
         button(mut v, "room", "Check your room…", .Plain, 120.0, 22.0, false, Msg.EarRoom { msg: .Check })
     }
 }

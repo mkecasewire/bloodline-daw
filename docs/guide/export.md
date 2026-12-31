@@ -24,6 +24,10 @@ If the mix is too loud, Bloodline turns down the whole export to prevent distort
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
 
+You can go on changing the song while a file is made. The file is the song as it was at one moment: when you clicked
+**Export** or **Save**, or, if clips were still being stretched or plugins still at work, when they were done. This also
+holds for files for other programs and for songs and tracks that you send.
+
 For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Credits
@@ -182,7 +186,7 @@ WAV and AIFF files say where they belong, so nobody has to line them up by hand 
 | WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](song-parts.md) as markers |
 | AIFF | The named parts as markers |
 
-With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Details…**.
 
 - This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
 - In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
@@ -192,14 +196,31 @@ With the range **Loop**, both also hold the ends of the loop and the root of the
 
 To bring such files back, see [Files and formats](files.md).
 
-## Artist, title and picture
+## Details for shops and players
 
-Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,
-artist, album, year and key, and choose a cover picture. A large picture is made smaller for the files.
+Click **Details…** to say what the files are. You can fill in the title, artist, album, track number, composer, lyricist, year, genre,
+language, copyright line and ISRC, and whether the song is explicit. Music players and most DAWs show some of this, and shops ask for it.
 
-Bloodline remembers the artist and the album. The picture stays until you close or reload the page and isn't kept in the song.
-The tempo is written by itself if it doesn't change during the song. This works for the whole mix, not for
-**Every track on its own**.
+- They are kept with the song, and undo takes them back. The next song starts with the last artist and album that you typed.
+- An empty artist, composer or ISRC is filled in from **Credits…**.
+- The **Key**, the **Episode** and the cover picture are not kept in the song. A large picture is made smaller for the files, and it stays until
+  you close or reload the page.
+- An **ISRC** has 12 characters: two letters, three letters or digits, and seven digits. Your distributor or the ISRC agency of your country
+  gives you one. Bloodline checks only its form, and never makes one up.
+- The ISRC goes only into a file of the whole song. Loops, single parts, videos and versions such as an instrumental are recordings of their own.
+- If the song has [lyrics](lyrics.md), turn on **Words in the file** to put them into an MP3 or a FLAC. It is off for every song you open.
+- The tempo is written by itself if it doesn't change during the song.
+
+| Format | What it keeps |
+| --- | --- |
+| MP3, FLAC | Everything |
+| WAV, AIFF | Everything but the lyrics. Older programs do not show the ISRC and **Explicit** of a WAV |
+| Opus, M4A | Everything but the lyrics |
+
+A line in the window says what the formats you chose leave out. **Copy as text** puts the details on the clipboard for the form of a
+distributor, with the length, tempo and key of the song. The length ends with the last clip, without what still rings.
+
+This works for the whole mix, not for **Every track on its own**.
 
 ## Every track on its own
 
@@ -287,16 +308,19 @@ Turn a pile of sound files into another format without opening them in a song.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
-   keep rates from 8 to 192 kHz.
+   keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
 - **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
   only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
+  turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
 - `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
-- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
-- Sound with more than two channels becomes stereo.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
+  Further loops stay only from one WAV file to another.
+- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
@@ -324,6 +348,7 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
+- [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
@@ -347,6 +372,9 @@ finished sound, and so do clips that follow the tempo or play at another pitch, 
 what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
 and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
 its effects. Muted tracks come along and are heard in the other program; turn **Muted tracks** off to leave them out.
+
+[Muted clips](arrangement.md) are written as Media Composer does it: a gap, with the clip kept beside it. A program that does not know this shows
+only the gap.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
 to 2 GB of audio.
