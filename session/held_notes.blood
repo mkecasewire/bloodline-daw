@@ -23,8 +23,7 @@ priv fn hold_over(mut s: Session, before: Project) {
             let gone = c.offset - n.start
             if !holds_over(n, first, c.offset) { xs.push(n); continue }
             let curve = if s.curves_of(n) is .Some(x) {
-                let after = NoteCurves { bend: rest_of(x.bend, gone), brightness: rest_of(x.brightness, gone), pressure: rest_of(x.pressure, gone) }
-                s.keep_curves(after) ?? 0
+                s.keep_curves(rest_curves(x, gone)) ?? 0
             } else { 0 }
             xs.push(notes.Note { length: gone, ..n })
             rests.push(notes.Note { start: c.offset, length: n.length - gone, curve, ..n })
@@ -50,15 +49,35 @@ priv fn plays_on(s: Session, left: Clip, right: Clip) -> bool {
     let want = s.lists[i].notes[from..to].to_vec()
     for n in s.lists[i].notes {
         if holds_over(n, left.offset, right.offset) {
-            want.push(notes.Note { start: right.offset, length: n.start + n.length - right.offset, ..n })
+            want.push(n)
         }
     }
     let (first, last) = window(s.lists[k].notes, right)
     let heard = s.lists[k].notes[first..last]
-    s.lists[i].wheels == s.lists[k].wheels && want.len() == heard.len && want.all({ n => heard.any({ x =>
-        x.pitch == n.pitch && x.start == n.start && (x.length - n.length).abs() < TOUCH && (x.curve == n.curve || n.start == right.offset)
-            && notes.Note { length: n.length, curve: n.curve, ..x } == n
-    }) })
+    if s.lists[i].wheels != s.lists[k].wheels || want.len() != heard.len { return false }
+    for n in want {
+        let gone = std.f64.max(0.0, right.offset - n.start)
+        let start = std.f64.max(n.start, right.offset)
+        let .Some(at) = heard.find_index({ x => x.pitch == n.pitch && x.start == start }) else { return false }
+        let x = heard[at]
+        if (x.length - (n.length - gone)).abs() >= TOUCH || (notes.Note { start, length: x.length, curve: x.curve, ..n }) != x { return false }
+        if !same_expression(s, n, x, gone) { return false }
+    }
+    true
+}
+
+// A split stores the tail under a new id, rounded just as keep_curves rounds it.
+priv fn same_expression(s: Session, n: notes.Note, x: notes.Note, gone: f64) -> bool {
+    if gone == 0.0 && n.curve == x.curve { return true }
+    let .Some(original) = s.curves_of(n) else { return x.curve == 0 }
+    let .Some(actual) = s.curves_of(x) else { return false }
+    if gone == 0.0 { return original == actual }
+    let expected = clean_curves(rest_curves(original, gone)) ?? return false
+    expected == actual
+}
+
+priv fn rest_curves(x: NoteCurves, gone: f64) -> NoteCurves {
+    NoteCurves { bend: rest_of(x.bend, gone), brightness: rest_of(x.brightness, gone), pressure: rest_of(x.pressure, gone) }
 }
 
 priv fn rest_of(xs: [Point], gone: f64) -> Vec<Point> {

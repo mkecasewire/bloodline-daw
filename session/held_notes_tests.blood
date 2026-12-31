@@ -55,3 +55,16 @@ test "the pieces of a held note are one note again when they are joined, unless 
     let xs = [notes.Note { velocity: 0.1, ..n } for n in s.clip_notes(right) ?? []]
     assert s.set_clip_notes(right, xs) && s.join_clips(id, right).is_none()
 }
+
+test "join preserves expression edits on a continuation and a note starting at the cut" {
+    let (s, id) = held_rig()
+    let right = s.split(id, 4.0) ?? 0
+    let rest = (s.clip_notes(right) ?? []).to_vec()
+    let pressure = s.keep_curves(NoteCurves { pressure: [Point { beat: 0.0, value: 0.5 }] }) ?? 0
+    assert pressure != 0
+    for (pitch, curve) in [(60i32, 0u32), (50, pressure)] {
+        let changed = [if n.start == 4.0 && n.pitch == pitch { notes.Note { curve, ..n } } else { n } for n in rest]
+        assert s.set_clip_notes(right, changed)
+        assert s.join_clips(id, right).is_none() && (s.clip_notes(right) ?? []).to_vec() == changed
+    }
+}
