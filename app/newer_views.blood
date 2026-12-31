@@ -340,6 +340,12 @@ priv fn bent_split(p: f64, split: f64) -> f64 { if p < split { 0.5 * p / split }
 /// The height of a bent sine at a place in its cycle, as `phase_wave` in `synth/phase_bend.blood` makes it. High notes lose their
 /// upper tones there, which the picture leaves in.
 priv fn bent_wave(shape: u32, bend: f64, p: f64) -> f64 {
+    let (phase, window) = bent_phase(shape, bend, p)
+    -std.f64.cos(std.f64.TAU * phase) * window
+}
+
+// The window also draws the phase before the cosine is applied.
+priv fn bent_phase(shape: u32, bend: f64, p: f64) -> (f64, f64) {
     let phase = p
     let window = 1.0f64
     match shape {
@@ -356,7 +362,7 @@ priv fn bent_wave(shape: u32, bend: f64, p: f64) -> f64 {
             window += bend * (1.5 * slope * std.f64.min(1.0, 24.0 * std.f64.min(p, 1.0 - p)) - 1.0)
         }
     }
-    -std.f64.cos(std.f64.TAU * phase) * window
+    (phase, window)
 }
 
 // Two cycles of one line (0 is A, 1 is B) at the full height of its bend shape, `ratio` times as fast as A.
