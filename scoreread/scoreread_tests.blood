@@ -94,7 +94,7 @@ test "jumps to the start, a sign and the coda" {
     let coda = "${bar(IN_FOUR, "C4 8", "")}${bar(say("segno=\"s\""), "D4 8", say("tocoda=\"c\""))}${bar("", "E4 8", say("dalsegno=\"s\""))}${bar(say("coda=\"c\""), "F4 8", "")}"
     assert letters(music(score(FLUTE, [coda]))?) == "CDEDF"
     let lost = music(score(FLUTE, ["${bar(IN_FOUR, "C4 8", say("dalsegno=\"s\""))}${bar("", "D4 8", "")}"]))?
-    assert letters(lost) == "CD" && lost.left_out == ["1 jump to a sign that is missing"]
+    assert letters(lost) == "C" && lost.left_out == ["1 jump to a sign that is missing"]
 }
 
 test "a pickup bar takes the end of a full one" {
@@ -166,11 +166,11 @@ test "sixty parts, the volume of each, and a score by bars" {
 }
 
 test "what is left out is named" {
-    let extra = "<harmony/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>rit.</words></direction-type></direction>"
-    let trill = "<notations><ornaments><trill-mark/></ornaments><fermata/></notations>"
+    let extra = "<harmony/><figured-bass/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>rit.</words></direction-type></direction>"
+    let trill = "<notations><ornaments><tremolo>3</tremolo></ornaments></notations>"
     let half = "<note><pitch><step>C</step><alter>0.5</alter><octave>4</octave></pitch><duration>1</duration></note>"
-    let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}</measure>"]))?
-    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 crescendo or diminuendo; 1 trill or other ornament; 1 fermata; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
+    let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}<barline><fermata/></barline></measure>"]))?
+    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 figured bass sign; 1 crescendo or diminuendo without an end; 1 tremolo or other ornament; 1 fermata over a bar line; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
 }
 
 test "damaged and hostile files are refused with a reason" {
