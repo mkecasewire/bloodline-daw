@@ -1,0 +1,268 @@
+/// Drives the panel of the FM synth, and holds its pictures to the engine.
+namespace app;
+
+// An FM synth with every setting at its default, in a window of this size.
+priv fn fm_rig(w: f64, h: f64) -> Rig {
+    let r = instrument_rig(catalog.FM)
+    for i in 0..catalog.param_count(catalog.FM) { if catalog.param(catalog.FM, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+priv fn Rig.page(mut r: Rig, page: u64) {
+    instrument_command(mut r.m, .Page { page })
+    r.redraw()
+}
+
+priv fn fm_now(r: Rig) -> Vec<f64> { if r.m.song.device(edited(r)) is .Some(d) { d.params.clone() } else { [] } }
+
+// The page that shows a control, of the operator that is chosen.
+priv fn Rig.turn_to(mut r: Rig, name: str) -> bool {
+    for page in 0..8 {
+        r.page(page)
+        if !r.controls(name).is_empty() { return true }
+    }
+    false
+}
+
+test "every setting of the FM synth is on one of its pages, and takes the pointer and the keys" {
+    for (w, h) in [(1440.0f64, 900.0f64), (1024.0, 640.0), (960.0, 600.0)] {
+        let r = fm_rig(w, h)
+        // The settings of copies and of the filter rest without them.
+        r.m.song.set_device_param(edited(r), catalog.FM_UNISON, 2.0)
+        r.m.song.set_device_param(edited(r), catalog.FM_FILTER, 1.0)
+        r.redraw()
+        for i in 0..catalog.param_count(catalog.FM) {
+            let .Some(p) = catalog.param(catalog.FM, i) else { assert false; return }
+            if i >= catalog.FM_OP && i < catalog.FM_UNISON {
+                r.page(0)
+                r.press_button("Operator ${(i - catalog.FM_OP) / 6 + 1}")
+            }
+            let words = synth_choices(catalog.FM, i)
+            if i == catalog.FM_PRESSURE { words = ["Vibrato", "Brightness", "Level", "Nothing"] }
+            if is_sync(catalog.FM, i) {
+                assert r.turn_to(p.name)
+                r.press_button(p.name)
+                r.press_button("8 beats")
+                assert turned_to(r, i) == 7.0
+                r.key(CTRL, 122.0)
+            } else if words.len() > 0 && i != catalog.FM_PRESSURE {
+                assert r.turn_to(words[1])
+                r.press_button(words[1])
+                assert turned_to(r, i) == 1.0
+            } else if p.whole && i != catalog.FM_UNISON {
+                // "Off", "On" and "Level" stand for other things too.
+                let last = if i == catalog.FM_PRESSURE { "Nothing" } else { "On" }
+                assert r.turn_to(if i == catalog.FM_PRESSURE { "Nothing" } else if i == catalog.FM_STEEP { "Cutoff" } else { "Glide" })
+                // The switch of the filter is left of that of the voices, and the one of the instrument is above both.
+                let all = r.controls(last)
+                let found = false
+                for (x, y, cw, ch) in all {
+                    if y < r.m.dock_top() + TABS_H + TITLE_H { continue }
+                    let before = r.m.song.save()
+                    r.click(0, x + cw / 2.0, y + ch / 2.0)
+                    if turned_to(r, i) == p.max { found = true } else if r.m.song.save() != before { r.key(CTRL, 122.0) }
+                }
+                assert found
+                r.m.song.set_device_param(edited(r), i, 0.0)
+                r.redraw()
+            } else {
+                assert r.turn_to(p.name)
+                let all = r.controls(p.name)
+                assert all.len() >= 1
+                let (x, y, cw, ch) = all[0]
+                assert x >= FILES_W && x + cw <= w && y > r.m.dock_top() && y + ch <= h - STATUS_H
+                // One default is the highest value already.
+                r.m.song.set_device_param(edited(r), i, value_at(p, 0.5))
+                r.redraw()
+                let start = r.m.song.save()
+                r.drag(0, (x + cw / 2.0, y + 8.0), (x + cw / 2.0, y - 300.0))
+                assert turned_to(r, i) == p.max
+                r.key(CTRL, 122.0)
+                assert r.m.song.save() == start
+                r.drag(0, (x + cw / 2.0, y + 8.0), (x + cw / 2.0, y + 400.0))
+                assert turned_to(r, i) == p.min
+                let low = r.m.song.save()
+                // "Level" is a choice of the voices too, which are on another page in the narrow window.
+                if all.len() == 1 {
+                    r.tab_to(p.name)
+                    r.key(0, END_KEY)
+                    assert turned_to(r, i) == p.max
+                    r.key(CTRL, 122.0)
+                    assert r.m.song.save() == low
+                } else { assert i == catalog.FM_LEVEL && w > 1000.0 }
+                r.key(CTRL, 122.0)
+                assert r.m.song.save() == start
+            }
+            if i == catalog.FM_ROUTE { r.m.song.set_device_param(edited(r), i, p.default) }
+        }
+    }
+}
+
+test "a click on an operator shows its settings, and changes nothing in the song" {
+    let r = fm_rig(1024.0, 640.0)
+    let before = r.m.song.save()
+    assert r.controls("Op 1 ratio").len() == 1 && r.controls("Op 3 ratio").is_empty()
+    r.press_button("Operator 3")
+    assert r.controls("Op 1 ratio").is_empty() && r.controls("Op 3 ratio").len() == 1
+    r.tab_to("Operator 4")
+    r.key(0, 13.0)
+    assert r.controls("Op 4 sustain").len() == 1 && r.m.song.save() == before
+}
+
+test "an order is chosen by its picture as one undo step, and the operators say what they change" {
+    let r = fm_rig(1024.0, 640.0)
+    let before = r.m.song.save()
+    for (name, order, said) in [
+        ("Two pairs", 0.0f64, ["heard", "changes operator 1", "heard", "changes operator 3"])
+        ("Stack", 2.0, ["heard", "changes operator 1", "changes operator 2", "changes operator 3"])
+        ("Additive", 3.0, ["heard", "heard", "heard", "heard"])
+        ("Three mods", 1.0, ["heard", "changes operator 1", "changes operator 1", "changes operator 1"])
+    ] {
+        r.press_button(name)
+        assert turned_to(r, catalog.FM_ROUTE) == order
+        assert r.has_control_value("Operator 1", "Ratio 1, level 0.75, ${said[0]}")
+        assert r.has_control_value("Operator 2", "Ratio 2, level 0.12, ${said[1]}")
+        assert r.has_control_value("Operator 3", "Ratio 3, level 0.05, ${said[2]}")
+        assert r.has_control_value("Operator 4", "Ratio 4, level 0.01, ${said[3]}")
+        if order != 1.0 { one_step(mut r, before) }
+    }
+}
+
+test "those that are heard stand at the bottom, and the others above those they change" {
+    for order in 0..4u64 {
+        let places = fm_places(order)
+        for op in 0..4u32 {
+            let here = places[op.to_u64()].1
+            if fm_target(order, op) is .Some(to) { assert here < places[to.to_u64()].1 } else { assert here == 1.0 }
+        }
+    }
+}
+
+test "automation moves the picture of an operator, and a macro moves it too" {
+    let r = fm_rig(1024.0, 640.0)
+    let ratio = r.m.setting_control(edited(r), op_setting(1, 0))
+    assert r.m.song.set_lane_points(ratio, [session.Point { beat: 0.0, value: 7.0 }])
+    r.redraw()
+    assert r.has_control_value("Operator 2", "Ratio 7, level 0.12, changes operator 1")
+    r.press_button("Operator 2")
+    let before = r.m.song.save()
+    let (x, y, w, _) = r.control("Op 2 ratio")
+    r.drag(0, (x + w / 2.0, y + 35.0), (x + w / 2.0, y))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    let level = r.control("Op 2 level")
+    r.m.menu = .Control { of: r.m.setting_control(edited(r), op_setting(1, 1)), x: level.0, y: level.1 }
+    r.redraw()
+    r.press_button("Move with a macro…")
+    r.press_button("New macro")
+    assert r.m.song.mover(r.m.setting_control(edited(r), op_setting(1, 1))).is_some()
+}
+
+test "each strength is that of the engine, where the third of three counts a quarter" {
+    let p = [p.default for p in catalog.params(catalog.FM)]
+    p[op_setting(2, 1).to_u64()] = 0.8
+    assert std.f64.abs(fm_strength(1, 2, p) - 0.2) < 1e-9 && fm_strength(2, 2, p) == 0.8 && fm_strength(1, 1, p) == 0.12
+}
+
+// The settings of a sound with these ratios and levels.
+priv fn fm_values(order: f64, feedback: f64, ratios: [f64; 4], levels: [f64; 4]) -> Vec<f64> {
+    let p = [p.default for p in catalog.params(catalog.FM)]
+    p[catalog.FM_ROUTE.to_u64()] = order
+    p[catalog.FM_FEEDBACK.to_u64()] = feedback
+    for op in 0..4u32 {
+        p[op_setting(op, 0).to_u64()] = ratios[op.to_u64()]
+        p[op_setting(op, 1).to_u64()] = levels[op.to_u64()]
+        // As a note begins: every operator is at its full level and stays there.
+        p[op_setting(op, 2).to_u64()] = 0.001
+        p[op_setting(op, 4).to_u64()] = 1.0
+    }
+    p
+}
+
+priv fn furthest(a: [f64], b: [f64]) -> f64 {
+    assert a.len() == b.len()
+    let most = 0.0f64
+    for i in 0..a.len() { most = std.f64.max(most, std.f64.abs(a[i] - b[i])) }
+    most
+}
+
+test "the overtones in the picture are those that the engine plays, in every order" {
+    for (order, feedback, ratios, levels) in [
+        (0.0f64, 0.0f64, [1.0f64, 2.0, 3.0, 5.0], [0.8f64, 0.3, 0.5, 0.2])
+        (1.0, 0.3, [1.0, 2.0, 3.0, 4.0], [0.8, 0.15, 0.6, 0.4])
+        (2.0, 0.5, [1.0, 1.0, 2.0, 3.0], [0.9, 0.5, 0.4, 0.3])
+        (3.0, 0.5, [1.0, 2.0, 5.0, 9.0], [0.8, 0.4, 0.2, 0.1])
+        (1.0, 0.1, [0.5, 2.71, 4.15, 6.92], [0.9, 0.22, 0.32, 0.1])
+    ] {
+        let p = fm_values(order, feedback, ratios, levels)
+        // F sharp 3 is 185 Hz. At this rate a cycle has as many frames as in the picture.
+        let .Some(i) = synth.Instrument.new(catalog.FM, 47359.45) else { assert false; return }
+        for k in 0..p.len() { assert i.set(k.to_u32(), p[k]) }
+        assert i.note_on(54, 1.0)
+        let sound: Vec<f64> = []
+        for block in 0..40 {
+            let left = Vec.filled(128, 0.0f32)
+            let right = Vec.filled(128, 0.0f32)
+            assert i.render(mut left, mut right, [], [])
+            // Past the attack.
+            if block >= 8 { for k in 0..128 { sound.push((left[k] + right[k]).to_f64() / 2.0) } }
+        }
+        let far = furthest(tone_of(sound).overtones, fm_tone(p).overtones)
+        // One is the whole height of the picture, 48 decibels. Tones that lie close together beat, so theirs differ with the moment.
+        assert far < if ratios[1] == 2.71 { 0.12 } else { 0.03 }
+    }
+}
+
+priv fn sine(x: f64) -> f64 { std.f64.sin(std.f64.TAU * x) }
+
+test "the wave in the picture is the formula of the engine" {
+    let p = fm_values(1.0, 0.0, [1.0, 2.0, 3.0, 4.0], [0.8, 0.12, 0.4, 0.05])
+    let whole = [sine(t.to_f64() / 256.0 + 0.12 * sine(t.to_f64() / 128.0) + 0.1 * sine(t.to_f64() * 3.0 / 256.0) + 0.05 * sine(t.to_f64() / 64.0)) for t in 0..TONE_FRAMES]
+    let (ours, theirs) = (fm_tone(p), tone_of(whole))
+    assert furthest(ours.overtones, theirs.overtones) < 0.03
+    // The voice is a few frames late, so its best place is looked for.
+    let best = 9.0f64
+    for late in 0..16u64 {
+        let most = 0.0f64
+        for i in 0..100u64 { most = std.f64.max(most, std.f64.abs(ours.wave[i + late] - theirs.wave[i])) }
+        best = std.f64.min(best, most)
+    }
+    assert best < 0.12
+}
+
+test "the pictures change while a knob turns, and an instrument without a level has flat ones" {
+    let r = fm_rig(1440.0, 900.0)
+    let before = fm_tone(fm_now(r))
+    let (x, y, w, _) = r.control("Op 1 ratio")
+    r.press(0, x + w / 2.0, y + 35.0)
+    r.move_to(0, x + w / 2.0, y + 15.0)
+    let during = fm_tone(fm_now(r))
+    assert furthest(before.overtones, during.overtones) > 0.1
+    r.lift(0, x + w / 2.0, y + 15.0)
+    let silent = fm_tone(fm_values(1.0, 0.5, [1.0, 1.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0]))
+    assert silent.wave.all({ v => v == 0.0 }) && silent.overtones.all({ v => v == 0.0 })
+    // The ends of every setting give numbers that can be drawn.
+    for order in 0..4u64 { for all in [0.125f64, 16.0] {
+        let t = fm_tone(fm_values(order.to_f64(), 0.5, [all; 4], [1.0; 4]))
+        assert t.wave.len() == 256 && t.wave.all({ v => v.is_finite() && v.abs() <= 1.0 }) && t.overtones.all({ v => v >= 0.0 && v <= 1.0 })
+    } }
+}
+
+priv fn titles(r: Rig, d: Dock) -> str {
+    let .Some(x) = r.m.song.device(edited(r)) else { return "" }
+    let names = [name.clone() for (name, _) in r.m.fm_sections(d, x.to_owned())]
+    std.text.join(names[3..].to_vec(), ", ")
+}
+
+test "a section that does nothing says so, until something in it is turned up" {
+    let r = fm_rig(1440.0, 900.0)
+    let .Some(d) = r.m.dock else { assert false; return }
+    assert titles(r, d) == "Filter (at rest), Voices (at rest), Pitch envelope (at rest), LFO 1 (at rest), LFO 2 (at rest)"
+    for (index, value) in [(catalog.FM_FILTER, 1.0f64), (catalog.FM_UNISON, 3.0), (catalog.FM_PITCH_AMOUNT, -12.0), (catalog.FM_LFO_TONE, 0.5), (catalog.FM_LFO_2_PAN, 1.0)] {
+        r.m.song.set_device_param(edited(r), index, value)
+    }
+    assert titles(r, d) == "Filter, Voices, Pitch envelope, LFO 1, LFO 2"
+}

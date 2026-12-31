@@ -27,22 +27,40 @@ priv struct DawprojectExportAudio {
     sample: u32
     path: str
     clip: u32
+    track: u32 = 0
     stretched: bool
     start: f64
+    /// The start in seconds of the song, by which the host finds the clip in the plan.
+    start_s: f64
     offset: f64
     dur: f64
+    dur_s: f64 = 0.0
     tempo: f64
     pitch: f64
+    gain: f64 = 1.0
+    fade_in: f64 = 0.0
+    fade_out: f64 = 0.0
 }
 
 /// One frozen track or instrument track the host may render as audio when saving a `.dawproject`.
 @derive(std.Json)
 priv struct DawprojectExportRender {
     track: u32
+    /// The id of the track in `project.xml`. Two tracks may have one name.
+    id: str
     name: str
     path: str
     frozen: bool
+    plays_frozen: bool = false
+    frozen_sample: u32 = 0
+    frozen_seconds: f64 = 0.0
     instrument: bool
+    gain: f64 = 1.0
+    pan: f64 = 0.0
+    mute: bool = false
+    solo: bool = false
+    colour: str = ""
+    group: u32 = 0
 }
 
 /// Export manifest sent to the host worker before writing the `.dawproject` archive.
@@ -146,24 +164,38 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let audio: Vec<DawprojectExportAudio> = []
     let seen: Vec<u32> = []
     let renders: Vec<DawprojectExportRender> = []
+    let frozen_ids: Vec<u32> = []
+    for t in p.tracks {
+        if t.plays_frozen(p.bpm) { frozen_ids.push(t.id) }
+    }
     for c in p.clips {
         if m.song.clip_notes(c.id).is_some() { continue }
+        if frozen_ids.any({ id => id == c.track }) { continue }
         let stretched = c.tempo > 0.0 || c.pitch != 0.0
         if !stretched && seen.any({ id => id == c.sample }) { continue }
         if !stretched { seen.push(c.sample) }
+        let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
         let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
         audio.push(DawprojectExportAudio {
-            sample: c.sample, path, clip: c.id, stretched
-            start: c.start, offset: c.offset, dur: c.dur, tempo: c.tempo, pitch: c.pitch
+            sample: c.sample, path, clip: c.id, track: c.track, stretched
+            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
+            gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
         })
     }
-    for t in p.tracks {
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
         let is_frozen = t.frozen.is_some()
+        let plays_frozen = t.plays_frozen(p.bpm)
+        let frozen_sample = if plays_frozen && t.frozen is .Some(f) { f.sample } else { 0u32 }
+        let frozen_seconds = if plays_frozen && t.frozen is .Some(f) { f.seconds } else { 0.0 }
         let has_inst = t.instrument.is_some() && t.kind == session.TRACK
         if is_frozen || has_inst {
             renders.push(DawprojectExportRender {
-                track: t.id, name: t.name.clone(), path: "audio/track-${t.id}.wav"
-                frozen: is_frozen, instrument: has_inst
+                track: t.id, id: "tr_$i", name: t.name.clone(), path: "audio/track-${t.id}.wav"
+                frozen: is_frozen, plays_frozen, frozen_sample, frozen_seconds
+                instrument: has_inst
+                gain: clamp_gain(t.gain), pan: clamp_pan(t.pan), mute: t.mute, solo: t.solo
+                colour: colour_to_hex(t.colour), group: t.group
             })
         }
     }
@@ -562,8 +594,14 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
 
 priv fn dawproject_end_beat(p: session.Project) -> f64 {
     let end = 0.0
+    for t in p.tracks {
+        if t.plays_frozen(p.bpm) && t.frozen is .Some(f) {
+            let b = session.seconds_to_beats(f.seconds, p.bpm)
+            if b > end { end = b }
+        }
+    }
     for c in p.clips {
-        let dur_beats = if c.tempo == session.NOTE_TEMPO { c.dur } else { c.dur * (p.bpm.at(c.start) / 60.0) }
+        let dur_beats = if c.tempo > 0.0 { c.dur * (c.tempo / 60.0) } else { c.dur * (p.bpm.at(c.start) / 60.0) }
         if c.start + dur_beats > end { end = c.start + dur_beats }
     }
     end
@@ -590,12 +628,13 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
     // Build track list with index lookup for parent groups and return sends.
     let tracks: Vec<dawproject.Track> = []
     let track_ids: Vec<u32> = []
+    let frozen_ids: Vec<u32> = []
     for t in p.tracks {
         track_ids.push(t.id)
         let kind = if t.kind == session.GROUP { dawproject.GROUP }
             else if t.kind == session.RETURN { dawproject.RETURN }
             else { dawproject.TRACK }
-        tracks.push(dawproject.Track {
+        let dt = dawproject.Track {
             id: "t${t.id}"
             name: t.name.clone()
             colour: colour_to_hex(t.colour)
@@ -604,7 +643,19 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
             pan: clamp_pan(t.pan)
             mute: t.mute
             solo: t.solo
-        })
+        }
+        if t.plays_frozen(p.bpm) && t.frozen is .Some(f) {
+            frozen_ids.push(t.id)
+            let rate = if song.sample(f.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
+            let chans = if song.sample(f.sample) is .Some(s) { s.channels } else { 2u32 }
+            let file_dur = if song.sample(f.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { f.seconds }
+            dt.audio_clips.push(dawproject.AudioClip {
+                name: "${t.name} (frozen)", file: "audio/track-${t.id}.wav", start: 0.0, offset: 0.0, dur: f.seconds
+                gain: 1.0, fade_in: 0.0, fade_out: 0.0
+                sample_rate: rate, channels: std.num.max(1, chans), file_dur
+            })
+        }
+        tracks.push(dt)
     }
     for i in 0..p.tracks.len() {
         let t = p.tracks[i]
@@ -623,6 +674,7 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
     }
 
     for c in p.clips {
+        if frozen_ids.any({ id => id == c.track }) { continue }
         let idx = track_ids.len()
         for j in 0..track_ids.len() {
             if track_ids[j] == c.track { idx = j }
@@ -641,12 +693,21 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
             let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
             let rate = if song.sample(c.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
             let chans = if song.sample(c.sample) is .Some(s) { s.channels } else { 2u32 }
-            let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
-            tracks[idx].audio_clips.push(dawproject.AudioClip {
-                name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
-                gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                sample_rate: rate, channels: std.num.max(1, chans), file_dur
-            })
+            if stretched {
+                let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
+                tracks[idx].audio_clips.push(dawproject.AudioClip {
+                    name: c.name.clone(), file: path, start: c.start, offset: 0.0, dur: dur_s
+                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    sample_rate: rate, channels: 2u32, file_dur: dur_s
+                })
+            } else {
+                let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
+                tracks[idx].audio_clips.push(dawproject.AudioClip {
+                    name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
+                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    sample_rate: rate, channels: std.num.max(1, chans), file_dur
+                })
+            }
         }
     }
 

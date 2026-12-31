@@ -1,0 +1,16 @@
+/// The settings to start from of an effect. Echoes named after a note length fit the tempo at the start of the song.
+namespace app
+
+/// One of the built-in sounds of an effect or an instrument.
+pub fn Model.start_of(m: Model, kind: u32, index: u32) -> Option<catalog.Preset> {
+    if catalog.is_effect(kind) { catalog.preset_at(kind, index, m.bpm().at(0.0)) } else { sound(kind, index) }
+}
+
+/// Which built-in sound a device has now, found by its values.
+pub fn Model.start_now(m: Model, x: session.Device) -> Option<u32> {
+    if !catalog.is_effect(x.kind) { return current_sound(x) }
+    for index in 0..sound_count(x.kind) {
+        if m.start_of(x.kind, index) is .Some(p) && same_settings(x.kind, p.values, x.params) { return .Some(index) }
+    }
+    .None
+}

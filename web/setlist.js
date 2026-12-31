@@ -42,7 +42,7 @@ export async function prepareSong(host, id, context, playingBytes, signal) {
   const { samples: sources, renders = [] } = JSON.parse(new TextDecoder().decode(json))
   const estimate = sources.reduce((n, s) => n + 4 * s.frames * s.channels * (1 + rate / s.rate), 0)
   if (estimate + renders.reduce((sum, item) => sum + 16 * item.frames, 0) > budget) throw Error(tooLarge)
-  const song = await host.store.wholeSong(id, { includeRenders: true })
+  const song = await host.store.wholeSong(id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
   if (!song) throw Error('This song is no longer saved in this browser.')
   if (song.missing) throw Error('A recording is missing. Find it in the song first.')
@@ -187,6 +187,17 @@ export function stagePlayer(context, entries, prepare, changed) {
 let active = false
 export const onStage = () => active
 
+// What the open set list does with a key. It listens from the start, before the editor: that takes its shortcuts whenever the
+// focus is nowhere, as after the button with it was disabled.
+let stageKeys
+for (const type of ['keydown', 'keyup']) {
+  globalThis.addEventListener?.(type, event => {
+    if (!active) return
+    event.stopImmediatePropagation()
+    stageKeys(event)
+  }, true)
+}
+
 const markup = `
 <style>
 #stage {width:min(780px,94vw);max-height:92dvh;overflow:auto;box-sizing:border-box;padding:22px;background:var(--field);
@@ -324,6 +335,8 @@ export async function openSetList(host) {
     get('.about').textContent = item ? [item.description, current && mode, item.note].filter(Boolean).join(' · ') : ''
     get('.go').textContent = pending || requested ? 'Queued' : issue ? 'Retry' : current ? 'Next' : 'Start'
     get('.go').disabled = !item || !!pending || requested
+    // It was lost while the button could not be used.
+    if (!get('.go').disabled && document.activeElement === document.body) get('.go').focus()
     get('.skip').disabled = !item || !!pending || (locked && !issue)
     status.textContent = issue || (loading ? 'Preparing the next song…' : pending ? 'Next song queued.' :
       item ? 'Press Space' + (midi && pad ? ' or your pad' : '') + (current ? ' to cue the next song.' : ' to start.') : '')
@@ -407,16 +420,16 @@ export async function openSetList(host) {
   get('.learn').onclick = () => listen(true)
   get('.close').onclick = () => panel.close()
   panel.oncancel = event => { if (locked) event.preventDefault() }
-  function stageKeys(event) {
+  stageKeys = event => {
     if (player && event.code === 'Space') {
+      // Firefox clicks the button that has the focus when Space is released.
       event.preventDefault()
-      event.stopImmediatePropagation()
-      if (!event.repeat) advance()
+      if (event.type === 'keydown' && !event.repeat) advance()
     }
+    // Chrome lets `oncancel` refuse only the first of several.
+    if (locked && event.key === 'Escape') event.preventDefault()
   }
-  window.addEventListener('keydown', stageKeys, true)
   panel.onclose = () => {
-    window.removeEventListener('keydown', stageKeys, true)
     leave()
     midi?.removeEventListener('statechange', connect)
     for (const port of inputs) port.removeEventListener('midimessage', press)

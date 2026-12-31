@@ -78,7 +78,7 @@ Other ways to begin, in the middle of an empty song:
 
 - **Load the demo song** gives you a finished arrangement to take apart.
 - A template: **Beat** has drums and bass, **Song** has 16 bars with groups and a reverb, **Voice** is one track ready to record, and
-  **Loops** opens an empty launcher grid. [More about templates](docs/guide/templates.md)
+  **Loops** opens an empty launcher grid. Eight more start a style, from house to a podcast, and can be heard before you choose. [More about templates](docs/guide/templates.md)
 - Drop audio, MIDI or Ableton files anywhere on the page.
 
 ## Find your way around
@@ -131,8 +131,8 @@ under way. [More about saving](docs/guide/storage.md)
 - **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
 - **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
   Dorico. Repeats and endings are played out.
-- **REAPER:** choose **Import › Import REAPER project…** for its clips, tracks and folders. Effects, MIDI and automation stay behind. It
-  replaces the song you have open.
+- **REAPER:** choose **Import › Import REAPER project…** for its audio, notes, tracks, tempo, automation, sends and
+  VST3 plugins. A list says what stays behind.
 - **A video to score:** drop one video. It opens in a small window and keeps step with the song.
 
 [More about files and formats](docs/guide/files.md)
@@ -222,6 +222,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
+| **Chip** | Beeps, quick chords and drums like those of early computers |
 | **Sampler** | One recording across the keyboard |
 | **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
@@ -310,11 +311,11 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue |
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
 | **Movement** | Chorus, Flanger, Phaser, Step effect |
-| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random, Step pattern, Human touch, Which notes. These change notes before the instrument plays them. |
+| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.

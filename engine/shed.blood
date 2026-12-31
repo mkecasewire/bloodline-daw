@@ -26,10 +26,12 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.AMP => 65
         catalog.VOCODER => 44
         catalog.DRUM_BUS => 29
+        catalog.SURROUND_WIDTH => 28
         catalog.PITCHER => 25
         catalog.PHASER => 40
         catalog.REVERB => 23
         catalog.FLANGER => 23
+        catalog.ECHO => 22
         catalog.RESONATORS => 18
         catalog.WARMTH => 23
         catalog.ROTARY => 18
@@ -47,6 +49,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.GATE => 10
         catalog.DUCKER => 10
         catalog.FILTER => 9
+        catalog.BUS_GLUE => 8
         catalog.VOWEL => 9
         catalog.MULTIBAND => 9
         catalog.DELAY => 8

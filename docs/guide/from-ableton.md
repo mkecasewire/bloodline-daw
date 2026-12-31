@@ -78,6 +78,26 @@ every detail.
 After importing, **Import › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
 
+## Tidy up an imported song
+
+**Import › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
+
+- empty tracks and groups, and returns that nothing is sent to;
+- clips that are behind others and never heard;
+- effects that are switched off or change nothing, such as an equaliser with every band flat;
+- gaps and overlaps under 5 ms between audio clips;
+- stereo files that have the same sound on both sides. The track then uses a mono file, which takes half the space.
+
+Each line says whether the song sounds the same without it. Only closing a gap changes the sound, by as much as was missing. Tracks with
+automation, and tracks that another one listens to, are never on the list. An empty track with an instrument or effects is listed, but not
+ticked, because you may have prepared it.
+
+Below that, each track gets a kind: drums, bass, chords, melody, voice or effects. Bloodline guesses it from names, files, instruments and
+notes; it does not listen to the audio, so check the list. Click a kind, a name or a colour to change it. Tracks with names of their own
+keep them unless you tick them. You can also put the tracks in that order and into a group for each kind.
+
+**Tidy up** does everything that is ticked at once, and one **Ctrl+Z** brings it all back.
+
 ## What works differently
 
 - **Your songs live in the browser.** They are saved as you edit, and **Songs…** in the project menu lists them. Choose **Save a
@@ -86,9 +106,8 @@ what changed and what was left out.
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.
 - **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
-  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips that
-  follow the tempo are cut at tempo jumps and cannot play through tempo slides. Launcher loops do
-  follow slides.
+  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips and
+  launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
 - **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or
