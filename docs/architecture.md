@@ -1258,7 +1258,8 @@ With `place`, `web/wav-place.js` adds where a file belongs: `bext` with the firs
 `cue `, `LIST` (names), `smpl` (loop) and `acid` (tempo) after it; `MARK` and `INST` in AIFF. The date in `bext` stays empty, so the
 same song gives the same bytes. AIFF is the finished WAV with its bytes turned round. `wave/place_tests.blood` holds two of these
 files, which a test of the writer compares, so both sides change together. A WAV file over 4 GB gets an RF64 header. On import
-`app_import_recorded` tells the app the time, which `app/recorded.blood` keeps until the page or the song is closed.
+`app_import_recorded` tells the app the time. `web/store.js` keeps it in the history of the song, by the key of the audio, and tells
+the app again when the song is opened. Neither the saved song nor a `.bloodline` file has it.
 
 With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
 track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
@@ -1309,7 +1310,7 @@ app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) ->
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
-app_import_recorded(h, id: u32, at_s: f64) -> bool   where its file says it was recorded, offered in the status bar; not saved
+app_import_recorded(h, id: u32, at_s: f64, new: bool) -> bool   where its file says it was recorded, offered in the status bar if `new`; not in the saved song
 app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 13 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait, then the stretch mode
 app_stretch_map(h, id: u32, mut out: [f64]) -> u32     how its speed changes on the way: pairs of seconds in its part of the recording and in the result, from 0 to the end; none for an even speed
 app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
@@ -1360,7 +1361,7 @@ app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample 
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
-app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; 0 while no sound is tried
+app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; without a tried sound, the home key of the open Bloodsynth, and 0 for any other
 app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
 app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
@@ -1441,6 +1442,8 @@ app_shortcuts(h, mut out: [u8]) -> u32           the shortcuts in force, a line 
 app_key_changes(h, mut out: [u8]) -> u32         the shortcuts a person changed, as text for the host to keep after request 230; bytes needed
 app_set_key_changes(h, text: [u8]) -> bool       takes that text back; lines it cannot use are left out
 app_press_keys(h, text: [u8]) -> bool            whether the preferences wait for new keys, and hands them over, such as "Ctrl+Shift+K"
+app_key_file(h, mut out: [u8]) -> u32            the person's keys as a small file, after request 230 with 1; bytes needed
+app_open_key_file(h, text: [u8]) -> bool         shows what such a file would change, after request 230 with 2; false if it is not one
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
@@ -1523,13 +1526,14 @@ app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings a
 app_audacity_found(h, pieces: u32, missing: u32) -> bool  how many pieces of audio there are, and how many cannot be found
 app_audacity_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and its missing pieces
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
+app_live_clip(h, name: [u8], xml: [u8], x: f64, y: f64) -> bool  the same for a Live clip, which goes into the open song at this point
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
 app_live_settings(h, source: u32, json: [u8]) -> bool     what that VST3 version calls its settings, a list of { id, name, value }, for its automation
 app_live_found(h, found: [u8]) -> bool           one number per file: 0 missing, 1 found, 2 by its place alone
 app_live_looking(h, files: u32) -> bool          files looked through so far; false if the search shall stop
 app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
-app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none; a clip or tracks go into the open song instead
 app_import_text(h, mut out: [u8]) -> u32         the list of the song's import as text, for request `228`; 0 without an import
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
@@ -2804,6 +2808,15 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
    project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
    `start_over` forgets the old song, and the app shows what came in, what changed and what was left out.
 
+### Clips and tracks for the open song
+
+A Live clip (`.alc`) is a small set. `app/live_clips.blood` reads it like a set and decides by the point of the drop: on a track or a
+cell only the clip lands there (`Session.put_clips_of`, `put_cell_of`), anywhere else its tracks come below the others, several in a
+group of their own. `Set.on_timeline` puts the clips of the Session View on the timeline first. The tracks go through a session of
+their own and `Session.add_tracks`, so the limits are counted once and all of it is one undo step. **Add to this song** in the
+window of a set does the same. A clip whose recording is not there gets a silent sample called `Missing: ` and its file name; its
+audio is never stored.
+
 ### Looking through many sets
 
 `web/live-sets.js` walks a chosen folder, or takes the list of the [companion app](design/companion.md) (`sets`). Up to three
@@ -3111,8 +3124,10 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 - `knob_row` puts knobs side by side, `knob` draws one. The thick arc is the value as set, the thin one what automation or a motion makes of it.
 - `envelope_box` takes the places of up to four settings. Its corners come from `envelope_line` and its shape from `envelope_height`: a straight
   attack, then falls that are fast at first. Only Granular falls evenly, as its engine does.
-- `app/side_envelopes.blood` puts it beside the columns of an instrument without a panel of its own, on every page. Such an instrument needs a line
-  in `side_envelope`; its times then leave the columns.
+- `app/newer_views.blood` has the panels of Harmonics, Transitions, Phase synth, Drone, Accordion and Chip: a new one needs a line in
+  `newer_sections` and in `draw_newer`. Their pictures repeat formulas of `synth/`, and the tests compare them with what the engine
+  plays: change both together. `app/side_envelopes.blood` has the three shapes of the Phase synth.
+- `newer_columns` shows whole numbers beside each other, such as the drawn wave of Chip. A drag draws across them with `Grab.Columns`.
 - `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
 - `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
 - `app/synth_view.blood` is the panel of the Synth. It puts the sections on two lines in a tall panel, and its waves repeat the formulas of
