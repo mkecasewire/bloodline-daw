@@ -1,15 +1,16 @@
 // What takes space in this browser: the sums for the panel "Space", and what of it can be made again. The database itself is
 // read and changed by `web/store.js`.
+import { desktop, wording } from './desktop.js'
 
 /** Why something was not stored, for a sentence to the user. */
 export const whyNotStored = (error) =>
-  error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message
+  error?.name === 'QuotaExceededError' ? wording('the browser has no storage space left for this site', 'Bloodline has no storage space left') : error?.message
 
 /** Resolves once a transaction is on the disk. A full disk can still refuse it after each of its requests has succeeded. */
 export const written = (tx) =>
   new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error ?? Error('the browser stopped it'))
+    tx.onabort = () => reject(tx.error ?? Error('the operation stopped'))
   })
 
 /** How many bytes a stored value has in its audio, files and text. */
@@ -174,6 +175,9 @@ export function nearlyFull({ usage = -1, quota = -1 } = {}) {
   return usage >= 0 && quota > 0 && quota - usage < Math.min(LITTLE, quota / 10)
 }
 
+// A site quota is not the free space on the computer. Keep the quota check for optional cached exports.
+export const warnAboutSpace = estimate => !desktop && nearlyFull(estimate)
+
 export const WHY_KEEP = 'Bloodline asks your browser to keep your songs for good. Otherwise it may delete them by itself when the disk gets full.'
 
 /**
@@ -181,7 +185,7 @@ export const WHY_KEEP = 'Bloodline asks your browser to keep your songs for good
  * there. Other browsers decide by themselves without a word, and may agree later.
  */
 export async function askToKeep({ storage, settings, tell, asksPerson = /Firefox/.test(navigator.userAgent) }) {
-  if (!storage?.persist || (await storage.persisted?.())) return
+  if (desktop || !storage?.persist || (await storage.persisted?.())) return
   const asked = settings.get('askedToKeep')
   if (asked && asksPerson) return
   if (!asked) {

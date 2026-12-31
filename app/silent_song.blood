@@ -14,6 +14,7 @@ const FADED_AWAY: str = "The tracks that play from here are on the silent side o
 
 /// Why an export would hold no sound, or an empty text.
 pub fn Model.silent_export(m: Model) -> str {
+    if m.song.project().has_strums() { return "" }
     let clips = m.song.project().clips
     if clips.is_empty() { "There is nothing to export yet." } else if clips.view_of().all({ c => c.mute.is_some() }) { ONLY_MUTED } else { "" }
 }
@@ -23,15 +24,18 @@ pub fn Model.silent_export(m: Model) -> str {
 pub fn Model.silent_song(m: Model, at: f64) -> str {
     let p = m.song.project()
     if p.metronome || m.launched() { return "" }
-    if p.clips.is_empty() { return NO_CLIPS }
+    let patterns = p.has_strums()
+    if p.clips.is_empty() && !patterns { return NO_CLIPS }
     if p.master_gain == 0.0 { return MAIN_OFF }
     let from = session.seconds_to_beats(at, p.bpm)
     let looping = m.song.loops() && from < p.loop_end
     let first = if looping { std.f64.min(from, p.loop_start) } else { from }
     // The tracks of the clips that are still to come.
     let ahead = [c.track for c in p.clips if c.end(p.bpm) > first && (!looping || c.start < p.loop_end)]
+    let strumming = patterns && p.chords.view_of().any({ c => c.end() > first && (!looping || c.beat < p.loop_end) })
+    if strumming { for t in p.tracks { if t.strums_chords() { ahead.push(t.id) } } }
     if ahead.is_empty() { return if looping { EMPTY_LOOP } else { PAST_CLIPS } }
-    if p.clips.view_of().all({ c => c.mute.is_some() || c.end(p.bpm) <= first || looping && c.start >= p.loop_end }) { return CLIPS_MUTED }
+    if !strumming && p.clips.view_of().all({ c => c.mute.is_some() || c.end(p.bpm) <= first || looping && c.start >= p.loop_end }) { return CLIPS_MUTED }
     let heard = [id for id in ahead if m.song.track(id) is .Some(t) && p.audible(t)]
     if !heard.is_empty() {
         let x = p.fader()

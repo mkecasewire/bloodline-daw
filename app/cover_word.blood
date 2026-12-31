@@ -23,6 +23,8 @@ pub struct CoverPanel {
     /// The recording to work from, and where the clip begins in it, in seconds.
     sample: u32 = 0
     offset: f64 = 0.0
+    /// The takes that the clip has, or had before the first word was covered. They come back with the last one.
+    takes: Option<session.Takes> = .None
     /// What the pointer draws, in seconds of the clip.
     drag: Option<(f64, f64)> = .None
     /// The part in view: from which second of the clip, and how many.
@@ -150,13 +152,14 @@ priv fn open_cover(mut m: Model) {
     let .Some((id, piece)) = cover_target(m) else { m.notice = "Drag across a word in one audio clip, or select one audio clip first."; return }
     cancel_tool(mut m)
     let .Some(c) = m.song.clip(id) else { return }
-    let (sample, offset, dur) = (c.sample, c.offset, c.dur)
+    let (sample, offset, dur, takes) = (c.sample, c.offset, c.dur, c.takes)
     m.range = .None
     m.picked = [id]
-    m.cover = CoverPanel { way: m.cover.way, sample, offset, span: dur }
+    m.cover = CoverPanel { way: m.cover.way, sample, offset, takes, span: dur }
     if m.song.covers(sample) is .Some(x) {
         m.cover.sample = x.sample
         m.cover.offset = x.offset + offset
+        m.cover.takes = x.takes
         for q in x.places {
             let (from, to) = (std.f64.max(0.0, q.from - m.cover.offset), std.f64.min(dur, q.to - m.cover.offset))
             if to - from >= session.MIN_COVERED_S { m.cover.places.push(CoverPlace { from, to, way: q.way }) }
@@ -254,16 +257,14 @@ priv fn keep_covers(mut m: Model, made: u32) {
     // The recording begins on a whole frame.
     let offset = std.f64.round(p.offset * x.rate) / x.rate
     let places = [session.CoveredPlace { from: offset + q.from, to: std.f64.min(length, offset + q.to), way: q.way } for q in p.places]
-    let _ = m.song.set_covers(made, session.Covers { sample: p.sample, offset, places })
+    let _ = m.song.set_covers(made, session.Covers { sample: p.sample, offset, places, takes: p.takes })
+    if p.takes.is_some() { m.notice = "The other takes of this clip wait. They come back when you take back every covered place." }
 }
 
 /// With every place taken back, the clip plays its original again and needs no new recording. False if places are left.
 priv fn uncover(mut m: Model) -> bool {
     if !(m.menu is .Cover) || !m.cover.places.is_empty() || m.cover.sample == m.tool.sample { return false }
-    let (clip, sample, offset, dur) = (m.tool.clip, m.cover.sample, m.cover.offset, m.tool.dur)
-    let .Some(x) = m.song.sample(sample) else { return false }
-    let from = std.f64.clamp(offset, 0.0, std.f64.max(0.0, x.seconds() - dur))
-    if !m.song.replace_audio(clip, sample, from, dur) { return false }
+    if !m.song.uncover(m.tool.clip) { return false }
     cancel_tool(mut m)
     m.preview.clip = 0
     m.list_files()

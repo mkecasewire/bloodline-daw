@@ -43,6 +43,7 @@ fn Model.open_live_clip(mut m: Model, name: str, xml: [u8], x: f64, y: f64) -> b
         set.only_clips()
     } else {
         set.for_other_song()
+        keep_splits(mut set)
         set.unpack_racks(session.MAX_TRACKS)
         add_live_recordings(mut set)
     }

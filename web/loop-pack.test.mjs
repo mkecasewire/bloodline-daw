@@ -147,3 +147,17 @@ test('a pack ends without a file if audio is missing, a loop is gone or it is st
   const controller = new AbortController()
   await assert.rejects(savePack(host, (part, words) => words.startsWith('Loop 2') && controller.abort(), controller.signal), { name: 'AbortError' })
 })
+
+test('a loop at another rate keeps its treble', async () => {
+  const hertz = 15000
+  const file = await makeLoop(loop({ seconds: 1, rate: 44100, plan: plan(120, 1), samples: [[1, [tone(1, hertz)]]] }))
+  const [side] = soundOf(file)
+  // How loud the tone is and what is left without it, between the ends.
+  let [a, b, all] = [0, 0, 0]
+  const [from, to] = [11025, 33075]
+  const at = (i) => (2 * Math.PI * hertz * i) / 44100
+  for (let i = from; i < to; i++) { a += side[i] * Math.sin(at(i)); b += side[i] * Math.cos(at(i)) }
+  a /= (to - from) / 2; b /= (to - from) / 2
+  for (let i = from; i < to; i++) all = Math.max(all, Math.abs(side[i] - a * Math.sin(at(i)) - b * Math.cos(at(i))))
+  assert.ok(20 * Math.log10(all / Math.hypot(a, b)) < -110, `${20 * Math.log10(all / Math.hypot(a, b))} dB`)
+})

@@ -84,8 +84,9 @@ pub fn read_reabank(text: str) -> Result<Loaded, Error> {
         }
         if line.starts_with("//") || std.text.lower(line).starts_with("bank ") { continue }
         // Program line: `<num> <name>`
-        let sp: Option<u64> = if find_sub(line, " ") is .Some(x) { .Some(x) } else { find_sub(line, "\t") }
-        let .Some(idx) = sp else { continue }
+        let idx: u64 = 0
+        while idx < line.len() && line.byte(idx) != 32 && line.byte(idx) != 9 { idx += 1 }
+        if idx == line.len() { continue }
         let prog_num = parse_u7(line[0..idx])
         let .Some(prog) = prog_num else { continue }
         let prog_name = clean_name(line[idx + 1..])

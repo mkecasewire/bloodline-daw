@@ -409,7 +409,7 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
     let from_file = look.file.is_some()
     write(mut v, if from_file { "The keys of the file" } else { "Start from the keys of" }, KEY_SET_X, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let changes = [1u32 for x in look.rows if x.now != x.then].len()
-    let mac_words = if look.set == KEY_SET_LOGIC && !(m.prefs.system is .Mac) { " Logic is for a Mac only: read Ctrl for its Command and Alt for its Option." } else if m.prefs.system is .Mac { " Ctrl is Command and Alt is Option." } else { "" }
+    let mac_words = if look.set == KEY_SET_LOGIC && !(m.prefs.system is .Mac) { " Logic is for a Mac only: read Ctrl for its Command and Alt for its Option." } else if m.prefs.system is .Mac { " Alt is Option." } else { "" }
     let count = if changes == 0 { "No keys change." } else if changes == 1 { "The keys of 1 command change." } else { "The keys of $changes commands change." }
     write(mut v, "$count$mac_words", KEY_SET_X, 66.0, w - KEY_SET_X - 14.0, 14.0, TEXT, small)
     let (now_x, then_x, lost_x) = (KEY_SET_X + 218.0, KEY_SET_X + 304.0, KEY_SET_X + 390.0)
@@ -421,11 +421,11 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
         if ix >= look.rows.len() { break }
         let y = 104.0 + KEY_SET_ROW_H * i.to_f64()
         write(mut v, look.rows[ix].name, KEY_SET_X, y, 212.0, 14.0, TEXT, small)
-        write(mut v, key_set_words(look.rows[ix].now), now_x, y, 82.0, 14.0, TEXT, small)
-        write(mut v, key_set_words(look.rows[ix].then), then_x, y, 82.0, 14.0, TEXT, ui.Font.sized(11.0, if look.rows[ix].now != look.rows[ix].then { ui.FACE_BOLD } else { 0 }))
-        write(mut v, look.rows[ix].lost, lost_x, y, 88.0, 14.0, DIM_TEXT, small)
+        write(mut v, m.with_own_keys(key_set_words(look.rows[ix].now)), now_x, y, 82.0, 14.0, TEXT, small)
+        write(mut v, m.with_own_keys(key_set_words(look.rows[ix].then)), then_x, y, 82.0, 14.0, TEXT, ui.Font.sized(11.0, if look.rows[ix].now != look.rows[ix].then { ui.FACE_BOLD } else { 0 }))
+        write(mut v, m.with_own_keys(look.rows[ix].lost), lost_x, y, 88.0, 14.0, DIM_TEXT, small)
     }
-    write(mut v, "The browser, the computer or this page needs the last column.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
+    write(mut v, "The keys in the last column are reserved.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
     // Text is painted before the controls of its container, so all of it comes first.
     placed(mut v, "programs", KEY_SET_X, 34.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
         for i in 1..KEY_SET_NAMES.len() {

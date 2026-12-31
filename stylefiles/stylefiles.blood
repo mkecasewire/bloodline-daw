@@ -63,7 +63,7 @@ priv fn push_send(mut style: Style, send: Send, mut left_out: Vec<str>) {
 /// Trims a style name and bounds its length.
 priv fn clean_name(raw: str) -> str {
     let t = raw.trim()
-    if t.len() <= MAX_NAME { t.clone() } else { t[0..MAX_NAME].clone() }
+    t[0..t.floor_char_boundary(std.num.min(t.len(), MAX_NAME))].trim().clone()
 }
 
 /// Parses a signed decimal integer safely without trapping.
@@ -129,6 +129,18 @@ priv fn xml_unescape(s: str) -> str {
     s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
+// Whether a line begins as only a `.reabank` has it: `//!`, or `Bank`, two numbers and a name. A style may be called Bank too.
+priv fn reabank_like(low: str) -> bool {
+    for raw in low.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("//!") { return true }
+        if line.contains("|") { continue }
+        let words: Vec<str> = [w.clone() for w in line.replace("\t", " ").split(" ") if !w.is_empty()]
+        if words.len() >= 3 && words[0] == "bank" && parse_u7(words[1]).is_some() && parse_u7(words[2]).is_some() { return true }
+    }
+    false
+}
+
 /// Auto-detects format from raw bytes and reads playing styles.
 pub fn read_any(bytes: [u8]) -> Result<Loaded, Error> {
     if bytes.is_empty() { return .Err(.Empty) }
@@ -137,12 +149,13 @@ pub fn read_any(bytes: [u8]) -> Result<Loaded, Error> {
         return read_logic_plist(bytes)
     }
     let text = bytes_to_str(bytes)?
+    if text.starts_with(PLAIN_HEAD) { return read_plain(text) }
     let low = std.text.lower(text)
     if low.contains("<instrumentmap") || low.contains("psoundslot") {
         read_expressionmap(text)
     } else if low.contains("<plist") {
         read_logic_plist(bytes)
-    } else if text.contains("//!") || low.contains("bank ") {
+    } else if reabank_like(low) {
         read_reabank(text)
     } else {
         read_plain(text)

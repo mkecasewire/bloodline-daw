@@ -1,0 +1,181 @@
+/// The face of the plucked strings in its window: the wooden body, the bar or the tine from above, with the places of the hand and of the
+/// pick-up on it. The parts that begin with `wood_` serve the face of the struck bodies too. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const STRINGS_FACE: (f64, f64) = (980.0, 462.0)
+
+/// The colours of a face, each text among them at least 4.5 to 1 on the ground and on a panel.
+@derive(Copy)
+priv struct WoodLook { ground: u32, panel: u32, edge: u32, ink: u32, dim: u32, glow: u32 }
+
+priv const STRINGS_LOOK: WoodLook = WoodLook { ground: 0x1a1411, panel: 0x2a211b, edge: 0x4a3a2e, ink: 0xf3eae0, dim: 0xc6b3a1, glow: 0xffc46b }
+
+priv const LONG_W: f64 = 940.0
+priv const LONG_H: f64 = 250.0
+// Where strings, bars and tines begin and end in the pictures.
+priv const LONG_FROM: f64 = 64.0
+priv const LONG_TO: f64 = 901.0
+
+pub fn draw_strings_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let look = STRINGS_LOOK
+    let (w, h) = STRINGS_FACE
+    let model = std.f64.clamp(m.value_now(x, 0), 0.0, 2.0).to_u32()
+    block(mut v, 0.0, 0.0, w, h, rgb(look.ground))
+    write(mut v, "Strings", 22.0, 13.0, 200.0, 18.0, look.ink, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+    wood_choice(mut v, m, x, look, 0, ["Plucked string", "Struck bar", "Electric piano"], 600.0, 9.0, 360.0)
+    at_place(mut v, 1, 20.0, 44.0) { mut v => v.stack("body", ui.Box { w: px(LONG_W), h: px(LONG_H) }) { mut v =>
+        picture(mut v, "strings-body-5", match model { 0 => 0, 1 => 1 + wood_material(m.travel_now(x, 8)), _ => 4 }, 0.0, 0.0, LONG_W, LONG_H)
+    } }
+    wood_panel(mut v, look, 20.0, 306.0, 560.0, 144.0, if model == 0 { "Hand" } else { "Mallet" })
+    wood_knobs(mut v, m, x, look, [(1, "Hardness"), (2, "Sharpness"), (4, "Brightness"), (5, "Ring"), (10, "Level")], 30.0, 336.0, 108.0, 70.0)
+    wood_panel(mut v, look, 592.0, 306.0, 368.0, 144.0, "Body")
+    wood_knobs(mut v, m, x, look, [(3, "Pluck at"), (7, "Pick-up at"), (8, "Material"), (9, "Body"), (6, "Release")], 596.0, 346.0, 72.0, 44.0)
+    // Above the picture.
+    at_place(mut v, 2, 20.0, 44.0) { mut v => strings_play(mut v, m, x, look, model) }
+}
+
+// What swings, and the two places on it. A drag anywhere moves the hand, a drag of the pick-up moves that.
+priv fn strings_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, model: u32) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let id = x.id
+    let way = LONG_TO - LONG_FROM
+    let (hit, pickup) = (LONG_FROM + way * m.value_now(x, 3), LONG_FROM + way * m.value_now(x, 7))
+    v.stack("play", ui.Box { w: px(LONG_W), h: px(LONG_H), style: over }) { mut v =>
+        v.decorative()
+        v.canvas_static("strings", ui.Size { w: LONG_W.to_f32(), h: LONG_H.to_f32() }, |mut c| { strings_swing(mut c, m, x, look, model, hit) })
+        wood_sheet(mut v, 0.0, 0.0, LONG_W, LONG_H) { mut v =>
+            write(mut v, if model == 0 { "Plucked here" } else { "Struck here" }, std.f64.min(hit + 30.0, LONG_W - 100.0), 12.0, 90.0, 15.0, 0xffffff, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            wood_box(mut v, std.f64.min(hit + 24.0, LONG_W - 106.0), 9.0, 86.0, 21.0, 5.0, rgb(0x120c08).with_alpha(0.82))
+            if model == 0 {
+                // A pick, its tip on the string that it holds.
+                for k in 0..13u64 { let t = k.to_f64() / 12.0; wood_box(mut v, hit - 15.0 + 13.0 * t * t, 36.0 + 3.4 * k.to_f64(), 30.0 - 26.0 * t * t, 5.0, 2.0, rgb(0xb5342c)) }
+            } else { picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, 2) * 7.0).to_u32(), hit - 24.0, 62.0, 48.0, 48.0) }
+        }
+        v.on_input(|move e| {
+            e.rect.w = (way * 0.9).to_f32()
+            e.rect.h = 200.0
+            pointer(m, e, .Handle { id, across: .Some(3), up: .Some(1) })
+        })
+        at_place(mut v, 1, pickup - 21.0, LONG_H - 82.0) { mut v =>
+            v.stack("pickup", ui.Box { w: px(42.0), h: px(76.0) }) { mut v =>
+                v.decorative()
+                wood_box(mut v, 8.0, 0.0, 26.0, 52.0, 6.0, rgb(0x0d0d0f))
+                wood_box(mut v, 10.0, 2.0, 22.0, 48.0, 5.0, rgb(0x2c2d31))
+                for k in 0..3u64 { wood_box(mut v, 17.0, 7.0 + 15.0 * k.to_f64(), 8.0, 8.0, 4.0, rgb(0xd8d6d0)) }
+                wood_box(mut v, 0.0, 56.0, 42.0, 19.0, 5.0, rgb(0x120c08).with_alpha(0.82))
+                write(mut v, "Pick-up", 0.0, 58.0, 42.0, 15.0, 0xffffff, ui.Font.aligned(11.0, 0, .Center))
+            }
+            // It goes to what was closed last, so it stands behind the stack.
+            v.on_input(|move e| {
+                e.rect.w = (way * 0.9).to_f32()
+                pointer(m, e, .Handle { id, across: .Some(7), up: .None })
+            })
+        }
+    }
+}
+
+// Six strings, or the middle bar or tine. At rest the place that is played is pulled aside a little: further if it is played hard, thicker
+// for a softer material, and with more lines beside it the longer it rings. While it sounds, it swings.
+priv fn strings_swing(mut c: ui.canvas.Ctx, m: Model, x: session.Device, look: WoodLook, model: u32, hit: f64) {
+    let level = if x.on { m.wood_level() } else { 0.0 }
+    let (time, hard) = (m.wood_time(), m.travel_now(x, 1))
+    let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
+    let count: u64 = if model == 0 { 6 } else { 1 }
+    let thick = if model == 0 { 3.0 - 1.6 * m.travel_now(x, 8) } else { 3.0 }
+    for i in 0..count {
+        let middle = if model == 0 { LONG_H / 2.0 + 16.0 * (i.to_f64() - 2.5) } else { LONG_H / 2.0 }
+        let mine = model != 0
+        for key in 0..128u64 { if lit[key] && key % 6 == i { mine = true } }
+        let sounding = level >= 0.01
+        let far = if sounding { (if mine { 11.0 } else { 3.0 }) * level } else if model != 0 || i == 1 { 4.0 + 7.0 * hard } else { 0.0 }
+        let ghosts: u64 = if far == 0.0 { 1 } else { 1 + (3.0 * m.travel_now(x, 5)).to_u64() }
+        for g in 0..ghosts {
+            let turn = if sounding { std.f64.cos(38.0 * time + i.to_f64() - 0.5 * g.to_f64()) } else { 1.0 - 0.45 * g.to_f64() }
+            let string: u32 = if model == 0 { if m.travel_now(x, 8) < 0.35 { 0xf3e2c0 } else { 0xe9ecef } } else { look.glow }
+            let st = ui.canvas.StrokeStyle { width: (thick * (1.0 - 0.12 * i.to_f64())).to_f32(), ink: rgb(if sounding && mine { look.glow } else { string }).with_alpha((0.95 / (1.0 + 1.6 * g.to_f64())).to_f32()) }
+            if model == 0 {
+                let peak = ui.canvas.Pt.new(hit.to_f32(), (middle + far * turn).to_f32())
+                c.line(ui.canvas.Pt.new(LONG_FROM.to_f32(), middle.to_f32()), peak, st)
+                c.line(peak, ui.canvas.Pt.new(LONG_W.to_f32(), middle.to_f32()), st)
+            } else { wood_mode(mut c, LONG_FROM, LONG_TO, middle, far * turn, st) }
+        }
+    }
+}
+
+// Parts for both faces
+
+/// How loud the track of the open instrument is, from 0 to 1.
+fn Model.wood_level(m: Model) -> f64 {
+    let .Some(d) = m.dock else { return 0.0 }
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        if tracks[i].id != d.track { continue }
+        let at = 2 + 2 * i
+        if at + 1 >= m.levels.len() { return 0.0 }
+        return std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))
+    }
+    0.0
+}
+
+/// The time that pictures move by, in seconds. It stands still for people who asked for less motion.
+fn Model.wood_time(m: Model) -> f64 { if m.rotor.still { 0.0 } else { (m.clock.now % 1000000000000).to_f64() / 1.0e9 } }
+
+priv fn wood_box(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, radius: f64, colour: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: colour, radius: radius.to_f32() })
+}
+
+/// A place of its own for what is painted, because a container paints nothing any more once something stands in it. No two begin at one point.
+priv fn wood_sheet(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    at_place(mut v, 1000000 + 1000 * x.to_u64() + y.to_u64(), x, y) { mut v => v.stack("sheet", ui.Box { w: px(w), h: px(h) }) { mut v => v.decorative(); body(mut v) } }
+}
+
+priv fn wood_panel(mut v: ui.View<Msg>, look: WoodLook, x: f64, y: f64, w: f64, h: f64, title: str) {
+    wood_sheet(mut v, x, y, w, h) { mut v =>
+        wood_box(mut v, 0.0, 0.0, w, h, 8.0, rgb(look.panel))
+        write(mut v, title, 12.0, 9.0, w - 24.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    }
+}
+
+/// Knobs side by side, `each` pixels apart.
+priv fn wood_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, all: [(u32, str)], left: f64, top: f64, each: f64, size: f64) {
+    for i in 0..all.len() {
+        let (index, name) = all[i]
+        at_place(mut v, 100 + index.to_u64(), left + each * i.to_f64(), top) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", size, each, look.ink) }
+    }
+}
+
+priv fn wood_style(mut v: ui.View<Msg>, look: WoodLook, on: bool, font: ui.Font) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(rgb(if on { look.ink } else { look.panel })), hover_bg: .Some(rgb(if on { look.ink } else { look.edge })), pressed_bg: .Some(rgb(if on { look.ink } else { look.edge }))
+        border_w: 1.0, border: .Some(rgb(if on { look.ink } else { look.edge })), color: .Some(rgb(if on { look.ground } else { look.ink })), radius: 5.0
+        pad: ui.Insets.zero(), font
+    })
+}
+
+/// The choices of a setting side by side, `w` pixels wide together.
+priv fn wood_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, index: u32, words: [str], left: f64, top: f64, w: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let now = m.value_now(x, index)
+    let each = std.f64.floor((w + 4.0) / words.len().to_f64())
+    let id = x.id
+    for i in 0..words.len() {
+        let on = now == p.min + i.to_f64()
+        at_place(mut v, 1000 + 10 * index.to_u64() + i, left + each * i.to_f64(), top) { mut v =>
+            let style = wood_style(mut v, look, on, ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+            v.button_box("press", words[i], px(each - 4.0), px(26.0), style, Msg.Device { msg: .Set { index, value: p.min + i.to_f64() } })
+            v.describe(pressed(on), p.name)
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+        }
+    }
+}
+
+// Which of the three materials is shown: wood, metal or glass.
+priv fn wood_material(at: f64) -> u32 { if at < 0.33 { 0 } else if at < 0.67 { 1 } else { 2 } }
+
+// The way a free bar bends: its ends and its middle go opposite ways, and it stands still at the two cords.
+priv fn wood_mode(mut c: ui.canvas.Ctx, from: f64, to: f64, middle: f64, far: f64, st: ui.canvas.StrokeStyle) {
+    let steps: u64 = 40
+    let bend = [(from + (to - from) * k.to_f64() / steps.to_f64(), middle + far * 1.4 * (std.f64.cos(std.f64.TAU * k.to_f64() / steps.to_f64()) * 0.8 + 0.1)) for k in 0..steps + 1]
+    for k in 0..steps { c.line(ui.canvas.Pt.new(bend[k].0.to_f32(), bend[k].1.to_f32()), ui.canvas.Pt.new(bend[k + 1].0.to_f32(), bend[k + 1].1.to_f32()), st) }
+}

@@ -1,0 +1,217 @@
+namespace synth
+
+/// Renders `frames` stereo samples from `inst` in chunks of up to `MAX_BLOCK`.
+priv fn bg_test_render(mut inst: Instrument, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let l = Vec.filled(frames, 0.0f32)
+    let r = Vec.filled(frames, 0.0f32)
+    let pos = 0u64
+    while pos < frames {
+        let end = std.num.min(frames, pos + MAX_BLOCK)
+        assert inst.render(mut l[pos..end], mut r[pos..end], [], [])
+        pos = end
+    }
+    (l, r)
+}
+
+priv fn bg_test_panic() -> Instrument {
+    assert false
+    bg_test_panic()
+}
+
+/// Measures fundamental frequency by upward zero-crossings with linear interpolation.
+priv fn bg_test_pitch_hz(xs: [f32], rate: f64) -> f64 {
+    let first = -1.0f64
+    let last = -1.0f64
+    let count = 0u64
+    for i in 1..xs.len() {
+        let a = xs[i - 1].to_f64()
+        let b = xs[i].to_f64()
+        if a <= 0.0 && b > 0.0 {
+            let t = (i - 1).to_f64() + (-a) / (b - a)
+            if first < 0.0 { first = t }
+            last = t
+            count += 1
+        }
+    }
+    assert count > 2
+    rate * (count - 1).to_f64() / (last - first)
+}
+
+/// High-frequency energy ratio (first-difference RMS / signal RMS).
+priv fn bg_test_brightness(xs: [f32]) -> f64 {
+    if xs.len() < 2 { return 0.0 }
+    let d2 = 0.0f64
+    let s2 = 0.0f64
+    for i in 1..xs.len() {
+        let d = (xs[i] - xs[i - 1]).to_f64()
+        let v = xs[i].to_f64()
+        d2 += d * d
+        s2 += v * v
+    }
+    if s2 <= 1.0e-12 { 0.0 } else { std.f64.sqrt(d2 / s2) }
+}
+
+priv fn bg_test_rms(xs: [f32]) -> f64 {
+    if xs.len() == 0 { return 0.0 }
+    let s2 = 0.0f64
+    for x in xs {
+        let v = x.to_f64()
+        s2 += v * v
+    }
+    std.f64.sqrt(s2 / xs.len().to_f64())
+}
+
+test "bass guitar lowest and highest notes play within 3 cents" {
+    let rate = 48_000.0f32
+    // Lowest 5-string note: B0 (MIDI 23, ~30.868 Hz)
+    // Lowest 4-string note: E1 (MIDI 28, ~41.203 Hz)
+    // Highest 24-fret G-string note: G4 (MIDI 67, ~391.995 Hz)
+    let cases = [(1.0f64, 23u32), (0.0, 28), (0.0, 67)]
+    for (five, pitch) in cases {
+        let inst = Instrument.new(BASSGUITAR, rate) ?? bg_test_panic()
+        assert inst.set(0, five)
+        assert inst.set(3, 50.0) // warm tone so zero-crossings track fundamental
+        assert inst.set(9, 0.0)  // no fret noise
+        assert inst.note_on(pitch, 0.75)
+        let (l, r) = bg_test_render(mut inst, 24_000)
+        assert l == r
+        let want_hz = 440.0 * std.f64.pow(2.0, (pitch.to_f64() - 69.0) / 12.0)
+        let got_hz = bg_test_pitch_hz(l[4000..24_000], rate.to_f64())
+        let cents = std.f64.abs(1200.0 * std.f64.log2(got_hz / want_hz))
+        assert cents < 3.0
+    }
+}
+
+test "bass guitar four ways of playing differ in their overtones" {
+    let brights = [0.0f64; 4]
+    for style in 0..4u32 {
+        let inst = Instrument.new(BASSGUITAR, 48_000.0) ?? bg_test_panic()
+        assert inst.set(1, style.to_f64())
+        assert inst.set(3, 100.0) // wide open tone
+        assert inst.set(9, 0.0)   // no fret noise
+        assert inst.note_on(33, 0.85) // open A1
+        let (l, _) = bg_test_render(mut inst, 4800)
+        brights[style.to_u64()] = bg_test_brightness(l)
+    }
+    // Fingers < Pick < Slap/Pop in overtone brightness.
+    assert brights[0] < brights[1]
+    assert brights[1] < brights[2]
+    assert brights[2] != brights[3]
+}
+
+test "bass guitar overlapping slide on one string glides smoothly without a click" {
+    let inst = Instrument.new(BASSGUITAR, 48_000.0) ?? bg_test_panic()
+    assert inst.set(7, 1.0)  // Slide
+    assert inst.set(8, 80.0) // 80 ms slide
+    assert inst.set(9, 0.0)  // no fret noise
+    assert inst.note_on(28, 0.8) // E1 on E string
+    let _ = bg_test_render(mut inst, 4096)
+    assert inst.voices() == 1
+    assert inst.note_on(35, 0.8) // B1 on E string (overlapping)
+    assert inst.voices() == 1
+    let (l, r) = bg_test_render(mut inst, 4800)
+    assert l == r
+    let max_step = 0.0f32
+    for i in 1..l.len() {
+        let d = (l[i] - l[i - 1]).abs()
+        if d > max_step { max_step = d }
+        assert std.f32.is_finite(l[i])
+    }
+    assert max_step < 0.25
+}
+
+test "bass guitar palm mute damps sustain shorter" {
+    let open_b = Instrument.new(BASSGUITAR, 48_000.0) ?? bg_test_panic()
+    assert open_b.set(6, 0.0) // no mute
+    assert open_b.set(9, 0.0)
+    assert open_b.note_on(33, 0.8)
+    let _ = bg_test_render(mut open_b, 16_000)
+    let (ol, _) = bg_test_render(mut open_b, 4096)
+
+    let muted = Instrument.new(BASSGUITAR, 48_000.0) ?? bg_test_panic()
+    assert muted.set(6, 95.0) // heavy palm mute
+    assert muted.set(9, 0.0)
+    assert muted.note_on(33, 0.8)
+    let _ = bg_test_render(mut muted, 16_000)
+    let (ml, _) = bg_test_render(mut muted, 4096)
+
+    assert bg_test_rms(ol) > bg_test_rms(ml) * 2.0
+}
+
+test "bass guitar plays chords, key switches, multiple rates and block sizes cleanly" {
+    let inst = Instrument.new(BASSGUITAR, 48_000.0) ?? bg_test_panic()
+    assert inst.set(1, 5.0) // Key switches
+    assert inst.note_on(14, 0.8) // switch to Slap silently
+    assert !inst.active()
+    assert inst.note_on(28, 0.7)
+    assert inst.note_on(33, 0.7)
+    assert inst.note_on(38, 0.7)
+    assert inst.voices() == 3
+    let (cl, cr) = bg_test_render(mut inst, 4096)
+    assert cl == cr
+    assert bg_test_rms(cl) > 0.02
+
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for bs in [1u64, 32, 128, 4096] {
+            let b = Instrument.new(BASSGUITAR, rate) ?? bg_test_panic()
+            b.wheels(1.0, 0.0, 0.0)
+            assert b.note_on(40, 0.7)
+            let l = Vec.filled(bs, 0.0f32)
+            let r = Vec.filled(bs, 0.0f32)
+            assert b.render(mut l, mut r, [], [])
+            for i in 0..bs {
+                assert std.f32.is_finite(l[i])
+                assert std.f32.is_finite(r[i])
+            }
+        }
+    }
+}
+
+test "bass guitar review: striking a released key attacks again and muted releases end" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert i.note_on(28, 0.25)
+    let _ = bg_test_render(mut i, 2048)
+    i.note_off(28)
+    let _ = bg_test_render(mut i, 2880)
+    assert i.set(catalog.BG_PLAY, 2.0) && i.note_on(28, 1.0)
+    let (attack, _) = bg_test_render(mut i, 1024)
+    assert bg_test_rms(attack) > 0.08
+    assert i.set(catalog.BG_LEVEL, 0.0)
+    i.note_off(28)
+    let _ = bg_test_render(mut i, 24000)
+    assert !i.active() && i.set(catalog.BG_LEVEL, 80.0)
+    assert peak(play(mut i, [], 128)) == 0.0
+}
+
+test "bass guitar review: hammer on a ringing E string and let a stolen voice fade" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert i.note_on(28, 0.8)
+    let _ = bg_test_render(mut i, 3000)
+    assert i.note_on(30, 0.8) && i.voices() == 1
+    i.note_off(28)
+    let (hammer, _) = bg_test_render(mut i, 12000)
+    assert (bg_test_pitch_hz(hammer[2000..], 48000.0) - hertz(30.0)).abs() < 0.3
+    let chord = make(BASSGUITAR, 48000.0)
+    for k in 36..52u32 { assert chord.note_on(k, 0.8) }
+    assert chord.voices() == 16
+    let _ = bg_test_render(mut chord, 32)
+    assert chord.note_on(52, 0.8) && chord.voices() == 16
+    assert chord.bass_guitars[0].voices_arr.any({ v => v.active && v.fading })
+    assert chord.set(catalog.BG_LEVEL, 0.0)
+    let _ = bg_test_render(mut chord, 256)
+    assert !chord.bass_guitars[0].voices_arr.any({ v => v.active && v.fading })
+}
+
+test "bass guitar review: restored switches and per-key bends follow the right holder" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert !i.has_styles() && !i.is_switch(14)
+    assert i.set(catalog.BG_PLAY, 5.0) && i.has_styles()
+    assert i.is_switch(12) && i.is_switch(15) && !i.is_switch(16)
+    i.switch_to(14)
+    assert !i.active() && i.note_on(45, 0.8)
+    assert i.bass_guitars[0].voices_arr[0].trans_left == 240
+    assert i.touch(45, true, Finger { bend: -3.0 })
+    assert i.touch(45, false, Finger { bend: 2.0 })
+    let (bent, _) = bg_test_render(mut i, 10000)
+    assert (bg_test_pitch_hz(bent[2000..], 48000.0) - hertz(47.0)).abs() < 0.3
+}

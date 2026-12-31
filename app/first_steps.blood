@@ -69,7 +69,7 @@ priv fn tour_words(key: str) -> str {
         "sound.about" => "Bring in a sound, move it and make it fade"
         "sound.get" => "Drop an audio file on the tracks, or open Sounds on the left for ready ones. To record, press R on an audio track."
         "sound.pick" => "Click a group, such as Drum loops. Then double-click a sound to put it in the song."
-        "sound.arm" => "Press the round Record button when you're ready. If the browser asks, allow the microphone."
+        "sound.arm" => "Press the round Record button when you're ready. If asked, allow the microphone."
         "sound.stop" => "Recording. Press the Record button again to stop."
         "sound.wait" => "Your recording is being put into the song."
         "sound.move" => "Drag your sound by the name at its top to another place. With the keyboard, select it and press {0}."

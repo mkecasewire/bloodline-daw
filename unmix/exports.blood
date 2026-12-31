@@ -1,0 +1,81 @@
+/// A song through the model, piece by piece: `unmix_start` and `unmix_length` say what to give to `unmix_feed`; `unmix_model` hands out
+/// what the model reads; its answer goes to `unmix_apply`; `unmix_read` gives what is finished.
+namespace unmix
+
+/// A job for a mono or stereo song. Zero means refused.
+@export("unmix_open")
+pub fn unmix_open(rate: u32, channels: u32, frames: u32) -> u64 {
+    if channels < 1 || channels > 2 { return 0 }
+    let .Ok(job) = Job.new(rate, channels == 2, frames.to_u64()) else { return 0 }
+    std.hot.box_new<Job>(move job)
+}
+
+/// How many pieces there are in all.
+@export("unmix_pieces")
+pub fn unmix_pieces(h: u64) -> u32 {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.pieces().to_u32()
+}
+
+priv fn asked(h: u64) -> Request {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return Request {} }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.request() ?? Request {}
+}
+
+/// First frame of the song that the next piece needs.
+@export("unmix_start")
+pub fn unmix_start(h: u64) -> u32 { asked(h).start.to_u32() }
+
+/// How many frames it needs, or zero at the end.
+@export("unmix_length")
+pub fn unmix_length(h: u64) -> u32 { asked(h).length.to_u32() }
+
+/// Takes exactly these frames. A mono song has an empty right side.
+@export("unmix_feed")
+pub fn unmix_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.feed(left, right) is .Ok(_)
+}
+
+/// Copies what the model reads: 800 × 128 and 4 × 801 × 1025 numbers.
+@export("unmix_model")
+pub fn unmix_model(h: u64, mut mel: [f32], mut spectrum: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    copy_out(job.mel(), mut mel) && copy_out(job.spectrum(), mut spectrum)
+}
+
+/// Takes the answer of the model, 16 × 801 × 1025 numbers. After false the piece still waits for it.
+@export("unmix_apply")
+pub fn unmix_apply(h: u64, masks: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.apply(masks) is .Ok(_)
+}
+
+/// How many frames of each part the last answer finished. It can be none.
+@export("unmix_ready")
+pub fn unmix_ready(h: u64) -> u32 {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move job) }
+    job.part(0, 0).len().to_u32()
+}
+
+/// Copies them for one side of a part: drums, bass, voice or the rest.
+@export("unmix_read")
+pub fn unmix_read(h: u64, part: u32, side: u32, mut out: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    copy_out(job.part(part.to_u64(), side.to_u64()), mut out)
+}
+
+/// Frees the job, at any time.
+@export("unmix_close")
+pub fn unmix_close(h: u64) -> bool { std.hot.try_box_drop<Job>(h) }
+
+priv fn copy_out(data: [f32], mut out: [f32]) -> bool {
+    !data.is_empty() && out.len() >= data.len() && std.slice.copy_from(mut out, data) == data.len()
+}

@@ -188,3 +188,40 @@ test "damaged and empty files return errors without trapping" {
     assert read_reabank("Bank 0 0 Empty\n") is .Err(.Empty)
     assert read_plain("# only comments\n") is .Err(.Empty)
 }
+
+test "plain names come back whole, and a style called Bank is no REAPER bank" {
+    let names: [str; 8] = ["#1", "Long | soft", "100%", "%7C", "%2523", "Bank 1 2 Long", "//! n=x", "<plist"]
+    let styles = [Style { name: n.clone(), sends: [.Program { number: 1 }] } for n in names]
+    let .Ok(loaded) = read_any(std.bytes.of_str(write_plain(styles))) else { assert false; return }
+    assert loaded.styles == styles
+    // Written by hand, without the first line that ours have.
+    let .Ok(hand) = read_any(std.bytes.of_str("Bank A | key 24 100\nLong 50%\n")) else { assert false; return }
+    assert hand.styles[0] == Style { name: "Bank A", sends: [.Key { pitch: 24, velocity: 100, hold: false }] } && hand.styles[1].name == "Long 50%"
+    let .Ok(bank) = read_any(std.bytes.of_str("Bank 0 1 Strings\n1\tLong Bow\n2 \tPizz\n")) else { assert false; return }
+    assert bank.styles == [Style { name: "Long Bow", sends: [.Program { number: 1 }] }, Style { name: "Pizz", sends: [.Program { number: 2 }] }]
+    // A long name is cut between two letters.
+    assert clean_name("é".repeat(MAX_NAME)).len() <= MAX_NAME
+}
+
+test "a binary plist with a long name and more than fourteen articulations is read whole" {
+    // 0: { 1("Articulations") -> 2(array of 16 times 3) }, 3: { 4("Name") -> 5(a name of 16 letters) }
+    let buf: Vec<u8> = [98u8, 112, 108, 105, 115, 116, 48, 48]
+    let offsets: Vec<u8> = []
+    offsets.push(buf.len().to_u8()); buf.push(0xd1u8); buf.push(1); buf.push(2)
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Articulations")
+    offsets.push(buf.len().to_u8()); buf.push(0xafu8); buf.push(0x10u8); buf.push(16)
+    for _ in 0..16 { buf.push(3u8) }
+    offsets.push(buf.len().to_u8()); buf.push(0xd1u8); buf.push(4); buf.push(5)
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Name")
+    offsets.push(buf.len().to_u8()); buf.push(0x5fu8); buf.push(0x10u8); buf.push(16)
+    for b in std.bytes.of_str("Long and quiet 1") { buf.push(b) }
+    let table_at = buf.len().to_u8()
+    for o in offsets { buf.push(o) }
+    for _ in 0..6 { buf.push(0u8) }
+    buf.push(1u8); buf.push(1u8)
+    for _ in 0..7 { buf.push(0u8) }; buf.push(6u8)
+    for _ in 0..8 { buf.push(0u8) }
+    for _ in 0..7 { buf.push(0u8) }; buf.push(table_at)
+    let .Ok(loaded) = read_logic_plist(buf.view_of()) else { assert false; return }
+    assert loaded.styles.len() == 16 && loaded.styles.view_of().all({ s => s.name == "Long and quiet 1" })
+}

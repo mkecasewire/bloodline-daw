@@ -230,7 +230,9 @@ priv fn bp_read_int_len(bytes: [u8], marker: u8, mut at: u64) -> u64 fails { Err
     if (next & 0xf0) != 0x10 { fail .Damaged }
     let sz = 1u64 << (next & 0x0f).to_u64()
     if sz > 8 { fail .Limit }
-    bp_read_be(bytes, at, sz)?
+    let n = bp_read_be(bytes, at, sz)?
+    at += sz
+    n
 }
 
 priv fn bp_decode(bytes: [u8], offsets: [u64], ref_size: u64, index: u64, depth: u64) -> PlistVal fails { Error } {
