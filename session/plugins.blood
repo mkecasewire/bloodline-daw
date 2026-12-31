@@ -55,6 +55,7 @@ priv struct Render {
     // The clip of a launcher cell that this is one cycle of, 0 for the sound of the track. It is `ready` once it has gone
     // through the plugins.
     cell: u32 = 0
+    bpm: f64 = 0.0
     ready: bool = true
 }
 
@@ -62,6 +63,10 @@ priv struct Render {
 priv struct CellRow {
     cell: u32
     track: u32
+    bpm: f64
+    preferred: bool
+    playing: bool
+    stretching: bool
     // The length of one cycle.
     seconds: f64
     once: bool
@@ -194,7 +199,7 @@ pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64
 }
 
 priv fn keep_render(mut s: Session, new: Render) {
-    let next = [r for r in s.renders if r.device != new.device || r.cell != new.cell]
+    let next = [r for r in s.renders if r.device != new.device || r.cell != new.cell || r.bpm != new.bpm]
     if new.seconds > 0.0 { next.push(new) }
     if next.len() == s.renders.len() && s.renders.contains(new) { return }
     if new.seconds == 0.0 && next.len() == s.renders.len() { return }
@@ -207,12 +212,19 @@ priv fn keep_render(mut s: Session, new: Render) {
 /// `cell` is the id of its clip. Until it is `ready` the plugins are not in it. With 0 seconds there is no such sound any
 /// more. False for another cell or device, or a number out of range.
 pub fn Session.set_cell_render(mut s: Session, cell: u32, device: u32, sample: u32, seconds: f64, ready: bool) -> bool {
+    let bpm = s.p.bpm.start()
+    s.set_cycle(cell, device, sample, seconds, ready, bpm)
+}
+
+/// Keeps the cycles of a plugin at different tempos apart.
+pub fn Session.set_cycle(mut s: Session, cell: u32, device: u32, sample: u32, seconds: f64, ready: bool, bpm: f64) -> bool {
+    if !within(bpm, MIN_BPM, MAX_BPM) { return false }
     let .Some(c) = s.cell_of(cell) else { return false }
     let known = if s.track(c.track) is .Some(t) { track_devices(t).any({ d => d.id == device && d.plugin.is_some() }) } else { false }
     if !known || !within(seconds, 0.0, 1000000.0) || (seconds > 0.0 && sample < FIRST_RENDER) { return false }
     // Those of cells that are gone go too.
     if s.renders.view_of().any({ r => r.cell != 0 && s.cell_of(r.cell).is_none() }) { s.renders = [r for r in s.renders if r.cell == 0 || s.cell_of(r.cell).is_some()] }
-    keep_render(mut s, Render { device, sample, seconds, cell, ready })
+    keep_render(mut s, Render { device, sample, seconds, cell, ready, bpm })
     true
 }
 
@@ -222,18 +234,26 @@ pub fn Session.plugin_cells(s: Session) -> str {
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
         if last_plugin(s.p, c.track).is_none() { continue }
-        let sound = if cell_render(s.p, s.renders, c) is .Some(r) { r.sample } else { 0u32 }
-        let moves: Vec<MoveRow> = []
-        let notes = as_clip(x)
-        if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
-            for param in 0..TURNS {
-                let turns = placed_turns(s.lists[k].wheels.curve(param), notes, s.p.bpm)
-                if turns.is_empty() { continue }
-                let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
-                moves.push(wheel_moves(param, curves, x.seconds(s.p.bpm), s.p.bpm))
+        let playing = if s.pace > 0.0 { s.pace } else { s.p.bpm.start() }
+        let row = row_tempo(s.p, c.row)
+        let preferred = if row > 0.0 { row } else { playing }
+        for bpm in plugin_paces(s.p, c, s.pace) {
+            let tempo = Tempo.steady(bpm)
+            // Wait for the pitch-preserving stretch before feeding a recording to the plugin.
+            let stretching = if cell_need(s.lists, x, tempo) is .Some(need) { !s.stretches.view_of().any({ y => y.frames > 0 && serves(s.samples, y, need, clip_of(x, c.track, 0.0)) }) } else { false }
+            let sound = if cell_render(s.p, s.renders, c, bpm) is .Some(r) { r.sample } else { 0u32 }
+            let moves: Vec<MoveRow> = []
+            let notes = as_clip(x)
+            if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
+                for param in 0..TURNS {
+                    let turns = placed_turns(s.lists[k].wheels.curve(param), notes, tempo)
+                    if turns.is_empty() { continue }
+                    let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
+                    moves.push(wheel_moves(param, curves, x.seconds(tempo), tempo))
+                }
             }
+            rows.push(CellRow { cell: x.id, track: c.track, seconds: x.seconds(tempo), once: x.once, moves, sound, bpm, stretching, preferred: bpm == preferred, playing: bpm == playing })
         }
-        rows.push(CellRow { cell: x.id, track: c.track, seconds: x.seconds(s.p.bpm), once: x.once, moves, sound })
     }
     std.json.encode(rows)
 }
@@ -241,7 +261,9 @@ pub fn Session.plugin_cells(s: Session) -> str {
 /// Whether a cell, by the id of its clip, still lacks the plugins of its track.
 pub fn Session.cell_waits(s: Session, cell: u32) -> bool {
     let .Some(c) = s.cell_of(cell) else { return false }
-    last_plugin(s.p, c.track).is_some() && !(cell_render(s.p, s.renders, c) is .Some(r) && r.ready)
+    let row = row_tempo(s.p, c.row)
+    let bpm = if s.pace > 0.0 { s.pace } else if row > 0.0 { row } else { s.p.bpm.start() }
+    last_plugin(s.p, c.track).is_some() && !(cell_render(s.p, s.renders, c, bpm) is .Some(r) && r.ready)
 }
 
 // The last plugin in use on an ordinary track.
@@ -253,17 +275,23 @@ priv fn last_plugin(p: Project, track: u32) -> Option<u32> {
 }
 
 // The sound that a cell plays instead of its audio or notes. One of another length no longer fits.
-priv fn cell_render(p: Project, renders: Vec<Render>, c: Cell) -> Option<Render> {
+priv fn cell_render(p: Project, renders: Vec<Render>, c: Cell, bpm: f64) -> Option<Render> {
     let .Some(x) = c.clip else { return .None }
     if !renders.view_of().any({ r => r.cell == x.id }) { return .None }
     let .Some(last) = last_plugin(p, c.track) else { return .None }
-    for r in renders { if r.cell == x.id && r.device == last && std.f64.abs(r.seconds - x.seconds(p.bpm)) < 0.000001 { return .Some(r) } }
+    for r in renders { if r.cell == x.id && r.device == last && r.bpm == bpm && std.f64.abs(r.seconds - x.seconds(Tempo.steady(bpm))) < 0.000001 { return .Some(r) } }
     .None
 }
 
 /// Writes the plan of what goes into a plugin for a cell, by the id of its clip: like `plugin_input`, but with the cell
 /// alone, twice in a row if it repeats, and without automation, which belongs to the song.
 pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) -> u64 {
+    s.cycle_input(cell, device, s.p.bpm.start(), mut out)
+}
+
+/// The plan for one of the tempos reported by plugin_cells.
+pub fn Session.cycle_input(s: Session, cell: u32, device: u32, bpm: f64, mut out: [f64]) -> u64 {
+    if !within(bpm, MIN_BPM, MAX_BPM) { return 0 }
     let .Some(c) = s.cell_of(cell) else { return 0 }
     let .Some(x) = c.clip else { return 0 }
     let .Some(t) = s.track(c.track) else { return 0 }
@@ -272,20 +300,19 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     if !runs(chain[at]) { return 0 }
     let (from, after) = plugin_before(chain, at)
     let alone = empty_project()
-    // It is made once, for the tempo that the song begins with.
-    alone.bpm = Tempo.steady(s.p.bpm.start())
+    alone.bpm = Tempo.steady(bpm)
     alone.tuning = s.p.tuning.clone()
     alone.key = s.p.key
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
         alone.tracks = [plain_track(FIRST_RENDER, TRACK, move effects)]
-        let seconds = x.seconds(s.p.bpm) * rounds.to_f64() + RENDER_TAIL_S
+        let seconds = x.seconds(alone.bpm) * rounds.to_f64() + RENDER_TAIL_S
         return write_plan(alone, s.samples, s.lists, s.curves, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, 0.0, false, mut out)
     }
     alone.tracks = [plain_track(c.track, TRACK, move effects)]
     for k in 0..rounds {
-        alone.clips.push(clip_of(x, c.track, x.beats(s.p.bpm) * k.to_f64()))
+        alone.clips.push(clip_of(x, c.track, x.beats(alone.bpm) * k.to_f64()))
     }
     write_plan(alone, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
 }

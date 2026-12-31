@@ -1,0 +1,151 @@
+namespace advice
+
+priv fn clash_spec_with(band: u64, level_db: f32) -> [f32; 31] {
+    let s = [meter.FLOOR_DB; 31]
+    if band < meter.SPECTRUM_BANDS { s[band] = level_db }
+    s
+}
+
+test "clashes clean mix returns empty for separated bands, alternating time, or hard pan" {
+    // Non-overlapping bands at the same time and center pan.
+    let low = new_clash_track(1)
+    let high = new_clash_track(2)
+    let s_low = clash_spec_with(5, -12.0)
+    let s_high = clash_spec_with(20, -12.0)
+    for w in 0..4u64 {
+        let t = w.to_f64() * 0.5
+        low.add_window(t, 0.5, s_low, 0.0)
+        high.add_window(t, 0.5, s_high, 0.0)
+    }
+    assert find_clashes([low, high], 5).is_empty()
+
+    // Same band, alternating in time.
+    let first_t = new_clash_track(1)
+    let second_t = new_clash_track(2)
+    for w in 0..4u64 {
+        let t = w.to_f64() * 0.5
+        if w % 2 == 0 { first_t.add_window(t, 0.5, s_low, 0.0) }
+        else { second_t.add_window(t, 0.5, s_low, 0.0) }
+    }
+    assert find_clashes([first_t, second_t], 5).is_empty()
+
+    // Same band, same time, hard-panned far apart.
+    let left_t = new_clash_track(1)
+    let right_t = new_clash_track(2)
+    for w in 0..4u64 {
+        let t = w.to_f64() * 0.5
+        left_t.add_window(t, 0.5, s_low, -0.5)
+        right_t.add_window(t, 0.5, s_low, 0.5)
+    }
+    assert find_clashes([left_t, right_t], 5).is_empty()
+}
+
+test "clashes detects known low-end clash in 50 to 90 Hz range" {
+    let bass = new_clash_track(2)
+    let kick = new_clash_track(1)
+    let s = clash_spec_with(5, -10.0)
+    s[6] = -12.0
+    for w in 0..6u64 {
+        let t = 10.0 + w.to_f64() * 0.5
+        bass.add_window(t, 0.5, s, 0.0)
+        kick.add_window(t, 0.5, s, 0.05)
+    }
+    let found = find_clashes([bass, kick], 5)
+    assert found.len() == 1
+    let c = found[0]
+    assert c.first == 1 && c.second == 2
+    assert c.low_hz >= 45 && c.low_hz <= 65
+    assert c.high_hz >= 80 && c.high_hz <= 105
+    assert c.at_s == 10.0 && c.len_s == 3.0
+    assert c.score > 0.0 && c.pan_gap < 0.1
+}
+
+test "clashes detects known mid-range clash around 800 Hz" {
+    let vocal = new_clash_track(3)
+    let guitar = new_clash_track(4)
+    let s = clash_spec_with(16, -14.0)
+    for w in 0..4u64 {
+        let t = 4.0 + w.to_f64() * 0.5
+        vocal.add_window(t, 0.5, s, 0.0)
+        guitar.add_window(t, 0.5, s, 0.1)
+    }
+    let found = find_clashes([vocal, guitar], 5)
+    assert found.len() == 1
+    assert found[0].low_hz >= 650 && found[0].low_hz <= 760
+    assert found[0].high_hz >= 840 && found[0].high_hz <= 960
+    assert found[0].score > 0.0
+}
+
+test "clashes ranks worst five pairs in descending severity" {
+    let tracks: Vec<ClashTrack> = []
+    let bands: [u64; 6] = [4, 7, 10, 14, 18, 22]
+    let levels: [f32; 6] = [-26.0, -22.0, -18.0, -14.0, -10.0, -6.0]
+    for p in 0..6u64 {
+        let a = new_clash_track((p * 2 + 1).to_u32())
+        let b = new_clash_track((p * 2 + 2).to_u32())
+        let s = clash_spec_with(bands[p], levels[p])
+        for w in 0..4u64 {
+            let t = w.to_f64() * 0.5
+            a.add_window(t, 0.5, s, 0.0)
+            b.add_window(t, 0.5, s, 0.0)
+        }
+        tracks.push(move a)
+        tracks.push(move b)
+    }
+    let found = find_clashes(tracks, 5)
+    assert found.len() == 5
+    for i in 1..found.len() {
+        assert found[i - 1].score >= found[i].score
+    }
+    // Loudest pair (11, 12) must be first.
+    assert found[0].first == 11 && found[0].second == 12
+}
+
+test "clashes score drops measurably with stereo pan separation or EQ cut" {
+    let a = new_clash_track(1)
+    let b = new_clash_track(2)
+    let s = clash_spec_with(16, -12.0)
+    for w in 0..4u64 {
+        let t = w.to_f64() * 0.5
+        a.add_window(t, 0.5, s, 0.0)
+        b.add_window(t, 0.5, s, 0.0)
+    }
+    let before = find_clashes([a.clone(), b], 5)
+    assert before.len() == 1
+    let base_score = before[0].score
+
+    // Pan track B right by 0.4.
+    let b_panned = new_clash_track(2)
+    for w in 0..4u64 { b_panned.add_window(w.to_f64() * 0.5, 0.5, s, 0.4) }
+    let after_pan = find_clashes([a.clone(), b_panned], 5)
+    assert after_pan.len() == 1 && after_pan[0].score < base_score * 0.6
+
+    // Cut the band on track B by 12 dB.
+    let s_cut = clash_spec_with(16, -24.0)
+    let b_cut = new_clash_track(2)
+    for w in 0..4u64 { b_cut.add_window(w.to_f64() * 0.5, 0.5, s_cut, 0.0) }
+    let after_cut = find_clashes([a, b_cut], 5)
+    assert after_cut.len() == 1 && after_cut[0].score < base_score * 0.5
+}
+
+test "clashes handles 40 tracks cleanly and encodes valid JSON" {
+    let tracks: Vec<ClashTrack> = []
+    for i in 0..40u64 {
+        let tr = new_clash_track((i + 1).to_u32())
+        let band = (i % 10) * 2 + 2
+        let s = clash_spec_with(band, -16.0 + (i % 4).to_f32() * 2.0)
+        for w in 0..8u64 {
+            tr.add_window(w.to_f64() * 0.5, 0.5, s, ((i % 3).to_f64() - 1.0) * 0.2)
+        }
+        tracks.push(move tr)
+    }
+    let found = find_clashes(tracks, 5)
+    assert found.len() == 5
+    for c in found {
+        assert c.score.is_finite() && c.score > 0.0
+        assert c.low_hz > 0 && c.high_hz >= c.low_hz
+        assert c.first < c.second
+    }
+    let json = clashes_json(found)
+    assert json.starts_with("[{\"a\":") && json.ends_with("}]")
+}

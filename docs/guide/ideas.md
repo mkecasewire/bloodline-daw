@@ -7,6 +7,8 @@
 Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
+![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
+
 1. Choose a **Style**. The second column includes a short samba pulse, swung and broken beats, Highlife and seven beats to a bar. Watch for the time signature beside the name. Choose a key and a scale, such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
 3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.

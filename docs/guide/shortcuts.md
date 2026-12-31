@@ -6,13 +6,15 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 and **Option** for Alt. Finish typing or click outside the file filter first.
 Some keys change with the panel or control you're using.
 
+![The question mark between Mixer and the gear opens the shortcut list.](shortcuts.png)
+
 ## Change the keys
 
 Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" with **Ctrl+K**.
 
 1. Type part of a command's name, or the keys you want to look up.
 2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
-3. If another command has those keys, the page names it. **Use here instead** takes them from it.
+3. If another command has those keys, the page names it. Click **Use … here instead** to move them, or **Leave it** to cancel.
 
 **Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of

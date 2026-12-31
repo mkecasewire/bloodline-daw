@@ -7,6 +7,8 @@ part makes the others hard to hear.
 
 ## Balance the tracks
 
+![Drag the volume slider to the right of the piano button on the Drums track.](mixing.png)
+
 In the arrangement, drag the long slider under a track name to change its volume.
 At **0.0 dB** the level stays the same. All the way left is **Off**.
 The short slider pans the sound between speakers. **C** is centre.
@@ -132,6 +134,29 @@ to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a 
 While you play, the old room continues until the next one is ready. Longer recordings take
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
+
+## Pick a response
+
+- **Wood Cabin** gives a close guitar a little warmth.
+- **Tile Bath** lets a handclap bounce off hard walls.
+- **Curtain Booth** gives a spoken voice a space without a long ring.
+- **Stairway** sends footsteps up a tall shaft.
+- **Church** lets a choir hang in the air between phrases.
+- **Small Hall** brings a string quartet together.
+- **Middle Hall** places a band a few rows away.
+- **Grand Hall** gives an orchestra space for a big ending.
+- **Pine Forest** scatters a shout among faraway trees.
+- **Rail Tunnel** sends a drum hit far down the tracks.
+- **Bright Plate** adds shine to a lead vocal.
+- **Dark Plate** gives a sharp snare more body.
+- **Short Spring** adds a quick splash to picked notes.
+- **Long Spring** makes slow guitar chords ripple into each other.
+- **Gated Kit** gives drums a big tail that stops short.
+- **Reverse** swells up after a hit, so place the hit ahead of the beat.
+- **Table Radio** puts a voice through a small boxy speaker.
+- **Telephone** narrows a reply to the sound of a call.
+- **Brick Cellar** makes a bass drum rumble under a band.
+- **Glass Atrium** makes bells sparkle high overhead.
 
 ## Let the kick duck the bass (sidechain)
 
@@ -705,6 +730,16 @@ red bar marks where both are loud, and the text names the frequencies. Turn one 
 gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
 and another song starts in stereo.
 
+## Find clashes
+
+Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
+lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
+
+Press **Listen** to hear the two tracks from the start of the clash. Stop or close the panel to restore your solos.
+**Ducker** uses the first track to turn down the second. **Dynamic EQ** reduces the band they share.
+You can also try **EQ cut**,
+**Pan apart** or **Up an octave**. Undo takes back one change at a time. After each change, Bloodline measures again and reports whether it helped.
+
 ## Check the mix
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
@@ -714,12 +749,29 @@ that gets lost in mono. Each line says what you can try.
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
 
+## Compare with a finished song
+
+Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
+Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
+The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.
+
+- Choose **Bass**, **Middle** or **Highs** to hear the same part of the sound on both sides.
+  **Full sound** brings back the other frequencies.
+- While listening to the reference, press **Mark start**, then **Mark end**. Turn on **Loop marks**
+  to repeat that passage. The marks stay with the reference in this browser.
+- **Match a song…** uses the whole reference as the goal for the settings below.
+- **End comparison** returns to the unfiltered mix. **Remove** forgets the selected reference.
+
+Only one reference is decoded at a time. The files and marks stay out of the project. Switching and
+filtering change only what you hear. Recordings and exports never contain the reference.
+
 ## Match a song
 
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
-computer. The song file is only measured on your computer and is never stored or added to
-the project. Choose an **Amount** and press **Start** to see what differs in plain words
+computer. A file opened directly in **Match a song…** is only measured on your computer.
+It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
 and the suggested settings for an equaliser, a compressor and a limiter.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.

@@ -1,0 +1,290 @@
+/// "Tidy a voice…" of one audio clip: pops, breaths and mouth clicks are marked on its picture and turned down.
+/// `web/voice-worker.js` does the work with `voice.wasm`.
+namespace app
+
+/// One place that was found, in seconds of the clip.
+@derive(Copy)
+pub struct VoiceMark {
+    /// 0 a pop, 1 a breath, 2 a click.
+    kind: u64
+    from: f64
+    to: f64
+    /// The person wants it as it is.
+    kept: bool = false
+}
+
+/// What the panel holds. It belongs to the window: neither saved nor undone.
+pub struct VoicePanel {
+    /// How far pops, breaths and clicks go down, in dB. `MOST_VOICE` takes them out.
+    downs: Vec<f64> = [24.0, 12.0, 30.0]
+    marks: Vec<VoiceMark> = []
+    /// Music or noise under the voice may have misled it.
+    unsure: bool = false
+    /// The slider in hand.
+    held: Option<u64> = .None
+    /// The part in view: from which second of the clip, and how many.
+    left: f64 = 0.0
+    span: f64 = 1.0
+}
+
+/// What the panel and its menu entry ask for. Kinds are numbered as in `VoiceMark`.
+@derive(Copy)
+pub enum VoiceMsg {
+    Open
+    Slide { kind: u64, at: f64 }
+    LetGo
+    Nudge { kind: u64, up: bool }
+    /// Leaves the marks of a kind from `first` to `last` alone, or turns them down again if all of them are.
+    Keep { kind: u64, first: u64, last: u64 }
+    Zoom { closer: bool }
+    Go { later: bool }
+}
+
+priv const MOST_VOICE: f64 = 60.0
+priv const VOICE_W: f64 = 640.0
+priv const VOICE_WAVE_H: f64 = 64.0
+priv const VOICE_LANE_H: f64 = 20.0
+// The least width of a place to click.
+priv const VOICE_SPOT: f64 = 18.0
+priv const VOICE_GUTTER: f64 = 78.0
+// Seconds in view at the closest.
+priv const VOICE_CLOSEST: f64 = 1.0
+priv const VOICE_KINDS: [(str, str); 3] = [("Pops", "Pop"), ("Breaths", "Breath"), ("Clicks", "Click")]
+
+priv fn on_voice(mut m: Model, msg: VoiceMsg) {
+    if msg is .Open {
+        if m.drag.is_some() { return }
+        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        let .Some(c) = m.song.clip(m.picked[0]) else { return }
+        let dur = c.dur
+        cancel_tool(mut m)
+        m.voice = VoicePanel { downs: m.voice.downs.clone(), span: dur }
+        run_voice(mut m)
+        return
+    }
+    if !(m.menu is .Voice) || !tool_valid(m) || m.tool.applying { return }
+    match msg {
+        .Open => ()
+        .Slide { kind, at } => if kind < 3 {
+            m.voice.held = .Some(kind)
+            m.voice.downs[kind] = std.f64.round(std.f64.clamp(at, 0.0, 1.0) * MOST_VOICE)
+        }
+        // The work starts again once the slider is let go, not on the way.
+        .LetGo => if m.voice.held.is_some() { run_voice(mut m) }
+        .Nudge { kind, up } => if kind < 3 {
+            let old = m.voice.downs[kind]
+            m.voice.downs[kind] = std.f64.clamp(old + if up { 1.0 } else { -1.0 }, 0.0, MOST_VOICE)
+            if m.voice.downs[kind] != old { run_voice(mut m) }
+        }
+        .Keep { kind, first, last } => if first <= last && last < m.voice.marks.len() {
+            let keep = m.voice.marks[first..last + 1].any({ k => k.kind == kind && !k.kept })
+            for i in first..last + 1 { if m.voice.marks[i].kind == kind { m.voice.marks[i].kept = keep } }
+            run_voice(mut m)
+        }
+        .Zoom { closer } => {
+            let middle = m.voice.left + m.voice.span / 2.0
+            show_voice(mut m, middle, m.voice.span * if closer { 0.5 } else { 2.0 })
+        }
+        .Go { later } => {
+            let half = if later { 0.5 } else { -0.5 }
+            show_voice(mut m, m.voice.left + (0.5 + half) * m.voice.span, m.voice.span)
+        }
+    }
+    m.stale = true
+}
+
+// Before and After play what is in view, so another view starts the work again.
+priv fn show_voice(mut m: Model, middle: f64, span: f64) {
+    let dur = m.tool.dur
+    let (left, wide) = (m.voice.left, m.voice.span)
+    m.voice.span = std.f64.clamp(span, std.f64.min(VOICE_CLOSEST, dur), dur)
+    m.voice.left = std.f64.clamp(middle - m.voice.span / 2.0, 0.0, dur - m.voice.span)
+    if m.voice.left != left || m.voice.span != wide { run_voice(mut m) }
+}
+
+priv fn run_voice(mut m: Model) {
+    m.voice.held = .None
+    m.notice = ""
+    let p = m.voice
+    let marks = p.marks.view_of()
+    if !marks.is_empty() && !marks.any({ k => !k.kept && p.downs[k.kind] > 0.0 }) {
+        // Nothing would change, so there is nothing to hear or to apply.
+        rest_paint(mut m)
+        return
+    }
+    let gains = std.text.join(["${if db >= MOST_VOICE { 0.0 } else { std.f64.pow(10.0, -db / 20.0) }}" for db in p.downs], ",")
+    let leave = std.text.join(["$i" for i in 0..marks.len() if marks[i].kept], ",")
+    let settings = "{\"name\":\"Voice tidied up\",\"hear\":[${p.left},${p.left + p.span}],\"gains\":[$gains],\"leave\":[$leave]}"
+    // The panel stays open, so starting the work must not count as closing it.
+    m.tool.clip = 0
+    start_tool(mut m, .Voice, "voice", settings)
+    m.tool.w = std.f64.min(VOICE_W, m.w - 16.0)
+}
+
+/// Takes what was found: 1 if it may be wrong, else 0, then for each mark its kind (0 pop, 1 breath, 2 click) and its first and
+/// last second in the clip. False, changing nothing, unless the panel is open on this clip and every number makes sense.
+@export("app_voice_found")
+pub fn app_voice_found(handle: u64, clip: u32, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_voice_found(mut s.model, clip, words)
+}
+
+priv fn take_voice_found(mut m: Model, clip: u32, words: [f64]) -> bool {
+    if !(m.menu is .Voice) || !tool_valid(m) || m.tool.clip != clip || m.tool.request.is_empty() { return false }
+    if words.len() < 4 || words.len() % 3 != 1 || !(words[0] == 0.0 || words[0] == 1.0) { return false }
+    let marks: Vec<VoiceMark> = []
+    let old = m.voice.marks.view_of()
+    let same = old.len() == (words.len() - 1) / 3
+    for i in 0..words.len() / 3 {
+        let (what, from, to) = (words[1 + 3 * i], words[2 + 3 * i], words[3 + 3 * i])
+        if !(what == 0.0 || what == 1.0 || what == 2.0) || !(from >= 0.0 && from <= to && to <= m.tool.dur + 0.1) { return false }
+        // The same clip gives the same marks, so what was left alone stays so.
+        marks.push(VoiceMark { kind: what.to_u64(), from, to, kept: same && old[i].kept })
+    }
+    m.voice.marks = move marks
+    m.voice.unsure = words[0] == 1.0
+    m.stale = true
+    true
+}
+
+// Drawing
+
+priv fn voice_ask(msg: VoiceMsg) -> Msg { Msg.Voice { msg } }
+
+priv fn voice_panel(mut v: ui.View<Msg>, m: Model) {
+    let p = m.voice
+    let ready = !m.tool.request.is_empty() && m.tool.progress == 1.0 && !m.tool.applying
+    tool_panel(mut v, m, "Tidy a voice", VOICE_WAVE_H + 3.0 * VOICE_LANE_H + 153.0) { mut v =>
+        voice_picture(mut v, m)
+        v.row("view", ui.Box { h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
+            voice_button(mut v, "Earlier", "\u{2190}", p.left > 0.0, .Go { later: false })
+            voice_button(mut v, "Later", "\u{2192}", p.left + p.span < m.tool.dur - 0.001, .Go { later: true })
+            voice_button(mut v, "See more time", "\u{2212}", p.span < m.tool.dur, .Zoom { closer: false })
+            voice_button(mut v, "See time closer", "+", p.span > VOICE_CLOSEST, .Zoom { closer: true })
+            line(mut v, "seconds", "${short_number(p.left, 1)} to ${short_number(p.left + p.span, 1)} s. Before and After play this part.", 11.0, 0, DIM_TEXT)
+        }
+        for kind in 0..3u64 { v.row_ix(kind, ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v => voice_slider(mut v, m, kind) } }
+        let hint = if p.marks.is_empty() { "Pops, breaths and mouth clicks are looked for." }
+            else if p.unsure { "There is hardly a quiet moment here. With music or noise under the voice, these marks may be wrong." }
+            else { "Click a mark to leave it alone. Listen before you apply: a mark can be wrong." }
+        line(mut v, "hint", hint, 11.0, 0, if p.unsure { RED } else { DIM_TEXT })
+        button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 24.0, false, Msg.Tool { action: .Removed })
+        if !ready { v.describe(ui.DISABLED, "") }
+    }
+}
+
+priv fn voice_button(mut v: ui.View<Msg>, name: str, sign: str, on: bool, msg: VoiceMsg) {
+    v.stack(name, ui.Box { w: px(26.0), h: px(24.0) }) { mut v =>
+        let look: Look = if on { .Plain } else { .Off }
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, voice_ask(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(12.0, 0, .Center) })
+        v.text_box("sign", sign, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+// The clip with a row for each kind below it. A mark that goes down is a full bar, one that is left alone a thin line.
+priv fn voice_picture(mut v: ui.View<Msg>, m: Model) {
+    let .Some(clip) = m.song.clip(m.tool.clip) else { return }
+    let p = m.voice
+    let marks = p.marks.view_of()
+    let w = std.f64.floor(m.tool.w - 32.0 - VOICE_GUTTER)
+    let h = VOICE_WAVE_H + 3.0 * VOICE_LANE_H
+    let zoom = w / p.span
+    let seen = [i for i in 0..marks.len() if marks[i].to >= p.left && marks[i].from <= p.left + p.span]
+    v.stack("picture", ui.Box { w: .Fill, h: px(h) }) { mut v =>
+        v.stack("painted", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, VOICE_GUTTER, 0.0, w, h, rgb(TROUGH))
+            for i in seen {
+                let kept = marks[i].kept || p.downs[marks[i].kind] == 0.0
+                let from = std.f64.max(0.0, (marks[i].from - p.left) * zoom)
+                let to = std.f64.min(w, (marks[i].to - p.left) * zoom)
+                if !kept { block(mut v, VOICE_GUTTER + from, 0.0, std.f64.max(1.0, to - from), VOICE_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
+                let lane = VOICE_WAVE_H + marks[i].kind.to_f64() * VOICE_LANE_H
+                let (bar, at) = (std.f64.max(3.0, to - from), std.f64.min(from, w - 3.0))
+                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(ON)) }
+            }
+            for k in 0..3u64 { block(mut v, VOICE_GUTTER, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H, w, 1.0, rgb(BASE)) }
+            let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+            paint_wave_part(mut v, m, clip, fades_of(m, clip, []), VOICE_GUTTER, w.to_u64(), p.left, p.span / w, VOICE_WAVE_H / 2.0, VOICE_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+            for k in 0..3u64 {
+                let n = [x for x in marks if x.kind == k].len()
+                write(mut v, "${VOICE_KINDS[k].0} $n", 0.0, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H + 2.0, VOICE_GUTTER - 6.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
+            }
+        }
+        let spots = voice_spots(marks, seen, p.left, zoom, w)
+        for i in 0..spots.len() {
+            let x = spots[i]
+            let what = VOICE_KINDS[x.kind]
+            let at = short_number(marks[x.first].from, 2)
+            placed_at(mut v, "mark", i, VOICE_GUTTER + x.from, VOICE_WAVE_H + x.kind.to_f64() * VOICE_LANE_H + 1.0) { mut v =>
+                v.stack("spot", ui.Box { w: px(x.to - x.from), h: px(VOICE_LANE_H - 1.0) }) { mut v =>
+                    let clear = invisible(mut v)
+                    let name = if x.count == 1 { "${what.1} at $at s" } else { "${x.count} ${what.0} from $at s" }
+                    v.button_box("press", name, .Fill, .Fill, clear, voice_ask(.Keep { kind: x.kind, first: x.first, last: x.last }))
+                    let kept = !marks[x.first..x.last + 1].any({ k => k.kind == x.kind && !k.kept })
+                    v.describe(if kept { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, if kept { "Left alone" } else { "Turned down" })
+                }
+            }
+        }
+    }
+}
+
+// Where to click for a mark, in pixels of the picture. Marks too close to click apart share one, until the view is closer.
+@derive(Copy)
+priv struct VoiceSpot { kind: u64, first: u64, last: u64, count: u64, from: f64, to: f64 }
+
+priv fn voice_spots(marks: [VoiceMark], seen: Vec<u64>, left: f64, zoom: f64, w: f64) -> Vec<VoiceSpot> {
+    let out: Vec<VoiceSpot> = []
+    for kind in 0..3u64 {
+        for i in seen {
+            if marks[i].kind != kind { continue }
+            let (a, b) = (std.f64.max(0.0, (marks[i].from - left) * zoom), std.f64.min(w, (marks[i].to - left) * zoom))
+            let wide = std.f64.max(VOICE_SPOT, std.f64.ceil(b - a))
+            let from = std.f64.clamp(std.f64.floor((a + b - wide) / 2.0), 0.0, w - wide)
+            let n = out.len()
+            if n > 0 && out[n - 1].kind == kind && from < out[n - 1].to + 1.0 {
+                out[n - 1].last = i
+                out[n - 1].count += 1
+                out[n - 1].to = std.f64.max(out[n - 1].to, from + wide)
+            } else { out.push(VoiceSpot { kind, first: i, last: i, count: 1, from, to: from + wide }) }
+        }
+    }
+    out
+}
+
+priv fn voice_slider(mut v: ui.View<Msg>, m: Model, kind: u64) {
+    let db = m.voice.downs[kind]
+    let name = VOICE_KINDS[kind].0
+    let said = if db >= MOST_VOICE { "Gone" } else if db == 0.0 { "As they are" } else { "${short_number(-db, 0)} dB" }
+    let w = std.f64.floor(m.tool.w - 32.0 - VOICE_GUTTER - 90.0)
+    let held = m.voice.held is .Some(k) && k == kind
+    let caption = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+    v.text_box("label", name, px(VOICE_GUTTER - 8.0), px(16.0), caption)
+    v.stack("slider", ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+        let value = db / MOST_VOICE
+        block(mut v, 0.0, 8.0, w, 6.0, rgb(TROUGH))
+        block(mut v, 0.0, 8.0, w * value, 6.0, rgb(FILL))
+        block(mut v, (w - 3.0) * value, 5.0, 3.0, 12.0, rgb(TEXT))
+        let clear = invisible(mut v)
+        v.button_box("press", "$name turned down", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
+        describe_slider(mut v, value, said)
+        for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+            v.on_key(key, ui.Mods {}, voice_ask(.Nudge { kind, up }))
+        }
+        v.on_input(|move x| {
+            let at = (x.x / std.f32.max(1.0, x.rect.w)).to_f64()
+            match x.kind {
+                .Down { button: .Left, .. } => .Send(voice_ask(.Slide { kind, at }))
+                .Move if held => .Send(voice_ask(.Slide { kind, at }))
+                .Up { .. } | .Cancel if held => .Send(voice_ask(.LetGo))
+                _ => .Pass
+            }
+        })
+    }
+    v.text_box("said", said, px(80.0), px(16.0), caption)
+}
