@@ -70,6 +70,8 @@ pub enum Grab {
     /// A point of a clip's level line, and the line between them.
     Level { clip: u32, point: u64 }
     AddLevel { clip: u32 }
+    /// The handle that bends the line after a point.
+    BendLevel { clip: u32, point: u64 }
     /// The lane of a take, and the edge between two pieces in any of them.
     TakeLane { track: u32, take: u32 }
     Seam { left: u32 }

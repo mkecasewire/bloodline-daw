@@ -180,7 +180,8 @@ Choose **Off** to work freely, or hold **Alt** to ignore the grid during a drag.
 **Quantise** moves the starts of selected notes towards the grid. With nothing
 selected it works on the whole clip. Pick a grid first. Preview **50%**, **75%**
 or **100%**. At 100% the starts land on the lines. Check whether any notes
-would merge. Choose **Apply** to keep the result or **Cancel** to go back.
+would merge. If the clip has pitch bend, modulation or pressure, **With bends** moves those curves
+with their notes. Choose **Apply** to keep the result or **Cancel** to go back.
 
 Open **C major** to choose a root on the left or a scale on the right. Reopen
 the menu to change the other one. Either choice turns on **Scale**. Notes you
@@ -341,6 +342,9 @@ that would start past the end stay out. Editing a copied clip leaves the origina
    **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.
+4. Drag the round handle in the middle of a line to [bend it](automation.md). Double-click the handle to make it straight.
+5. To use a curve again, select its time and press **Ctrl+C**. Open another clip, choose a strip and press
+   **Ctrl+V**. It goes to the start marker if that lies in the clip, or else to the clip's beginning.
 
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
 grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you

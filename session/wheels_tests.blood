@@ -148,3 +148,30 @@ test "pressure goes with its clip, is heard, saved, thinned with the wheels and 
     assert !s.set_clip_wheels(id, w) && s.save() == file
     assert !before.contains("\"pressure\"")
 }
+
+// What the plan has for the pitch wheel at a beat of the song.
+priv fn planned_bend(s: Session, beat: f64) -> f64 {
+    let xs = [Point { beat: std.num.parse_f64(std.text.split(x, "=")[0]) ?? 0.0, value: std.num.parse_f64(std.text.split(x, "=")[1]) ?? 0.0 } for x in std.text.split(heard_wheel(s, 0.0), " ")]
+    leaving(xs, beat)
+}
+
+priv fn bends_by(s: Session, bend: f64) -> bool {
+    for i in 1..80u64 { if (planned_bend(s, 4.0 + i.to_f64() / 10.0) - bend_course(bend, i.to_f64() / 80.0)).abs() > 0.004 { return false } }
+    true
+}
+
+test "a bent line of a wheel is heard as its curve, also in a clip cut in its middle, and is saved" {
+    let (s, id) = bent()
+    let plain = s.save()
+    let w = Wheels { bend: [Point { beat: 0.0, value: 0.0, bend: -0.5 }, Point { beat: 8.0, value: 1.0 }] }
+    assert s.set_clip_wheels(id, w) && bends_by(s, -0.5)
+    assert s.split(id, 7.0).is_some() && bends_by(s, -0.5) && s.undo()
+    let file = s.save()
+    let other = Session.new()
+    assert file.contains("\"bows\":[0.0,0.0,-0.5]") && load_reason(mut other, file) == "" && other.save() == file && bends_by(other, -0.5)
+    for bad in ["[0.0,0.0]", "[3.0,0.0,0.5]", "[0.5,0.0,0.5]", "[0.0,2.0,0.5]", "[2.0,0.0,0.5]", "[0.0,-1.0,0.5]", "[0.0,0.0,1.5]", "[0.0,0.0,1e999]"] {
+        assert load_reason(mut other, file.replace("\"bows\":[0.0,0.0,-0.5]", "\"bows\":$bad")) != "" && other.save() == file
+    }
+    assert !s.set_clip_wheels(id, Wheels { bend: [Point { beat: 0.0, value: 0.0, bend: std.f64.NAN }, Point { beat: 1.0, value: 1.0 }] })
+    assert s.undo() && s.save() == plain && !plain.contains("bows")
+}

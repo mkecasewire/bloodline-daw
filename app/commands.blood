@@ -286,6 +286,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Slide to the next note", msg: .Roll { msg: .SlideOn }, needs: .Notes, lanes: true },
         Command { name: "Make the pitch of notes straight again", msg: .Roll { msg: .Straighten }, needs: .Notes, lanes: true },
         Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
+        Command { name: "Quantise notes with their bends on or off", msg: .Roll { msg: .TakeCurves }, needs: .Notes, lanes: true },
         Command { name: "Show velocity under the notes", msg: .Roll { msg: .Lane { lane: .Velocity } }, needs: .Notes, lanes: true },
         Command { name: "Show how often notes play under the notes", msg: .Roll { msg: .Lane { lane: .Chance } }, needs: .Notes, lanes: true },
         Command { name: "Show the range of the velocities under the notes", msg: .Roll { msg: .Lane { lane: .Range } }, needs: .Notes, lanes: true },

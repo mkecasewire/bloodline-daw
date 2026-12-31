@@ -212,7 +212,7 @@ priv fn faded_to(since: f64, word: f64) -> f64 {
 priv fn bent_line(c: Clip, bpm: Tempo, from: f64, to: f64, places: [f64]) -> Vec<(f64, f64)> {
     let times: Vec<f64> = [from, to]
     for beat in places { times.push(beats_to_seconds(beat, bpm)) }
-    for x in c.line { times.push(beats_to_seconds(c.beat_at(x.at - c.offset, bpm), bpm)) }
+    for x in c.straight_line() { times.push(beats_to_seconds(c.beat_at(x.at - c.offset, bpm), bpm)) }
     times.sort_by { a, b => a.cmp(b) }
     [(t, c.level_at(c.offset + c.inside(seconds_to_beats(t, bpm), bpm))) for t in times if t >= from && t <= to]
 }

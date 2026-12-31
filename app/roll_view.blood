@@ -146,6 +146,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             }
             button(mut v, "apply", "Apply", .On, 60.0, 23.0, false, ask(.Apply))
             button(mut v, "cancel", "Cancel", .Plain, 60.0, 23.0, false, ask(.Escape))
+            if !r.wheels.is_empty() { value_button(mut v, "curves", "Take bends, modulation and pressure along", "With bends", if r.with_curves { .On } else { .Plain }, 76.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.TakeCurves)) }
             let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
             let lost = if q.dropped == 0 { "" } else { " ${q.dropped} on the same place ${if q.dropped == 1 { "goes" } else { "go" }}." }
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
