@@ -100,5 +100,5 @@ fn Engine.lost_by_hand(e: Engine) -> bool {
     false
 }
 
-/// Leaves out every effect that looks ahead, so nothing is late, or takes them back. The next whole plan does it.
+/// Leaves out the effects whose delay a player feels, see `catalog.left_out`, or takes them back. The next whole plan does it.
 pub fn Engine.skip_late(mut e: Engine, on: bool) { e.skips_late = on }
