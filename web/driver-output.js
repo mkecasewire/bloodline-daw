@@ -8,13 +8,15 @@ export async function openDriverOutput({ key, id, rate, buffer, inputs = [], out
   const { port1, port2 } = new MessageChannel()
   const nodes = new Map()
   let heard = performance.now(), frame = 0, state = 'suspended', info
+  // How long the driver takes until a block is heard, in seconds.
+  const behind = () => (info.margin + info.out) / rate
   const clock = {
     sampleRate: rate, baseLatency: 0,
     get state() { return state },
     get currentTime() { return frame / rate + (state === 'running' ? Math.max(0, performance.now() - heard) / 1000 : 0) },
-    get outputLatency() { return (info.margin + info.out) / rate },
+    get outputLatency() { return behind() },
     getOutputTimestamp() {
-      return { contextTime: Math.max(0, this.currentTime - this.outputLatency), performanceTime: performance.now() }
+      return { contextTime: Math.max(0, this.currentTime - behind()), performanceTime: performance.now() }
     },
   }
 
