@@ -200,9 +200,11 @@ test('the engine makes room for a sample by forgetting those that nothing plays'
       sampleRate = RATE
       audioWorklet = { addModule: async () => {} }
       addEventListener() {}
+      createGain() { return { connect() {}, disconnect() {} } }
     },
+    // The guard of the previews has a port of its own.
     AudioWorkletNode: class {
-      port = port
+      constructor(_, name) { this.port = name === 'bloodline-engine' ? port : { postMessage() {} } }
       connect() {}
     },
     fetch: async () => ({ ok: true, arrayBuffer: async () => bytes }),

@@ -20,9 +20,11 @@ beforeEach(() => {
       destination = {}
       audioWorklet = { addModule: async () => { if (!works) throw Error('no module') } }
       async resume() { resumed++ }
+      createGain() { return { connect() {}, disconnect() {} } }
     },
     AudioWorkletNode: class {
-      port = { postMessage: (message) => messages.push(message.type) }
+      // The guard of the previews is a node of its own.
+      constructor(_, name) { this.port = { postMessage: (message) => name === 'bloodline-engine' && messages.push(message.type) } }
       connect() {}
       disconnect() {}
     },
