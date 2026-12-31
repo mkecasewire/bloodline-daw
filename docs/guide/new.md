@@ -680,6 +680,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw. Each
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
+- **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
+  down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
+  more** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Freeze a moment and blur the sound.** The effect **Freeze and blur** holds a chord for as long as you like, smears
   a voice into a cloud, keeps only the strongest tones or moves all of them. See [Each effect in
   detail](each-effect.md).
