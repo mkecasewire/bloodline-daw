@@ -85,6 +85,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CopySound => draw_copy_sound(mut v, m)
         .KeepPlayed => ask_keep(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
+        .Tidy => draw_tidy(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
