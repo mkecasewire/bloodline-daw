@@ -98,7 +98,7 @@ function createCopies({ app, dialog, shell }) {
         if (entry.folder !== state.id || entry.song !== data) continue
         const folder = await directory(state)
         if (await matches(folder, entry).catch(() => false)) {
-          shell.showItemInFolder(join(folder, entry.name))
+          await shell.showItemInFolder(join(folder, entry.name))
           return true
         }
       }

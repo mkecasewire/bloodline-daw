@@ -27,7 +27,7 @@ function closing({ recording, exporting, saving, failed, busy }) {
   return 'close'
 }
 
-function install({ app, screen, Menu, dialog, powerSaveBlocker }, answer, create) {
+function install({ app, screen, Menu, dialog, powerSaveBlocker, powerMonitor }, answer, create) {
   const file = join(app.getPath('userData'), 'window.json')
   let saved = {}
   try { saved = JSON.parse(readFileSync(file, 'utf8')) || {} } catch { /* First start. */ }
@@ -110,6 +110,7 @@ function install({ app, screen, Menu, dialog, powerSaveBlocker }, answer, create
     page.send('prepareClose')
   }
   window.on('close', request)
+  if (process.platform === 'linux' && powerMonitor) require('./linux.cjs').watchShutdown(window, powerMonitor)
   // On Windows only the query can postpone logout. The final notification cannot be cancelled.
   window.on('query-session-end', event => {
     if (closing(last) !== 'close') request(event)
