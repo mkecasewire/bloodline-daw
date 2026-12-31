@@ -144,10 +144,12 @@ pub fn Model.follow_player(mut m: Model) {
     for error in TEMPO_ERRORS_S {
         let curve = beats.tempo_curve(times, error)
         m.song.begin()
-        let done = (tempo == 0.0 || m.song.set_clip_tempo(clip, 0.0)) && m.song.set_time(player_tempos(old, first, curve, c.at[c.at.len() - 1]), signatures.clone())
+        let done = (tempo == 0.0 || m.each_twin(clip) { mut s, id => s.set_clip_tempo(id, 0.0) }) && m.song.set_time(player_tempos(old, first, curve, c.at[c.at.len() - 1]), signatures.clone())
         if done {
             let to = std.f64.max(0.0, m.bpm().after(first, -start))
-            done = m.song.clip(clip) is .Some(now) && (to == now.start || m.song.move_clips([clip], to - now.start, 0))
+            let by = if m.song.clip(clip) is .Some(now) { to - now.start } else { 0.0 }
+            let all = m.whole(clip)
+            done = by == 0.0 || m.song.move_clips(all, by, 0)
         }
         if done { m.song.commit(); count = curve.len(); break }
         m.song.cancel()

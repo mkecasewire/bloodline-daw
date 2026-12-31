@@ -286,8 +286,7 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 // The takes next to the one that plays, if a clip with takes is selected alone: clip, take and what to call it.
 priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
-    if m.picked.len() != 1 { return [] }
-    let clip = m.picked[0]
+    let .Some(clip) = m.sole_clip() else { return [] }
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
     let out: Vec<(u32, u32, str)> = []

@@ -134,7 +134,7 @@ pub fn drag_curve(mut m: Model, c: session.Clip, right: bool, x: f64, y: f64) {
     let high = 1.0 - (y - m.lanes_y() - m.row_y(row) - CLIP_HEAD_H) / wave_h(m, c.track)
     let best: session.Curve = .Straight
     for k in CURVES { if (k.level(u) - high).abs() < (best.level(u) - high).abs() { best = k } }
-    let _ = m.song.set_curve(c.id, right, best)
+    for id in m.whole(c.id) { let _ = m.song.set_curve(id, right, best) }
 }
 
 // The clip that a clip blends with at one end.
@@ -156,6 +156,16 @@ pub fn set_fade_seconds(mut m: Model, id: u32, right: bool, seconds: f64) -> boo
     if right { m.song.set_fade_out(id, s) } else { m.song.set_fade_in(id, s) }
 }
 
+/// The same for a clip and those that go along.
+pub fn set_fades_seconds(mut m: Model, id: u32, right: bool, seconds: f64) -> bool {
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let done = true
+    for x in m.whole(id) { done = set_fade_seconds(mut m, x, right, seconds) && done }
+    if own { m.song.commit() }
+    done
+}
+
 // The curve that was chosen, or that the fade has by itself.
 priv fn chosen_curve(m: Model, c: session.Clip, right: bool) -> session.Curve {
     (if right { c.curve_out } else { c.curve_in }) ?? if blended_with(m, c, right) { .Round } else { .Straight }
@@ -172,11 +182,15 @@ pub fn Model.on_fade(mut m: Model, msg: FadeMsg) {
     m.menu = .None
     match msg {
         .Open { right } => {
-            let .Some(c) = m.song.clip(if m.picked.len() == 1 { m.picked[0] } else { m.detail_clip() ?? 0 }) else { return }
+            let .Some(c) = m.song.clip(m.sole_clip() ?? m.detail_clip() ?? 0) else { return }
             if fade_seconds(m, c, right) == 0.0 { m.notice = "There is no fade at this end. Pull the square below the name of the clip to make one."; return }
             m.menu = .FadeCurve { clip: c.id, right }
         }
-        .Choose { clip, right, curve } => { let _ = m.song.set_curve(clip, right, curve) }
+        .Choose { clip, right, curve } => {
+            m.song.begin()
+            for id in m.whole(clip) { let _ = m.song.set_curve(id, right, curve) }
+            m.song.commit()
+        }
     }
 }
 

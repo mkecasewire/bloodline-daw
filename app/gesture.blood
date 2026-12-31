@@ -81,6 +81,13 @@ pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64
     (m.x_of(into), m.x_of(out))
 }
 
+// Makes the fade that a clip had at the press longer or shorter by some beats of the song.
+priv fn drag_fade(mut m: Model, d: Drag, c: session.Clip, right: bool, by: f64) {
+    let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
+    let s = c.inside(edge + by, d.bpm) - c.inside(edge, d.bpm)
+    let _ = if right { m.song.set_fade_out(c.id, c.fade_out - s) } else { m.song.set_fade_in(c.id, c.fade_in + s) }
+}
+
 // A fade handle dragged over the edge into the clip next to it makes a crossfade that ends under the pointer. The handles
 // of a crossfade are at its ends, so there the way outwards shortens it. False if it is an ordinary fade.
 priv fn drag_blend(mut m: Model, c: session.Clip, right: bool, seconds: f64) -> bool {
@@ -235,6 +242,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
         copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
+        // Alt has another meaning with these two.
+        alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })
         at: t, entered: !(grab is .File { .. } | .Builtin { .. } | .ChordPad { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: if grab is .InstrumentEdge { m.editor_h() } else { m.notes_h() }, end: m.end()
         steps: if grab is .Steps { m.open_steps() } else if grab is .Pattern { id, ways } { m.pattern_steps(id, ways) } else if grab is .NotePattern { m.open_pattern(t) } else { [] }
@@ -242,10 +251,11 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     m.song.begin()
     m.grasp(grab)
     match grab {
-        .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
-        .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
-        .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
+        .Header { clip } => { pick_clip(mut m, clip, t.shift || t.cmd, was_picked); m.pick_twins(clip, t.alt) }
+        .Edge { clip, right } => { pick_clip(mut m, clip, false, was_picked); m.pick_twins(clip, t.alt && !(right && t.shift)) }
+        // A clip that is selected alone slides alone.
+        .Slip { clip } => { pick_clip(mut m, clip, false, was_picked); if !was_picked { m.pick_twins(clip, false) } }
+        .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => { pick_clip(mut m, clip, false, was_picked); m.pick_twins(clip, t.alt) }
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
@@ -299,12 +309,13 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let .Some(c) = clip_of(d, clip) else { return }
             let edge = if right { c.end(d.bpm) } else { c.start }
             // Alt is part of the repeat shortcut, so the edge still snaps.
-            let to = magnet(m, d, [clip], edge + by, 0.0, edge, t.alt && !d.repeat)
+            let all: Vec<u32> = if d.repeat || !d.alone { m.with_twins([clip]) } else { [clip] }
+            let to = magnet(m, d, all, edge + by, 0.0, edge, t.alt && !d.repeat)
             if d.repeat {
-                let made = m.song.repeat_clips([clip], .Until { beat: to })
-                m.picked = if made.is_empty() { [clip] } else { made }
+                let made = m.song.repeat_clips(all, .Until { beat: to })
+                m.picked = if made.is_empty() { all } else { made }
             } else {
-                let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
+                let _ = m.song.trim_together(clip, all[1..], right, to)
             }
         }
         .Slip { .. } => {
@@ -321,22 +332,21 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .TakeLane { track, take } => drag_take(mut m, d, track, take, t)
         .Seam { left } => drag_seam(mut m, d, left, t)
         .Fade { clip, right } => {
-            let .Some(c) = clip_of(d, clip) else { return }
-            if drag_blend(mut m, c, right, d.bpm.between(if right { c.end(d.bpm) } else { c.start }, (if right { c.end(d.bpm) } else { c.start }) + by)) { return }
-            let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
-            let s = c.inside(edge + by, d.bpm) - c.inside(edge, d.bpm)
-            let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
+            for id in m.whole(clip) {
+                let .Some(c) = clip_of(d, id) else { continue }
+                if drag_blend(mut m, c, right, d.bpm.between(if right { c.end(d.bpm) } else { c.start }, (if right { c.end(d.bpm) } else { c.start }) + by)) { continue }
+                drag_fade(mut m, d, c, right, by)
+            }
         }
         .FadeCurve { clip, right } => if clip_of(d, clip) is .Some(c) { drag_curve(mut m, c, right, t.x, t.y) }
         .DetailFade { clip, right } => {
-            let .Some(c) = clip_of(d, clip) else { return }
-            if (if right { c.cross_out } else { c.cross_in }) > 0.0 {
+            let far = if clip_of(d, clip) is .Some(c) { (t.x - d.x) / m.detail_zoom(c) } else { return }
+            for id in m.whole(clip) {
+                let .Some(c) = clip_of(d, id) else { continue }
                 let from = if right { c.end(d.bpm) } else { c.start }
-                if drag_blend(mut m, c, right, d.bpm.between(from, from + (t.x - d.x) / m.detail_zoom(c))) { return }
+                if (if right { c.cross_out } else { c.cross_in }) > 0.0 && drag_blend(mut m, c, right, d.bpm.between(from, from + far)) { continue }
+                drag_fade(mut m, d, c, right, far)
             }
-            let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
-            let s = c.inside(edge + (t.x - d.x) / m.detail_zoom(c), d.bpm) - c.inside(edge, d.bpm)
-            let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .File { sample } => {
             m.picked = d.picked.clone()
@@ -514,8 +524,9 @@ priv fn select_range(mut m: Model, d: Drag, t: Touch) {
     let to = std.num.clamp(std.num.max(d.row, row) + 1, 0, tracks.len().to_i64()).to_u64()
     m.picked.clear()
     m.on_track = false
+    let shown = [x.id for x in tracks[from..to] if !m.hides(x.id)]
     m.range = if a == b || from >= to { .None } else {
-        .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: [x.id for x in tracks[from..to] if !m.hides(x.id)] })
+        .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: if d.alone { shown } else { m.with_joined(shown) } })
     }
 }
 
@@ -535,7 +546,7 @@ priv fn clip_of(d: Drag, id: u32) -> Option<session.Clip> {
 
 priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch) {
     let .Some(c) = clip_of(d, clip) else { return }
-    let ids = ids_at_press(d, clip)
+    let ids = m.held_clips(d, clip)
     let still = std.f64.abs(t.x - d.x) < CLICK_PX && m.zoom == d.zoom
     let raw = c.start + m.beat_at(t.x) - d.beat
     let to = if still { c.start } else { magnet(m, d, ids, raw, c.end(d.bpm) - c.start, c.start, t.alt) }
@@ -674,9 +685,10 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .OwnSound { id } => m.use_sound(id, false)
         .Header { clip } => {
             if d.was_picked && (d.shift || d.copy) {
-                m.picked.retain { x => x != clip }
+                let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
+                m.picked.retain { x => !out.contains(x) }
             } else if d.was_picked {
-                m.picked = [clip]
+                m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
             }
             if !d.shift && !d.copy { start_at_clip(mut m, clip) }
         }

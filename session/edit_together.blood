@@ -344,3 +344,20 @@ pub fn Session.shift_together(mut s: Session, id: u32, by: f64, marks: [(f64, f6
 priv fn content_end(lead: Clip, x: Shifted, was: f64, bpm: Tempo) -> f64 {
     if lead.tempo == 0.0 { bpm.after(x.now, bpm.between(x.was, was)) } else { x.now + was - x.was }
 }
+
+/// `use_best_takes`, with the takes it chose in the same beats on the other tracks.
+pub fn Session.use_best_together(mut s: Session, id: u32, others: [u32]) -> bool {
+    as_one(mut s) { mut s =>
+        let row = s.take_pieces(id)
+        if row.is_empty() { return false }
+        let own = if s.clip(id) is .Some(c) { c.track } else { return false }
+        let (from, to) = (edge_of(s, row[0], false), edge_of(s, row[row.len() - 1], true))
+        if !s.use_best_takes(id) { return false }
+        let chosen: Vec<(f64, f64, u32)> = []
+        for c in s.p.clips {
+            if c.track == own && c.takes is .Some(x) && c.start >= from - TOUCH && c.end(s.p.bpm) <= to + TOUCH { chosen.push((c.start, c.end(s.p.bpm), x.take)) }
+        }
+        for (a, b, take) in chosen { for x in others { if x != own { let _ = play_by(mut s, x, a, b, { _ => .Some(take) }) } } }
+        true
+    }
+}

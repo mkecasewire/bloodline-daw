@@ -129,6 +129,7 @@ priv fn nl_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send en delay")
         "menu.group.freeze_flatten" => .Some("Freeze en flatten")
+        "menu.group.edit_together" => .Some("Samen bewerken")
         "menu.group.export" => .Some("Exporteren")
         "menu.group.row_track" => .Some("Rij en track")
         "menu.group.loudness" => .Some("Luidheid")

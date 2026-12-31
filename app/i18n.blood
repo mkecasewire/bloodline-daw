@@ -338,6 +338,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.takes"
     "menu.group.send_delay"
     "menu.group.freeze_flatten"
+    "menu.group.edit_together"
     "menu.group.export"
     "menu.group.row_track"
     "menu.group.loudness"
@@ -476,6 +477,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send and delay")
         "menu.group.freeze_flatten" => .Some("Freeze and flatten")
+        "menu.group.edit_together" => .Some("Edit together")
         "menu.group.export" => .Some("Export")
         "menu.group.row_track" => .Some("Row and track")
         "menu.group.loudness" => .Some("Loudness")
@@ -617,6 +619,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send und Verzögerung")
         "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
+        "menu.group.edit_together" => .Some("Gemeinsam bearbeiten")
         "menu.group.export" => .Some("Export")
         "menu.group.row_track" => .Some("Zeile und Spur")
         "menu.group.loudness" => .Some("Lautheit")
@@ -758,6 +761,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Tomas")
         "menu.group.send_delay" => .Some("Envío y retardo")
         "menu.group.freeze_flatten" => .Some("Congelar y aplanar")
+        "menu.group.edit_together" => .Some("Editar juntas")
         "menu.group.export" => .Some("Exportar")
         "menu.group.row_track" => .Some("Fila y pista")
         "menu.group.loudness" => .Some("Sonoridad")

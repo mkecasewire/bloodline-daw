@@ -1,0 +1,140 @@
+namespace app
+
+// Four microphones with hits a little after each beat, and a fifth track that is edited with them but has no clip.
+priv fn mikes_rig() -> Rig {
+    let r = Rig.empty()
+    let n = 32000u64
+    for k in 0u64..5 {
+        let track = r.m.song.add_track("Mic ${k + 1}") ?? 0
+        if k == 4 { break }
+        // Each hears the hit 3 samples later than the one before. At 120 beats a minute a beat has 4000.
+        let data: Vec<f32> = [if i >= 4000 && (i + 4000 - 200 - 3 * k) % 4000 < 200 { 0.8f32 } else { 0.0 } for i in 0..n]
+        let id = r.m.song.begin_sample("mic $k", 8000.0, 1, n) ?? 0
+        assert r.m.song.feed_sample(id, data, [])
+        assert r.m.song.add_clip(track, id, 2.0).is_some()
+    }
+    r.m.zoom = 24.0
+    r.m.grid = .Quarter
+    let ids = [t.id for t in r.m.song.project().tracks]
+    assert r.m.song.join_tracks(ids)
+    r.redraw()
+    r
+}
+
+priv fn Rig.ask_app(mut r: Rig, move msg: Msg) { let _ = on(mut r.m, move msg, ui.Cmds.new()); r.redraw() }
+
+// The clips of a track in order: start, end and place in the recording, in thousandths.
+priv fn kit_places(r: Rig, row: u64) -> str {
+    let track = r.m.song.project().tracks[row].id
+    let xs = [c.clone() for c in r.m.song.project().clips if c.track == track]
+    xs.sort_by { a, b => a.start.cmp(b.start) }
+    let out: str = ""
+    for c in xs { out = "${out}${std.f64.round(c.start * 1e6).to_i64()}+${std.f64.round(c.end(r.m.bpm()) * 1e6).to_i64()}@${std.f64.round(c.offset * 1e6).to_i64()}/${std.f64.round(c.fade_in * 1e6).to_i64()} " }
+    out
+}
+
+priv fn kit_agrees(r: Rig) -> bool {
+    let first = kit_places(r, 0)
+    kit_places(r, 1) == first && kit_places(r, 2) == first && kit_places(r, 3) == first && kit_places(r, 4).is_empty()
+}
+
+test "a press on one microphone moves, trims, fades, splits, copies and deletes all, each as one undo step" {
+    let r = mikes_rig()
+    let start = r.m.song.save()
+    r.click(0, at(4.0), strip(1.0))
+    assert r.m.picked.len() == 4 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.track == r.m.song.project().tracks[1].id
+    r.drag(0, (at(4.0), strip(1.0)), (at(5.0), strip(1.0)))
+    assert kit_agrees(r) && kit_places(r, 0) == "3000000+11000000@0/0 "
+    assert r.m.song.undo() && r.m.song.save() == start
+    r.drag(0, (at(2.0) + 1.0, strip(2.0)), (at(3.0) + 1.0, strip(2.0)))
+    assert kit_agrees(r) && kit_places(r, 0) == "3000000+10000000@500000/0 "
+    assert r.m.song.undo() && r.m.song.save() == start
+    r.drag(0, (at(2.0) + 4.0, LANES_Y + 20.0), (at(4.0) + 4.0, LANES_Y + 20.0))
+    assert kit_agrees(r) && kit_places(r, 0) == "2000000+10000000@0/1000000 "
+    assert r.m.song.undo() && r.m.song.save() == start
+    r.click(0, at(4.0), strip(0.0))
+    r.m.marker = 6.0
+    r.ask_app(.Split)
+    assert kit_agrees(r) && kit_places(r, 0) == "2000000+6000000@0/0 6000000+10000000@2000000/0 "
+    assert r.m.song.undo() && r.m.song.save() == start
+    r.click(0, at(4.0), strip(2.0))
+    r.ask_app(.Copy { cut: false })
+    r.m.marker = 12.0
+    r.ask_app(.Paste)
+    assert kit_agrees(r) && kit_places(r, 0) == "2000000+10000000@0/0 12000000+20000000@0/0 "
+    assert r.m.song.undo() && r.m.song.save() == start
+    r.click(0, at(4.0), strip(3.0))
+    r.ask_app(.Delete)
+    assert r.m.song.project().clips.is_empty() && r.m.song.undo() && r.m.song.save() == start
+    // Time across one of them is time across all.
+    r.drag(0, (at(4.0), wave(1.0)), (at(6.0), wave(1.0)))
+    assert r.m.range is .Some(x) && x.tracks.len() == 5
+}
+
+test "Alt changes one microphone alone" {
+    let r = mikes_rig()
+    let old = kit_places(r, 0)
+    r.click(0, at(4.0), strip(1.0))
+    r.drag(ALT, (at(4.0), strip(1.0)), (at(5.0), strip(1.0)))
+    assert kit_places(r, 0) == old && kit_places(r, 2) == old && kit_places(r, 1) != old && r.m.picked.len() == 1
+    assert r.m.song.undo() && kit_places(r, 1) == old
+    r.drag(ALT, (at(10.0) - 1.0, strip(3.0)), (at(9.0) - 1.0, strip(3.0)))
+    assert kit_places(r, 3) != old && kit_places(r, 0) == old
+}
+
+test "hits go to the grid on all microphones at the same moments" {
+    let r = mikes_rig()
+    let tracks = [t.id for t in r.m.song.project().tracks]
+    assert r.m.song.find_hits_on(tracks[0], true) && r.m.song.find_hits_on(tracks[1], true)
+    let start = r.m.song.save()
+    r.click(0, at(4.0), strip(2.0))
+    r.ask_app(.BeatMarks { amount: 100 })
+    assert kit_agrees(r) && r.m.song.project().clips.len() >= 20 && r.m.notice.starts_with("Moved the hits on 5 tracks")
+    // The first hit is found 0.512 s into the recordings, where a block of 256 frames begins. It goes to beat 3, and the cut is 8 ms before it.
+    let c = [c.clone() for c in r.m.song.project().clips if c.track == tracks[0] && (c.start - 2.984).abs() < 0.002]
+    assert c.len() == 1
+    assert (c[0].offset - 0.504).abs() < 0.0001
+    assert r.m.song.undo() && r.m.song.save() == start
+}
+
+test "a mark by hand is refused where it would stretch one microphone alone" {
+    let r = mikes_rig()
+    r.click(0, at(4.0), strip(0.0))
+    let start = r.m.song.save()
+    assert r.m.edit_mark(r.m.picked[0], 700.0) && r.m.song.save() == start && r.m.notice == MARK_ALONE
+}
+
+test "straightening cuts all microphones at the beats" {
+    let r = mikes_rig()
+    r.click(0, at(4.0), strip(1.0))
+    r.ask_app(.Beats { action: .Open })
+    assert r.m.menu is .Beats
+    // Beats that wander a little around half a second, and a clip that lies on none of the song's.
+    let times: [f64; 8] = [0.02, 0.53, 1.05, 1.54, 2.02, 2.55, 3.04, 3.52]
+    r.m.beating.found = .Some(beats.Draft { marks: [beats.Mark { time: times[i], begins: i % 4 == 0, bar: if i % 4 == 0 { 4 } else { 0 } } for i in 0u64..8], usual: 4 })
+    let start = r.m.song.save()
+    r.ask_app(.Beats { action: .Straighten })
+    assert kit_agrees(r) && r.m.menu is .None && r.m.song.project().clips.len() >= 24
+    for i in 1u64..8 {
+        // The recording at each beat of the song is what was at the beat of the player.
+        let c = [c.clone() for c in r.m.song.project().clips if c.track == 1 && c.offset <= times[i] && c.offset + c.dur > times[i]]
+        assert c.view_of().any({ x => { let b = x.beat_at(times[i] - x.offset, r.m.bpm()); (b - std.f64.round(b)).abs() < 0.0001 } })
+    }
+    assert r.m.song.undo() && r.m.song.save() == start
+}
+
+test "the menu of a track joins the selected tracks, marks their headers and parts them" {
+    let r = Rig.new()
+    r.ask_app(.Together { msg: .Turn { track: 1 } })
+    assert r.m.notice == TOGETHER_ONLY && r.m.song.joined_tracks(1).is_empty()
+    r.click(0, r.m.w - HEADS_W + 60.0, head(0.0))
+    r.click(CTRL, r.m.w - HEADS_W + 60.0, head(1.0))
+    let id = r.m.track ?? 0
+    r.ask_app(.Together { msg: .Turn { track: id } })
+    assert r.m.song.joined_tracks(id).len() == 2 && r.m.is_together(id)
+    assert r.m.song.track(id) is .Some(t) && r.m.together_text(t) == " Edited together with 1 other track."
+    r.ask_app(.Together { msg: .Hits { track: id } })
+    assert r.m.finds_hits(id)
+    r.ask_app(.Together { msg: .Turn { track: id } })
+    assert r.m.song.joined_tracks(id).is_empty()
+}

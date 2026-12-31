@@ -48,7 +48,7 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
     let .Some(c) = m.take_clip() else { m.notice = "Select a clip with several takes first."; return }
     let all = m.song.shown_takes(c)
     match msg {
-        .Best => if !m.song.use_best_takes(c.id) { m.notice = "Mark good or bad places of the takes first." } else { m.prune() }
+        .Best => if !{ let others = if m.twins_of(c.id).is_empty() { [] } else { m.song.joined_tracks(c.track) }; m.song.use_best_together(c.id, others) } { m.notice = "Mark good or bad places of the takes first." } else { m.prune() }
         .BestFirst => {
             let scores = m.song.take_scores(c)
             let next = all.clone()
@@ -57,7 +57,7 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
                 let (x, y) = (scores[a.to_u64()], scores[b.to_u64()])
                 (y.0 - y.1).cmp(x.0 - x.1)
             }
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
         .Rename { take } => m.start_edit(.TakeName { clip: c.id, take })
         .Move { take, down } => {
@@ -67,24 +67,30 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
             let j = if down { i + 1 } else { i - 1 }
             next[i] = all[j]
             next[j] = take
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
         .Hide { take } => {
             let next = [t for t in all if t != take]
             if next.len() == all.len() { next.push(take) }
             else if m.plays_take(c, take) { m.notice = "This take plays in the song. Choose another one there first."; return }
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
+        .Delete { .. } | .DeleteHidden if !m.twins_of(c.id).is_empty() => m.notice = "This would change the numbers of the takes on this track alone. Hide them, or hold Alt and click the clip first to delete here only."
         .Delete { take } => m.delete_takes(c, [take])
         .DeleteHidden => m.delete_takes(c, m.hidden_takes(c))
         .Blend { right, ms } => {
-            let .Some(other) = m.song.neighbour(c.id, right) else { return }
-            match m.song.crossfade(c.id, other, ms / 1000.0) {
-                .Done => ()
-                .Apart => m.notice = "Select a part that touches another one first."
-                .NoSound => m.notice = "There is no sound beyond this cut to blend with."
-                .Locked => m.notice = "Unfreeze the track first."
+            if m.song.neighbour(c.id, right).is_none() { return }
+            m.song.begin()
+            for id in m.whole(c.id) {
+                let .Some(other) = m.song.neighbour(id, right) else { continue }
+                match m.song.crossfade(id, other, ms / 1000.0) {
+                    .Done => ()
+                    .Apart => m.notice = "Select a part that touches another one first."
+                    .NoSound => m.notice = "There is no sound beyond this cut to blend with."
+                    .Locked => m.notice = "Unfreeze the track first."
+                }
             }
+            m.song.commit()
         }
         _ => ()
     }

@@ -426,6 +426,8 @@ priv fn clip_rows(p: Project) -> Vec<u32> { [t.id for t in p.tracks if t.kind ==
 /// A snapshot, independent of clip and track ids. Rows, which skip groups and returns, and start beats are relative to
 /// the selection.
 pub struct Clipboard {
+    /// The track of its top row when it was copied.
+    pub from: u32 = 0
     priv items: Vec<(u64, Clip)>
     // The notes of its note clips, because the session forgets lists that nothing in it needs.
     priv lists: Vec<NoteList>
@@ -450,7 +452,7 @@ priv fn snapshot(s: Session, move clips: Vec<Clip>, top: u64, from: f64, length:
         c.link = .None
         items.push((row - top, move c))
     }
-    .Some(Clipboard { items, lists, range_length: length, curves })
+    .Some(Clipboard { from: if top < rows.len() { rows[top] } else { 0 }, items, lists, range_length: length, curves })
 }
 
 /// Copies the selected clips relative to the earliest start and the topmost selected row.

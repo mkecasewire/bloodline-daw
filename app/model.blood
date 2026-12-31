@@ -158,6 +158,8 @@ pub struct Drag {
     pub copy: bool
     pub repeat: bool = false
     pub shift: bool
+    /// Clips on tracks edited together with that of the pressed one stay as they are.
+    pub alone: bool = false
     /// Set once the pointer has moved far enough not to be a click.
     pub moved: bool = false
     /// The clip was already selected.
@@ -389,6 +391,8 @@ pub enum Msg {
     /// For the key of the song; see `on_song_key`.
     SongKey { msg: SongKeyMsg }
     Layers { msg: LayersMsg }
+    /// For tracks edited as one; see `on_together`.
+    Together { msg: TogetherMsg }
     /// For the tuning of the song; see `on_tuning`.
     Tuning { msg: TuningMsg }
     SaveFile

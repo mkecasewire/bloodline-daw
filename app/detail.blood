@@ -15,8 +15,7 @@ pub enum ClipField { Start, End, Length, Gain, FadeIn, FadeOut, Tempo, Pitch }
 pub fn Model.detail_clip(m: Model) -> Option<u32> {
     if m.reduced() || m.notes_h() > 0.0 || m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
     if m.drag is .Some(d) && d.picked.is_empty() { return .None }
-    let id = m.picked[m.picked.len() - 1]
-    if m.song.clip(id).is_some() { .Some(id) } else { .None }
+    m.lead_clip()
 }
 
 /// The height of the clip detail, the notes, the effects or the recording panel under the lanes; 0 when none shows.
@@ -122,13 +121,13 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     if same { return true }
     let bar = m.bars()
     match field {
-        .Start => if session.parse_position(text, bar) is .Some(at) { m.song.move_clips([id], at - start, 0) } else { false }
-        .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
-        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
+        .Start => if session.parse_position(text, bar) is .Some(at) { { let all = m.whole(id); m.song.move_clips(all, at - start, 0) } } else { false }
+        .End => if session.parse_position(text, bar) is .Some(at) && at > start { { let all = m.twins_of(id); m.song.trim_together(id, all, true, at) } } else { false }
+        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { { let all = m.twins_of(id); m.song.trim_together(id, all, true, start + by) } } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
-        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fade_seconds(mut m, id, field is .FadeOut, s) } else { false }
-        .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
-        .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
+        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fades_seconds(mut m, id, field is .FadeOut, s) } else { false }
+        .Tempo => if parse_sound(field, text) is .Some(x) { m.each_twin(id) { mut s, y => s.set_clip_tempo(y, x) } } else { false }
+        .Pitch => if parse_sound(field, text) is .Some(x) { m.each_twin(id) { mut s, y => s.set_clip_pitch(y, x) } } else { false }
     }
 }
 
