@@ -1,0 +1,361 @@
+/// Drives the pictures of the Sampler and Granular with pointer, wheel and keys.
+namespace app;
+
+priv const SAMPLE_PICTURE_W: f64 = 1048.0
+
+// An instrument with a recording of two seconds at 8000 Hz.
+priv fn sample_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    assert r.m.song.set_device_sample(edited(r), 0, 1)
+    r.redraw()
+    r
+}
+
+// The host answers what the app asked for last with a triangle: up through zero at every multiple of 100.
+priv fn lend_audio(mut r: Rig) -> bool {
+    let out: [f64; 3] = [0.0; 3]
+    let wanted = r.m.sample_view.wanted
+    out[0] = wanted.frames.to_f64()
+    if out[0] == 0.0 { return false }
+    let data = [{
+        let at = ((wanted.from + i + 50) % 100).to_f64()
+        ((if at < 50.0 { -std.f64.abs(25.0 - std.f64.abs(at - 25.0)) } else { std.f64.abs(25.0 - std.f64.abs(at - 75.0)) }) / 50.0).to_f32()
+    } for i in 0..wanted.frames]
+    let took = r.m.take_lent(wanted.sample, wanted.from, data, [])
+    r.redraw()
+    took
+}
+
+priv fn hold_of(mut r: Rig, name: str) -> (f64, f64) {
+    let (x, y, w, h) = r.control(name)
+    (x + w / 2.0, y + h / 2.0)
+}
+
+// Where a handle is, as a part of the picture.
+priv fn part_at(mut r: Rig, name: str) -> f64 { (hold_of(mut r, name).0 - FILES_W - 12.0) / SAMPLE_PICTURE_W }
+
+priv fn type_number(mut r: Rig, text: str) {
+    let field = ui.TextField {}
+    field.set(text)
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move field, focused: true }) } else { assert false }
+}
+
+test "the picture goes across the whole panel, and every handle is one undo step with the pointer and the keys" {
+    for (kind, name, index, by) in [
+        (catalog.SAMPLER, "Start handle", catalog.SAMPLER_START, 0.25f64), (catalog.SAMPLER, "End handle", catalog.SAMPLER_END, -0.25)
+        (catalog.SAMPLER, "Loop start handle", catalog.SAMPLER_LOOP_START, 0.25)
+        (catalog.GRANULAR, "Position handle", GRANULAR_POSITION, 0.25), (catalog.GRANULAR, "Position spread handle", GRANULAR_SPREAD, 0.25)
+        (catalog.GRANULAR, "Loop start handle", GRANULAR_LOOP_START, 0.25), (catalog.GRANULAR, "Loop end handle", GRANULAR_LOOP_END, -0.25)
+    ] {
+        let r = sample_rig(kind)
+        let id = edited(r)
+        if kind == catalog.SAMPLER { r.m.song.set_device_param(id, catalog.SAMPLER_LOOP, 1.0) }
+        for i in [GRANULAR_POSITION, GRANULAR_SPREAD] { if kind == catalog.GRANULAR { r.m.song.set_device_param(id, i, 0.0) } }
+        r.redraw()
+        assert r.m.sample_picture() is .Some(f) && f.w == SAMPLE_PICTURE_W && f.x == FILES_W + 12.0
+        let before = r.m.song.save()
+        let was = turned_to(r, index)
+        let from = hold_of(mut r, name)
+        r.drag(0, from, (from.0 + by * SAMPLE_PICTURE_W, from.1 + 30.0))
+        assert std.f64.abs(turned_to(r, index) - was - by) < 0.0001
+        one_step(mut r, before)
+        // A tenth of the way with Shift.
+        r.drag(SHIFT, from, (from.0 + by * SAMPLE_PICTURE_W, from.1))
+        assert std.f64.abs(turned_to(r, index) - was - by / 10.0) < 0.0001
+        one_step(mut r, before)
+        r.tab_to(name)
+        r.key(0, if by > 0.0 { RIGHT_KEY } else { LEFT })
+        let step = turned_to(r, index) - was
+        assert step * by > 0.0
+        if kind == catalog.SAMPLER { assert std.f64.abs(step * 16000.0) > 0.99 && std.f64.abs(step * 16000.0) < 1.01 }
+        one_step(mut r, before)
+        // Back to its first value with a double click.
+        r.drag(0, from, (from.0 + by * SAMPLE_PICTURE_W, from.1))
+        let moved = r.m.song.save()
+        r.twice(hold_of(mut r, name))
+        assert catalog.param(kind, index) is .Some(p) && turned_to(r, index) == p.default
+        one_step(mut r, moved)
+    }
+}
+
+test "the crossfade is a slope whose upper end goes with the pointer" {
+    let r = sample_rig(catalog.SAMPLER)
+    let id = edited(r)
+    assert r.controls("Crossfade handle").is_empty() && r.controls("Loop start handle").is_empty()
+    r.m.song.set_device_param(id, catalog.SAMPLER_LOOP, 1.0)
+    r.m.song.set_device_param(id, catalog.SAMPLER_CROSSFADE, 0.2)
+    r.redraw()
+    let before = r.m.song.save()
+    let from = hold_of(mut r, "Crossfade handle")
+    assert std.f64.abs(from.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.9)) <= 1.0
+    r.drag(0, from, (from.0 - SAMPLE_PICTURE_W / 20.0, from.1))
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_CROSSFADE) - 0.3) < 0.001
+    one_step(mut r, before)
+    r.drag(0, from, (from.0 + 400.0, from.1))
+    assert turned_to(r, catalog.SAMPLER_CROSSFADE) == 0.0
+}
+
+test "a handle snaps to where the wave comes up through zero, and Alt turns that off" {
+    let r = sample_rig(catalog.SAMPLER)
+    let from = hold_of(mut r, "Start handle")
+    // Short enough to be drawn from the audio, which the host lends at once.
+    assert lend_audio(mut r) && r.m.sample_view.lent.frames == 16000
+    for (mods, way) in [(0u32, 137.0f64), (0, 260.0), (4, 137.0)] {
+        r.drag(mods, from, (from.0 + way, from.1))
+        let frame = turned_to(r, catalog.SAMPLER_START) * 16000.0
+        let raw = way / SAMPLE_PICTURE_W * 16000.0
+        if mods == 0 {
+            assert std.f64.abs(frame - std.f64.round(frame / 100.0) * 100.0) < 0.001 && std.f64.abs(frame - raw) <= 50.0
+        } else { assert std.f64.abs(frame - raw) < 0.001 }
+        r.key(CTRL, 122.0)
+    }
+}
+
+test "in a long recording only a short piece is asked for, and a drag that is still going snaps when it comes" {
+    let r = instrument_rig(catalog.SAMPLER)
+    let long = sample(mut r.m, "long", 60.0)
+    assert r.m.song.set_device_sample(edited(r), 0, long)
+    r.redraw()
+    let from = hold_of(mut r, "Start handle")
+    r.move_to(0, from.0, from.1)
+    r.redraw()
+    assert r.m.sample_view.wanted == LentPart { sample: long, from: 0, frames: 2 * SNAP_BLOCK }
+    assert lend_audio(mut r)
+    r.m.effects.clear()
+    r.press(0, from.0, from.1)
+    r.move_to(0, from.0 + 500.3, from.1)
+    let raw = 500.3 / SAMPLE_PICTURE_W * 480_000.0
+    // The host speaks in whole pixels' sixteenths.
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_START) * 480_000.0 - raw) < 60.0
+    let wanted = r.m.sample_view.wanted
+    assert wanted.frames == 3 * SNAP_BLOCK && wanted.from.to_f64() < raw && raw < (wanted.from + wanted.frames).to_f64()
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (LEND_SOUND, long.to_f64())
+    assert lend_audio(mut r)
+    let frame = turned_to(r, catalog.SAMPLER_START) * 480_000.0
+    assert std.f64.abs(frame - std.f64.round(frame / 100.0) * 100.0) < 0.001
+    // Within the piece nothing is asked again.
+    r.m.effects.clear()
+    r.move_to(0, from.0 + 502.0, from.1)
+    assert r.m.effects.is_empty()
+    r.lift(0, from.0 + 502.0, from.1)
+}
+
+test "a piece that nobody asked for is refused" {
+    let r = sample_rig(catalog.SAMPLER)
+    let wanted = r.m.sample_view.wanted
+    let data = Vec.filled<f32>(wanted.frames, 0.0)
+    assert !r.m.take_lent(9, wanted.from, data, []) && !r.m.take_lent(wanted.sample, wanted.from + 1, data, [])
+    assert !r.m.take_lent(wanted.sample, wanted.from, data[1..], []) && !r.m.take_lent(wanted.sample, wanted.from, data, data[1..])
+    assert r.m.take_lent(wanted.sample, wanted.from, data, data)
+    let none: Vec<f64> = []
+    assert app_sample_wanted(0, mut none) == 0 && !app_sample_lent(0, 1, 0, [], [])
+}
+
+test "the wheel zooms around the pointer and moves along with Shift, and the buttons do it for the keyboard" {
+    let r = sample_rig(catalog.SAMPLER)
+    let song = r.m.song.save()
+    let .Some(f) = r.m.sample_picture() else { assert false; return }
+    let (x, y) = (f.x + f.w * 0.75, f.y + f.h / 2.0)
+    assert r.m.wheel(x, y, 0.0, -200.0, 0)
+    assert r.m.sample_view.span == 0.5 && std.f64.abs(r.m.sample_view.from - 0.375) < 1e-9
+    assert r.m.wheel(x, y, 0.0, -100000.0, 0) && r.m.sample_view.span == 0.125
+    assert r.m.wheel(x, y, 0.0, 200.0, 1) && r.m.sample_view.span == 0.25
+    let at = r.m.sample_view.from
+    assert r.m.wheel(x, y, 0.0, -f.w / 10.0, 2) && std.f64.abs(r.m.sample_view.from - at + 0.025) < 1e-9
+    for _ in 0..40 { assert r.m.wheel(x, y, 0.0, -400.0, 0) }
+    assert std.f64.abs(r.m.sample_view.span * 16000.0 - SAMPLE_CLOSEST) < 0.001
+    r.redraw()
+    r.press_button("Show whole recording")
+    assert r.m.sample_view.span == 1.0 && r.m.sample_view.from == 0.0
+    // Around the handle used last.
+    r.tab_to("Zoom in")
+    r.key(0, 13.0)
+    r.key(0, 13.0)
+    assert r.m.sample_view.span == 0.25 && r.m.sample_view.from == 0.0
+    r.press_button("Show later part")
+    assert r.m.sample_view.from == 0.125
+    r.press_button("Zoom out")
+    assert r.m.sample_view.span == 0.5
+    // None of this is a change of the song.
+    assert r.m.song.save() == song
+    // Zoomed in, a pixel is less of the recording.
+    let from = hold_of(mut r, "Start handle")
+    r.m.sample_view.from = 0.0
+    r.redraw()
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 2.0, from.1))
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_START) - 0.25) < 0.001
+}
+
+test "reverse turns the picture of the Sampler round, with its handles and its loop" {
+    let r = sample_rig(catalog.SAMPLER)
+    let id = edited(r)
+    for (index, value) in [(catalog.SAMPLER_START, 0.1f64), (catalog.SAMPLER_END, 0.8), (catalog.SAMPLER_LOOP, 1.0), (catalog.SAMPLER_LOOP_START, 0.5)] { r.m.song.set_device_param(id, index, value) }
+    r.redraw()
+    assert std.f64.abs(part_at(mut r, "Start handle") - 0.1) < 0.001 && std.f64.abs(part_at(mut r, "Loop start handle") - 0.5) < 0.001
+    r.press_button("Reverse")
+    assert turned_to(r, catalog.SAMPLER_REVERSE) == 1.0
+    assert std.f64.abs(part_at(mut r, "Start handle") - 0.9) < 0.001 && std.f64.abs(part_at(mut r, "End handle") - 0.2) < 0.001
+    // The loop has the same length and goes round at the other end, as in the engine.
+    assert std.f64.abs(part_at(mut r, "Loop start handle") - 0.6) < 0.001
+    let before = r.m.song.save()
+    let from = hold_of(mut r, "End handle")
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 10.0, from.1))
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_END) - 0.7) < 0.001
+    one_step(mut r, before)
+    let again = hold_of(mut r, "Loop start handle")
+    r.drag(0, again, (again.0 + SAMPLE_PICTURE_W / 10.0, again.1))
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_LOOP_START) - 0.6) < 0.001
+    one_step(mut r, before)
+    r.tab_to("Start handle")
+    r.key(0, RIGHT_KEY)
+    assert std.f64.abs(turned_to(r, catalog.SAMPLER_START) - 0.1 + 1.0 / 16000.0) < 1e-9
+}
+
+test "the position of the grains counts inside the loop" {
+    let r = sample_rig(catalog.GRANULAR)
+    let id = edited(r)
+    for (index, value) in [(GRANULAR_POSITION, 0.5f64), (GRANULAR_LOOP, 1.0), (GRANULAR_LOOP_START, 0.2), (GRANULAR_LOOP_END, 0.6)] { r.m.song.set_device_param(id, index, value) }
+    r.redraw()
+    let from = hold_of(mut r, "Position handle")
+    assert std.f64.abs(from.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.4)) <= 1.0
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 10.0, from.1))
+    assert std.f64.abs(turned_to(r, GRANULAR_POSITION) - 0.75) < 0.001
+    // The two ends of the loop cannot pass each other.
+    let low = hold_of(mut r, "Loop start handle")
+    r.drag(0, low, (low.0 + SAMPLE_PICTURE_W / 2.0, low.1))
+    assert turned_to(r, GRANULAR_LOOP_START) < turned_to(r, GRANULAR_LOOP_END)
+}
+
+// As `tab_to`, with more presses: the squares on the envelopes and the filter take the focus too, and are not in the list.
+priv fn tab_far(mut r: Rig, name: str) {
+    let (x, y, _, _) = r.controls(name)[0]
+    for _ in 0..2 * r.s.controls.len() {
+        let id = r.s.win.focused().bits
+        if r.s.controls.any({ n => n.id == id && n.x.to_f64() == x && n.y.to_f64() == y }) { return }
+        r.send(7, 0, 9.0, 0.0)
+    }
+    assert false
+}
+
+test "every setting of the Sampler and Granular can be reached and changed, at every size of the window" {
+    for (kind, w, h, tall) in [(catalog.SAMPLER, 1024.0f64, 640.0f64, false), (catalog.GRANULAR, 1024.0, 640.0, false), (catalog.SAMPLER, 1600.0, 1000.0, true), (catalog.GRANULAR, 1600.0, 1000.0, true)] {
+        let r = sample_rig(kind)
+        r.m.w = w
+        r.m.h = h
+        if tall { r.m.set_instrument_h(480.0) }
+        r.s = ui.web.Surface.open_with_capacity<Msg>(768, w.to_f32(), h.to_f32(), false)
+        let id = edited(r)
+        if kind == catalog.SAMPLER { for i in [catalog.SAMPLER_LOOP, catalog.SAMPLER_FILTER] { r.m.song.set_device_param(id, i, 1.0) } }
+        r.redraw()
+        let missing = [i for i in 0..catalog.param_count(kind)]
+        for page in 0..r.m.sample_pages(kind) {
+            instrument_command(mut r.m, .Page { page })
+            r.redraw()
+            assert r.m.sample_picture().is_some() == (tall || page == 0)
+            for i in missing.clone() {
+                let .Some(p) = catalog.param(kind, i) else { continue }
+                // The kind of filter is a row of choices.
+                let name = if kind == catalog.SAMPLER && i == catalog.SAMPLER_FILTER { "Band pass" } else { p.name }
+                let found = r.controls(name)
+                if found.is_empty() { continue }
+                let (x, y, cw, ch) = found[0]
+                assert x >= FILES_W && x + cw <= w && y > r.m.dock_top() && y + ch <= h - STATUS_H
+                let before = r.m.song.save()
+                let was = turned_to(r, i)
+                tab_far(mut r, name)
+                if p.whole && p.max <= 4.0 { r.key(0, 13.0) } else { r.key(0, END_KEY); if turned_to(r, i) == was { r.key(0, 63273.0) } }
+                assert turned_to(r, i) != was
+                one_step(mut r, before)
+                missing.retain { k => k != i }
+            }
+        }
+        assert missing.is_empty()
+    }
+}
+
+test "a number is typed below the picture, also from its handle, and a lane has the say over a handle" {
+    let r = sample_rig(catalog.SAMPLER)
+    let before = r.m.song.save()
+    r.tab_to("End handle")
+    r.key(0, 13.0)
+    assert r.m.edit is .Some(e) && e.what is .Turned { index: 3, .. } && r.controls("End").len() == 2
+    type_number(mut r, "50 %")
+    r.key(0, 13.0)
+    assert turned_to(r, catalog.SAMPLER_END) == 0.5
+    one_step(mut r, before)
+    let g = sample_rig(catalog.GRANULAR)
+    let of = g.m.setting_control(edited(g), GRANULAR_POSITION)
+    // The right-click menu of every control, with automation, motion and macros.
+    let (x, y) = hold_of(mut g, "Position handle")
+    g.click(RIGHT_BUTTON, x, y)
+    assert g.m.menu is .Control { of: a, .. } && a == of
+    g.key(0, 27.0)
+    assert g.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.75 }])
+    g.redraw()
+    let led = hold_of(mut g, "Position handle")
+    assert std.f64.abs(led.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.75)) <= 1.0
+    let kept = g.m.song.save()
+    g.drag(0, led, (led.0 - 100.0, led.1))
+    assert g.m.song.save() == kept && g.m.notice.contains("follows its automation lane")
+}
+
+// Where lines of two pixels go through the whole picture.
+priv fn head_lines(r: Rig) -> Vec<f32> {
+    let .Some(f) = r.m.sample_picture() else { return [] }
+    let out: Vec<f32> = []
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] == 2.0 && rect[3] == (f.h - 2.0).to_f32() { out.push(rect[0]) }
+    }
+    out
+}
+
+test "lines show where the engine plays, for the open instrument only, and nothing is drawn anew while it is silent" {
+    let r = sample_rig(catalog.SAMPLER)
+    let id = edited(r)
+    on(mut r.m, .Hover { grab: .None }, ui.Cmds.new())
+    r.redraw()
+    assert r.m.effect_meters.device == id
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && !r.m.stale
+    assert r.m.measured_effect(id, [0.25f32, 0.5]) && r.m.stale && r.m.sample_view.heads == [0.25f32, 0.5]
+    r.redraw()
+    assert head_lines(r) == [220.0f32 + 262.0, 220.0 + 524.0]
+    assert !r.m.measured_effect(id, [2.0f32]) && !r.m.measured_effect(id, [std.f32.NAN])
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && r.m.stale && r.m.sample_view.heads.is_empty()
+    r.redraw()
+    assert head_lines(r).is_empty()
+}
+
+test "a closer look comes from the audio itself, and a wide one from the peaks" {
+    let r = sample_rig(catalog.SAMPLER)
+    // The peaks know only that the recording stands at 0.5.
+    let wide = r.m.sample_columns(1, 0.0, 0.01, 160)
+    assert wide.all({ c => c.max > 0.49 })
+    assert lend_audio(mut r)
+    let close = r.m.sample_columns(1, 0.0, 0.0125, 200)
+    // One frame for each column: up from zero to a half and down below it again.
+    assert close[0].min.abs() < 0.03 && close[25].max > 0.45 && close[75].min < -0.45
+    // Closer than a frame it is a line without steps.
+    let line = r.m.sample_columns(1, 0.0, 10.0 / 16000.0, 100)
+    for i in 1..100u64 { assert (line[i].max - line[i - 1].max).abs() < 0.01 }
+}
+
+test "a macro moves a handle, and has the say over it" {
+    let r = sample_rig(catalog.SAMPLER)
+    let of = r.m.setting_control(edited(r), catalog.SAMPLER_START)
+    let (x, y) = hold_of(mut r, "Start handle")
+    r.click(RIGHT_BUTTON, x, y)
+    r.press_button("Move with a macro…")
+    r.press_button("New macro")
+    r.key(0, 27.0)
+    let macro = r.m.song.mover(of) ?? of
+    assert macro != of && r.m.song.set_macro(macro, 0.25)
+    r.redraw()
+    let led = hold_of(mut r, "Start handle")
+    let kept = r.m.song.save()
+    assert std.f64.abs(led.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * (r.m.song.control_value(of) ?? 0.0))) <= SAMPLE_GRIP_W / 2.0 + 1.0
+    r.drag(0, led, (led.0 + 100.0, led.1))
+    assert r.m.song.save() == kept && r.m.notice.contains("Macro 1")
+}

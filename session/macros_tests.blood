@@ -247,3 +247,62 @@ test "a moving macro of the crossfader repeats in the lane of a track on a side"
     // On B, so silent, for the first second, then on A.
     assert xs[1].1 == 0.0 && xs[xs.len() - 2].1 == 1.0
 }
+
+test "a macro from before version 82 picks the same tables of the wavetable synth" {
+    let before = catalog.Slider { min: 0.0, max: 20.0, whole: true, log: false }
+    for (low, high) in [(0.0f64, 1.0f64), (1.0, 0.0), (0.25, 0.6), (0.15, 0.9), (0.7, 0.35), (0.123, 0.987)] {
+        let s = Session.new()
+        let track = s.add_track("Keys") ?? 0
+        let id = s.set_instrument(track, catalog.WAVETABLE) ?? 0
+        let table = Control { track, target: id, param: catalog.WT_TABLE_B }
+        let mix = Control { param: catalog.WT_MIX, ..table }
+        let of = s.move_by(table, .None, .None) ?? table
+        assert s.move_by(mix, .Some(0), .None) == .Some(of) && s.set_way(table, low, high) && s.set_way(mix, low, high)
+        let old = Session.new()
+        old.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":81"))) catch { LoadError { .. } => assert false }
+        let again = Session.new()
+        again.load(std.bytes.of_str(old.save())) catch { LoadError { .. } => assert false }
+        for k in 0..101u64 {
+            let at = k.to_f64() / 100.0
+            let place = (low + (high - low) * at) * 20.0
+            // Between two tables the last digit decides.
+            if (std.f64.fract(place) - 0.5).abs() < 1e-6 { continue }
+            let want = before.at(place / 20.0)
+            assert old.moved_to(table, at) == .Some(want)
+            assert again.moved_to(table, at) == .Some(want)
+            assert old.moved_to(mix, at) == s.moved_to(mix, at) && again.moved_to(mix, at) == s.moved_to(mix, at)
+        }
+    }
+}
+
+test "a macro from before version 82 that stands half way between two tables keeps the one it had" {
+    for (low, high, at) in [(0.0f64, 0.7f64, 0.75f64), (0.05, 0.6, 0.5), (0.05, 0.8, 0.3), (0.1, 0.0, 0.75)] {
+        let s = Session.new()
+        let track = s.add_track("Keys") ?? 0
+        let id = s.set_instrument(track, catalog.WAVETABLE) ?? 0
+        let table = Control { track, target: id, param: catalog.WT_TABLE_A }
+        let of = s.move_by(table, .None, .None) ?? table
+        assert s.set_way(table, low, high) && s.set_macro(of, at)
+        let old = catalog.Slider { min: 0.0, max: 20.0, whole: true, log: false }.at(low + (high - low) * at)
+        s.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":81"))) catch { LoadError { .. } => assert false }
+        assert s.moved_to(table, at) == .Some(old)
+    }
+}
+
+test "a macro in a kept mix from before version 82 picks the same table once the mix is used" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let id = s.set_instrument(track, catalog.WAVETABLE) ?? 0
+    let table = Control { track, target: id, param: catalog.WT_TABLE_A }
+    let of = s.move_by(table, .None, .None) ?? table
+    assert s.set_way(table, 0.0, 1.0) && s.set_macro(of, 0.5)
+    let mix = s.keep_mix("First") ?? 0
+    assert s.set_way(table, 0.2, 0.4)
+    s.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":81"))) catch { LoadError { .. } => assert false }
+    assert s.moved_to(table, 0.5) == .Some(6.0)
+    assert s.use_mix(mix, false, .None) is .Some(_) && s.moved_to(table, 0.5) == .Some(10.0)
+    // Saved again, it is not converted twice.
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
+    assert again.use_mix(mix, false, .None) is .Some(_) && again.moved_to(table, 0.5) == .Some(10.0)
+}

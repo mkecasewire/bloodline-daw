@@ -104,7 +104,7 @@ priv fn slider_in(devices: [Device], target: u32, param: u32) -> catalog.Slider 
     catalog.LEVEL_SLIDER
 }
 
-priv fn Moved.place(x: Moved, place: f64) -> f64 {
+fn Moved.place(x: Moved, place: f64) -> f64 {
     let p = match x.curve { 1 => place * place, 2 => place * (2.0 - place), _ => place }
     std.f64.clamp(x.low + (x.high - x.low) * p, 0.0, 1.0)
 }
