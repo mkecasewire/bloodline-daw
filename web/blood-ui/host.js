@@ -1049,7 +1049,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}

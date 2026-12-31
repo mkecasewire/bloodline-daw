@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { allowInlineScripts, collectSite, PACKAGES } from '../tools/build.mjs'
+import { allowInlineScripts, collectSite, PACKAGES, scriptsOf } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
 import { startOffline } from './offline.js'
 import { indexRows } from './song-search.js'
@@ -161,6 +161,33 @@ test('the page names a build that changes with the scripts alone, and a song tha
   assert.deepEqual([await list(), await list()], [0, 0])
   writeFileSync(join(root, 'web', 'song-search.js'), 'repaired')
   assert.deepEqual([await list(), await list()], [1, 1])
+})
+
+test('the page announces the scripts of the first picture and knows the hashes of those that come later', (t) => {
+  const root = site(t)
+  const scripts = {
+    'main.js': "import { a } from './a.js'\nimport {\n  b,\n} from './parts/b.js'\nconst panel = () => import('./panel.js')\n",
+    'a.js': "export { c } from './c.js'\n", 'c.js': '', 'parts/b.js': "import { c } from '../c.js'\nimport { a } from '../a.js'\n",
+    'panel.js': "import { c } from './c.js'\nimport { d } from './d.js'\n", 'd.js': '', 'unused.js': '',
+  }
+  mkdirSync(join(root, 'web', 'parts'))
+  for (const [file, code] of Object.entries(scripts)) writeFileSync(join(root, 'web', file), code)
+  writeFileSync(join(root, 'web', 'index.html'), `<meta content="script-src 'self' 'inline-scripts'"><!-- scripts --><!-- build -->`)
+  collectSite(root)
+  const page = readFileSync(join(root, 'dist', 'index.html'), 'utf8')
+  assert.deepEqual([...page.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(([, file]) => file).sort(), ['a.js', 'c.js', 'parts/b.js'])
+  const [, map] = page.match(/<script type="importmap">(.*?)<\/script>/)
+  const sum = (text) => 'sha256-' + createHash('sha256').update(text).digest('base64')
+  assert.deepEqual(JSON.parse(map), { integrity: { './d.js': sum(''), './panel.js': sum(scripts['panel.js']) } })
+  assert.ok(page.includes(`script-src 'self' '${sum(map)}'`), 'the policy allows the map')
+  assert.ok(page.indexOf('importmap') < page.indexOf('modulepreload'), 'a map after the first script is ignored')
+})
+
+test('panels, imports and exports are not among the scripts of the first picture', () => {
+  const { now, later } = scriptsOf((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8'), 'main.js')
+  for (const file of ['credits.js', 'album.js', 'sampled.js', 'aaf.js', 'ableton-export.js', 'capture-instrument.js']) {
+    assert.ok(later.includes(file) && !now.includes(file), file)
+  }
 })
 
 test('a partial build on a clean checkout does not publish an incomplete worker', (t) => {
