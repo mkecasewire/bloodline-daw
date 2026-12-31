@@ -28,7 +28,7 @@ function createFakeAudio() {
     seeks,
     time(ms) { now = ms },
     now: () => now,
-    context: () => context,
+    clock: () => context,
     playhead: () => ({
       position: position + (playing ? (now - start) / 1000 : 0),
       playing,

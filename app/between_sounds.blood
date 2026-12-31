@@ -415,7 +415,9 @@ priv fn blend_ask(msg: BlendMsg) -> Msg { Msg.Blend { msg } }
 
 /// The button in the panel of an instrument, where there is room.
 pub fn blend_button(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
-    if m.w >= BLEND_WIDE && has_blends(x.kind) && x.original.is_none() { button(mut v, "between", "Between two sounds…", .Plain, 134.0, 23.0, false, blend_ask(.Open { track: d.track })) }
+    if m.w < BLEND_WIDE || !has_blends(x.kind) || x.original.is_some() { return }
+    button(mut v, "between", "Between two sounds…", .Plain, 134.0, 23.0, false, blend_ask(.Open { track: d.track }))
+    teach_title(mut v, m, .BetweenSounds, 0, "")
 }
 
 /// From this width on the button fits beside the others. Else the menu of the instrument has it.
