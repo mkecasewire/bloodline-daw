@@ -72,10 +72,31 @@ priv fn lanes_for_cell(p: Project, clip: Clip, track: u32) -> Vec<Lane> {
         if l.target != 0 && track != clip.track { continue }
         let of = Control { track, target: l.target, param: l.param }
         if of.is_macro() || stored_value(p, of).is_none() { continue }
-        let xs = later(piece(l.points, clip.start, clip.end(p.bpm)), -clip.start)
+        let .Some(r) = limits_of(p, of) else { continue }
+        // The end of the clip can miss a jump there by a rounding error, which would make three points of two.
+        let xs = tidy_points(r, later(piece(l.points, clip.start, clip.end(p.bpm)), -clip.start))
         if !xs.is_empty() { out.push(Lane { points: xs, ..l.clone() }) }
     }
     out
+}
+
+// A clip that ended at a jump used to leave three points on a beat in its cell, and such a song did not open again. The middle
+// one is never heard.
+priv fn part_cell_points(mut p: Project) {
+    for c in mut p.cells {
+        if c.clip is .Some(x) {
+            let lanes = x.lanes.clone()
+            for l in mut lanes {
+                let out: Vec<Point> = []
+                for q in l.points {
+                    let n = out.len()
+                    if n > 1 && q.beat >= out[n - 1].beat && q.beat - out[n - 2].beat < TOUCH { out[n - 1] = q } else { out.push(q) }
+                }
+                l.points = move out
+            }
+            c.clip = .Some(CellClip { lanes, ..x.clone() })
+        }
+    }
 }
 
 // Replace only the span of the clip. At both boundaries a jump preserves the song on the other side. `since` counts from the

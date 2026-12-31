@@ -1,11 +1,72 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { desktop, followWindow, inputProblem } from './desktop.js'
+
+test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
+  const calls = [], messages = [], prefs = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      calls.push(name)
+      if (name === 'about') return { version: '0.1.0' }
+      throw Error('offline')
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  const { desktopUpdates } = await import('./desktop.js?daily')
+  let daily
+  t.mock.method(globalThis, 'setInterval', (work, period) => {
+    assert.equal(period, 86_400_000)
+    daily = work
+  })
+  const settings = new Map()
+  const actions = desktopUpdates({
+    settings, inform: text => messages.push(text),
+    preferences: (version, on) => prefs.push([version, on]),
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['about', 'checkUpdate'])
+  await daily()
+  assert.deepEqual(messages, [])
+  actions.toggle()
+  await daily()
+  assert.equal(calls.length, 3)
+  assert.equal(settings.get('lookForUpdates'), false)
+  assert.deepEqual(prefs.at(-1), ['0.1.0', false])
+  await actions.check()
+  assert.equal(calls.length, 4)
+  assert.match(messages.at(-1), /connection/)
+})
 
 test('a browser keeps its own input advice and needs no window host', () => {
   assert.equal(desktop, null)
   followWindow(() => assert.fail('read window state'), () => assert.fail('saved'))
   assert.equal(inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'Browser advice')
+})
+
+test('a Linux package requiring manual updates offers the release page only on request', async t => {
+  let opened = 0, button
+  const messages = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      if (name === 'about') return { version: '0.1.0', packaged: true }
+      if (name === 'checkUpdate') return { version: '0.1.1', page: 'deb' }
+      if (name === 'downloadUpdate') { opened++; return { page: 'deb' } }
+      assert.fail(name)
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  t.mock.method(globalThis, 'setInterval', () => {})
+  const { desktopUpdates } = await import('./desktop.js?deb')
+  desktopUpdates({
+    settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
+    offer(text, label, act) { button = { text, label, act } },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(opened, 0)
+  assert.equal(button.label, 'Open release page')
+  await button.act()
+  assert.equal(opened, 1)
+  assert.deepEqual(messages, [])
 })
 
 test('on a Mac the menu bar runs commands of the page, and a refused microphone is not blamed on a browser', async t => {

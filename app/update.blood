@@ -42,6 +42,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
     m.note_step(msg)
+    if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
@@ -144,6 +145,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Ride { msg: act } => on_ride(mut m, act)
+        .Speakers { msg: act } => on_speakers(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
         .Similar { msg: asked } => if m.drag.is_none() { m.on_similar(asked, mut cmds) }
         .Beatbox { msg: act } => on_beatbox(mut m, act)
@@ -324,6 +326,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .ToggleLevelLines | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
+                || m.menu is .Ruler { .. } && other is .Edit { what: .FilmClock }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
@@ -339,8 +342,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
-    if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    if m.listening.source.is_some() && !listen_valid(m) {
+        if m.listening.action == .AI && !same_listen_clip(m) { m.notice = "The clip changed or was deleted. Split its parts again." }
+        close_listen(mut m)
+    }
     m.reduce()
+    // Not in `open_export`: the versions call that in the open dialog, and nobody would look at the video again.
+    if !exporting && m.menu is .Export { m.set_export_film(0.0, "") }
     if exporting != (m.menu is .Export) && m.song.project().video.is_some() {
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
     }
@@ -352,6 +360,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     check_ride(mut m)
+    check_speakers(mut m)
     check_support(mut m)
     check_beatbox(mut m)
     check_midi_in(mut m)
@@ -451,6 +460,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Continue => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Here) }
         .Stop => {
             let at = session.beats_to_seconds(m.marker, m.bpm())
+            // A second stop also ends what still sounds.
+            if !m.clock.playing && m.ringing.on { m.ask(STOP, 0.0) }
             stop(mut m, at)
             m.ask(SEEK, at)
         }
@@ -629,6 +640,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DropWheels => m.drop_wheels()
         .KeepChords => m.keep_chords()
         .NameKeys { key } => m.open_key_names(key)
+        .OpenFace => m.open_face()
         .Linked { msg: asked } => m.on_linked(asked)
         .Boxed { msg: asked } => m.on_box(asked)
         .CloseNotes => {
@@ -787,6 +799,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
         .Second { msg: asked } => m.on_second(asked)
+        .SoundDriver { msg: asked } => m.on_sound_driver(asked)
         .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
@@ -852,6 +865,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
         .SettingsBack => m.settings_back()
+        .LoudGuard => m.switch_loud_guard()
+        .CheckUpdate => m.ask(466, 0.0)
+        .AutoUpdate => m.ask(467, 0.0)
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
@@ -1041,6 +1057,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .RowTempo { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { let bpm = m.song.project().rows[i].tempo; if bpm == 0.0 { std.text.fmt_f64_fixed(m.bpm().start(), 2) } else { std.text.fmt_f64_fixed(bpm, 2) } } else { return }
         .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
         .Signature { .. } => m.bars().change(m.marker).full_text()
+        .FilmClock => m.film_clock(0.0)
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Box { id } => { let all = m.song.boxed_in(id); if all.is_empty() { return }; if m.song.box_of(all[0]) is .Some(b) { b.name.clone() } else { return } }
@@ -1118,6 +1135,7 @@ pub fn Model.finish_edit(mut m: Model) {
             let _ = m.change_bpm(bpm)
         }
         .Signature { new_bar } => m.type_signature(text, new_bar)
+        .FilmClock => m.type_film_clock(text)
         .Position => {
             if parse_jump(text, m.bpm(), m.bars()) is .Some(beat) {
                 m.jump_to(beat)

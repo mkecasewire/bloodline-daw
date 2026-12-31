@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Coming from Ableton Live](from-ableton.md) · [Files and formats](files.md) · [Mixing](mixing.md)
 
-Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. It becomes a new song,
+Bloodline opens a Live set (`.als`) and rebuilds its [arrangement](words.md#arrangement) and its Session View. It becomes a new song,
 and the one you had open stays under **Project › Songs…** in the project menu.
 
 ![Open the project menu and choose Import, then Import from Ableton.](ableton.png)
@@ -10,22 +10,22 @@ and the one you had open stays under **Project › Songs…** in the project men
 1. Click the project name at the top left and choose **Import › Import from Ableton…**, then
    **Open one set…**. Or drop the `.als` file on the page. Easier still: drop the whole folder of the project, and its
    recordings come along. With several sets in it, the one saved last opens.
-2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
+2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see [Plugins](words.md#plugin) below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
 3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it reads a large set in step 1. There it
    says how far it is, and **Cancel** stops it. You can go on playing and working on your song meanwhile. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
-   Click a line that names a track to go to it. The song keeps the list: open it again at any time with
+   Click a line that names a [track](words.md#track) to go to it. The song keeps the list: open it again at any time with
    **Project › What the import changed…** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
-Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
+Each set, [clip](words.md#clip) or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
 right takes one away; what was imported stays. **Undo** of an import takes its list along.
 
-If you imported without some files, their clips, pads and samplers wait silently in the song. When you have the files, open the
+If you imported without some files, their clips, pads and [samplers](words.md#sampler) wait silently in the song. When you have the files, open the
 list, click **Find missing audio…** and choose one folder: it is searched for the files of all imports in the song. A clip
-that is longer than its recording then ends with it. Files of a removed list are not looked for. A track that is frozen must be unfrozen first.
+that is longer than its recording then ends with it. Files of a removed list are not looked for. A track that is [frozen](words.md#freeze) must be unfrozen first.
 
 Locators become the parts of the song above the ruler.
 
@@ -47,25 +47,25 @@ project first, so that one folder is enough.
 
 | In Live | In Bloodline |
 | --- | --- |
-| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends, also before the fader and from one return to another |
-| Track delay | The same, up to 200 ms. In samples it is worked out for 44.1 kHz |
-| Warped clips | Follow the tempo, also when you change it later |
-| Changes of tempo and time signature | The same, above the ruler. See below |
+| Tracks, groups, returns | The same, with names, colours, volume, [pan](words.md#pan), [mute](words.md#mute), [solo](words.md#solo) and [sends](words.md#send), also before the [fader](words.md#fader) and from one return to another |
+| Track [delay](words.md#delay) | The same, up to 200 ms. In [samples](words.md#sample) it is worked out for 44.1 kHz |
+| Warped clips | Follow the [tempo](words.md#tempo), also when you change it later |
+| Changes of tempo and [time signature](words.md#time-signature) | The same, above the ruler. See below |
 | Clips that are not warped | Keep their speed |
 | Looped clips | One clip for each time round |
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
-| Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
-| Filter and pitch envelopes in Simpler and Sampler | Attack, decay, sustain and release. A note can open or close the filter and bend in either direction |
-| Drive, a filter that follows note strength or a sine LFO in Hz | The sampled instrument, even with one recording. Drive softens the peaks before filtering. The LFO can move pitch, cutoff and volume |
-| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its crossfade, reverse, one-voice glide, filter and envelopes |
+| [Filter](words.md#filter), [loop](words.md#loop), one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| Filter and [pitch](words.md#pitch) [envelopes](words.md#envelope) in Simpler and Sampler | [Attack](words.md#attack), decay, sustain and [release](words.md#release). A note can open or close the filter and bend in either direction |
+| Drive, a filter that follows note strength or a sine [LFO](words.md#lfo) in [Hz](words.md#hz) | The sampled instrument, even with one recording. Drive softens the [peaks](words.md#peak) before filtering. The LFO can move pitch, cutoff and volume |
+| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its [crossfade](words.md#crossfade), reverse, one-voice glide, filter and envelopes |
 | A pad of a Drum Rack with several recordings | Up to eight layers, each at the strengths it has in Live. See below |
-| A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
+| A pad of a Drum Rack with [effects](words.md#effect) of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
 | A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
-| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
-| Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
+| Operator | The [Synth](words.md#synthesiser) when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
+| Analog | The Synth, with both [oscillators](words.md#oscillator), sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
 | Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, and up to six connections from the envelopes and LFOs. It uses our tables, so it sounds different |
 | Drift | The Synth, with both oscillators, noise, the envelopes, the low-pass filter with what moves it, glide and the voice modes |
 | Meld | The Synth, if its engines play basic shapes or swarms. It takes the envelope and the filter of the louder engine |
@@ -75,16 +75,16 @@ project first, so that one folder is enough.
 | Impulse | The drum machine with its recordings: tuning, start, decay, low-pass filter, pan and volume. Stretch and Drive are left out |
 | Other instruments of Live, and these six where a set stores them in a form that we do not know | A sound that fits the name of the track, mostly from the Synth |
 | Racks | One chain: its devices, in place. Several chains: see below |
-| A chain selector that moves, directly or by a macro | Volume automation on the tracks of the rack, with slopes where chains blend. A launcher clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
+| A chain selector that moves, directly or by a macro | Volume [automation](words.md#automation) on the tracks of the rack, with slopes where chains blend. A [launcher](words.md#launcher) clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
-| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
-| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Echo | The closest effect, with its settings. Echo uses Delay |
-| Auto Filter and Auto Pan | Filter and Tremolo and pan, with the LFO speed in Hz or the nearest length in beats. The filter follows the sound of its own track |
-| Drum Buss and Overdrive | Drum bus and Distortion. Check drive, boom decay and compression by ear |
-| Frequency Shifter and Grain Delay | Shifter and Grain cloud. The grain delay time uses the opening tempo |
+| The [MIDI](words.md#midi) effects [Scale](words.md#scale), [Arpeggiator](words.md#arpeggiator), [Chord](words.md#chord), Pitch, Random, [Velocity](words.md#velocity) and Note Length | The same, in front of the instrument, with their automation |
+| Common effects, such as [EQ](words.md#eq) Eight, [Compressor](words.md#compressor), Glue Compressor, Multiband [Dynamics](words.md#dynamics), [Reverb](words.md#reverb), Delay and Echo | The closest effect, with its settings. Echo uses Delay |
+| Auto Filter and Auto Pan | Filter and Tremolo and pan, with the LFO speed in Hz or the nearest length in [beats](words.md#beat). The filter follows the sound of its own track |
+| Drum Buss and Overdrive | Drum [bus](words.md#bus) and [Distortion](words.md#distortion). Check drive, boom decay and compression by ear |
+| [Frequency](words.md#frequency) Shifter and Grain Delay | Shifter and Grain cloud. The grain delay time uses the opening tempo |
 | Resonators and Vinyl Distortion | Resonators with five notes, and Worn tape and vinyl. The stronger vinyl band colours the whole sound |
-| The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
-| The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
+| The [sidechain](words.md#sidechain) of Compressor | The same, listening to the same track, with its low, high or band pass |
+| The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the [gain](words.md#gain) that Live has there |
 | Automation of volume, pan, sends and those devices | The same. A curve becomes a [bent line](automation.md), or a few straight ones close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
@@ -92,10 +92,10 @@ project first, so that one folder is enough.
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
-| Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 semitones |
+| Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 [semitones](words.md#semitone) |
 | Bend, slide and pressure of single notes (MPE) | The same for the same notes. Slide is their brightness. An instrument that plays all notes alike, or one behind an effect that makes notes, keeps them but does not play them, and the list after the import names its track |
 | The sustain pedal inside note clips | Longer notes |
-| The pan of Main | A Stereo tool after the effects of Main |
+| The pan of Main | A [Stereo](words.md#stereo) tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
 
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
@@ -123,7 +123,7 @@ in presets are left out.
 ## Drop a Live clip
 
 Drop an `.alc` file on a track, or on a cell of the launcher, and its clip lands there. Drop it below the tracks and it comes on a
-new track, with its instrument, effects and mixer settings. Choose a folder for missing recordings as you would for a set, then
+new track, with its instrument, effects and [mixer](words.md#mixer) settings. Choose a folder for missing recordings as you would for a set, then
 click **Import**. In a cell it still plays once if it did in Live, and keeps its follow action. A clip without its recording is silent, and **Project audio** lists
 the recording as **Missing**. **Undo** takes back the whole edit. Drop one clip at a time.
 
@@ -161,7 +161,7 @@ instead, with every beat within 5 ms of its place. The list after the import say
 
 - The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
   than four times faster or slower than its recording somewhere in the song is left out.
-- A bar here holds up to 16 notes. In place of 17/8 the signature before it goes on.
+- A [bar](words.md#bar) here holds up to 16 notes. In place of 17/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
 ## Drum pads with several recordings
@@ -217,15 +217,15 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 ## What stays behind
 
 - Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
-- A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
+- A part of some [grooves](words.md#groove). Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
   its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
   differ a little from Live.
 - The time signature of scenes. Launch modes, legato and quantisation of single clips come along, but steps in triplets use the straight
-  grid and the shortest is a sixteenth.
+  [grid](words.md#grid) and the shortest is a sixteenth.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - In Simpler and Sampler, repeating envelopes, other LFO shapes, rates in beats and LFO movement of pan. Drum pads keep
-  fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
-  12 dB. Loop blends need audio before the loop and can cover up to half of it.
+  fewer settings. Drive and movement are approximate. Full filter movement spans six [octaves](words.md#octave) and volume [swings](words.md#swing) by up to
+  12 [dB](words.md#db). Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than 24 semitones, which stop there, and more than 48 for a single note.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.

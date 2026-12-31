@@ -114,7 +114,7 @@ test "notes text undo and song undo stay separate" {
 }
 
 test "find_bar_refs parses valid bar mentions and ignores invalid ones" {
-    let refs = find_bar_refs("Intro bar 1, Bar 12, fix bass in BAR 16, barcode 99, bar 0, bar 999999999999999999")
+    let refs = find_bar_refs("Intro bar 1, Bar 12, fix bass in BAR 16, barcode 99, bar 0, bar 999999999999999999", 1)
     assert refs.len() == 3
     assert refs[0] == 1
     assert refs[1] == 12

@@ -3,8 +3,8 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](effects.md) and [instruments](instruments.md) run in the browser. To use VST3 and CLAP
-plugins installed on your computer, run **Bloodline Companion** on it. You can download it for
-Windows, Mac and Linux. Below is a part for each.
+[plugins](words.md#plugin) on the website, run **Bloodline Companion** on your computer. You can download it for
+Windows, Mac and Linux. The installed Bloodline program includes the companion and needs no separate download.
 
 ## Connect the companion
 
@@ -72,7 +72,7 @@ These do not work:
 
 Choose **Save a copy** in Bloodline on Windows and open that file on Linux. The song keeps its plugins, and each one plays again if its maker has the
 same plugin for Linux and you installed it. Its settings are in the song, but it is up to the maker whether both versions understand them. For the others, see
-**Replace plugins that you do not have** below. Until then you hear those tracks without the plugin.
+**Replace plugins that you do not have** below. Until then you hear those [tracks](words.md#track) without the plugin.
 
 ## CLAP plugins
 
@@ -107,18 +107,18 @@ Without the companion nothing is waited for.
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **Plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
 2. Type part of the name, maker, kind or a tag to narrow the list. Use **More** and **Back**
-   to change pages. Click an effect to add it or **Cancel** to leave the list.
+   to change pages. Click an [effect](words.md#effect) to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
    the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
-   the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
+   the plugin. Use **On** to [bypass](words.md#bypass) it or **Remove** to take it out of the chain.
 
 ## Find and organise plugins
 
-Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **VST**, **CLAP** or **Add effect: Plugin…**.
+Open **FX** from a track or its [mixer](words.md#mixer) strip, or use **Ctrl+K** and search for **VST**, **CLAP** or **Add effect: Plugin…**.
 For a missing plugin, select **Choose…**, then **Browse plugins…**. For an instrument, open the list from its instrument panel.
 
-- Type one or more words, such as a maker and **delay**. Use the up and down arrows in the search field and press **Enter** to choose.
+- Type one or more words, such as a maker and [**delay**](words.md#delay). Use the up and down arrows in the search field and press **Enter** to choose.
 - Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
   To see the kinds that plugins report, update the companion.
 - Use **Star** to add a plugin to **Favourites**. Click **Starred** to take it off the list. **Last ten** shows recent choices.
@@ -129,7 +129,7 @@ These choices belong to your browser. A new scan keeps them. They travel with yo
 
 ## Let a plugin listen to another track (sidechain)
 
-A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
+A [compressor](words.md#compressor) that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called [sidechain](words.md#sidechain), its
 panel shows **Sidechain** at the top right, as our own **Compressor** does.
 
 1. Select the plugin in the chain and click the field beside **Sidechain**. Choose the track.
@@ -140,42 +140,42 @@ The list leaves out tracks that would send sound round in a circle. Choose **No 
 [Ableton set](ableton.md) brings its choice along. If the field is missing, open the plugin with the companion running. An older companion has
 no second input for plugins, and Bloodline then says so once.
 
-The same choice works when you play keys and while launcher cells play. A plugin on a group,
+The same choice works when you play keys and while [launcher](words.md#launcher) cells play. A plugin on a group,
 return or Main hears the live mix of its chosen track, as does an instrument you play by hand.
 An individual cell on a plugin track is prepared ahead. Its sidechain repeats with the cell,
 using the chosen track from the beginning of the song. For a kick that changes while you play,
 put the compressor on a group around the bass.
 
-Plugins also follow the tempo and time signature at every change in the song.
+Plugins also follow the [tempo](words.md#tempo) and [time signature](words.md#time-signature) at every change in the song.
 
 ## Play notes with a plugin
 
 1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
    **Instrument** in its menu.
 2. Click the kind of instrument and choose **Plugin…**. Pick one from the list.
-3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
+3. Choose a sound in the plugin’s own window. Then play the song to hear the note [clips](words.md#clip).
 
 You can also [play it by hand](playing.md), and it plays notes in the
 [clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
 
-Play with the sustain pedal on a MIDI keyboard to hear the instrument’s own pedal sound. Pitch bend,
+Play with the sustain pedal on a [MIDI](words.md#midi) keyboard to hear the instrument’s own pedal sound. [Pitch](words.md#pitch) bend,
 modulation and key pressure also reach the instrument. Each plugin decides which controls it uses.
 Note clips keep the wheels and pressure. They keep the pedal’s effect as longer notes, so a separate
-pedal noise you hear while playing is missing from the recording, freeze and export.
+pedal noise you hear while playing is missing from the recording, [freeze](words.md#freeze) and export.
 
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
 ## Mix separate outputs
 
-1. In the instrument's own window, assign sounds to stereo outputs. For example, send the snare to the second pair.
+1. In the instrument's own window, assign sounds to [stereo](words.md#stereo) outputs. For example, send the snare to the second pair.
 2. Click **Outputs…** on the instrument and choose the pairs you want to mix separately. Click **Done**.
    The first pair stays on the instrument track. Up to seven other pairs get tracks with the names the plugin gives them.
 3. Mix those tracks in the instrument's group. Its own effects apply to the first pair only.
    Put effects on the group to hear them on all pairs. To remove one route, delete its track. **Undo** brings it back.
 
-The separate tracks play with the arrangement and feed freezes and exports. Freeze the group to keep all the
+The separate tracks play with the [arrangement](words.md#arrangement) and feed freezes and exports. Freeze the group to keep all the
 pairs together when moving the song to a computer without the plugin. An older companion sends just the first
 pair. Update it to hear separate outputs. Notes played by hand and launcher cells still use the first pair only.
 
@@ -197,7 +197,7 @@ Each missing plugin stands there once, with the number of its places in the song
 2. To replace only one place, click **Replace…** in the panel of that plugin, then **In all … places**.
 
 A stand-in starts with its usual settings, because plugins do not understand each other’s. It is switched off where the plugin was
-switched off. The missing plugin stays in the song with its settings and automation. **Use the original again** brings it back, also
+switched off. The missing plugin stays in the song with its settings and [automation](words.md#automation). **Use the original again** brings it back, also
 after you have installed it. Undo takes back each choice in one step.
 
 Bloodline remembers your choices on this computer and offers them in the next song, but uses them only when you click.

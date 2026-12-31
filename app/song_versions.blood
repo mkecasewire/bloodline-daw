@@ -249,7 +249,7 @@ fn Model.versions_job(m: Model) -> str {
     let versions: Vec<VersionJob> = []
     for kind in kinds {
         let (start_s, end_s) = if kind is .Part && m.version_part() is .Some(p) { (session.beats_to_seconds(p.1, m.bpm()), session.beats_to_seconds(p.2, m.bpm())) } else { (0.0f64, 0.0f64) }
-        let film = if kind != .SingAlong { "" } else if (m.export_ui.formats_mask & FORMAT_AAC) != 0 { "aac" } else { "wav" }
+        let film = if kind != .SingAlong { "" } else if (m.export_ui.formats_mask & FORMAT_AAC) != 0 { "aac" } else { "mp3" }
         versions.push(VersionJob { name: m.version_name(kind), start_s, end_s, film })
     }
     std.json.encode(VersionsJob { turn: m.release.turn, title: m.versions_title(), versions, words: if kinds.contains(.SingAlong) { m.timed_words() } else { [] } })

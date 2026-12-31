@@ -5,6 +5,7 @@
 #define G_DISABLE_CAST_CHECKS
 #include "system.h"
 #include "../companion.h"
+#include "../driver.h"
 #include <gdk/gdkx.h>
 #include <gio/gdesktopappinfo.h>
 #include <glib-unix.h>
@@ -13,6 +14,7 @@
 #include <clocale>
 #include <csignal>
 #include <cstring>
+#include <cstdlib>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <set>
@@ -33,12 +35,12 @@ static const char* const NAME = "Bloodline Companion";
 	X (gtk_label_set_line_wrap) X (gtk_label_set_markup) X (gtk_label_set_max_width_chars) X (gtk_label_set_text) X (gtk_label_set_xalign) \
 	X (gtk_label_set_yalign) X (gtk_main) X (gtk_main_quit) X (gtk_message_dialog_format_secondary_text) X (gtk_message_dialog_new) \
 	X (gtk_toggle_button_get_active) X (gtk_toggle_button_set_active) X (gtk_widget_destroy) X (gtk_widget_get_visible) \
-	X (gtk_widget_get_window) X (gtk_widget_hide) X (gtk_widget_show) \
+	X (gtk_widget_realize) X (gtk_widget_get_window) X (gtk_widget_hide) X (gtk_widget_show) \
 	X (gtk_widget_set_sensitive) X (gtk_widget_set_size_request) X (gtk_widget_show_all) X (gtk_window_deiconify) X (gtk_window_new) \
 	X (gtk_window_present) X (gtk_window_set_focus_on_map) X (gtk_window_set_keep_above) X (gtk_window_set_position) \
 	X (gtk_window_set_resizable) X (gtk_window_set_title) X (gtk_window_set_transient_for) X (gtk_window_set_urgency_hint) \
 	X (gtk_window_stick) X (gtk_window_unstick) \
-	X (XDefaultRootWindow) X (XInternAtom) X (XSendEvent)
+	X (XSetTransientForHint) X (XDefaultRootWindow) X (XInternAtom) X (XSendEvent)
 
 static struct Toolkit {
 #define MEMBER(name) decltype (&::name) name;
@@ -55,7 +57,7 @@ static struct Toolkit {
 	}
 } gtk;
 
-static GtkWidget *window, *message, *code, *sets, *folders;
+static GtkWidget *window, *message, *code, *sets, *inputs, *folders;
 /** The question that is open, or the window. */
 static GtkWidget* front;
 static bool code_shown;
@@ -121,17 +123,24 @@ static int run_dialog (GtkWidget* dialog, bool page) {
 	guard.watch (dialog);
 	if (gtk.gtk_widget_get_visible (window)) gtk.gtk_window_set_transient_for (one, GTK_WINDOW (front));
 	else gtk.gtk_window_set_position (one, GTK_WIN_POS_CENTER);
-	if (page) {
+	// In the installed program the real owner is Electron, not the hidden GTK window.
+	auto* owner = std::getenv ("BLOODLINE_X11_PARENT");
+	auto parent = owner ? std::strtoul (owner, nullptr, 10) : 0;
+	if (parent) {
+		gtk.gtk_widget_realize (dialog);
+		auto* display = gtk.gdk_x11_display_get_xdisplay (gtk.gdk_display_get_default ());
+		gtk.XSetTransientForHint (display, gtk.gdk_x11_window_get_xid (gtk.gtk_widget_get_window (dialog)), parent);
+	} else if (page) {
 		put_above (true);
 		gtk.gtk_window_set_focus_on_map (one, FALSE);
 		gtk.gtk_window_set_urgency_hint (one, TRUE);
 	}
-	gtk.gtk_window_set_keep_above (one, TRUE);
+	if (!parent) gtk.gtk_window_set_keep_above (one, TRUE);
 	auto* before = front;
 	front = dialog;
 	int answer = gtk.gtk_dialog_run (GTK_DIALOG (dialog));
 	front = before;
-	if (page) put_above (code_shown);
+	if (page && !parent) put_above (code_shown);
 	return answer;
 }
 
@@ -188,6 +197,7 @@ void show_status (const Shown& now) {
 	}
 	showing = true;
 	gtk.gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (sets), now.sets);
+	gtk.gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (inputs), now.inputs);
 	showing = false;
 	gtk.gtk_widget_set_sensitive (folders, now.folders);
 }
@@ -195,6 +205,11 @@ void show_status (const Shown& now) {
 static void on_sets () {
 	if (showing) return;
 	answer_sets (gtk.gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sets)));
+	refresh ();
+}
+static void on_inputs () {
+	if (showing) return;
+	answer_inputs (gtk.gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (inputs)));
 	refresh ();
 }
 static void on_forget () {
@@ -228,9 +243,11 @@ static void make_window () {
 	gtk.gtk_label_set_yalign (GTK_LABEL (message), 0);
 
 	sets = gtk.gtk_check_button_new_with_mnemonic ("_Let Bloodline find Ableton Live sets on all drives");
+	inputs = gtk.gtk_check_button_new_with_mnemonic ("Let Bloodline _hear the inputs of sound drivers");
 	auto* forget = gtk.gtk_button_new_with_mnemonic ("_Disconnect all pages\u2026");
 	folders = gtk.gtk_button_new_with_mnemonic ("_Forget sound folders\u2026");
 	connect (sets, "clicked", G_CALLBACK (on_sets));
+	connect (inputs, "clicked", G_CALLBACK (on_inputs));
 	connect (forget, "clicked", G_CALLBACK (on_forget));
 	connect (folders, "clicked", G_CALLBACK (on_folders));
 
@@ -238,7 +255,7 @@ static void make_window () {
 	for (auto* button : {forget, folders}) gtk.gtk_box_pack_start (GTK_BOX (row), button, TRUE, TRUE, 0);
 	auto* all = gtk.gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
 	gtk.gtk_container_set_border_width (GTK_CONTAINER (all), 20);
-	for (auto* part : {message, code, sets, row}) gtk.gtk_box_pack_start (GTK_BOX (all), part, FALSE, FALSE, 0);
+	for (auto* part : {message, code, sets, inputs, row}) if (part != inputs || HAS_DRIVERS) gtk.gtk_box_pack_start (GTK_BOX (all), part, FALSE, FALSE, 0);
 	gtk.gtk_container_add (GTK_CONTAINER (window), all);
 }
 
@@ -341,7 +358,8 @@ int run_companion (bool log, const char* app_folder, int port) {
 	gtk.gtk_disable_setlocale ();
 	gtk.g_set_prgname ("bloodline-companion");
 	// Wayland lets no window come to the front by itself. Its desktops run programs for X11 too, and there it can.
-	gtk.gdk_set_allowed_backends ("x11,wayland");
+	if (!app_folder) unsetenv ("BLOODLINE_X11_PARENT");
+	gtk.gdk_set_allowed_backends (app_folder ? "x11" : "x11,wayland");
 	if (!gtk.gtk_init_check (nullptr, nullptr)) {
 		fputs ("Bloodline Companion needs a screen for its window, and there is none here.\n", stderr);
 		return 1;

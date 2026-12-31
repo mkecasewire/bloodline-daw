@@ -62,5 +62,5 @@ test "Decent Sampler pan is a percentage and loop markers can come from the WAV"
     assert zone_words(z[0], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.2, 0.7]
     assert zone_words(z[0], 1000.0, .None)[10..13] == [2.0, 0.0, 0.0]
     assert zone_words(z[1], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.1, 0.7]
-    assert uses(d, "bad.wav") == 1 && uses(d, "trigger=legato") == 1 && uses(d, "loopCrossfade") == 1
+    assert uses(d, "bad.wav") == 1 && z[2].trigger == .Legato && uses(d, "trigger=legato") == 0 && uses(d, "loopCrossfade") == 1
 }
