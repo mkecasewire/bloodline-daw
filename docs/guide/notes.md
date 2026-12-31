@@ -106,6 +106,21 @@ cancel. Double-clicking a note opens **Pitch**.
 With several notes selected, changing pitch or start moves them together.
 Typing a length or velocity gives them all that value.
 
+## Call the notes as you learned them
+
+Open **Preferences › Appearance**. Under the languages, choose one of three ways:
+
+- **C D E** is the usual one, with B below C.
+- **C D E, with H and B** is for Germany and its neighbours: H is the note below C, and B lies a half tone lower.
+- **do re mi** goes from do to si.
+
+Beside **Middle C**, choose whether that key is C3, C4 or C5, as in the other programs you use. The choice holds for the piano
+keys, chords, the key of the song, grips, sheet music and the tuner. You also type names that way: with H and B chosen, `Bm7`
+means the chord on B flat, and `sol#m7` works with do re mi. Black keys keep their sharps and flats. This guide says C D E.
+
+Your song doesn't change, and saved files keep the usual names, because other programs read them. The list of undo steps does
+so too.
+
 ## Stretch and shape notes by hand
 
 Select two notes or more, with **Select** on. A frame appears around them, with a bar at its right

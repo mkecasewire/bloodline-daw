@@ -81,7 +81,7 @@ test "the panel says what does not fit, and the Sampler plays the recording inst
     words[7] = 40.0
     r.tones_heard(words)
     let .Some(t) = r.m.tones.tones else { assert false; return }
-    let said = std.text.join(tones_words(t, 6.2), " ")
+    let said = std.text.join(tones_words(NoteNames {}, t, 6.2), " ")
     for part in ["no multiples, as a bell has. The Sampler suits it better", "6.2 dB off", "does not die away", "leaves it out", "vibrato is taken out"] { assert said.contains(part) }
     let _ = asked(mut r)
     r.press_button("Sampler")
@@ -121,7 +121,7 @@ test "the sentence about Harmonics fits into the panel" {
     r.tones_heard(note_words(220.0, false))
     r.s.win.invalidate()
     let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
-        if m.tones.tones is .Some(t) { for line in tones_words(t, 16.2) { if line.starts_with("Harmonics") { assert v.measure_text(line, ui.Font.sized(11.0, 0)).to_f64() <= TONES_W - 30.0 } } }
+        if m.tones.tones is .Some(t) { for line in tones_words(NoteNames {}, t, 16.2) { if line.starts_with("Harmonics") { assert v.measure_text(line, ui.Font.sized(11.0, 0)).to_f64() <= TONES_W - 30.0 } } }
     }, on)
 }
 

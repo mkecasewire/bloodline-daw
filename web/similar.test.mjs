@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createSimilar } from './similar.js'
+import { createSimilar, openDescriptions } from './similar.js'
 import { describe, FEATURES, nearest } from './similar-worker.js'
 import { instantiate, lend, pull } from './wasm.js'
 
@@ -156,4 +156,24 @@ test('the app says what is looked for only while it is, and refuses damaged news
   for (const words of [[], [1, 1, 1], [NaN, Infinity, -1, 1e300]]) {
     assert.ok(!lend(x, [Float64Array.from(words)], (...parts) => x.app_similar_found(handle, 1, ...parts)))
   }
+})
+
+test('the descriptions of an earlier version are deleted once the new ones can be stored', async (t) => {
+  const log = []
+  const answer = (name, result) => {
+    const request = { result }
+    queueMicrotask(() => (log.push(name), result ? request.onsuccess() : request.onerror()))
+    return request
+  }
+  t.after(() => delete globalThis.indexedDB)
+  let ready
+  globalThis.indexedDB = { open: () => answer('open', ready), deleteDatabase: (name) => log.push(`delete ${name}`) }
+  await assert.rejects(openDescriptions().all())
+  assert.deepEqual(log, ['open'])
+  const store = { getAllKeys: () => answer('keys', ['a']), getAll: () => answer('values', [1]) }
+  ready = { transaction: () => ({ objectStore: () => store }) }
+  const descriptions = openDescriptions()
+  assert.deepEqual([...(await descriptions.all())], [['a', 1]])
+  await descriptions.all()
+  assert.deepEqual(log, ['open', 'open', 'delete bloodline-alike-1', 'keys', 'values', 'keys', 'values'])
 })
