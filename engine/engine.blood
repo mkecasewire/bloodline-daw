@@ -1187,8 +1187,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         std.slice.copy_from(mut e.current.buses[0].left[0..n], e.mix_l[0..n])
         std.slice.copy_from(mut e.current.buses[0].right[0..n], e.mix_r[0..n])
     }
-    for b in mut e.current.buses {
-        if b.stand.left > 0 { advance_held_ramp(mut b.hold, mut b.stand, n) }
+    for i in 0..e.current.buses.len() {
+        if e.current.buses[i].stand.left > 0 { advance_held_ramp(mut e.current.buses[i].hold, mut e.current.buses[i].stand, n) }
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,

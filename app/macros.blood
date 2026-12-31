@@ -135,6 +135,7 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
         for x in all { v.stack_at("cell", x.slot.to_u64(), ui.Box { w: px(macro_w(m)), h: .Fill }) { mut v =>
             let of = macro_control(track, x.slot)
             let w = macro_w(m) - 14.0
+            draw_knob(mut v, m, of, w + 4.0, 4.0)
             if m.edit is .Some(e) && e.what == (Editing.Macro { of }) {
                 v.row("typing", ui.Box { w: px(w), h: px(20.0) }) { mut v => edit_field(mut v, e, "Name of the macro", w, 18.0) }
             } else {
@@ -142,7 +143,6 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
                     value_button(mut v, "show", "What ${x.name} moves", x.name, .Bare, w, 18.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), Msg.Macro { msg: .Show { of } })
                 }
             }
-            draw_knob(mut v, m, of, w + 4.0, 4.0)
             placed(mut v, "slider", 6.0, 21.0) { mut v => slider(mut v, m, "value", x.name, .Macro { track, slot: x.slot }, w - 6.0) }
         } }
     }

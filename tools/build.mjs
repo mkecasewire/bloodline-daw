@@ -218,7 +218,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     }
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
-    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
+    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)

@@ -1,0 +1,111 @@
+/// Tests for the sung notes and phrases. `sounds_tests.blood` checks their lengths, edges and seams with all others.
+namespace sounds
+
+/// How many cents a note lies beside `midi` in the frames from `from` on: where its first harmonics are strongest together.
+priv fn sung_cents(x: [f32], from: u64, frames: u64, midi: f64) -> f64 {
+    let best: f64 = 0.0
+    let most: f64 = -1.0
+    for c in 0..41u64 {
+        let cents = 2.0 * c.to_f64() - 40.0
+        let hz = 440.0 * std.f64.exp2((midi - 69.0 + cents / 100.0) / 12.0)
+        let sum: f64 = 0.0
+        for h in 1..=6u64 {
+            let turn = std.f64.TAU * hz * h.to_f64() / 48_000.0
+            // Goertzel's filter, with a window that hides the neighbours.
+            let k = 2.0 * std.f64.cos(turn)
+            let (s1, s2): (f64, f64) = (0.0, 0.0)
+            for i in 0..frames {
+                let w = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / frames.to_f64())
+                let s0 = x[from + i].to_f64() * w + k * s1 - s2
+                s2 = s1
+                s1 = s0
+            }
+            sum += s1 * s1 + s2 * s2 - k * s1 * s2
+        }
+        if sum > most { most = sum; best = cents }
+    }
+    best
+}
+
+priv fn sung_made(s: Sound) -> Audio {
+    render(s.id, if s.timing is .Some(t) { t.tempo } else { 120.0 }, 48_000.0) ?? Audio { rate: 0.0, left: [], right: [] }
+}
+
+@timeout(ms: 300000)
+test "each sung note is in tune" {
+    let wrong = ""
+    for s in SOUNDS {
+        let .Sung(index) = s.recipe else { continue }
+        let h = SUNG_HITS[index].clone()
+        // Between the slide at its start and the fall at its end.
+        let from = if h.throat.glide == 0.0 { 0.03 } else { h.throat.glide_ms / 1000.0 }
+        let to = if h.throat.fall == 0.0 { h.seconds } else { h.seconds / 2.0 }
+        let a = sung_made(s)
+        let off = sung_cents(a.left, (from * RATE).to_u64(), (std.f64.min(to - from, 0.35) * RATE).to_u64(), h.note.to_f64())
+        if h.note.to_u8() != (s.root ?? 0) || off.abs() > 10.0 { wrong = "${wrong}${s.id}: ${off}; " }
+    }
+    assert wrong == ""
+}
+
+@timeout(ms: 300000)
+test "each note of the sung phrases is in tune, also in another key" {
+    let wrong = ""
+    for s in SOUNDS {
+        let .SungPhrase(index) = s.recipe else { continue }
+        let p = SUNG_PHRASES[index].clone()
+        for up in [0i32, 5] {
+            let .Some(t) = s.timing else { continue }
+            let frames = (t.beats.to_f64() * 60.0 / t.tempo * RATE + 0.5).to_u64()
+            let g = Grid { step: frames.to_f64() / (4 * t.beats).to_f64(), swing: p.swing, steps: 4 * t.beats.to_u64() }
+            // Each on its own, since a room keeps the notes before it.
+            for (_, len, note, mouth, vel) in sung_line(index) {
+                let b = Bus.shot(g.frames(len).to_f64() / RATE + 1.0)
+                b.shift = up.to_f32()
+                b.sung(0, g.frames(len), p.throat, note, mouth, vel, 1)
+                b.mono()
+                let x: Vec<f32> = [b.data[2 * i] for i in 0..b.frames]
+                let from = if p.throat.glide == 0.0 { 1_000 } else { (p.throat.glide_ms * 48.0).to_u64() }
+                let end = if p.throat.fall == 0.0 { g.frames(len) } else { g.frames(len) / 2 }
+                let off = sung_cents(x, from, std.num.min(end - from, 16_000), (note + up.to_f32()).to_f64())
+                if off.abs() > 10.0 { wrong = "${wrong}${s.id} ${note}: ${off}; " }
+            }
+        }
+    }
+    assert wrong == ""
+}
+
+@timeout(ms: 300000)
+test "sung notes and phrases are as loud as the others, and below the ceiling" {
+    let wrong = ""
+    for s in SOUNDS {
+        if !(s.category is .Sung | .SungLoop) { continue }
+        let a = sung_made(s)
+        let got: f32 = -200.0
+        let level: f32 = -16.0
+        if s.category is .Sung { got = loudest_tenth(a) } else {
+            // Of the bass and chord loops, which are at -25 and -27.
+            level = -26.0
+            let both: Vec<f32> = []
+            for i in 0..a.left.len() { both.push(a.left[i]); both.push(a.right[i]) }
+            got = audio.measure_lufs(both, 48_000).integrated_lufs
+        }
+        if (got - level).abs() > 3.0 { wrong = "${wrong}${s.id}: ${got}; " }
+        if a.left.view_of().any({ x => x.abs() > CEILING }) || a.right.view_of().any({ x => x.abs() > CEILING }) { wrong = "${wrong}${s.id}: too high; " }
+    }
+    assert wrong == ""
+}
+
+test "sung phrases last exactly one or two bars, at any tempo" {
+    let count: u64 = 0
+    for s in SOUNDS {
+        if s.category != .SungLoop { continue }
+        let .Some(t) = s.timing else { std.test.fail_msg("${s.id} is no loop"); return }
+        assert t.beats == 4 || t.beats == 8
+        for tempo in [97.3f64, 180.0] {
+            let .Some(a) = render(s.id, tempo, 8_000.0) else { std.test.fail_msg("no ${s.id}"); return }
+            assert a.left.len() == (t.beats.to_f64() * 60.0 / tempo * 8_000.0 + 0.5).to_u64()
+        }
+        count += 1
+    }
+    assert count == 20
+}
