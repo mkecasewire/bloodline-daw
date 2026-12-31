@@ -74,6 +74,8 @@ pub const GRAINS: u32 = 33
 pub const DISTORTION: u32 = 34
 /// Shapes the sound like the vowels of a voice.
 pub const VOWEL: u32 = 43
+/// Makes one voice or guitar sound like several.
+pub const DOUBLER: u32 = 42
 /// Oversampled hard and soft peak clipper with true-peak option.
 pub const CLIPPER: u32 = 44
 /// Turns down narrow bands that stick out, for as long as they do.
@@ -89,14 +91,14 @@ pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 43] = [
+pub const EFFECTS: [u32; 44] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
-    WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL, BUS_GLUE,
-    VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
+    BUS_GLUE, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -212,6 +214,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DISTORTION => .Some("Distortion")
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
+        DOUBLER => .Some("Doubler")
         CLIPPER => .Some("Clipper")
         SURROUND_WIDTH => .Some("Width")
         SOFTEN => .Some("Harshness")
@@ -297,6 +300,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DISTORTION => distortion_param(index)
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
+        DOUBLER => doubler_param(index)
         CLIPPER => clipper_param(index)
         SURROUND_WIDTH => width_param(index)
         SOFTEN => soften_param(index)

@@ -198,6 +198,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
   and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
+- **Make one voice or guitar sound like several.** The new effect **Doubler** adds two to eight copies that come a little late, a little
+  out of tune, each in its own way, from a second take to a small choir. Find it under **Movement** in **Effects**.
+  Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

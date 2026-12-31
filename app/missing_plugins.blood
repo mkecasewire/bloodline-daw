@@ -239,7 +239,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 79] = [
+priv const OWN_SIGNS: [(str, u32); 80] = [
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("resonator", catalog.RESONATORS), ("corpus", catalog.RESONATORS)
     ("vinyl", catalog.WORN), ("cassette", catalog.WORN), ("lofi", catalog.WORN), ("wowflutter", catalog.WORN)
@@ -256,7 +256,7 @@ priv const OWN_SIGNS: [(str, u32); 79] = [
     ("trancegate", catalog.STEP_FX), ("gatekeeper", catalog.STEP_FX), ("stepfilter", catalog.STEP_FX), ("grain", catalog.GRAINS), ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("widen", catalog.SURROUND_WIDTH), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL)
     ("imager", catalog.STEREO_TOOL), ("guitarrig", catalog.AMP), ("amplitube", catalog.AMP), ("proq", catalog.EQUALISER), ("equal", catalog.EQUALISER)
     ("eq", catalog.EQUALISER), ("filter", catalog.FILTER), ("tremolo", catalog.TREMOLO), ("autopan", catalog.TREMOLO), ("frequencyshift", catalog.SHIFTER), ("ringmod", catalog.SHIFTER)
-    ("drum", catalog.DRUM_BUS), ("clip", catalog.CLIPPER), ("pitch", catalog.PITCHER), ("harmon", catalog.PITCHER), ("octav", catalog.PITCHER), ("vowel", catalog.VOWEL), ("formant", catalog.VOWEL)
+    ("drum", catalog.DRUM_BUS), ("clip", catalog.CLIPPER), ("pitch", catalog.PITCHER), ("harmon", catalog.PITCHER), ("octav", catalog.PITCHER), ("vowel", catalog.VOWEL), ("formant", catalog.VOWEL), ("doubler", catalog.DOUBLER)
 ]
 priv const PLAYER_SIGNS: [(str, u32); 11] = [
     ("piano", catalog.PIANO), ("keyscape", catalog.PIANO), ("organ", catalog.ORGAN), ("string", catalog.STRINGS), ("drum", catalog.DRUMS)

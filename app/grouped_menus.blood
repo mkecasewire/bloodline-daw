@@ -375,7 +375,7 @@ priv fn effect_group(kind: u32) -> str {
         catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB | catalog.LIMITER => ""
         catalog.GATE | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DUCKER | catalog.DYNAMIC_EQ | catalog.DRUM_BUS | catalog.CLIPPER | catalog.BUS_GLUE | catalog.SOFTEN => "Loudness"
         catalog.SATURATOR | catalog.DISTORTION | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH | catalog.FILTER | catalog.RESONATORS | catalog.SHIFTER | catalog.WORN | catalog.WARMTH | catalog.VOWEL => "Colour"
-        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE => "Movement"
+        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE | catalog.DOUBLER => "Movement"
         catalog.ROOM | catalog.STEREO_TOOL | catalog.VOCODER | catalog.DE_ESSER | catalog.ECHO | catalog.SPACE | catalog.GRAINS | catalog.SPECTRAL | catalog.PITCHER | catalog.SURROUND_WIDTH | catalog.LIVE_TUNE => "Space and voice"
         _ => "More"
     }
