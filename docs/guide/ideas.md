@@ -47,7 +47,7 @@ any other, and you can change its [notes](notes.md).
 
 ## Let a drummer play the whole song
 
-Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](arrangement.md) of your song:
+Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](song-parts.md) of your song:
 quieter in a verse, open and loud in a chorus, with a fill before each new part and a crash where it begins. The fill before a
 chorus is longer. A song without named parts is played as one.
 
@@ -93,5 +93,5 @@ in the bar.
 4. Click **Add to song**. A new track gets a drum machine and a note clip at the start marker.
 
 To change the beat later, open the clip's notes and click **Steps**. Read more in
-[Writing notes](notes.md). The grid of this panel itself is not saved, so add
+[Drums](drums.md). The grid of this panel itself is not saved, so add
 the beat to the song before you leave the page.
