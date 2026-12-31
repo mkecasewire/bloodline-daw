@@ -34,6 +34,10 @@ let alternative = idea.another(.Melody, 152)
   up to 5/256 beat of timing variation and 12/128 of velocity variation.
   Style swing remains at zero humanisation. Invalid settings return `.None`.
 
+`idea_line` writes one part in any of the `IDEA_STYLES`. The last fifty are the written beats of `meter_beats.blood`, in 5/4, 6/8, 7/8
+and 12/8: below a density of 50 their quiet version plays. `idea_styles_for(top, bottom)` puts the styles in a time signature first.
+Add styles at the end, so that the others keep their numbers.
+
 `drum_part(style, human, bass, part)` writes the drums of one part of a song in bars of any time signature, for
 styles below `DRUMMER_COUNT` (`drummer_name`). Give each `DrumBar` its start, signature, accents and fastest tempo;
 `drum_manner` suggests from a part's name how it is played. Notes are in beats of the song, in order. Two hands and two

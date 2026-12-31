@@ -10,3 +10,27 @@ test "the set list leaves the song and a running performance alone" {
     r.m.launcher_act(.SetList)
     assert r.m.effects.contains((272, 0.0)) && r.m.song.revision() == before
 }
+
+// The words of a sheet, moment by moment.
+priv fn sheet_text(m: Model) -> str {
+    std.text.join(["${short_number(x.second, 2)} ${x.part} ${x.bars} ${x.next} | ${x.chord} ${x.chord_next} | ${x.words} / ${x.words_next}" for x in m.stage_sheet().moments], "\n")
+}
+
+test "the stage hears of each part, chord and line at its second, and passes the end of a loop" {
+    let r = Rig.new()
+    assert r.m.song.set_time([session.TempoPoint { beat: 0.0, bpm: 120.0 }], [session.Signature { bar: 0, beats: 4 }, session.Signature { bar: 2, beats: 3 }])
+    for (beat, name) in [(0.0f64, "Verse"), (8.0, "Chorus")] { assert r.m.song.add_marker(beat, name).is_some() }
+    for (beat, root) in [(0.0f64, 0u32), (6.0, 5)] { assert r.m.song.put_chord(session.SongChord { beat, length: 2.0, root, kind: 0, bass: root }) }
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.project().length() == 12.0
+    let sheet = r.m.stage_sheet()
+    let got = sheet_text(r.m)
+    assert got == "0 Verse 2 Chorus | C F |  / \n1 Verse 2 Chorus |  F |  / \n2 Verse 1 Chorus |  F |  / \n3 Verse 1 Chorus | F  |  / \n4 Chorus 2  |   |  / \n5.5 Chorus 1  |   |  / "
+    assert sheet.parts && sheet.chords && !sheet.words
+    assert [x.count for x in sheet.counts] == [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 0, 1] && sheet.counts[8].second == 4.0 && sheet.counts[8].many == 3
+}
+
+test "a song with nothing but clips still has its bars" {
+    let r = Rig.new()
+    let sheet = r.m.stage_sheet()
+    assert !sheet.parts && !sheet.chords && !sheet.words && sheet.moments[0].bars > 1 && sheet.moments[0].part.is_empty()
+}

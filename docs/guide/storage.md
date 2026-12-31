@@ -75,6 +75,19 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Check a backup
+
+A backup is only worth something if it can be opened. After **Back up**, click **Check this backup…** and choose the file you
+just saved: the browser cannot find it by itself. For an older one, click **Check a backup…**. Bloodline reads all of the file and
+opens every song in it, without changing anything here. **Stop** ends it at any time.
+
+The list then shows each song with its length, tracks and date, and says **Complete** or what is damaged or missing. **Bring in**
+adds that one song beside the ones you have. A song with a damaged recording cannot be brought in, so make a new backup while
+the song is still in your browser. If the backup came as several files, choose all of them together.
+
+You can check `.bloodline` files as well. If you keep copies in a folder, as described below, **Check copies in the
+folder…** starts there.
+
 ## Keep copies in a folder
 
 Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is

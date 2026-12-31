@@ -83,6 +83,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import audio", "Import audio")
     (.Project, "Import", "Import a folder…", "Import a folder…")
     (.Project, "Import", "Import MIDI", "Import MIDI")
+    (.Project, "Import", "Voice over other music…", "Voice over other music…")
     (.Project, "Import", "Import sheet music…", "Import sheet music…")
     (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
@@ -142,7 +143,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
-    (.Clip, "Edit audio", "Cut out pauses…", "Cut out pauses…")
+    (.Clip, "Edit audio", "Instrument of its tones…", "Make an instrument of its tones…")
     (.Clip, "Edit audio", "Find its parts…", "Find its parts…")
     (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
     (.Clip, "Edit audio", "Swell before…", "Swell before…")
@@ -154,7 +155,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Turn upside down…", "Turn upside down…")
     (.Clip, "Edit audio", "Turn into drums…", "Turn into drums…")
     (.Clip, "Time", "Loop selection", "Loop selection")
-    (.Clip, "Time", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Time", "Beats…", "Beats…")
     (.Clip, "Time", "Groove…", "Groove…")
     (.Clip, "Time", "Line up", "Line up")
@@ -164,6 +164,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Put it where it was recorded", "Put clips where they were recorded")
     (.Clip, "Time", "Insert silence here", "Insert silence here")
     (.Clip, "Time", "Remove this time", "Remove this time")
+    (.Clip, "Time", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Stretch", "Full", "Stretch: Full")
@@ -171,6 +172,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Voice", "Stretch: Voice")
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
+    (.Clip, "Stretch", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
     (.Clip, "Stretch", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "New note clip", "New note clip")
@@ -473,7 +475,7 @@ priv fn effect_group(kind: u32) -> str {
         catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB => ""
         catalog.GATE | catalog.LARGE_EQ | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DYNAMIC_EQ | catalog.DRUM_BUS | catalog.MAKE_ROOM | catalog.CLIPPER | catalog.BUS_GLUE | catalog.SOFTEN | catalog.LEVELLER | catalog.LIMITER => "Loudness"
         catalog.SATURATOR | catalog.DISTORTION | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH | catalog.FILTER | catalog.RESONATORS | catalog.SHIFTER | catalog.WORN | catalog.WARMTH | catalog.VOWEL | catalog.BODY => "Colour"
-        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE | catalog.DUCKER | catalog.DOUBLER => "Movement"
+        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE | catalog.DUCKER | catalog.DOUBLER | catalog.SPLIT => "Movement"
         catalog.ROOM | catalog.STEREO_TOOL | catalog.VOCODER | catalog.DE_ESSER | catalog.ECHO | catalog.SPACE | catalog.GRAINS | catalog.SPECTRAL | catalog.PITCHER | catalog.SURROUND_WIDTH | catalog.LIVE_TUNE | catalog.LIVE_CLEAN => "Space and voice"
         _ => "More"
     }
