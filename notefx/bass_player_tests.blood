@@ -164,6 +164,10 @@ priv fn bass_line(settings: [(u32, f64)], song: [(f64, f64)], keys: [(f64, u32, 
     let .Some(e) = bass_new() else { return "none" }
     for (param, value) in settings { let _ = e.set(param, value) }
     if song.len > 0 && !e.follow([(SONG_HARMONY, song.to_vec())]) { return "refused" }
+    bass_run(mut e, keys, to)
+}
+
+priv fn bass_run(mut e: Effect, keys: [(f64, u32, bool)], to: f64) -> str {
     let out: Vec<str> = []
     // 24000 frames are a beat, 1200 of them a block.
     for block in 0..(to * 20.0).to_u64() {
@@ -196,6 +200,15 @@ test "bass player begins a chord on the beat once, and an octave has room above 
     let c = Harmony { chord: 0b000010010001, root: 0, bass: 0, scale: 0, tonic: 0 }.word()
     let g = Harmony { chord: 0b100010000100, root: 7, bass: 7, scale: 0, tonic: 0 }.word()
     assert bass_line([(catalog.BASS_BUSY, 1.0)], [(0.0, c), (2.0, g)], [(1.96, 60, true)], 2.5) == "1.96:36 2.0:43"
+}
+
+test "with the kick, each kick begins one note and nothing else does, also beside a strum" {
+    let strum: Vec<(f64, u32, bool)> = [(0.49, 64, true), (0.495, 67, true), (0.51, 72, true)]
+    for (kicks, keys, want) in [([0.5f64].to_vec(), strum.clone(), "0.5:40"), ([0.5f64, 0.58].to_vec(), [(0.49f64, 60u32, true)].to_vec(), "0.5:36 0.58:36"), ([0.5f64, 1.0].to_vec(), strum.clone(), "0.5:40 1.0:36")] {
+        let .Some(e) = bass_new() else { assert false; return }
+        assert e.set(catalog.BASS_STYLE, 5.0) && e.follow([(SONG_KICK, [(k, 1.0) for k in kicks])])
+        assert bass_run(mut e, keys, 1.5) == want
+    }
 }
 
 test "a walking bass has the third and the fifth of its chord" {

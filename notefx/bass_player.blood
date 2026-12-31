@@ -175,10 +175,10 @@ fn Effect.bass_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
         if pressed { e.bass_start_held(time, frame) } else { e.bass_due = time + BASS_NEAR }
         return i
     }
-    if !pressed || time - e.bass_since > BASS_NEAR { return i }
-    if e.bass_since == time {
-        if e.value(catalog.BASS_STYLE).to_u32() != BASS_KICK { e.bass_play_step(0.0, frame, time) }
-    } else if e.voices.any({ v => v.used && v.by == BASS_VOICE }) && e.bass_roots(time) is .Some((root, _)) && root != e.bass_root {
+    // With the kick, only a kick begins a note.
+    if !pressed || time - e.bass_since > BASS_NEAR || e.value(catalog.BASS_STYLE).to_u32() == BASS_KICK { return i }
+    if e.bass_since == time { e.bass_play_step(0.0, frame, time) }
+    else if e.voices.any({ v => v.used && v.by == BASS_VOICE }) && e.bass_roots(time) is .Some((root, _)) && root != e.bass_root {
         e.bass_played = 0
         e.bass_play_step(0.0, frame, time)
     }
@@ -293,9 +293,9 @@ fn Effect.play_bass(mut e: Effect, step: f64, frame: u64) {
         e.bass_start_held(start, frame)
         return
     }
-    // The chord that has just begun has this note already, unless the song goes on to another root here.
+    // The chord that has just begun has this note already, unless the song goes on to another root here. Every kick counts.
     let since = e.bass_since
-    if e.voices.any({ v => v.used && v.by == BASS_VOICE && v.start >= since && v.start - since <= BASS_NEAR && start - v.start < BASS_NEAR }) {
+    if e.value(catalog.BASS_STYLE).to_u32() != BASS_KICK && e.voices.any({ v => v.used && v.by == BASS_VOICE && v.start >= since && v.start - since <= BASS_NEAR && start - v.start < BASS_NEAR }) {
         if !e.courses.is_empty() { e.refresh(start) }
         if e.bass_roots(start) is .Some((root, _)) && root == e.bass_root { return }
     }
