@@ -183,7 +183,7 @@ priv fn chord_tones(c: session.SongChord) -> u32 {
 }
 
 // Which keys and velocities of a track make a sound, as `CheckRules.playable`, and whether it plays drums.
-priv fn Model.playable_on(m: Model, track: u32) -> (Vec<bool>, bool) {
+fn Model.playable_on(m: Model, track: u32) -> (Vec<bool>, bool) {
     let .Some(t) = m.song.track(track) else { return ([], false) }
     let .Some(x) = t.instrument else { return ([], false) }
     let drums = x.kind == catalog.DRUMS || (x.kind == catalog.SAMPLED && !m.kit_names(x).1.is_empty())

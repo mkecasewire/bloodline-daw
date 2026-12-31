@@ -876,6 +876,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.loading = SongLoading {}
     if m.menu is .Practice { m.menu = .None }
     m.practice = Practice {}
+    if m.menu is .OtherKey { m.menu = .None }
+    m.other_key = OtherKey {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.restart_tour()
