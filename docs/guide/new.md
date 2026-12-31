@@ -11,6 +11,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Edit together** in the menu of a track. Cuts,
   moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
   Read more in [The arrangement](arrangement.md).
+- **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
+  key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
