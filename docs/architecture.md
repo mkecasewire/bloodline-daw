@@ -235,9 +235,9 @@ slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for 
 other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
-to take it before the effects of that track and `3 + 2k` after them. The same below 0 says that no one may hear that
-track itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Only kinds with `catalog.takes_key` may. One in branch `b`
-of a Split has `65536 b` added to its role, with `b` from 1 to 4. Such devices stand directly behind their Split (kind 55), branch by
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. One in branch `b`
+of a Split has `65536 b` added to its role, with `b` from 1 to 4. The whole number below 0 says that no one may hear track `k`
+itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Devices in a branch stand directly behind their Split (kind 55), branch by
 branch, and can be neither a Split nor an instrument. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a

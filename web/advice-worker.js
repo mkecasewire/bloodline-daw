@@ -4,7 +4,7 @@ import { changesAt, chunks, instantiate, lend, mixPlan, planSeconds, pull, whole
 
 const BLOCK = 4096
 // A device's role without the branch of a Split that it is in.
-const roleOf = (word) => word % 65536
+const roleOf = (word) => Math.abs(word) % 65536
 
 // Like stem export, take tracks after their faders and before buses and the main chain.
 // Keep their instruments, effects, sample assignments and notes from the whole plan. The changes of the tempo and the
@@ -133,7 +133,7 @@ export function schedule(plan, rate, frames, source) {
   const keys = new Set()
   const devices = 20 + plan[8] * 6
   for (let i = 0; i < plan[9]; i++) {
-    const role = Math.abs(roleOf(plan[devices + i * 6 + 2])
+    const role = roleOf(plan[devices + i * 6 + 2])
     if (role > 1) keys.add(Math.floor((role - 2) / 2))
   }
   const slots = devices + plan[9] * 6 + plan[10]

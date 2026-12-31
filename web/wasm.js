@@ -135,7 +135,8 @@ export function withoutTracks(plan, ids) {
     some = true
   }
   for (let i = 0, at = HEADER_WORDS + count * TRACK_WORDS; i < plan[9]; i++, at += DEVICE_WORDS) {
-    const row = Math.floor((plan[at + 2] - 2) / 2)
+    // Above the role is the branch of a Split that the device is in.
+    const row = Math.floor((plan[at + 2] % 65536 - 2) / 2)
     if (row >= 0 && row < count && ids.includes(plan[HEADER_WORDS + row * TRACK_WORDS])) words[at + 2] = -plan[at + 2]
   }
   for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {

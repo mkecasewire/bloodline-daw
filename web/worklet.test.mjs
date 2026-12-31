@@ -888,6 +888,9 @@ test('the second output has the click and what is marked, and an export has neit
   const keyed = Float64Array.from([2, 120, 4, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
     7, 0, 5, 1, 0, 0, 8, 1, 2, 1, 0, 0, 9, 1, 3, 1, 0, 0])
   assert.deepEqual([34, 40, 46].map((at) => withoutTracks(keyed, [1])[at]), [5, -2, -3])
+  // The same in the second branch of a Split.
+  for (const at of [40, 46]) keyed[at] += 2 * 65536
+  assert.deepEqual([40, 46].map((at) => withoutTracks(keyed, [1])[at]), [-131074, -131075])
   // Without marks it has the track, still without the click.
   const { blocks: all } = await renderMix(engine, withoutTracks(words, []), RATE)
   assert.ok(all[0][0].subarray(1000, 4000).every((x) => Math.abs(x - 0.5) < 1e-6))
