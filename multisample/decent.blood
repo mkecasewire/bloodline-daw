@@ -150,10 +150,9 @@ priv fn ds_sample(mut r: DsReader, home: str, g: DsGroup, filter: Option<Filter>
         root: g.root.to_f64(), gain: limit(g.gain, 0.0, 1000.0), pan: g.pan, tune: g.tune, amp: g.amp
         start: g.start, end: g.end, loop_start: if looped { g.first } else { .None }, loop_end: if looped { g.stop } else { .None }
         loop_kind: if g.play.trigger == .Release { .OneShot } else if looped { .Always } else { .Off }
-    }
-    ds_apply(mut r.rules, g.release { .Release } else { .Attack }
         filter: filter.clone()
-        round_length: if g.turn == 0 { 1 } else { g.rounds }, mut z, r.instrument.zones.len())
+    }
+    ds_apply(mut r.rules, g.play, mut z, r.instrument.zones.len())
     r.instrument.zones.push(move z)
 }
 
