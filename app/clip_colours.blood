@@ -3,13 +3,13 @@ namespace app;
 
 priv const COLOURS_W: f64 = 170.0
 
-// What the panel acts on: the cell under the cursor while the launcher is open, otherwise the selected clips.
+// What the panel acts on: the chosen cells while the launcher is open, otherwise the selected clips.
 priv fn Model.to_colour(m: Model) -> Vec<u32> {
     if !m.launch.open { return m.picked.clone() }
-    if m.clip_at(m.cursor_place()) is .Some(id) { [id] } else { [] }
+    m.chosen_clips()
 }
 
-/// Colours the selected clips, or the chosen cell, as one undo step. `.None` lets them follow their track again.
+/// Colours the selected clips, or the chosen cells, as one undo step. `.None` lets them follow their track again.
 pub fn Model.colour_clips(mut m: Model, colour: Option<u32>) {
     let ids = m.to_colour()
     if !ids.is_empty() { let _ = m.song.set_clip_colour(ids, colour) }

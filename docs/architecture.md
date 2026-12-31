@@ -879,6 +879,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
 
 - `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
   calls name a cell by those two ids. No cell means that the row leaves the track alone. A cell without a clip is an explicit Stop.
+- A rule in `then` names the row it jumps to by its place, from `JUMP_ROW` on. `reorder_row`, `copy_row` and `delete_row` call
+  `aim_jumps`, so that it still finds that row; a jump to a deleted row becomes `STAY`.
 - A cell's clip is a window on a sample, in seconds, with gain and fades. It repeats, or stops at its end with `once`. It has
   an id of its own: a move keeps it and a copy gets a new one.
 - A cell of notes has `tempo` 60, as a note clip does, and its window counts in beats. `sample` names a list of notes, shared
@@ -2168,6 +2170,10 @@ arrangement, by its button or the G key, and closes the mixer.
   does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
+- `Grid.picked` holds several chosen cells by the ids of their rows and tracks. They count only while the cursor is on one of them
+  (`Grid.several`). `app/several_cells.blood` changes them: `each_cell` does something to each as one undo step, `chosen_clips` gives their
+  clips, and `Session.fill_cells` pastes a block from the cells as they were before. The panels show the values of `lead_place`.
+- The number keys begin at `Launcher.pad_row`, like the pads. Shift with Up or Down launches a row, so choosing cells upwards takes Ctrl+Shift.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.

@@ -264,6 +264,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Next and tempo…", "Launcher: Row: next and tempo…")
     (.Cell, "Row and track", "Add row", "Launcher: Add row")
     (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
+    (.Cell, "Row and track", "Arm track", "Choose track to record")
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
     (.Cell, "Row and track", "Side A, B or neither", "Launcher: Side A, B or neither for the track")
@@ -288,6 +289,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Notes", "Vary a little", "Launcher: Vary the notes of the cell a little")
     (.Cell, "Notes", "Strum", "Launcher: Strum the notes of the cell")
     (.Cell, "Notes", "Chord", "Launcher: Make chords of the notes of the cell")
+    (.Cell, "Notes", "Transpose…", "Launcher: Transpose the cells…")
     (.Cell, "Notes", "Octave up", "Launcher: Notes of the cell an octave up")
     (.Cell, "Notes", "Octave down", "Launcher: Notes of the cell an octave down")
     (.Cell, "Notes", "Reverse", "Launcher: Reverse the notes of the cell")
@@ -457,9 +459,25 @@ priv fn cell_entry(m: Model, mut e: Entry) {
         "Edit notes" => if !noted { e.why = "There are no notes in this cell." }
         "Listen first" => { if clip is .Some(x) { e.on = m.listens_first(x) } else { e.why = "There is no clip in this cell." } }
         "Listen first to the track" => if place is .Some(p) { e.on = m.listens_first(p.track) }
+        "Transpose…" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Arm track" => if place is .Some(p) { e.on = m.is_armed(p.track) }
         "Mute track" => e.on = g.tracks[g.cursor.col].mute
         "Solo track" => e.on = g.tracks[g.cursor.col].solo
         _ => ()
+    }
+    if g.several() { several_entry(m, mut e) }
+}
+
+// The same with several cells chosen: what is for all of them, and what is for one alone.
+priv fn several_entry(m: Model, mut e: Entry) {
+    let some = !m.chosen_clips().is_empty()
+    match e.label {
+        "Details…" | "What follows…" | "Colour…" | "Transpose…" => e.why = if some { "" } else { "There is no clip in these cells." }
+        "Copy" | "Clear" => e.why = if m.chosen_places().view_of().any({ p => m.song.cell(p.row, p.track).is_some() }) { "" } else { "These cells are empty." }
+        "Make independent" => e.why = if m.has_link(m.chosen_clips()) { "" } else { "These cells have no linked copies." }
+        "Octave up" | "Octave down" => e.msg = .Launcher { act: .Transpose { by: if e.label == "Octave up" { 12 } else { -12 } } }
+        "Edit notes" | "New notes" | "Rename" | "Insert stop" | "Copy to the song" | "Listen first" => e.why = "This is for one cell. Choose only one."
+        _ => if e.group == "Notes" { e.why = "This is for one cell. Choose only one." }
     }
 }
 

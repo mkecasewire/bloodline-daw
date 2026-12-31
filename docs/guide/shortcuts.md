@@ -60,7 +60,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
-| 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
+| 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
@@ -227,12 +227,17 @@ These work in the [clip launcher](launcher.md).
 | --- | --- |
 | G | Open the launcher, or go back to the arrangement. |
 | Arrows, Home, End | Choose a cell. |
+| Ctrl+Shift+arrows, or Shift+Left and Shift+Right | Choose [several cells](launcher.md). |
+| Shift+click or Ctrl+click a cell's name | Choose all cells up to that one, or add only that one. Again removes it. |
 | L, Shift+L | Launch the cell, or its whole row. |
+| Shift+Up or Shift+Down | Launch the row above or below. |
+| 1 to 9, and 0 | Launch the rows with these numbers. |
+| Shift+Page Down or Shift+Page Up | Use the number keys for the next ten rows, or the ten before. |
 | Esc | Cancel the cell that is waiting to start. |
 | X | Stop the track. |
 | B, Shift+B | Return the track, or all tracks, to the song. |
-| Enter | Open the details of the cell. |
-| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. After you copied an effect, an instrument or the sound of a track, Ctrl+V pastes it onto the track. |
+| Enter | Open the details of the cell, or of all chosen cells. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the chosen cells. After you copied an effect, an instrument or the sound of a track, Ctrl+V pastes it onto the track. |
 
 ## Use a screen reader
 

@@ -519,6 +519,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
+  delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
+  still finds it after you move rows. Read more in [Launching loops](launcher.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
   Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
   [Measure, check and compare a mix](check-mix.md).

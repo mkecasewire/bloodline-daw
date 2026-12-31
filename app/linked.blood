@@ -20,7 +20,7 @@ pub fn Model.on_linked(mut m: Model, msg: LinkedMsg) {
         .ToLauncher => m.clips_to_launcher(true)
         .Free => m.set_free(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() })
         .FreeCell => {
-            if m.clip_at(m.cursor_place()) is .Some(id) { m.set_free([id]) }
+            m.set_free(m.chosen_clips())
             m.launch.focus = m.launch.open
         }
     }

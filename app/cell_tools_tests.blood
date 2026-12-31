@@ -120,7 +120,7 @@ test "the menu of a cell has only the tools for what is in it" {
     let x = cell_tools(some_late_notes(), catalog.SYNTH)
     open_cell_menu(mut x)
     let tools = [e.label.clone() for e in entries(x.r.m) if e.group == "Notes"]
-    assert tools.len() == 10 && !tools.contains("Add a fill…")
+    assert tools.len() == 11 && !tools.contains("Add a fill…")
     let row = x.r.m.song.project().rows[0].id
     let audio = sample(mut x.r.m, "loop", 2.0)
     assert x.r.m.song.set_cell_sample(row, x.track, audio).is_some()
