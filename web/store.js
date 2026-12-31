@@ -332,8 +332,8 @@ function getFlacRange(samples, key, head, from, count, found, whole) {
     // STREAMINFO has the shortest and the longest block, and the number of all frames, which is unknown for a part.
     const block = (stored[10] << 8) | stored[11]
     if (!block || ((stored[8] << 8) | stored[9]) !== block || frameSizes.length !== Math.ceil(frames / block)) return whole()
-    const start = Math.max(0, Math.min(frames - 1, Math.floor(from) || 0))
-    const first = Math.floor(start / block)
+    const start = Math.max(0, Math.min(frames, Math.floor(from) || 0))
+    const first = Math.floor(Math.min(frames - 1, start) / block)
     const end = Math.max(first + 1, Math.ceil(Math.min(frames, start + Math.max(0, count || 0)) / block))
     const sizes = frameSizes.slice(first, end)
     const sum = (list) => list.reduce((all, size) => all + size, 0)
