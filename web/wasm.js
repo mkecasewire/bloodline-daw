@@ -75,6 +75,13 @@ export function instantiate(module) {
   return x
 }
 
+/** The same for `app.wasm` on the page, where Chrome starts a module above 8 MB only asynchronously. */
+export async function instantiateLarge(module) {
+  const { exports } = await WebAssembly.instantiate(module, {})
+  exports.__wasm_call_ctors()
+  return exports
+}
+
 /** Takes every pending request of the app, as `[effect, argument]` pairs. */
 export function drainEffects(x, handle) {
   const effects = []

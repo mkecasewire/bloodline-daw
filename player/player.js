@@ -1,5 +1,5 @@
 import { unpackProject } from '../bundle.js'
-import { instantiate, lend, pull, mixPlan, planMaterial, planSeconds } from '../wasm.js'
+import { instantiateLarge, lend, pull, mixPlan, planMaterial, planSeconds } from '../wasm.js'
 import { address, checkAudio, checkSize, download } from './source.js'
 import { output } from './sound.js'
 
@@ -96,7 +96,7 @@ async function listen({ json, samples }, signal) {
   if (json.byteLength > 8 * 1024 * 1024) throw Error('The project description exceeds 8 MiB.')
   const response = await fetch('../app.wasm', { signal })
   if (!response.ok) throw Error('Could not load the project reader.')
-  const x = instantiate(await WebAssembly.compile(await response.arrayBuffer()))
+  const x = await instantiateLarge(await WebAssembly.compile(await response.arrayBuffer()))
   signal.throwIfAborted()
   const handle = x.open_surface(800, 600, 0)
   let sound
