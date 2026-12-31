@@ -36,6 +36,20 @@ chords and double-click one to change it. Recordings give plain chords only, wit
 Open a note clip. The notes of the present chord have a tinted background, so you see where a melody can rest. **Draw chord**
 writes the chord at the start marker into the clip and moves the marker on. Press it again for the next chord. The button shows which one it writes, such as **Draw F**.
 
+## Play along on guitar, ukulele or piano
+
+Click the project name and choose **Play and write › Chords to play**. It shows the chord that sounds now and the next one, large
+enough to read from a music stand, and follows the song. While nothing plays, it shows the chord at the start marker.
+[Chords to play: guitar, ukulele and piano](app)
+
+- Choose **Guitar**, **Ukulele** or **Piano** at the top. Dots show where the fingers go, a ring is an open string and × is a string that
+  you don't play. A number at the side is the fret of the first row.
+- The easiest grip comes first. Click one of those below the picture for another way to hold the chord.
+- **+** puts a **capo** on a fret, up to the seventh. The grips become the shapes that you hold behind it, and the chord
+  keeps the name that you hear.
+- Click the picture to hear it strummed.
+- **Save with lyrics** saves the [lyrics](lyrics.md) with the chords above the words as a text file to print, with a line of the grips on top.
+
 ## Move notes to the chords
 
 1. Select one or more note clips.
