@@ -144,7 +144,7 @@ priv fn place_tracker(mut m: Model, x: TrackerImport, ids: [u32]) -> bool {
     m.song.commit()
     if folded { m.fold_new() }
     m.notice = "Imported ${counted(x.module.lines.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }

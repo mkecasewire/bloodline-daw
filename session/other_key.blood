@@ -198,3 +198,33 @@ pub fn Session.transpose_song(mut s: Session, semitones: i32, tracks: [u32], mov
     part_copies(mut s.p, before)
     finish(mut s, move before)
 }
+
+/// Transposes cells of the launcher, named by the ids of their clips, by `semitones` (-24..=24) in one undo step. As in
+/// `transpose_song`, key switches and recordings on Tape stay, and what would leave the keyboard or `MAX_PITCH` goes an octave
+/// back. Linked copies change too. False for other numbers, beyond `MAX_NOTES`, and if a frozen track would change.
+pub fn Session.transpose_cells(mut s: Session, ids: [u32], semitones: i32) -> bool {
+    if semitones < -24 || semitones > 24 { return false }
+    let wanted = id_set(ids)
+    let before = s.p.clone()
+    // The track, its old list and the new one, so that copies that share their notes go on sharing them.
+    let made: Vec<(u32, u32, u32)> = []
+    for i in 0..s.p.cells.len() {
+        let track = s.p.cells[i].track
+        let x = if s.p.cells[i].clip is .Some(c) && wanted.contains(c.id) { c.clone() } else { continue }
+        if list_index(s.lists, x.sample) is .Some(k) {
+            let sample = if made.find_index({ y => y.0 == track && y.1 == x.sample }) is .Some(j) { made[j].2 } else {
+                let choosing = choosing_keys(s.p, track)
+                let .Some(clean) = tidy([notes.Note { pitch: moved_key(n.pitch, choosing, semitones), ..n } for n in s.lists[k].notes]) else { continue }
+                let wheels = s.lists[k].wheels.clone()
+                let new = add_list(mut s, move clean, move wheels)
+                made.push((track, x.sample, new))
+                new
+            }
+            s.p.cells[i].clip = .Some(CellClip { sample, ..x })
+        } else {
+            let (pitch, stretch_mode) = moved_sound(x.pitch, x.stretch_mode, semitones, false)
+            s.p.cells[i].clip = .Some(CellClip { pitch, stretch_mode, ..x })
+        }
+    }
+    finish(mut s, move before)
+}

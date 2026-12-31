@@ -867,7 +867,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             if !sent { m.notice = m.no_send(track, to) }
             sent
         }
-        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
+        .Cell { row, track } => if m.launch.open && m.chosen_places().contains(Place { row, track }) { m.cells_gain(value) } else { m.song.set_cell_gain(row, track, value) }
         .Crossfader => m.song.set_crossfader(value)
         .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
