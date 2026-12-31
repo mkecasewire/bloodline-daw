@@ -120,6 +120,62 @@ test "practice keeps previews out of autosaves and undo, even after a tempo rend
     assert r.m.saved() == replacement
 }
 
+test "a recording without a tempo slows down with the song, and closing takes it back" {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (clip, track, sound) = (p.clips[0].id, p.clips[0].track, p.clips[0].sample)
+    let beats = p.clips[0].end(p.bpm) - p.clips[0].start
+    assert p.clips[0].tempo == 0.0
+    // Also on a frozen track, which would refuse it.
+    assert r.m.song.add_effect(track, catalog.GATE, 0).is_some() && r.m.song.freeze([(track, sound)])
+    let before = r.m.song.save()
+    open_practice(mut r.m)
+    for pct in [75u32, 50, 100] {
+        on_practice(mut r.m, .SetFrom { pct })
+        let now = r.m.song.project()
+        let c = now.clips[0].clone()
+        assert c.id == clip && (c.end(now.bpm) - c.start - beats).abs() < 0.000001 && r.m.practice.status.is_empty()
+    }
+    close_practice(mut r.m)
+    assert r.m.song.save() == before
+}
+
+test "a late report just after a round begins does not count another round" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.rounds_per_step = 1
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for beat in [3.0f64, 6.0, 7.9, 0.1, 7.95, 0.2, 4.0, 7.9, 0.1] {
+        r.m.clock.at = session.beats_to_seconds(beat, r.m.bpm())
+        r.m.clock.since = r.m.clock.now
+        tick_practice(mut r.m)
+    }
+    assert r.m.practice.completed_rounds == 2 && r.m.practice.current_speed == 85
+}
+
+test "a recording on Tape keeps the pitch it had before practising" {
+    // Without a tempo it plays as recorded. At twice its tempo Tape plays it an octave up.
+    for (tempo, heard) in [(0.0f64, 0.0f64), (60.0, 12.0)] {
+        let r = Rig.new()
+        assert r.m.song.set_bpm(120.0)
+        let ids = [c.id for c in r.m.song.project().clips]
+        let id = ids[0]
+        assert r.m.song.delete_clips(ids[1..])
+        assert r.m.song.set_clip_tempo(id, tempo) || tempo == 0.0
+        // Tape plays nothing of this setting, so it must not be heard now either.
+        assert r.m.song.set_clip_pitch(id, 5.0) && r.m.song.set_clip_mode(id, session.STRETCH_TAPE)
+        let before = r.m.song.save()
+        r.m.practice.from_speed = 50
+        open_practice(mut r.m)
+        let made = [w.what.clone() for w in r.m.song.next_stretches(0.0, 9).list]
+        assert made.len() == 1 && made[0].stretch_mode != session.STRETCH_TAPE && (made[0].pitch - heard).abs() < 0.000001
+        assert (made[0].speed - (if tempo == 0.0 { 0.5 } else { 1.0 })).abs() < 0.000001
+        close_practice(mut r.m)
+        assert r.m.song.save() == before
+    }
+}
+
 test "settings from a plugin window stay after practice, which closes first" {
     let h = open_surface(800.0, 600.0, false)
     let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
