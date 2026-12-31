@@ -2,26 +2,364 @@
 /// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
 namespace bloodsynth
 
-/// Set this to true together with the sounds. Until then the instrument stays silent and offers none of them.
-const PERCUSSION_BUILT: bool = false
+/// Offered by the instrument.
+const PERCUSSION_BUILT: bool = true
+
+/// The most of each in one hit: a crash has 32 tones and 20 bands.
+priv const PERCUSSION_TONES: u64 = 32
+priv const PERCUSSION_BANDS: u64 = 20
+priv const PERCUSSION_CONTACTS: u64 = 2
+/// What was softer than this is over.
+priv const PERCUSSION_SILENT: f64 = 0.000001
+/// The paths between the microphones in frames at 48 kHz, the longest last.
+priv const PERCUSSION_PATHS: [f64; 7] = [61.0, 139.0, 173.0, 397.0, 441.0, 751.0, 849.0]
+
+/// Brings the home key at a velocity of 0.8 near a peak of -12 dBFS.
+priv const PERCUSSION_LEVELS: [f64; 10] = [0.67, 0.64, 0.65, 0.66, 0.70, 0.66, 0.69, 0.75, 0.68, 0.70]
+
+/// The head of a drum. It begins under more tension, and its pitch falls faster than its sound.
+@derive(Copy)
+priv struct DrumHead {
+    phase: f64 = 0.0
+    step: f64 = 0.0
+    drop: f64 = 0.0
+    drop_fall: f64 = 0.0
+    mass: f64 = 0.0
+    mass_fall: f64 = 0.0
+    force: f64 = 1.0
+    force_fall: f64 = 0.0
+    level: f64 = 0.0
+    fall: f64 = 0.0
+}
+
+/// A band of noise with its own decay: the diffuse part of a hit.
+@derive(Copy)
+priv struct DrumBand {
+    band: Band = Band {}
+    level: f64 = 0.0
+    fall: f64 = 0.0
+    attack: f64 = 1.0
+    rise: f64 = 0.0
+    left: f64 = 0.0
+    right: f64 = 0.0
+    seed: u64 = 0
+    // The snare wires rattle with what moves the lower head.
+    wires: bool = false
+    rattle: f64 = 0.0
+    // For following the pitch wheel.
+    bends: bool = false
+    hz: f64 = 0.0
+    q: f64 = 1.0
+}
+
+/// Seeds that hit two shells, one by one.
+@derive(Copy)
+priv struct DrumSeeds {
+    left: Band = Band {}
+    right: Band = Band {}
+    seed: u64 = 0
+    frame: u64 = 0
+    // 0 without seeds.
+    frames: u64 = 0
+    density: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct DrumVoice {
+    head: DrumHead = DrumHead {}
+    seeds: DrumSeeds = DrumSeeds {}
+    // Living tones and contacts are at the front of their part of the banks. Bands keep their order.
+    tones: u64 = 0
+    bands: u64 = 0
+    contacts: u64 = 0
+    left: Pickup = Pickup {}
+    right: Pickup = Pickup {}
+    drive: f32 = 1.0
+    gain: f64 = 0.0
+    // Seconds until a hand on the head has taken a factor of e, then what that is in each frame.
+    release: f64 = 0.098
+    damp: f64 = 1.0
+    damper: f64 = 1.0
+    // Frames until the hand comes.
+    until: u64 = 0
+    ratio: f64 = 1.0
+    seed: u64 = 0
+    // How loud the paths are, and the frames so far, and those left for them once all else is over.
+    paths: f64 = 0.0
+    age: u64 = 0
+    tail: u64 = 0
+}
 
 /// Percussion, sounds 20 to 29.
 struct Percussion {
     rate: f64
+    // The hit that is being started, and its slot.
+    now: DrumVoice
+    slot: u64
+    voices: Vec<DrumVoice>
+    tones: Vec<Tone>
+    bands: Vec<DrumBand>
+    contacts: Vec<Contact>
+    // The dry sound of each slot, for its paths. `size` is a power of two.
+    dry_l: Vec<f32>
+    dry_r: Vec<f32>
+    size: u64
+    delays: [u64; 7]
+    rattle: f64
 }
 
 /// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
-fn Percussion.new(rate: f64) -> Percussion { Percussion { rate } }
+fn Percussion.new(rate: f64) -> Percussion {
+    let tones: Vec<Tone> = Vec.with_capacity(SLOTS * PERCUSSION_TONES)
+    for _ in 0..SLOTS * PERCUSSION_TONES { tones.push(Tone {}) }
+    let contacts: Vec<Contact> = Vec.with_capacity(SLOTS * PERCUSSION_CONTACTS)
+    for _ in 0..SLOTS * PERCUSSION_CONTACTS { contacts.push(Contact {}) }
+    let delays = [0u64; 7]
+    for k in 0..7u64 { delays[k] = std.f64.round(PERCUSSION_PATHS[k] * rate / 48000.0).to_u64() }
+    let size = 1u64
+    while size <= delays[6] { size *= 2 }
+    Percussion {
+        rate, now: DrumVoice {}, slot: 0, voices: Vec.filled(SLOTS, DrumVoice {}), tones: move tones
+        bands: Vec.filled(SLOTS * PERCUSSION_BANDS, DrumBand {}), contacts: move contacts
+        dry_l: Vec.filled(SLOTS * size, 0.0f32), dry_r: Vec.filled(SLOTS * size, 0.0f32), size, delays
+        rattle: 1.0 - drum_per_frame(0.934, rate)
+    }
+}
+
+// A factor for each frame at 48 kHz, at this rate.
+priv fn drum_per_frame(factor: f64, rate: f64) -> f64 { std.f64.pow(factor, 48000.0 / rate) }
 
 /// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
-fn Percussion.start(mut g: Percussion, slot: u64, s: Stroke) { let _ = (slot, s.sound) }
+fn Percussion.start(mut g: Percussion, slot: u64, s: Stroke) {
+    let strike = Strike.new(s)
+    g.slot = slot
+    g.now = DrumVoice { seed: s.seed, until: std.u64.MAX }
+    g.strike(mut strike, s.sound)
+    let release = if s.short() { std.num.min(g.now.release, 0.036) } else { g.now.release }
+    g.now.damp = fall(release * strike.decay, g.rate)
+    if strike.short is .Some(seconds) { g.now.until = (seconds * g.rate).to_u64() }
+    g.now.drive = strike.drive.to_f32()
+    g.now.gain = PERCUSSION_LEVELS[s.sound - 20] * s.velocity
+    g.voices[slot] = g.now
+}
 
-/// The key goes up. A sound that rings by itself may go on.
+fn Percussion.mode(mut g: Percussion, s: Strike, hz: f64, level: f64, tau: f64, rise: f64, pan: f64, phase: f64) {
+    if g.now.tones == PERCUSSION_TONES { return }
+    let .Some(tone) = move Tone.new(hz, level, tau, rise * s.attack, pan, phase, g.rate) else { return }
+    g.tones[g.slot * PERCUSSION_TONES + g.now.tones] = move tone
+    g.now.tones += 1
+}
+
+fn Percussion.contact(mut g: Percussion, s: Strike, hz: f64, gain: f64, rise: f64, tau: f64, pan: f64) {
+    if g.now.contacts == PERCUSSION_CONTACTS { return }
+    let seed = audio.hash_event_seed(g.now.seed, 1, g.now.contacts.to_u32())
+    // The filter of the original peaks at its Q of 0.84.
+    g.contacts[g.slot * PERCUSSION_CONTACTS + g.now.contacts] = Contact.new(s, hz, 0.84 * gain, rise, tau, pan, seed, g.rate)
+    g.now.contacts += 1
+}
+
+/// `struck_head` in the original. `decay` and `relax` are seconds.
+fn Percussion.head(mut g: Percussion, s: Strike, hz: f64, level: f64, decay: f64, bend: f64, relax: f64) {
+    let step = hz / g.rate
+    g.now.head = DrumHead {
+        step, level, fall: fall(decay * s.decay, g.rate)
+        drop: step * bend * (0.45 + s.touch * 0.68), drop_fall: fall(relax * (1.0 - 0.11 * s.position), g.rate)
+        // Off-centre hits move less of the head, and the beater leaves sooner.
+        mass: step * s.touch * 0.65 * (1.0 - 0.21 * s.position), mass_fall: drum_per_frame(0.977, g.rate)
+        force_fall: drum_per_frame(0.94 - 0.027 * s.pressure, g.rate)
+    }
+}
+
+/// `struck_band` in the original.
+fn Percussion.band(mut g: Percussion, s: Strike, hz: f64, q: f64, level: f64, rise: f64, tau: f64, pan: f64, wires: bool, bends: bool) {
+    if g.now.bands == PERCUSSION_BANDS || hz >= 0.45 * g.rate { return }
+    let tilt = std.num.min(hz / 6500.0, 1.0)
+    let emphasis = 1.0 + 0.32 * s.pressure * tilt + 0.18 * s.position * pan
+    // The filter of the original peaks at its Q. White noise spreads over the whole range of a rate.
+    let loud = level * std.f64.sqrt(9900.0 / (hz * q)) * emphasis * q * std.f64.sqrt(g.rate / 48000.0)
+    g.bands[g.slot * PERCUSSION_BANDS + g.now.bands] = DrumBand {
+        band: Band.new(hz, q, g.rate), level: loud, fall: fall(tau, g.rate), rise: fall(rise * s.attack, g.rate)
+        left: 1.0 - pan, right: 1.0 + pan, seed: audio.hash_event_seed(g.now.seed, 2, g.now.bands.to_u32()), wires, bends, hz, q
+    }
+    g.now.bands += 1
+}
+
+/// `struck_paths` in the original: a few short, unequal ways between head, rim and shell microphones.
+fn Percussion.paths(mut g: Percussion, gain: f64) {
+    g.now.paths = gain
+    g.now.tail = g.delays[6]
+}
+
+/// `struck_shaker` in the original: single seeds that hit a pair of shells.
+fn Percussion.shaker(mut g: Percussion, s: Strike, scale: f64) {
+    g.now.seeds = DrumSeeds {
+        left: Band.new(6790.0 * scale * s.hard, 1.08, g.rate), right: Band.new(7290.0 * scale * s.hard, 1.19, g.rate)
+        seed: audio.hash_event_seed(g.now.seed, 3, 0), frames: (9400.0 / 48000.0 * s.decay * g.rate).to_u64()
+        density: 0.53 + 0.14 * s.pressure + 0.038 * s.position
+    }
+    g.contact(s, 2990.0, 0.4, 0.003, 0.03, -0.11)
+}
+
+/// The key goes up. A drum rings on.
 fn Percussion.release(mut g: Percussion, slot: u64) { let _ = slot }
 
 /// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds. The number of frames depends on
 /// the computer: count your own frames for anything that changes slowly. `ratio` is the pitch wheel, 1 at rest.
 fn Percussion.render(mut g: Percussion, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
-    let _ = (slot, ratio)
-    false
+    let v = g.voices[slot]
+    let count = left.len()
+    let dry_l = [0.0f64; 32]
+    let dry_r = [0.0f64; 32]
+    let tones = slot * PERCUSSION_TONES
+    let bands = slot * PERCUSSION_BANDS
+    let contacts = slot * PERCUSSION_CONTACTS
+    if ratio != v.ratio {
+        for k in tones..tones + v.tones { g.tones[k].tune(ratio) }
+        for k in bands..bands + v.bands { if g.bands[k].bends { g.bands[k].tune(ratio, g.rate) } }
+        v.ratio = ratio
+    }
+    let sounds = false
+    if v.head.level > PERCUSSION_SILENT {
+        v.head.ring(ratio, mut dry_l[0..count], mut dry_r[0..count])
+        sounds = true
+    }
+    let k = 0u64
+    while k < v.tones {
+        drum_ring(mut g.tones[tones + k], mut dry_l[0..count], mut dry_r[0..count])
+        if g.tones[tones + k].over() {
+            v.tones -= 1
+            g.tones.swap(tones + k, tones + v.tones)
+        } else { k += 1 }
+    }
+    // The wires hear all that comes before them.
+    for k in bands..bands + v.bands {
+        if g.bands[k].level < PERCUSSION_SILENT { continue }
+        g.bands[k].hiss(g.rattle, mut dry_l[0..count], mut dry_r[0..count])
+        sounds = true
+    }
+    if v.seeds.frame < v.seeds.frames {
+        v.seeds.shake(g.rate, mut dry_l[0..count], mut dry_r[0..count])
+        sounds = true
+    }
+    k = 0
+    while k < v.contacts {
+        for i in 0..count {
+            let x = g.contacts[contacts + k].next()
+            dry_l[i] += x * g.contacts[contacts + k].left
+            dry_r[i] += x * g.contacts[contacts + k].right
+        }
+        if g.contacts[contacts + k].over() {
+            v.contacts -= 1
+            g.contacts.swap(contacts + k, contacts + v.contacts)
+        } else { k += 1 }
+    }
+    if sounds || v.tones + v.contacts > 0 { v.tail = if v.paths > 0.0 { g.delays[6] } else { 0 } }
+    else { v.tail -= std.num.min(v.tail, count) }
+    if v.paths > 0.0 { g.walk(slot, v.paths, v.age, mut dry_l[0..count], mut dry_r[0..count]) }
+    v.age += count
+    for i in 0..count {
+        if v.until == 0 { v.damper *= v.damp } else { v.until -= 1 }
+        let level = (v.gain * v.damper).to_f32()
+        left[i] += v.left.next(dry_l[i].to_f32(), v.drive) * level
+        right[i] += v.right.next(dry_r[i].to_f32(), v.drive) * level
+    }
+    g.voices[slot] = v
+    v.damper > 0.00001 && (sounds || v.tones + v.contacts > 0 || v.tail > 0)
+}
+
+// Adds what comes over the paths.
+priv fn Percussion.walk(mut g: Percussion, slot: u64, gain: f64, age: u64, mut left: [f64], mut right: [f64]) {
+    let mask = g.size - 1
+    let base = slot * g.size
+    let d = g.delays
+    for i in 0..left.len() {
+        let at = age + i
+        g.dry_l[base + (at & mask)] = left[i].to_f32()
+        g.dry_r[base + (at & mask)] = right[i].to_f32()
+        // Nothing older than the hit, which another one may have left there.
+        let l = if at >= d[0] { g.dry_l[base + ((at - d[0]) & mask)] } else { 0.0f32 }
+        let r = if at >= d[0] { g.dry_r[base + ((at - d[0]) & mask)] } else { 0.0f32 }
+        if at >= d[1] { r -= g.dry_l[base + ((at - d[1]) & mask)] * 0.89 }
+        if at >= d[2] { l -= g.dry_r[base + ((at - d[2]) & mask)] * 0.87 }
+        if at >= d[3] { l += g.dry_l[base + ((at - d[3]) & mask)] * 0.74 }
+        if at >= d[4] { r += g.dry_r[base + ((at - d[4]) & mask)] * 0.76 }
+        if at >= d[5] { r += g.dry_l[base + ((at - d[5]) & mask)] * 0.51 }
+        if at >= d[6] { l -= g.dry_r[base + ((at - d[6]) & mask)] * 0.54 }
+        left[i] += l.to_f64() * gain
+        right[i] += r.to_f64() * gain
+    }
+}
+
+priv fn DrumHead.ring(mut h: DrumHead, ratio: f64, mut left: [f64], mut right: [f64]) {
+    for i in 0..left.len() {
+        let v = audio.fast_sin01(h.phase.to_f32()).to_f64() * h.level * (1.0 - h.force)
+        left[i] += v
+        right[i] += v
+        h.phase += std.num.min(0.45, (h.step + h.drop + h.mass) * ratio)
+        if h.phase >= 1.0 { h.phase -= 1.0 }
+        if h.drop > 0.000000001 { h.drop *= h.drop_fall }
+        if h.mass > 0.000000001 { h.mass *= h.mass_fall }
+        if h.force > 0.000001 { h.force *= h.force_fall }
+        h.level *= h.fall
+    }
+}
+
+// Moves the band and keeps what rings in it.
+priv fn DrumBand.tune(mut b: DrumBand, ratio: f64, rate: f64) {
+    b.band = Band { z1: b.band.z1, z2: b.band.z2, ..Band.new(b.hz * ratio, b.q, rate) }
+}
+
+priv fn DrumBand.hiss(mut b: DrumBand, rattling: f64, mut left: [f64], mut right: [f64]) {
+    for i in 0..left.len() {
+        let x = audio.rng_bipolar(mut b.seed).to_f64()
+        if b.wires {
+            let push = std.num.min(1.0, (left[i] + right[i]).abs() * 1.4)
+            b.rattle += rattling * (push - b.rattle)
+            x *= 0.52 + 0.93 * b.rattle
+        }
+        let y = b.band.next(x) * b.level * (1.0 - b.attack)
+        left[i] += y * b.left
+        right[i] += y * b.right
+        b.level *= b.fall
+        if b.attack > 0.0000001 { b.attack *= b.rise }
+    }
+}
+
+priv fn DrumSeeds.shake(mut s: DrumSeeds, rate: f64, mut left: [f64], mut right: [f64]) {
+    // As many seeds in a second at every rate, and each rings as loudly.
+    let often = 48000.0 / rate
+    for i in 0..left.len() {
+        if s.frame == s.frames { return }
+        let t = s.frame.to_f64() / s.frames.to_f64()
+        let u = 1.0 - t
+        let force = 10.0 * t * u * u * u
+        let chance = force * s.density * often
+        let hit = if audio.rng_u01(mut s.seed).to_f64() < chance { audio.rng_bipolar(mut s.seed).to_f64() / often } else { 0.0 }
+        // More than one in a frame at a low rate.
+        if chance > 1.0 { hit *= std.f64.sqrt(chance) }
+        let pan = 0.4 * audio.rng_bipolar(mut s.seed).to_f64()
+        // The filters of the original peak at their Q.
+        left[i] += s.left.next(hit * (1.0 - pan)) * force * 1.44 * 1.08
+        right[i] += s.right.next(hit * (1.0 + pan)) * force * 1.44 * 1.19
+        s.frame += 1
+    }
+}
+
+/// `Tone.next` for a whole piece, which a compiler can keep in registers.
+priv fn drum_ring(mut t: Tone, mut left: [f64], mut right: [f64]) {
+    let (x, y, c, s, l, r) = (t.x, t.y, t.c, t.s, t.left, t.right)
+    let attack = t.attack
+    let rise = t.rise
+    for i in 0..left.len() {
+        let v = y * (1.0 - attack)
+        left[i] += v * l
+        right[i] += v * r
+        let next = x * c - y * s
+        y = x * s + y * c
+        x = next
+        if attack > 0.0000001 { attack *= rise }
+    }
+    t.x = x
+    t.y = y
+    t.attack = attack
 }

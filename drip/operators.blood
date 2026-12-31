@@ -1,0 +1,131 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The six operators, one by one, and voices from other instruments.
+///
+/// The first deep value says whether the glass plays operators of your own. The rest hold a whole
+/// classic voice: 21 numbers for each operator, from the first to the sixth, then what the voice
+/// has once. They come in the order in which old voice files keep them.
+namespace drip
+
+/// Where an operator's numbers start, and what is where among them.
+fn op_at(op: u64, k: u64) -> u64 { 1 + op * 21 + k }
+
+const O_RATE: u64 = 0
+
+const O_LEVEL: u64 = 4
+
+const O_MIDDLE: u64 = 8
+
+const O_LEFT: u64 = 9
+
+const O_RIGHT: u64 = 10
+
+const O_LEFT_CURVE: u64 = 11
+
+const O_RIGHT_CURVE: u64 = 12
+
+const O_RATE_SCALE: u64 = 13
+
+const O_AMP: u64 = 14
+
+const O_VEL: u64 = 15
+
+const O_OUT: u64 = 16
+
+const O_FIXED: u64 = 17
+
+const O_COARSE: u64 = 18
+
+const O_FINE: u64 = 19
+
+const O_DETUNE: u64 = 20
+
+/// What the whole voice has once.
+const V_RATE: u64 = 127
+
+const V_LEVEL: u64 = 131
+
+const V_SYNC: u64 = 135
+
+const V_SPEED: u64 = 136
+
+const V_DELAY: u64 = 137
+
+const V_PITCH: u64 = 138
+
+const V_AMP: u64 = 139
+
+const V_RESTART: u64 = 140
+
+const V_WAVE: u64 = 141
+
+const V_SENSE: u64 = 142
+
+const V_TRANSPOSE: u64 = 143
+
+const V_END: u64 = 144
+
+/// The highest number each value of an operator can have, and each of the whole voice.
+const OP_TOPS: [i32; 21] = [99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 3, 3, 7, 3, 7, 99, 1, 31, 99, 14]
+
+const VOICE_TOPS: [i32; 17] = [99, 99, 99, 99, 99, 99, 99, 99, 1, 99, 99, 99, 99, 1, 5, 7, 48]
+
+fn fm_top(id: u64) -> i32 { if id == D_FM { 1 } else if id < V_RATE { OP_TOPS[(id - 1) % 21] } else { VOICE_TOPS[id - V_RATE] } }
+
+pub fn fm_rest(id: u64) -> f32 { if id < V_END { 0.0 } else { mono_rest(id - D_MONO) } }
+
+fn fm_number(id: u64, v: f32) -> i32 { choice(v, fm_top(id) + 1) }
+
+/// Fills a classic voice from its numbers.
+fn voice_from(n: [i32; 144], mut c: Classic) {
+    for i in 0..6 {
+        let at = op_at(i, 0)
+        for j in 0..4 {
+            c.ops[i].rate[j] = n[at + O_RATE + j]
+            c.ops[i].level[j] = n[at + O_LEVEL + j]
+        }
+        c.ops[i].middle = n[at + O_MIDDLE]
+        c.ops[i].left = n[at + O_LEFT]
+        c.ops[i].right = n[at + O_RIGHT]
+        c.ops[i].left_curve = n[at + O_LEFT_CURVE]
+        c.ops[i].right_curve = n[at + O_RIGHT_CURVE]
+        c.ops[i].rate_scale = n[at + O_RATE_SCALE]
+        c.ops[i].amp_sense = n[at + O_AMP]
+        c.ops[i].vel_sense = n[at + O_VEL]
+        c.ops[i].out = n[at + O_OUT]
+        c.ops[i].fixed = n[at + O_FIXED]
+        c.ops[i].coarse = n[at + O_COARSE]
+        c.ops[i].fine = n[at + O_FINE]
+        c.ops[i].detune = n[at + O_DETUNE]
+    }
+    for j in 0..4 {
+        c.pitch_rate[j] = n[V_RATE + j]
+        c.pitch_level[j] = n[V_LEVEL + j]
+    }
+    c.sync = n[V_SYNC]
+    c.lfo_rate = n[V_SPEED]
+    c.lfo_delay = n[V_DELAY]
+    c.lfo_pitch = n[V_PITCH]
+    c.lfo_amp = n[V_AMP]
+    c.lfo_sync = n[V_RESTART]
+    c.lfo_wave = n[V_WAVE]
+    c.pitch_sense = n[V_SENSE]
+    c.transpose = n[V_TRANSPOSE]
+    c.on = 1
+}
+
+/// Puts your own operators in place of the ones of the sound, when they are switched on.
+fn Engine.own_operators(mut e: Engine) {
+    if e.deep[D_FM] < 0.5 { return }
+    let n: [i32; 144] = [0; 144]
+    for i in 1..V_END { n[i] = fm_number(i, e.deep[i]) }
+    voice_from(n, mut e.classic)
+    e.poly.on = 0
+}
+
+/// Rises bend, as they do in these voices, and falls are straight.
+fn lean(a: f32, b: f32, q: f32) -> f32 {
+    let k = std.f32.clamp(q, 0.0, 1.0)
+    a + (b - a) * (if b < a { 1.0 - (1.0 - k) * (1.0 - k) } else { k })
+}

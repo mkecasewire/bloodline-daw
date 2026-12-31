@@ -1,0 +1,14 @@
+namespace session
+
+test "Bloodsynth keeps the number of its sound when saved and opened, also of one that is not built" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.BLOODSYNTH) ?? 0
+    assert s.add_note_clip(1, "Keys", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    for sound in [0.0f64, 57.0, 89.0] {
+        assert s.set_device_param(id, catalog.BLOODSYNTH_SOUND, sound)
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        assert copy.project() == s.project() && copy.device(id) is .Some(d) && d.params[0] == sound
+        assert plan_kinds(planned(copy)) == [124.0]
+    }
+}
