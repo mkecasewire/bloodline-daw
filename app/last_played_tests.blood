@@ -143,3 +143,15 @@ test "another song forgets what was played, and nothing is kept during a take" {
     s.m.on_keep(.Ask)
     assert s.m.notice.starts_with("Stop recording") && id != 0
 }
+
+test "after a reload the track that was played last is chosen, unless it cannot sound" {
+    let h = open_surface(800.0, 600.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let silent = s.model.song.add_track("Audio") ?? 0
+    let synth = s.model.song.add_track("Synth") ?? 0
+    assert s.model.song.set_instrument(synth, catalog.SYNTH).is_some()
+    std.hot.box_put<State>(h, move s)
+    assert app_live_track(h) == 0 && !app_restore_track(h, silent) && !app_restore_track(h, 0) && !app_restore_track(0, synth)
+    assert app_restore_track(h, synth) && app_live_track(h) == synth
+    assert close_surface(h)
+}

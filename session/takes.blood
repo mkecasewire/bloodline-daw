@@ -310,15 +310,31 @@ priv fn with_heard(s: Session, move p: Project) -> Project {
 
 /// Places recordings of one take that was cut off, for example by a crash, each on a new track, as `end_takes` would have
 /// placed them. Returns the clips. None if there is nothing in one of them, during a take, and when the project is full.
-pub fn Session.rescue_takes(mut s: Session, samples: [u32], beat: f64, offset: f64, takes: Option<Takes>) -> Vec<u32> {
+/// `instead` is the track that was made for the recording, or 0. It goes in the same step if nothing was done with it.
+pub fn Session.rescue_takes(mut s: Session, samples: [u32], beat: f64, offset: f64, takes: Option<Takes>, instead: u32 = 0) -> Vec<u32> {
     if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return [] }
     s.begin()
+    // Before new tracks get an id.
+    let empty = is_untouched(s.p, instead)
     let made: Vec<u32> = []
     for i in 0..samples.len() {
         let name = if samples.len() == 1 { "Rescued recording" } else { "Rescued recording ${i + 1}" }
         if s.add_track(name) is .Some(track) && place_take(mut s, track, beat, samples[i], offset, takes, .None) is .Some(id) { made.push(id) }
     }
-    if !samples.is_empty() && made.len() == samples.len() { s.commit(); return made }
-    s.cancel()
-    []
+    if samples.is_empty() || made.len() != samples.len() { s.cancel(); return [] }
+    if empty {
+        // It stays if anything else in the song needs it.
+        let rest = s.p.clone()
+        rest.tracks.retain { t => t.id != instead }
+        let _ = as_one(mut s) { mut s => s.delete_track(instead) && s.p == rest }
+    }
+    s.commit()
+    made
+}
+
+// Whether a track is as `add_track` made it, and has nothing on it.
+priv fn is_untouched(p: Project, id: u32) -> bool {
+    let i = track_index(p, id) ?? return false
+    let plain = Track { id, name: p.tracks[i].name.clone(), colour: (i % PALETTE_SIZE.to_u64()).to_u32(), gain: 1.0, pan: 0.0, mute: false, solo: false }
+    p.tracks[i] == plain && !p.clips.view_of().any({ c => c.track == id }) && !p.cells.view_of().any({ c => c.track == id })
 }

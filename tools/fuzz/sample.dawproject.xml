@@ -60,6 +60,20 @@
             <File path="audio/clap.wav" external="false"/>
           </Audio>
         </Clip>
+        <Clip name="Loop" time="12.0" duration="10.0" playStart="1.0" loopStart="0.0" loopEnd="4.0" fadeTimeUnit="beats" fadeInTime="0.5" fadeOutTime="0.5">
+          <Clips>
+            <Clip time="0.0" duration="4.0" contentTimeUnit="beats" playStart="0.0">
+              <Warps contentTimeUnit="seconds" timeUnit="beats">
+                <Audio algorithm="stretch" channels="1" sampleRate="44100" duration="3.0">
+                  <File path="audio/loop.wav"/>
+                </Audio>
+                <Warp time="0.0" contentTime="0.0"/>
+                <Warp time="2.0" contentTime="1.0"/>
+                <Warp time="4.0" contentTime="3.0"/>
+              </Warps>
+            </Clip>
+          </Clips>
+        </Clip>
       </Clips>
       <Clips track="tr_2" timeUnit="beats">
         <Clip name="Chords" time="0.0" duration="4.0" contentTimeUnit="beats" playStart="0.0" playStop="4.0" enable="true">

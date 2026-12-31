@@ -1,4 +1,5 @@
 // The album refers to saved songs. It never loads one into the open editor.
+import { findClicks, withoutClicks } from './click-track.js'
 import { readCover } from './cover.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
@@ -15,7 +16,8 @@ const BLOCK = 4096
 const pad = n => String(n).padStart(2, '0')
 const stereo = n => [new Float32Array(n), new Float32Array(n)]
 
-function blocksOf(channels) {
+/** Sound in the blocks that the writers take. */
+export function blocksOf(channels) {
   const blocks = []
   for (let i = 0; i < channels[0].length; i += BLOCK) blocks.push(channels.map(side => side.subarray(i, i + BLOCK)))
   return blocks
@@ -43,7 +45,7 @@ export async function readTrack(track, host, engine, signal) {
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
-    return read('app_plan', Float64Array, 0)
+    return withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what)))
   })
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)

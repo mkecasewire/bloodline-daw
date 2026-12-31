@@ -265,15 +265,30 @@ priv fn roughness(a: i32, b: i32) -> f64 {
     if d == 0 { 3.0 } else { [1.6f64, 5.0, 3.0, 0.0, 0.0, 1.5, 2.0, 0.8, 0.0, 0.0, 2.2, 4.5][(d % 12).to_u64()] }
 }
 
+// The notes whose keys are taken between two beats. The places come in order, so only those that can still sound are kept, also
+// while one is held all through.
+struct KeysInUse { all: Vec<Note>, next: u64 = 0, open: Vec<Note> = [] }
+
+fn KeysInUse.new(xs: [Note]) -> KeysInUse {
+    let all = xs.to_vec()
+    all.sort_by { a, b => a.start.cmp(b.start) }
+    KeysInUse { all }
+}
+
+fn KeysInUse.go_to(mut k: KeysInUse, from: f64, to: f64) {
+    while k.next < k.all.len() && k.all[k.next].start < to - SAME_KEY { k.open.push(k.all[k.next]); k.next += 1 }
+    k.open.retain { n => n.start + n.length > from + SAME_KEY }
+}
+
+fn KeysInUse.has(k: KeysInUse, pitch: i32) -> bool { k.open.view_of().any({ n => n.pitch == pitch }) }
+
 priv fn write_voice(
     there: [Note], lines: [Vec<Note>], beside: u64, floor: Option<u64>, slots: [VoiceSlot], spans: [Harmony], line: VoiceLine, o: SecondVoice, key: u32
     mut rng: std.rand.Rng
 ) -> Vec<Note> {
     // For every place the pitches in question, the cost of the best way to each and where that came from.
     let ways: Vec<Vec<(i32, f64, u64)>> = []
-    let sorted = there.to_vec()
-    sorted.sort_by { a, b => a.start.cmp(b.start) }
-    let old = 0u64
+    let keys = KeysInUse.new(there)
     // The further voices lie close to the first.
     let open = o.open && lines.len == 1
     let leap = if line == .Bass { BASS_LEAP } else { VOICE_LEAP }
@@ -310,12 +325,7 @@ priv fn write_voice(
         let others: Vec<Vec<(i32, f64)>> = [heard_between(l, s.from, s.to) for l in lines]
         let moves: Vec<(i32, i32)> = []
         for l in lines { if around_beat(l, s.from) is .Some(m) { moves.push(m) } }
-        let taken: Vec<i32> = []
-        while old < sorted.len() && sorted[old].start + sorted[old].length <= s.from + SAME_KEY { old += 1 }
-        for n in sorted[old..] {
-            if n.start >= s.to - SAME_KEY { break }
-            if n.start + n.length > s.from + SAME_KEY { taken.push(n.pitch) }
-        }
+        keys.go_to(s.from, s.to)
         // A tone of the chord at the end, and if possible also of the one at the start.
         let ending = spans[s.last_span].tones
         let fits = if ending & span.tones != 0 { ending & span.tones } else { ending }
@@ -323,7 +333,7 @@ priv fn write_voice(
         let here: Vec<(i32, f64, u64)> = []
         for p in std.num.clamp(from - 7, 0, 127)..=std.num.clamp(to + 7, 0, 127) {
             let taste = rng.unit()
-            if !in_tones(good, p) || taken.contains(p) { continue }
+            if !in_tones(good, p) || keys.has(p) { continue }
             let cost = if o.seed == 1 { 0.0 } else { 1.8 * taste }
             if !in_tones(fits, p) { cost += if s.settled { NO_CHORD_TONE } else { 0.5 } }
             if p < from { cost += 100.0 + 20.0 * (from - p).to_f64() }

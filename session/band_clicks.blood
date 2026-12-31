@@ -1,0 +1,45 @@
+/// The clicks for the band that the app has made. The mark is on the recording, so it does not depend on names, and clips of a
+/// person beside them on a track are known from them.
+namespace session
+
+/// Marks a complete recording as a click for the band. It belongs to the audio, so undo leaves it alone. False for an unknown one.
+pub fn Session.mark_click(mut s: Session, sample: u32) -> bool {
+    let .Some(k) = sample_index(s.samples, sample) else { return false }
+    if !s.samples[k].complete() { return false }
+    s.samples[k].click = true
+    s.rev += 1
+    true
+}
+
+/// Whether the app made this recording as a click for the band.
+pub fn Session.is_click(s: Session, sample: u32) -> bool { s.sample(sample) is .Some(x) && x.click }
+
+/// Whether anything in the song plays a recording, now or in the undo history.
+pub fn Session.sample_in_use(s: Session, sample: u32) -> bool {
+    uses(s.p, sample) || s.undos.view_of().any({ u => step_uses(u, sample) }) || s.redos.view_of().any({ u => step_uses(u, sample) })
+}
+
+/// Whether a track holds clicks for the band and nothing else, in the song and in the launcher.
+pub fn Session.only_clicks(s: Session, track: u32) -> bool {
+    let any = false
+    for c in s.p.clips {
+        if c.track != track { continue }
+        if !s.is_click(c.sample) { return false }
+        any = true
+    }
+    any && !s.p.cells.view_of().any({ c => c.track == track && c.clip is .Some(x) && !s.is_click(x.sample) })
+}
+
+/// What clips play of clicks for the band: the recordings, and those stretched to another tempo or pitch.
+pub fn Session.click_sounds(s: Session) -> Vec<u32> {
+    let out = [x.id for x in s.samples if x.click && s.p.clips.view_of().any({ c => c.sample == x.id })]
+    let made = [x.id for x in s.stretches if has(out, x.sample)]
+    out.append_move(made)
+    out
+}
+
+/// The tracks that play a click for the band and other clips as one finished sound, because they are frozen or go through a plugin.
+pub fn Session.baked_clicks(s: Session) -> Vec<u32> {
+    [t.id for t in s.p.tracks if stand_in(t, s.p.bpm, s.renders).is_some() && !s.only_clicks(t.id)
+        && s.p.clips.view_of().any({ c => c.track == t.id && s.is_click(c.sample) })]
+}
