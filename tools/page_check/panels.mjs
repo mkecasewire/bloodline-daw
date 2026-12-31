@@ -62,6 +62,13 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// Words with their times, dropped on the page.
+const sungWords = `(() => {
+  const dt = new DataTransfer()
+  dt.items.add(new File(['[00:01.00]<00:01.00>Paper <00:01.40>boats <00:02.10>sail <00:02.60>home\\n[00:04.00]Copper sea'], 'boats.lrc'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // A REAPER project with single notes that bend, without a word how far.
 const bendsProject = `(() => {
   const dt = new DataTransfer()
@@ -185,6 +192,7 @@ export const PANELS = [
   toggled('to do', 'To do: notes to yourself'),
   toggled('lyrics', 'Lyrics'),
   { name: 'sheet with words and chords', open: [...chord, { press: 'Escape' }, 'Lyrics: Sheet with words and chords…'], after: [undo, 'Show or hide the chord track'] },
+  { name: 'lyrics word times', open: [{ run: sungWords }, 'Lyrics: Times of the words…'], after: ['Lyrics: Times of the words…', 'Lyrics', 'Lyrics: Show or hide the lane', undo] },
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   { name: 'chords to play', open: [...chord, { press: 'Escape' }, 'Chords to play: guitar, ukulele and piano'], after: ['Chords to play: guitar, ukulele and piano', undo, 'Show or hide the chord track'] },
@@ -431,6 +439,7 @@ export const PANELS = [
 export const LEFT_OUT = {
   'Export in finer quality…': 'the panel of the export, with one line more',
   'Even out the track…': 'the panel of "Even out…"',
+  'Other takes…': 'the command search with the takes of the clip',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Kit from a folder…': 'the file dialog of the browser',
   'Save my settings…': 'saves a file',

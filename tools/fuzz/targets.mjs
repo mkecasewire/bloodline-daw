@@ -530,6 +530,10 @@ const CALLS = {
     bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
     bl_sample_drop: ['h', 'id'],
     bl_sample_release: ['h', 'id'],
+    bl_sample_begin_paged: ['h', 'id', 'channels', 'frames', 'frames'],
+    bl_sample_write_piece: ['h', 'id', 'channel', 'frames', 'at', 'f32'],
+    bl_sample_piece_ready: ['h', 'id', 'frames'],
+    bl_sample_drop_piece: ['h', 'id', 'frames'],
     bl_room_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
@@ -655,6 +659,7 @@ const CALLS = {
     app_loop_stays: ['h', 'channel'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
+    app_import_loop: ['h', 'id', 'bpm', 'id', 'id', 'bpm'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_recorded: ['h', 'id', 'time', 'channel'],
     app_stretch_next: ['h', 'out64'],
@@ -918,6 +923,8 @@ const CALLS = {
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
+    app_song_folder: ['h', 'out8'],
+    app_song_heard: ['h', 'time', 'channel'],
     app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
@@ -984,6 +991,7 @@ const CALLS = {
     app_folded: ['h', 'outu32'],
     app_use_folded: ['h', 'ids'],
     app_use_gaps: ['h', 'map'],
+    app_sample_gaps: ['h', 'id', 'out64'],
     app_files_to_save: ['h', 'out8'],
     app_plugin_writes: ['h'],
     app_plugin_stays: ['h', 'id', 'id'],
@@ -1117,6 +1125,7 @@ const CALLS = {
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_capture_key: ['h', 'id', 'time', 'time', 'channel', 'time', 'channel'],
+    app_practice_key: ['h', 'id', 'time', 'time', 'channel'],
     app_touch: ['h', 'channel'],
     app_pointer: ['h', 'level', 'px', 'px'],
     app_held: ['h'],
@@ -1251,7 +1260,7 @@ function argument(r, kind) {
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'hydrogen') return r.pick(['hydrogen', 'hydrogen', '"<drumkit_info/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
-  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.vtt"', '"a.vtt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
   if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'abc') return r.pick(['abc', 'abc', 'abc', '[]', '[255]'])
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])

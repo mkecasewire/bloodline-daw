@@ -5,9 +5,9 @@ namespace app;
 priv const INPUT: u32 = 8
 priv const RECORD: u32 = 9
 priv const CHOOSE_INPUT: u32 = 85
-priv const COUNT_IN: u32 = 86
+const COUNT_IN: u32 = 86
 /// Tells the host where the loop ends, in seconds, before a take that goes round it.
-priv const TAKE_LOOP: u32 = 172
+const TAKE_LOOP: u32 = 172
 priv const MEASURE_DELAY: u32 = 87
 
 /// The states of the input that the host reports, and the wait for its answer.

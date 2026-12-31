@@ -46,7 +46,7 @@ pub enum AbcMsg {
 
 /// Whether a pasted text may be a tune for this song: it is empty, nothing was copied here and nothing is open.
 pub fn Model.waits_for_tune(m: Model) -> bool {
-    m.song.project().clips.is_empty() && m.clipboard.is_none() && m.desk.held.is_empty() && m.chords.copied.is_empty() && m.menu is .None && m.edit.is_none() && m.drag.is_none() && !m.launch.open && !m.taking()
+    m.song.project().clips.is_empty() && m.clipboard.is_none() && m.launch.copied is .Nothing && m.desk.held.is_empty() && m.chords.copied.is_empty() && m.menu is .None && m.edit.is_none() && m.drag.is_none() && !m.launch.open && !m.taking()
 }
 
 /// Reads a text and shows its tunes without touching the song. It goes where it was dropped, or to the start marker for a negative x.
