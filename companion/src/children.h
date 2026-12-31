@@ -28,7 +28,11 @@ private:
 	Pipe pipe;
 	std::unique_ptr<Process> process;
 	std::mutex lock;
-	std::condition_variable more;
+	std::condition_variable more, progress;
+	// What has no answer yet, in order, and whether it is audio. The first opens the plugin. Events never count as answers.
+	std::deque<bool> asked {false};
+	uint64_t answers {0};
+	void watch ();
 	std::deque<Item> waiting;
 	bool stopping {false};
 	std::atomic<bool> stopped {false};

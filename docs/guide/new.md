@@ -19,6 +19,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 30 December 2026
 
+- **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
+  settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
   Read more in [From Ableton Live](ableton.md).
 - **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or

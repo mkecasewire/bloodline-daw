@@ -136,6 +136,8 @@ static int run_companion (bool log) {
 		MessageBoxW (nullptr, L"Another program is using the connection that Bloodline needs (port 47813).", NAME, MB_ICONERROR);
 		return 1;
 	}
+	// Windows can offer to reopen the companion after a crash. A normal quit must stay a quit.
+	RegisterApplicationRestart (L"", RESTART_NO_HANG | RESTART_NO_PATCH | RESTART_NO_REBOOT);
 	register_address ();
 	ShowWindow (window, SW_SHOW);
 	run_main ();

@@ -416,6 +416,13 @@ function offerUpdate(update) {
   updateNotice('A new version of Bloodline is ready.')
 }
 
+const stoppedPlugins = new Map()
+function pluginFault(device, name, repeated) {
+  if (name === undefined) stoppedPlugins.delete(device)
+  else stoppedPlugins.set(device, repeated ? `${name} stopped twice. It will stay off until you ask.` : `${name} stopped. The song plays without it.`)
+  drawNotice()
+}
+
 const lines = new Set()
 // The timers of those that go away by themselves.
 const brief = new Map()
@@ -461,6 +468,22 @@ function drawNotice() {
       notice.append(button)
     }
   }
+  if (stoppedPlugins.size) {
+    const [device, text] = stoppedPlugins.entries().next().value
+    notice.setAttribute('role', 'alert')
+    notice.append((notice.childNodes.length ? '\n' : '') + text + ' ')
+    for (const label of ['Try again', 'Leave it off']) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => {
+        if (label === 'Leave it off') return pluginFault(device)
+        if (!liveCompanion) startCompanion()
+        pluginTracks.show(device)
+      }
+      notice.append(button)
+    }
+  }
   notice.hidden = !notice.textContent
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
@@ -503,6 +526,7 @@ function sendHostState(save = saveState) {
 document.getElementById('dismiss').addEventListener('mousedown', (event) => event.preventDefault())
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
+  stoppedPlugins.clear()
   updateNotice('')
 })
 
@@ -1014,7 +1038,7 @@ const copied = createCopied({
   enqueue,
   status,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
@@ -4025,9 +4049,11 @@ function fileName(json) {
 }
 
 function saveCopy() {
-  const json = projectJson(ui.handle)
-  const saved = ui.exports.app_revision(ui.handle)
-  if (json.length) enqueue(() => saveProjectFile(json, saved))
+  enqueue(async () => {
+    await pluginTracks.flush()
+    const json = projectJson(ui.handle)
+    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle))
+  })
 }
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
@@ -4570,6 +4596,7 @@ addEventListener(
 
 // Project versions. Flush an edit even when its autosave timer has not fired yet.
 async function saveCurrent() {
+  await pluginTracks.flush()
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 

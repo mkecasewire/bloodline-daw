@@ -44,9 +44,9 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     if (promise) action(promise)
   }
   /** Nobody will answer what one plugin, or all of them, had still to do. */
-  const drop = (plugin, why) => {
+  const drop = (plugin, why, crashed = false) => {
     for (const [re, promise] of waiting) {
-      if (plugin === undefined || promise.plugin === plugin) settle(re, ({ reject }) => reject(new Error(why)))
+      if (plugin === undefined || promise.plugin === plugin) settle(re, ({ reject }) => reject(Object.assign(new Error(why), { crashed })))
     }
   }
   socket.onmessage = ({ data }) => {
@@ -69,12 +69,12 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         if (message.done) listed.resolve()
         return
       }
-      if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
+      if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.', true)
       return onEvent(message)
     }
     // It opened after all, but nobody waits for it any more.
     if (message.plugin && !waiting.has(message.re)) return void ask(`close ${message.plugin}`).catch(() => {})
-    settle(message.re, ({ resolve, reject }) => ('error' in message ? reject(new Error(message.error)) : resolve(message)))
+    settle(message.re, ({ resolve, reject }) => ('error' in message ? reject(Object.assign(new Error(message.error), { crashed: message.error === 'The plugin crashed while it opened' })) : resolve(message)))
   }
   socket.onerror = null
   socket.onclose = () => {
