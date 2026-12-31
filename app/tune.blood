@@ -167,10 +167,10 @@ priv fn tune_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: Tune
     v.row(name, ui.Box { w: px(106.0 + w), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
         let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
         v.text_box("name", name, px(50.0), px(16.0), label)
-        value_button(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), tune_ask(down))
+        value_button_with(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), tune_ask(down)) { mut v => v.describe(0, value) }
         let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
         v.text_box("value", value, px(w), px(16.0), shown)
-        value_button(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), tune_ask(up))
+        value_button_with(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), tune_ask(up)) { mut v => v.describe(0, value) }
     }
 }
 
@@ -242,7 +242,7 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
             let w = std.f64.max(3.0, across(n.end, from, wide) - x - 1.0)
             if i == t.picked { block(mut v, x, 0.0, w, TUNE_H, rgb(MAP_VIEW)) }
             block(mut v, x, std.f64.round(TUNE_H - (n.sung - low) * one) - 4.0, w, 8.0, rgb(RULE))
-            if n.own != AS_SUNG { block(mut v, x, std.f64.round(TUNE_H - (n.target - low) * one) - 2.0, w, 4.0, rgb(ON)) }
+            if n.own != AS_SUNG { block(mut v, x, std.f64.round(TUNE_H - (n.target - low) * one) - 2.0, w, 4.0, rgb(LINK)) }
         }
         for k in 0..shown.len() {
             let i = shown[k]

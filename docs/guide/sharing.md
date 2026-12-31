@@ -13,9 +13,9 @@ as a new song.
 3. If the song has [lyrics](lyrics.md) with times, the page shows them while they are sung. Take the tick away to leave them out.
 4. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
 5. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
-6. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. Reopen the panel to tick off the note.
+6. Open **A page to listen…** in the original song. Paste the reply, including any greeting or sign-off, and choose **Show notes**. Click a time to move the start marker there, then press **Space** to listen. The notes are also in **To do**, where they stay with the song until you tick them off. [To do: notes to yourself](app)
 
-Keep the replies. The checklist lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so moving a section afterwards can put a note in the wrong place.
+The list in this window lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so paste a reply before you move a section. Notes in **To do** then move along.
 
 ## Send tracks
 

@@ -132,7 +132,7 @@ pub fn Model.layers_at_hand(m: Model) -> Vec<u32> {
 
 /// The button beside the views of an instrument.
 pub fn draw_add_layer(mut v: ui.View<Msg>, m: Model, d: Dock) {
-    if !d.instrument || m.song.device(d.device).is_none() { return }
+    if !d.instrument || m.song.device(d.device).is_none() || !m.layer_button_fits(d) { return }
     button(mut v, "layer", "Add a layer", .Plain, 82.0, 21.0, false, Msg.Layers { msg: .Add { track: d.track } })
     v.describe(0, "A second instrument that plays the same notes")
 }
@@ -198,8 +198,9 @@ priv fn draw_limit(mut v: ui.View<Msg>, key: str, name: str, value: str, what: L
                 continue
             }
             let text = if by < 0 { "\u{2212}${-by}" } else { "+$by" }
-            value_button(mut v, at, "$name $text", text, .Plain, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Layers { msg: .Turn { what, by } })
-            v.describe(0, value)
+            value_button_with(mut v, at, "$name $text", text, .Plain, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Layers { msg: .Turn { what, by } }) { mut v =>
+                v.describe(0, value)
+            }
         }
     }
 }

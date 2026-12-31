@@ -94,8 +94,12 @@ fn Model.between_text(m: Model, name: str) -> Option<str> {
 
 /// Where the next take will be.
 fn Model.ready_text(m: Model) -> str {
-    let at = session.position_text(m.marker, m.bars())
-    if !m.rec.between.on { return "Ready to record at $at" }
+    if !m.rec.between.on {
+        let p = m.song.project()
+        // Sound from the song itself can start with the first note, wherever the marker is.
+        if p.loop_on && m.marker < p.loop_end && !m.waits_for_sound() { return "Ready to record from ${session.position_text(p.loop_start, m.bars())}, round the loop" }
+        return "Ready to record at ${session.position_text(m.marker, m.bars())}"
+    }
     let (a, b) = m.rec.between.marks ?? return "Select the part to record on the lanes"
     "Ready to record from ${session.position_text(a, m.bars())} to ${session.position_text(b, m.bars())}"
 }

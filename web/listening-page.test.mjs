@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { groupPlan, listeningFile, pageBytes, readNotes } from './listening-page.js'
+import { groupPlan, listeningFile, pageBytes, readNotes, renderListening } from './listening-page.js'
 
 test('a title or part stays text even when it looks like an end tag', async () => {
   const name = '</script><img src=x onerror="alert(1)"> & 💬'
@@ -10,6 +10,27 @@ test('a title or part stays text even when it looks like an end tag', async () =
   const data = JSON.parse(html.split('id="song">')[1].split('</script>')[0])
   assert.equal(data.name, name)
   assert.equal(data.parts[0].name, name)
+})
+
+test('the sound of an exported file comes into the page whole', async (t) => {
+  // Node has no FileReader.
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`
+      this.onload()
+    }
+  }
+  t.after(() => { delete globalThis.FileReader })
+  // What `exportFiles` gives, with `encodeFile`.
+  const render = async ({ onMix }) => {
+    onMix({ frames: 2, blocks: [[new Float32Array([0.5, 1]), new Float32Array(2)]] })
+    return { files: [{ format: 'opus', rate: 48000, frames: 96000, mime: 'audio/ogg', parts: [Uint8Array.of(1, 2), Uint8Array.of(3)] }], missing: 0 }
+  }
+  const settings = { listening: { groups: [], parts: [], name: 'Song' } }
+  const page = await renderListening({ settings, plan: new Float64Array(20), signal: new AbortController().signal }, () => {}, render)
+  const data = JSON.parse((await page.text()).split('id="song">')[1].split('</script>')[0])
+  assert.deepEqual([...Buffer.from(data.tracks[0].sound, 'base64')], [1, 2, 3])
+  assert.equal(data.seconds, 2)
 })
 
 test('five minutes at 128 kbps fits in about 6.4 MB as text per mix', () => {
@@ -56,16 +77,16 @@ test('a greeting, sign-off and quoted brackets leave the complete note intact', 
   assert.deepEqual(readNotes(text, 3), [{ ms: 1700, name: 'Jo', note, done: false }])
 })
 
-async function playerWith(decode = () => ({ duration: 300 }), lines = []) {
-  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts: [], peaks: [], seconds: 300, lines }
+async function playerWith(decode = () => ({ duration: 300 }), parts = [], lines = []) {
+  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts, peaks: [], seconds: 300, lines }
   const html = await listeningFile(song).text()
   const nodes = { '#song': { textContent: JSON.stringify(song), remove() {} }, canvas: { getContext: () => ({ clearRect() {}, fillRect() {} }) } }
   let shown = []
   nodes['#words'] = { replaceChildren(...all) { shown = all } }
-  const inputs = [], decoded = [], connected = []
+  const inputs = [], buttons = [], starts = [], decoded = [], connected = []
   const document = {
     querySelector: key => nodes[key] ??= { append() {} },
-    createElement: tag => { const el = { children: [], append(...all) { el.children.push(...all) } }; if (tag === 'input') inputs.push(el); return el },
+    createElement: tag => { const el = { children: [], append(...all) { el.children.push(...all) } }; if (tag === 'input') inputs.push(el); if (tag === 'button') buttons.push(el); return el },
   }
   class AudioContext {
     currentTime = 0
@@ -76,18 +97,18 @@ async function playerWith(decode = () => ({ duration: 300 }), lines = []) {
       return decode(sound)
     }
     createGain() { return { gain: {}, connect() { connected.push(this) }, disconnect() {} } }
-    createBufferSource() { return { connect() {}, start() {}, stop() {} } }
+    createBufferSource() { return { connect() {}, start(at, from) { starts.push(from) }, stop() {} } }
   }
   runInNewContext(html.split('<script>')[1].split('</script>')[0], {
     document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
   })
   const words = () => shown.map((el) => el.children.length ? el.children.map((x) => x.textContent ?? x) : el.textContent)
-  return { words, seek: nodes['#seek'], play: nodes['#play'], inputs, decoded, connected }
+  return { words, seek: nodes['#seek'], play: nodes['#play'], inputs, buttons, starts, decoded, connected }
 }
 
 test('the page shows the line that is sung with its words one after the other', async () => {
   const lines = [{ from: 1, to: 3, text: 'Paper boats', words: [{ at: 0, from: 1 }, { at: 6, from: 2 }] }, { from: 3, to: 5, text: 'Sail' }]
-  const { words, seek } = await playerWith(undefined, lines)
+  const { words, seek } = await playerWith(undefined, [], lines)
   const at = (seconds) => { seek.value = seconds; seek.oninput(); return words() }
   assert.deepEqual(at(0), ['Paper boats'])
   assert.deepEqual(at(1.5), [['Paper ', 'boats'], 'Sail'])
@@ -124,4 +145,14 @@ test('a late group decode cannot keep muted audio or interrupt the newly selecte
     assert.deepEqual(decoded, pause ? ['two'] : ['two', 'mix'])
     assert.equal(play.textContent, pause ? 'Play' : 'Pause')
   }
+})
+
+test('choosing a part goes on playing from there, and stays silent when nothing plays', async () => {
+  const { play, buttons, starts } = await playerWith(undefined, [{ name: 'Chorus', at: 40 }])
+  await buttons[0].onclick()
+  assert.deepEqual(starts, [])
+  await play.onclick()
+  await buttons[0].onclick()
+  assert.deepEqual(starts, [40, 40])
+  assert.equal(play.textContent, 'Pause')
 })

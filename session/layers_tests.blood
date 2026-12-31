@@ -278,3 +278,27 @@ test "a file keeps layers, and damaged ones are refused" {
     let alone = into.add_tracks(std.bytes.of_str(s.export_tracks([2]) ?? ""), [])?
     assert into.track(alone[0]) is .Some(x) && x.layer.is_none()
 }
+
+test "for a program without layers they are tracks in a group with notes of their own" {
+    let s = Session.new()
+    let keys = s.add_track("Keys") ?? 0
+    assert s.add_note_clip(keys, "Source", 4.5, 4.0, [.{ start: 0.0, length: 1.0, pitch: 48, velocity: 1.0 }, .{ start: 1.0, length: 1.0, pitch: 72, velocity: 1.0 }]).is_some()
+    let other = s.add_track("Other") ?? 0
+    let high = s.add_track("High") ?? 0
+    assert s.set_layer(high, .Some(Layer { of: keys, low: 60, transpose: 12 }))
+    let before = s.save()
+    let apart = Session.new()
+    apart.load(std.bytes.of_str(s.save_layers()))?
+    assert s.save() == before
+    assert [t.name.clone() for t in apart.p.tracks] == ["Keys", "Keys", "High", "Other"] && apart.p.tracks[0].kind == GROUP
+    assert apart.p.tracks[2].group == apart.p.tracks[0].id && apart.p.tracks[2].layer.is_none() && apart.p.tracks[3].group == 0 && apart.p.tracks[3].id == other
+    let c = [c.clone() for c in apart.p.clips if c.track == high]
+    assert c.len() == 1 && c[0].start == 5.0
+    let xs = apart.placed_notes(c[0])
+    assert xs.len() == 1 && xs[0].pitch == 84 && xs[0].start == 5.5 && xs[0].length == 1.0
+    // A group that holds just these stays as it is.
+    let again = Session.new()
+    let one = again.add_track("Keys") ?? 0
+    assert again.add_layer(one, "Second").is_some()
+    assert again.layers_in_groups(again.p.clone()) == again.p
+}

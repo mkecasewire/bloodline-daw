@@ -1,6 +1,10 @@
 /// Live pitch controls advance with the existing eight-frame instrument clock.
 namespace synth
 
+/// Semitones that the pitch wheel bends either way unless a track says otherwise, and the most it can.
+pub const USUAL_BEND: f64 = 2.0
+pub const MAX_BEND: f64 = 24.0
+
 // How much of the wheel's vibrato, how many octaves of the filter and how much more level full pressure adds.
 priv const PRESSED_VIBRATO: f64 = 0.5
 priv const PRESSED_OCTAVES: f64 = 2.0
@@ -17,6 +21,9 @@ struct Wheels {
     seconds: f64
     remaining: u64 = 0
     bend: f64 = 0.0
+    /// Semitones that the pitch wheel bends either way, and where that goes.
+    range: f64 = USUAL_BEND
+    wide: f64 = USUAL_BEND
     depth: f64 = 0.0
     target: f64 = 0.0
     modulation: f64 = 0.0
@@ -39,6 +46,17 @@ fn Wheels.set(mut w: Wheels, bend: f64, modulation: f64, pressure: f64, playing:
     w.aim(playing)
 }
 
+// Sets how far the pitch wheel bends, in the same 10 ms as a move of it.
+fn Wheels.reach(mut w: Wheels, semitones: f64, playing: bool) {
+    if semitones == w.wide { return }
+    w.wide = semitones
+    w.aim(playing)
+}
+
+/// Semitones of the pitch wheel alone.
+@inline
+fn Wheels.bent(w: Wheels) -> f64 { w.range * w.bend }
+
 // Chooses what the pressure does, also while a key is pressed.
 fn Wheels.press_for(mut w: Wheels, press: Press, playing: bool) {
     if press == w.press { return }
@@ -60,11 +78,12 @@ priv fn Wheels.aim(mut w: Wheels, playing: bool) {
 fn Wheels.advance(mut w: Wheels) {
     if w.remaining > 0 {
         w.bend += (w.target - w.bend) / w.remaining.to_f64()
+        w.range += (w.wide - w.range) / w.remaining.to_f64()
         w.depth += (w.modulation - w.depth) / w.remaining.to_f64()
         for i in 0..3 { w.pressed[i] += (w.aims[i] - w.pressed[i]) / w.remaining.to_f64() }
         w.remaining -= 1
     }
-    w.offset = 2.0 * w.bend
+    w.offset = w.bent()
     // Together they reach no further than the wheel alone.
     let depth = if w.pressed[0] == 0.0 { w.depth } else { std.f64.min(1.0, w.depth + PRESSED_VIBRATO * w.pressed[0]) }
     if depth != 0.0 {

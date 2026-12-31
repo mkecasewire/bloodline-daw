@@ -539,3 +539,18 @@ pub fn read_mpc(data: [u8]) -> u32 {
     if first.instrument.zones.any({ z => z.recording >= first.found.len() }) { return BAD_OUTPUT + 4 }
     0
 }
+
+/// Reads a capture of an amp and runs its network from very quiet to very loud. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_captures")
+pub fn read_captures(data: [u8]) -> u32 {
+    let c = captures.read(data) catch { captures.Refused { .. } => return 2 }
+    let .Some(net) = move captures.Net.new(c.words) else { return BAD_OUTPUT }
+    net.warm(64)
+    for level in [0.001f32, 1.0, 1.0e30] {
+        let x: [f32; 64] = [0.0f32; 64]
+        for i in 0..64u64 { x[i] = if i % 7 < 3 { level } else { -level } }
+        net.process(mut x)
+        for v in x { if !v.is_finite() { return BAD_OUTPUT } }
+    }
+    0
+}

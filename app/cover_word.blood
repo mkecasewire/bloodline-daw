@@ -1,0 +1,447 @@
+/// "Cover a word…" of one audio clip: silence, a tone or something else over places that must not be heard, each to be changed or
+/// taken back later. `web/cover-worker.js` does the work, always from the original recording; see `session/covers.blood`.
+namespace app
+
+/// One covered place, in seconds of the clip.
+@derive(Copy, Eq)
+pub struct CoverPlace {
+    from: f64
+    to: f64
+    /// A place in `COVER_WAYS`.
+    way: u32
+    /// Its borders are still to be moved to quiet places.
+    fresh: bool = false
+}
+
+/// What the panel holds. It belongs to the window; the places are kept with the recording once they are applied.
+pub struct CoverPanel {
+    /// In order of time.
+    places: Vec<CoverPlace> = []
+    chosen: Option<u64> = .None
+    /// For the next place.
+    way: u32 = 1
+    /// The recording to work from, and where the clip begins in it, in seconds.
+    sample: u32 = 0
+    offset: f64 = 0.0
+    /// What the pointer draws, in seconds of the clip.
+    drag: Option<(f64, f64)> = .None
+    /// The part in view: from which second of the clip, and how many.
+    left: f64 = 0.0
+    span: f64 = 1.0
+    /// The first row in view of the list of places and of that of lyrics.
+    top: u64 = 0
+    line: u64 = 0
+}
+
+/// What the panel and its menu entry ask for. A place in the picture goes from 0 to 1.
+@derive(Copy)
+pub enum CoverMsg {
+    Open
+    Ignore
+    Press { at: f64 }
+    Drag { at: f64 }
+    Lift
+    Drop
+    /// Covers all that is in view.
+    View
+    Way { way: u32 }
+    Choose { at: u64 }
+    TakeBack { at: u64 }
+    /// Moves a border of the chosen place.
+    Edge { end: bool, later: bool }
+    /// Shows a line of the lyrics.
+    Line { at: u64 }
+    Zoom { closer: bool }
+    Go { later: bool }
+    Rows { lyrics: bool, down: bool }
+}
+
+// The way to cover, and what the list calls it.
+priv const COVER_WAYS: [(str, str); 5] = [("Silence", "silence"), ("A tone", "a tone"), ("Backwards", "backwards"), ("Dull", "dull"), ("Music alone", "music alone")]
+priv const MUSIC_ALONE: u32 = 4
+priv const COVER_W: f64 = 640.0
+priv const COVER_WAVE_H: f64 = 84.0
+priv const COVER_ROWS: u64 = 5
+priv const COVER_ROW_H: f64 = 20.0
+// Seconds in view at the closest.
+priv const COVER_CLOSEST: f64 = 0.2
+priv const LEAST_COVER: f64 = 0.02
+priv const COVER_STEP: f64 = 0.01
+// Seconds on both sides of the chosen place that Before and After play.
+priv const COVER_HEAR: f64 = 2.0
+
+priv fn on_cover(mut m: Model, msg: CoverMsg) {
+    if msg is .Open { open_cover(mut m); return }
+    if !(m.menu is .Cover) || !tool_valid(m) || m.tool.applying { return }
+    let p = m.cover.clone()
+    let count = p.places.len()
+    match msg {
+        .Open | .Ignore => return
+        .Press { at } => { let t = cover_second(m, at); m.cover.drag = .Some((t, t)) }
+        .Drag { at } => if p.drag is .Some(d) { let t = cover_second(m, at); m.cover.drag = .Some((d.0, t)) }
+        .Lift => if p.drag is .Some(d) {
+            m.cover.drag = .None
+            // A click chooses the place under it.
+            if std.f64.abs(d.1 - d.0) >= LEAST_COVER && std.f64.abs(d.1 - d.0) / p.span > 0.005 { add_cover(mut m, std.f64.min(d.0, d.1), std.f64.max(d.0, d.1)) }
+            else { choose_cover(mut m, m.cover.places.find_index({ x => x.from <= d.1 && x.to >= d.1 })) }
+        }
+        .Drop => m.cover.drag = .None
+        .View => add_cover(mut m, p.left, p.left + p.span)
+        .Way { way } => if way < session.COVER_WAYS && !(way == MUSIC_ALONE && !cover_stereo(m)) {
+            m.cover.way = way
+            if p.chosen is .Some(i) && i < count && p.places[i].way != way { m.cover.places[i].way = way; run_cover(mut m) }
+        }
+        .Choose { at } => if at < count {
+            let (middle, span) = ((p.places[at].from + p.places[at].to) / 2.0, p.span)
+            choose_cover(mut m, .Some(at))
+            show_cover(mut m, middle, span)
+        }
+        .TakeBack { at } => if at < count {
+            m.cover.places = [p.places[i] for i in 0..count if i != at]
+            m.cover.chosen = .None
+            scroll_covers(mut m, 0)
+            run_cover(mut m)
+        }
+        .Edge { end, later } => if p.chosen is .Some(i) && i < count {
+            let x = p.places[i]
+            let by = if later { COVER_STEP } else { -COVER_STEP }
+            if end { x.to = std.f64.clamp(x.to + by, x.from + LEAST_COVER, m.tool.dur) }
+            else { x.from = std.f64.clamp(x.from + by, 0.0, x.to - LEAST_COVER) }
+            // A border set by hand stays where it is.
+            x.fresh = false
+            if x != p.places[i] { m.cover.places[i] = x; run_cover(mut m) }
+        }
+        .Line { at } => {
+            let lines = cover_lines(m)
+            if at < lines.len() { show_cover(mut m, (lines[at].1 + lines[at].2) / 2.0, std.f64.max(1.0, lines[at].2 - lines[at].1)) }
+        }
+        .Zoom { closer } => {
+            let middle = if p.chosen is .Some(i) && i < count { (p.places[i].from + p.places[i].to) / 2.0 } else { p.left + p.span / 2.0 }
+            show_cover(mut m, middle, p.span * if closer { 0.5 } else { 2.0 })
+        }
+        .Go { later } => show_cover(mut m, p.left + p.span * if later { 1.0 } else { 0.0 }, p.span)
+        .Rows { lyrics, down } => {
+            let by: i64 = if down { COVER_ROWS.to_i64() } else { -COVER_ROWS.to_i64() }
+            if lyrics { m.cover.line = cover_top(p.line, by, cover_lines(m).len()) } else { scroll_covers(mut m, by) }
+        }
+    }
+    m.stale = true
+}
+
+// The clip that is selected, or the only one with sound in the selected time, and that time in seconds of the clip.
+priv fn cover_target(m: Model) -> Option<(u32, Option<(f64, f64)>)> {
+    let .Some(r) = m.range else { return if one_recording(m) { .Some((m.picked[0], .None)) } else { .None } }
+    let bpm = m.bpm()
+    let found: Option<(u32, Option<(f64, f64)>)> = .None
+    for c in m.song.project().clips {
+        if !r.tracks.contains(c.track) || c.start >= r.to || c.end(bpm) <= r.from || m.song.sample(c.sample).is_none() { continue }
+        if found.is_some() { return .None }
+        found = .Some((c.id, .Some((std.f64.clamp(c.inside(r.from, bpm), 0.0, c.dur), std.f64.clamp(c.inside(r.to, bpm), 0.0, c.dur)))))
+    }
+    found
+}
+
+priv fn open_cover(mut m: Model) {
+    if m.drag.is_some() { return }
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("cover a word"); return }
+    let .Some((id, piece)) = cover_target(m) else { m.notice = "Drag across a word in one audio clip, or select one audio clip first."; return }
+    cancel_tool(mut m)
+    let .Some(c) = m.song.clip(id) else { return }
+    let (sample, offset, dur) = (c.sample, c.offset, c.dur)
+    m.range = .None
+    m.picked = [id]
+    m.cover = CoverPanel { way: m.cover.way, sample, offset, span: dur }
+    if m.song.covers(sample) is .Some(x) {
+        m.cover.sample = x.sample
+        m.cover.offset = x.offset + offset
+        for q in x.places {
+            let (from, to) = (std.f64.max(0.0, q.from - m.cover.offset), std.f64.min(dur, q.to - m.cover.offset))
+            if to - from >= session.MIN_COVERED_S { m.cover.places.push(CoverPlace { from, to, way: q.way }) }
+        }
+    }
+    if m.cover.way == MUSIC_ALONE && !cover_stereo(m) { m.cover.way = 1 }
+    m.menu = .Cover
+    m.tool = ToolPanel { menu: .Cover, clip: id, sample, offset, dur, progress: 0.0, idle: true, w: std.f64.min(COVER_W, m.w - 16.0) }
+    if piece is .Some((from, to)) {
+        show_cover(mut m, (from + to) / 2.0, to - from + 2.0 * COVER_HEAR)
+        if to - from >= LEAST_COVER { add_cover(mut m, from, to) }
+    }
+    m.stale = true
+}
+
+priv fn cover_second(m: Model, at: f64) -> f64 { std.f64.clamp(m.cover.left + std.f64.clamp(at, 0.0, 1.0) * m.cover.span, 0.0, m.tool.dur) }
+
+priv fn cover_stereo(m: Model) -> bool { m.song.sample(m.cover.sample) is .Some(x) && x.channels == 2 }
+
+priv fn show_cover(mut m: Model, middle: f64, span: f64) {
+    let dur = m.tool.dur
+    m.cover.span = std.f64.clamp(span, std.f64.min(COVER_CLOSEST, dur), dur)
+    m.cover.left = std.f64.clamp(middle - m.cover.span / 2.0, 0.0, dur - m.cover.span)
+}
+
+priv fn cover_top(top: u64, by: i64, count: u64) -> u64 {
+    std.num.clamp(top.to_i64() + by, 0, std.num.max(0, count.to_i64() - COVER_ROWS.to_i64())).to_u64()
+}
+
+priv fn scroll_covers(mut m: Model, by: i64) { m.cover.top = cover_top(m.cover.top, by, m.cover.places.len()) }
+
+// Chooses a place, whose surroundings are then heard, and brings it into the list.
+priv fn choose_cover(mut m: Model, at: Option<u64>) {
+    let old = m.cover.chosen
+    m.cover.chosen = at
+    let .Some(i) = at else { return }
+    m.cover.way = m.cover.places[i].way
+    if i < m.cover.top { m.cover.top = i } else if i >= m.cover.top + COVER_ROWS { m.cover.top = i + 1 - COVER_ROWS }
+    if old != at { run_cover(mut m) }
+}
+
+priv fn add_cover(mut m: Model, from: f64, to: f64) {
+    if m.cover.places.len() >= session.MAX_COVERED || to - from < LEAST_COVER { return }
+    m.cover.chosen = .None
+    m.cover.places.push(CoverPlace { from, to, way: m.cover.way, fresh: true })
+    m.cover.places.sort_by { a, b => a.from.cmp(b.from) }
+    choose_cover(mut m, m.cover.places.find_index({ x => x.from == from && x.to == to }))
+}
+
+priv fn run_cover(mut m: Model) {
+    m.notice = ""
+    let p = m.cover.clone()
+    let covered = p.sample != m.tool.sample
+    if p.places.is_empty() && !covered {
+        // There is nothing to hear or to apply.
+        rest_paint(mut m)
+        return
+    }
+    let list = std.text.join(["{\"from\":${x.from},\"to\":${x.to},\"way\":${x.way},\"fresh\":${x.fresh}}" for x in p.places], ",")
+    let (from, to) = if p.chosen is .Some(i) { (p.places[i].from - COVER_HEAR, p.places[i].to + COVER_HEAR) } else { (p.left, p.left + p.span) }
+    let hear = "[${std.f64.max(0.0, from)},${std.f64.min(m.tool.dur, to)}]"
+    let original = if covered { ",\"original\":{\"sample\":${p.sample},\"offset\":${p.offset}}" } else { "" }
+    let w = m.tool.w
+    // The panel stays open, so starting the work must not count as closing it.
+    m.tool.clip = 0
+    start_tool(mut m, .Cover, "cover", "{\"name\":\"Words covered\",\"hear\":$hear,\"places\":[$list]$original}")
+    m.tool.w = w
+}
+
+/// Takes the first and last second of every place, moved to quiet borders. False, changing nothing, unless the panel is open on this
+/// clip with as many places and every number makes sense.
+@export("app_cover_found")
+pub fn app_cover_found(handle: u64, clip: u32, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_cover_found(mut s.model, clip, words)
+}
+
+priv fn take_cover_found(mut m: Model, clip: u32, words: [f64]) -> bool {
+    let count = m.cover.places.len()
+    if !(m.menu is .Cover) || !tool_valid(m) || m.tool.clip != clip || m.tool.request.is_empty() || words.len() != 2 * count { return false }
+    for i in 0..count {
+        if !(words[2 * i] >= 0.0 && words[2 * i + 1] - words[2 * i] >= session.MIN_COVERED_S && words[2 * i + 1] <= m.tool.dur + 0.001) { return false }
+    }
+    for i in 0..count { m.cover.places[i] = CoverPlace { from: words[2 * i], to: words[2 * i + 1], way: m.cover.places[i].way } }
+    m.stale = true
+    true
+}
+
+/// Notes in the new recording what lies where, so that the places can be changed later.
+priv fn keep_covers(mut m: Model, made: u32) {
+    let p = m.cover.clone()
+    let .Some(x) = m.song.sample(p.sample) else { return }
+    let length = x.seconds()
+    // The recording begins on a whole frame.
+    let offset = std.f64.round(p.offset * x.rate) / x.rate
+    let places = [session.CoveredPlace { from: offset + q.from, to: std.f64.min(length, offset + q.to), way: q.way } for q in p.places]
+    let _ = m.song.set_covers(made, session.Covers { sample: p.sample, offset, places })
+}
+
+/// With every place taken back, the clip plays its original again and needs no new recording. False if places are left.
+priv fn uncover(mut m: Model) -> bool {
+    if !(m.menu is .Cover) || !m.cover.places.is_empty() || m.cover.sample == m.tool.sample { return false }
+    let (clip, sample, offset, dur) = (m.tool.clip, m.cover.sample, m.cover.offset, m.tool.dur)
+    let .Some(x) = m.song.sample(sample) else { return false }
+    let from = std.f64.clamp(offset, 0.0, std.f64.max(0.0, x.seconds() - dur))
+    if !m.song.replace_audio(clip, sample, from, dur) { return false }
+    cancel_tool(mut m)
+    m.preview.clip = 0
+    m.list_files()
+    m.stale = true
+    true
+}
+
+// The lines of the lyrics that have a time in the clip: the place of each, and its first and last second in the clip.
+priv fn cover_lines(m: Model) -> Vec<(u64, f64, f64)> {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return [] }
+    let bpm = m.bpm()
+    let out: Vec<(u64, f64, f64)> = []
+    for (i, from, to) in m.song.lyric_spans() {
+        let (a, b) = (std.f64.max(0.0, c.inside(from, bpm)), std.f64.min(c.dur, c.inside(to, bpm)))
+        if b > a { out.push((i, a, b)) }
+    }
+    out
+}
+
+/// The wheel moves through the clip, and zooms with Ctrl or Cmd.
+pub fn Model.wheel_cover(mut m: Model, dx: f64, dy: f64, mods: u32) -> bool {
+    if !tool_valid(m) || m.cover.drag.is_some() { return true }
+    let p = m.cover.clone()
+    let turn = std.f64.clamp(if dx == 0.0 { dy } else { dx }, -400.0, 400.0)
+    if mods & 9 != 0 { show_cover(mut m, p.left + p.span / 2.0, p.span * std.f64.pow(1.002, turn)) }
+    else { show_cover(mut m, p.left + p.span * (0.5 + turn / 800.0), p.span) }
+    m.stale = true
+    true
+}
+
+// Drawing
+
+priv fn cover_ask(msg: CoverMsg) -> Msg { Msg.Cover { msg } }
+
+// The time in the song of a second of the clip.
+priv fn cover_time(m: Model, at: f64, decimals: u64) -> str {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return "" }
+    clock_text(session.beats_to_seconds(c.beat_at(at, m.bpm()), m.bpm()), decimals)
+}
+
+priv fn cover_panel(mut v: ui.View<Msg>, m: Model) {
+    let p = m.cover
+    let lines = cover_lines(m)
+    let count = p.places.len()
+    let list_h = 20.0 + COVER_ROWS.to_f64() * COVER_ROW_H
+    tool_panel(mut v, m, "Cover a word", COVER_WAVE_H + 3.0 * 26.0 + list_h + 16.0 + 5.0 * 3.0) { mut v =>
+        cover_picture(mut v, m)
+        v.row("view", ui.Box { h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
+            cover_button(mut v, "Earlier", "\u{2190}", 26.0, p.left > 0.0, .Go { later: false })
+            cover_button(mut v, "Later", "\u{2192}", 26.0, p.left + p.span < m.tool.dur - 0.001, .Go { later: true })
+            cover_button(mut v, "See more time", "\u{2212}", 26.0, p.span < m.tool.dur, .Zoom { closer: false })
+            cover_button(mut v, "See time closer", "+", 26.0, p.span > COVER_CLOSEST, .Zoom { closer: true })
+            line(mut v, "seconds", "${cover_time(m, p.left, 1)} to ${cover_time(m, p.left + p.span, 1)}", 11.0, 0, DIM_TEXT)
+            v.space()
+            cover_button(mut v, "Cover all in view", "Cover all in view", 104.0, true, .View)
+        }
+        v.row("ways", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "with", "Cover with", 12.0, 0, TEXT)
+            group(mut v, "ways") { mut v =>
+                for way in 0..session.COVER_WAYS { v.col_ix(way.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    let can = way != MUSIC_ALONE || cover_stereo(m)
+                    button(mut v, "way", COVER_WAYS[way.to_u64()].0, if !can { .Off } else if p.way == way { .On } else { .Plain }, 78.0, 22.0, true, cover_ask(.Way { way }))
+                    v.describe(if !can { ui.DISABLED } else if p.way == way { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if can { "" } else { "Needs a stereo recording with the voice in its middle" })
+                } }
+            }
+        }
+        v.row("edges", ui.Box { h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
+            let on = p.chosen.is_some()
+            line(mut v, "start", "Start", 12.0, 0, if on { TEXT } else { DIM_TEXT })
+            cover_button(mut v, "Start earlier", "\u{2212}", 26.0, on, .Edge { end: false, later: false })
+            cover_button(mut v, "Start later", "+", 26.0, on, .Edge { end: false, later: true })
+            line(mut v, "end", "  End", 12.0, 0, if on { TEXT } else { DIM_TEXT })
+            cover_button(mut v, "End earlier", "\u{2212}", 26.0, on, .Edge { end: true, later: false })
+            cover_button(mut v, "End later", "+", 26.0, on, .Edge { end: true, later: true })
+            line(mut v, "step", if on { "Moves the chosen place by 10 ms" } else { "Choose a place to change it" }, 11.0, 0, DIM_TEXT)
+        }
+        v.row("lists", ui.Box { h: px(list_h), gap: 12.0 }) { mut v =>
+            let half = std.f64.floor((m.tool.w - 32.0 - 12.0) / 2.0)
+            v.col("places", ui.Box { w: px(half), h: .Fill }) { mut v =>
+                cover_head(mut v, if count == 0 { "No covered places" } else { "${counted(count, "covered place")}" }, count, p.top, false)
+                for i in p.top..std.num.min(count, p.top + COVER_ROWS) {
+                    let x = p.places[i]
+                    let on = p.chosen == .Some(i)
+                    let at = cover_time(m, x.from, 1)
+                    v.row_ix(i, ui.Box { w: .Fill, h: px(COVER_ROW_H), gap: 4.0, align: .Center }) { mut v =>
+                        let text = "$at, ${short_number(x.to - x.from, 2)} s, ${COVER_WAYS[x.way.to_u64()].1}"
+                        cover_row(mut v, "place", text, on, cover_ask(.Choose { at: i }))
+                        cover_button(mut v, "Take back $at", "\u{00D7}", 20.0, true, .TakeBack { at: i })
+                    }
+                }
+            }
+            if !lines.is_empty() { v.col("lyrics", ui.Box { w: px(half), h: .Fill }) { mut v =>
+                cover_head(mut v, "Go to a line of the lyrics", lines.len(), p.line, true)
+                for i in p.line..std.num.min(lines.len(), p.line + COVER_ROWS) {
+                    v.row_ix(i, ui.Box { w: .Fill, h: px(COVER_ROW_H) }) { mut v =>
+                        cover_row(mut v, "line", "${cover_time(m, lines[i].1, 1)}  ${m.song.lyrics()[lines[i].0].text}", false, cover_ask(.Line { at: i }))
+                    }
+                }
+            } }
+        }
+        let hint = if count == 0 && !m.tool.request.is_empty() { "Every place is taken back. Apply brings the original recording back." }
+            else if count == 0 { "Drag over a word. Its borders move to quiet places nearby." }
+            else if p.way == MUSIC_ALONE { "The voice may still be heard faintly. Listen before you give the song away." }
+            else { "Before and After play two seconds around the chosen place." }
+        line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+    }
+}
+
+priv fn cover_button(mut v: ui.View<Msg>, name: str, sign: str, w: f64, on: bool, msg: CoverMsg) {
+    v.stack(name, ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+        let look: Look = if on { .Plain } else { .Off }
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, cover_ask(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+        v.text_box("sign", sign, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+// The title of a list, with buttons to page through it if it is longer than what shows.
+priv fn cover_head(mut v: ui.View<Msg>, title: str, count: u64, top: u64, lyrics: bool) {
+    v.row("head", ui.Box { w: .Fill, h: px(20.0), gap: 2.0, align: .Center }) { mut v =>
+        line(mut v, "title", title, 11.0, ui.FACE_SEMIBOLD, TEXT)
+        v.space()
+        if count > COVER_ROWS {
+            let what = if lyrics { "lines" } else { "places" }
+            cover_button(mut v, "Earlier $what", "\u{2191}", 20.0, top > 0, .Rows { lyrics, down: false })
+            cover_button(mut v, "Later $what", "\u{2193}", 20.0, top + COVER_ROWS < count, .Rows { lyrics, down: true })
+        }
+    }
+}
+
+priv fn cover_row(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
+    let bg = Option.Some(rgb(if on { ON } else { FIELD }))
+    let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
+    let style = v.style(ui.Style { bg, hover_bg: hover, pressed_bg: hover, color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
+    v.button_box(key, text, .Fill, .Fill, style, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// The original with a bar behind each covered place.
+priv fn cover_picture(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let p = m.cover
+    let w = std.f64.floor(m.tool.w - 32.0)
+    let zoom = w / p.span
+    let clip = session.Clip { sample: p.sample, offset: p.offset, line: if p.sample == m.tool.sample { c.line.clone() } else { [] }, ..c.to_owned() }
+    v.stack("picture", ui.Box { w: px(w), h: px(COVER_WAVE_H) }) { mut v =>
+        v.stack("painted", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, w, COVER_WAVE_H, rgb(TROUGH))
+            for i in 0..p.places.len() + 1 {
+                let (from, to) = if i < p.places.len() { (p.places[i].from, p.places[i].to) }
+                    else if p.drag is .Some(d) { (std.f64.min(d.0, d.1), std.f64.max(d.0, d.1)) } else { continue }
+                let (a, b) = (std.f64.max(0.0, (from - p.left) * zoom), std.f64.min(w, (to - p.left) * zoom))
+                if b <= 0.0 || a >= w { continue }
+                let strong = i == p.places.len() || p.chosen == .Some(i)
+                block(mut v, a, 0.0, std.f64.max(1.0, b - a), COVER_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), if strong { 0.55 } else { 0.25 }))
+            }
+            let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+            paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), p.left, p.span / w, COVER_WAVE_H / 2.0, COVER_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", "Waveform of the clip", .Fill, .Fill, clear, cover_ask(.Ignore))
+        v.describe(0, "Drag over a word to cover it")
+        v.on_key(.Left, ui.Mods {}, cover_ask(.Go { later: false }))
+        v.on_key(.Right, ui.Mods {}, cover_ask(.Go { later: true }))
+        let drawing = p.drag.is_some()
+        v.on_input(|move e| {
+            let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(cover_ask(.Press { at }))
+                .Move if drawing => .Send(cover_ask(.Drag { at }))
+                .Up { .. } if drawing => .Send(cover_ask(.Lift))
+                .Cancel if drawing => .Send(cover_ask(.Drop))
+                _ => .Pass
+            }
+        })
+    }
+}

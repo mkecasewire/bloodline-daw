@@ -106,10 +106,10 @@ test('a stopped export leaves nothing behind', async () => {
     },
   })
   await assert.rejects(making, { name: 'AbortError' })
-  assert.ok(progress < 0.51 && frames.length <= 151)
-  assert.ok(frames.every(({ closed }) => closed) && encoders.length === 1 && encoders[0].state === 'closed')
+  assert.ok(progress < 0.51 && frames.length <= 159)
+  assert.ok(frames.every(({ closed }) => closed) && encoders.length === 2 && encoders.every(({ state }) => state === 'closed'))
   await assert.rejects(video(RATE, mp4, new Blob([]), { signal: controller.signal }), { name: 'AbortError' })
-  assert.equal(encoders.length, 1)
+  assert.equal(encoders.length, 2)
 })
 
 test('an encoder that fails or leaves out pictures makes no file', async () => {
@@ -117,6 +117,20 @@ test('an encoder that fails or leaves out pictures makes no file', async () => {
   order = (list) => list.slice(1)
   await assert.rejects(video(RATE, webm, await opus(RATE)), /left out some pictures/)
   assert.equal(encoders[0].state, 'closed')
+})
+
+test('a browser that is slow with the best pictures makes the rest faster', async (t) => {
+  for (const [ms, mode] of [[100, 'realtime'], [10, 'quality']]) {
+    browser()
+    let now = 0
+    t.mock.method(performance, 'now', () => now)
+    const modes = []
+    const { configure, encode } = VideoEncoder.prototype
+    VideoEncoder.prototype.configure = function (config) { modes.push(config.latencyMode); configure.call(this) }
+    VideoEncoder.prototype.encode = function (...frame) { now += ms; encode.apply(this, frame) }
+    await video(RATE * 4, webm, await opus(RATE * 4))
+    assert.deepEqual(modes, ['quality', mode])
+  }
 })
 
 test('MP4 comes first, then WebM, and a browser without either is known before the work', async () => {

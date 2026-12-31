@@ -234,7 +234,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
       continue
     }
-    const opt = name === 'app' ? ['--release', '--opt', 's'] : name === 'engine' ? ['--release', '--opt', '2'] : []
+    // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
+    const opt = name === 'app' || name === 'engine' ? ['--release', '--opt', '2'] : []
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')

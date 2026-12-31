@@ -213,8 +213,8 @@ reach only the macros that move them.
 
 ## Bend a note or add vibrato
 
-Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
-semitones. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by two
+semitones, or further if you choose so below. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
 At the top it moves the pitch half a semitone either way, five times a second.
 
 Both wheels affect the notes you play on the selected track, including the computer keys.
@@ -229,6 +229,16 @@ the middle, vibrato and pressure from the bottom up. To take them out, right-cli
 **Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Choose how far the wheel bends
+
+Leads often bend by seven or twelve semitones. Open the instrument and click **Bend 2 st** at the top, or click **±2 st** beside
+the [pitch bend under the notes](notes.md). Choose from 1 to 24 semitones, up and down alike. In a narrow window, right-click the
+track and choose **Choose how far the pitch wheel bends…**.
+
+This counts for the whole track, while you play, in recordings and in exports. Bends that are in its notes already change with
+it. A layer bends as far as the track whose notes it plays. A plugin or a synth outside the computer has a range of its own,
+which you set there. The curve stays, so you can go back at any time.
 
 ## Press harder for more
 
@@ -361,6 +371,24 @@ and VST3 instruments play the same pattern.
 
 With the keyboard, go to the grid with Tab. The arrow keys move, Enter puts a note or takes it away, Shift with up or down changes
 a value, and Delete makes a rest. Automation can move the settings on the left, but not single steps.
+
+## Run with other machines
+
+Open **Preferences**, choose **Sync** and click **Turn on**. **MIDI clock** shares the beat with drum machines. **MIDI timecode** shares
+the time with film recorders, light desks and multitrack machines. Only one of the two leads at a time.
+
+1. Click **MIDI timecode** and choose the same frames a second as on the other machine. The browser may ask again for permission.
+2. In **Song starts at**, write the time that belongs to the beginning of the song, such as `01:00:00:00`.
+3. Choose the outputs that get the time, or the input to follow.
+
+- **Sending:** machines get the time while the song plays, and the new place when you stop or jump. If you allow only some MIDI
+  messages, they get it only while the song plays.
+- **Following:** the song starts at the right place shortly after the time runs, and waits if the start time has not come yet. The rate
+  comes from the other machine. If the song drifts by more than half a frame, it is put right, which you may hear as a tiny skip.
+- If frames are missing for a second, the song goes on. After that it stops, and a line says why. Turn the loop off while you follow.
+- With **Ruler: Time** in the command search (**Ctrl+K**), the ruler shows timecode instead of minutes and seconds.
+
+The time counts seconds, so changes of tempo do not matter to it. Try it with your machine before you rely on it.
 
 ## When a device goes away
 

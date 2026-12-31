@@ -99,6 +99,7 @@ Choose **Versions…** in Export to get several versions of the finished song in
 All versions go through the same effects of **Main** and are turned down by the same amount, so they are as loud as in the song. All
 but the single part start together and are equally long. The files are called **Title (Instrumental)** and so on. The mutes of
 your song stay as they were, also if you click **Stop**. A track that you muted yourself stays out of every version.
+If a track is on solo, every version has only what is on solo, and the panel names it.
 
 The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
 background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
@@ -131,6 +132,8 @@ expression. Curves become straight lines between points. If a recording is missi
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
 level line may play louder. Volume and pan automation lanes carry over, but motions you set with
 **Move by itself** do not.
+
+Several instruments [on the same notes](instruments.md) become one track each, in a group, with the notes that each of them plays.
 
 If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
 during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
@@ -200,7 +203,8 @@ The tempo is written by itself if it doesn't change during the song. This works 
 ## Every track on its own
 
 Choose **Every track on its own** to mix the song in another program or to work on it with someone else.
-You get one ZIP with a WAV file for each track you can hear. All files start together and are equally long:
+You get one ZIP with a file for each track you can hear, in any format of the whole mix. Choose WAV or FLAC for more work on
+the tracks, and **MP3** for a small download to listen to or play along with. All files start together and are equally long:
 place them all at the same position.
 
 - Each track has its instrument, effects, automation, level and pan, and what the effects of its groups do to it.
@@ -215,7 +219,7 @@ place them all at the same position.
   of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
 
-If a file would be too loud, all are turned down by the same amount. Choose **32-bit float** to avoid that. A ZIP
+If a file would be too loud, all are turned down by the same amount. Choose WAV or AIFF with **32-bit float** to avoid that. A ZIP
 holds up to 4 GB.
 
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
@@ -278,7 +282,7 @@ names it: bounce the clip first to take it along.
 
 Turn a pile of sound files into another format without opening them in a song.
 
-1. Open the project menu and choose **Save and send › Convert files…**.
+1. Open the project menu and choose **Import › Convert files…**.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
@@ -337,7 +341,8 @@ can pull the ends of a clip out again.
 
 An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrument and frozen tracks always become one long clip of
 finished sound, and so do clips that follow the tempo or play at another pitch, one by one. The window says what becomes sound and
-what stays behind, such as sends, groups, mute and solo. Turn **Tracks with effects** off to keep the clips of such a track, without
+what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
+and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
 its effects.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
@@ -361,7 +366,8 @@ Instruments and effects cannot move to another program, so their tracks can be s
 - **Tracks with effects** does the same for audio tracks with effects.
 
 The rendered audio is on the track. What it is made from is on a muted track below with **(original)** after its name, so you can
-still change the notes there.
+still change the notes there. Several instruments [on the same notes](instruments.md) become one track each, in a folder, with the
+notes that each of them plays.
 
 The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
 rendered: choose **Every track on its own** in the export dialog if you want them. The notes of the REAPER project have the same

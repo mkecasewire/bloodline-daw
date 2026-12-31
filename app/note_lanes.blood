@@ -17,7 +17,7 @@ pub const ROLL_LANES: [(str, str, RollLane); 6] = [("Velocity", "Velocity", .Vel
 /// The curve of a new note editor in the element `home`.
 pub fn new_curve(home: ui.Id) -> AutoLane {
     let parts = home.child("roll").child("parts")
-    let l = AutoLane.new(NOTE_LANE, parts.child("work").child("bottom").child("curve"), parts.child("side"), "Pitch bend", .Bend, 0.0)
+    let l = AutoLane.new(NOTE_LANE, parts.child("work").child("bottom").child("curve"), parts.child("side"), "Pitch bend", .Bend { range: session.BEND_RANGE }, 0.0)
     l.fixed = true
     l.h = CURVE_H
     l
@@ -40,13 +40,19 @@ priv fn wheel_of(w: session.Wheels, lane: RollLane) -> [session.Point] {
 pub fn Roll.show_lane(mut r: Roll, lane: RollLane) {
     if r.lane == lane { return }
     r.lane = lane
-    r.curve.knob = if lane is .Bend { .Bend } else { .Modulation }
+    r.curve.knob = if lane is .Bend { .Bend { range: r.bend_range } } else { .Modulation }
     r.curve.name = match lane { .Bend => "Pitch bend", .Pressure => "Pressure", _ => "Modulation" }
     let _ = r.curve.show([])
     r.curve.notice = ""
     r.fit_curve()
     // The grid has another height now.
     r.settle()
+}
+
+/// Says how many semitones the pitch wheel bends the track of the notes, for the scale of its curve.
+pub fn Roll.bend_by(mut r: Roll, semitones: u32) {
+    r.bend_range = semitones
+    if r.lane is .Bend { r.curve.knob = .Bend { range: semitones } }
 }
 
 /// Shows the wheels of the clip that `show` was called with last. A selection stays if the curve is the same.
@@ -256,6 +262,11 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
         for (name, short, lane) in ROLL_LANES { if lane == r.lane {
             value_button(mut v, "lane", "$name, choose what shows under the notes", short, .Field, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask(.Open { menu: .Lane }))
         } }
+        if r.lane is .Bend {
+            v.stack("range", ui.Box { w: .Fill, h: px(27.0), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                value_button(mut v, "bend-range", "How far the pitch wheel bends", "±${r.bend_range} st", .Plain, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.BendRange { msg: .Open { track: 0 } })
+            }
+        }
     }
     if !r.on_curve() { return draw_velocity(mut v, r) }
     v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -267,6 +278,11 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
         v.stack("outside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             paint_outside(mut v, r, h)
+            if r.lane is .Bend {
+                // The scale, at the ends of the way.
+                write(mut v, r.curve.knob.text(1.0), 4.0, 2.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+                write(mut v, r.curve.knob.text(-1.0), 4.0, h - 15.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
+            }
             block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
         }
     }
@@ -293,7 +309,7 @@ priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     if !(d.grab is .Ramp) || r.drawing || !d.moved { return }
     let (a, b) = ((r.x_of(d.beat), VELOCITY_H - std.f64.clamp(column_level(d.from.y), 0.0, 1.0) * COLUMN_H), (d.at.x, VELOCITY_H - std.f64.clamp(column_level(d.at.y), 0.0, 1.0) * COLUMN_H))
     v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
-        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) })
     })
 }
 

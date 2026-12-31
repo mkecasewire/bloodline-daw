@@ -14,11 +14,11 @@ import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTIL
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro']
-const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures']
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], captures: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -26,6 +26,8 @@ const LIVE = readFileSync(join(root, 'tools/fuzz/sample.xml'), 'utf8')
 const SAMPLE_LMMS = readFileSync(join(root, 'tools/fuzz/sample.mmp'), 'utf8')
 const SAMPLE_HYDROGEN = readFileSync(join(root, 'tools/fuzz/sample.h2song'), 'utf8')
 const RENOISE = readFileSync(join(root, 'tools/fuzz/sample.renoise.xml'), 'utf8')
+const CAPTURE = readFileSync(join(root, 'tools/fuzz/sample.nam'), 'utf8')
+const LITTLE_LSTM = '{"architecture":"LSTM","config":{"input_size":1,"hidden_size":1,"num_layers":1},"weights":[0.5,0.1,0.4,0.2,0.3,0.6,0.7,0.1,0,1,0,0,0,0,1,0]}'
 const REAPER = readFileSync(join(root, 'tools/fuzz/sample.rpp'), 'utf8')
 const MPC = readFileSync(join(root, 'tools/fuzz/sample.xpm'), 'utf8')
 const AUDACITY = new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.aupdoc')))
@@ -489,6 +491,7 @@ const CALLS = {
     bl_wave_decode: ['wave', 'bytes', 'channel', 'out'],
     bl_wave_close: ['wave'],
     bl_resample_open: ['rate', 'rate', 'revision', 'channels', 'channel'],
+    bl_resample_loop_open: ['rate', 'rate', 'revision', 'revision'],
     bl_resample_out_frames: ['resampler'],
     bl_resample_next_frame: ['resampler'],
     bl_resample_feed: ['resampler', 'f32', 'same'],
@@ -576,6 +579,9 @@ const CALLS = {
     app_table_made: ['h', 'id', 'out'],
     app_table_picture: ['h', 'id', 'f32'],
     app_table_name: ['h', 'id', 'out8'],
+    app_capture_open: ['h', 'text', 'text'],
+    app_capture_over: ['h', 'px', 'px'],
+    app_capture_made: ['h', 'id', 'out'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_listen: ['h', 'id', 'time', 'plan'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
@@ -583,6 +589,7 @@ const CALLS = {
     app_tune_notes: ['h', 'id', 'plan'],
     app_paint_found: ['h', 'id', 'map'],
     app_voice_found: ['h', 'id', 'map'],
+    app_cover_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_pencil_want: ['h', 'out64'],
     app_pencil_wave: ['h', 'id', 'at', 'f32', 'same'],
@@ -625,6 +632,8 @@ const CALLS = {
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
+    app_kits_coming: ['h', 'outu32'],
+    app_kits_finish: ['h', 'ids'],
     app_samples: ['h', 'json'],
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],
@@ -653,6 +662,7 @@ const CALLS = {
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
     app_save: ['h', 'out8'],
     app_save_apart: ['h', 'out8'],
+    app_save_layers: ['h', 'out8'],
     app_setting: ['h', 'text', 'out8'],
     app_steps_save: ['h', 'out8'],
     app_fault: ['h', 'out8'],
@@ -767,6 +777,7 @@ const CALLS = {
     app_tracks_add: ['h', 'json', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_firefox: ['h'],
     app_news: ['h', 'text'],
     app_run: ['h', 'text'],
     app_tidy_job: ['h', 'out8'],
@@ -880,6 +891,7 @@ const CALLS = {
     app_video: ['h', 'out8'],
     app_video_put: ['h', 'text', 'time'],
     app_video_start: ['h', 'text'],
+    app_video_covers: ['h'],
     app_video_sound: ['h', 'id'],
     app_video_strip: ['h', 'out64'],
     app_video_cuts: ['h', 'cuts'],
@@ -893,6 +905,8 @@ const CALLS = {
     app_press_keys: ['h', 'text'],
     app_key_file: ['h', 'out8'],
     app_open_key_file: ['h', 'text'],
+    app_settings_keys: ['h', 'text', 'out8'],
+    app_settings_sounds: ['h'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_panel_keys: ['h', 'channel'],
@@ -925,6 +939,7 @@ const CALLS = {
     app_fit_name: ['h', 'out8'],
     app_fit_length: ['h', 'channel'],
     app_listening_jump: ['h', 'time'],
+    app_listening_notes: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
     app_export_picture: ['h', 'text'],
     app_export_film: ['h', 'time', 'text'],
@@ -988,7 +1003,7 @@ const CALLS = {
 
 // What gives each kind of handle, and what frees it.
 const OPENERS = {
-  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
+  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_resample_loop_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
   bl_flac_fdec_open: 'reader', bl_dither_open: 'dither', spectro_plan_open: 'h',
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
@@ -1267,7 +1282,7 @@ function calls(name, modules, seeds) {
           const kind = OPENERS[call]
           check(!live.has(result), `${call}: gives a handle that is in use`)
           live.set(result, kind)
-          if (call === 'bl_resample_open' && args[0] === args[1]) copying.add(result)
+          if ((call === 'bl_resample_open' && args[0] === args[1]) || (call === 'bl_resample_loop_open' && args[2] === args[3])) copying.add(result)
           const slot = (slots[kind] ??= [])
           slot.push(result)
           if (kind === 'h') {
@@ -1335,6 +1350,7 @@ export function open(target, files = {}) {
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp', (r) => damageLines(r, REAPER)), modules }
   if (target === 'dawproject') return { ...reader('dawproject', modules, 'dawproject.xml'), modules }
   if (target === 'renoise') return { ...reader('renoise', modules, 'renoise.xml', (r) => damageXml(r, RENOISE), tags), modules }
+  if (target === 'captures') return { ...reader('captures', modules, 'nam', (r) => damageJson(r, r.chance(0.3) ? LITTLE_LSTM : CAPTURE)), modules }
   if (target === 'audacity') return { ...reader('audacity', modules, 'aupdoc', (r) => (r.chance(0.5) ? AUDACITY : new Uint8Array(Buffer.from(damageXml(r, AUDACITY_TEXT))))), modules }
   if (target === 'aaf') return { ...reader('aaf', modules, 'aaf'), modules }
   if (target === 'ardour') return { ...reader('ardour', modules, 'ardour', (r) => damageXml(r, ARDOUR)), modules }

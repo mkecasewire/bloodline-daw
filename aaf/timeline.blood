@@ -28,7 +28,7 @@ priv const PACKED: u64 = 0x04020202
 struct Mob { class: u8, key: str, name: str, usage: Option<(u64, u64)>, slots: Vec<Slot>, form: Option<u64> }
 
 // A track of one. `rate` is how many of its units are a second, and `kind` what it carries.
-struct Slot { id: u32, name: str, rate: f64, origin: f64, segment: Option<u64>, kind: Option<(u64, u64)>, channel: u32, moving: bool }
+struct Slot { id: u32, name: str, rate: f64, origin: f64, segment: Option<u64>, kind: Option<(u64, u64)>, channel: u32, moving: bool, mute: bool, solo: bool }
 
 // A fade: where it begins on the timeline, or ends if it goes down, and how long it is.
 @derive(Copy)
@@ -41,13 +41,15 @@ struct Place {
     name: str = ""
     gain: f64 = 1.0
     pan: Option<f64> = .None
+    // The line of a pan that moves, by its place in `Work.sways`.
+    sway: Option<u64> = .None
     rise: Fade = Fade {}
     fall: Fade = Fade {}
     pick: i32 = -1
 }
 
 // A clip as it was found. `right` is a second recording for the right side, and `lane` counts what sounds at the same time.
-struct Found { clip: Clip, left: u64, right: Option<u64> = .None, pan: Option<f64> = .None, lane: u64 = 0 }
+struct Found { clip: Clip, left: u64, right: Option<u64> = .None, pan: Option<f64> = .None, sway: Option<u64> = .None, lane: u64 = 0 }
 
 // A recording that is in use: its mob and the channel.
 @derive(Copy, Eq)
@@ -67,6 +69,7 @@ struct Work {
     out: Vec<Found> = []
     // Level lines around the place, on the timeline.
     lines: Vec<Vec<Point>> = []
+    sways: Vec<Vec<Point>> = []
     work: u64 = 0
 }
 
@@ -126,14 +129,32 @@ priv fn Work.read_mob(mut w: Work, storage: u64) fails { Refused } {
         if rate <= 0.0 { continue }
         let segment = w.o.one(s, 0x4803)
         let kind = if segment is .Some(x) { let inner = w.look(x)?; w.o.target(inner, 0x0201) } else { Option<(u64, u64)>.None }
+        let (mute, solo) = if t.class == 0x35 { w.switches(s)? } else { (false, false) }
         slots.push(Slot {
             id: w.o.little(s, 0x4801), name: w.o.words(s, 0x4802), rate, origin: (w.o.count(s, 0x4B02) ?? 0.0) / rate, segment, kind
-            channel: w.o.little(s, 0x4804), moving
+            channel: w.o.little(s, 0x4804), moving, mute, solo
         })
     }
     let key = key_text(w.o.field(t, 0x4401, PLAIN))
     w.by_key.insert(key.clone(), w.mobs.len())
     w.mobs.push(Mob { class: t.class, key, name: w.o.words(t, 0x4402), usage: w.o.id(t, 0x4408), slots, form: w.o.one(t, 0x4701) })
+}
+
+// Mute and solo of a track. Media Composer puts them into a list of its own, whose number differs from file to file.
+priv fn Work.switches(mut w: Work, s: Thing) -> (bool, bool) fails { Refused } {
+    let (mute, solo) = (false, false)
+    for p in s.props {
+        if p.kind != VECTOR || p.id < 0x8000 { continue }
+        for k in w.o.many(s, p.id) {
+            let x = w.look(k)?
+            if x.class != 0x3F { continue }
+            let data = w.o.field(x, 0x5003, PLAIN)
+            // The value says its order and type first.
+            let on = data.len() == 21 && number(data, 17, 4) != 0
+            match w.o.words(x, 0x5001) { "AudioMixerCompMute" => mute = on, "AudioMixerCompSolo" => solo = on, _ => {} }
+        }
+    }
+    (mute, solo)
 }
 
 priv fn Slot.sounds(s: Slot) -> bool { s.moving && (s.kind is .Some(k) && (k == SOUND || k == OLD_SOUND)) }
@@ -167,7 +188,7 @@ priv fn Work.read_timeline(mut w: Work, top: u64) fails { Refused } {
         if !sounds { continue }
         let name = track_name(w.mobs[top].slots[i].name, w.p.tracks.len())
         w.play(segment, rate, Place { at: 0.0, from: 0.0, dur: 1.0e9 })?
-        w.add_track(name)?
+        w.add_track(name, w.mobs[top].slots[i].mute, w.mobs[top].slots[i].solo)?
     }
     if pictures > 0 { w.leave_out(if pictures == 1 { "The picture track." } else { "$pictures picture tracks." }) }
 }
@@ -208,7 +229,12 @@ priv fn Work.play(mut w: Work, segment: u64, rate: f64, move p: Place) fails { R
             let slots = w.o.many(t, 0x0C01)
             if !slots.is_empty() { w.play(slots[slots.len() - 1], rate, p)? }
         }
-        0x0E => if w.o.one(t, 0x0F01) is .Some(k) { w.play(k, rate, p)? }
+        0x0E => if w.o.one(t, 0x0F01) is .Some(k) {
+            let before = w.out.len()
+            w.play(k, rate, p)?
+            // A muted clip lies beside the gap that is heard instead.
+            if w.out.len() == before && !w.o.many(t, 0x0F02).is_empty() { w.leave_out("Muted clips.") }
+        }
         0x05 => {
             let choices = w.o.many(t, 0x0501)
             if !choices.is_empty() { w.play(choices[0], rate, p)? }
@@ -307,12 +333,16 @@ priv fn Work.play_effect(mut w: Work, t: Thing, rate: f64, move p: Place) fails 
             let what = w.o.id(x, 0x4C01) ?? (0u64, 0u64)
             if gain && what != AMPLITUDE || pan && what != PAN { continue }
             if x.class == 0x3D && w.o.value(x, 0x4D01) is .Some(value) {
-                if gain { p.gain *= std.f64.clamp(value, 0.0, 1000.0) } else { p.pan = .Some(std.f64.clamp(value * 2.0 - 1.0, -1.0, 1.0)) }
+                if gain { p.gain *= std.f64.clamp(value, 0.0, 1000.0) } else { p.pan = .Some(std.f64.clamp(value * 2.0 - 1.0, -1.0, 1.0)); p.sway = .None }
             }
             if x.class != 0x3E { continue }
-            if pan { w.leave_out("Pan that moves."); continue }
             let line = w.line_of(x, p.at - p.from, whole)?
-            if !line.is_empty() { w.lines.push(line) }
+            if line.is_empty() { continue }
+            if !pan { w.lines.push(line); continue }
+            for q in mut line { q.level = std.f64.clamp(q.level * 2.0 - 1.0, -1.0, 1.0) }
+            p.pan = .None
+            p.sway = .Some(w.sways.len())
+            w.sways.push(line)
         }
     }
     if inputs.len() == 1 || off && !inputs.is_empty() {
@@ -371,7 +401,7 @@ priv fn Work.join(mut w: Work, move sides: Vec<Vec<Found>>, stereo: bool) {
     for i in 0..sides.len() {
         for x in sides[i] {
             let pan = if pair { Option.Some(if i == 0 { -1.0f64 } else { 1.0f64 }) } else { x.pan }
-            w.out.push(Found { pan, lane: std.num.min(x.lane + i, 15), ..x.clone() })
+            w.out.push(Found { pan, sway: if pair { .None } else { x.sway }, lane: std.num.min(x.lane + i, 15), ..x.clone() })
         }
     }
 }
@@ -379,7 +409,7 @@ priv fn Work.join(mut w: Work, move sides: Vec<Vec<Found>>, stereo: bool) {
 priv fn same_time(a: f64, b: f64) -> bool { (a - b).abs() < 0.00001 }
 
 priv fn Work.matches(w: Work, a: Found, b: Found) -> bool {
-    if a.right.is_some() || b.right.is_some() || a.lane != b.lane || a.pan != b.pan { return false }
+    if a.right.is_some() || b.right.is_some() || a.lane != b.lane || a.pan != b.pan || a.sway != b.sway { return false }
     let (x, y): (view Clip, view Clip) = (a.clip, b.clip)
     if !same_time(x.start, y.start) || !same_time(x.offset, y.offset) || !same_time(x.dur, y.dur) || x.gain != y.gain || x.line != y.line { return false }
     if !same_time(x.fade_in, y.fade_in) || !same_time(x.fade_out, y.fade_out) { return false }
@@ -417,7 +447,60 @@ priv fn Work.levels(mut w: Work, start: f64, end: f64) -> Vec<Point> fails { Ref
         for line in w.lines { level *= level_at(line, at) }
         out.push(Point { at, level: std.f64.min(level, 1000.0) })
     }
-    thin(out)
+    smoothed(out, 0.001, 0.01)
+}
+
+// Leaves out the points that nobody would miss: the line stays within `off`, and the part `by` of its level, of all of them.
+priv fn smoothed(line: [Point], off: f64, by: f64) -> Vec<Point> {
+    let n = line.len()
+    if n < 3 { return line.to_vec() }
+    let out: Vec<Point> = [line[0]]
+    // The last point that was kept, and how steep a line from it may be.
+    let (from, low, high) = (0u64, -1.0e300f64, 1.0e300f64)
+    let i: u64 = 1
+    while i < n {
+        let (a, b) = (line[from], line[i])
+        let long = b.at - a.at
+        let jump = !(b.at - line[i - 1].at > 0.0000001)
+        let steep = if jump { 0.0 } else { (b.level - a.level) / long }
+        if jump || steep < low || steep > high {
+            if from + 1 < i { out.push(line[i - 1]) }
+            from = if jump { i } else { i - 1 }
+            if jump { out.push(b); i += 1 }
+            low = -1.0e300
+            high = 1.0e300
+            continue
+        }
+        let room = off + by * b.level.abs()
+        low = std.f64.max(low, (b.level - room - a.level) / long)
+        high = std.f64.min(high, (b.level + room - a.level) / long)
+        i += 1
+    }
+    if from + 1 < n { out.push(line[n - 1]) }
+    out
+}
+
+// A clip as touching ones, each with a line that is short enough. `room` is how many more clips there may be.
+priv fn divided(c: Clip, mut room: u64) -> Vec<Clip> {
+    let out: Vec<Clip> = []
+    let rest = c.clone()
+    let from: u64 = 0
+    // No cut may lie in a fade.
+    let first = c.offset + std.f64.max(0.01, std.f64.max(c.fade_in, c.cross_in))
+    let last = c.offset + c.dur - std.f64.max(0.01, std.f64.max(c.fade_out, c.cross_out))
+    while c.line.len() - from > MAX_LINE {
+        let k = from + MAX_LINE - 1
+        while k > from && !(c.line[k].at >= first && c.line[k].at <= last) { k -= 1 }
+        if k == from || room == 0 { break }
+        room -= 1
+        let long = c.line[k].at - rest.offset
+        out.push(Clip { dur: long, fade_out: 0.0, cross_out: 0.0, line: c.line[from..=k].to_vec(), ..rest.clone() })
+        rest = Clip { start: rest.start + long, offset: rest.offset + long, dur: rest.dur - long, fade_in: 0.0, cross_in: 0.0, line: [], ..rest.clone() }
+        from = k
+    }
+    rest.line = thin(c.line[from..])
+    out.push(rest)
+    out
 }
 
 // Keeps the points that matter most: each time the one that is furthest from the line so far.
@@ -479,37 +562,64 @@ priv fn Work.add_clip(mut w: Work, m: u64, p: Place) fails { Refused } {
             for q in line { clip.line.push(Point { at: q.at - clip.start + clip.offset, level: q.level / scale }) }
         }
     }
-    w.out.push(Found { clip, left, pan: p.pan })
+    w.out.push(Found { clip, left, pan: p.pan, sway: p.sway })
 }
 
 // Makes tracks of what was found on one of the session: one, or one for each lane.
-priv fn Work.add_track(mut w: Work, name: str) fails { Refused } {
+priv fn Work.add_track(mut w: Work, name: str, mute: bool, solo: bool) fails { Refused } {
     let found = std.mem.replace(mut w.out, [])
     let lanes: u64 = 1
     for x in found { lanes = std.num.max(lanes, x.lane + 1) }
+    found.sort_by { a, b => if a.clip.start < b.clip.start { .Less } else if a.clip.start > b.clip.start { .Greater } else { .Equal } }
     for lane in 0..lanes {
-        let clips: Vec<Clip> = []
-        let (pan, mixed) = (Option<f64>.None, false)
+        let row: Vec<Found> = []
         for x in found {
             if x.lane != lane { continue }
-            if !clips.is_empty() && x.pan != pan { mixed = true }
-            if clips.is_empty() { pan = x.pan }
             let .Some(sound) = w.sound_of(x)? else { continue }
-            clips.push(Clip { sound, ..x.clip.clone() })
+            row.push(Found { clip: Clip { sound, ..x.clip.clone() }, ..x.clone() })
         }
-        if lane > 0 && clips.is_empty() { continue }
-        if mixed { w.leave_out("Pan that differs between the clips of a track.") }
+        if lane > 0 && row.is_empty() { continue }
         if w.p.tracks.len() >= MAX_TRACKS { fail refuse("It has more tracks than a song can hold.") }
-        clips.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
-        for i in 1..clips.len() {
-            let before = clips[i - 1].clone()
-            meet(mut before, mut clips[i])
-            clips[i - 1] = before
+        for i in 1..row.len() {
+            let before = row[i - 1].clip.clone()
+            meet(mut before, mut row[i].clip)
+            row[i - 1].clip = before
         }
-        clips.retain { c => c.dur > 0.0 }
+        row.retain { x => x.clip.dur > 0.0 }
+        let pan = if row.is_empty() { 0.0 } else { row[0].pan ?? 0.0 }
+        let moves = row.view_of().any({ x => x.sway.is_some() || (x.pan ?? 0.0) != pan })
+        let pans = if moves { w.pan_line(row)? } else { [] }
         let title = if lane == 0 { name.clone() } else { "$name ${lane + 1}" }
-        w.p.tracks.push(Track { name: title, pan: if mixed { 0.0 } else { pan ?? 0.0 }, clips })
+        w.p.tracks.push(Track { name: title, pan: if pans.is_empty() { pan } else { pans[0].level }, pans, mute, solo, clips: [x.clip.clone() for x in row] })
     }
+}
+
+// The pan of a track over all its clips. Between two of them it stays where it was.
+priv fn Work.pan_line(mut w: Work, row: Vec<Found>) -> Vec<Point> fails { Refused } {
+    let out: Vec<Point> = []
+    for x in row {
+        let (start, end) = (x.clip.start, x.clip.start + x.clip.dur)
+        let own: Vec<Point> = [Point { at: start, level: x.pan ?? 0.0 }]
+        if x.sway is .Some(i) {
+            let line = w.sways[i].clone()
+            let looked = line.len()
+            own = [Point { at: start, level: level_at(line, start) }]
+            for q in line { if q.at > start && q.at < end { own.push(q) } }
+            own.push(Point { at: end, level: level_at(line, end) })
+            w.spend(looked / 4 + own.len())?
+        }
+        if !out.is_empty() {
+            let last = out[out.len() - 1]
+            // It jumps to where the next clip has it.
+            if last.level != own[0].level && last.at < start { out.push(Point { at: start, level: last.level }) }
+        }
+        for q in own {
+            let n = out.len()
+            // Of several at one time only the first and the last count.
+            if n > 1 && q.at <= out[n - 2].at { out[n - 1].level = q.level } else { out.push(Point { at: if n > 0 { std.f64.max(q.at, out[n - 1].at) } else { q.at }, level: q.level }) }
+        }
+    }
+    smoothed(out, 0.01, 0.0)
 }
 
 priv fn Work.sound_of(mut w: Work, x: Found) -> Option<u64> fails { Refused } {
@@ -541,7 +651,10 @@ priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
             for k in w.o.many(form, 0x3F01) { let x = w.look(k)?; if x.class == 0x42 || x.class == 0x47 || x.class == 0x48 { form = x } }
         }
         part.rate = std.f64.clamp(w.o.fraction(form, 0x3D03) ?? w.o.fraction(form, 0x3001) ?? 0.0, 0.0, 1.0e6)
-        part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? 1.0, 1.0, 256.0).to_u32()
+        // A WAV file is described by its own head.
+        let head = w.o.field(form, 0x3801, PLAIN)
+        let own = if head.len() >= 24 && head[12..15] == std.bytes.of_str("fmt") { number(head, 22, 2).to_f64() } else { 1.0 }
+        part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? own, 1.0, 256.0).to_u32()
         let packed = w.o.id(form, 0x3D06) is .Some(x) && x.0 >> 32 == PACKED
         if form.class == 0x2C || form.class == 0x26 || packed { part.bits = 0 } else { part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32() }
         let base = w.look(k)?
@@ -575,6 +688,12 @@ fn Work.finish(move w: Work) -> Project fails { Refused } {
     w.p.labels.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
     let labels: Vec<Label> = []
     for l in w.p.labels { if labels.is_empty() || l.at > labels[labels.len() - 1].at { labels.push(l.clone()) } }
+    let room = MAX_CLIPS - clips
+    for i in 0..w.p.tracks.len() {
+        let all: Vec<Clip> = []
+        for c in std.mem.replace(mut w.p.tracks[i].clips, []) { all.append_move(divided(c, mut room)) }
+        w.p.tracks[i].clips = all
+    }
     let Work { p, .. } = move w
     p.labels = labels
     p

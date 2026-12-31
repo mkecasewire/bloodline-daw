@@ -14,6 +14,7 @@ and Main mix other tracks and can’t play instruments.
 2. Choose a kind of instrument. If one is already there, click its name to switch.
    **Replace instrument** discards the old settings and file assignments.
    **Cancel** keeps them.
+   Or press **Ctrl+K** and type what you look for, such as "choir", "riser" or "accordion".
 3. Click the name of the sound to find another one. **Previous** and **Next** step through the sounds.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
@@ -23,6 +24,7 @@ and Main mix other tracks and can’t play instruments.
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.
+Point at a knob, a button or a slider, and the line at the bottom says what it does.
 
 **Modified** means the settings no longer match a preset. Choose **Replace sound**
 to discard those edits when switching presets. **Undo** takes back a whole
@@ -665,8 +667,8 @@ Layers play in the song, with what you play live, with launcher cells of the sou
 - A frozen layer with a built-in instrument plays live while computer keys or chord pads are on, or a MIDI keyboard is connected.
   If it also has a VST3 effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
 - In the launcher, a layer with a cell of its own in a row plays that one. A cell that goes on by chance does not take its layers along.
-- MIDI and DAWproject files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
-  line below the score says so. REAPER and Ableton files contain only the notes on the track itself.
+- MIDI, DAWproject, REAPER and Ableton files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
+  line below the score says so. An AAF file has the finished sound of each layer on its own track.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 
