@@ -223,6 +223,7 @@ pub fn status_text(m: Model) -> str {
         .Strip { .. } => "Click to select the track. Double-click to rename, right-click for more."
         .Fader { .. } => "Drag to change. Double-click to reset. Click the number to type it."
         .Device { .. } => "Drag a name to reorder or onto a track, with Ctrl to copy. Right-click for more."
+        .Setting { id, index, .. } if m.has_point(id, index) => "Drag to move, with Shift finely. In the Sampler it snaps to where the wave crosses zero; Alt turns that off. The wheel zooms, double-click resets."
         .StripEffect { id, .. } => m.strip_effect_hint(id)
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
@@ -247,6 +248,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Header { .. } | .Chord { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
+        .Setting { id, index, .. } if m.has_point(id, index) => 2
         .Level { .. } | .AddLevel { .. } => 1
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5

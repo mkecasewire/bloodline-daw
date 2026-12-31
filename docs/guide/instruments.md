@@ -65,7 +65,9 @@ silent until you choose an instrument again.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel. Then step through its presets: each makes something else of the same file, such as
-  **Deep frozen hum**, **Stuttering gate** or **Broken radio**.
+  **Deep frozen hum**, **Stuttering gate** or **Broken radio**. Drag **Grains** on the picture to where they should come from,
+  and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
+  **End** bound the part they stay in while **Loop** is on.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
 
 ## Shape how a note begins and ends
@@ -199,22 +201,27 @@ Try the sounds **Wet rubber**, **Nearly whistling** and **Angry wasp**.
 ## Play a recording
 
 **Sampler** plays one recording at different pitches. Drag a file from
-**Project audio** to the waveform or click **Choose file**. **Import audio**
+**Project audio** to the picture or click **Choose file**. **Import audio**
 adds a file to the project. **Previous files** and **More files** page through
 a long list. Choose a recording to assign it.
 
 - Set **Root** to the key that should play at the original pitch.
   Type a note such as `C4` or its MIDI number, `60`.
-- Drag **Start** and **End** on the waveform. With **Loop** on, the sound
-  repeats from the loop point. Move the loop handle to change what repeats.
-  Loop edits take effect on the next note. With a handle selected, use the
-  left and right arrows to move one frame, or **Shift** and an arrow for ten.
-- **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
+- Drag **Start** and **End** on the picture. With **Loop** on, the sound
+  repeats from the **Loop** handle, and the slope before the end is the crossfade: drag its square to make it longer.
+  Loop edits take effect on the next note.
+- The handles snap to the nearest place where the wave rises through zero, which avoids clicks. Hold **Alt** to place them freely.
+  With a handle selected, use the left and right arrows to move one frame, or **Shift** and an arrow for ten. **Enter** lets you
+  type, and a double-click resets.
+- Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
+  A line shows where each note plays.
+- The filter with its own envelope and the envelope for the pitch are below the picture. In a low window, click **More**, or drag
+  the strip above the instrument up.
 - **One voice** ends a note when the next one starts, as for a bass.
 - **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
   recording runs on, as in an 808 bass.
 - **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
-- **Reverse** plays from the end to the start.
+- **Reverse** plays from the end to the start and turns the picture round.
 - Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects

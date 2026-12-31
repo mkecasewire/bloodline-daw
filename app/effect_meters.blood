@@ -42,9 +42,9 @@ pub struct EffectMeters {
     pub steady: u64 = 0
 }
 
-/// Asks the host to measure the effect that is open now.
+/// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && x.on && catalog.is_effect(x.kind) { x.id } else { 0u32 }
+    let open = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.ask(WATCH, open.to_f64())
@@ -61,6 +61,7 @@ pub fn app_effect_meters(handle: u64, device: u32, values: [f32]) -> bool {
 
 /// See `app_effect_meters`.
 pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
+    if m.take_heads(device, values) { return true }
     if device == 0 && values.is_empty() {
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []

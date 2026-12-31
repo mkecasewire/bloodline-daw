@@ -158,6 +158,11 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
 - **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
   Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
+- **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
+  Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
+  the loop and the grains. Turn the wheel to look closer, and see where each note plays.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to

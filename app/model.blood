@@ -686,6 +686,8 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The picture of the open Sampler or Granular.
+    pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub layers: LayerPanel = LayerPanel {}
