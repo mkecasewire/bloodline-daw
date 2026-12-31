@@ -21,6 +21,12 @@ void DriverPage::close () {
 	waiting.clear ();
 	// This waits for the end of its process. Until then nobody else could open the same interface.
 	driver = nullptr;
+	release ();
+}
+
+/** Also called from the reader on refusal or unexpected EOF. Never take the page lock here:
+ *  close joins that reader before this page can reserve a driver again. */
+void DriverPage::release () {
 	{
 		std::lock_guard<std::mutex> guard (holder_lock);
 		if (holder != this) return;
@@ -45,7 +51,7 @@ void DriverPage::open (const std::string& re, const std::string& id) {
 		holder = this;
 	}
 	prepare_sound_thread ();
-	driver = DriverProcess::open (id, re, page.inputs () != REFUSED, page.give);
+	driver = DriverProcess::open (id, re, page.inputs () != REFUSED, page.give, [this] { release (); });
 	if (driver) return;
 	close ();
 	text (failure (re, std::string (SYSTEM) + " could not start a process for the driver"));

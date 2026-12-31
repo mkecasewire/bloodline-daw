@@ -60,7 +60,10 @@ export async function checkDriver({ Socket, key, press }) {
 
   // ---- What a page must not send
   assert.match((await page.ask('driver start 48000 128 384 - 0')).error, /not open/)
-  for (const wrong of ['', 'x', '0'.repeat(32), `${id}0`, id.toUpperCase()]) assert.match((await page.ask(`driver open ${wrong}`)).error, /not on this computer/)
+  for (const wrong of ['', 'x', `${id}0`, id.toUpperCase()]) assert.match((await page.ask(`driver open ${wrong}`)).error, /not on this computer/)
+  // A refused helper must give up its place even while its page stays connected.
+  const other = await connect(Socket, key)
+  assert.match((await other.ask(`driver open ${'0'.repeat(32)}`)).error, /not on this computer/)
   const open = await page.ask(`driver open ${id}`)
   assert.deepEqual([open.name, open.inputs.length, open.outputs.length, open.rate, open.buffer, open.listening], ['Timer', 4, 4, 48000, 128, true])
   for (const wrong of ['1 128 384 - 0', '48000 100 384 - 0', '48000 128 -1 - 0', '48000 128 1e9 - 0', '48000 128 384 - 4', '48000 128 384 - 0,0', '48000 128 384 - NaN', '48000 128 384 - -', ''])
@@ -79,7 +82,6 @@ export async function checkDriver({ Socket, key, press }) {
   assert.equal(page.heard.length, 0)
 
   // ---- Two pages at once, and sound of the wrong length
-  const other = await connect(Socket, key)
   assert.match((await other.ask(`driver open ${id}`)).error, /Another page/)
   assert.equal((await other.ask('drivers')).drivers.length, drivers.length)
   page.spoil = (data) => data.slice(0, -4)

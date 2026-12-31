@@ -33,5 +33,6 @@ private:
 
 	void open (const std::string& re, const std::string& id);
 	void close ();
+	void release ();
 	void text (const std::string& message) { page.give (Pipe::TEXT, Bytes (message.begin (), message.end ())); }
 };
