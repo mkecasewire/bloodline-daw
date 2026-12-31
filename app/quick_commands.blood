@@ -136,7 +136,7 @@ priv fn move_pitch(mut m: Model, by: i32) {
     for id in m.picked {
         if m.song.clip_notes(id) is .Some(all) {
             if all.any({ n => n.pitch + by < 0 || n.pitch + by > 127 }) { m.notice = "Some notes would leave the keyboard. Nothing was changed."; return }
-            written.push((id, [notes.Note { pitch: n.pitch + by, ..n.clone() } for n in all]))
+            written.push((id, [notes.Note { pitch: n.pitch + by, ..n } for n in all]))
         } else if m.song.clip(id) is .Some(c) { sounds.push((id, c.pitch + by.to_f64())) }
     }
     m.song.begin()

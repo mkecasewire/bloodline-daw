@@ -28,6 +28,10 @@ test "quick commands come last in the table and every name is there once" {
     let all = [c.name.clone() for c in commands(Rig.new().m)]
     assert all[all.len() - 1] == "Even out again"
     for c in quick_commands(1) { assert c.keys == "" && [1u64 for x in all if x == c.name].len() == 1 }
+    // The search shows the one that people know first.
+    let r = Rig.new()
+    r.find("reverse")
+    assert r.m.find.found[0].name == "Edit audio: Reverse" && r.m.find.found.view_of().any({ f => f.name == "Reverse all chosen clips" })
 }
 
 test "level, fades, pitch and colour change all chosen clips in one step each" {

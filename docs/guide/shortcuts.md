@@ -102,7 +102,7 @@ In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
 act on the selected track. With a mixer strip in focus, use **Left** or
 **Right** to step between tracks. Press **Enter** or double-click its name to rename it.
 
-### Commands that act at once
+## Commands that act at once
 
 Some commands open no panel and work on all selected clips or tracks. Press **Ctrl+K** and type a part of their name. None has a
 key of its own. Each is one step to undo.
