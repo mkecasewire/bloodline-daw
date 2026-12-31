@@ -1633,7 +1633,7 @@ instrument. So the worklet plays a few on a second engine before there is sound 
 LMMS import uses `284` to pick a project (-1 forgets the open one), `285` to add recordings (1 for a folder) and `286` to build the
 song. `web/lmms.js` unpacks `.mmpz`; matching and staging are those of REAPER.
 
-Hydrogen import uses `312`: 0 picks a song or a kit, 1 imports it, 2 adds recordings or kits, 3 adds a folder and -1 forgets it.
+Hydrogen import uses `338`: 0 picks a song or a kit, 1 imports it, 2 adds recordings or kits, 3 adds a folder and -1 forgets it.
 `web/hydrogen.js` unpacks the TAR of a kit in memory, and refuses one that names a file outside its own folder.
 
 REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
