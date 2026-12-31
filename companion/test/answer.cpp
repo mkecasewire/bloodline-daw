@@ -1,6 +1,6 @@
 // Answers the questions of the companion for check.mjs, as a person would with the mouse. It waits for up to 20 seconds.
 // Usage: Answer space | letter | enter     presses that key in the window of a plugin.
-//        Answer yes | no | tick | cancel | take | <path>     `tick` presses the box in the window, the last three answer the
+//        Answer yes | no | tick | inputs | cancel | take | <path>     `tick` and `inputs` press a box in the window, the last three answer the
 // question for a folder with nothing, take all folders back, and choose the one at this path.
 #include <windows.h>
 
@@ -24,6 +24,9 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
 			if (inside) { PostMessageW (inside, WM_KEYDOWN, key, 1); PostMessageW (inside, WM_KEYUP, key, 0xc0000001); return 0; }
 		} else if (!wcscmp (what, L"tick")) {
 			HWND box = FindWindowExW (FindWindowW (name, nullptr), nullptr, L"BUTTON", L"Let Bloodline find Ableton Live sets on all drives");
+			if (box) { SendMessageW (box, BM_CLICK, 0, 0); return 0; }
+		} else if (!wcscmp (what, L"inputs")) {
+			HWND box = FindWindowExW (FindWindowW (name, nullptr), nullptr, L"BUTTON", L"Let Bloodline hear the inputs of sound drivers");
 			if (box) { SendMessageW (box, BM_CLICK, 0, 0); return 0; }
 		} else if (!wcscmp (what, L"take")) {
 			HWND button = FindWindowExW (FindWindowW (name, nullptr), nullptr, L"BUTTON", L"Forget sound folders\u2026");

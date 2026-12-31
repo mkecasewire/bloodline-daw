@@ -248,7 +248,7 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
                         else { RESTORE_HINT }
                     label(mut v, "hint", hint, false)
                 } else {
-                    label(mut v, "readonly", "Read-only in this tab. You can view versions but cannot change them.", false)
+                    label(mut v, "readonly", "Read-only here. You can view versions but cannot change them.", false)
                 }
                 if h.rows.is_empty() { label(mut v, "empty", "No earlier versions yet.", false) }
                 for i in state.first..std.num.min(h.rows.len(), state.first + PAGE) {

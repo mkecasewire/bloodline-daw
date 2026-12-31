@@ -138,7 +138,7 @@ priv fn space_question(what: Spare, unnamed: u64) -> (str, str) {
         .Unused => ("Remove recordings that no clip uses? What undo needs stays. You cannot undo this.", "Remove files")
         .Versions => ("Delete ${unnamed} earlier versions, with recordings only they use? You cannot undo this.", "Delete versions")
         .Videos => ("Delete the videos? After a reload, a song asks for its video file again.", "Delete")
-        .Exports => ("Remove these files? If you still download an export, let it finish first, here and in other tabs.", "Remove files")
+        .Exports => ("Remove these files? If you still download an export, let all downloads finish first.", "Remove files")
         .Stretched | .Doubles => ("", "")
     }
 }
@@ -155,9 +155,9 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
             }
             let shown = state.list_song()
             label(mut v, "title", if shown is .Some(x) { x.name.clone() } else { "Space" }, true)
-            let used = if m.prefs.used < 0.0 { "This browser does not say how much it gives." }
+            let used = if m.prefs.used < 0.0 { "Storage figures are unavailable." }
                 else if m.prefs.room <= 0.0 { "${size_text(m.prefs.used)} used." }
-                else { "${size_text(m.prefs.used)} used of about ${size_text(m.prefs.room)} the browser allows." }
+                else { "${size_text(m.prefs.used)} used of about ${size_text(m.prefs.room)} available." }
             let question = if state.asking is .Some(what) { space_question(what, if shown is .Some(x) { x.unnamed } else { 0 }) } else { ("", "") }
             label(mut v, "hint", if state.busy { "Making room…" } else if state.asking.is_some() { question.0 } else if list.note.is_empty() { used } else { list.note.clone() }, false)
             if shown is .Some(x) { space_details(mut v, x, x.id == list.open, list.writable, state.busy) } else { space_songs(mut v, state, list) }

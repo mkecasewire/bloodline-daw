@@ -36,6 +36,7 @@ Both random modes can pick the same recording twice. A sound can play on the fir
 can cut off the open one. The normal setting lets the old sound fade with its release.
 A loop blend is made in a copy of the recording, and equal-power blends use a straight fade here.
 
+<<<<<<< HEAD
 - **Knobs** of the file become sliders in the instrument panel, up to 32, with their names and where they stand. They move
   level, pan, tuning, the envelope, the filter and its resonance, of the whole instrument or a part of it, and the speed and depth of slow movements.
 - **Knobs of effects**, such as the amount of the reverb, become [macros](effects.md) of the track, up to eight.
@@ -50,6 +51,12 @@ A loop blend is made in a copy of the recording, and equal-power blends use a st
 
 The first filter of a group works on that group alone. Its other effects come in only if the instrument has one group. The instrument panel names
 settings that could not be used.
+=======
+A loop blend is made in a copy of the recording. Equal-power blends use a straight fade here. Instrument **effects** (filters, EQ, reverb, delay including note
+values, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) are placed on the track
+in file order before any effects already there, keeping bypassed or silent ones. Filters inside a group stay on that
+group's zones. Convolution and unknown effects are named in the list of settings that could not be used.
+>>>>>>> origin/main
 
 ## MPC programs
 

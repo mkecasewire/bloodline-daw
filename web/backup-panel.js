@@ -1,5 +1,7 @@
 // The panel for backing up all songs and bringing them back. What it does is in backup.js and main.js.
+import { desktop } from './desktop.js'
 import { addsLittle } from './backup.js'
+import { alreadyHere, downloaded, groups } from './move-songs.js'
 
 const size = (bytes) => (bytes < 1e6 ? 'under 1 MB' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`)
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -48,7 +50,7 @@ const markup = `
  * resolves to what to say. `check(files, progress, signal)` reads files without changing anything and resolves to what `checkBackup` gives.
  * `copies()` resolves to song files that the person picks in the folder with copies; it is null without such a folder. `choice` is `{ songs: [{ song, replace }], templates, sounds, settings }` with `replace` the id of a song.
  */
-export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, save, read, bring, check, copies }) {
+export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind, manyFiles, measure, save, read, bring, check, copies }) {
   if (document.getElementById('backup')) return
   const panel = document.createElement('dialog')
   panel.id = 'backup'
@@ -104,15 +106,66 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     return said
   }
 
+  async function fromDownloads() {
+    title.textContent = 'Bring songs from your browser'
+    add(body, 'p', 'In the browser where you made your songs, choose Other programs › Move to the Bloodline app… or Project › Back up all songs… in the project menu. Keep all the files together.')
+    const pick = button('Choose backup files…', () => picker.click())
+    button('Close', () => panel.close())
+    pick.focus()
+    try {
+      const sets = groups(await fromBrowser.ask('backups'))
+      if (!panel.open || title.textContent !== 'Bring songs from your browser') return
+      if (!sets.length) {
+        if (!status.textContent) status.textContent = 'No backups found in Downloads.'
+        return
+      }
+      add(body, 'p', 'Backups in Downloads, newest first')
+      const list = add(body, 'ul')
+      for (const files of sets) {
+        const row = add(list, 'li')
+        const label = add(row, 'label')
+        for (const file of files) add(label, 'div', `${file.name} · ${size(file.size)} · ${date(file.lastModified)}`)
+        const use = add(row, 'button', 'Open', { type: 'button', ariaLabel: 'Open ' + files[0].name })
+        use.onclick = async () => {
+          let found
+          const said = await run('Reading the backup…', async (_, signal) => {
+            found = await read(await downloaded(fromBrowser, files, signal))
+          }, { stopped: 'Stopped. Nothing was changed.' })
+          if (found) choose(found)
+          else first(said)
+        }
+        if (files === sets[0]) {
+          use.dataset.main = ''
+          use.focus()
+        }
+      }
+    } catch (error) {
+      status.textContent = `Could not list Downloads. Choose the backup files instead. ${error.message}`
+    }
+  }
+
   function first(said = '', saved = false) {
-    title.textContent = 'Back up all songs'
+    title.textContent = moveTo ? 'Move to the Bloodline app' : 'Back up all songs'
     body.replaceChildren()
     buttons.replaceChildren()
     status.textContent = said
+    if (fromBrowser) return void fromDownloads()
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
     add(body, 'p', `${saves(songs.length, total)}, your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
-    add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
-    if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
+    if (!desktop) add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
+    if (manyFiles) add(body, 'p', 'The backup goes to your downloads. More than 1 GB comes as several files, and all of them belong to the backup.')
+    if (moveTo) {
+      add(body, 'p', 'The backup includes earlier versions and available plugin sound. Your songs stay in this browser.')
+      add(body, 'p', 'Keep all parts of the backup together. In the installed program choose Other programs › Bring songs from your browser… and open this backup.')
+      add(body, 'a', 'Download the Bloodline app', { href: moveTo, target: '_blank', rel: 'noopener' })
+      const go = button('Back up', async () => {
+        const result = await run('Backing up song', (progress, signal) => save(true, progress, signal))
+        first(result.text ?? result)
+      }, true)
+      button('Close', () => panel.close())
+      go.focus()
+      return
+    }
     add(add(body, 'p'), 'small', 'If finished sound of plugins is available, you can choose to include it in the next step.')
     measured ??= measure()
     const place = add(body, 'p')
@@ -128,7 +181,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     // Without it, backing up says what is wrong.
     wanted.catch((error) => (adds.textContent = error.message))
     add(body, 'p', lastBackup(last))
-    if (saved) add(body, 'p', 'Now make sure that the file can be opened. The browser cannot find it by itself: click Check this backup… and choose the file that was just saved.')
+    if (saved) add(body, 'p', 'Now make sure that the file can be opened. Click Check this backup… and choose the file that was just saved.')
     const { box } = tick(add(body, 'p'), 'Remind me after two weeks with changes', remind)
     box.onchange = () => onRemind((remind = box.checked))
     const go = button('Back up', async () => {
@@ -162,7 +215,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     add(body, 'p', 'The songs are added to the ones here. Choose which.')
     const list = add(body, 'ul')
     const rows = found.songs.map((song) => {
-      const here = songs.find((mine) => mine.name === song.name && mine.seconds > 0)
+      const here = fromBrowser ? alreadyHere(songs, song) : songs.find((mine) => mine.name === song.name && mine.seconds > 0)
       const row = add(list, 'li')
       const { label, box } = tick(row, song.name, !here)
       add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${song.versions.length ? `, with ${count(song.versions.length, 'earlier version')}` : ''}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
@@ -175,7 +228,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     if (templates) add(more, 'br')
     const sounds = found.sounds && tick(more, 'Your own sounds, added to the ones here', true).box
     if (sounds) add(more, 'br')
-    const settings = Object.keys(found.settings).length > 0 && tick(more, 'Your settings, such as theme and size', !songs.some(({ seconds }) => seconds > 0)).box
+    const settings = Object.keys(found.settings).length > 0 && tick(more, found.settings.parts?.length ? 'Your settings, including saved shortcuts, grooves or key names' : 'Your settings, such as theme and size', !songs.some(({ seconds }) => seconds > 0)).box
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
