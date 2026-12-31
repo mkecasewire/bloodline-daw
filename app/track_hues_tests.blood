@@ -33,6 +33,34 @@ test "the whole song is coloured by kind in one step, and own colours stay" {
     r.click_on(0, "Another colour for Drums")
     r.press_button("Colour 3 tracks")
     assert [t.colour for t in r.m.song.project().tracks] == [10, 1, 7]
+    // Two tracks both given the same colour by hand keep that colour when the override is off.
+    let two = Rig.empty()
+    let bass = two.m.song.add_track("Bass") ?? 0
+    let vocals = two.m.song.add_track("Vocals") ?? 0
+    two.m.colour_tracks(bass, 9)
+    two.m.colour_tracks(vocals, 9)
+    two.redraw()
+    two.m.on_hues(.Open)
+    assert !two.m.hues.also_own
+    two.redraw()
+    two.press_button("Nothing to colour")
+    assert [t.colour for t in two.m.song.project().tracks] == [9, 9]
+    let before = two.m.song.step_counts().0
+    two.m.on_hues(.Open)
+    two.redraw()
+    two.click_on(0, "Also change tracks with a colour of their own")
+    assert two.m.hues.also_own
+    two.press_button("Colour 2 tracks")
+    assert [t.colour for t in two.m.song.project().tracks] == [10, 7] && two.m.song.step_counts().0 == before + 1
+    two.key(CTRL, 122.0)
+    assert [t.colour for t in two.m.song.project().tracks] == [9, 9]
+    // Reopening starts with the one-use override off, even after closing without applying.
+    two.m.on_hues(.Open)
+    assert !two.m.hues.also_own
+    two.m.on_hues(.ToggleOwn)
+    assert two.m.hues.also_own
+    two.m.on_hues(.Open)
+    assert !two.m.hues.also_own
 }
 
 test "new tracks take the colour of their kind if that is wanted, until somebody chooses one" {

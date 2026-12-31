@@ -63,6 +63,8 @@ pub struct TrackHues {
     priv fresh: Vec<(u32, u32)> = []
     /// What each track is, for the drawings.
     priv kinds: Vec<(u32, HueKind)> = []
+    /// Tracks whose colour was explicitly chosen in this session.
+    priv chosen: Vec<u32> = []
     priv revision: Option<u64> = .None
 }
 
@@ -151,18 +153,21 @@ pub fn Model.hue_of_track(m: Model, t: session.Track, notes: bool) -> Option<Hue
     if t.instrument.is_some() { .Some(.Synth) } else { .None }
 }
 
+/// Notes that a person chose the colour of this track in this session.
+pub fn Model.keep_hue(mut m: Model, id: u32) {
+    if !m.hues.chosen.contains(id) { m.hues.chosen.push(id) }
+}
+
 // Whether nobody seems to have chosen the colour: it is the one that a new track gets there, or the one of an imported track.
 priv fn plain_hue(row: u64, t: session.Track) -> bool { t.colour.to_u64() == row % session.PALETTE_SIZE.to_u64() || t.colour == t.id % session.PALETTE_SIZE }
 
 /// The tracks that the command colours, each with its new colour.
 priv fn Model.hues_to_give(m: Model) -> Vec<(u32, u32)> {
     let p = m.song.project()
-    // Imported tracks often have one colour.
-    let grey = p.tracks.len() > 1 && p.tracks.view_of().all({ t => t.colour == p.tracks[0].colour })
     let out: Vec<(u32, u32)> = []
     for row in 0..p.tracks.len() {
         let t = p.tracks[row]
-        if !(m.hues.also_own || grey || plain_hue(row, t)) { continue }
+        if !(m.hues.also_own || (!m.hues.chosen.contains(t.id) && plain_hue(row, t))) { continue }
         let .Some(k) = m.hue_of_track(t, true) else { continue }
         let colour = m.hues.colours[hue_place(k)]
         if colour != t.colour { out.push((t.id, colour)) }
@@ -174,13 +179,14 @@ priv fn Model.hues_to_give(m: Model) -> Vec<(u32, u32)> {
 pub fn Model.on_hues(mut m: Model, msg: HueMsg) {
     m.stale = true
     match msg {
-        .Open => { m.finish_edit(); m.menu = .Hues; return }
+        .Open => { m.finish_edit(); m.hues.also_own = false; m.menu = .Hues; return }
         .Next { at } => if at < 10 { m.hues.colours[at] = (m.hues.colours[at] + 1) % session.PALETTE_SIZE }
         .ToggleNew => m.hues.new_tracks = !m.hues.new_tracks
         .ToggleDrawings => m.hues.drawings = !m.hues.drawings
         .ToggleOwn => { m.hues.also_own = !m.hues.also_own; return }
         .Apply => {
             let all = m.hues_to_give()
+            m.hues.also_own = false
             m.menu = .None
             if all.is_empty() { return }
             m.song.begin()
@@ -227,9 +233,11 @@ pub fn Model.check_hues(mut m: Model) {
 
 /// Forgets the tracks, for another song. The choice stays.
 pub fn Model.forget_hues(mut m: Model) {
+    m.hues.also_own = false
     m.hues.known = .None
     m.hues.fresh = []
     m.hues.kinds = []
+    m.hues.chosen = []
     m.hues.revision = .None
 }
 
