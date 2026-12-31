@@ -45,6 +45,9 @@ there are some, the tempo and the beat. [Large view for the stage](app)
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
   right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
+- Copy one whole clip or cell with **Ctrl+C**, then switch views with **G**. Choose a cell or set the
+  start marker on the destination track and press **Ctrl+V**. Keep the original until you paste.
+- Press **Alt+M** to mute the selected cell or let it sound again.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
@@ -182,9 +185,13 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
-play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
-of the marked one end at once, so that nobody else hears them.
+**2nd out**. The top line and the large view for the stage say how many are marked.
+
+- Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
+  group go to your headphones through any returns they have to themselves.
+- If the audience also uses a return, only their sends go through it. You hear your group without that return's effects.
+- A track marked on its own plays without its sends. You can also mark a return. When a cell that is not marked takes over
+  on the same track, the notes and echoes of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without

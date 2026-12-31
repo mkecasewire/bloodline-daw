@@ -1,0 +1,119 @@
+/// Tests for long recordings held in fixed-size sparse pieces.
+namespace engine
+
+priv fn paged_clip_plan(sample_id: u32, start_s: f64, dur_s: f64, offset_s: f64, speed: f64) -> Vec<f64> {
+    let words = plan([1.0], [])
+    words[15] = 1.0
+    let body = words.slice(0, 26)
+    body.append_copy([0.0, sample_id.to_f64(), start_s, offset_s, dur_s, 1.0, 0.0, 0.0, speed])
+    body.push(0.0) // note count for track 0
+    body
+}
+
+test "one-hour stereo recording in 16 resident pieces stays well under 100 MB" {
+    let .Some(e) = Engine.new(48_000.0) else { assert false; return }
+    let hour_frames = 172_800_000u64 // 3600s * 48kHz
+    let piece_frames = 262_144u64
+    assert e.begin_sample_paged(42, 2, hour_frames, piece_frames)
+    assert e.pool_used == 0
+
+    let block = Vec.filled(4096, 0.25f32)
+    for p in 0..16u64 {
+        assert e.write_sample_piece(42, 0, p, 0, block)
+        assert e.write_sample_piece(42, 1, p, 0, block)
+        assert e.ready_sample_piece(42, p)
+    }
+    let expected = 16u64 * piece_frames * 2
+    assert e.pool_used == expected
+    // 16 stereo pieces of 262,144 frames * 4 bytes = 32 MiB (< 100 MB).
+    assert e.pool_used * 4 < 100 * 1024 * 1024
+
+    // Dropping a piece refunds its memory immediately.
+    assert e.drop_sample_piece(42, 0)
+    assert e.pool_used == expected - piece_frames * 2
+    assert !e.ready_sample_piece(42, 0)
+
+    // Bad arguments return false without trapping.
+    assert !e.begin_sample_paged(0, 2, 1024, 128)
+    assert !e.begin_sample_paged(99, 0, 1024, 128)
+    assert !e.begin_sample_paged(99, 3, 1024, 128)
+    assert !e.begin_sample_paged(99, 2, 0, 128)
+    assert !e.begin_sample_paged(99, 2, 1024, 32)
+    assert !e.write_sample_piece(42, 2, 1, 0, block)
+    assert !e.write_sample_piece(42, 0, 99_999, 0, block)
+    assert !e.write_sample_piece(42, 0, 1, piece_frames, block)
+    assert !e.write_sample_piece(999, 0, 0, 0, block)
+    assert !e.drop_sample_piece(42, 99_999)
+    assert !e.drop_sample_piece(999, 0)
+}
+
+test "paged playback across piece boundaries is bit-identical to contiguous" {
+    let total = 300u64
+    let piece = 128u64
+    let left_data = Vec.from_fn(total) { i => std.f32.sin(i.to_f32() * 0.13) * 0.5 }
+    let right_data = Vec.from_fn(total) { i => std.f32.cos(i.to_f32() * 0.09) * 0.4 }
+
+    for speed in [1.0f64, 1.37] {
+        let a = open()
+        assert a.begin_sample(1, 2, total.to_u32())
+        assert a.write_sample(1, 0, 0, left_data)
+        assert a.write_sample(1, 1, 0, right_data)
+
+        let b = open()
+        assert b.begin_sample_paged(1, 2, total, piece)
+        for p in 0..3u64 {
+            let from = p * piece
+            let len = piece_len(total, piece, p)
+            assert b.write_sample_piece(1, 0, p, 0, left_data[from..from + len])
+            assert b.write_sample_piece(1, 1, p, 0, right_data[from..from + len])
+            assert b.ready_sample_piece(1, p)
+        }
+
+        let words = paged_clip_plan(1, 0.0, 0.05, 0.0, speed)
+        assert a.set_plan(words) == PLAN_OK && a.play(0.0)
+        assert b.set_plan(words) == PLAN_OK && b.play(0.0)
+        let (al, ar) = render(mut a, 256, 64)
+        let (bl, br) = render(mut b, 256, 64)
+        assert bl == al
+        assert br == ar
+    }
+}
+
+test "paged playback is silent on unloaded piece and fades in cleanly when ready" {
+    let total = 512u64
+    let piece = 128u64
+    let e = open()
+    assert e.begin_sample_paged(7, 1, total, piece)
+    let words = paged_clip_plan(7, 0.0, 0.1, 0.0, 1.0)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+
+    // No pieces loaded yet: completely silent.
+    let (l0, r0) = render(mut e, 64, 64)
+    assert silent(l0) && silent(r0)
+
+    // Load piece 1 (frames 128..255) and jump there after piece 0 was missing.
+    let ones = Vec.filled(piece, 0.5f32)
+    assert e.write_sample_piece(7, 0, 1, 0, ones)
+    assert e.ready_sample_piece(7, 1)
+
+    // Next 64 frames finish piece 0 (still missing => silent).
+    let (l1, _) = render(mut e, 64, 64)
+    assert silent(l1)
+
+    // Piece 1 starts at frame 128: fades in smoothly from 0 over 5 ms (40 frames at 8 kHz), then reaches full 0.5.
+    let (l2, _) = render(mut e, 64, 64)
+    assert l2[0] == 0.0
+    assert l2[20] > 0.0 && l2[20] < 0.5
+    assert l2[63] == 0.5
+}
+
+test "drop_sample refunds paged sample pool_used" {
+    let e = open()
+    assert e.begin_sample_paged(5, 2, 1024, 256)
+    let data = Vec.filled(256, 0.1f32)
+    assert e.write_sample_piece(5, 0, 0, 0, data)
+    assert e.write_sample_piece(5, 1, 1, 0, data)
+    assert e.pool_used == 1024
+    assert e.drop_sample(5)
+    assert e.pool_used == 0
+}

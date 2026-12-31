@@ -112,6 +112,18 @@ test "the key is shown in the list, and the best fitting come first" {
     assert r.m.builtin.rows[n - 7] == .Sound { index: loop_file(5) } && r.m.builtin.rows[n - 2] == .Sound { index: loop_file(0) }
 }
 
+test "an embedded loop key beats the filename for preview and placement" {
+    let r = loops_in_key()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 0 }))
+    // Loop Am.wav sounds three semitones too low until its A major tag arrives.
+    let index = loop_file(5)
+    assert r.m.file_shift(index) == -3
+    assert r.m.take_key(5, 9, false, 1.0, -2.0)
+    assert r.m.file_shift(index) == 0 && r.m.file_key_text(index) == "A major, "
+    let clip = put_loop(mut r, 5)
+    assert pitch_of(r, clip) == 0.0 && r.m.song.clip(clip) is .Some(c) && r.m.sample_key(c.sample) == .Some(key(9, false))
+}
+
 test "the host looks for a key only where none is sure, and never in drums" {
     let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))

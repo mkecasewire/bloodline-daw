@@ -2381,7 +2381,8 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 364.0) / 2.0
+    // The panel is 26 higher with the line about the muted track.
+    assert y + h <= (r.m.h + 390.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
