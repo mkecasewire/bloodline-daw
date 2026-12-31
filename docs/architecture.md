@@ -158,7 +158,7 @@ Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 `param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
 or earlier below 0, up to 1 either way. The header's count of lanes has them too, up to one for each track more.
-`param` 3 of a track, from 0 to 1, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
+`param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -269,6 +269,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   saved songs, which must fit exactly. `load_steps` takes them only right after `load`. It takes each step on a copy of the song, asks of
   the result what `load` asks of a file, and ends the list before the first step that fails or needs audio that is gone.
   Settings that wait behind devices are in no saved song, so they are not in the steps either.
+  In `ProjectDelta` and `TrackPatch`, a field that can be nothing is a `FieldPatch`: an `Option` in an `Option` would not come back.
 - A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is; a new
   sound-affecting field on `Clip` or `CellClip` needs a line in `same_clip_sound` or `same_cell_sound`, or the engine does not hear the change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
@@ -280,7 +281,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 101, and versions 1 to 97 still open. The number must rise with every new stored field, because
+- Saved files have version 105, and versions 1 to 104 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -346,6 +347,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   fades twice. A plan has the product in the gain of a track, which a plan without material can change. Only where the
   crossfader has a lane, or the volume of a track a lane or motion, that track gets a lane with `param` 3, and then a move needs a
   whole plan. A render to freeze a track, and what goes into a plugin, leave out its own side. Without a side, plan and file stay as they were.
+- A linked fader (`session/fader_links.blood`, `Project.links`, since version 104) moves the volume of several tracks by the same number of dB.
+  It is a control of the main track, `link_fader(id)`, with the id of the link as `target`, so lanes, writing and undo treat it like a
+  volume. It has no motions and no macros. `heard` adds its mute and solo to those of its tracks. `fades_of` multiplies its level with the side of the crossfader:
+  into the gain of the track, or into the lane with `param` 3 where something moves. A track in a linked group follows only the group.
+  `Project.unlinked` puts all of it on the tracks, for files of other programs.
 - Motions are controls that move by themselves. `Device.motions`, `Send.motions`, `Track.motions` (volume and pan) and
   `Project.main_motions` hold them, sorted by `param`. `set_motion` starts or changes one and `clear_motion` ends it. They go
   with what they move when it is copied, moved or deleted. A project holds up to 512.
@@ -3062,10 +3068,14 @@ local ids remapped so adding tracks can still match. Only missing plugins use th
 An instrument of kind `catalog.HARDWARE` (111) stands for a device outside the computer. It is not in `catalog.INSTRUMENTS` and never
 in a plan, so its track is silent in the engine and in every export. `Device.outlet` (saved-file version 45) holds the name of the MIDI output
 and the names of the controllers; channel, bank, program, delay and the controllers are ordinary settings. Only the values of the
-controllers take lanes, and nothing on it takes a motion, because motions are worked out in the engine.
+controllers, bank, fine bank and program take lanes, and nothing on it takes a motion, because motions are worked out in the engine.
+Since version 105 the outlet also has names for programs, each for one bank or, with −1 and −1, for every bank.
+A lane of a bank or program holds each value until the next point: `edit_lane` writes a jump at each point, so all code that reads
+lanes sees steps (`held_until_next` in `session/hardware_programs.blood`).
 
 `app_hardware` writes all that goes out as JSON: for each such track its settings, whether it is heard, its notes, wheels and lanes in seconds of the
-song, and its launcher cells in beats. In `moves`, `what` is 0 for the bend, 1 for the modulation, 2 to 9 for the controllers and 10 for the pressure.
+song, and its launcher cells in beats. In `moves`, `what` is 0 for the bend, 1 for the modulation, 2 to 9 for the controllers, 10 for the pressure
+and 11 to 13 for bank, fine bank and program.
 The notes have been through the effects on notes, and those that play by chance are thrown once, as
 for plugins. `web/midi-out.js` reads it after each edit, at most every 100 ms while the song plays.
 
@@ -3074,11 +3084,15 @@ position is heard, and every message gets such a time, less the delay of the dev
 itself, loops and launches included, and compares each report with where it is: up to 30 ms are taken as drift between the clocks and made good
 bit by bit, and more is a jump.
 
+Bank, fine bank and program go out in this order when a song opens, at Play and at each change in the song, 20 ms before the notes
+at that place. If a jump leaves another program waiting in the queue of the output, the right one is sent once more behind it.
+
 A jump, a stop, a mute, another output and the end of the page end every note that was sent. Messages that wait in the queue of an output cannot be taken back in every browser,
 so each such key is ended now, once more after the last message, and again 150 ms later in case the MIDI clock cleared the queue. So after a stop,
 notes already on their way still sound for up to 90 ms.
 
-Host requests: 213 finds the outputs, which may ask the user, and 214 ends all notes. `app_midi_outputs` tells the app the names.
+Host requests: 213 finds the outputs, which may ask the user, 214 ends all notes, 320 sends the program and all
+values of a track again, and 321 asks for a text file with names of programs, which comes through `app_programs_open`. `app_midi_outputs` tells the app the names.
 
 ## Keys below an instrument
 

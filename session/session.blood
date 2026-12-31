@@ -192,6 +192,9 @@ pub struct Project {
     /// See `crossfader.blood`; none as long as it stands where a new one does.
     @std.Json(omit_empty)
     pub crossfader: Option<Crossfader> = .None
+    /// See `fader_links.blood`.
+    @std.Json(omit_empty)
+    pub links: Vec<FaderLink> = []
     /// See `chords.blood`.
     @std.Json(omit_empty)
     pub chords: Vec<SongChord> = []
@@ -400,7 +403,7 @@ pub fn Project.heard_on(p: Project, track: u32, to: f64) -> Vec<(u64, f64)> {
 }
 
 /// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
-/// around it or something inside it. Returns are heard unless muted.
+/// around it or something inside it. Returns are heard unless muted. A linked fader mutes and solos its tracks.
 pub fn Project.audible(p: Project, t: Track) -> bool {
     let .Some(i) = track_index(p, t.id) else { return false }
     heard(p, targets(p))[i]
@@ -447,10 +450,11 @@ priv fn targets_with(p: Project, rows: TrackRows) -> Vec<u64> {
 // Whether each track is heard. Groups stand above their members, so one pass down and one up are enough.
 priv fn heard(p: Project, out: [u64]) -> Vec<bool> {
     let n = p.tracks.len()
-    let any = p.tracks.view_of().any { t => t.solo }
-    let muted = [t.mute for t in p.tracks]
-    let above = [t.solo for t in p.tracks]
-    let inside = [t.solo for t in p.tracks]
+    // A return cannot be soloed.
+    let above = [t.solo || (t.kind != RETURN && p.links.view_of().any({ l => l.solo && has(l.tracks, t.id) })) for t in p.tracks]
+    let any = above.view_of().any { on => on }
+    let muted = [t.mute || p.links.view_of().any({ l => l.mute && has(l.tracks, t.id) }) for t in p.tracks]
+    let inside = above.clone()
     for i in 0..n {
         if out[i] == n { continue }
         muted[i] = muted[i] || muted[out[i]]
@@ -573,6 +577,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     share_edits(mut s, before)
     carry_books(mut s.p, before)
     prune_macros(mut s.p)
+    prune_links(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
     obey_macros(mut s.p)
@@ -922,6 +927,7 @@ priv fn apply_track_list_patch(mut tracks: Vec<Track>, mut patch: TrackListPatch
     }
 }
 
+// What can be nothing in the project is a `FieldPatch` here: as an `Option` in an `Option` it would not come back from JSON.
 @derive(std.Json)
 priv struct ProjectDelta {
     @std.Json(omit_empty)
@@ -979,6 +985,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     crossfader: std.FieldPatch<Crossfader> = .Unchanged
     @std.Json(omit_empty)
+    links: Option<Vec<FaderLink>> = .None
+    @std.Json(omit_empty)
     next_id: Option<u32> = .None
 }
 
@@ -1013,6 +1021,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
         crossfader: diff_patch(a.crossfader, b.crossfader)
+        links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
 }
@@ -1047,6 +1056,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
     swap_patch(mut p.crossfader, mut d.crossfader)
+    swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }
 
@@ -1481,7 +1491,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let fades = fades_of(p)
     if whole {
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
-        for (i, xs) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat }) }
+        for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat } else { .None } }) }
     }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }
