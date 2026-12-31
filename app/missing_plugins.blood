@@ -168,6 +168,7 @@ pub fn Model.on_stand(mut m: Model, move msg: StandMsg, mut cmds: ui.Cmds<Msg>) 
             if !m.can_stand(by, x.plays) { return }
             let places: Vec<u32> = if m.vst.stands.all { x.places.clone() } else { [device].to_vec() }
             if !m.place_stands(places, by) { return }
+            if by.kind == 0 { m.used_plugin(by.id) }
             m.remember(x, by)
             m.after_stands()
         }
@@ -280,7 +281,7 @@ fn Model.stand_choices(m: Model, x: Lost) -> Vec<(str, StandChoice)> {
     let near: Vec<(u64, str, StandChoice)> = []
     let far: Vec<(str, StandChoice)> = []
     for k in m.vst.known {
-        if k.instrument != x.plays { continue }
+        if k.instrument != x.plays || m.plugin_hidden(k.id) { continue }
         let text = if k.vendor.is_empty() { k.name.clone() } else { "${k.name}, ${k.vendor}" }
         let by = StandChoice { id: k.id.clone(), name: k.name.clone(), vendor: k.vendor.clone() }
         let n = likeness(x, k)
@@ -390,7 +391,8 @@ pub fn draw_stand_in(mut v: ui.View<Msg>, m: Model, device: u32) {
                     item(mut v, "choice", found[i].0, STAND_W - 24.0, false, Msg.Plugin { msg: .Stand { msg: .Pick { device, by: found[i].1.clone() } } })
                 } }
             }
-            v.row("where", ui.Box { h: px(24.0), align: .Center }) { mut v =>
+            v.row("where", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+                button(mut v, "browse", "Browse VST3…", .Plain, 114.0, 24.0, false, Msg.Plugin { msg: .Replace { device } })
                 let all = m.vst.stands.all
                 if many {
                     button(mut v, "all", if all { "In all ${x.places.len()} places" } else { "Only in this place" }, if all { .On } else { .Plain }, 150.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .All } })

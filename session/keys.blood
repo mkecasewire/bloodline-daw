@@ -29,7 +29,7 @@ pub fn Session.key_choices(s: Session, id: u32) -> Vec<u32> {
 /// The tracks, groups and returns whose sound can move a control. An effect, a level and a pan can also follow their own
 /// track, but an instrument would hear itself.
 pub fn Session.follow_choices(s: Session, id: Control) -> Vec<u32> {
-    if limits_of(s.p, id).is_none() { return [] }
+    if id.is_macro() || limits_of(s.p, id).is_none() { return [] }
     let owner = if id.target != 0 && s.device(id.target).is_some() { owner_of(s.p, id.target) } else { id.track }
     if owner == 0 { return [t.id for t in s.p.tracks] }
     let after = fed_by(s.p, owner)

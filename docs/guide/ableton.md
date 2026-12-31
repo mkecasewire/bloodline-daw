@@ -190,5 +190,6 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
-- Automation of the chain selector, and of macros that move settings of plugins.
+- Automation of the chain selector. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
+  must match by name and value without ambiguity.
 - Notes and clips that are switched off.

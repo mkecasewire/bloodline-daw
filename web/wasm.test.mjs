@@ -134,6 +134,10 @@ test('an export leaves out what moves cells, and curves of notes do not make it 
   const inCells = [[8, 0, 0, 0, 0, 0.5, 2, 1], [9, 0, 2, 0, 0, 1], [13, 0, 0, 0, 1, 0.2]]
   assert.deepEqual(mixPlan(withLanes([volume, note, ...inCells])), mixPlan(withLanes([volume, note])))
   assert.equal(planLanesEnd(withLanes([volume, note])), 5)
+  // Of a lane that repeats, from second 3 on for 4 seconds, only what comes before.
+  const words = withLanes([[0, 0, 3, 4, 0, 0.5, 7, 0.7]])
+  words[words.length - 8] = 2 ** 32
+  assert.equal(planLanesEnd(words), 3)
 })
 
 test('effects are drained in order with their arguments', () => {

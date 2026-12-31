@@ -140,6 +140,114 @@ test "a choice that a macro with a lane moves jumps from value to value" {
     }
 }
 
+test "macro curves keep both ends, bend the middle and survive a reversed range" {
+    let r = turned_rack()
+    let pan = Control { track: r.track, target: 0, param: PAN }
+    assert !r.s.set_macro_curve(pan, 3)
+    for (curve, middle) in [(0u32, 0.0f64), (1, 0.5), (2, -0.5)] {
+        if curve != 0 { assert r.s.set_macro_curve(pan, curve) }
+        for (v, expected) in [(0.0f64, 1.0f64), (0.5, middle), (1.0, -1.0)] {
+            assert r.s.moved_to(pan, v) == .Some(expected)
+        }
+    }
+}
+
+test "macro motion swings around its lane before the target curve, through save and undo" {
+    let r = turned_rack()
+    let pan = Control { track: r.track, target: 0, param: PAN }
+    assert r.s.set_macro_curve(pan, 1)
+    assert r.s.set_lane_points(r.of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    assert r.s.set_motion(r.of, Motion { param: 0, shape: 1, beats: 4.0, depth: 0.25 })
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(r.s.save())) catch { LoadError { .. } => assert false }
+    assert copy.project() == r.s.project()
+    let lanes = track_heard_lanes(copy.project().tracks[0])
+    let .Some(i) = lanes.find_index({ l => l.target == 0 && l.param == PAN }) else { assert false; return }
+    // At beat one the lane is at 25% and the swing adds another 25%.
+    assert lanes[i].value_at(1.0) == 0.5 && lanes[i].value_at(4.0) == -1.0
+    let none: [f64; 0] = []
+    let plan = Vec.filled<f64>(copy.plan(0.0, mut none), 0.0)
+    let _ = copy.plan(0.0, mut plan)
+    assert plan[17] == 3.0
+    assert copy.delete_macro(r.of) && copy.motion(r.of).is_none()
+    assert copy.undo() && copy.motion(r.of).is_some()
+}
+
+test "a moving macro jumps where its shape jumps, and holds until then" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let pan = Control { track, target: 0, param: PAN }
+    let of = s.move_by(pan, .None, .None) ?? pan
+    assert s.set_macro(of, 0.5) && s.set_way(pan, 0.0, 1.0)
+    let steps: Vec<f64> = [1.0, -1.0, 1.0, -1.0]
+    assert s.set_motion(of, Motion { param: 0, shape: catalog.STEPS, beats: 16.0, depth: 0.5, steps })
+    let held = track_heard_lanes(s.project().tracks[0])
+    for (beat, value) in [(2.0f64, 1.0f64), (3.0, 1.0), (3.5, 1.0), (3.9999, 1.0), (4.0, -1.0), (7.9999, -1.0), (8.0, 1.0), (15.9999, -1.0), (16.0, 1.0)] {
+        assert held[0].value_at(beat) == value
+    }
+    // Every other shape stays close to the motion of an ordinary setting, right up to its jumps.
+    let drawn: Vec<f64> = [0.0, -1.0, 0.33, 0.5, 0.330001, -0.5, 1.0, 1.0]
+    for shape in [0u32, 1, 2, 3, 4, 6, 8] {
+        assert s.set_motion(of, Motion { param: 0, shape, beats: 3.0, depth: 0.5, seed: 7, points: drawn.clone() })
+        let lanes = track_heard_lanes(s.project().tracks[0])
+        let values = if shape == catalog.DRAWN { drawn[..] } else { drawn[0..0] }
+        for i in 0..1200u64 {
+            let beat = 0.005 + i.to_f64() * 0.01
+            assert std.f64.abs(lanes[0].value_at(beat) - catalog.swing(shape, 3.0, 7, values, beat, 0.0)) < 0.01
+        }
+    }
+}
+
+// The pairs of the only lane of a plan with one track and no notes or clips, and its parameter.
+priv fn only_lane(s: Session) -> (f64, Vec<(f64, f64)>) {
+    let words = planned(s)
+    assert words[17] == 1.0
+    let at = 20 + 6 * words[8].to_u64() + 6 * words[9].to_u64() + words[10].to_u64() + words[11].to_u64() + words[8].to_u64()
+    (words[at + 2], [(words[at + 4 + 2 * i], words[at + 5 + 2 * i]) for i in 0..words[at + 3].to_u64()])
+}
+
+test "in a plan a moving macro repeats, from its last own point and the last tempo on" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let pan = Control { track, target: 0, param: PAN }
+    let of = s.move_by(pan, .None, .None) ?? pan
+    assert s.set_bpm(120.0) && s.set_motion(of, Motion { param: 0, shape: 4, beats: 4.0, depth: 0.5 })
+    let (param, xs) = only_lane(s)
+    // From second 0 on, two seconds again and again.
+    assert param == 4294967297.0 && xs[0] == (0.0, 2.0) && xs[xs.len() - 1].0 == 2.0
+    // Another tempo at beat 10 is followed by the round from beat 12 on.
+    assert s.set_tempo(10.0, 60.0, false)
+    assert only_lane(s).1[0] == (7.0, 4.0)
+    assert s.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 13.0, value: 1.0 }])
+    assert only_lane(s).1[0] == (11.0, 4.0)
+    // Random values repeat too, but much later.
+    assert s.set_motion(of, Motion { param: 0, shape: catalog.RANDOM, beats: 1.0, depth: 0.5 })
+    assert only_lane(s).1[0].1 == 256.0
+}
+
+test "a moving macro of the main volume can be turned down" {
+    let s = Session.new()
+    let volume = Control { track: 0, target: 0, param: VOLUME }
+    let of = s.move_by(volume, .None, .None) ?? volume
+    assert s.set_motion(of, Motion { param: 0, shape: 4, beats: 4.0, depth: 0.2 })
+    let (param, xs) = only_lane(s)
+    s.turn_down(0.5)
+    let (same, less) = only_lane(s)
+    assert param == same && xs[0] == less[0] && xs.len() == less.len()
+    for i in 1..xs.len() { assert std.f64.abs(less[i].1 - xs[i].1 * 0.5) < 0.000001 }
+}
+
+test "a moving macro of the crossfader repeats in the lane of a track on a side" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let of = s.move_by(crossfader(), .None, .None) ?? crossfader()
+    assert s.set_side(track, .Some(.A)) && s.set_bpm(120.0) && s.set_motion(of, Motion { param: 0, shape: 4, beats: 4.0, depth: 0.5 })
+    let (param, xs) = only_lane(s)
+    assert param == 4294967299.0 && xs[0] == (0.0, 2.0)
+    // On B, so silent, for the first second, then on A.
+    assert xs[1].1 == 0.0 && xs[xs.len() - 2].1 == 1.0
+}
+
 test "a macro from before version 82 picks the same tables of the wavetable synth" {
     let before = catalog.Slider { min: 0.0, max: 20.0, whole: true, log: false }
     for (low, high) in [(0.0f64, 1.0f64), (1.0, 0.0), (0.25, 0.6), (0.15, 0.9), (0.7, 0.35), (0.123, 0.987)] {

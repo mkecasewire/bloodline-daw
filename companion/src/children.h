@@ -36,7 +36,7 @@ private:
 	void finish ();
 };
 
-struct Found { std::string id, name, vendor, version; bool instrument; std::string path; };
+struct Found { std::string id, name, vendor, version; bool instrument; std::string path, kind; };
 
 /** Inspect each new or changed bundle in isolation. Notify listeners as results arrive and once at the end. */
 class Scanner {
@@ -47,12 +47,14 @@ public:
 	/** The answer to `list`, without its start. */
 	std::string list ();
 	bool find (const std::string& id, Found& found);
+	/** A file could not be opened after all, though its description looked right. */
+	void failed (const std::string& path, const std::string& why);
 	bool busy () const { return scanning; }
 
 private:
 	/** `why` is empty if the file could be opened. */
 	struct File { std::string path; uint64_t changed; std::string why; std::vector<Found> plugins; };
-	std::mutex lock;
+	std::mutex lock, saving;
 	std::vector<File> files;
 	std::string cache;
 	std::function<void ()> done;

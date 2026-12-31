@@ -98,6 +98,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
+    (.Project, "Finish and share", "Pack of loops…", "Pack of loops to give away…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
     (.Project, "Finish and share", "Set list…", "Set list…")
     (.Project, "Finish and share", "Video", "Video")
@@ -161,12 +162,14 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
+    (.Clip, "Notes", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
     (.Clip, "Notes", "Find the chords", "Find the chords")
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
+    (.Clip, "Notes", "Pack of loops…", "Pack of loops to give away…")
     (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")
     (.Clip, "Takes", "Show takes", "Show or hide takes")
     (.Clip, "Takes", "Mark as good", "Mark this place of the take as good")
@@ -208,6 +211,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Sound and layers", "Add a layer", "Add a layer")
     (.Track, "Sound and layers", "Notes from…", "Notes from…")
     (.Track, "Sound and layers", "Split all drums", "Split all drums")
+    (.Track, "Sound and layers", "Support with a sound…", "Support the track with a sound…")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
     (.Track, "Export", "Sheet music settings…", "Sheet music settings…")
@@ -242,6 +246,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
+    (.Cell, "Edit", "Pack of loops…", "Pack of loops to give away…")
     (.Cell, "", "Assign to a controller…", "Launcher: Assign to a controller…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
@@ -317,6 +322,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
+        "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
@@ -343,6 +349,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
             if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) { e.label = "Even out…"; e.msg = .Ride { msg: .Open { track: id } }; e.why = "" }
             else { e.why = "Only a track with a drum machine has drums to split." }
         }
+        "Support with a sound…" => if e.why.is_empty() && audio_clips_of(m, id).is_empty() { e.why = "This track has no audio clips." }
         "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
         "Freeze" | "Unfreeze" | "Flatten to audio" => {
             for (label, msg) in renders {

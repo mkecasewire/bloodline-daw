@@ -1,0 +1,247 @@
+/// Keep personal plugin choices by class ID. Build the lists and search text once per scan.
+namespace app
+
+@derive(std.Json)
+priv struct PluginMark {
+    id: str
+    star: bool = false
+    hidden: bool = false
+    tags: str = ""
+}
+
+@derive(std.Json)
+priv struct PluginMarks {
+    entries: Vec<PluginMark> = []
+    recent: Vec<str> = []
+}
+
+@derive(Copy, Eq)
+priv enum PluginView { All, Stars, Recent, Hidden }
+
+@derive(Copy, Eq)
+priv enum PluginOrder { Name, Maker, Kind }
+
+priv struct PluginBrowser {
+    marks: PluginMarks = PluginMarks {}
+    marked: Map<str, u64> = Map.new()
+    text: Vec<str> = []
+    names: Vec<u64> = []
+    makers: Vec<u64> = []
+    kinds: Vec<u64> = []
+    show: PluginView = .All
+    order: PluginOrder = .Name
+    replacing: u32 = 0
+    editing: str = ""
+    field: ui.TextField = ui.TextField {}
+    at: u64 = 0
+}
+
+priv enum PluginAction {
+    Show { which: PluginView }
+    Order { order: PluginOrder }
+    Star { id: str }
+    Hide { id: str }
+    Edit { id: str }
+    Type { change: ui.FieldChange }
+    Save
+    Step { down: bool }
+    Enter
+}
+
+/// Rebuilds the search index and group order after a scan.
+pub fn Vst.index_plugins(mut x: Vst) {
+    x.browser.names = [i for i in 0..x.known.len()]
+    let makers = x.browser.names.clone()
+    let kinds = x.browser.names.clone()
+    makers.sort_by { a, b => if x.known[a].vendor == x.known[b].vendor { a.cmp(b) } else { x.known[a].vendor.cmp(x.known[b].vendor) } }
+    kinds.sort_by { a, b => if x.known[a].kind == x.known[b].kind { a.cmp(b) } else { x.known[a].kind.cmp(x.known[b].kind) } }
+    x.browser.makers = move makers
+    x.browser.kinds = move kinds
+    x.index_marks()
+}
+
+priv fn Vst.index_marks(mut x: Vst) {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..x.browser.marks.entries.len() { places.put(x.browser.marks.entries[i].id.clone(), i) }
+    x.browser.marked = move places
+    let text: Vec<str> = []
+    for k in x.known {
+        let tags = if x.browser.marked.lookup_str(k.id) is .Some(i) { x.browser.marks.entries[i].tags.clone() } else { "" }
+        text.push(std.text.lower("${k.name} ${k.vendor} ${k.kind} ${k.version} $tags"))
+    }
+    x.browser.text = move text
+}
+
+priv fn PluginBrowser.matches(b: PluginBrowser, id: str) -> bool {
+    let .Some(i) = b.marked.lookup_str(id) else { return b.show is .All | .Recent }
+    let entry: view PluginMark = b.marks.entries[i]
+    if b.show is .Hidden { entry.hidden } else { !entry.hidden && (!(b.show is .Stars) || entry.star) }
+}
+
+/// Plugins matching the current filter, in display order.
+pub fn Model.matching(m: Model) -> Vec<u64> {
+    let b: view PluginBrowser = m.vst.browser
+    let instrument = m.wants_instrument()
+    let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
+    let ordered: view Vec<u64> = if b.order is .Maker { b.makers } else if b.order is .Kind { b.kinds } else { b.names }
+    let found: Vec<u64> = []
+    for i in ordered {
+        let x: view Known = m.vst.known[i]
+        if x.instrument != instrument || !b.matches(x.id) { continue }
+        if !words.view_of().all({ w => b.text[i].contains(w) }) { continue }
+        if !(b.show is .Recent) || b.marks.recent.contains(x.id) { found.push(i) }
+    }
+    if b.show is .Recent {
+        found.sort_by { a, c =>
+            let first = b.marks.recent.find_index({ id => id == m.vst.known[a].id }) ?? 10
+            let second = b.marks.recent.find_index({ id => id == m.vst.known[c].id }) ?? 10
+            first.cmp(second)
+        }
+    }
+    found
+}
+
+/// Remembers the ten most recently chosen plugins.
+pub fn Model.used_plugin(mut m: Model, id: str) {
+    let recent: Vec<str> = [id.clone()]
+    for other in m.vst.browser.marks.recent { if other != id && recent.len() < 10 { recent.push(other.clone()) } }
+    m.vst.browser.marks.recent = move recent
+    m.ask(KEEP_CHOICES, 1.0)
+}
+
+priv fn Model.change_mark(mut m: Model, id: str, star: bool, hide: bool) {
+    if id.is_empty() || id.len() > 64 { return }
+    let at = m.vst.browser.marked.lookup_str(id)
+    let entry = if at is .Some(i) { m.vst.browser.marks.entries[i].clone() } else { PluginMark { id: id.clone() } }
+    if star { entry.star = !entry.star }
+    else if hide { entry.hidden = !entry.hidden }
+    else { entry.tags = m.vst.browser.field.value.trim().clone() }
+    if at.is_none() && m.vst.browser.marks.entries.len() >= 4000 { m.notice = "The list of plugin tags is full."; return }
+    m.vst.browser.marks.entries.retain { e => e.id != id }
+    if entry.star || entry.hidden || !entry.tags.is_empty() { m.vst.browser.marks.entries.push(move entry) }
+    m.vst.index_marks()
+    m.ask(KEEP_CHOICES, 1.0)
+}
+
+/// Handles the plugin picker controls.
+pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: ui.Cmds<Msg>) {
+    match move action {
+        .Show { which } => { m.vst.browser.show = which; m.vst.page = 0 }
+        .Order { order } => { m.vst.browser.order = order; m.vst.page = 0 }
+        .Star { id } => m.change_mark(id, true, false)
+        .Hide { id } => m.change_mark(id, false, true)
+        .Edit { id } => {
+            m.vst.browser.field = ui.TextField {}
+            if m.vst.browser.marked.lookup_str(id) is .Some(i) { m.vst.browser.field.set(m.vst.browser.marks.entries[i].tags.clone()) }
+            m.vst.browser.editing = move id
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("list").child("tags").child("words"))
+            return
+        }
+        .Type { change } => { let _ = m.vst.browser.field.apply_change(change); return }
+        .Save => {
+            if m.vst.browser.field.value.len() > 128 { m.say("Use shorter tags."); return }
+            let id = m.vst.browser.editing.clone()
+            m.change_mark(id, false, false)
+            cmds.focus(filter_id())
+        }
+        .Step { down } => {
+            let found = m.matching()
+            if found.is_empty() { return }
+            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
+            let next = std.num.min(if down { at + 1 } else { std.u64.saturating_sub(at, 1) }, found.len() - 1)
+            m.vst.page = next / PICK_ROWS
+            m.vst.browser.at = next % PICK_ROWS
+            m.say(m.vst.known[found[next]].plugin_label(m.vst.browser.order))
+            return
+        }
+        .Enter => {
+            let found = m.matching()
+            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
+            if at < found.len() { m.on_plugin(.Add { id: m.vst.known[found[at]].id.clone() }, mut cmds) }
+            return
+        }
+    }
+    m.vst.browser.editing = ""
+    m.vst.browser.at = 0
+    let n = m.matching().len()
+    m.vst.page = std.num.min(m.vst.page, std.u64.saturating_sub(n, 1) / PICK_ROWS)
+    m.say("$n plugins")
+}
+
+priv fn Known.plugin_label(x: Known, order: PluginOrder) -> str {
+    let name = if x.version.is_empty() { x.name.clone() } else { "${x.name} v${x.version}" }
+    let named = if x.vendor.is_empty() { name.clone() } else if order is .Maker { "${x.vendor}, $name" } else { "$name, ${x.vendor}" }
+    if x.kind.is_empty() { named } else if order is .Kind { "${x.kind}, $named" } else { "$named, ${x.kind}" }
+}
+
+priv fn browse_action(move action: PluginAction) -> Msg { Msg.Plugin { msg: .Browse { action } } }
+
+priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser) {
+    v.row("sort", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+        for (which, label, width) in [(PluginView.All, "All", 42.0f64), (.Stars, "Favourites", 80.0), (.Recent, "Last ten", 70.0), (.Hidden, "Hidden", 62.0)] {
+            button(mut v, label, label, if b.show == which { .On } else { .Plain }, width, 24.0, false, browse_action(.Show { which }))
+            v.describe(if b.show == which { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Show plugins")
+        }
+        v.space()
+        for (order, label) in [(PluginOrder.Name, "By name"), (.Maker, "By maker"), (.Kind, "By kind")] {
+            button(mut v, label, label, if b.show is .Recent { .Off } else if b.order == order { .On } else { .Plain }, 72.0, 24.0, false, browse_action(.Order { order }))
+            v.describe(if b.order == order && !(b.show is .Recent) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Group plugins")
+        }
+    }
+}
+
+priv fn plugin_row(mut v: ui.View<Msg>, b: PluginBrowser, x: Known, selected: bool) {
+    let entry = if b.marked.lookup_str(x.id) is .Some(i) { b.marks.entries[i].clone() } else { PluginMark { id: x.id.clone() } }
+    let label = x.plugin_label(b.order)
+    item(mut v, "plugin", label, PICK_W - 202.0, selected, Msg.Plugin { msg: .Add { id: x.id.clone() } })
+    button(mut v, "star", if entry.star { "Starred" } else { "Star" }, if entry.star { .On } else { .Plain }, 62.0, 24.0, false, browse_action(.Star { id: x.id.clone() }))
+    v.describe(if entry.star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Favourite, ${x.name}")
+    button(mut v, "tags", "Tags…", if entry.tags.is_empty() { .Plain } else { .On }, 54.0, 24.0, false, browse_action(.Edit { id: x.id.clone() }))
+    v.describe(0, "${x.name} ${entry.tags}")
+    button(mut v, "hide", if entry.hidden { "Show" } else { "Hide" }, .Plain, 50.0, 24.0, false, browse_action(.Hide { id: x.id.clone() }))
+    v.describe(0, x.name)
+}
+
+priv fn plugin_tag_field(mut v: ui.View<Msg>, m: Model, spec: ui.FieldSpec) {
+    let b: view PluginBrowser = m.vst.browser
+    let .Some(i) = m.vst.known.find_index({ k => k.id == b.editing }) else { return }
+    v.row("tags", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+        let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("label", "Tags for ${m.vst.known[i].name}", px(180.0), px(24.0), style)
+        v.text_field("words", "Tags for ${m.vst.known[i].name}", b.field, spec, |move change| browse_action(.Type { change }))
+        v.on_key(.Enter, ui.Mods {}, browse_action(.Save))
+        let long = b.field.value.len() > 128
+        button(mut v, "save", if long { "Too long" } else { "Save tags" }, if long { .Off } else { .On }, 86.0, 24.0, false, browse_action(.Save))
+    }
+}
+
+/// Writes the plugin choices that belong to the browser, independent of the installed plugins.
+@export("app_plugin_tags")
+pub fn app_plugin_tags(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(std.json.encode(s.model.vst.browser.marks), mut out[0..len])
+}
+
+/// Restores plugin choices from settings or a backup.
+@export("app_use_plugin_tags")
+pub fn app_use_plugin_tags(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 900000 { return false }
+    let marks = std.json.decode_bytes<PluginMarks>(json) catch { std.json.Bad { .. } => return false }
+    if marks.entries.len() > 4000 || marks.recent.len() > 10 { return false }
+    for row in marks.entries { if row.id.is_empty() || row.id.len() > 64 || row.tags.len() > 128 { return false } }
+    for id in marks.recent { if id.is_empty() || id.len() > 64 { return false } }
+    s.model.vst.browser.marks = move marks
+    s.model.vst.index_marks()
+    s.model.stale = true
+    true
+}
+
+/// Whether to omit an installed plugin from the suggestions for missing ones.
+pub fn Model.plugin_hidden(m: Model, id: str) -> bool {
+    let b: view PluginBrowser = m.vst.browser
+    b.marked.lookup_str(id) is .Some(i) && b.marks.entries[i].hidden
+}

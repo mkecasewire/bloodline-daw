@@ -177,6 +177,29 @@ priv fn voiced_runs(readings: [Reading]) -> Vec<(u64, u64)> {
     runs
 }
 
+/// The numbers of `YinDetector.detect` for every lag, four samples at a time. Its own choice of a pitch is not needed here.
+priv fn compare(x: [f32], mut d: audio.YinDetector) {
+    let running: f64 = 0.0
+    d.cmndf[0] = 1.0
+    for lag in 1..d.cmndf.len() {
+        let sums = std.simd.f32x4.splat(0.0)
+        let j: u64 = 0
+        while j + 4 <= d.window {
+            let apart = std.simd.f32x4.load_slice(x, j) - std.simd.f32x4.load_slice(x, j + lag)
+            sums = sums + apart * apart
+            j += 4
+        }
+        let sum = std.simd.f32x4.reduce_add(sums).to_f64()
+        while j < d.window {
+            let apart = x[j].to_f64() - x[j + lag].to_f64()
+            sum += apart * apart
+            j += 1
+        }
+        running += sum
+        d.cmndf[lag] = if running > 1.0e-12 { (sum * lag.to_f64() / running).to_f32() } else { 1.0 }
+    }
+}
+
 /// The cheapest path through the candidates of every moment (Viterbi).
 priv fn follow(sound: [f32], mut d: audio.YinDetector, rate: f64, hop: u64, levels: [f64], quiet: f64) -> Vec<Reading> {
     let count = levels.len()
@@ -189,7 +212,7 @@ priv fn follow(sound: [f32], mut d: audio.YinDetector, rate: f64, hop: u64, leve
         // A longer lag has to be clearly better, because every multiple of the period fits as well.
         if levels[i] > quiet {
             let x = sound[i * hop..i * hop + span]
-            d.detect(x)
+            compare(x, mut d)
             let found: u64 = 0
             for lag in std.num.max(2, d.tau_min)..d.tau_max {
                 let depth = d.cmndf[lag].to_f64()
@@ -285,27 +308,42 @@ priv fn reading_at(path: [PitchGuess], i: u64) -> Reading {
 priv fn sounds_mixed(sound: [f32], at: u64, rate: f64, hz: f64) -> bool {
     let half = std.f64.ceil(2.0 * rate / hz).to_u64()
     if at < half || at + half > sound.len() { return false }
-    let x = sound[at - half..at + half]
+    let n = 2 * half
+    // A bell over the sound, once for all harmonics.
+    let (slow_s, slow_c) = std.f64.sin_cos(std.f64.TAU / n.to_f64())
+    let (p, q) = (1.0f64, 0.0f64)
+    let x: Vec<f32> = Vec.filled(n + 3, 0.0)
+    for i in 0..n {
+        x[i] = (sound[at - half + i].to_f64() * (1.0 - p)).to_f32()
+        let p1 = p * slow_c - q * slow_s
+        q = p * slow_s + q * slow_c
+        p = p1
+    }
     let (all, alone) = (0.0f64, 0.0f64)
     for h in 1u64..=13 {
         let turn = std.f64.TAU * h.to_f64() * hz / rate
         if turn > std.f64.TAU * 3000.0 / rate { break }
         // Turning a pointer is much cheaper than a sine for every sample.
-        let (s, c) = std.f64.sin_cos(turn)
-        let (slow_s, slow_c) = std.f64.sin_cos(std.f64.TAU / x.len().to_f64())
-        let (u, v, p, q) = (1.0f64, 0.0f64, 1.0f64, 0.0f64)
-        let (re, im) = (0.0f64, 0.0f64)
-        for y in x {
-            let w = y.to_f64() * (1.0 - p)
-            re += w * u
-            im += w * v
-            let (u1, p1) = (u * c - v * s, p * slow_c - q * slow_s)
+        let (s4, c4) = std.f64.sin_cos(4.0 * turn)
+        let (s, c) = (std.simd.f32x4.splat(s4.to_f32()), std.simd.f32x4.splat(c4.to_f32()))
+        let (v1, u1) = std.f64.sin_cos(turn)
+        let (v2, u2) = std.f64.sin_cos(2.0 * turn)
+        let (v3, u3) = std.f64.sin_cos(3.0 * turn)
+        let v = std.simd.f32x4.from_array([0.0, v1.to_f32(), v2.to_f32(), v3.to_f32()])
+        let u = std.simd.f32x4.from_array([1.0, u1.to_f32(), u2.to_f32(), u3.to_f32()])
+        let (re, im) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0))
+        let i: u64 = 0
+        while i < n {
+            let w = std.simd.f32x4.load_slice(x, i)
+            re = re + w * u
+            im = im + w * v
+            let turned = u * c - v * s
             v = u * s + v * c
-            q = p * slow_s + q * slow_c
-            u = u1
-            p = p1
+            u = turned
+            i += 4
         }
-        let power = re * re + im * im
+        let (along, across) = (std.simd.f32x4.reduce_add(re).to_f64(), std.simd.f32x4.reduce_add(im).to_f64())
+        let power = along * along + across * across
         all += power
         if h == 1 || h == 7 || h == 11 || h == 13 { alone += power }
     }

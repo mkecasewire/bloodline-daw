@@ -73,6 +73,7 @@ pub struct GridCell {
     /// When it starts by itself, if nobody does anything.
     pub coming: str = ""
     pub record: GridRecord = .None
+    pub heard: str = ""
     pub gate: bool = false
 }
 
@@ -571,12 +572,12 @@ priv fn grid_record_text(record: GridRecord) -> str {
 }
 
 // The round button of a cell that can be recorded into, and a square while that goes on.
-priv fn grid_record(mut v: ui.View<GridMsg>, record: GridRecord, x: f64, y: f64, h: f64) {
+priv fn grid_record(mut v: ui.View<GridMsg>, record: GridRecord, heard: str, x: f64, y: f64, h: f64) {
     let mid = y + h / 2.0
     if record is .On {
         grid_block(mut v, x + 3.0, y, GRID_TRACK - 4.0, h - 1.0, rgb(TAKE))
         grid_block(mut v, x + 18.0, mid - 6.0, 12.0, 12.0, rgb(RED))
-        grid_write(mut v, "Recording", x + 48.0, mid - 7.0, GRID_TRACK - 54.0, RED, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        grid_write(mut v, if heard.is_empty() { "Recording" } else { heard }, x + 48.0, mid - 7.0, GRID_TRACK - 54.0, RED, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         return
     }
     let dot = ui.Rect.new((x + 18.0).to_f32(), (mid - 6.0).to_f32(), 12.0, 12.0)
@@ -586,7 +587,7 @@ priv fn grid_record(mut v: ui.View<GridMsg>, record: GridRecord, x: f64, y: f64,
 
 priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h: f64, hue: ui.Color, handle: bool) {
     let mid = y + h / 2.0
-    if cell.record is .On | .Waiting || (cell.kind is .Empty && cell.record is .Ready) { grid_record(mut v, cell.record, x, y, h); return }
+    if cell.record is .On | .Waiting || (cell.kind is .Empty && cell.record is .Ready) { grid_record(mut v, cell.record, cell.heard, x, y, h); return }
     if cell.kind is .Empty {
         grid_block(mut v, x + GRID_TRACK / 2.0 - 1.0, mid - 1.0, 2.0, 2.0, rgb(DIM_TEXT))
         return

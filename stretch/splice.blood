@@ -197,6 +197,20 @@ priv fn Splicer.join(mut s: Splicer, input: Track, mut out: Track, lead: i64, le
 priv fn likeness(t: Track, a: u64, b: u64, n: u64, step: u64) -> f32 {
     let (ab, aa, bb) = (0.0f32, 0.0f32, 0.0f32)
     let i: u64 = 0
+    if step == 1 {
+        let (ab4, aa4, bb4) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0))
+        while i + 4 <= n {
+            let (la, lb) = (std.simd.f32x4.load_slice(t.left, a + i), std.simd.f32x4.load_slice(t.left, b + i))
+            let (ra, rb) = (std.simd.f32x4.load_slice(t.right, a + i), std.simd.f32x4.load_slice(t.right, b + i))
+            ab4 = ab4 + la * lb + ra * rb
+            aa4 = aa4 + la * la + ra * ra
+            bb4 = bb4 + lb * lb + rb * rb
+            i += 4
+        }
+        ab = std.simd.f32x4.reduce_add(ab4)
+        aa = std.simd.f32x4.reduce_add(aa4)
+        bb = std.simd.f32x4.reduce_add(bb4)
+    }
     while i < n {
         let (la, lb, ra, rb) = (t.left[a + i], t.left[b + i], t.right[a + i], t.right[b + i])
         ab += la * lb + ra * rb

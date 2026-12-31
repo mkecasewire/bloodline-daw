@@ -16,7 +16,7 @@ function analyse(x, { kind, rate, channels, frames }) {
       if (!lend(x, input, (...args) => x.listen_feed(handle, ...args))) throw Error('Invalid audio samples')
       at += input[0].length
     }
-    // Transcription does most of its work at finish. Leave the last step for it.
+    // Finishing takes a moment too.
     const length = Math.min(CHUNK, frames - at)
     postMessage({ start: at, length, progress: 0.9 * at / frames })
     if (length) return

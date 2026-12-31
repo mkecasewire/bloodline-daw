@@ -659,6 +659,27 @@ Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choo
 **Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
 level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
 
+## Put a second sound under a recorded drum
+
+A recorded kick that is too thin often gets a better one under it. **Support with a sound…** does that without drawing notes.
+
+1. Select the clips of the drum and choose **Support with a sound…** under **Notes** in the right-click menu. For all clips of a
+   track use the same entry under **Sound and layers** in the track menu.
+2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
+   Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.
+3. Click a sound to hear it and choose it. **Your own** has the short files of the project and of your sound folders.
+4. **Follow the loudness** says how much the loudness of each hit matters. At 0% every hit is equally loud.
+5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+You get a track with a drum machine under the original, with a note for every hit. Move, delete or add notes as usual, and use the
+fader for the balance.
+
+If the start of the sound and that of the original cancel each other, the kick would get thinner instead of fuller. The panel says so and
+turns the sound over with a **Stereo tool** on the new track. **Add under it** keeps the original. **Replace it** mutes the original track.
+If you selected only some of its clips, those are turned down to silence instead.
+
+Low toms can be taken for kicks, and a hi-hat that is louder than a ghost note of the snare can hide it. Check quiet hits by eye.
+
 ## Make it sound old
 
 1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole loop.
@@ -718,7 +739,13 @@ A macro is a knob that moves up to 16 settings of a track at once. A track, a gr
 3. Drag the macro. One drag is one step for undo.
 
 Click the name of a macro to see what it moves. **At 0 %** and **At 100 %** say where each setting stands at the ends of the
-macro, and **Turn** makes it go the other way. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+macro, and **Turn** makes it go the other way. Click **Straight** in the **Curve** column to cycle through
+**Slow at first**, **Quick at first** and back to **Straight**. Halfway through the turn the setting has travelled
+a quarter, three quarters or half its range, respectively. The two ends stay put. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+
+Right-click a macro and choose **Move by itself** to swing around its current position. If you draw a lane for
+the macro, it swings around the lane instead. The amount applies before each setting’s curve. Beat-based shapes work
+on a macro. To follow a sound, put the motion on the setting itself.
 
 A setting that a macro moves is blue, and you change it with the macro. Right-click a macro to show its
 automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
