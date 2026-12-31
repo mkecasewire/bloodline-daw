@@ -1,0 +1,77 @@
+/// Sing along. The page keeps microphone readings outside the project. Only the guide and a practice point cross here.
+namespace app
+
+@derive(Copy, std.Json)
+priv struct SingNote { start: f64, end: f64, pitch: i32 }
+
+@derive(std.Json)
+priv struct SingGuide {
+    track: u32
+    name: str
+    notes: Vec<SingNote> = []
+    /// For a recording, the source window in seconds and its placement in the song.
+    sample: u32 = 0
+    offset: f64 = 0.0
+    duration: f64 = 0.0
+    start: f64 = 0.0
+    speed: f64 = 1.0
+    shift: f64 = 0.0
+}
+
+priv fn sing_guides(m: Model) -> Vec<SingGuide> {
+    let guides: Vec<SingGuide> = []
+    let p = m.song.project()
+    for t in p.tracks {
+        let line: Vec<SingNote> = []
+        for c in p.clips {
+            if c.track != t.id { continue }
+            if m.song.clip_notes(c.id).is_some() {
+                for n in m.song.placed_notes(c) {
+                    line.push(SingNote {
+                        start: session.beats_to_seconds(n.start, p.bpm) + t.delay
+                        end: session.beats_to_seconds(n.start + n.length, p.bpm) + t.delay
+                        pitch: n.pitch
+                    })
+                }
+            } else {
+                let speed = c.speed(p.bpm)
+                guides.push(SingGuide {
+                    track: t.id, name: "${t.name} · ${c.name} · ${session.position_text(c.start, m.bars())}"
+                    sample: c.sample, offset: c.offset, duration: c.dur
+                    start: session.beats_to_seconds(c.start, p.bpm) + t.delay, speed
+                    shift: if c.stretch_mode == session.STRETCH_TAPE { 12.0 * std.f64.log2(speed) } else { c.pitch }
+                })
+            }
+        }
+        if !line.is_empty() { guides.push(SingGuide { track: t.id, name: t.name.clone(), notes: move line }) }
+    }
+    move guides
+}
+
+/// The tracks with notes and the audio clips available to the singing panel, as JSON.
+@export("app_sing_guides")
+pub fn app_sing_guides(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_text(std.json.encode(sing_guides(s.model)), mut out[..])
+}
+
+priv fn sing_again(mut m: Model, second: f64) -> bool {
+    if !second.is_finite() || second < 0.0 || m.taking() || m.cell_taking() || m.clock.playing ||
+        m.practice.open || m.song.in_gesture() || second >= session.beats_to_seconds(session.MAX_BEATS, m.bpm()) { return false }
+    let beat = session.seconds_to_beats(second, m.bpm())
+    let from = std.f64.clamp(beat - 2.0, 0.0, session.MAX_BEATS - 4.0)
+    // Use the same temporary loop as Practise, leaving the person's time selection alone.
+    let was = std.mem.replace(mut m.range, .Some(Range { from, to: from + 4.0, tracks: [] }))
+    open_practice(mut m)
+    m.range = move was
+    m.practice.open
+}
+
+/// After singing, practise a four-beat loop around one place in the song.
+@export("app_sing_practise")
+pub fn app_sing_practise(handle: u64, second: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    sing_again(mut s.model, second)
+}
