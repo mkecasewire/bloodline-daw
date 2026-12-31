@@ -151,6 +151,7 @@ const EFFECT = {
   preferences: 40,
   useTheme: 88,
   useSize: 89,
+  useMotion: 91,
   useLanguage: 231,
   hearTemplate: 238,
   allowOutputs: 41,
@@ -1874,6 +1875,8 @@ function perform(effect, argument) {
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
       return appearance.useTheme(argument)
+    case EFFECT.useMotion:
+      return appearance.useMotion(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
@@ -4306,7 +4309,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
-  ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))

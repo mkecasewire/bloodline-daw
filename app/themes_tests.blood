@@ -132,3 +132,62 @@ test "a theme repaints areas and text by their own tables, and keeps how see-thr
     // A colour nobody listed still turns from light to dark.
     assert p.area(0xF0F0F0) == 0x0F0F0F
 }
+
+test "less motion keeps the page still between edges and remembers centred follow" {
+    let r = Rig.new()
+    assert r.m.song.set_loop(0.0, 300.0)
+    r.click_on(0, "Open preferences")
+    r.click_on(0, "Appearance")
+    r.click_on(0, "Less motion")
+    assert r.m.effects.contains((91, 1.0))
+    r.click_on(0, "Close")
+    r.m.prefs.calm = true
+    r.m.view_command(.Centre)
+    r.m.place(80.0, true)
+    r.redraw()
+    let page = r.m.left
+    assert page > 0.0 && r.m.x_of(r.m.playhead()).abs() < 0.01
+    r.redraw()
+    assert r.m.left == page
+    r.m.prefs.calm = false
+    r.redraw()
+    assert (r.m.x_of(r.m.playhead()) - r.m.timeline_w() / 2.0).abs() < 0.01
+}
+
+// Read luminance alone from the painted picture, including the background under each mark.
+test "mixer in grey has underlined switches and an exclamation mark for overload" {
+    let r = Rig.new()
+    r.key(0, 109.0)
+    r.click_on(0, "Mute A")
+    r.click_on(0, "Solo A")
+    let a = r.m.song.project().tracks[0].id
+    r.m.arm(a)
+    r.m.meters([0.0, 0.0, 1.2, 0.5])
+    r.redraw()
+    for name in ["Mute A", "Solo A", "Arm A for recording"] {
+        let (x, y, w, h) = r.controls(name)[0]
+        let left = (x + w / 2.0).to_f32()
+        let top = (y + h - 4.0).to_f32()
+        let q = r.s.shell.core.fb.quads.view_of()
+        assert contrast(under(q, left, top, false), under(q, left + 8.0, top, false)) >= 3.0
+    }
+    let (x, y, _, _) = r.controls("Clear the overload mark")[0]
+    let q = r.s.shell.core.fb.quads.view_of()
+    let stem = under(q, x.to_f32() + 7.0, y.to_f32() + 2.0, false)
+    let gap = under(q, x.to_f32() + 7.0, y.to_f32() + 4.5, false)
+    assert contrast(stem, gap) >= 3.0 && under(q, x.to_f32() + 7.0, y.to_f32() + 6.0, false) == stem
+}
+
+test "launcher in grey shows a single line for Live and two for Next" {
+    let g = Grid { rows: [GridRow {}], tracks: [GridTrack {}, GridTrack {}], cells: [
+        GridCell { kind: .Audio, state: .Live, progress: 1.0 }, GridCell { kind: .Audio, state: .Next }
+    ] }
+    let s = ui.web.Surface.open<GridMsg>(1072.0, 658.0, false)
+    let _ = s.step_with(mut g, 16000000, 0, 0, 0, 0, draw_grid, on_grid)
+    let q = s.shell.core.fb.quads.view_of()
+    for x in [210.0f32, 346.0] {
+        let gap = under(q, x, 114.5, false)
+        assert contrast(gap, under(q, x, 115.5, false)) >= 3.0
+        assert (contrast(gap, under(q, x, 112.5, false)) >= 3.0) == (x > 300.0)
+    }
+}

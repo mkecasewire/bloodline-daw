@@ -601,7 +601,7 @@ const CALLS = {
     app_references: ['h', 'json'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
-    app_appearance: ['h', 'channel', 'channel', 'percent'],
+    app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],

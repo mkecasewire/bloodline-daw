@@ -444,13 +444,16 @@ pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
 }
 
 /// Shows the interface in a theme: 0 light, 1 dark, 2 high contrast. `wanted` is the user's choice, one of those or 3 for
-/// the computer's, and `percent` the size of the interface; both are only shown in the preferences. False changes nothing.
+/// the computer's. Motion is 0 for this computer, 1 for less and 2 for full. The page tells us the result in `calm`.
 @export("app_appearance")
-pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> bool {
+pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let look: Theme = match theme { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return false }
-    if !s.model.set_appearance(wanted, percent) { return false }
+    if motion > 2 || !s.model.set_appearance(wanted, percent) { return false }
+    s.model.prefs.motion = motion
+    s.model.prefs.calm = calm
+    s.surface.win.prefer(if calm { .Instant } else { .Full })
     s.repaint = Repaint.of(look)
     true
 }

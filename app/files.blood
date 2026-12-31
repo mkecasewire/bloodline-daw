@@ -244,7 +244,7 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
         v.row("clean", ui.Box { h: px(22.0), align: .Center, justify: .SpaceBetween }) { mut v =>
             if m.builtin.shown { draw_builtin_key(mut v, m); return }
             let text = v.style(ui.Style { color: .Some(rgb(ON)), font: ui.Font.sized(10.5, 0) })
-            v.text("key", "Blue bar = used", text)
+            v.text("key", "Bar = used", text)
             button(mut v, "remove", "Remove unused", .Link, 98.0, 22.0, false, Msg.Open { menu: .RemoveUnused })
         }
     }

@@ -1298,14 +1298,14 @@ export async function start(opts = {}) {
         deltaX: -dx, deltaY: factor ? Math.max(-49, Math.min(49, -50 * Math.log2(factor))) : -dy, ctrlKey: !!factor, bubbles: true, cancelable: true,
       }))
     }
-    // The view slides on after the finger is lifted, and slows down.
+    // Bloodline: the view slides on after the finger is lifted unless less motion is selected.
     const glide = (x, y, vx, vy) => {
       let last = performance.now(), frame = 0
       stopGlide = () => { cancelAnimationFrame(frame); stopGlide = () => {} }
       const slide = () => {
         const now = performance.now(), past = Math.min(50, now - last), slower = Math.exp(-past / 325)
         last = now
-        if (tornDown || Math.hypot(vx, vy) < 0.02) return stopGlide()
+        if (tornDown || document.documentElement.dataset.motion === 'less' || Math.hypot(vx, vy) < 0.02) return stopGlide()
         turn(x, y, vx * past, vy * past)
         vx *= slower
         vy *= slower
