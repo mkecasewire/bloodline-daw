@@ -43,34 +43,16 @@ test "the jobs stand in their groups, at most eight in each" {
     }
 }
 
-// Exercise the balance of the two branches without an engine dependency. A fading note comes back
-// from the effects 8 dB quieter and a quarter cycle late. Raising just the wet level would also
-// raise the tail when the compressor lets go, so check a second pass with a full-level return.
-test "guitar and piano keep the level of a fading note as the wet return recovers" {
+// Guitar and piano chains stay serial so dry signal never buries the amp or effects;
+// amp gates stay off so fading notes are not cut off, and Floating pad keeps its phaser.
+test "guitar and piano chains stay serial with amp gates off and Floating pad keeps its phaser" {
     for i in 21u32..26u32 {
         let .Some(c) = chain(i) else { fail NotFound {} }
-        assert c.effects[0].kind == SPLIT
-        let mix = c.effects[0].values.clone()
-        assert mix[SPLIT_BY] == BY_COPY && split_branches(mix) == 2
-        assert split_heard(mix, 0) && split_heard(mix, 1)
-        for k in 1..c.effects.len() {
-            assert c.effects[k].branch == 2
-            if c.effects[k].kind == AMP { assert c.effects[k].values[AMP_GATE] == 0.0 }
-        }
-        let dry = std.f64.pow(10.0, mix[split_param_of(0, SPLIT_VOLUME)] / 20.0)
-        let wet = std.f64.pow(10.0, mix[split_param_of(1, SPLIT_VOLUME)] / 20.0)
-        for returned in [0.398f64, 1.0] {
-            let before: f64 = 0.0
-            let after: f64 = 0.0
-            for n in 0..4800u64 {
-                let phase = n.to_f64() * 0.06283185307179587
-                let envelope = std.f64.exp(-n.to_f64() / 600.0)
-                let note = envelope * std.f64.sin(phase)
-                let result = dry * note + wet * returned * envelope * std.f64.cos(phase)
-                before += note * note
-                after += result * result
-            }
-            assert (10.0 * std.f64.log10(after / before)).abs() < 3.0
+        for e in c.effects {
+            assert e.kind != SPLIT && e.branch == 0
+            if e.kind == AMP { assert e.values[AMP_GATE] == 0.0 }
         }
     }
+    let .Some(pad) = chain(25) else { fail NotFound {} }
+    assert pad.effects.view_of().any({ e => e.kind == PHASER })
 }
