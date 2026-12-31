@@ -157,6 +157,7 @@ A striped edge marks a missing recording.
 | Order songs and export them together | [Put together an album](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
+| Find out why something is silent, late or gone | [Questions and answers](questions.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
 | Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |

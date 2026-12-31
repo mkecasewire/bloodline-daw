@@ -1,0 +1,105 @@
+/// The questions that the guide answers in docs/guide/questions.md, for the search with Ctrl+K.
+namespace app
+
+/// What a person sees or hears, as the page writes it in its headings.
+pub struct Question {
+    pub title: str
+    /// What people type for this fault. A question with one of these words comes before the commands that have it in the middle.
+    pub signs: str
+    /// Other words that belong to it, not enough on their own to put it so high.
+    pub words: str = ""
+}
+
+/// Asks the host for the guide (0), or for the answer at a place on the page of questions, counted from 1.
+const SHOW_GUIDE: u32 = 136
+
+/// The headings of docs/guide/questions.md, in their order there. tools/guide.test.mjs compares the two.
+const QUESTIONS: [Question; 30] = [
+    Question { title: "I hear nothing", signs: "silent silence nothing mute muted quiet soundless", words: "no sound audio anything play plays playing song" }
+    Question { title: "One track is silent", signs: "silent silence mute muted quiet", words: "no sound nothing instrument plays hear" }
+    Question { title: "I hear only one side", signs: "side sides left right ear", words: "one speaker headphones stereo mono half pan" }
+    Question { title: "The sound crackles or breaks up", signs: "crackle crackles crackling stutter stutters stuttering glitch glitches gaps slow lag choppy dropouts pops", words: "noise skips stops heavy computer hangs" }
+    Question { title: "There is a click where a clip begins or ends", signs: "click clicks pop pops tick", words: "noise cut edge start end" }
+    Question { title: "The sound is harsh and distorted", signs: "distorted distortion distorts harsh loud clipping clips overload rough", words: "noise red meters too" }
+    Question { title: "I hear a tick on every beat", signs: "tick ticking ticks beep click clicking", words: "metronome noise sound" }
+    Question { title: "The sound comes from the wrong speakers", signs: "speakers speaker headphones output wrong", words: "device bluetooth interface other hear" }
+    Question { title: "The song goes round and round", signs: "round repeats repeating stuck again", words: "loop loops jumps back start same part" }
+    Question { title: "A track gets louder or quieter by itself", signs: "louder quieter itself alone jumps", words: "volume level changes moves slider fader automation loud quiet" }
+    Question { title: "The microphone does not work", signs: "microphone mic", words: "permission allow input broken blocked record recording" }
+    Question { title: "My recording is silent", signs: "silent silence empty quiet flat", words: "recorded record take microphone mic voice nothing no sound" }
+    Question { title: "I hear my own voice late", signs: "late latency delay delayed lag", words: "singing sing microphone mic headphones myself recording" }
+    Question { title: "My recording lies too late in the song", signs: "late latency delay delayed early", words: "recorded record take timing time off beat behind microphone mic sync" }
+    Question { title: "I hear an echo or a howl when I record", signs: "echo howl howls howling feedback twice whistle", words: "recording microphone mic myself double speakers" }
+    Question { title: "I played something good but did not record it", signs: "forgot", words: "recording recorded lost save keep notes" }
+    Question { title: "My keyboard makes no sound", signs: "keyboard piano keys", words: "midi silent nothing play controller connect usb" }
+    Question { title: "The letter keys play notes", signs: "letters letter shortcuts shortcut", words: "keyboard keys typing computer instead stopped working" }
+    Question { title: "My plugin does not show", signs: "plugin plugins vst vst3 vst2", words: "missing find list companion see appear scan" }
+    Question { title: "A plugin in my song is silent", signs: "plugin plugins vst vst3", words: "missing silence no sound companion gone crashed" }
+    Question { title: "My song is gone", signs: "gone lost disappeared vanished deleted", words: "songs project missing where find open back" }
+    Question { title: "A track or a clip is gone", signs: "gone lost disappeared vanished deleted", words: "tracks clips missing hidden where find back" }
+    Question { title: "A clip is there but its recording is missing", signs: "missing gone lost", words: "file audio silent striped" }
+    Question { title: "I cannot change a track", signs: "locked lock stuck frozen", words: "edit move clips blocked impossible change" }
+    Question { title: "It says that my song is not saved", signs: "unsaved saved full space", words: "save saving storage disk browser tab" }
+    Question { title: "My song is quieter than other songs", signs: "quieter quiet soft softer weak", words: "export exported file loud loudness louder low volume mix" }
+    Question { title: "A part is missing in the exported file", signs: "missing incomplete short", words: "export track tracks instrument silent wav cut end" }
+    Question { title: "Clips do not stay where I drop them", signs: "snap snaps jumps jump", words: "move moves grid wrong place position drag clip" }
+    Question { title: "A recording does not fit the beat", signs: "beat tempo faster slower drifts sync", words: "loop loops speed time timing out off song" }
+    Question { title: "A line in a menu is grey", signs: "grey gray greyed grayed disabled", words: "button command use click cannot nothing happens" }
+]
+
+// Words that say nothing about what is wrong.
+priv const FILLERS: str = " a an and are as at be but by can cannot cant could did didnt do does doesnt dont for from get have how i im in is isnt it its me my not of on or please so that the there this to up was what when where whats why will with wont you "
+
+/// The words of `text` that can tell what is wrong, in small letters and without marks.
+pub fn telling_words(text: str) -> Vec<str> {
+    let plain = std.text.lower(text).replace("'", "").replace("’", "")
+    for mark in ["?", "!", ".", ",", ":", ";", "…", "\""] { plain = plain.replace(mark, " ") }
+    [w.clone() for w in plain.split(" ") if !w.is_empty() && !FILLERS.contains(" $w ")]
+}
+
+// How well a typed word fits one of these: 2 for the word itself, 1 for one that begins like it.
+priv fn word_fit(typed: str, among: str) -> u64 {
+    let best: u64 = 0
+    for w in among.split(" ") {
+        if w == typed { return 2 }
+        // "crack" for "crackles", and "recordings" for "recording".
+        if (typed.len() >= 4 && w.starts_with(typed)) || (w.len() >= 4 && typed.starts_with(w)) { best = 1 }
+    }
+    best
+}
+
+/// How well the typed words fit a question, 0 if they do not, and whether one of them names the fault itself.
+pub fn Question.fits(q: Question, typed: [str]) -> (u64, bool) {
+    let titles = std.text.lower(q.title)
+    let score: u64 = 0
+    let met: u64 = 0
+    let named = false
+    let every = true
+    for w in typed {
+        let sign = word_fit(w, q.signs)
+        let other = std.num.max(word_fit(w, titles), word_fit(w, q.words))
+        if sign == 0 && other == 0 { every = false; continue }
+        met += 1
+        if sign > 0 { score += 2 }
+        if sign == 2 { named = true }
+        score += std.num.max(sign, other)
+        // Of two questions with the same sign, the one that also has it in its title.
+        score += word_fit(w, titles)
+    }
+    // A long sentence may have words that nobody foresaw, but "Rename track" is not a question.
+    let enough = met * 2 > typed.len() || (met * 2 == typed.len() && (named || met > 1))
+    if met == 0 || !enough { return (0, false) }
+    (score, named && every)
+}
+
+/// The questions that fit the typed words, the best first, each with whether it names the fault itself.
+pub fn find_questions(text: str) -> Vec<(u64, bool)> {
+    let typed = telling_words(text)
+    let fitting: Vec<(u64, u64, bool)> = []
+    for at in 0..QUESTIONS.len() {
+        let (score, named) = QUESTIONS[at].fits(typed)
+        if score > 0 { fitting.push((score, at, named)) }
+    }
+    fitting.sort_by { a, b => b.0.cmp(a.0) }
+    [(at, named) for (_, at, named) in fitting]
+}

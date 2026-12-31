@@ -1649,6 +1649,9 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
   `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
+- The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
+  its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from
+  1, and with 0 where it was.
 
 ### Menus with groups
 

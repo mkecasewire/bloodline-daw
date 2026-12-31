@@ -1,4 +1,4 @@
-/// Every command in one table, and the search that finds commands, tracks, clips and files by typing (Ctrl+K).
+/// Every command in one table, and the search that finds commands, tracks, clips, files and answers of the guide by typing (Ctrl+K).
 namespace app
 
 /// A command. The search shows its name and shortcut, and runs its message as a menu or a key would.
@@ -35,7 +35,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Chords, Wheels
 
 /// What the search finds.
 @derive(Eq)
-pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str } }
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 } }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
@@ -735,6 +735,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             choose_track(mut m, id)
             m.show_track(id)
         }
+        .Question { at } => m.ask(SHOW_GUIDE, at.to_f64() + 1.0)
         .Clip { id } => if m.song.clip(id) is .Some(c) {
             let (track, start) = (c.track, c.start)
             m.show_lanes()
@@ -799,7 +800,8 @@ pub fn Model.show_track(mut m: Model, id: u32) {
 }
 
 /// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
-/// those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
+/// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, and the rest, each in
+/// the order of the table and the project. Other questions of the guide come last.
 pub fn Model.look_up(mut m: Model) {
     let raw = m.find.field.value.trim()
     let text = std.text.lower(raw)
@@ -815,9 +817,12 @@ pub fn Model.look_up(mut m: Model) {
         let rank = if name == text { 0 }
             else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
             else if whole.starts_with(text) { USED_KEPT + 1 }
-            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 2 }
-            else { USED_KEPT + 3 }
+            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 3 }
+            else { USED_KEPT + 4 }
         ranked.push((rank, move f))
+    }
+    for (at, named) in find_questions(raw) {
+        ranked.push((if named { USED_KEPT + 2 } else { USED_KEPT + 5 }, Found { target: .Question { at }, name: QUESTIONS[at].title.clone(), side: "Answer in the guide", why: "" }))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
     m.find.found.clear()
@@ -880,7 +885,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
             }
             v.stack("foot", ui.Box { h: px(28.0) }) { mut v =>
                 block(mut v, 0.0, 0.0, FIND_W, 1.0, rgb(SOFT_RULE))
-                write(mut v, "Type parts of words. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, "Type parts of words, or what is wrong. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
         }
     }

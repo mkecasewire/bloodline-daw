@@ -562,7 +562,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
-        .Guide => m.ask(136, 0.0)
+        .Guide => m.ask(SHOW_GUIDE, 0.0)
         .News { read } => m.on_news(read)
         .Explain { msg: asked } => m.on_explain(asked)
         .Idea { action } => on_idea(mut m, action)

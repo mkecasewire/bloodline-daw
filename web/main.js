@@ -330,12 +330,12 @@ document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 // Keep the news line available at startup. Only build the search index when it is used.
 let guideReady
-function openGuide(page) {
+function openGuide(page, heading) {
   guideReady ??= loadGuide().catch(error => {
     guideReady = null
     throw error
   })
-  return settle(guideReady.then(open => open(page)))
+  return settle(guideReady.then(open => open(page, heading)))
 }
 
 async function loadGuide() {
@@ -1918,7 +1918,7 @@ function perform(effect, argument) {
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
-    case EFFECT.guide: return openGuide()
+    case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
