@@ -2344,6 +2344,7 @@ pins it; an empty name lets go of it. All but the first two take the version id.
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
 Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
 host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
+The app keeps the `Session.ties` of the other version, so `Session.bring_back` connects the track to its returns and to the kept mixes again.
 Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
