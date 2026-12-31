@@ -167,6 +167,7 @@ export function createGuide(guide, surface, run, news) {
     const link = event.target.closest('a')
     if (!link || !link.getAttribute('href').startsWith('#guide-')) return
     event.preventDefault()
+    if (link.dataset.heading) return openGuide('words', Number(link.dataset.heading))
     read(articles.find(article => '#' + article.id === link.hash), link.dataset.match)
   })
   guide.querySelector('#guide-home').addEventListener('click', () => read(articles[0]))
@@ -187,7 +188,7 @@ export function createGuide(guide, surface, run, news) {
   })
 
   /** Opens the guide where it was, or at the page with this name and there at one of its headings, counted from 1. */
-  return function openGuide(page, heading) {
+  function openGuide(page, heading) {
     guide.hidden = false
     if (page) {
       const article = articles.find(article => article.id === 'guide-' + page)
@@ -201,4 +202,5 @@ export function createGuide(guide, surface, run, news) {
     index.open = false
     search.focus({ preventScroll: true })
   }
+  return openGuide
 }

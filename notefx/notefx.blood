@@ -112,8 +112,9 @@ pub struct Effect {
     /// The arpeggiator's last part of `ARP_EVERY`, and the clock when its fade began. NaN waits for the next step.
     priv part: f64 = std.f64.NAN
     priv faded: f64 = std.f64.NAN
-    /// For Human touch: beats in a millisecond, whether the song stands still, and the notes before.
+    /// Beats in a millisecond for Human touch and Ornaments.
     priv ms: f64 = 0.0
+    /// For Human touch: whether the song stands still, and the notes before.
     priv still: bool = false
     priv at: f64 = std.f64.NAN
     priv touch: Touch
@@ -127,6 +128,13 @@ pub struct Effect {
     song: Vec<(f64, u64)> = []
     song_at: u64 = 0
     harmony: u64 = 0
+    /// Kick-hit beats from another track for `BassPlayer` With the kick, and count of played bass steps for Octaves.
+    kicks: Vec<f64> = []
+    bass_played: u64 = 0
+    /// The notes of each ornament, what each key plays of one, and whether the keys of this frame get one from the switch.
+    shapes: Vec<Vec<(i32, f64)>> = []
+    decorations: Vec<Decoration> = []
+    decorates: bool = false
 }
 
 /// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
@@ -146,6 +154,8 @@ pub fn Effect.new(kind: Kind, rate: f64) -> Option<Effect> {
         down: Vec.filled(KEYS, false)
         strength: Vec.filled(KEYS, 0.0f64)
         touch: Touch {}
+        shapes: ornament_shapes(kind)
+        decorations: Vec.filled(if kind == .Ornaments { KEYS } else { 0 }, Decoration {})
     })
 }
 
@@ -166,14 +176,19 @@ pub fn Effect.set(mut e: Effect, param: u32, value: f64) -> bool {
 pub fn Effect.follow(mut e: Effect, all: [(u32, Vec<(f64, f64)>)]) -> bool {
     for (param, points) in all {
         let harmonies = param == SONG_HARMONY && catalog.hears_song(e.kind.code())
-        if (param.to_u64() >= e.table.len() && !harmonies) || points.is_empty() || (harmonies && !valid_harmony(points)) { return false }
+        let kick_course = param == SONG_KICK && e.kind == .BassPlayer
+        if (param.to_u64() >= e.table.len() && !harmonies && !kick_course) || points.is_empty() || (harmonies && !valid_harmony(points)) { return false }
         for i in 0..points.len() {
             if !points[i].0.is_finite() || !points[i].1.is_finite() || (i > 0 && points[i].0 < points[i - 1].0) { return false }
         }
     }
     e.song.clear()
-    for (param, points) in all { if param == SONG_HARMONY { e.song = [(beat, value.to_u64()) for (beat, value) in points] } }
-    e.courses = [Course { param, points: points.clone() } for (param, points) in all if param != SONG_HARMONY]
+    e.kicks.clear()
+    for (param, points) in all {
+        if param == SONG_HARMONY { e.song = [(beat, value.to_u64()) for (beat, value) in points] }
+        if param == SONG_KICK { e.kicks = [beat for (beat, value) in points if value > 0.0] }
+    }
+    e.courses = [Course { param, points: points.clone() } for (param, points) in all if param != SONG_HARMONY && param != SONG_KICK]
     true
 }
 
@@ -251,12 +266,14 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
 
     e.speed = time.bpm / 60.0 / e.rate
     e.origin = time.beat - e.clock
+    let previous = e.ms
     e.ms = (if time.pace > 0.0 { time.pace } else { time.bpm }) / 60_000.0
+    if e.kind == .Ornaments && previous > 0.0 && previous != e.ms { e.retime_ornaments(previous) }
     e.still = time.beat == e.at
     e.at = time.beat
     let jumped = false
-    // Held keys that follow the chords go on through a stop.
-    if e.ending || (e.playing && !time.playing && e.kind != .FollowChords) {
+    // Held keys that follow the chords or have ornaments go on through a stop.
+    if e.ending || (e.playing && !time.playing && e.kind != .FollowChords && e.kind != .Ornaments) {
         // A stop ends what `Pass` and `Hold` hold and the voices of a canon, but not the keys that are down.
         if (e.kind == .Pass || e.kind == .Canon || e.kind == .Hold) && !e.ending { e.let_go() } else { e.end_all(0); e.forget_keys() }
         e.begin_again()
@@ -295,6 +312,7 @@ priv fn Effect.begin_again(mut e: Effect) {
     if e.kind == .Human { e.touch = Touch {} }
     e.line = CanonLine {}
     if e.kind == .Smooth { e.smooth_begin() }
+    e.bass_played = 0
 }
 
 // Goes through the block in order of time. On one frame, notes end first, then come the
@@ -326,7 +344,9 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
         now = std.num.min(std.num.min(std.num.min(end_at, key_at), std.num.min(start_at, step_at)), change_at)
         if now >= frames { return }
         if end_at == now {
+            let v = e.voices[ends]
             e.stop_voice(ends, now)
+            if e.kind == .Ornaments { e.next_piece(ends, v) }
         } else if change_at == now && !(key_at == now && !input[next].on) {
             // After the keys that go up and before those that go down.
             e.pass_harmony(now)
@@ -334,6 +354,7 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
             next = e.pass_keys(input, next)
         } else if key_at == now {
             if e.kind == .Human { next = e.touch_keys(input, next); continue }
+            if e.kind == .Ornaments { next = e.ornament_keys(input, next); continue }
             if e.kind == .Smooth { next = e.smooth_keys(input, next); continue }
             if e.kind == .Rhythm {
                 next = e.rhythm_keys(input, next)
@@ -425,7 +446,7 @@ fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
 
 // Keys
 
-priv fn Effect.press(mut e: Effect, x: Event) {
+fn Effect.press(mut e: Effect, x: Event) {
     if e.keeps_keys() {
         e.hold_key(x)
         return
@@ -485,6 +506,8 @@ priv fn Effect.press(mut e: Effect, x: Event) {
         .FollowChords => e.press_fitting(v, x.frame)
         .Canon => e.press_canon(v, x.frame)
         .Hold => e.press_hold(v, x.frame)
+        .BassPlayer => e.press_bass(v, x.frame)
+        .Ornaments => e.press_ornament(v, x.frame)
     }
 }
 
@@ -548,6 +571,7 @@ fn Effect.release(mut e: Effect, pitch: u32, frame: u64) {
     }
     if e.kind == .Human { e.touch_end(pitch, frame); return }
     if e.kind == .Hold { e.release_hold(pitch, frame); return }
+    if e.kind == .BassPlayer { e.release_bass(pitch, frame); return }
     let time = e.clock + frame.to_f64() * e.speed
     if e.kind == .Canon { e.lift_canon(pitch, time) }
     for i in 0..VOICES {
@@ -613,6 +637,7 @@ priv fn Effect.groove(e: Effect) -> f64 {
 priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
     if e.kind == .Pattern { return e.pattern_time(step) }
     if e.kind == .Rhythm { return e.rhythm_time(step) }
+    if e.kind == .BassPlayer { return e.bass_time(step) }
     let odd = step - 2.0 * std.f64.floor(step / 2.0)
     let beat = (step + odd * e.value(ARP_SWING)) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
     let unit = e.groove()
@@ -627,6 +652,7 @@ priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
 priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
     if e.kind == .Pattern { return e.first_pattern_step(frame) }
     if e.kind == .Rhythm { return e.first_rhythm_step(frame) }
+    if e.kind == .BassPlayer { return e.first_bass_step(frame) }
     if e.kind != .Arpeggiator { return 0.0 }
     let from = e.clock + frame.to_f64() * e.speed - ROUNDING
     // The groove makes a step up to a third of its note later.
@@ -638,6 +664,7 @@ priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
 priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
     if e.kind == .Pattern { e.play_pattern(step, frame); return }
     if e.kind == .Rhythm { e.play_rhythm(step, frame); return }
+    if e.kind == .BassPlayer { e.play_bass(step, frame); return }
     let start = e.step_time(step)
     e.end_all(frame)
     if !e.courses.is_empty() {

@@ -69,7 +69,7 @@ pub fn Model.on_steps(mut m: Model, msg: StepMsg) {
 priv fn steps_text(n: u64) -> str { if n == 1 { "1 step" } else { "$n steps" } }
 
 priv fn Model.list_steps(mut m: Model) {
-    m.undo_steps.list = m.song.steps()
+    m.undo_steps.list = [session.Step { name: m.prefs.notes.step(x.name), place: x.place } for x in m.song.steps()]
     m.undo_steps.done = m.song.step_counts().0
     m.undo_steps.rev = m.song.revision()
 }
@@ -100,7 +100,8 @@ priv fn Model.name_step(mut m: Model) {
 /// "Undo: move 3 clips", or `word` alone when there is no such step.
 pub fn Model.step_text(m: Model, word: str, undo: bool) -> str {
     let .Some(step) = m.song.next_step(undo) else { return word.clone() }
-    "$word: ${std.text.lower(step.name[0..1])}${step.name[1..]}"
+    let name = m.prefs.notes.step(step.name)
+    "$word: ${std.text.lower(name[0..1])}${name[1..]}"
 }
 
 /// What the status bar says while the pointer is on Undo or Redo.

@@ -4,6 +4,8 @@ import { connectCompanion } from './companion.js'
 const HEAD = 48, BLOCK = 128
 const channels = count => Array.from({ length: count }, () => new Float32Array(BLOCK))
 const packetFrames = buffer => buffer * Math.ceil(BLOCK / buffer)
+// While the engine starts, no block can be answered. The companion tells of these up to a second later, and they say nothing about the margin.
+const START_MS = 1500
 const list = numbers => numbers.join(',') || '-'
 
 // Two late answers in ten seconds buy one buffer more for the rest of this run.
@@ -97,7 +99,7 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
 }
 
 const processors = new Map()
-let nextPort, page, render, preview, ended = false
+let nextPort, page, render, preview, ended = false, settled = Infinity
 
 function gone(error) {
   if (ended) return
@@ -121,7 +123,7 @@ async function start({ key, url, id, rate, buffer, inputs, outputs, beside }) {
     if (event.event !== 'driver') return
     if (event.gone) return gone(Error(event.why || 'The driver stopped.'))
     if (event.reset) return postMessage({ type: 'reset' })
-    if (margin && event.late > 0) {
+    if (margin && event.late > 0 && performance.now() > settled) {
       const frames = margin.late(event.late, performance.now())
       if (frames) page.driver(`margin ${frames}`).catch(gone)
       postMessage({ type: 'late', late: event.late, margin: margin.frames })
@@ -156,6 +158,7 @@ if (typeof postMessage === 'function' && typeof document === 'undefined') global
       nextPort = data.port
       const Processor = processors.get(data.name)
       render.node(data.name, new Processor(data.options))
+      settled = performance.now() + START_MS
     } catch (error) {
       postMessage({ type: 'error', name: data.name, why: error.message })
     }

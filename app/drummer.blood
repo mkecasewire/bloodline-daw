@@ -318,7 +318,7 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
     let chosen = chosen_bars(m)
     placed(mut v, "where", 90.0, 97.0) { mut v => v.row("row", ui.Box { h: px(20.0), gap: 4.0 }) { mut v =>
         drummer_option(mut v, 0, "Drums for the whole song", "Whole song", chosen.is_none(), 84.0, .Chosen { on: false })
-        let text = if chosen is .Some((a, b)) { "Bars ${a + 1} to $b" } else { "Selected bars" }
+        let text = if chosen is .Some((a, b)) { "Bars ${m.bars().number(a)} to ${m.bars().number(b - 1)}" } else { "Selected bars" }
         drummer_option(mut v, 1, "Drums for the selected bars", text, chosen.is_some(), 120.0, .Chosen { on: true })
     } }
     for k in 0..shown { drummer_part(mut v, rows[top + k], top + k, DRUMMER_TABLE + k.to_f64() * DRUMMER_ROW) }

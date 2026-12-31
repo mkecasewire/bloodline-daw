@@ -1,0 +1,16 @@
+namespace app
+
+test "Ctrl+K opens three definitions at their headings and keeps a command first for a bare word" {
+    let r = Rig.new()
+    for (query, title) in [("what is a bus", "Bus"), ("What is LUFS?", "LUFS"), ("What's a sample rate?", "Sample rate")] {
+        r.find(query)
+        assert r.m.find.found[0].name == title
+        let .Definition { at } = r.m.find.found[0].target.clone() else { assert false; return }
+        assert GUIDE_WORDS[at] == title
+        r.key(0, 13.0)
+        assert r.m.effects[0] == (SHOW_GUIDE, -1.0 - at.to_f64())
+        r.m.effects.clear()
+    }
+    r.find("metronome")
+    assert r.m.find.found[0].target is .Command { .. } && r.m.find.found[1].target is .Definition { .. }
+}

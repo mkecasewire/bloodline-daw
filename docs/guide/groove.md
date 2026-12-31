@@ -4,22 +4,22 @@
 
 ## Swing, or the feel of another clip
 
-1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), right-click one
+1. Select one or several note [clips](words.md#clip), or the clips of a [loop](words.md#loop) that you [cut at its hits](arrangement.md), right-click one
    and choose **Time › Groove…**. **Ctrl+K** finds it too.
-2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
+2. Pick a ready [groove](words.md#groove). Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
    and which are louder. A recording must have hits, as drums do.
 3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
    louder or quieter they get, and **Chance** adds small differences. Double-click a slider to reset it.
 4. **Use groove** keeps it, as one step to undo. **Cancel** or **Esc** leaves everything as it was.
 
-**1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
+**1/8** and **1/16** choose how finely the groove divides a [bar](words.md#bar). Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
 
 A recording that [follows the tempo](time.md) needs no cuts. Select it alone and choose **Time › Groove…**. Between the steps it is
 stretched a little, so you hear it only after **Use groove**. **Timing** and **Chance** work as for notes, and its loudness stays. A
 second groove adds to the first one, so undo that before you try another.
 
-To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
+To [swing](words.md#swing) only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
 many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
 
 For the clips of a drum machine, the panel can also change one drum alone, for example the hi-hat over a straight kick. **+** and
@@ -33,7 +33,7 @@ travel with the file. Use **Save file** to keep a copy before clearing the brows
 ## Thirty more grooves
 
 The numbers repeat from the beginning of each bar. Read them left to right. A minus sign means early,
-a positive shift means late, in thousandths of a beat at full **Timing**. A larger strength means a louder hit at full
+a positive shift means late, in thousandths of a [beat](words.md#beat) at full **Timing**. A larger strength means a louder hit at full
 **Strength**. The first five use eighths and the others use sixteenths. Changing the division scales the shifts with it.
 
 | Groove | Shift, then strength (%) |

@@ -11,12 +11,15 @@ pub struct Video {
     pub size: f64
     /// The beat where its first picture stands.
     pub start: f64
+    /// The time that is shown at the beginning of the song, in seconds of timecode, if that is not 0.
+    @std.Json(omit_empty)
+    pub clock: Option<f64> = .None
 }
 
 /// Gives the song a video, in place of the one it has. False, changing nothing, for a blank name or a place off the timeline.
 pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bool {
     let .Some(clean) = clean_name(name) else { return false }
-    let v = Video { name: clean, size, start }
+    let v = Video { name: clean, size, start, clock: if s.p.video is .Some(x) { x.clock } else { .None } }
     if !valid_video(v) { return false }
     let before = s.p.clone()
     s.p.video = .Some(move v)
@@ -27,6 +30,17 @@ pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bo
 pub fn Session.move_video(mut s: Session, start: f64) -> bool {
     let .Some(v) = s.p.video.clone() else { return false }
     s.set_video(v.name, v.size, start)
+}
+
+/// Has the time that is shown for the video begin elsewhere, such as at 36000 for 10:00:00:00. False without a video, and for a time
+/// that no day has.
+pub fn Session.set_video_clock(mut s: Session, seconds: f64) -> bool {
+    let .Some(v) = s.p.video.clone() else { return false }
+    v.clock = if seconds == 0.0 { .None } else { .Some(seconds) }
+    if !valid_video(v) { return false }
+    let before = s.p.clone()
+    s.p.video = .Some(move v)
+    finish(mut s, move before)
 }
 
 /// Takes the video out of the song.
@@ -48,7 +62,7 @@ pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
     made
 }
 
-priv fn valid_video(v: Video) -> bool { valid_name(v.name) && within(v.size, 0.0, MAX_VIDEO_BYTES) && within(v.start, 0.0, MAX_BEATS) }
+priv fn valid_video(v: Video) -> bool { valid_name(v.name) && within(v.size, 0.0, MAX_VIDEO_BYTES) && within(v.start, 0.0, MAX_BEATS) && within(v.clock ?? 0.0, 0.0, 86399.999) }
 
 // Moves it along with `ripple`. False if it would leave the timeline.
 priv fn ripple_video(mut p: Project, edit: Ripple, from: f64, to: f64) -> bool {
