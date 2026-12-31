@@ -1027,12 +1027,14 @@ const film = createFilm({
   enqueue,
   async importSound(name, sample, place) {
     const id = await importSample(name, sample)
+    const like = await storedTwin(id, sample)
     if (!place(id)) {
       ui.exports.app_import_cancel(ui.handle, id)
       throw Error('There is no room for the sound of the video in the project')
     }
-    await store.putSample(id, sample)
+    const shared = await store.putSample(id, sample, like)
     ui.wake()
+    return shared
   },
   report: show,
   status,
@@ -2823,7 +2825,7 @@ async function tellSpace(note = '') {
   ui.wake()
 }
 
-/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3 or 4. */
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3, 4 or 6. */
 async function makeRoom(argument) {
   const [id, what] = [Math.floor(argument / 8), argument % 8]
   try {
@@ -2837,8 +2839,8 @@ async function makeRoom(argument) {
         // The recordings go together with the song that does not name them any more.
         if (!(await saveNow(true))) throw Error('The song could not be saved, so its unused files still take space.')
       })
-    } else await store.makeRoom(id, what === 3 ? 'versions' : 'stretched')
-    await tellSpace((after) => `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
+    } else await store.makeRoom(id, { 3: 'versions', 4: 'stretched', 6: 'doubles' }[what])
+    await tellSpace((after) => what === 6 && after >= before ? 'No two of these recordings are the same.' : `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
   } catch (error) {
     await tellSpace(error?.name === 'QuotaExceededError' ? 'There is no space left even for this. Nothing was deleted. Delete a song, or free space on your disk.' : error.message)
   }
@@ -3076,10 +3078,18 @@ const media = connectFolders({
   },
 })
 
+/** The id of a recording of the song that is stored with the same sound as the new one, or undefined. The app knows which look the same. */
+async function storedTwin(id, sample) {
+  for (let other = 0; (other = ui.exports.app_sampled_twin(ui.handle, id, other)); ) {
+    if (await store.isSame(other, sample)) return other
+  }
+}
+
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
-async function importFile({ file, tags, sample }, point, previous, signal) {
+async function importFile({ file, tags, sample }, point, previous, signal, onShared = () => {}) {
   const { exports, handle } = ui
   let id = previous
+  let like
   if (!id) {
     const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
     const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
@@ -3087,12 +3097,13 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
     if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
+    like = await storedTwin(id, sample)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
     throw Error('there is no room for it in the project')
   }
-  if (!previous) await store.putSample(id, sample)
+  if (!previous && await store.putSample(id, sample, like)) onShared()
   ui.wake()
   return id
 }

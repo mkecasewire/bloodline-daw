@@ -2165,13 +2165,18 @@ its audio. Nothing in the app opens it: it is there for a repair.
 ### Space
 
 Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, and a song times 8 plus 2 removes the
-unused files of the open song, plus 3 deletes the versions without a name of any song, and plus 4 its stretched audio. The
+unused files of the open song, plus 3 deletes the versions without a name of any song, plus 4 its stretched audio, and plus 6 joins its doubles. The
 host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
-unused, stretched, versions, shared, unnamed }] }` in bytes, the largest song first.
+unused, stretched, versions, shared, unnamed, alike }] }` in bytes, the largest song first. `alike` counts recordings that are
+as long as another of the song.
 
 `store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound
 that several songs use is in the `shared` of the list, once, and for information in that of each song. `project` and `versions`
 have the JSON too, and `other` what no song has: a recording that was cut off and the copy from before several songs.
+
+The same sound under two ids is stored once: both links have one key. The app still has two recordings, so undo, names, unused files and
+sending know nothing of it. For a file that comes in, `app_sampled_twin` names those that look the same, `store.isSame` compares the bits and
+`putSample` links. Sounds whose files say another recording time stay apart. Joining doubles compares a SHA-256 of each sound that is as long as another.
 
 What is deleted, and what never is:
 
