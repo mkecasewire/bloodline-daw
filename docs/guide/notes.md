@@ -342,7 +342,7 @@ shown, because they can be right. Choose **Is meant so** for those, and they sta
 1. Trim the recording to the part you want. Right-click that audio clip and choose
    **Notes › Turn into notes…**.
 2. Keep **On the grid** off to preserve the timing. Turn it on to move the starts
-   of notes to the arrangement grid. If the grid is off, this uses sixteenth notes.
+   of notes to the arrangement grid. If the grid is off or **Adaptive**, this uses sixteenth notes.
 3. Choose **Melody** for a single voice or instrument, or **Drums** for a beat.
    Click **Stop** to cancel while Bloodline listens.
 

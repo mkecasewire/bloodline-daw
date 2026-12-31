@@ -53,7 +53,7 @@ track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove**
 
 A better snare, a voice cleaned in another program or a new mix of the band can take the place of a recording in the whole song at once.
 Click it in **Project audio** and choose **Replace…** below the list, or right-click it. For a selected clip, use
-**Sound › Replace everywhere…** in its menu, and for the recordings of an instrument with zones, **Replace…** in its zone panel.
+[Replace a recording everywhere…](app), and for the recordings of an instrument with zones, **Replace…** in its zone panel.
 
 - Choose a file, or click another recording of the song. All clips, cells of the launcher, samplers, drum pads with their layers, zones
   and rooms that play the old one get it, and so do settings that wait in **B** or in a kept mix.

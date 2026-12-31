@@ -185,6 +185,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
   long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
+- **Give the headphones their own outputs of an ASIO interface.** Choose another pair of the driver for the click and what you mark **Listen
+  first**, exactly in time with Main. [Second output…](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
@@ -1220,6 +1222,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
   at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
+  shortcuts](shortcuts.md).
+- **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
+  undo takes back all of it, and five are there to start with. [My chains…](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or
   REAPER, and see first what changes. [Preferences: Keyboard](app) See [Keyboard and mouse shortcuts](shortcuts.md).

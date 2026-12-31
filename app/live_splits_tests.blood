@@ -20,7 +20,7 @@ priv fn split_set(devices: str, envelopes: str) -> ableton.Set {
 }
 
 // Kinds and branches on the first track.
-priv fn chain_rows(x: LiveDevices) -> Vec<(u32, u32)> { [(d.kind, d.branch) for d in x.effects] }
+priv fn split_rows(x: LiveDevices) -> Vec<(u32, u32)> { [(d.kind, d.branch) for d in x.effects] }
 
 priv fn branch_settings(d: session.Device, branch: u64) -> Vec<f64> {
     [std.f64.round(d.params[catalog.split_param_of(branch, k)] * 100.0) / 100.0 for k in 0..catalog.SPLIT_EACH]
@@ -32,7 +32,7 @@ test "a rack with a clean and a distorted chain becomes a Split with both levels
     assert set.tracks.len() == 1 && set.groups.is_empty() && set.returns.is_empty()
     assert told(set.changed, "became a Split: an effect rack on Keys.")
     let x = live_devices_of(set, [])
-    assert chain_rows(x) == [(catalog.COMPRESSOR, 0u32), (catalog.SPLIT, 0), (catalog.SATURATOR, 2), (catalog.LIMITER, 2), (catalog.REVERB, 0)]
+    assert split_rows(x) == [(catalog.COMPRESSOR, 0u32), (catalog.SPLIT, 0), (catalog.SATURATOR, 2), (catalog.LIMITER, 2), (catalog.REVERB, 0)]
     let d = x.effects[1].clone()
     assert d.on && d.params[catalog.SPLIT_BY] == catalog.BY_COPY && catalog.split_branches(d.params) == 2
     assert branch_settings(d, 0) == [-6.02, -50.0, 0.0, 0.0] && branch_settings(d, 1) == [-12.04, 25.0, 1.0, 0.0]
@@ -83,7 +83,7 @@ test "racks that do not fit come in as before, and the list says why" {
         old.unpack_racks(256)
         assert told(set.changed, "(${why})") && !told(set.changed, "became a Split")
         assert set.tracks.len() == old.tracks.len() && set.tracks.len() > 1 && set.groups.len() == 1
-        for i in 0..set.tracks.len() { assert chain_rows(live_devices(set, set.tracks[i].strip, [], [])) == chain_rows(live_devices(old, old.tracks[i].strip, [], [])) }
+        for i in 0..set.tracks.len() { assert split_rows(live_devices(set, set.tracks[i].strip, [], [])) == split_rows(live_devices(old, old.tracks[i].strip, [], [])) }
     }
     // The inner one still fits.
     let nested = split_set(several([one.clone(), plain_xml(several([one.clone(), one.clone()]))]), "")
@@ -100,7 +100,7 @@ test "a rack inside one chain leaves room for effects after the wrapper" {
 
     let full = split_set("$wrapper${device_xml("Limiter", [], "")}", "")
     assert told(full.changed, "more than 16 effects in a row") && full.groups.len() == 1
-    assert chain_rows(live_devices(full, full.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+    assert split_rows(live_devices(full, full.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
 }
 
 test "a muted sibling in an inner rack does not cost the strip its trailing limiter" {
@@ -110,5 +110,5 @@ test "a muted sibling in an inner rack does not cost the strip its trailing limi
     let outer = several([plain_xml(""), plain_xml(inner)])
     let set = split_set("$outer${device_xml("Limiter", [], "")}", "")
     assert told(set.changed, "more than 16 effects in a row") && set.groups.len() == 1
-    assert chain_rows(live_devices(set, set.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+    assert split_rows(live_devices(set, set.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
 }

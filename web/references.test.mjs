@@ -91,7 +91,7 @@ function withExports({ random, tempo } = {}) {
     show: (state) => states.push(state),
     monitor: (settings) => sent.push(settings),
   })
-  return { library, states, sent }
+  return { library, states, sent, add: (row) => { rows = [row, ...rows] } }
 }
 
 test('exports of the open song come after the own songs, switch with one key and can be removed', async () => {
@@ -106,6 +106,17 @@ test('exports of the open song come after the own songs, switch with one key and
   assert.deepEqual([states.at(-1).names.length, states.at(-1).exports, sent.at(-1)], [2, 1, null])
   library.reset()
   assert.equal(states.at(-1).exports, 0)
+})
+
+test('the list after a blind test has what was exported since', async () => {
+  const { library, states, add } = withExports()
+  await library.perform(0)
+  await library.perform(21)
+  await library.perform(40)
+  for (let i = 0; i < 5; i++) await library.perform(43)
+  add({ id: 'newest', name: 'Song', date: 3e12, file: 'newest' })
+  await library.perform(45)
+  assert.deepEqual([states.at(-1).blind, states.at(-1).exports, states.at(-1).names.length], [undefined, 3, 4])
 })
 
 test('an export made at another tempo is marked, and one of which that is not known is not', async () => {

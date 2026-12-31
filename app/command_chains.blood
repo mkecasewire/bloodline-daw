@@ -1,0 +1,726 @@
+/// Chains: several commands under one name, run in order as one undo step. The page "My chains" in Preferences › Keyboard makes
+/// them, and "Take the next steps" writes down what a person does.
+namespace app;
+
+pub struct Chain { pub name: str, pub steps: Vec<str> }
+
+/// What the page, the status bar and the commands ask for.
+pub enum ChainsMsg {
+    Open
+    /// Back to the list of keys.
+    Close
+    Run { name: str }
+    /// Begins or ends writing down what is done.
+    Take
+    /// An entry of a menu, by the name of its command, while that is written down.
+    Taken { name: str }
+    New
+    Change { at: u64 }
+    Keys { at: u64 }
+    Delete { at: u64 }
+    PutBack
+    Name { change: ui.FieldChange }
+    Find { change: ui.FieldChange }
+    Add { name: str }
+    Out { at: u64 }
+    Step { at: u64, up: bool }
+    /// Drags a step; `y` counts from its upper edge.
+    Drag { at: u64, y: f64, phase: Phase }
+    Turn { down: bool }
+    Keep
+    Leave
+}
+
+// A chain that is being made or changed.
+priv struct ChainDraft {
+    /// Its place in the list, or none for a new one.
+    at: Option<u64> = .None
+    name: ui.TextField = ui.TextField {}
+    find: ui.TextField = ui.TextField {}
+    steps: Vec<str> = []
+    picked: u64 = 0
+    top: u64 = 0
+    /// The step that is dragged, and the gap where it would go.
+    held: Option<(u64, u64)> = .None
+}
+
+// A chain on its way.
+priv struct ChainRun {
+    name: str
+    steps: Vec<str>
+    /// How many steps were begun.
+    at: u64 = 0
+    /// Where the undo history stood before it.
+    mark: u64
+    /// The song when the last step was begun, if that goes on by itself and has to change it.
+    waits: Option<u64> = .None
+}
+
+// Something that a person did while it is written down: a command, or the name of an undo step that no command makes.
+priv struct TakenStep { name: str, repeats: bool, changed: bool }
+
+pub struct Chains {
+    pub list: Vec<Chain> = ready_command_chains()
+    /// Whether a person changed the list. Until then it is not kept.
+    own: bool = false
+    pub open: bool = false
+    draft: Option<ChainDraft> = .None
+    top: u64 = 0
+    note: str = ""
+    gone: Option<(u64, Chain, str)> = .None
+    run: Option<ChainRun> = .None
+    /// A step is being done now, so what happens is the chain's own.
+    running: bool = false
+    pub taking: bool = false
+    taken: Vec<TakenStep> = []
+    /// The state of the song that `taken` leads to, and whether the message under way is a command that stands there.
+    rev: u64 = 0
+    credited: bool = false
+    /// Whether a chain was waiting already when the message under way came. Only then is a change a person's and not the chain's.
+    waited: bool = false
+    /// The chains of a file of keys, until its keys are taken.
+    pub offered: Option<Vec<Chain>> = .None
+}
+
+priv const CHAIN_MARK: str = "Chain: "
+priv const CHAIN_STEPS: u64 = 32
+priv const CHAINS_KEPT: u64 = 50
+// Of all steps, with those of the chains inside.
+priv const CHAIN_LONGEST: u64 = 256
+priv const CHAIN_NAME: u64 = 60
+// The host keeps the chains with the keys, in a text of at most 65536 bytes.
+priv const CHAIN_TEXT: u64 = 40000
+// These act on what was done or found before, which a chain does not know.
+priv const NO_STEPS: [str; 6] = ["Undo", "Redo", "Undo steps…", "Find a command, track, clip or audio file", "My chains…", "Take the next steps as a chain"]
+// These leave the song or wait for a person, though their names do not say so with "…".
+priv const LAST_ONLY: [str; 12] = [
+    "Open file", "New project", "Load the demo song", "Import audio", "Import MIDI", "Record or stop recording", "Record an idea", "Launcher: Record into the cell"
+    "Type the tempo", "Rename track", "Rename clip", "Rename the project"
+]
+priv const CHAIN_X: f64 = 148.0
+priv const CHAIN_FIND_X: f64 = 396.0
+priv const CHAIN_ROW_H: f64 = 25.0
+priv const CHAIN_STEP_W: f64 = 206.0
+
+/// Those that are there at first. All of their commands exist; see the tests.
+fn ready_command_chains() -> Vec<Chain> { [
+    Chain { name: "Tidy a take", steps: ["Edit audio: Remove silence at the ends", "Edit audio: Remove offset", "Edit audio: Normalise…"] }
+    Chain { name: "Get ready to export", steps: ["Clear solo on all tracks", "Show all tracks", "Reset the peaks of the mixer", "Export song or tracks as WAV…"] }
+    Chain { name: "Keep a silent copy of the track", steps: ["Duplicate track", "Mute track on or off"] }
+    Chain { name: "Put the notes on the grid", steps: ["Edit notes", "Quantise notes", "Show velocity under the notes"] }
+    Chain { name: "Loop the selection and listen", steps: ["Loop selection", "Move the start marker to the selection", "Zoom to the selection", "Play or stop"] }
+] }
+
+/// The chains as commands.
+fn chain_commands(m: Model) -> Vec<Command> {
+    let all: Vec<Command> = []
+    for c in m.chains.list { all.push(Command { name: "$CHAIN_MARK${c.name}", msg: .Chains { msg: .Run { name: c.name.clone() } }, words: "macro" }) }
+    all
+}
+
+priv fn chain_of(list: [Chain], command: str) -> Option<u64> {
+    if !command.starts_with(CHAIN_MARK) { return .None }
+    list.find_index({ c => c.name == command[CHAIN_MARK.len()..command.len()] })
+}
+
+// Adds the steps of a chain with those of the chains inside. False if one holds itself or it gets too long.
+priv fn lay_out(list: [Chain], name: str, steps: [str], within: Vec<str>, mut out: Vec<str>) -> bool {
+    if within.contains(name) { return false }
+    let inside = within.clone()
+    inside.push(name.clone())
+    for x in steps {
+        if chain_of(list, x) is .Some(i) {
+            if !lay_out(list, list[i].name, list[i].steps, inside, mut out) { return false }
+        } else {
+            if out.len() >= CHAIN_LONGEST { return false }
+            out.push(x.clone())
+        }
+    }
+    true
+}
+
+priv fn no_room() -> str { "There is room for $CHAINS_KEPT chains. Delete one first." }
+
+priv fn only_last(name: str) -> bool { name.ends_with("…") || LAST_ONLY[0..].any({ x => x == name }) }
+
+// Running
+
+/// Whether a chain waits and can go on now, so that the next frame should come at once.
+pub fn Model.chain_ready(m: Model) -> bool { m.chains.run.is_some() && !m.chain_waits() }
+
+// Work that goes on after its command: edits of a recording, frozen or bounced audio, stretching, and sounds on their way.
+priv fn Model.works_on_song(m: Model) -> bool {
+    m.tool.at_once && m.tool.clip != 0 && (m.tool.applying || m.tool.progress >= 0.0) || m.render.is_some()
+}
+
+priv fn Model.chain_waits(m: Model) -> bool {
+    m.works_on_song() || m.stretching > 0 || !m.builtin.wishes.is_empty() || !m.builtin.phrases.wishes.is_empty() || !m.effects.is_empty() || m.drag.is_some() || !(m.menu is .None)
+}
+
+priv fn Model.start_chain(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let .Some(at) = m.chains.list.find_index({ c => c.name == name }) else { return cmds }
+    if m.chains.run is .Some(r) { m.notice = "“${r.name}” is still at work. Escape stops it."; return cmds }
+    if m.taking() { m.notice = stop_first("run a chain"); return cmds }
+    let steps: Vec<str> = []
+    if !lay_out(m.chains.list, name, m.chains.list[at].steps, [], mut steps) { m.notice = "“$name” holds itself or has more than $CHAIN_LONGEST steps, so it cannot run."; return cmds }
+    m.menu = .None
+    m.settle_moves()
+    if m.song.in_gesture() { m.song.commit() }
+    m.chains.run = .Some(ChainRun { name: name.clone(), steps, mark: m.song.history_mark() })
+    m.run_chain(move cmds)
+}
+
+// Does steps until one goes on by itself, one cannot be done or all are done.
+priv fn Model.run_chain(mut m: Model, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    loop {
+        let .Some(r) = std.mem.replace(mut m.chains.run, .None) else { return cmds }
+        m.join_chain(r)
+        if r.waits == .Some(m.song.revision()) { m.stop_chain(r, r.at, if m.notice.is_empty() { "It could not be finished." } else { m.notice.clone() }); return cmds }
+        if r.at >= r.steps.len() {
+            if m.notice.is_empty() && m.menu is .None && m.edit.is_none() { m.notice = "${r.name}: done." }
+            return cmds
+        }
+        let name = r.steps[r.at].clone()
+        r.at += 1
+        if m.taking() { m.stop_chain(r, r.at, stop_first("go on")); return cmds }
+        let all = commands(m)
+        let .Some(i) = all.find_index({ c => c.name == name }) else { m.stop_chain(r, r.at, "This command is not here now. It may need something open, or have another name in this version."); return cmds }
+        let why = missing(m, all[i].needs)
+        if !why.is_empty() { m.stop_chain(r, r.at, why); return cmds }
+        let more = r.at < r.steps.len()
+        m.chains.running = true
+        let (_, after) = run_command(mut m, name, move cmds)
+        cmds = move after
+        m.chains.running = false
+        let asks = !(m.menu is .None) || m.edit.is_some()
+        r.waits = if m.works_on_song() { .Some(m.song.revision()) } else { .None }
+        if asks && more { m.join_chain(r); m.stop_chain(r, r.at, "It waits for you."); return cmds }
+        if asks { m.join_chain(r); return cmds }
+        m.chains.run = .Some(move r)
+        if m.chain_waits() { m.stale = true; return cmds }
+    }
+}
+
+// Makes one undo step of what was done so far. What is only tried is the panel's.
+priv fn Model.join_chain(mut m: Model, r: ChainRun) {
+    if m.song.in_trial() || m.song.practising() { return }
+    if m.song.in_gesture() { m.song.commit() }
+    m.song.join_steps(r.mark, r.name)
+}
+
+priv fn Model.stop_chain(mut m: Model, r: ChainRun, at: u64, why: str) {
+    m.notice = "“${r.name}” stopped at step $at of ${r.steps.len()}, ${r.steps[at - 1]}: $why"
+    m.stale = true
+}
+
+/// Goes on with a chain whose work has ended. Called for every frame.
+pub fn Model.tick_chain(mut m: Model) {
+    if !m.chain_ready() { return }
+    let after = m.run_chain(ui.Cmds.new<Msg>())
+    // No message is under way that could move the focus, so the next one does.
+    while after.pop() is .Some(x) { if x is .Focus { key } { m.access.focus = .Some(key); break } }
+    m.stale = true
+}
+
+/// Before a message. True if it only had to stop a chain.
+fn Model.chain_hears(mut m: Model, msg: Msg) -> bool {
+    if m.chains.running { return false }
+    if msg is .Escape && m.menu is .None && std.mem.replace(mut m.chains.run, .None) is .Some(r) { m.stop_chain(r, r.at, "You stopped it."); return true }
+    m.chains.waited = m.chains.run.is_some()
+    if !m.song.in_gesture() { m.chains.rev = m.song.revision() }
+    false
+}
+
+/// After a message: writes down a change that no command made, and stops a chain that waits if a person changed the song.
+fn Model.chain_heard(mut m: Model) {
+    if m.chains.running || m.song.in_gesture() { return }
+    let changed = m.song.revision() != m.chains.rev
+    m.chains.rev = m.song.revision()
+    let credited = std.mem.replace(mut m.chains.credited, false)
+    if !changed { return }
+    if m.chains.waited && std.mem.replace(mut m.chains.run, .None) is .Some(r) { m.stop_chain(r, r.at, "Something else was changed.") }
+    if !m.chains.taking { return }
+    if credited {
+        let n = m.chains.taken.len()
+        if n > 0 { m.chains.taken[n - 1].changed = true }
+    } else if m.song.next_step(true) is .Some(step) { m.chains.taken.push(TakenStep { name: step.name, repeats: false, changed: true }) }
+}
+
+// Taking the next steps
+
+/// Writes down a command that a person runs, by its name.
+fn Model.chain_takes(mut m: Model, name: str) {
+    if !m.chains.taking || m.chains.running { return }
+    m.chains.credited = true
+    if name == "Undo" {
+        // What was undone is no step.
+        for i in 0..m.chains.taken.len() {
+            let at = m.chains.taken.len() - 1 - i
+            if m.chains.taken[at].changed { let _ = m.chains.taken.remove(at) catch { NotFound { .. } => return }; break }
+        }
+        return
+    }
+    if NO_STEPS[0..].any({ x => x == name }) { return }
+    if m.chains.taken.len() < CHAIN_LONGEST { m.chains.taken.push(TakenStep { name: name.clone(), repeats: true, changed: false }) }
+}
+
+/// The command that a key runs now. In the mixer some act on the chosen track.
+fn Model.chain_key(m: Model, at: u64) -> str {
+    if at >= m.shortcuts.bound.len() { return "" }
+    let name = m.shortcuts.bound[at].name.clone()
+    if !m.mixer || m.track.is_none() { return name }
+    match name {
+        "Delete the selection" => "Delete track"
+        "Duplicate the selection" => "Duplicate track"
+        "Copy" => "Copy the sound of the track"
+        "Rename clip" => "Rename track"
+        _ => name
+    }
+}
+
+/// What a menu entry sends: while steps are taken, the name of its command goes first.
+fn Model.chain_entry(m: Model, e: Entry) -> Msg {
+    if m.chains.taking && !e.name.is_empty() { .Chains { msg: .Taken { name: e.name.clone() } } } else { e.msg.clone() }
+}
+
+// Ends taking and opens the page with what can be repeated.
+priv fn Model.end_taking(mut m: Model) {
+    m.chains.taking = false
+    let taken = std.mem.replace(mut m.chains.taken, [])
+    let steps: Vec<str> = []
+    let left: Vec<str> = []
+    for i in 0..taken.len() {
+        let x: view TakenStep = taken[i]
+        if x.repeats && steps.len() < CHAIN_STEPS && (!only_last(x.name) || i + 1 == taken.len()) { steps.push(x.name.clone()) }
+        else if !left.contains(x.name) { left.push(x.name.clone()) }
+    }
+    if taken.is_empty() { m.notice = "No steps were taken."; return }
+    m.chains.draft = .Some(ChainDraft { steps })
+    m.menu = .Preferences { page: .Keyboard }
+    m.chains.open = true
+    m.shortcuts.look = .None
+    m.tell_chain(if left.is_empty() { "Give it a name and press Keep." } else { "Left out, as it cannot be repeated: ${std.text.join(left, ", ")}." })
+}
+
+/// What the status bar says while steps are taken.
+fn Model.taking_text(m: Model) -> str {
+    let n = [1u32 for x in m.chains.taken if x.repeats].len()
+    let what = if n == 1 { "Taking your steps: 1 so far." } else { "Taking your steps: $n so far." }
+    if m.notice.is_empty() { what } else { "$what  ${m.notice}" }
+}
+
+/// The button before it.
+fn taking_buttons(mut v: ui.View<Msg>, m: Model) {
+    placed(mut v, "taking", 12.0, (m.status_h() - 20.0) / 2.0) { mut v => button(mut v, "done", "Done", .On, LINK_W, 20.0, false, Msg.Chains { msg: .Take }) }
+}
+
+// The page
+
+/// Handles a message of the page or a command.
+pub fn Model.on_chains(mut m: Model, move msg: ChainsMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Run { name } => return m.start_chain(name, move cmds)
+        .Taken { name } => {
+            let found: Vec<Msg> = [e.msg.clone() for e in entries(m) if e.name == name]
+            if found.is_empty() { return cmds }
+            m.chain_takes(name)
+            return on(mut m, found[0].clone(), move cmds)
+        }
+        .Take => {
+            m.finish_edit()
+            m.menu = .None
+            m.notice = ""
+            if m.chains.taking { m.end_taking(); return cmds }
+            // Better now than after the work is done.
+            if m.chains.list.len() >= CHAINS_KEPT { m.notice = no_room(); m.stale = true; return cmds }
+            m.chains.taken = []
+            m.chains.taking = true
+            m.say("Taking your next steps.")
+            return cmds
+        }
+        .Open => {
+            m.finish_edit()
+            m.notice = ""
+            m.shortcuts.waiting = .None
+            m.shortcuts.look = .None
+            m.menu = .Preferences { page: .Keyboard }
+            m.chains.open = true
+            m.chains.note = ""
+            return cmds
+        }
+        other => if m.chains.open && m.menu is .Preferences { page: .Keyboard } { m.change_chains(move other) }
+    }
+    m.stale = true
+    cmds
+}
+
+priv fn Model.tell_chain(mut m: Model, text: str) {
+    m.chains.note = text.clone()
+    m.say(text)
+}
+
+priv fn Model.change_chains(mut m: Model, move msg: ChainsMsg) {
+    match move msg {
+        .Close => m.chains.open = false
+        .New => {
+            m.chains.note = ""
+            if m.chains.list.len() >= CHAINS_KEPT { m.tell_chain(no_room()); return }
+            m.chains.draft = .Some(ChainDraft {})
+        }
+        .Change { at } => if at < m.chains.list.len() {
+            m.chains.note = ""
+            let d = ChainDraft { at: .Some(at), steps: m.chains.list[at].steps.clone() }
+            d.name.set(m.chains.list[at].name)
+            m.chains.draft = .Some(move d)
+        }
+        .Keys { at } => if at < m.chains.list.len() {
+            let name = "$CHAIN_MARK${m.chains.list[at].name}"
+            m.chains.open = false
+            m.shortcuts.filter.set(name)
+            m.on_shortcuts(.Change { name })
+        }
+        .Delete { at } => if at < m.chains.list.len() {
+            let c = m.chains.list[at].clone()
+            let command = "$CHAIN_MARK${c.name}"
+            let keys = m.keys_named(command)
+            let _ = m.chains.list.remove(at) catch { NotFound { .. } => return }
+            m.shortcuts.changed.retain { x => x.0 != command }
+            m.tell_chain("“${c.name}” is deleted.")
+            m.chains.gone = .Some((at, move c, keys))
+            m.keep_chains()
+        }
+        .PutBack => if std.mem.replace(mut m.chains.gone, .None) is .Some((at, c, keys)) {
+            if m.chains.list.find_index({ x => x.name == c.name }).is_some() || m.chains.list.len() >= CHAINS_KEPT { return }
+            let command = "$CHAIN_MARK${c.name}"
+            m.tell_chain("“${c.name}” is back.")
+            m.chains.list.insert(std.num.min(at, m.chains.list.len()), c.clone()) catch { NotFound { .. } => return }
+            if !keys.is_empty() && !m.shortcuts.bound.view_of().any({ b => parse_keys(keys) == .Some((b.key, b.mods)) }) { m.shortcuts.changed.push((command, keys.clone())) }
+            m.keep_chains()
+        }
+        .Turn { down } => m.scroll_chains(if down { chain_rows(m).to_i64() } else { -chain_rows(m).to_i64() })
+        .Leave => { m.chains.draft = .None; m.chains.note = "" }
+        .Keep => m.keep_draft()
+        other => if std.mem.replace(mut m.chains.draft, .None) is .Some(d) {
+            m.chains.note = ""
+            change_draft(mut m, mut d, move other)
+            m.chains.draft = .Some(move d)
+        }
+    }
+}
+
+priv fn change_draft(mut m: Model, mut d: ChainDraft, move msg: ChainsMsg) {
+    let rows = chain_rows(m)
+    match move msg {
+        .Name { change } => { let _ = d.name.apply_change(change) }
+        .Find { change } => { let _ = d.find.apply_change(change) }
+        .Add { name } => {
+            if d.steps.len() >= CHAIN_STEPS { m.tell_chain("A chain has at most $CHAIN_STEPS commands. Put some into a chain of their own."); return }
+            let own = d.own_name(m)
+            // A chain inside must not lead back to this one.
+            let steps = d.steps.clone()
+            steps.push(name.clone())
+            let out: Vec<str> = []
+            if name == "$CHAIN_MARK$own" || !lay_out(m.chains.list, own, steps, [], mut out) { m.tell_chain("A chain cannot hold itself, also not through another one."); return }
+            d.steps = steps
+            d.picked = d.steps.len() - 1
+            m.say("Added as step ${d.steps.len()}: $name.")
+        }
+        .Out { at } => if at < d.steps.len() {
+            let _ = d.steps.remove(at) catch { NotFound { .. } => return }
+            d.picked = std.num.min(at, std.u64.saturating_sub(d.steps.len(), 1))
+        }
+        .Step { at, up } => if up && at > 0 { d.put(at, at - 1) } else if !up { d.put(at, at + 2) }
+        .Drag { at, y, phase } => {
+            if at >= d.steps.len() { return }
+            if phase is .Down { d.picked = at; d.held = .Some((at, at)); return }
+            let .Some((from, gap)) = d.held else { return }
+            if phase is .Move {
+                let to = if y >= 0.0 && y < CHAIN_ROW_H { from } else { std.f64.clamp(from.to_f64() + std.f64.round(y / CHAIN_ROW_H), d.top.to_f64(), (d.top + rows).to_f64()).to_u64() }
+                d.held = .Some((from, std.num.min(to, d.steps.len())))
+                return
+            }
+            d.held = .None
+            if phase is .Up && gap != from { d.put(from, gap) }
+        }
+        _ => ()
+    }
+    if d.picked < d.top { d.top = d.picked }
+    if d.picked >= d.top + rows { d.top = d.picked + 1 - rows }
+}
+
+// The name of the chain that is changed, before the change.
+priv fn ChainDraft.own_name(d: ChainDraft, m: Model) -> str { if d.at is .Some(i) && i < m.chains.list.len() { m.chains.list[i].name.clone() } else { "" } }
+
+// Moves a step to the gap before the one that is now at `gap`.
+priv fn ChainDraft.put(mut d: ChainDraft, from: u64, gap: u64) {
+    if from >= d.steps.len() { return }
+    let step = d.steps[from].clone()
+    let to = std.num.min(gap, d.steps.len())
+    let _ = d.steps.remove(from) catch { NotFound { .. } => return }
+    let at = if to > from { to - 1 } else { to }
+    d.steps.insert(at, move step) catch { NotFound { .. } => return }
+    d.picked = at
+}
+
+// Why a chain cannot be kept so, empty if it can.
+priv fn Model.chain_fault(m: Model, d: ChainDraft, name: str) -> str {
+    if name.is_empty() { return "Give the chain a name first." }
+    if name.len() > CHAIN_NAME { return "Choose a shorter name." }
+    if name.contains("\t") || name.contains("\n") { return "Choose a name of one line." }
+    for i in 0..m.chains.list.len() { if m.chains.list[i].name == name && d.at != .Some(i) { return "There is a chain with this name already." } }
+    if d.steps.is_empty() { return "Add a command first." }
+    if d.at.is_none() && m.chains.list.len() >= CHAINS_KEPT { return no_room() }
+    let list = m.chains.list.clone()
+    if d.at is .Some(i) { list[i] = Chain { name: name.clone(), steps: d.steps.clone() } } else { list.push(Chain { name: name.clone(), steps: d.steps.clone() }) }
+    let old = d.own_name(m)
+    if !old.is_empty() { rename_steps(mut list, old, name) }
+    let flat: Vec<str> = []
+    if !lay_out(list, name, d.steps, [], mut flat) { return "A chain cannot hold itself or more than $CHAIN_LONGEST steps." }
+    for i in 0..flat.len() { if i + 1 < flat.len() && only_last(flat[i]) { return "“${flat[i]}” waits for you, so it can only be the last step." } }
+    if chain_text(list).len() > CHAIN_TEXT { return "There is no room for more chains." }
+    ""
+}
+
+priv fn rename_steps(mut list: Vec<Chain>, old: str, new: str) {
+    for c in mut list { for i in 0..c.steps.len() { if c.steps[i] == "$CHAIN_MARK$old" { c.steps[i] = "$CHAIN_MARK$new" } } }
+}
+
+priv fn Model.keep_draft(mut m: Model) {
+    let .Some(d) = m.chains.draft.clone() else { return }
+    let name = d.name.value.trim().clone()
+    let why = m.chain_fault(d, name)
+    if !why.is_empty() { m.tell_chain(why); return }
+    let old = d.own_name(m)
+    let chain = Chain { name: name.clone(), steps: d.steps.clone() }
+    if d.at is .Some(i) && i < m.chains.list.len() { m.chains.list[i] = move chain } else { m.chains.list.push(move chain) }
+    if !old.is_empty() && old != name {
+        // Its keys and the chains that hold it go along.
+        rename_steps(mut m.chains.list, old, name)
+        for i in 0..m.shortcuts.changed.len() { if m.shortcuts.changed[i].0 == "$CHAIN_MARK$old" { m.shortcuts.changed[i].0 = "$CHAIN_MARK$name" } }
+    }
+    m.chains.draft = .None
+    m.keep_chains()
+    m.tell_chain("“$name” is kept. Ctrl+K finds it, and Keys… gives it a key.")
+}
+
+// Tells the host, which keeps the chains with the keys.
+priv fn Model.keep_chains(mut m: Model) {
+    m.chains.own = true
+    m.bind_keys()
+    m.scroll_chains(0)
+    m.ask(KEEP_KEYS, 0.0)
+}
+
+/// Scrolls the page.
+fn Model.scroll_chains(mut m: Model, rows: i64) {
+    let shown = chain_rows(m)
+    if std.mem.replace(mut m.chains.draft, .None) is .Some(d) {
+        d.top = std.num.min(scrolled(d.top, rows), std.u64.saturating_sub(d.steps.len(), shown))
+        m.chains.draft = .Some(move d)
+    } else { m.chains.top = std.num.min(scrolled(m.chains.top, rows), std.u64.saturating_sub(m.chains.list.len(), shown)) }
+    m.stale = true
+}
+
+// The commands that a chain can have and that fit the typed words, as many as there is room for.
+priv fn chain_offers(m: Model, d: ChainDraft, most: u64) -> Vec<str> {
+    let words = [w.clone() for w in std.text.lower(d.find.value).split(" ") if !w.is_empty()]
+    let own = "$CHAIN_MARK${d.own_name(m)}"
+    let out: Vec<str> = []
+    for c in commands(m) {
+        if out.len() >= most { break }
+        if c.msg is .ChooseTake { .. } || c.name == own || NO_STEPS[0..].any({ x => x == c.name }) { continue }
+        let text = std.text.lower("${c.name} ${c.words}")
+        if words.all({ w => text.contains(w) }) { out.push(c.name.clone()) }
+    }
+    out
+}
+
+// As many rows as the list of keys has in a window of this height.
+priv fn chain_rows(m: Model) -> u64 { std.f64.max(1.0, (keys_page_h(m) - 188.0) / CHAIN_ROW_H).to_u64() }
+
+/// Draws the page in the place of the list of keys. `w` is the width of the panel.
+fn chain_page(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let small = ui.Font.sized(11.0, 0)
+    let under = 68.0 + CHAIN_ROW_H * chain_rows(m).to_f64()
+    write(mut v, m.chains.note, CHAIN_X, under + 4.0, w - CHAIN_X - 14.0, 14.0, TEXT, small)
+    if m.chains.draft is .Some(d) { draft_page(mut v, m, d, w, under) } else { chain_list(mut v, m, w, under) }
+}
+
+priv fn ask_chains(move msg: ChainsMsg) -> Msg { Msg.Chains { msg } }
+
+priv fn chain_turns(mut v: ui.View<Msg>, x: f64, y: f64, top: u64, shown: u64, count: u64) {
+    if count <= shown { return }
+    placed(mut v, "turn", x, y) { mut v => group(mut v, "box") { mut v =>
+        button(mut v, "back", "Earlier", if top > 0 { .Plain } else { .Off }, 64.0, 22.0, true, ask_chains(.Turn { down: false }))
+        button(mut v, "on", "Later", if top + shown < count { .Plain } else { .Off }, 64.0, 22.0, true, ask_chains(.Turn { down: true }))
+    } }
+}
+
+priv fn chain_list(mut v: ui.View<Msg>, m: Model, w: f64, under: f64) {
+    let shown = chain_rows(m)
+    let list: view Vec<Chain> = m.chains.list
+    write(mut v, "My chains", CHAIN_X, 12.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Several commands, one after another, with one key.", CHAIN_X, 38.0, 320.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    chain_turns(mut v, w - 148.0, 35.0, m.chains.top, shown, list.len())
+    for i in m.chains.top..std.num.min(list.len(), m.chains.top + shown) {
+        let name = list[i].name.clone()
+        let keys = m.keys_named("$CHAIN_MARK$name")
+        let pad = ui.Insets { left: CHAIN_X.to_f32(), top: (68.0 + CHAIN_ROW_H * (i - m.chains.top).to_f64()).to_f32(), right: 0.0, bottom: 0.0 }
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.row("row", ui.Box { h: px(CHAIN_ROW_H), gap: 5.0, align: .Center }) { mut v =>
+            v.stack("words", ui.Box { w: px(246.0), h: .Fill }) { mut v =>
+                v.decorative()
+                write(mut v, name, 0.0, 6.0, 176.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, keys, 180.0, 6.0, 66.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_BOLD))
+            }
+            let font = ui.Font.aligned(11.0, 0, .Center)
+            value_button(mut v, "run", "Run $name", "Run", .Plain, 40.0, 21.0, font, ask_chains(.Run { name: name.clone() }))
+            v.describe(0, std.text.join(list[i].steps, ", "))
+            value_button(mut v, "change", "Change $name", "Change", .Plain, 52.0, 21.0, font, ask_chains(.Change { at: i }))
+            value_button(mut v, "keys", "Keys of $name, now ${if keys.is_empty() { "none" } else { keys }}", "Keys…", .Plain, 50.0, 21.0, font, ask_chains(.Keys { at: i }))
+            value_button(mut v, "delete", "Delete $name", "Delete", .Plain, 50.0, 21.0, font, ask_chains(.Delete { at: i }))
+        } }
+    }
+    placed(mut v, "answer", CHAIN_X, under + 24.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+        button(mut v, "new", "New chain", .Plain, 90.0, 24.0, false, ask_chains(.New))
+        button(mut v, "take", "Take the next steps", .Plain, 140.0, 24.0, false, ask_chains(.Take))
+        v.describe(0, "Closes this and writes down the commands that you use, until you press Done")
+        if m.chains.gone.is_some() { button(mut v, "back", "Put it back", .Plain, 90.0, 24.0, false, ask_chains(.PutBack)) }
+    } }
+    placed(mut v, "close-chains", CHAIN_X, under + 58.0) { mut v => button(mut v, "press", "Back to the keys", .Plain, 120.0, 24.0, false, ask_chains(.Close)) }
+}
+
+priv fn draft_page(mut v: ui.View<Msg>, m: Model, d: ChainDraft, w: f64, under: f64) {
+    let shown = chain_rows(m)
+    let count = d.steps.len()
+    let known = [c.name.clone() for c in commands(m)]
+    let offers = chain_offers(m, d, shown)
+    write(mut v, if d.at.is_some() { "Change a chain" } else { "New chain" }, CHAIN_X, 12.0, 120.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, if count == 0 { "Find commands on the right" } else if count == 1 { "1 step" } else { "$count steps, drag to change the order" }, CHAIN_X + 124.0, 13.0, 220.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    if offers.is_empty() { write(mut v, "No command has all of these words.", CHAIN_FIND_X, 74.0, 226.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+    for (key, label, x, field) in [("name", "Name of the chain", CHAIN_X, true), ("find", "Find a command to add", CHAIN_FIND_X, false)] {
+        placed(mut v, key, x, 34.0) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { w: px(230.0), h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+            if field { v.text_field("text", label, d.name, spec, |move change| Msg.Chains { msg: .Name { change } }) }
+            else { v.text_field("text", label, d.find, spec, |move change| Msg.Chains { msg: .Find { change } }) }
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+        }
+    }
+    for i in d.top..std.num.min(count, d.top + shown) {
+        let pad = ui.Insets { left: CHAIN_X.to_f32(), top: (68.0 + CHAIN_ROW_H * (i - d.top).to_f64()).to_f32(), right: 0.0, bottom: 0.0 }
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => draft_step(mut v, d, i, known.contains(d.steps[i])) }
+    }
+    if d.held is .Some((from, gap)) && from != gap {
+        v.stack("gap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, CHAIN_X, 67.0 + CHAIN_ROW_H * (gap - std.num.min(gap, d.top)).to_f64(), CHAIN_STEP_W, 2.0, rgb(TEXT))
+        }
+    }
+    v.col("offers", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: CHAIN_FIND_X.to_f32(), top: 68.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for i in 0..offers.len() { v.col_ix(i, ui.Box { h: px(CHAIN_ROW_H) }) { mut v =>
+            value_button(mut v, "add", "Add ${offers[i]}", offers[i], .Plain, 230.0, CHAIN_ROW_H - 3.0, ui.Font.sized(11.0, 0), ask_chains(.Add { name: offers[i].clone() }))
+        } }
+    }
+    placed(mut v, "answer", CHAIN_X, under + 24.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+        button(mut v, "keep", "Keep", .On, 80.0, 24.0, false, ask_chains(.Keep))
+        button(mut v, "leave", "Leave it", .Plain, 74.0, 24.0, false, ask_chains(.Leave))
+    } }
+    chain_turns(mut v, CHAIN_X, under + 58.0, d.top, shown, count)
+}
+
+priv fn draft_step(mut v: ui.View<Msg>, d: ChainDraft, at: u64, known: bool) {
+    let name = d.steps[at].clone()
+    let held = d.held is .Some((from, _)) && from == at
+    let on = at == d.picked
+    v.row("step", ui.Box { h: px(CHAIN_ROW_H), gap: 4.0 }) { mut v =>
+        v.stack("name", ui.Box { w: px(CHAIN_STEP_W), h: px(CHAIN_ROW_H - 3.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, CHAIN_STEP_W, CHAIN_ROW_H - 3.0, rgb(if on { TEXT } else { BUTTON_EDGE }))
+            block(mut v, 1.0, 1.0, CHAIN_STEP_W - 2.0, CHAIN_ROW_H - 5.0, rgb(BUTTON))
+            write(mut v, if known { "${at + 1}  $name" } else { "${at + 1}  Not here now: $name" }, 7.0, 4.0, CHAIN_STEP_W - 12.0, 14.0, if held || !known { DIM_TEXT } else { TEXT }, ui.Font.sized(11.0, 0))
+            let clear = invisible(mut v)
+            v.button_box("press", "Step ${at + 1}: $name", .Fill, .Fill, clear, ask_chains(.Drag { at, y: 0.0, phase: .Down }))
+            describe_drawn(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Up and Down move it, Delete takes it out.")
+            v.on_key(.Up, ui.Mods {}, ask_chains(.Step { at, up: true }))
+            v.on_key(.Down, ui.Mods {}, ask_chains(.Step { at, up: false }))
+            v.on_key(.Delete, ui.Mods {}, ask_chains(.Out { at }))
+            v.on_input(|move e| {
+                let y = e.y.to_f64()
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(ask_chains(.Drag { at, y, phase: .Down }))
+                    .Move if held => .Send(ask_chains(.Drag { at, y, phase: .Move }))
+                    .Up { .. } if held => .Send(ask_chains(.Drag { at, y, phase: .Up }))
+                    .Cancel if held => .Send(ask_chains(.Drag { at, y, phase: .Cancel }))
+                    _ => .Pass
+                }
+            })
+        }
+        value_button(mut v, "out", "Take out step ${at + 1}: $name", "×", .Plain, 20.0, CHAIN_ROW_H - 3.0, ui.Font.aligned(13.0, 0, .Center), ask_chains(.Out { at }))
+    }
+}
+
+// Keeping them
+
+priv const CHAIN_LINES: str = "!chains"
+priv const FIRST_CHAINS: str = "!chains first"
+
+// The line "!chains", then one for each chain with its name and its commands between tabs.
+priv fn chain_text(list: [Chain]) -> str {
+    let lines: Vec<str> = [CHAIN_LINES]
+    for c in list { lines.push("!chain\t${c.name}\t${std.text.join(c.steps, "\t")}") }
+    std.text.join(lines, "\n")
+}
+
+/// The lines that keep the chains beside the changed keys, or none while they are those that were there at first.
+fn Model.chain_lines(m: Model) -> Vec<str> { if m.chains.own { [chain_text(m.chains.list)] } else { [] } }
+
+/// The chains in such text, or `.None` if it says nothing about them. Commands that are not known stay, so that the page can name them.
+fn read_chains(all: str) -> Option<Vec<Chain>> {
+    if !all.split("\n").any({ x => x == CHAIN_LINES }) { return .None }
+    let out: Vec<Chain> = []
+    for line in all.split("\n") {
+        if !line.starts_with("!chain\t") || out.len() >= CHAINS_KEPT { continue }
+        let parts = [x.clone() for x in line.split("\t")]
+        if parts.len() < 3 || parts.len() > CHAIN_STEPS + 2 || parts.any({ x => x.trim().is_empty() || x.len() > 200 }) { continue }
+        let name = parts[1].clone()
+        if name.len() > CHAIN_NAME || out.view_of().any({ c => c.name == name }) { continue }
+        out.push(Chain { name, steps: [parts[i].clone() for i in 2..parts.len()] })
+    }
+    .Some(out)
+}
+
+/// The commands of the chains in such text, whose keys may stand there too.
+fn chain_names(all: str) -> Vec<str> { ["$CHAIN_MARK${c.name}" for c in read_chains(all) ?? []] }
+
+/// Takes the chains that the host kept in place of those that are here. Text without any changes nothing, as it may be older than chains.
+/// With `FIRST_CHAINS` they are again those that were there at first.
+fn Model.take_chains(mut m: Model, all: str) {
+    if all.split("\n").any({ x => x == FIRST_CHAINS }) {
+        m.chains.list = ready_command_chains()
+        m.chains.own = false
+        m.chains.draft = .None
+        return
+    }
+    let .Some(list) = read_chains(all) else { return }
+    m.chains.list = move list
+    m.chains.own = true
+    m.chains.draft = .None
+}
+
+/// Adds the chains of a file of keys. One with a name that is there already takes its place, as `offered_chains` said.
+fn Model.take_offered_chains(mut m: Model) {
+    let .Some(list) = std.mem.replace(mut m.chains.offered, .None) else { return }
+    for c in move list {
+        if m.chains.list.find_index({ x => x.name == c.name }) is .Some(i) { m.chains.list[i] = move c }
+        else if m.chains.list.len() < CHAINS_KEPT { m.chains.list.push(move c) }
+    }
+    m.chains.own = true
+}
+
+/// What the page of a file of keys says about its chains.
+fn Model.offered_chains(m: Model) -> str {
+    let .Some(list) = m.chains.offered else { return "" }
+    let same = [1u32 for c in list if m.chains.list.view_of().any({ x => x.name == c.name && x.steps != c.steps })].len()
+    if list.is_empty() { return "" }
+    let many = if list.len() == 1 { "1 chain comes" } else { "${list.len()} chains come" }
+    if same == 0 { " $many too." } else { " $many too, $same in place of yours." }
+}
