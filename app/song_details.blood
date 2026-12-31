@@ -1,5 +1,5 @@
-/// "Details…" in the export: what the files say about the song. Most of it is kept with the song, in one undo step each time the
-/// panel closes. The key, the number of an episode and the picture stay until another song is open.
+/// "Details…" in the export: what the files say about the song. Most of it is kept with the song, while it is typed, in
+/// one undo step for each time the panel is open. The key, the number of an episode and the picture stay until another song is open.
 namespace app;
 
 priv const DETAIL_HALF: f64 = 254.0
@@ -104,12 +104,14 @@ pub fn Model.fill_details(mut m: Model) {
     put_detail(mut m.export_ui.isrc, d.isrc)
     m.export_ui.explicit = d.explicit
     m.export_ui.typed = false
+    m.export_ui.details_kept = false
     m.export_ui.details_seen = rev
     m.stale = true
 }
 
-/// Keeps what was typed with the song. What has a wrong form is not taken, and the song keeps what it had there.
-pub fn Model.keep_details(mut m: Model) {
+// Keeps what was typed with the song. What has a wrong form is not taken, and the song keeps what it had there. The fields stay as
+// they are, as somebody may be typing in them.
+priv fn Model.write_details(mut m: Model) {
     if !m.export_ui.typed || m.taking() || m.cell_taking() || m.release.running { return }
     let p = m.song.project()
     let old = m.shown_details()
@@ -129,26 +131,35 @@ pub fn Model.keep_details(mut m: Model) {
         isrc: if detail_wrong(e, .Isrc) { old.isrc.clone() } else { e.isrc.value.clone() }
         explicit: e.explicit
     }
-    let wrong: Vec<str> = []
-    for (detail, name) in [(ExportDetail.Number, "Track number"), (.Year, "Year"), (.Language, "Language"), (.Isrc, "ISRC")] {
-        if detail_wrong(e, detail) { wrong.push(name.clone()) }
-    }
-    if !wrong.is_empty() { m.notice = "Not kept, because the form is wrong: ${std.text.join(wrong, ", ")}." }
     // Only what the person typed is remembered for other songs, not what an opened song came with.
     if next.artist != old.artist { m.export_ui.last_artist = next.artist.clone() }
     if next.album != old.album { m.export_ui.last_album = next.album.clone() }
     // They change no sound, so a finished mix still belongs to the song.
     let finished = m.finish.revision == m.song.revision()
-    let _ = m.song.set_song_details(next)
+    if m.song.set_song_details(next, m.export_ui.details_kept) { m.export_ui.details_kept = true }
     if finished { m.finish.revision = m.song.revision() }
+    m.export_ui.details_seen = m.song.revision()
+}
+
+/// Keeps what was typed with the song and names what has a wrong form, as the panel closes.
+pub fn Model.keep_details(mut m: Model) {
+    if !m.export_ui.typed || m.taking() || m.cell_taking() || m.release.running { return }
+    m.write_details()
+    let e = m.export_ui
+    let wrong: Vec<str> = []
+    for (detail, name) in [(ExportDetail.Number, "Track number"), (.Year, "Year"), (.Language, "Language"), (.Isrc, "ISRC")] {
+        if detail_wrong(e, detail) { wrong.push(name.clone()) }
+    }
+    if !wrong.is_empty() { m.notice = "Not kept, because the form is wrong: ${std.text.join(wrong, ", ")}." }
     m.fill_details()
 }
 
-/// Keeps what was typed once the panel is closed in any way, and lets the fields follow the song, also after undo.
+/// Keeps what is typed, so that nothing is lost if the page closes, and lets the fields follow the song, also after undo.
 pub fn Model.check_details(mut m: Model) {
-    if m.export_ui.typed {
-        if !(m.menu is .Export && m.export_ui.details) { m.keep_details() }
-    } else if m.export_ui.details_seen != m.song.revision() { m.fill_details() }
+    let open = m.menu is .Export && m.export_ui.details
+    if m.export_ui.typed && !open { m.keep_details() }
+    else if m.export_ui.typed && m.export_ui.details_seen == m.song.revision() { m.write_details() }
+    else if m.export_ui.details_seen != m.song.revision() { m.fill_details() }
 }
 
 /// The words of the song for the files, or nothing unless the person asked for them.

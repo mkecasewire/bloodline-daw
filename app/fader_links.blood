@@ -171,7 +171,7 @@ priv fn draw_link_fader(mut v: ui.View<Msg>, m: Model, l: session.FaderLink, w: 
         let y = fader_y(long, m.knob(knob))
         block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
         block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
-        block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
+        fader_cap_line(mut v, m, knob, rail, y)
         knob_input(mut v, m, knob, "${l.name} level", gain_text(m.knob(knob)), .Fader { knob })
     }
 }
