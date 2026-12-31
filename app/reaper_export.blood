@@ -138,7 +138,7 @@ priv fn and_list(names: [str]) -> str {
 /// Takes down the song as it is now and returns the files that belong to it as JSON. Empty if nobody is saving.
 pub fn Model.reaper_save_plan(mut m: Model) -> str {
     if !(m.reaper_save.run is .Running) { return "" }
-    let p = m.song.project()
+    let p = m.song.project().unlinked()
     let files: Vec<SaveFile> = []
     let jobs: Vec<SaveJob> = []
     let renders: Vec<SaveRender> = []

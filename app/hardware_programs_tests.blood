@@ -1,0 +1,49 @@
+/// The list of programs of a hardware synth, with real events.
+namespace app;
+
+priv fn program_params(r: Rig) -> Vec<f64> {
+    if r.m.song.project().tracks[0].instrument is .Some(d) { d.params[1..4].to_vec() } else { [] }
+}
+
+test "a program is named, chosen by its name from a list, and sent again" {
+    let r = outside_rig()
+    let id = if r.m.dock is .Some(d) { d.device } else { 0 }
+    let track = r.m.song.project().tracks[0].id
+    r.press_button("Program and its name")
+    assert r.m.menu is .HardwarePrograms && r.controls("Keep name").is_empty()
+    assert !r.m.open_programs(std.bytes.of_str("nothing")) && r.m.notice.starts_with("No programs were found.")
+    assert r.m.open_programs(std.bytes.of_str("1 Piano\n5 Keys\nBank 2\n7 Strings\noops"))
+    assert r.m.notice == "Read the names of 3 programs. Left out 1 line without a number from 1 to 128 and a name."
+    r.redraw()
+    r.press_button("2/7 Strings")
+    assert program_params(r) == [2.0, -1.0, 7.0]
+    r.press_button("5 Keys")
+    // The name for every bank leaves the bank alone.
+    assert program_params(r) == [2.0, -1.0, 5.0] && r.m.midi_out.programs.name.value == "Keys"
+    r.m.midi_out.programs.name.set("Warm keys")
+    r.press_button("Keep name")
+    r.press_button("Send now")
+    assert r.m.notice == "No MIDI output is chosen." && !r.m.effects.view_of().any({ e => e.0 == SEND_AGAIN })
+    r.press_button("Close")
+    assert outlet_of(r).programs.len() == 4 && r.m.song.device(id) is .Some(x) && r.m.program_text(x.to_owned()) == "5 Warm keys"
+    // From the search too, once there is a device.
+    assert r.m.song.set_outlet(id, session.Outlet { port: "Desk", ..outlet_of(r) }) && r.m.set_midi_outputs(2, std.bytes.of_str("[\"Desk\"]"))
+    r.m.track = .Some(track)
+    r.run("send program and controllers")
+    assert r.m.effects[r.m.effects.len() - 1] == (SEND_AGAIN, track.to_f64())
+    r.m.track = .Some(r.m.song.project().tracks[1].id)
+    r.run("programs of the hardware synth")
+    assert r.m.notice == "Choose Hardware synth as the instrument of the track first." && r.m.menu is .None
+}
+
+test "a lane has the say over the program, and says None in words" {
+    let r = outside_rig()
+    let id = if r.m.dock is .Some(d) { d.device } else { 0 }
+    let of = r.m.setting_control(id, catalog.HARDWARE_PROGRAM)
+    assert r.m.open_programs(std.bytes.of_str("5 Keys\n6 Bass")) && r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 6.0 }])
+    r.press_button("Program and its name")
+    r.press_button("5 Keys")
+    assert r.m.notice.contains("follows its automation lane") && program_params(r)[2] == 0.0
+    assert r.m.song.device(id) is .Some(x) && r.m.program_text(x.to_owned()) == "6 Bass"
+    assert lane_knob(r.m, of).text(0.0) == "None" && lane_knob(r.m, of).text(6.0) == "6"
+}
