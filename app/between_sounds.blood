@@ -84,9 +84,9 @@ priv const BLEND_H: f64 = 292.0
 priv const BLEND_ROWS: u64 = 8
 priv const BLEND_COLS: u64 = 3
 
-/// Whether an instrument has sounds that others can lie between: those with recordings, plugins and Bloodsynth do not.
+/// Whether an instrument has sounds that others can lie between: those with recordings, plugins, Bloodsynth and Drip Synth do not.
 pub fn has_blends(kind: u32) -> bool {
-    catalog.is_instrument(kind) && kind != catalog.SAMPLED && kind != catalog.DRUMS && kind != catalog.BLOODSYNTH && kind != catalog.HARDWARE
+    catalog.is_instrument(kind) && kind != catalog.SAMPLED && kind != catalog.DRUMS && kind != catalog.BLOODSYNTH && kind != catalog.DRIP && kind != catalog.HARDWARE
 }
 
 /// The setting between two others. What slides moves as on its slider, so frequencies and times move in even musical steps. A choice
@@ -415,7 +415,9 @@ priv fn blend_ask(msg: BlendMsg) -> Msg { Msg.Blend { msg } }
 
 /// The button in the panel of an instrument, where there is room.
 pub fn blend_button(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
-    if m.w >= BLEND_WIDE && has_blends(x.kind) && x.original.is_none() { button(mut v, "between", "Between two sounds…", .Plain, 134.0, 23.0, false, blend_ask(.Open { track: d.track })) }
+    if m.w < BLEND_WIDE || !has_blends(x.kind) || x.original.is_some() { return }
+    button(mut v, "between", "Between two sounds…", .Plain, 134.0, 23.0, false, blend_ask(.Open { track: d.track }))
+    teach_title(mut v, m, .BetweenSounds, 0, "")
 }
 
 /// From this width on the button fits beside the others. Else the menu of the instrument has it.
@@ -520,7 +522,7 @@ priv fn blend_slider(mut v: ui.View<Msg>, b: Blend, room: f64) {
             }
             let clear = invisible(mut v)
             v.button_box("press", "From the left sound to the right one", .Fill, .Fill, clear, blend_ask(.Ignore))
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, blend_ask(.Step { up })) }
             v.on_input(|move e| {
                 let to = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()

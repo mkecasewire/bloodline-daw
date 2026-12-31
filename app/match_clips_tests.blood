@@ -1,13 +1,13 @@
 /// Tests for "Sound like this one…", with the test in the place of the host that compares.
 namespace app
 
-// Six bands as `reference/voices.blood` gives them, 4 dB louder.
+// Six bands as `reference/voices.blood` gives them, and two clips that get 4 dB louder.
 priv fn voices_report(source_room: f64, goal_room: f64) -> Vec<f64> {
     let out: Vec<f64> = [0.0]
     for (shape, hz, gain) in [(0.0f64, 130.0f64, 3.0f64), (1.0, 280.0, -2.0), (1.0, 700.0, 0.0), (1.0, 1700.0, 1.0), (1.0, 3900.0, 2.0), (2.0, 7000.0, 6.0)] {
         for x in [shape, hz, 0.8, gain] { out.push(x) }
     }
-    for x in [4.0f64, source_room, goal_room] { out.push(x) }
+    for x in [4.0f64, source_room, goal_room, 4.0, 4.0] { out.push(x) }
     out
 }
 
@@ -99,7 +99,7 @@ test "too little voice says so and changes nothing" {
     alike(mut r, .Open { good: ids[2] })
     let report = voices_report(0.2, 0.2)
     report[0] = 2.0
-    assert r.m.alike_found(report) && !r.m.trying_alike() && r.m.alike.problem.contains("too little voice") && r.m.song.save() == before
+    assert r.m.alike_found(report[0..28]) && !r.m.trying_alike() && r.m.alike.problem.contains("too little voice") && r.m.song.save() == before
 }
 
 test "clips above and below a group get the sound of one in it" {
@@ -115,7 +115,7 @@ test "clips above and below a group get the sound of one in it" {
         let right = r.m.song.add_clip(good, audio, 8.0) ?? 0
         r.m.picked = [one]
         alike(mut r, .Open { good: right })
-        assert r.m.alike_found(voices_report(0.2, 0.2)) && r.m.trying_alike() && r.m.notice.is_empty()
+        assert r.m.alike_found(voices_report(0.2, 0.2)[0..29]) && r.m.trying_alike() && r.m.notice.is_empty()
         alike(mut r, .Apply)
         let home = sits(r, one).0
         assert home != first && home != last && home != good && r.m.song.track(home) is .Some(t) && t.name == "Good, matched"
@@ -159,9 +159,68 @@ test "linked copies that stay keep their level, and those that all change stay l
         let two = r.m.song.duplicate_linked([one])[0]
         r.m.picked = if all { [one, two] } else { [one] }
         alike(mut r, .Open { good })
-        assert r.m.alike_found(voices_report(0.2, 0.2))
+        assert r.m.alike_found(voices_report(0.2, 0.2)[0..if all { 30 } else { 29 }])
         alike(mut r, .Apply)
         assert (sits(r, one).1 - 1.5849).abs() < 0.001 && r.m.has_link([one]) == all
         assert (sits(r, two).1 - if all { 1.5849 } else { 1.0 }).abs() < 0.001
     }
+}
+
+// A verse with a chorus on one microphone, the same two on another that is edited together with it, and a good clip on a third track.
+priv fn tied_verses() -> (Rig, [u32; 5]) {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Voice", 4.0)
+    let tracks = [r.m.song.add_track(name) ?? 0 for name in ["Near", "Far", "Good"]]
+    let ids: [u32; 5] = [0; 5]
+    for i in 0..4u64 { ids[i] = r.m.song.add_clip(tracks[i / 2], audio, 8.0 * (i % 2).to_f64()) ?? 0 }
+    ids[4] = r.m.song.add_clip(tracks[2], audio, 16.0) ?? 0
+    assert r.m.song.join_tracks(tracks[0..2])
+    r.m.zoom = 24.0
+    r.redraw()
+    (move r, ids)
+}
+
+test "a matched clip stays tied to the other microphones" {
+    let (r, ids) = tied_verses()
+    let before = r.m.song.save()
+    r.click(ALT, at(1.0), strip(0.0))
+    alike(mut r, .Open { good: ids[4] })
+    assert r.m.alike_found(voices_report(0.2, 0.2)[0..29])
+    alike(mut r, .Apply)
+    assert r.m.song.twins(ids[0])[..] == [ids[2]] && r.m.with_twins([ids[2]]).contains(ids[0]) && r.m.notice.contains("edited together")
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "on tied tracks the match names Alt+click, which then works also for a good clip on them" {
+    let (r, ids) = tied_verses()
+    r.click(0, at(1.0), strip(0.0))
+    assert r.m.picked.len() == 2
+    alike(mut r, .Open { good: ids[4] })
+    assert r.m.menu is .None && r.m.notice.contains("Alt")
+    r.click(ALT, at(1.0), strip(0.0))
+    r.click(RIGHT_BUTTON, at(9.0), strip(0.0))
+    alike(mut r, .Open { good: ids[1] })
+    assert r.m.menu is .Alike && [c.id for c in r.m.alike.of][..] == [ids[0]]
+}
+
+test "each clip shows its own change of level, and one can be left out" {
+    let (r, ids) = verses()
+    let before = r.m.song.save()
+    let home = sits(r, ids[0]).0
+    alike(mut r, .Open { good: ids[2] })
+    let _ = asked(mut r)
+    let report = voices_report(0.2, 0.2)
+    report[29] = -6.0
+    assert r.m.alike_found(report)
+    r.redraw()
+    assert alike_says(r.m.alike, ids[0]) == "+4 dB" && alike_says(r.m.alike, ids[1]) == "\u{2212}6 dB" && (sits(r, ids[0]).1 - 1.5849).abs() < 0.001 && (sits(r, ids[1]).1 - 0.5012).abs() < 0.001
+    r.press_button("Leave out clip 1")
+    assert r.m.menu is .Alike && r.m.song.save() == before && asked(mut r) == "312:1" && alike_used(r.m.alike).len() == 1
+    // The last one stays, and the answer has a level for that one only.
+    r.press_button("Leave out clip 2")
+    assert alike_used(r.m.alike).len() == 1 && !r.m.alike_found(report) && r.m.alike_found(report[0..29])
+    r.redraw()
+    r.press_button("Apply")
+    assert sits(r, ids[0]) == (home, 1.0) && sits(r, ids[1]).0 != home && r.m.picked[..] == [ids[1]]
+    assert r.m.song.undo() && r.m.song.save() == before
 }

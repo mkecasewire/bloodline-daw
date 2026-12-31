@@ -54,6 +54,8 @@ pub struct SoundBrowser {
     pub all: bool = false
     pub group: u64 = 0
     pub rows: Vec<ListedSound> = []
+    // The sounds of every instrument, made once: they never change.
+    factory: Vec<ListedSound> = []
     /// Places in `rows` that fit the group and the search, and how many fit the search in each group.
     pub found: Vec<u64> = []
     pub counts: [u64; 18] = [0; 18]
@@ -122,7 +124,7 @@ priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSou
 }
 
 /// The project to store does not have a sound that is only being tried.
-pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_gesture() }
+pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_trial() }
 
 /// Comes before every message, as `end_groove`. Playing and the panel's own controls keep the sound that is tried, anything
 /// else finds the song as it was. True if that was all the message had to do.
@@ -137,20 +139,20 @@ pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
 
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
-    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_gesture())) { m.close_sounds() }
+    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_trial())) { m.close_sounds() }
 }
 
-priv fn Model.close_sounds(mut m: Model) {
+fn Model.close_sounds(mut m: Model) {
     m.hush_phrase()
     if m.menu is .SoundBrowser { m.menu = .None }
     if m.browse.trying {
         // What is still on its way comes too late.
         m.own.goal = .None
-        if m.song.in_gesture() {
+        if m.song.in_trial() {
             m.song.cancel()
             m.dock = m.browse.before
-            m.check_dock()
         }
+        m.check_dock()
     }
     m.forget_tries()
 }
@@ -370,7 +372,7 @@ fn Model.open_sounds_on(mut m: Model, d: Dock) {
 
 // All sounds: the own ones, those of the instrument that is open, then those of the others. A sampler and Granular are silent
 // without a recording, so their sounds are listed only for themselves.
-priv fn Model.list_sounds(mut m: Model) {
+fn Model.list_sounds(mut m: Model) {
     let rows: Vec<ListedSound> = []
     if m.browse.from_bank {
         for i in 0..m.browse.bank.len() { rows.push(listed_sound(.File { index: i.to_u32() }, m.browse.bank[i].name, catalog.SIX, GROUP_COUNT - 1)) }
@@ -385,18 +387,24 @@ priv fn Model.list_sounds(mut m: Model) {
             rows.push(row)
         }
     }
-    let kinds: Vec<u32> = [m.browse.kind]
-    for k in catalog.INSTRUMENTS { if k != m.browse.kind && k != catalog.SAMPLER && k != catalog.GRANULAR { kinds.push(k) } }
-    for kind in kinds {
-        if !catalog.is_instrument(kind) { continue }
-        for index in 0..sound_count(kind) {
+    if m.browse.factory.is_empty() { m.browse.factory = factory_sounds() }
+    let own = m.browse.kind
+    for r in m.browse.factory { if r.kind == own { rows.push(r.clone()) } }
+    for r in m.browse.factory { if r.kind != own && r.kind != catalog.SAMPLER && r.kind != catalog.GRANULAR { rows.push(r.clone()) } }
+    m.browse.rows = move rows
+}
+
+priv fn factory_sounds() -> Vec<ListedSound> {
+    let rows: Vec<ListedSound> = []
+    for kind in catalog.INSTRUMENTS {
+        for index in catalog.shown_order(kind, sound_count(kind)) {
             let .Some(p) = sound(kind, index) else { continue }
             let name = catalog.sound_group(kind, index)
             let group = catalog.SOUND_GROUPS.find_index({ g => g == name }) ?? catalog.SOUND_GROUPS.len() - 1
             rows.push(listed_sound(.Factory { kind, index }, p.name, kind, FIRST_GROUPS.len() + group))
         }
     }
-    m.browse.rows = move rows
+    rows
 }
 
 // Without a sound of the instrument that is open there is nothing else to show.
@@ -472,7 +480,7 @@ fn Model.try_sound(mut m: Model, at: u64) {
     m.browse.asking = false
     m.browse.macro_conflict = false
     m.show_sound()
-    if m.trying_sound() { m.song.restart() } else { m.song.begin() }
+    if m.trying_sound() { m.song.restart() } else { m.song.begin_trial() }
     m.browse.trying = true
     m.browse.picked = .Some(of)
     m.browse.delay = READY_S
@@ -547,7 +555,7 @@ priv fn Model.enter_sound(mut m: Model) {
     } else {
         // A track that nobody has named goes by its sound.
         if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
-        m.song.commit()
+        m.song.keep_trial()
         if m.browse.adds { m.show_new_track(m.browse.dock.track) }
     }
     m.check_dock()
@@ -638,13 +646,15 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 /// What to play for the sound that is tried: the track, the seconds to wait, and rows of start and length in seconds, pitch
 /// and velocity by their start. Empty if nothing is tried.
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
-    if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, m.blend.group) }
+    if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    m.phrase_on(m.browse.dock.track, m.browse.delay, if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    let phrase = trial_phrase(if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
+    m.phrase_on(m.browse.dock.track, m.browse.delay, phrase)
 }
 
-// The notes of the selected clip, or a phrase that suits a group.
-priv fn Model.phrase_on(m: Model, track: u32, delay: f64, group: str) -> Vec<f64> {
+// The notes of the selected clip, or `phrase`.
+priv fn Model.phrase_on(m: Model, track: u32, delay: f64, phrase: [(f64, f64, f64, f64)]) -> Vec<f64> {
     let out: Vec<f64> = [track.to_f64(), delay]
     if m.phrase_clip(track) is .Some(c) {
         let xs = m.song.placed_notes(c)
@@ -659,7 +669,7 @@ priv fn Model.phrase_on(m: Model, track: u32, delay: f64, group: str) -> Vec<f64
             return out
         }
     }
-    for (start, length, pitch, velocity) in trial_phrase(group) { for x in [start, length, pitch, velocity] { out.push(x) } }
+    for (start, length, pitch, velocity) in phrase { for x in [start, length, pitch, velocity] { out.push(x) } }
     out
 }
 
@@ -736,7 +746,7 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
         v.col("sounds", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { mut v =>
             v.row("head", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
                 let spec = ui.FieldSpec { h: px(30.0), style, font: .Some(ui.Font.sized(13.0, 0)) }
                 v.stack("search", ui.Box { w: .Fill, h: px(30.0) }) { mut v =>
                     v.text_field("text", "Find a sound by its name or group", b.field, spec, |move change| ask_sounds(move .Typed { change }))
@@ -790,6 +800,7 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
         let ink = if on { WHITE } else if b.counts[i] == 0 { DIM_TEXT } else { TEXT }
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
         })
         v.button_box("press", "Group ${group_name(i)}", .Fill, .Fill, style, ask_sounds(move .Group { at: i, stay: false }))
@@ -823,6 +834,7 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
             let side: f64 = 220.0
             let style = v.style(ui.Style {
                 bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+                border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
                 color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0)
                 pad: ui.Insets { left: 6.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
             })

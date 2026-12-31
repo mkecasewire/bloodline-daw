@@ -1,0 +1,419 @@
+/// Forty ready chains that are named after what they repair or do. They follow those of `chains.blood`.
+namespace catalog
+
+/// What a ready chain for a job is for. `suits` is the kind of sound that it was made with, and `words` are more that a search finds it by.
+pub struct ChainJob { pub name: str, pub group: str, pub suits: str, pub about: str, pub words: str }
+
+/// A macro that a ready chain brings: its name, and what it turns.
+pub struct ChainMacro { pub name: str, pub moves: Vec<ChainMove> }
+
+/// A setting of an effect of the chain. The macro starts in the middle, and turned up it moves the slider by `reach` of its whole way.
+@derive(Copy)
+pub struct ChainMove { pub effect: u64, pub param: u64, pub reach: f64 }
+
+/// The chains for jobs, in the order of `job_effects` and `job_macros`.
+pub const CHAIN_JOBS: [ChainJob; 40] = [
+    ChainJob { name: "Mix sounds muddy", group: "Main", suits: "Main", about: "Clears the low middle of a finished mix, where everything piles up.", words: "mud boomy unclear cloudy dull master" }
+    ChainJob { name: "Mix sounds sharp", group: "Main", suits: "Main", about: "Holds back the high notes that sting in a finished mix.", words: "harsh hurts shrill bright tiring master" }
+    ChainJob { name: "Mix sounds thin and narrow", group: "Main", suits: "Main", about: "Gives a finished mix more body below and more width above.", words: "small weak flat mono wide fuller master" }
+    ChainJob { name: "Voice sounds thin", group: "Fix a voice", suits: "Voice", about: "Gives a voice more chest and lays two quiet copies under it.", words: "weak small body fuller thicker singer vocal" }
+    ChainJob { name: "Voice sounds sharp", group: "Fix a voice", suits: "Voice", about: "Holds back what stings in a voice, and its s, only while it is there.", words: "harsh hurts shrill hiss s sibilance piercing vocal" }
+    ChainJob { name: "Voice sounds muddy", group: "Fix a voice", suits: "Voice", about: "Takes out the low fog of a voice, so that the words come through.", words: "mud boomy unclear cloudy covered words vocal" }
+    ChainJob { name: "Voice gets lost", group: "Fix a voice", suits: "Voice", about: "Holds a voice steady and lifts what makes its words clear.", words: "buried hidden behind front louder drowned band vocal" }
+    ChainJob { name: "Voice jumps in level", group: "Fix a voice", suits: "Voice", about: "Follows a voice that is near and far, and brings its words to one level.", words: "uneven loud quiet volume even steady speaker podcast vocal" }
+    ChainJob { name: "Voice pops and rumbles", group: "Fix a voice", suits: "Voice", about: "Cuts the rumble under a voice and presses down each pop of a p or b.", words: "plosive wind handling steps low noise thump vocal" }
+    ChainJob { name: "Voice sounds nasal", group: "Fix a voice", suits: "Voice", about: "Takes the pinched middle out of a voice and warms what is left.", words: "nose honk cold boxy telephone vocal" }
+    ChainJob { name: "Voice sounds dull", group: "Fix a voice", suits: "Voice", about: "Opens a dark voice with new highs, without a sharper s.", words: "dark muffled covered blanket air brighter clear vocal" }
+    ChainJob { name: "Kick is gone on small speakers", group: "Fix drums", suits: "Drums", about: "Adds overtones to the lows, so that a phone or a laptop brings the kick.", words: "disappears missing laptop phone bass drum weak translate" }
+    ChainJob { name: "Drums lack punch", group: "Fix drums", suits: "Drums", about: "Sharpens the start of each hit and presses the kit together behind it.", words: "weak flat soft tired attack impact hit" }
+    ChainJob { name: "Drums ring too long", group: "Fix drums", suits: "Drums", about: "Shortens the ring of toms and snare and turns down notes that stick out.", words: "ringing resonance sustain overtones tom snare dry damp" }
+    ChainJob { name: "Cymbals hurt", group: "Fix drums", suits: "Drums", about: "Softens only the cymbals of a kit, while kick and snare stay as they are.", words: "harsh sharp shrill hat hats overheads bright" }
+    ChainJob { name: "Drums sound thin", group: "Fix drums", suits: "Drums", about: "Adds a low ring under the kick and some body to the snare.", words: "weak small body boom deep fuller low" }
+    ChainJob { name: "Drums have wild peaks", group: "Fix drums", suits: "Drums", about: "Cuts off the highest tips of a kit, so that all of it can be louder.", words: "loud clipping spikes headroom limiter transients" }
+    ChainJob { name: "Snare is too soft", group: "Fix drums", suits: "Drums", about: "Lifts the body and the crack of a snare inside a finished loop.", words: "quiet weak buried crack backbeat loop" }
+    ChainJob { name: "Drums sound like a box", group: "Fix drums", suits: "Drums", about: "Takes the cardboard out of the middle of a kit and adds air above.", words: "boxy cardboard muddy mud middle room cheap" }
+    ChainJob { name: "Guitar lies over the voice", group: "Fix a part", suits: "Guitar", about: "Clears the range of the words. Pick the voice under Sidechain for more.", words: "covers masks fights room vocal space strumming" }
+    ChainJob { name: "Guitar sounds harsh", group: "Fix a part", suits: "Guitar", about: "Holds back the fizz of a guitar and rounds off its top.", words: "sharp fizzy shrill distorted bright hurts" }
+    ChainJob { name: "Guitar sounds thin", group: "Fix a part", suits: "Guitar", about: "Gives one guitar the weight of two, left and right, with more wood.", words: "weak small body fuller thicker acoustic double" }
+    ChainJob { name: "Bass booms", group: "Fix a part", suits: "Bass", about: "Presses down the low notes of a bass that jump out, and no others.", words: "boomy muddy mud uneven room loud notes resonance" }
+    ChainJob { name: "Bass fights the kick", group: "Fix a part", suits: "Bass", about: "Leaves the deepest range to the kick. Pick the kick under Sidechain for more.", words: "covers masks low end room space clash duck" }
+    ChainJob { name: "Piano sounds muddy", group: "Fix a part", suits: "Keys", about: "Clears the left hand of a piano and brings out the hammers.", words: "mud boomy unclear cloudy chords keys left hand" }
+    ChainJob { name: "Keys sound flat and small", group: "Fix a part", suits: "Keys", about: "Spreads keys to both sides and adds some sparkle.", words: "mono narrow wide dull boring organ piano synth" }
+    ChainJob { name: "Synth is too sharp", group: "Fix a part", suits: "Keys", about: "Turns down the whistling notes of a synth while they sound.", words: "harsh shrill hurts lead piercing resonance bright saw" }
+    ChainJob { name: "Room is too large", group: "Fix a take", suits: "Voice", about: "Shortens the room behind a voice and turns down what rings in it.", words: "reverb echo echoey hall distant far bathroom dry vocal" }
+    ChainJob { name: "Live recording with noise", group: "Fix a take", suits: "Special", about: "Takes hiss and rumble out of a concert and pulls the sound together.", words: "hiss concert rehearsal crowd clean denoise noisy band" }
+    ChainJob { name: "Fan or traffic behind speech", group: "Fix a take", suits: "Voice", about: "Takes a steady noise away and makes the pauses quieter.", words: "noise noisy hum computer street air conditioning clean denoise interview" }
+    ChainJob { name: "Hum behind a guitar", group: "Fix a take", suits: "Guitar", about: "Takes out mains hum of 50 Hz. In America, set Hum to 60 Hz.", words: "buzz noise noisy ground cable amp pickup clean" }
+    ChainJob { name: "Phone recording sounds small", group: "Fix a take", suits: "Voice", about: "Gives a voice from a phone its body and its highs back.", words: "thin tinny cheap memo mobile dull narrow vocal" }
+    ChainJob { name: "Several people, one microphone", group: "Fix a take", suits: "Voice", about: "Brings near and far speakers to one level and calms the pauses.", words: "uneven interview meeting table podcast quiet loud steady" }
+    ChainJob { name: "Old recording sounds dull", group: "Fix a take", suits: "Special", about: "Makes new highs for an old tape or record and firms up its lows.", words: "dark muffled cassette vinyl brighter restore hiss" }
+    ChainJob { name: "Drums further back", group: "Place it", suits: "Drums", about: "Puts a kit at the end of a room. Its lows stay dry and firm.", words: "distance behind away depth room reverb" }
+    ChainJob { name: "Voice behind the listener", group: "Place it", suits: "Voice", about: "Puts a voice behind the head, for those who listen with headphones.", words: "around 3d binaural back rear space surround headphones" }
+    ChainJob { name: "Sound from the next room", group: "Place it", suits: "Special", about: "Leaves only what comes through a wall and a closed door.", words: "muffled party neighbour club outside underwater wall door" }
+    ChainJob { name: "Old radio in the kitchen", group: "Place it", suits: "Special", about: "Plays anything through a small, worn radio in a small room.", words: "lofi speaker vintage am narrow crackle scene film" }
+    ChainJob { name: "Echoes in the gaps of a voice", group: "Place it", suits: "Voice", about: "Answers a voice on both sides, in time with the song and out of its way.", words: "delay throws repeats space singer depth stereo vocal" }
+    ChainJob { name: "Music under speech", group: "Place it", suits: "Special", about: "Makes music step back. Pick the speech under Sidechain, and it gives way.", words: "background bed podcast video voice over duck behind narrator" }
+]
+
+// The settings of a sound of an effect. Those that the sound does not name stay at their default.
+priv fn like(kind: u32, values: [f64]) -> ChainEffect {
+    let e = with(kind, [])
+    for i in 0..values.len() { e.values[i] = values[i] }
+    e
+}
+
+priv fn changed(move e: ChainEffect, changes: [(u64, f64)]) -> ChainEffect {
+    for (index, value) in changes { e.values[index] = value }
+    e
+}
+
+// A Dynamic EQ with bands of shape, frequency, gain limit and threshold.
+priv fn moving_bands(list: [(u32, f64, f64, f64)]) -> ChainEffect {
+    let e = with(DYNAMIC_EQ, [])
+    for i in 0..list.len() {
+        let at = i * DYNEQ_BAND_PARAMS
+        e.values[at + BAND_ON] = 1.0
+        e.values[at + BAND_SHAPE] = list[i].0.to_f64()
+        e.values[at + BAND_FREQ] = list[i].1
+        e.values[at + BAND_GAIN] = list[i].2
+        e.values[at + DYNEQ_THRESHOLD] = list[i].3
+    }
+    e
+}
+
+// A Channel strip: low cut, gate, compressor and warmth, then the four gains and their frequencies. `level` keeps the sound that the
+// chain was made with as loud as before.
+priv fn desk(start: [f64; 4], gains: [f64; 4], places: [f64; 4], level: f64) -> ChainEffect {
+    let e = with(STRIP, [(STRIP_CUT, start[0]), (STRIP_GATE, start[1]), (STRIP_SQUEEZE, start[2]), (STRIP_WARMTH, start[3]), (STRIP_LEVEL, level)])
+    for i in 0..4 {
+        e.values[STRIP_GAINS + i] = gains[i]
+        e.values[STRIP_FREQS + i] = places[i]
+    }
+    e
+}
+
+priv fn turn(name: str, moves: [(u64, u64, f64)]) -> ChainMacro {
+    ChainMacro { name: name.clone(), moves: [ChainMove { effect: x.0, param: x.1, reach: x.2 } for x in moves] }
+}
+
+priv fn job_effects(job: u64) -> Vec<ChainEffect> {
+    match job {
+        // Mix sounds muddy
+        0 => [
+            bands([(LOW_CUT, 25.0, 0.0, 0.71), (BELL, 280.0, -2.5, 0.8), (HIGH_SHELF, 9000.0, 1.0, 0.71)]),
+            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.7),
+            ceiling(150.0),
+        ]
+        // Mix sounds sharp
+        1 => [
+            like(SOFTEN, SOFTEN_SOUNDS[5].values[..]),
+            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, -0.5, -1.5], [100.0, 400.0, 3500.0, 9000.0], 0.1),
+            ceiling(150.0),
+        ]
+        // Mix sounds thin and narrow
+        2 => [
+            like(WARMTH, WARMTH_SOUNDS[5].values[..]),
+            changed(like(SURROUND_WIDTH, WIDTH_SOUNDS[2].values[..]), [(WIDE_PHASE, 25.0), (WIDE_FROM_HZ, 400.0)]),
+            desk([20.0, -80.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [110.0, 250.0, 2500.0, 9000.0], -0.8),
+            ceiling(150.0),
+        ]
+        // Voice sounds thin
+        3 => [
+            like(WARMTH, WARMTH_SOUNDS[2].values[..]),
+            changed(like(DOUBLER, DOUBLER_SOUNDS[1].values[..]), [(DBL_MIX, 20.0)]),
+            desk([70.0, -80.0, 35.0, 35.0], [3.0, 1.5, 0.0, 0.0], [190.0, 420.0, 3000.0, 9000.0], -0.9),
+        ]
+        // Voice sounds sharp
+        4 => [
+            like(SOFTEN, SOFTEN_SOUNDS[0].values[..]),
+            soften_s(6500.0, -30.0, 9.0),
+            desk([80.0, -80.0, 20.0, 0.0], [0.0, 0.0, -1.0, -1.5], [150.0, 400.0, 3200.0, 9000.0], 0.4),
+        ]
+        // Voice sounds muddy
+        5 => [
+            bands([(BELL, 260.0, -3.5, 1.0), (BELL, 450.0, -1.5, 1.2)]),
+            desk([110.0, -80.0, 25.0, 0.0], [0.0, 0.0, 2.0, 1.0], [150.0, 400.0, 3000.0, 9000.0], 0.6),
+        ]
+        // Voice gets lost
+        6 => [
+            like(LEVELLER, STEADY_LEVEL_SOUNDS[1].values[..]),
+            like(WARMTH, WARMTH_SOUNDS[2].values[..]),
+            desk([90.0, -80.0, 55.0, 0.0], [0.0, -1.5, 3.0, 1.0], [150.0, 350.0, 3000.0, 9500.0], 0.3),
+        ]
+        // Voice jumps in level
+        7 => [
+            like(LEVELLER, STEADY_LEVEL_SOUNDS[0].values[..]),
+            desk([80.0, -80.0, 30.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], -0.3),
+        ]
+        // Voice pops and rumbles
+        8 => [
+            moving_bands([(LOW_SHELF, 160.0, -12.0, -34.0)]),
+            desk([95.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [150.0, 400.0, 2500.0, 9000.0], -0.1),
+        ]
+        // Voice sounds nasal
+        9 => [
+            bands([(BELL, 950.0, -4.0, 1.4), (BELL, 1900.0, -1.5, 1.2)]),
+            desk([80.0, -80.0, 20.0, 30.0], [1.5, 0.0, 0.0, 1.0], [200.0, 400.0, 2500.0, 9000.0], 0.5),
+        ]
+        // Voice sounds dull
+        10 => [
+            changed(like(WARMTH, WARMTH_SOUNDS[2].values[..]), [(WARMTH_AIR, 55.0)]),
+            bands([(BELL, 300.0, -1.5, 1.0), (HIGH_SHELF, 7000.0, 3.0, 0.71)]),
+            soften_s(7000.0, -32.0, 7.0),
+            desk([80.0, -80.0, 20.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.5),
+        ]
+        // Kick is gone on small speakers
+        11 => [
+            changed(like(WARMTH, WARMTH_SOUNDS[0].values[..]), [(WARMTH_BASS, 65.0)]),
+            bands([(BELL, 1100.0, 1.5, 0.9), (BELL, 3200.0, 2.5, 1.0)]),
+            desk([30.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], -0.6),
+        ]
+        // Drums lack punch
+        12 => [
+            punch(35.0, 0.0),
+            changed(like(DRUM_BUS, DRUM_BUS_SOUNDS[0].values[..]), [(DB_HIT.to_u64(), 25.0), (DB_CRUNCH.to_u64(), 10.0)]),
+            desk([30.0, -80.0, 0.0, 0.0], [1.5, -1.0, 1.0, 0.0], [80.0, 350.0, 3500.0, 9000.0], -0.4),
+        ]
+        // Drums ring too long
+        13 => [
+            punch(5.0, -55.0),
+            like(SOFTEN, SOFTEN_SOUNDS[3].values[..]),
+            desk([30.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.0),
+        ]
+        // Cymbals hurt
+        14 => split_up(BY_FREQUENCY, [3500.0], [(0.0, 0.0), (0.0, 0.0)], [[], [like(SOFTEN, SOFTEN_SOUNDS[1].values[..]), bands([(HIGH_SHELF, 8000.0, -2.0, 0.71)])]], [desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.0)])
+        // Drums sound thin
+        15 => [
+            changed(like(DRUM_BUS, DRUM_BUS_SOUNDS[1].values[..]), [(DB_BOOM.to_u64(), 35.0), (DB_DRIVE.to_u64(), 20.0)]),
+            desk([28.0, -80.0, 0.0, 25.0], [1.5, 2.0, 0.0, 0.0], [75.0, 220.0, 2500.0, 9000.0], -1.1),
+        ]
+        // Drums have wild peaks
+        16 => [
+            changed(like(CLIPPER, CLIPPER_SOUNDS[1].values[..]), [(CLIP_CEILING.to_u64(), -9.0), (CLIP_DRIVE.to_u64(), 0.0), (CLIP_KNEE.to_u64(), 40.0)]),
+            desk([28.0, -80.0, 25.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.7),
+        ]
+        // Snare is too soft
+        17 => [
+            moving_bands([(BELL, 210.0, 4.0, -36.0), (BELL, 1900.0, 5.0, -40.0)]),
+            punch(12.0, 0.0),
+            desk([28.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], -2.2),
+        ]
+        // Drums sound like a box
+        18 => [
+            bands([(BELL, 420.0, -5.0, 0.9), (HIGH_SHELF, 9000.0, 2.0, 0.71)]),
+            punch(10.0, -15.0),
+            desk([28.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.3),
+        ]
+        // Guitar lies over the voice
+        19 => [
+            like(MAKE_ROOM, MAKE_ROOM_SOUNDS[0].values[..]),
+            bands([(BELL, 2600.0, -3.0, 0.7)]),
+            desk([110.0, -80.0, 0.0, 0.0], [-1.0, -1.0, 0.0, 0.0], [150.0, 350.0, 2500.0, 9000.0], 1.2),
+        ]
+        // Guitar sounds harsh
+        20 => [
+            like(SOFTEN, SOFTEN_SOUNDS[2].values[..]),
+            bands([(HIGH_CUT, 9000.0, 0.0, 0.71)]),
+            desk([70.0, -80.0, 0.0, 20.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], -0.5),
+        ]
+        // Guitar sounds thin
+        21 => [
+            changed(like(DOUBLER, DOUBLER_SOUNDS[2].values[..]), [(DBL_MIX, 40.0)]),
+            desk([60.0, -80.0, 20.0, 25.0], [2.5, 1.5, 0.0, 0.0], [130.0, 300.0, 2500.0, 9000.0], -0.1),
+        ]
+        // Bass booms
+        22 => [
+            moving_bands([(BELL, 65.0, -4.0, -24.0), (BELL, 120.0, -4.0, -24.0)]),
+            desk([32.0, -80.0, 20.0, 0.0], [0.0, -1.0, 0.5, 0.0], [80.0, 250.0, 900.0, 9000.0], 4.6),
+            ceiling(120.0),
+        ]
+        // Bass fights the kick
+        23 => [
+            like(MAKE_ROOM, MAKE_ROOM_SOUNDS[5].values[..]),
+            like(WARMTH, WARMTH_SOUNDS[0].values[..]),
+            desk([45.0, -80.0, 0.0, 0.0], [-2.5, 0.0, 1.0, 0.0], [60.0, 300.0, 900.0, 9000.0], 0.9),
+        ]
+        // Piano sounds muddy
+        24 => [
+            bands([(BELL, 230.0, -3.0, 0.8), (BELL, 450.0, -2.0, 1.0)]),
+            desk([55.0, -80.0, 0.0, 0.0], [0.0, 0.0, 2.0, 1.5], [100.0, 300.0, 2800.0, 9000.0], 3.3),
+        ]
+        // Keys sound flat and small
+        25 => [
+            like(SURROUND_WIDTH, WIDTH_SOUNDS[4].values[..]),
+            like(WARMTH, WARMTH_SOUNDS[4].values[..]),
+            desk([50.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [100.0, 400.0, 2500.0, 9000.0], -0.6),
+        ]
+        // Synth is too sharp
+        26 => [
+            like(SOFTEN, SOFTEN_SOUNDS[4].values[..]),
+            desk([30.0, -80.0, 0.0, 20.0], [0.0, 0.0, -1.0, -2.0], [100.0, 400.0, 3500.0, 9000.0], -0.5),
+        ]
+        // Room is too large
+        27 => [
+            punch(10.0, -50.0),
+            with(GATE, [(GATE_THRESHOLD, -38.0), (GATE_RATIO, 2.0), (GATE_FLOOR, -14.0), (GATE_ATTACK, 2.0), (GATE_HOLD, 60.0), (GATE_RELEASE, 180.0)]),
+            like(SOFTEN, SOFTEN_SOUNDS[3].values[..]),
+            desk([110.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 4.1),
+        ]
+        // Live recording with noise
+        28 => [
+            like(LIVE_CLEAN, CLEAN_SOUNDS[3].values[..]),
+            with(BUS_GLUE, []),
+            desk([45.0, -80.0, 0.0, 0.0], [0.0, -1.5, 1.0, 1.0], [100.0, 300.0, 3500.0, 9500.0], 4.5),
+        ]
+        // Fan or traffic behind speech
+        29 => [
+            like(LIVE_CLEAN, CLEAN_SOUNDS[2].values[..]),
+            with(GATE, [(GATE_THRESHOLD, -45.0), (GATE_RATIO, 2.0), (GATE_FLOOR, -12.0), (GATE_HOLD, 150.0), (GATE_RELEASE, 300.0)]),
+            desk([110.0, -80.0, 20.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.4),
+        ]
+        // Hum behind a guitar
+        30 => [
+            like(LIVE_CLEAN, CLEAN_SOUNDS[4].values[..]),
+            desk([75.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.6),
+        ]
+        // Phone recording sounds small
+        31 => [
+            like(WARMTH, WARMTH_SOUNDS[3].values[..]),
+            like(SOFTEN, SOFTEN_SOUNDS[0].values[..]),
+            desk([80.0, -80.0, 25.0, 25.0], [4.0, 1.5, -1.5, 2.0], [180.0, 400.0, 2200.0, 9000.0], -1.2),
+        ]
+        // Several people, one microphone
+        32 => [
+            like(LIVE_CLEAN, CLEAN_SOUNDS[0].values[..]),
+            like(LEVELLER, STEADY_LEVEL_SOUNDS[3].values[..]),
+            desk([100.0, -80.0, 25.0, 0.0], [0.0, -1.0, 1.5, 0.0], [150.0, 350.0, 3000.0, 9000.0], -1.3),
+        ]
+        // Old recording sounds dull
+        33 => [
+            like(LIVE_CLEAN, CLEAN_SOUNDS[3].values[..]),
+            like(WARMTH, WARMTH_SOUNDS[3].values[..]),
+            desk([35.0, -80.0, 0.0, 0.0], [1.0, -1.5, 0.0, 1.5], [90.0, 350.0, 3000.0, 9000.0], 1.8),
+        ]
+        // Drums further back
+        34 => split_up(BY_FREQUENCY, [150.0], [(0.0, 0.0), (0.0, 0.0)], [[], [punch(-35.0, 10.0), space(90.0, 1.2, 0.0, 60.0, 200.0, 28.0)]], [desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, -1.0, -2.5], [100.0, 400.0, 3500.0, 8000.0], 2.0)])
+        // Voice behind the listener
+        35 => [
+            like(AROUND, AROUND_SOUNDS[1].values[..]),
+            desk([80.0, -80.0, 25.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.2),
+        ]
+        // Sound from the next room
+        36 => [
+            bands([(HIGH_CUT, 420.0, 0.0, 0.71), (HIGH_CUT, 700.0, 0.0, 0.71), (BELL, 110.0, 3.0, 0.9)]),
+            space(70.0, 0.9, 5.0, 80.0, 80.0, 25.0),
+            stereo(30.0, 0.0),
+            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 2.6),
+        ]
+        // Old radio in the kitchen
+        37 => [
+            like(WORN, WORN_SOUNDS[3].values[..]),
+            bands([(LOW_CUT, 280.0, 0.0, 0.71), (BELL, 1300.0, 3.0, 0.9), (HIGH_CUT, 4200.0, 0.0, 0.71)]),
+            space(45.0, 0.5, 2.0, 50.0, 250.0, 14.0),
+            desk([20.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 4.1),
+        ]
+        // Echoes in the gaps of a voice
+        38 => [
+            changed(like(TAPS, taps_preset(0).values), [(TAPS_MIX.to_u64(), 18.0), (TAPS_ROUND.to_u64(), 16.0)]),
+            desk([85.0, -80.0, 35.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 1.1),
+        ]
+        // Music under speech
+        _ => [
+            like(MAKE_ROOM, MAKE_ROOM_SOUNDS[3].values[..]),
+            bands([(BELL, 1800.0, -4.0, 0.5)]),
+            desk([35.0, -80.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [100.0, 400.0, 2500.0, 9000.0], 0.7),
+        ]
+    }
+}
+
+priv fn job_macros(job: u64) -> Vec<ChainMacro> {
+    match job {
+        // Mix sounds muddy
+        0 => [turn("Less mud", [(0, 8, -0.06)]), turn("More air", [(0, 13, 0.06)])]
+        // Mix sounds sharp
+        1 => [turn("Less sharp", [(0, SOFT_STRENGTH, 0.15)]), turn("Softer top", [(1, STRIP_GAINS + 3, -0.12)])]
+        // Mix sounds thin and narrow
+        2 => [turn("More body", [(2, STRIP_GAINS, 0.12), (2, STRIP_GAINS + 1, 0.08)]), turn("Wider", [(1, WIDE_PHASE, 0.2)])]
+        // Voice sounds thin
+        3 => [turn("More body", [(2, STRIP_GAINS, 0.15), (2, STRIP_GAINS + 1, 0.08)]), turn("Thicker", [(1, DBL_MIX, 0.18)]), turn("Warmer", [(2, STRIP_WARMTH, 0.3)])]
+        // Voice sounds sharp
+        4 => [turn("Less sharp", [(0, SOFT_STRENGTH, 0.3)]), turn("Softer s", [(1, DE_ESS_RANGE, 0.3)])]
+        // Voice sounds muddy
+        5 => [turn("Less mud", [(0, 3, -0.07), (0, 8, -0.03)]), turn("Clearer words", [(1, STRIP_GAINS + 2, 0.12)])]
+        // Voice gets lost
+        6 => [turn("More up front", [(2, STRIP_GAINS + 2, 0.12), (2, STRIP_SQUEEZE, 0.3)]), turn("Steadier", [(0, LVL_RAISE, 0.2), (0, LVL_LOWER, 0.2)])]
+        // Voice jumps in level
+        7 => [turn("Steadier", [(0, LVL_RAISE, 0.3), (0, LVL_LOWER, 0.3)]), turn("Denser", [(1, STRIP_SQUEEZE, 0.28)])]
+        // Voice pops and rumbles
+        8 => [turn("Less rumble", [(1, STRIP_CUT, 0.12)]), turn("Softer pops", [(0, 3, -0.2)])]
+        // Voice sounds nasal
+        9 => [turn("Less nasal", [(0, 3, -0.08), (0, 8, -0.03)]), turn("Warmer", [(1, STRIP_WARMTH, 0.28), (1, STRIP_GAINS, 0.08)])]
+        // Voice sounds dull
+        10 => [turn("Brighter", [(0, WARMTH_AIR, 0.3), (1, 8, 0.07)]), turn("Softer s", [(2, DE_ESS_RANGE, 0.25)])]
+        // Kick is gone on small speakers
+        11 => [turn("More overtones", [(0, WARMTH_BASS, 0.3)]), turn("More click", [(1, 8, 0.07)])]
+        // Drums lack punch
+        12 => [turn("More punch", [(0, TS_ATTACK, 0.2)]), turn("Pressed together", [(1, DB_SQUEEZE.to_u64(), 0.3)])]
+        // Drums ring too long
+        13 => [turn("Shorter", [(0, TS_SUSTAIN, -0.2)]), turn("Less ringing", [(1, SOFT_STRENGTH, 0.25)])]
+        // Cymbals hurt
+        14 => [turn("Less harsh", [(1, SOFT_STRENGTH, 0.3)]), turn("Darker", [(2, 3, -0.09)])]
+        // Drums sound thin
+        15 => [turn("More boom", [(0, DB_BOOM.to_u64(), 0.3)]), turn("More body", [(1, STRIP_GAINS + 1, 0.14)])]
+        // Drums have wild peaks
+        16 => [turn("Lower peaks", [(0, CLIP_CEILING.to_u64(), -0.2)]), turn("Denser", [(1, STRIP_SQUEEZE, 0.24)])]
+        // Snare is too soft
+        17 => [turn("More body", [(0, 3, 0.08)]), turn("More crack", [(0, 12, 0.09)])]
+        // Drums sound like a box
+        18 => [turn("Less box", [(0, 3, -0.09)]), turn("More air", [(0, 8, 0.08)])]
+        // Guitar lies over the voice
+        19 => [turn("More room", [(0, MAKE_AMOUNT, 0.3), (1, 3, -0.06)]), turn("Lighter", [(2, STRIP_CUT, 0.12), (2, STRIP_GAINS, -0.12)])]
+        // Guitar sounds harsh
+        20 => [turn("Less fizz", [(0, SOFT_STRENGTH, 0.3)]), turn("Darker", [(1, 2, -0.08)])]
+        // Guitar sounds thin
+        21 => [turn("More body", [(1, STRIP_GAINS, 0.14), (1, STRIP_GAINS + 1, 0.08)]), turn("Thicker", [(0, DBL_MIX, 0.25)])]
+        // Bass booms
+        22 => [turn("Less boom", [(0, 3, -0.12), (0, 12, -0.12)]), turn("Firmer", [(1, STRIP_SQUEEZE, 0.18)])]
+        // Bass fights the kick
+        23 => [turn("More room", [(0, MAKE_AMOUNT, 0.3), (2, STRIP_GAINS, -0.12)]), turn("More overtones", [(1, WARMTH_BASS, 0.18)])]
+        // Piano sounds muddy
+        24 => [turn("Less mud", [(0, 3, -0.06), (0, 8, -0.04)]), turn("Clearer", [(1, STRIP_GAINS + 2, 0.13)])]
+        // Keys sound flat and small
+        25 => [turn("Wider", [(0, WIDE_TONE, 0.3)]), turn("More sparkle", [(1, WARMTH_AIR, 0.3)])]
+        // Synth is too sharp
+        26 => [turn("Less sharp", [(0, SOFT_STRENGTH, 0.3)]), turn("Softer top", [(1, STRIP_GAINS + 3, -0.15)])]
+        // Room is too large
+        27 => [turn("Less room", [(0, TS_SUSTAIN, -0.2), (1, GATE_FLOOR, -0.15)]), turn("Less ringing", [(2, SOFT_STRENGTH, 0.25)])]
+        // Live recording with noise
+        28 => [turn("Less noise", [(0, CLEAN_AMOUNT.to_u64(), 0.24)]), turn("Clearer", [(2, STRIP_GAINS + 2, 0.08), (2, STRIP_GAINS + 3, 0.08)])]
+        // Fan or traffic behind speech
+        29 => [turn("Less noise", [(0, CLEAN_AMOUNT.to_u64(), 0.25)]), turn("Quieter pauses", [(1, GATE_FLOOR, -0.14)])]
+        // Hum behind a guitar
+        30 => [turn("Less noise", [(0, CLEAN_AMOUNT.to_u64(), 0.24)]), turn("Less rumble", [(1, STRIP_CUT, 0.12)])]
+        // Phone recording sounds small
+        31 => [turn("Fuller", [(2, STRIP_GAINS, 0.15), (2, STRIP_WARMTH, 0.2)]), turn("Brighter", [(0, WARMTH_AIR, 0.3)])]
+        // Several people, one microphone
+        32 => [turn("Steadier", [(1, LVL_RAISE, 0.2), (1, LVL_LOWER, 0.2)]), turn("Less noise", [(0, CLEAN_AMOUNT.to_u64(), 0.3)])]
+        // Old recording sounds dull
+        33 => [turn("Brighter", [(1, WARMTH_AIR, 0.3), (2, STRIP_GAINS + 3, 0.1)]), turn("More body", [(2, STRIP_GAINS, 0.15), (1, WARMTH_BASS, 0.14)])]
+        // Drums further back
+        34 => [turn("Further back", [(2, REVERB_MIX, 0.2), (1, TS_ATTACK, -0.15)]), turn("Darker", [(3, STRIP_GAINS + 3, -0.15)])]
+        // Voice behind the listener
+        35 => [turn("Further away", [(0, AROUND_DISTANCE.to_u64(), 0.25)]), turn("More room", [(0, AROUND_ROOM.to_u64(), 0.3)])]
+        // Sound from the next room
+        36 => [turn("Thicker wall", [(0, 2, -0.12), (0, 7, -0.12)]), turn("More room", [(1, REVERB_MIX, 0.2)])]
+        // Old radio in the kitchen
+        37 => [turn("Smaller speaker", [(1, 2, 0.08), (1, 12, -0.08)]), turn("More crackle", [(0, WORN_CRACKLE, 0.18)]), turn("More room", [(2, REVERB_MIX, 0.12)])]
+        // Echoes in the gaps of a voice
+        38 => [turn("More echo", [(0, TAPS_MIX.to_u64(), 0.18)]), turn("Longer", [(0, TAPS_ROUND.to_u64(), 0.16)])]
+        // Music under speech
+        _ => [turn("More room", [(0, MAKE_AMOUNT, 0.2), (1, 3, -0.07)]), turn("Softer top", [(2, STRIP_GAINS + 3, -0.15)])]
+    }
+}
+
+// One of the chains for jobs, or `.None` past the end.
+priv fn job_chain(job: u64) -> Option<Chain> {
+    if job >= CHAIN_JOBS.len() { return .None }
+    let j = CHAIN_JOBS[job]
+    .Some(Chain { name: j.name.clone(), group: j.group.clone(), suits: j.suits.clone(), about: j.about.clone(), effects: job_effects(job), macros: job_macros(job) })
+}

@@ -90,8 +90,8 @@ priv fn Model.picked_grip(m: Model, c: session.SongChord, count: u64) -> u64 {
 pub fn piano_shape(c: session.SongChord) -> Vec<i32> { [p for p in 48 + c.bass.to_i32()..60 + c.bass.to_i32() if c.has(p)] }
 
 // A chord in words: `x32010`, or the names of its keys.
-priv fn Model.shape_text(m: Model, c: session.SongChord) -> str {
-    if m.chord_shapes.way is .Piano { return std.text.join([PITCH_NAMES[(p % 12).to_u64()].clone() for p in piano_shape(c)], " ") }
+priv fn Model.shape_text(m: Model, names: NoteNames, c: session.SongChord) -> str {
+    if m.chord_shapes.way is .Piano { return std.text.join([names.tone(p) for p in piano_shape(c)], " ") }
     let grips = m.chord_grips(c)
     if grips.is_empty() { "no grip" } else { grips[m.picked_grip(c, grips.len())].text() }
 }
@@ -144,7 +144,8 @@ pub fn Model.shapes_line(m: Model) -> str {
     for c in m.song.chords() {
         let name = c.text()
         if names.contains(name) { continue }
-        out.push("$name ${m.shape_text(c)}")
+        // It goes into a file, which has the usual names.
+        out.push("$name ${m.shape_text(NoteNames {}, c)}")
         names.push(name)
     }
     let on = match m.chord_shapes.way { .Guitar => "Guitar, ${capo_words(m.chord_shapes.capo)}", .Ukulele => "Ukulele, ${capo_words(m.chord_shapes.capo)}", .Piano => "Piano" }
@@ -197,7 +198,7 @@ priv fn draw_shapes_head(mut v: ui.View<Msg>, m: Model) {
                 }
             } }
             v.space()
-            button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, ask_shapes(.Toggle))
+            close_button(mut v, "the chord shapes", "Close", 60.0, 24.0, ask_shapes(.Toggle))
         }
         v.row("more", row) { mut v =>
             if x.way != .Piano {
@@ -228,7 +229,7 @@ priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, cho
             write(mut v, "\u{2013}", 8.0, 22.0, w - 16.0, tall * 1.25, DIM_TEXT, ui.Font.aligned(tall.to_f32(), 0, .Center))
             return
         }
-        let name = c.text()
+        let name = m.chord_text(c)
         let size = std.f64.min(tall, (w - 16.0) / std.f64.max(1.0, name.len().to_f64() * 0.72))
         write(mut v, name, 8.0, 22.0, w - 16.0, tall * 1.25, TEXT, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center))
         let top = 30.0 + tall * 1.25
@@ -240,7 +241,7 @@ priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, cho
             let high = std.f64.min(room, wide * 0.36)
             v.stack("picture", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - wide) / 2.0).to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.stack("keys", ui.Box { w: px(wide), h: px(high) }) { mut v =>
-                    paint_piano_shape(mut v, piano_shape(c), wide, high)
+                    paint_piano_shape(mut v, m.prefs.notes, piano_shape(c), wide, high)
                     hear_shape_button(mut v, m, c)
                 }
             }
@@ -273,7 +274,7 @@ priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, cho
 priv fn hear_shape_button(mut v: ui.View<Msg>, m: Model, c: session.SongChord) {
     let clear = Option.Some(ui.Color.clear())
     let style = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, corners: .Sharp, font: ui.Font.sized(0.0, 0) })
-    v.button_box("hear", "Play ${c.text()}: ${m.shape_text(c)}", .Fill, .Fill, style, ask_shapes(.Hear { chord: c }))
+    v.button_box("hear", "Play ${m.chord_text(c)}: ${m.shape_text(m.prefs.notes, c)}", .Fill, .Fill, style, ask_shapes(.Hear { chord: c }))
 }
 
 priv fn paint_round(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, colour: u32) {
@@ -316,15 +317,15 @@ priv fn paint_grip_shape(mut v: ui.View<Msg>, g: harmony.GripShape, w: f64, h: f
 }
 
 // Two octaves from C, with the names on the keys of the chord.
-priv fn paint_piano_shape(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
+priv fn paint_piano_shape(mut v: ui.View<Msg>, names: NoteNames, keys: [i32], w: f64, h: f64) {
     let one = w / 14.0
     block(mut v, 0.0, 0.0, w, h, rgb(BUTTON_EDGE))
     let named: Vec<(f64, f64, i32, u32)> = []
     for i in 0..14u64 {
         let pitch = 48 + (i / 7).to_i32() * 12 + PIANO_STEPS[i % 7].to_i32()
         let on = keys.any({ k => k == pitch })
-        block(mut v, i.to_f64() * one + 1.0, 1.0, one - 1.0, h - 2.0, rgb(if on { ON } else { IVORY }))
-        if on { named.push(((i.to_f64() + 0.5) * one, h - one * 0.75, pitch, WHITE)) }
+        block(mut v, i.to_f64() * one + 1.0, 1.0, one - 1.0, h - 2.0, rgb(if on { LINK } else { IVORY }))
+        if on { named.push(((i.to_f64() + 0.5) * one, h - one * 0.75, pitch, ON_LINK)) }
     }
     for i in 0..14u64 {
         if i % 7 == 2 || i % 7 == 6 { continue }
@@ -332,8 +333,8 @@ priv fn paint_piano_shape(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
         let on = keys.any({ k => k == pitch })
         let x = (i.to_f64() + 1.0) * one
         block(mut v, x - one * 0.32, 0.0, one * 0.64, h * 0.62, rgb(EBONY))
-        if on { block(mut v, x - one * 0.32 + 1.0, 1.0, one * 0.64 - 2.0, h * 0.62 - 2.0, rgb(ON)); named.push((x, h * 0.62 - one * 0.7, pitch, WHITE)) }
+        if on { block(mut v, x - one * 0.32 + 1.0, 1.0, one * 0.64 - 2.0, h * 0.62 - 2.0, rgb(KEY_DOWN)); named.push((x, h * 0.62 - one * 0.7, pitch, ON_LINK)) }
     }
     let size = std.f64.clamp(one * 0.42, 6.0, 22.0)
-    for (x, y, pitch, ink) in named { write(mut v, PITCH_NAMES[(pitch % 12).to_u64()], x - one * 0.5, y, one, size * 1.3, ink, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)) }
+    for (x, y, pitch, ink) in named { write(mut v, names.tone(pitch), x - one * 0.5, y, one, size * 1.3, ink, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)) }
 }

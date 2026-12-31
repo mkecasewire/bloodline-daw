@@ -3,7 +3,9 @@
 import { clockOf, nextBeat } from './plugin-clock.js'
 import { createSetView, viewOf } from './set-view.js'
 import { pressOf, stayAwake } from './stage.js'
+import { toEars } from './to-ears.js'
 import { mixPlan, planSamples, planSeconds } from './wasm.js'
+import { workerFault } from './late.js'
 
 export const names = 'C C♯ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
 export const scales = ['major', 'minor', 'harmonic minor', 'melodic minor', 'Dorian', 'Phrygian', 'Lydian',
@@ -24,7 +26,7 @@ function render(job, signal) {
     abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.channels)
-    worker.onerror = event => reject(Error(event.message || 'The song could not be prepared.'))
+    worker.onerror = event => reject(Error(workerFault(event)))
     const buffers = job.samples.flatMap(([, channels]) => channels.map(data => data.buffer))
     worker.postMessage(job, [...new Set(buffers)])
   }).finally(() => {
@@ -123,7 +125,7 @@ export function stagePlayer(context, entries, prepare, changed) {
     const gain = context.createGain()
     source.buffer = next.buffer
     source.connect(gain)
-    gain.connect(context.destination)
+    gain.connect(toEars(context))
     const song = { ...next, source, gain, start, end: start + source.buffer.duration }
     source.onended = () => {
       source.disconnect()

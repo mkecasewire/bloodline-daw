@@ -15,6 +15,8 @@ pub struct Rendering {
     skipped: str
     /// The project when it was asked for. The result is of no use once a part sounds different.
     from: session.Project
+    /// A hit of the Kick maker instead of parts of the song.
+    kick: Option<KickJob> = .None
 }
 
 @derive(std.Json)
@@ -24,6 +26,8 @@ priv struct RenderRow {
     start: f64
     end: f64
     hardware: u32
+    // How much the song can turn the audio up after this. What is quiet here may be heard there.
+    gain: f64 = 1.0
     @std.Json(omit_empty)
     bars: Vec<f64> = []
 }
@@ -131,10 +135,43 @@ priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.P
     m.ask(RENDER, 0.0)
 }
 
+// The most that the faders after a track turn it up on one way to the output: its own, those of its groups or returns, and that of the
+// main track, by hand or in their automation. Effects there are not counted.
+priv fn most_gain(p: session.Project, id: u32) -> f64 {
+    let way = fader_most(p, id, 0)
+    let main = p.master_gain
+    for lane in p.main_lanes { if lane.target == 0 && lane.param == session.VOLUME { main = top_of(lane, main) } }
+    way * main
+}
+
+priv fn fader_most(p: session.Project, id: u32, depth: u32) -> f64 {
+    let .Some(i) = p.tracks.find_index({ t => t.id == id }) else { return 1.0 }
+    let t: view session.Track = p.tracks[i]
+    let own = t.gain
+    for lane in t.lanes { if lane.target == 0 && lane.param == session.VOLUME { own = top_of(lane, own) } }
+    if depth >= 16 { return own }
+    let on = if t.group == 0 { 1.0 } else { fader_most(p, t.group, depth + 1) }
+    let most = own * on
+    for x in t.sends {
+        let level = x.gain
+        for lane in t.lanes { if lane.target == x.id && lane.param == session.VOLUME { level = top_of(lane, level) } }
+        let before = if x.before { 1.0 } else { own }
+        most = std.f64.max(most, before * level * fader_most(p, x.to, depth + 1))
+    }
+    most
+}
+
+priv fn top_of(lane: session.Lane, least: f64) -> f64 {
+    let top = least
+    for x in lane.points { top = std.f64.max(top, x.value) }
+    top
+}
+
 /// What to make, as JSON; empty when there is nothing.
 pub fn Model.render_request(m: Model) -> str {
     let .Some(r) = m.render else { return "" }
     let rows: Vec<RenderRow> = []
+    if r.kick is .Some(job) { rows.push(kick_row(job)) }
     for part in r.parts {
         let name = if m.song.track(part.track()) is .Some(t) { t.name.clone() } else { "Track" }
         // A frozen track covers the song from its beginning.
@@ -142,7 +179,7 @@ pub fn Model.render_request(m: Model) -> str {
         let start = if r.bounce || hardware != 0 { m.song.part_start(part) ?? 0.0 } else { 0.0 }
         let end = m.song.part_end(part)
         let bars: Vec<f64> = if hardware == 0 { [] } else { m.return_bars(start, end) }
-        rows.push(RenderRow { name, hardware, start, end, bars })
+        rows.push(RenderRow { name, hardware, start, end, gain: if hardware == 0 { most_gain(m.song.project(), part.track()) } else { 1.0 }, bars })
     }
     std.json.encode(rows)
 }
@@ -150,6 +187,7 @@ pub fn Model.render_request(m: Model) -> str {
 /// The plan of one part; the length it needs, or 0 after a notice that says why it cannot be made.
 pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
     let .Some(r) = m.render else { return 0 }
+    if place == 0 && r.kick is .Some(job) { return kick_plan(job, mut out) }
     if place >= r.parts.len() { return 0 }
     m.part_plan(r.parts[place].clone(), mut out)
 }
@@ -182,6 +220,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
     if (m.drag.is_some() || m.taking() || m.cell_taking()) && !samples.is_empty() { return 2 }
     let held = std.mem.replace(mut m.render, .None)
     let .Some(r) = move held else { return 0 }
+    if r.kick is .Some(job) { return if samples.len() == 1 { m.finish_kick(job, samples[0]) } else { 0 } }
     if samples.is_empty() {
         if r.parts.view_of().any({ part => synth_return(m, part) != 0 }) { m.notice = "No audio was added."; m.stale = true }
         return 0
@@ -216,6 +255,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
 
 /// Says why an edit had no effect on a frozen track, and when a new tempo or a change of a followed track has put renders out of use.
 pub fn Model.explain_frozen(mut m: Model, outdated: u64) {
+    if m.explain_locked() { let _ = m.song.take_refusal() }
     if m.song.take_refusal() { m.notice = FROZEN_NOTE }
     if m.song.outdated() > outdated {
         let late = m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.bpm != m.bpm() })

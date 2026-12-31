@@ -12,7 +12,8 @@ const PICTURE_TRACKS = 12
 const PICTURE_CLIPS = 12
 
 const blank = () => ({ next: 1, rows: [] })
-const explain = (error) =>
+/** Why something could not be stored, as the end of a sentence. */
+export const explain = (error) =>
   (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message || 'the browser stopped it').replace(/\.?$/, '.')
 
 function openDatabase() {
@@ -174,9 +175,10 @@ async function sameBytes(a, b) {
  * Connects the templates of the app to storage, files and songs. `request()` gives what the app wants, `list(rows)` hands it the
  * templates, `song()` tells which song is open, `json()` gives it, `sample(id)` its audio, `make(json, name, clips)` a
  * project as a template or null, `check(name, unpacked)` a file as `{ json, ids, samples }` or throws, `open(name, checked)`
- * makes a song of that, and `empty()` one without anything. `enqueue` runs jobs one after another and shows what they throw.
+ * makes a song of that, and `empty()` one without anything. `enqueue` runs jobs one after another and shows what they throw,
+ * and `replace(job)` one that ends in another song; see `createHold`.
  */
-export function createOwnTemplates({ request, list, song, json, sample, make, check, open, empty, leave, enqueue, status, report, download, title, storage = openTemplateStore() }) {
+export function createOwnTemplates({ request, list, song, json, sample, make, check, open, empty, leave, replace, enqueue, status, report, download, title, storage = openTemplateStore() }) {
   let picker
   let unreadable = false
 
@@ -287,10 +289,10 @@ export function createOwnTemplates({ request, list, song, json, sample, make, ch
       })
       if (act === 'start') {
         leave()
-        enqueue(async () => {
+        replace(async (wanted) => {
           if (!id) return empty()
           const { row, checked } = await whole(id)
-          await open(row.name, checked)
+          if (wanted()) await open(row.name, checked)
         })
       }
       if (act === 'choose') {
@@ -324,12 +326,19 @@ export function createOwnTemplates({ request, list, song, json, sample, make, ch
     rows: () => storage.rows(),
     file: async (id) => (await whole(id)).blob,
 
-    /** Adds templates of a backup to those here. Resolves to what could not be added, as sentences. */
-    async bringAll(templates) {
+    /** Takes one away again. */
+    async remove(id) {
+      await storage.remove(id)
+      await tell()
+    },
+
+    /** Adds templates of a backup to those here, their names to `added`. Resolves to what could not be added, as sentences. */
+    async bringAll(templates, added = []) {
       const problems = []
       for (const { name, file } of templates) {
         try {
-          await bring(name, file)
+          const kept = await bring(name, file)
+          if (kept !== null) added.push(kept)
         } catch (error) {
           problems.push(`The template “${name}” was not brought back: ${explain(error)}`)
         }

@@ -114,7 +114,7 @@ pub fn draw_settings(mut v: ui.View<Msg>, m: Model, device: u32) {
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
                 write(mut v, "Automate a setting of ${if m.song.device(device) is .Some(d) { device_name(d) } else { "this plugin" }}", 0.0, 0.0, SETTINGS_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
             v.text_field("filter", "Find a setting by name", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)

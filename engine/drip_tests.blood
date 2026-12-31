@@ -1,0 +1,139 @@
+/// Drip Synth in the engine: notes of the song and by hand, the tempo, Stop, automation of its sound and the memory it takes.
+namespace engine
+
+priv fn drip_words(settings: [(u32, f64)], written: [Placed]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, catalog.DRIP)])
+    for (index, value) in settings { words[settings_at(1) + index.to_u64()] = value }
+    words
+}
+
+priv fn drip_player(settings: [(u32, f64)], written: [Placed]) -> Engine {
+    let e = open()
+    assert e.set_plan(drip_words(settings, written)) == PLAN_OK
+    e
+}
+
+test "Drip Synth plays the notes of the song and those by hand" {
+    let written = drip_player([(catalog.DRIP_SOUND, 654.0)], [note(100, 4000, 60)])
+    assert written.play(0.0)
+    let (l, _) = render(mut written, 4000, 128)
+    assert silent(l[0..100]) && loudest(l) > 0.01
+    let by_hand = drip_player([(catalog.DRIP_SOUND, 654.0)], [])
+    press(mut by_hand, 60)
+    let (h, _) = render(mut by_hand, 4000, 128)
+    assert loudest(h) > 0.01
+    assert by_hand.set_plan(drip_words([(catalog.DRIP_SOUND, 100.0)], [])) != PLAN_OK
+}
+
+test "Drip Synth is made only for a song that has it" {
+    let e = open()
+    assert synth.SLOW_KINDS.find_index({ k => k == synth.DRIP }).is_none() && e.players.is_empty()
+    assert e.set_plan(drip_words([], [])) == PLAN_OK && e.players.len() == 1
+    // Gone from the song, it is freed with the next plan.
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK && e.set_plan(plan([1.0], [])) == PLAN_OK && e.players.is_empty()
+}
+
+// How often the sound of a held chord begins again in two seconds, by the voices that it has.
+priv fn drip_steps(bpm: f64, playing: bool) -> u64 {
+    let settings: [(u32, f64)] = [(catalog.DRIP_ARPEGGIO, 2.0), (catalog.DRIP_EFFECTS, 0.0), (catalog.DRIP_RELEASE, -1.0)]
+    let words = drip_words(settings, [])
+    words[1] = bpm
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK
+    if playing { assert e.play(0.0) }
+    for key in [48u32, 60, 72] { press(mut e, key) }
+    let (count, last) = (0u64, 0u64)
+    for _ in 0..1000 {
+        let _ = render(mut e, 16, 16)
+        let now = e.voices()
+        if now > last { count += 1 }
+        last = now
+    }
+    count
+}
+
+test "an arpeggio of Drip Synth follows the tempo of the song, also while it stands still" {
+    for playing in [true, false] {
+        let (slow, fast) = (drip_steps(60.0, playing), drip_steps(120.0, playing))
+        assert slow >= 3 && fast + 2 >= 2 * slow && fast <= 2 * slow + 2
+    }
+}
+
+test "automation of the sound of Drip Synth skips the numbers without one" {
+    let words = drip_words([], [note(0, 7000, 60)])
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.DRIP_SOUND.to_f64(), 2.0, 0.0, 0.0, 8000.0 / RATE, 753.0])
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let seen: Vec<f64> = []
+    for _ in 0..124 {
+        let _ = render(mut e, 64, 64)
+        let now = e.current.plan.params[catalog.DRIP_SOUND.to_u64()]
+        assert catalog.DRIP_SOUNDS.any({ s => s.number.to_f64() == now })
+        if !seen.contains(now) { seen.push(now) }
+    }
+    assert seen.contains(15.0) && seen.contains(272.0) && seen.contains(479.0) && seen.contains(601.0)
+}
+
+test "Stop ends a long echo and an arpeggio of Drip Synth" {
+    let settings: [(u32, f64)] = [(catalog.DRIP_ECHO, 1.0), (catalog.DRIP_SPACE, 1.0), (catalog.DRIP_ARPEGGIO, 2.0)]
+    let e = drip_player(settings, [note(0, 2000, 60), note(0, 9000, 64)])
+    assert e.play(0.0)
+    let _ = render(mut e, 4000, 64)
+    assert sounds_for(mut e, 500)
+    e.stop()
+    let _ = render(mut e, 400, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 500)
+}
+
+test "a song that ends with Drip Synth rings out" {
+    let e = drip_player([(catalog.DRIP_ECHO, 1.0)], [note(0, 2000, 60)])
+    assert e.play(0.0)
+    let _ = render(mut e, 2000, 64)
+    e.stop()
+    let _ = render(mut e, 2000, 64)
+    assert sounds_for(mut e, 4000)
+    // A second Stop ends it.
+    e.stop()
+    let _ = render(mut e, 400, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 500)
+}
+
+test "eight tracks of Drip Synth play, loop and stop together, the same every time and for every block size" {
+    let sounds = [434.0f64, 641.0, 655.0, 659.0, 303.0, 605.0, 15.0, 738.0]
+    let written = [Placed { track: k / 4, start: 500 * (k % 4) + 37 * (k / 4), end: 500 * (k % 4) + 900, pitch: (36 + 5 * (k / 4)).to_u32() } for k in 0..32u64]
+    let words = with_devices(with_notes(plan([k.to_f64() + 1.0 for k in 0..8u64], []), written), [(k.to_f64() + 11.0, k.to_f64(), catalog.DRIP) for k in 0..8u64])
+    let count = catalog.param_count(catalog.DRIP).to_u64()
+    // behind eight tracks and eight devices
+    for k in 0..8u64 { words[116 + k * count + catalog.DRIP_SOUND.to_u64()] = sounds[k] }
+    // round from 0.05 to 0.3 seconds
+    words[4] = 1.0
+    words[5] = 0.05
+    words[6] = 0.3
+    let once: Vec<f32> = []
+    for block in [128u64, 128, 7] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, r) = render(mut e, 6000, block)
+        assert loudest(l[0..2000]) > 0.05 && loudest(l[4000..6000]) > 0.05
+        l.append_copy(r)
+        if block == 128 && once.is_empty() { once = move l } else { assert l == once }
+        e.stop()
+        let _ = render(mut e, 400, block)
+        assert !e.is_ringing() && !sounds_for(mut e, 500)
+    }
+}
+
+test "an arpeggio of Drip Synth that begins after a rest is on the beat, for every block size" {
+    let words = drip_words([(catalog.DRIP_ARPEGGIO, 2.0)], [note(5777, 16000, 60), note(5777, 16000, 64)])
+    let once: Vec<f32> = []
+    for block in [64u64, 7, 4096] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 14000, block)
+        // The song goes on at 120, so a sixteenth is 1000 frames. The first after the keys is at 6000.
+        assert silent(l[0..6000]) && loudest(l[6000..6200]) > 0.001
+        if block == 64 { once = move l } else { assert l == once }
+    }
+}

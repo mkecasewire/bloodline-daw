@@ -256,7 +256,7 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
     let level = x.params[op_setting(op, 1).to_u64()]
     let style = button_style(mut v, if on { .On } else { .Field }, false, ui.Font.sized(0.0, 0))
     v.button_box("press", "Operator ${op + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad: op } })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${short_number(ratio, 3)}, level ${short_number(level, 3)}, ${op_part(order, op)}")
+    teach(mut v, m, .Operator, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${short_number(ratio, 3)}, level ${short_number(level, 3)}, ${op_part(order, op)}")
     v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         let ink = if on { CHALK } else if level > 0.0 { TEXT } else { OFF_TEXT }
@@ -371,7 +371,7 @@ priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
     v.stack_at("sync", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
         write(mut v, "Sync", 0.0, 0.0, w, 14.0, m.name_ink(x, index), ui.Font.aligned(11.0, 0, .Center))
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 23.0, right: 1.0, bottom: 0.0 } }) { mut v =>
-            let text = choice_text(x.kind, index, x.params[index.to_u64()])
+            let text = choice_text(m.prefs.notes, x.kind, index, x.params[index.to_u64()])
             let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 46.0
             let style = button_style(mut v, .Field, false, ui.Font.sized(0.0, 0))
             v.stack("box", ui.Box { w: .Fill, h: px(CHOICE_H) }) { mut v =>

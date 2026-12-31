@@ -27,6 +27,8 @@ pub const STRUCK: u32 = catalog.STRUCK
 pub const ADDITIVE: u32 = catalog.ADDITIVE
 /// Four layers that move slowly while a key is held.
 pub const DRONE: u32 = catalog.DRONE
+/// A kick drawn as two curves, 8 voices.
+pub const KICK: u32 = catalog.KICK
 /// Sings vowels, 16 notes of up to eight singers.
 pub const CHOIR: u32 = catalog.CHOIR
 /// Flutes, reeds and brass made by calculation, one voice that slurs or up to eight.
@@ -47,12 +49,16 @@ pub const PHASEBEND: u32 = catalog.PHASEBEND
 pub const TRANSITIONS: u32 = catalog.TRANSITIONS
 /// The 90 calculated instruments of Bloodsynth, 16 voices.
 pub const BLOODSYNTH: u32 = catalog.BLOODSYNTH
+/// The 377 sounds of Drip Synth, 12 voices and its drums.
+pub const DRIP: u32 = catalog.DRIP
 /// Six sine operators as in the keyboards of 1983, 16 voices.
 pub const SIX: u32 = catalog.SIX
 /// Four waves mixed by a point in a square, 16 voices.
 pub const VECTOR: u32 = catalog.VECTOR
+/// A piano with pedals, a lid and a soundboard, 24 voices.
+pub const PIANOFORTE: u32 = catalog.PIANOFORTE
 /// Every kind of instrument.
-pub const KINDS: [u32; 25] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 28] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -95,10 +101,12 @@ pub struct Instrument {
     priv additives: Vec<Additive>
     priv transitions: Vec<Transitions>
     priv drones: Vec<Drone>
+    priv kicks: Vec<KickMaker>
     priv choirs: Vec<Choir>
     priv winds: Vec<Winds>
     priv reedboxes: Vec<Reedbox>
     priv vectors: Vec<Vector>
+    priv pianofortes: Vec<Pianoforte>
     priv basses: Vec<BassLine>
     priv chips: Vec<Chip>
     /// Like the keyboards, it handles its own voices.
@@ -110,6 +118,8 @@ pub struct Instrument {
     priv struck_inst: Vec<Struck>
     priv fingers: Fingers
     priv bloodsynths: Vec<bloodsynth.Instrument>
+    /// Each takes 3.7 MB, so it must stay out of `SLOW_KINDS`.
+    priv drips: Vec<drip.Instrument>
     priv sixes: Vec<drip.Six>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
@@ -141,10 +151,12 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let additives: Vec<Additive> = []
     let transitions: Vec<Transitions> = []
     let drones: Vec<Drone> = []
+    let kicks: Vec<KickMaker> = []
     let choirs: Vec<Choir> = []
     let winds: Vec<Winds> = []
     let reedboxes: Vec<Reedbox> = []
     let vectors: Vec<Vector> = []
+    let pianofortes: Vec<Pianoforte> = []
     let basses: Vec<BassLine> = []
     let chips: Vec<Chip> = []
     let sampled: Vec<Sampled> = []
@@ -153,6 +165,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let grains_inst: Vec<granular.Instrument> = []
     let struck_inst: Vec<Struck> = []
     let bloodsynths: Vec<bloodsynth.Instrument> = []
+    let drips: Vec<drip.Instrument> = []
     let sixes: Vec<drip.Six> = []
     let voices: u64 = 0
     if kind == SYNTH {
@@ -194,6 +207,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == DRONE {
         drones.push(Drone.new(hz))
         voices = DRONE_VOICES
+    } else if kind == KICK {
+        kicks.push(KickMaker.new(hz))
+        voices = KICK_VOICES
     } else if kind == CHOIR {
         choirs.push(new_choir(hz))
         voices = CHOIR_NOTES
@@ -208,6 +224,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         values.all[catalog.VECTOR_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         vectors.push(new_vector(hz, values))
         voices = VECTOR_VOICES
+    } else if kind == PIANOFORTE {
+        pianofortes.push(Pianoforte.new(hz, values))
+        voices = PF_VOICES
     } else if kind == ACID {
         basses.push(BassLine.new(hz, mut values))
         voices = ACID_VOICES
@@ -231,13 +250,16 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == BLOODSYNTH {
         let .Some(b) = bloodsynth.Instrument.new(rate) else { return .None }
         bloodsynths.push(move b)
+    } else if kind == DRIP {
+        let .Some(d) = drip.Instrument.new(rate) else { return .None }
+        drips.push(move d)
     } else if kind == SIX {
         let .Some(s) = drip.Six.new(rate) else { return .None }
         sixes.push(move s)
     } else {
         return .None
     }
-    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BLOODSYNTH || kind == SIX
+    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BLOODSYNTH || kind == DRIP || kind == SIX
     .Some(Instrument {
         kind
         rate
@@ -253,10 +275,12 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         additives: move additives
         transitions: move transitions
         drones: move drones
+        kicks: move kicks
         choirs: move choirs
         winds: move winds
         reedboxes: move reedboxes
         vectors: move vectors
+        pianofortes: move pianofortes
         basses: move basses
         chips: move chips
         sampled: move sampled
@@ -266,6 +290,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         struck_inst: move struck_inst
         fingers: Fingers { keys: Vec.filled(if own { 128 } else { 0 }, Touched {}) }
         bloodsynths: move bloodsynths
+        drips: move drips
         sixes: move sixes
         acoustic: move acoustic
     })
@@ -278,6 +303,9 @@ pub fn Instrument.duplicate(i: Instrument) -> Instrument {
     for g in mut made.grains_inst { g.reserve() }
     made
 }
+
+/// Makes ahead what the first notes of the chosen sound need. Call it after loading a sound, not while something plays.
+pub fn Instrument.prepare(mut i: Instrument) { for d in mut i.drips { d.prepare() } }
 
 /// Cutoff moves by octaves, everything else by its plain value.
 priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
@@ -295,6 +323,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for g in mut i.grains_inst { return g.set(param, value) }
     for s in mut i.struck_inst { return s.set(param, value) }
     for b in mut i.bloodsynths { return b.set(param, value) }
+    for d in mut i.drips { return d.set(param, value) }
     for b in mut i.sixes { return b.set(param, value) }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
@@ -312,6 +341,10 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for w in mut i.winds { w.set_times(i.values) }
     true
 }
+
+/// Tells an instrument that keeps time by itself the tempo and the beat of the song at the next frame. While the song stands still, an
+/// arpeggio runs on its own.
+pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) { for d in mut i.drips { d.follow(bpm, playing, beat) } }
 
 /// Starts a note. False, and no note, for a pitch above 127 or a velocity outside 0..=1.
 ///
@@ -343,6 +376,8 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
     if !(value >= 0.0 && value <= 1.0) { return false }
     i.pressed_pedal = value
     for s in mut i.sampled { s.step_on(value, i.values.ticks) }
+    if !i.pianofortes.is_empty() && !i.active() { i.settle() }
+    for p in mut i.pianofortes { p.step_on(value, i.notes.active(), i.values) }
     i.turned()
     true
 }
@@ -351,6 +386,7 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
 pub fn Instrument.lift_pedal(mut i: Instrument) {
     i.pressed_pedal = 0.0
     for s in mut i.sampled { s.step_on(0.0, i.values.ticks); s.listen(mut i.values, false) }
+    for p in mut i.pianofortes { p.foot = 0.0 }
 }
 
 /// A controller moved, which can start zones of a sampled instrument.
@@ -383,7 +419,10 @@ priv fn turnable(bend: f64, modulation: f64, pressure: f64) -> bool {
 
 /// Sets where each key sounds from its next note on, in semitones with 440 Hz at 69; below 0 it is silent. `.None` is equal
 /// temperament. Drums take no notice.
-pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) { i.tuning = tuning }
+pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) {
+    i.tuning = tuning
+    for p in mut i.pianofortes { p.tune(tuning) }
+}
 
 fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     let place = pitch.to_f64()
@@ -409,6 +448,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
         s.press(pitch, place, velocity, hit, live, mut i.values)
         return true
     }
+    if i.kind == KICK { kick_choke(mut i.notes, pitch) }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
     for b in mut i.basses { b.press(pitch, velocity, live) }
     for d in i.pads { pads_choke(d, mut i.notes, pitch, i.values) }
@@ -440,11 +480,13 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     for d in mut i.additives { d.start(slot, n, i.values) }
     for s in mut i.transitions { s.start(slot, n, i.values) }
     for d in mut i.drones { d.start(slot, n, i.values) }
+    for k in mut i.kicks { k.start(slot, n, i.values, i.tuning) }
     for c in mut i.choirs { c.start(slot, n, i.values, slide) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
     for w in mut i.winds { w.start(slot, n, i.values) }
     for r in mut i.reedboxes { r.start(slot, n, i.values) }
     for q in mut i.vectors { q.start(slot, n, i.values) }
+    for p in mut i.pianofortes { p.start(slot, i.notes, i.values) }
     for b in mut i.basses { b.start(slot, n, i.values) }
     for c in mut i.chips { c.start(slot, n, i.values) }
     if one { i.notes.leave_alone(slot) }
@@ -459,6 +501,7 @@ priv fn Instrument.press_own(mut i: Instrument, pitch: u32, place: f64, velocity
     for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
     for s in mut i.struck_inst { return s.press(pitch, place, velocity, live) }
     for b in mut i.bloodsynths { return b.press(pitch, place, velocity, live) }
+    for d in mut i.drips { return d.press(pitch, place, velocity, live) }
     for b in mut i.sixes { return b.press(pitch, place, velocity, live) }
     for g in mut i.grains_inst {
         if velocity == 0.0 {
@@ -503,6 +546,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for s in mut i.strings_inst { s.hold_as(pitch, live) }
     for s in mut i.struck_inst { s.hold_as(pitch, live) }
     for b in mut i.bloodsynths { b.hold_as(pitch, live) }
+    for d in mut i.drips { d.hold_as(pitch, live) }
     for b in mut i.sixes { b.hold_as(pitch, live) }
     for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for s in mut i.sampled { s.hold_as(pitch, live) }
@@ -516,9 +560,11 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for s in mut i.strings_inst { s.note_off(pitch); return }
     for s in mut i.struck_inst { s.note_off(pitch); return }
     for b in mut i.bloodsynths { b.note_off(pitch); return }
+    for d in mut i.drips { d.note_off(pitch); return }
     for b in mut i.sixes { b.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
+    if i.kind == KICK { kick_let_go(mut i.notes, pitch, i.values.target(catalog.KICK_STOP) == 1.0); return }
     if catalog.is_drums(i.kind) {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
@@ -538,10 +584,11 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for s in mut i.strings_inst { s.release_all(); return }
     for s in mut i.struck_inst { s.release_all(); return }
     for b in mut i.bloodsynths { b.release_all(); return }
+    for d in mut i.drips { d.release_all(); return }
     for b in mut i.sixes { b.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(mut i.values) }
-    if catalog.is_drums(i.kind) || i.kind == SAMPLER {
+    if catalog.is_drums(i.kind) || i.kind == SAMPLER || i.kind == KICK {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
 }
@@ -552,19 +599,21 @@ pub fn Instrument.silence(mut i: Instrument) {
     for s in mut i.strings_inst { s.silence(); return }
     for s in mut i.struck_inst { s.silence(); return }
     for b in mut i.bloodsynths { b.silence(); return }
+    for d in mut i.drips { d.silence(); return }
     for b in mut i.sixes { b.silence(); return }
     for g in mut i.grains_inst { g.silence(); return }
     for s in mut i.sampled { s.silence() }
     for a in mut i.acoustic { a.going = true }
     for q in mut i.vectors { q.hushed = true }
+    for p in mut i.pianofortes { p.hushed = true }
     i.notes.silence()
 }
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.pianofortes.any({ p => p.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
-        i.struck_inst.any({ s => s.active() }) || i.bloodsynths.any({ b => b.active() }) || i.sixes.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
+        i.struck_inst.any({ s => s.active() }) || i.bloodsynths.any({ b => b.active() }) || i.drips.any({ d => d.active() }) || i.sixes.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -574,7 +623,9 @@ priv fn Instrument.settle(mut i: Instrument) {
     for a in mut i.analogs { a.settle(i.values) }
     for b in mut i.basses { b.settle(i.values) }
     for q in mut i.vectors { q.settle(i.values) }
+    for p in mut i.pianofortes { p.settle(i.values) }
     for a in mut i.acoustic { kit_settle(mut a) }
+    for d in mut i.additives { d.crowd.reset() }
     for f in mut i.fm { f.sub.aim(i.values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), true) }
     for s in mut i.samplers { s.settle(i.values) }
     for s in mut i.sampled { s.settle(i.values) }
@@ -586,9 +637,11 @@ priv fn Instrument.loudness(i: Instrument) -> (f64, f64) { loudness_of(i.kind, i
 priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
     if kind == ADDITIVE { return (values.now(catalog.ADDITIVE_VELOCITY), values.now(catalog.ADDITIVE_LEVEL)) }
     if kind == DRONE { return (values.now(catalog.DRONE_VELOCITY), values.now(catalog.DRONE_LEVEL)) }
+    if kind == KICK { return (values.now(catalog.KICK_VELOCITY), values.now(catalog.KICK_LEVEL)) }
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
     if kind == PHASEBEND { return (values.now(catalog.PHASE_VELOCITY), values.now(catalog.PHASE_LEVEL)) }
     if kind == REEDBOX { return (values.now(catalog.REEDBOX_VELOCITY), values.now(catalog.REEDBOX_LEVEL)) }
+    if kind == PIANOFORTE { return (values.now(catalog.PF_VELOCITY), values.now(catalog.PF_LEVEL)) }
     if kind == VECTOR { return (values.now(catalog.VECTOR_VELOCITY), values.now(catalog.VECTOR_LEVEL)) }
     if kind == TRANSITIONS { return (0.7, values.now(catalog.TRANSITION_LEVEL)) }
     if kind == WINDS { return (values.now(catalog.WINDS_VELOCITY), values.now(catalog.WINDS_LEVEL)) }
@@ -650,6 +703,11 @@ priv fn Instrument.render_own(mut i: Instrument, mut left: [f32], mut right: [f3
             b.tune_written(written.offset)
             let _ = b.render(mut left[done..end], mut right[done..end])
         }
+        for d in mut i.drips {
+            d.tune_live(live.offset)
+            d.tune_written(written.offset)
+            let _ = d.render(mut left[done..end], mut right[done..end])
+        }
         for b in mut i.sixes {
             b.tune_live(live.offset)
             b.tune_written(written.offset)
@@ -676,6 +734,11 @@ pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
         return true
     }
     false
+}
+
+/// Tells a drum machine at which strengths its layers play, as in `catalog.valid_pad_borders`. Allocates nothing. The next hits follow it.
+pub fn Instrument.set_pad_borders(mut i: Instrument, words: [f64]) {
+    for d in mut i.drums { for k in 0..128 { d.borders[k] = if k < words.len() { words[k] } else { 0.0 } } }
 }
 
 /// Whether keys choose playing styles.
@@ -737,8 +800,10 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         for w in mut i.tables { wavetable_render(mut w, mut i.notes, mut left[done..to], mut right[done..to]) }
         for p in mut i.phase_bends { p.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for s in mut i.transitions { s.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for k in mut i.kicks { k.render(mut i.notes, i.values, i.at, mut left[done..to], mut right[done..to]) }
         for c in mut i.choirs { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for q in mut i.vectors { q.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for p in mut i.pianofortes { p.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for r in mut i.reedboxes { r.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.winds { w.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for c in mut i.chips { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
@@ -764,8 +829,10 @@ priv fn Instrument.tick(mut i: Instrument) {
         aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64())
         s.tick(i.notes, i.values)
     }
+    if i.kind == KICK { aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64()) }
     for c in mut i.choirs { c.tick(i.notes, i.values) }
     for r in mut i.reedboxes { r.tick(mut i.notes, mut i.values) }
+    for p in mut i.pianofortes { p.tick(mut i.notes, mut i.values) }
     for q in mut i.vectors { q.tick(mut i.notes, mut i.values) }
     for w in mut i.winds { w.tick(mut i.notes, mut i.values) }
     for a in mut i.acoustic { kit_tick(mut a, i.notes) }
@@ -808,6 +875,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     for s in i.strings_inst { return s.voices() }
     for s in i.struck_inst { return s.voices() }
     for b in i.bloodsynths { return b.voices() }
+    for d in i.drips { return d.voices() }
     for b in i.sixes { return b.voices() }
     for g in i.grains_inst { return g.voices() }
     let count: u64 = 0
@@ -823,6 +891,7 @@ pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for s in i.strings_inst { return s.quietest() }
     for s in i.struck_inst { return s.quietest() }
     for b in i.bloodsynths { return b.quietest() }
+    for d in i.drips { return d.quietest() }
     for b in i.sixes { return b.quietest() }
     for g in i.grains_inst { return g.quietest() }
     let best: Option<(u64, f64)> = .None
@@ -865,6 +934,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for s in mut i.strings_inst { s.fade_voice(voice) }
     for s in mut i.struck_inst { s.fade_voice(voice) }
     for b in mut i.bloodsynths { b.fade_voice(voice) }
+    for d in mut i.drips { d.fade_voice(voice) }
     for b in mut i.sixes { b.fade_voice(voice) }
     for g in mut i.grains_inst { g.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }

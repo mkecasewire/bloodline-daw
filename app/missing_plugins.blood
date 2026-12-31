@@ -240,9 +240,12 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 97] = [
+priv const OWN_SIGNS: [(str, u32); 102] = [
+    ("tapestop", catalog.STOPPER), ("vinylstop", catalog.STOPPER)
+    ("looper", catalog.LOOPER)
     ("guitarbody", catalog.BODY), ("acousticbody", catalog.BODY)
     ("channelstrip", catalog.STRIP), ("neuralamp", catalog.AMPCAP)
+    ("phaserotat", catalog.PHASEFIT), ("phasealign", catalog.PHASEFIT)
     ("denois", catalog.LIVE_CLEAN), ("noisereduc", catalog.LIVE_CLEAN), ("noiseremov", catalog.LIVE_CLEAN), ("dehum", catalog.LIVE_CLEAN)
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("multitap", catalog.TAPS), ("equaliser8", catalog.LARGE_EQ), ("eq8", catalog.LARGE_EQ)
@@ -385,7 +388,7 @@ pub fn draw_stand_in(mut v: ui.View<Msg>, m: Model, device: u32) {
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
                 write(mut v, "Choose a stand-in for ${x.name}", 0.0, 0.0, STAND_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
             v.text_field("filter", "Find a plugin or an effect by name or maker", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
@@ -436,10 +439,10 @@ pub fn draw_stand_memory(mut v: ui.View<Msg>, m: Model) {
 }
 
 /// Says what a device stands in for, with the way back. Nothing for other devices.
-pub fn original_button(mut v: ui.View<Msg>, x: session.Device) {
+pub fn original_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(o) = x.original else { return }
     button(mut v, "original", "Use the original again", .Plain, 140.0, 23.0, false, Msg.Plugin { msg: .Stand { msg: .Original { device: x.id, all: false } } })
-    v.describe(0, "This stands in for ${o.plugin.name}")
+    teach_title(mut v, m, .Original, 0, "This stands in for ${o.plugin.name}")
 }
 
 /// Writes the remembered choices as JSON if `out` is long enough; returns the bytes it needs.

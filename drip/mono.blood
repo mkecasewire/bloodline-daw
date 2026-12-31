@@ -612,25 +612,35 @@ fn render_mono(mut v: Voice, q: MonoBlock, b: Block, semis: f32, hiss: f32, mut 
 pub struct Funnel {
     first: [f32; 24] = [0.0; 24],
     second: [f32; 64] = [0.0; 64],
+    top: CleanTop = CleanTop {},
+    /// How many samples each frame had in the last block.
+    over: u64 = 0,
 }
 
 /// A longer one for the last step, which has to be steep.
 const STEEP: [f32; 16] = [0.3172368, -0.102922, 0.0584831, -0.0384726, 0.026776, -0.0190228, 0.0135391, -0.0095388, 0.0065922, -0.0044325, 0.002875, -0.0017806, 0.0010385, -0.0005584, 0.0002666, -0.0001146]
 
-fn Funnel.run(mut f: Funnel, over: u64, n: u64, four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn Funnel.run(mut f: Funnel, over: u64, clean: bool, n: u64, four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     let two: [f32; 32] = [0.0; 32]
-    if over == 4 {
+    // While notes ring, several of them can become one and the other way round. Then one way goes over into the other.
+    let turns = f.over > 0 && f.over != over && over > 1
+    f.over = over
+    if turns && over == 4 { for j in 0..24 { f.first[j] = (f.second[j / 2] + f.second[(j + 1) / 2]) * 0.5 } }
+    if over == 4 || turns {
         for i in 0..n * 2 {
             for j in 0..22 { f.first[23 - j] = f.first[21 - j] }
-            f.first[1] = four[i * 2]
-            f.first[0] = four[i * 2 + 1]
+            let newest = if over == 4 { four[i * 2 + 1] } else { four[i] }
+            f.first[1] = if over == 4 { four[i * 2] } else { (four[i] + f.first[2]) * 0.5 }
+            f.first[0] = newest
             let x = f.first[11] * 0.5
             for j in 0..6 { x += HALF[j] * (f.first[10 - j * 2] + f.first[12 + j * 2]) }
+            if turns { x = if over == 4 { between(newest, x, i, n * 2) } else { between(x, newest, i, n * 2) } }
             two[i] = x
         }
     } else if over == 2 {
         for i in 0..n * 2 { two[i] = four[i] }
     }
+    if over > 1 { f.top.run(clean, mut two[0..n * 2]) }
     for i in 0..n {
         let x = four[i]
         if over > 1 {

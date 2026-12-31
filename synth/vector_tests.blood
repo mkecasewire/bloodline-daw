@@ -87,7 +87,9 @@ test "the path of four sounds is where it should be after two bars" {
 test "four sounds have starting sounds of an even level that end" {
     let ok = true
     for index in 0..catalog.preset_count(VECTOR) {
-        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        // The first 18 as they are offered, with trims that suit this chord as well. The later ones as written, for
+        // `tools/sound_levels.mjs` brings each of them to its level in a phrase that suits it.
+        let .Some(sound) = (if index < 18 { catalog.preset(VECTOR, index) } else { catalog.first_preset(VECTOR, index) }) else { assert false; return }
         let i = make(VECTOR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         let low = catalog.sound_group(VECTOR, index) == "Bass"
@@ -102,6 +104,20 @@ test "four sounds have starting sounds of an even level that end" {
         assert !i.active()
     }
     assert ok
+}
+
+test "a hard chord of four notes stays below full level in every one of the four sounds, as it is offered" {
+    let over: Vec<str> = []
+    for index in 0..catalog.preset_count(VECTOR) {
+        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        for key in if catalog.sound_group(VECTOR, index) == "Bass" { [33u32, 36, 40, 45] } else { [57u32, 60, 64, 69] } { assert i.note_on(key, 1.0) }
+        let (l, r) = play_stereo(mut i, [], 144_000)
+        let most = std.f32.max(peak(l), peak(r))
+        if most >= 1.0 { over.push("${sound.name}: $most") }
+    }
+    assert over == []
 }
 
 test "a full chord of four sounds allocates nothing, beside the Synth" {
@@ -153,4 +169,34 @@ test "high notes of four sounds do not fold back" {
             assert stray < -60.0
         }
     }
+}
+
+test "two basses and two leads of the four sounds hold their level within 2 dB over four seconds" {
+    let far: Vec<str> = []
+    for index in 28..32u32 {
+        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        let low = catalog.sound_group(VECTOR, index) == "Bass"
+        assert low || catalog.sound_group(VECTOR, index) == "Lead"
+        for key in if low { [28u32, 33, 36, 43] } else { [55u32, 60, 67, 76] } {
+            assert i.note_on(key, 0.8)
+            let (l, r) = play_stereo(mut i, [], 192_000)
+            let (least, most) = (std.f64.INFINITY, 0.0f64)
+            // From a tenth of a second on, fifths of a second at a time.
+            for part in 0..19u64 {
+                let sum = 0.0f64
+                for k in 4800 + part * 9600..4800 + (part + 1) * 9600 { sum += (l[k] * l[k] + r[k] * r[k]).to_f64() }
+                least = std.f64.min(least, sum)
+                most = std.f64.max(most, sum)
+            }
+            let apart = 10.0 * std.f64.log10(most / least)
+            let _ = dbg("${sound.name}, key $key: $apart dB")
+            if !(apart < 2.0) { far.push("${sound.name}, key $key: $apart dB") }
+            i.note_off(key)
+            let _ = play_stereo(mut i, [], 48_000)
+            assert !i.active()
+        }
+    }
+    assert far == []
 }

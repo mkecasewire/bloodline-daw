@@ -138,11 +138,11 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
     for pad in pads {
         let k = (pad.number % multisample.MPC_BANK).to_u32()
         let steps = p.steps(pad, there)
-        let .Some(first) = steps.find_index({ i => i != multisample.NO_ZONE }) else { continue }
-        let z: view multisample.Zone = p.instrument.zones[steps[first]]
+        let .Some(first) = steps.find_index({ y => y.0 != multisample.NO_ZONE }) else { continue }
+        let z: view multisample.Zone = p.instrument.zones[steps[first].0]
         for i in 0..steps.len() {
-            if steps[i] == multisample.NO_ZONE { continue }
-            let id = ids[p.instrument.zones[steps[i]].recording]
+            if steps[i].0 == multisample.NO_ZONE { continue }
+            let id = ids[p.instrument.zones[steps[i].0].recording]
             if !m.song.set_device_sample(device, k * catalog.PAD_LAYERS + i.to_u32(), id) { return false }
         }
         let at = z.recording
@@ -167,6 +167,7 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
             let .Some(range) = catalog.param(catalog.DRUMS, i.to_u32()) else { return false }
             if !m.song.set_device_param(device, k * catalog.PAD_PARAMS + i.to_u32(), std.f64.clamp(values[i], range.min, range.max)) { return false }
         }
+        if !pad.turns && steps.len() > 1 && !m.song.set_pad_borders(device, k, [y.1 for y in steps[1..]], false) { return false }
     }
     true
 }
@@ -224,7 +225,7 @@ priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
         let steps = p.steps(pad, p.found)
         // The missing ones have a line of their own.
         let all = [i for i in pad.first..pad.first + pad.count if p.found[p.instrument.zones[i].recording]]
-        if all.any({ i => !steps.contains(i) }) { together += 1 }
+        if all.any({ i => !steps.view_of().any({ y => y.0 == i }) }) { together += 1 }
         let z: view multisample.Zone = p.instrument.zones[pad.first]
         for i in all {
             let y: view multisample.Zone = p.instrument.zones[i]
@@ -271,8 +272,7 @@ priv fn draw_mpc(mut v: ui.View<Msg>, m: Model, x: MpcPreview) {
         if banked {
             v.row("banks", ui.Box { h: px(extra), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                 v.stack("label", ui.Box { w: px(230.0), h: px(16.0) }) { mut v => write(mut v, "Other banks, each on a track of its own", 0.0, 0.0, 230.0, 16.0, TEXT, small) }
-                button(mut v, "all", if x.banks { "On" } else { "Off" }, if x.banks { .On } else { .Plain }, 44.0, 23.0, false, mpc_msg(.Banks { on: !x.banks }))
-                v.describe(0, "Other banks, each on a track of its own: ${if x.banks { "on" } else { "off" }}")
+                on_off_with(mut v, "all", "Other banks, each on a track of its own", x.banks, if x.banks { .On } else { .Plain }, 44.0, 23.0, mpc_msg(.Banks { on: !x.banks })) { _ => () }
             }
         }
         v.row("foot", ui.Box { h: px(44.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>

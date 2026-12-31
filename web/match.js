@@ -1,9 +1,11 @@
 // Matching a mix to a goal or a song file: measuring the file in pieces (never stored),
 // running the mix match in `match-worker.js`, and playing before/after at equal loudness.
-import { needsConversion } from './audio.js'
+import { convert } from './audio.js'
 import { createReferences } from './references.js'
 import { longest } from './master.js'
+import { toEars } from './to-ears.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 const FADE_S = 0.01
 /** Most seconds allowed for a reference song file (20 minutes). */
@@ -56,20 +58,6 @@ export function measureReference(referenceExports, rate, left, right = left) {
   }
 }
 
-async function atRate(sample, rate) {
-  if (!needsConversion(sample, rate)) return sample.channels
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(channels.length, frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
-  channels.forEach((data, i) => buffer.copyToChannel(data, i))
-  const source = new AudioBufferSourceNode(offline, { buffer })
-  source.connect(offline.destination)
-  source.start()
-  const result = await offline.startRendering()
-  return channels.map((_, i) => result.getChannelData(i))
-}
-
 /**
  * Renders the plan and matches it in `match-worker.js`.
  * `goal` is 0..3 for presets or 4 for a measured `reference` profile (9 numbers).
@@ -90,7 +78,7 @@ export async function matchMix({ plan, rate, goal, reference = null, amount, sam
     else if (data.error) settle.reject(Error(data.error))
     else settle.resolve(data.result)
   }
-  worker.onerror = (event) => settle?.reject(Error(event.message || 'The mix could not be matched.'))
+  worker.onerror = (event) => settle?.reject(Error(workerFault(event)))
   const ask = (message, transfer = []) =>
     Promise.race([
       stopped,
@@ -108,7 +96,7 @@ export async function matchMix({ plan, rate, goal, reference = null, amount, sam
         missing++
         continue
       }
-      const channels = await atRate(stored, rate)
+      const { channels } = await convert(stored, rate)
       await ask({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
       for (const { at, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
@@ -147,7 +135,7 @@ function createComparison(context, { before, after, report, rate }) {
       playing ??= buffers.map((buffer) => {
         const source = new AudioBufferSourceNode(context, { buffer, loop: true })
         const gain = new GainNode(context, { gain: 0 })
-        source.connect(gain).connect(context.destination)
+        source.connect(gain).connect(toEars(context))
         source.onended = () => gain.disconnect()
         source.start(0, at < buffer.duration ? at : 0)
         return { source, gain }
@@ -161,7 +149,7 @@ function createComparison(context, { before, after, report, rate }) {
  * Connects the "Match a song" panel to the host.
  * `send(state, values, text)` calls `app_match`.
  */
-export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references }) {
+export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references, store, exports }) {
   let job = null
   let result = null
   let comparison = null
@@ -171,7 +159,7 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
 
   async function loadReference() {
     if (referenceModule) return referenceModule
-    const response = await fetch(new URL('./reference.wasm', import.meta.url))
+    const response = await fetchPart(new URL('./reference.wasm', import.meta.url))
     if (!response.ok) throw Error(`reference.wasm could not be loaded (${response.status})`)
     referenceModule = await WebAssembly.compile(await response.arrayBuffer())
     return referenceModule
@@ -196,7 +184,7 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
   }
 
   const library = createReferences({
-    pickFile, decode: decodeAudio, measure, monitor, position, show: references, match: useReference,
+    pickFile, decode: decodeAudio, measure, monitor, position, show: references, match: useReference, store, kept: exports,
   })
 
   async function chooseReference() {

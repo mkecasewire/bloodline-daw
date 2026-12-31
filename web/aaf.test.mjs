@@ -11,6 +11,7 @@ async function decode(blob) {
   if (view.getUint32(0) !== 0x52494646) throw Error('unknown')
   const [count, rate, bits] = [view.getUint16(22, true), view.getUint32(24, true), view.getUint16(34, true)]
   assert.equal(bits, 24)
+  assert(count < 3)
   const frames = view.getUint32(40, true) / 3 / count
   const at = (i, c) => ((view.getInt8(44 + 3 * (i * count + c) + 2) * 65536) + view.getUint16(44 + 3 * (i * count + c), true)) / 8388608
   return { rate, channels: Array.from({ length: count }, (_, c) => Float32Array.from({ length: frames }, (_, i) => at(i, c))) }
@@ -35,6 +36,10 @@ test('plain samples in the session get a head, and channels can be picked', asyn
   const second = await read({ name: 'Voice', parts: [inside({ channels: 2, pick: 1 })] }, decode)
   assert.equal(second.sample.channels.length, 1)
   assert.equal(second.sample.channels[0][10], (21 * 40000) / 8388608)
+  // The decoder mixes three channels, so the third comes to it alone.
+  const third = await read({ name: 'Voice', parts: [inside({ channels: 3, pick: 2 })] }, decode)
+  assert.equal(third.sample.channels[0][10], (32 * 40000) / 8388608)
+  assert.equal(await read({ name: 'Voice', parts: [inside({ channels: 3, pick: 3 })] }, decode), undefined)
   assert.equal(await read({ name: 'Packed', parts: [inside({ bits: 0 })] }, decode), undefined)
 })
 
@@ -53,4 +58,37 @@ test('a recording beside the session is found by name, and a missing side stays 
   assert.deepEqual([mono.lost, mono.sample.channels[1][0]], [1, 0])
   assert.equal(await project.read({ name: 'Band', parts: [beside] }, async () => ({ rate: 48000, channels: [new Float32Array([1])] })), undefined)
   assert.throws(() => openAaf([]), /Choose an AAF session/)
+})
+
+test('one channel comes out of an AIFF file of three', async () => {
+  for (const kind of ['AIFF', 'sowt']) {
+    const frames = 5
+    const sound = 8 + frames * 9
+    const bytes = new Uint8Array(200)
+    const view = new DataView(bytes.buffer)
+    const word = (at, text) => bytes.set(new TextEncoder().encode(text), at)
+    word(0, 'FORM')
+    word(8, kind === 'AIFF' ? 'AIFF' : 'AIFC')
+    word(12, 'COMM')
+    view.setUint32(16, 22)
+    view.setUint16(20, 3)
+    view.setUint32(22, frames)
+    view.setUint16(26, 24)
+    // 44100 as a number of 80 bits.
+    view.setUint16(28, 0x400e)
+    view.setUint32(30, 0xac440000)
+    word(38, kind)
+    word(42, 'SSND')
+    view.setUint32(46, sound)
+    for (let i = 0; i < frames * 3; i++) {
+      const value = 256 * (i % 3 === 2 ? -1000 * i : 7)
+      const at = 58 + 3 * i
+      const three = [value >> 16, value >> 8, value]
+      bytes.set((kind === 'AIFF' ? three : three.reverse()).map((x) => x & 255), at)
+    }
+    const { read } = openAaf([session, new File([bytes.slice(0, 58 + frames * 9)], 'Room.aif')])
+    const { sample } = await read({ name: 'Room', parts: [{ ...beside, file: 'Room.aif', channels: 3, pick: 2 }] }, decode)
+    assert.equal(sample.rate, 44100)
+    assert.deepEqual([...sample.channels[0]], [2, 5, 8, 11, 14].map((i) => (-256000 * i) / 8388608))
+  }
 })

@@ -59,6 +59,68 @@ test "trills, mordents and turns become notes of the key" {
     assert [n.pitch for n in brief.song.tracks[0].notes] == [62, 61, 62, 62, 64, 62, 64, 62, 61, 62]
 }
 
+priv fn grace(pitch: str, more: str) -> str { "<note><grace $more/><pitch><step>${pitch[0..1]}</step><octave>${pitch[1..]}</octave></pitch></note>" }
+priv fn at_tempo(bpm: u64, music: str) -> str { "<measure><attributes><divisions>2</divisions></attributes><sound tempo=\"$bpm\"/>$music</measure>" }
+
+test "grace notes at 60 and 180 take their time from their note, at the start of a song too" {
+    let quick = "${grace("F4", "slash=\"yes\"")}${note("E4 2", "")}${note("G4 2", "<chord/>")}${note("C4 6", "")}"
+    assert shown(music(flute(at_tempo(60, quick)))?, 0) == "0+0.07:65 0.07+0.93:64 0.07+0.93:67 1+3:60"
+    assert shown(music(flute(at_tempo(180, quick)))?, 0) == "0+0.21:65 0.21+0.79:64 0.21+0.79:67 1+3:60"
+    // The other voice stays on the beat. Those after a note are its last part.
+    let two = "${note("C4 2", "")}${grace("D4", "steal-time-previous=\"20\"")}${grace("F4", "")}${note("E4 2", "")}<backup><duration>2</duration></backup>${note("C3 2", "")}"
+    assert shown(music(flute(at_tempo(60, two)))?, 0) == "0+0.93:60 0.93+0.07:62 1+1:48 1+0.5:65 1.5+0.5:64"
+    // A note that sounds already does not wait.
+    let tied = "${note("E4 2", "<tie type=\"start\"/>")}${grace("F4", "")}${note("E4 2", "<tie type=\"stop\"/>")}"
+    assert shown(music(flute(at_tempo(60, tied)))?, 0) == "0+2:64 0.93+0.07:65"
+}
+
+test "ornaments follow the signs of the bar, up to the bar line" {
+    let trill = with_ornament("<inverted-mordent/>")
+    let m = music(flute("${at_tempo(60, "${note("F#4 2", "")}${note("E4 2", trill)}${note("E4 4", with_ornament("<inverted-mordent/><accidental-mark>natural</accidental-mark>"))}")}<measure>${note("E4 8", trill)}</measure>"))?
+    assert [n.pitch for n in m.song.tracks[0].notes] == [66, 64, 66, 64, 64, 65, 64, 64, 65, 64]
+}
+
+priv fn way(kind: str) -> str { "<notations><slide type=\"$kind\" number=\"1\"/></notations>" }
+
+test "a mark a hair behind the beginning of a crescendo sets its loudness" {
+    let mark = "<direction><offset sound=\"yes\">0.000000001</offset><sound dynamics=\"80\"/></direction>"
+    let m = music(flute("<measure>$IN_FOUR$mark${wedge("crescendo")}${note("C4 4", "")}${wedge("stop")}${note("D4 4", "")}</measure>"))?
+    assert loudness(m) == [72, 90]
+}
+
+test "tremolos and slides become notes, and none of the ornaments comes in if they are not wanted" {
+    let strokes = with_ornament("<tremolo type=\"single\">1</tremolo>")
+    let text = flute("${at_tempo(180, "${note("C4 2", strokes)}${note("E4 2", "<chord/>")}${note("C4 6", way("start"))}")}<measure>${note("E4 4", way("stop"))}${grace("F4", "")}${note("D4 4", with_ornament("<trill-mark/>"))}</measure>")
+    let m = music(text)?
+    assert shown(m, 0) == "0+0.5:60 0+0.5:64 0.5+0.5:60 0.5+0.5:64 1+2.55:60 3.55+0.15:61 3.7+0.15:62 3.85+0.15:63 4+2:64 6+1:65 7+0.33:62 7.33+0.33:64 7.67+0.33:62"
+    assert m.left_out.is_empty() && m.ornaments == 4
+    let plain = read_plain(std.bytes.of_str(text))?
+    assert shown(plain, 0) == "0+1:60 0+1:64 1+3:60 4+2:64 6+2:62" && plain.ornaments == 4
+    assert plain.left_out == ["1 grace note", "2 tremolos and other ornaments", "1 slide"]
+    // A slide to nowhere falls off, and one of a tied note at the end of the tie.
+    let fall = music(flute(at_tempo(60, note("C4 2", way("start")))))?
+    assert shown(fall, 0) == "0+0.85:60 0.85+0.05:59 0.9+0.05:58 0.95+0.05:57" && fall.left_out.is_empty()
+    let tied = "${note("C4 2", "<tie type=\"start\"/>${way("start")}")}${note("C4 2", "<tie type=\"stop\"/>${way("stop")}")}"
+    assert shown(music(flute(at_tempo(60, tied)))?, 0) == "0+1.85:60 1.85+0.05:59 1.9+0.05:58 1.95+0.05:57"
+}
+
+test "two chords in turn, with the strokes of their beams" {
+    let first = "${note("C4 1", with_ornament("<tremolo type=\"start\">3</tremolo>"))}${note("E4 1", "<chord/>")}"
+    let second = "${note("G4 1", with_ornament("<tremolo type=\"stop\">3</tremolo>"))}${note("B4 1", "<chord/>")}"
+    // Three beams are thirty-seconds, eight in a quarter.
+    let text = flute(at_tempo(60, "$first$second${note("A4 2", "")}"))
+    let m = music(text)?
+    assert shown(m, 0) == "${std.text.join(["${round2(k.to_f64() / 8.0)}+0.13:${if k % 2 == 0 { 60u8 } else { 67 }} ${round2(k.to_f64() / 8.0)}+0.13:${if k % 2 == 0 { 64u8 } else { 71 }}" for k in 0..8u64], " ")} 1+1:69"
+    assert m.left_out.is_empty() && m.ornaments == 1
+    // Without a note that can be played in the first chord, the second one stays as written.
+    let high = flute(at_tempo(60, "${note("C4 1", "")}${note("C9 1", with_ornament("<tremolo type=\"start\">3</tremolo>"))}${note("G4 1", with_ornament("<tremolo type=\"stop\">3</tremolo>"))}"))
+    assert shown(music(high.replace("<octave>9<", "<octave>12<"))?, 0) == "0+0.5:60 1+0.5:67"
+    // Faster than anybody plays it has half of the strokes. Unwanted, it is two plain chords.
+    assert music(text.replace("tempo=\"60\"", "tempo=\"240\""))?.song.tracks[0].notes.len() == 9
+    let plain = read_plain(std.bytes.of_str(text))?
+    assert shown(plain, 0) == "0+0.5:60 0+0.5:64 0.5+0.5:67 0.5+0.5:71 1+1:69" && plain.left_out == ["1 tremolo or other ornament"]
+}
+
 test "a fermata takes twice the time and leaves the bars where they are" {
     let held = "<notations><fermata/></notations>"
     let m = music(flute("<measure>$IN_FOUR<sound tempo=\"100\"/>${note("C4 6", "")}${note("D4 2", held)}</measure>${bar("", "E4 8", "")}"))?

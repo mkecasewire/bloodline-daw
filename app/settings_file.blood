@@ -2,11 +2,14 @@
 /// see "A file of settings" in docs/architecture.md.
 namespace app;
 
-// Asks the host to save the file (0) or to choose one (1).
+// Asks the host to save the file (0), to choose one (1) or to go back to the settings from before one (2).
 priv const SETTINGS_FILE: u32 = 372
 
 /// Asks the host for a file with the settings, or with `bring` to read one. What it holds and what to take is chosen there.
 pub fn Model.settings_file(mut m: Model, bring: bool) { m.ask(SETTINGS_FILE, if bring { 1.0 } else { 0.0 }) }
+
+/// Asks the host to show what going back to the settings from before the last file would change.
+pub fn Model.settings_back(mut m: Model) { m.ask(SETTINGS_FILE, 2.0) }
 
 /// Adds the new sounds of the open file, as its panel would. The number of them, or -1 with a notice if there is no room.
 pub fn Model.add_offered(mut m: Model) -> f64 {
@@ -20,13 +23,16 @@ pub fn Model.add_offered(mut m: Model) -> f64 {
     if added { count.to_f64() } else { -1.0 }
 }
 
-/// Draws the two buttons in the preferences.
-pub fn settings_file_buttons(mut v: ui.View<Msg>, x: f64, y: f64) {
+/// Draws the buttons in the preferences. The one to go back is there while the host has something to go back to.
+pub fn settings_file_buttons(mut v: ui.View<Msg>, x: f64, y: f64, kept: bool) {
     placed(mut v, "settings", x, y) { mut v =>
         v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
             button(mut v, "save", "Save my settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: false })
             button(mut v, "bring", "Bring in settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: true })
         }
+    }
+    if kept {
+        placed(mut v, "settings-back", x, y + 32.0) { mut v => button(mut v, "press", "Go back to how it was…", .Plain, 170.0, 26.0, false, Msg.SettingsBack) }
     }
 }
 
@@ -62,4 +68,13 @@ pub fn app_settings_sounds(handle: u64) -> f64 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.add_offered()
+}
+
+/// Says whether the host keeps settings from before a file was brought in: 0 for no.
+@export("app_settings_kept")
+pub fn app_settings_kept(handle: u64, kept: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.prefs.settings_kept = kept != 0
+    s.model.stale = true
 }

@@ -186,7 +186,7 @@ priv fn chord_tones(c: session.SongChord) -> u32 {
 fn Model.playable_on(m: Model, track: u32) -> (Vec<bool>, bool) {
     let .Some(t) = m.song.track(track) else { return ([], false) }
     let .Some(x) = t.instrument else { return ([], false) }
-    let drums = x.kind == catalog.DRUMS || (x.kind == catalog.SAMPLED && !m.kit_names(x).1.is_empty())
+    let drums = m.plays_drums(track)
     // Effects on notes can turn any key into another.
     if t.effects.view_of().any({ e => e.on && catalog.is_note_effect(e.kind) }) { return ([], drums) }
     let out = Vec.filled(128 * 128, true)
@@ -334,5 +334,5 @@ fn draw_note_check(mut v: ui.View<Msg>, m: Model) {
 // Where a note is: its pitch, its place and its clip.
 priv fn Model.checked_text(m: Model, x: CheckedNote) -> str {
     let name = if m.song.clip(x.clip) is .Some(c) { c.name.clone() } else if m.song.cell_of(x.clip) is .Some(c) && c.clip is .Some(k) { k.name.clone() } else { "" }
-    "${pitch_text(x.pitch)} at ${session.position_text(x.at, m.bars())} in $name"
+    "${m.pitch_text(x.pitch)} at ${session.position_text(x.at, m.bars())} in $name"
 }

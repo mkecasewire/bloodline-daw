@@ -14,8 +14,23 @@ pub fn Ripple.map_beat(edit: Ripple, beat: f64, from: f64, to: f64) -> f64 {
     }
 }
 
-/// Edits [from, to) on every track, with all automation, markers, lyrics, notes to oneself, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
-pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool {
+/// Edits [from, to) on every track, with all automation, markers, lyrics, notes to oneself, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen, and locked clips move along. Refuses a take, an edit that would cut or remove a locked clip, an invalid range or a project over its limits.
+pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool { ripple_but(mut s, edit, from, to, []) }
+
+/// Whether the time from a beat on can be moved on some tracks only: with another tempo behind it, their clips would no longer fit together.
+pub fn Session.closes_beside(s: Session, from: f64) -> bool { s.p.bpm.holds(from, MAX_BEATS) }
+
+/// Closes the gap [from, to) on every track but those in `stay` and the returns, in one undo step. Markers, lyrics and notes to oneself go along; what belongs to the
+/// music stays: the main track, the loop, chords, the video, tempos and time signatures. False where `closes_beside` is.
+pub fn Session.remove_beside(mut s: Session, from: f64, to: f64, stay: [u32]) -> bool {
+    if stay.is_empty() || !s.closes_beside(from) { return false }
+    let all = stay.to_vec()
+    for t in s.p.tracks { if t.kind == RETURN { all.push(t.id) } }
+    ripple_but(mut s, .Remove, from, to, all)
+}
+
+// With tracks in `stay` it leaves those alone, and all that belongs to the whole song but markers, lyrics and notes to oneself.
+priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]) -> bool {
     if s.take.is_some() || !is_range(from, to) { return false }
     let start = edit.map_beat(s.p.loop_start, from, to)
     let end = edit.map_beat(s.p.loop_end, from, to)
@@ -37,6 +52,10 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
         s.p = move before
         return false
     }
+    if !stay.is_empty() {
+        s.p = Project { tracks: s.p.tracks.clone(), markers: s.p.markers.clone(), lyrics: s.p.lyrics.clone(), to_dos: s.p.to_dos.clone(), next_id: s.p.next_id, ..before.clone() }
+        for i in 0..before.tracks.len() { if has(stay, before.tracks[i].id) { s.p.tracks[i] = before.tracks[i].clone() } }
+    }
 
     // Keep everything before left and everything from right onwards. For an insertion the two cuts coincide.
     let left = if edit == .Repeat { to } else { from }
@@ -44,6 +63,7 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
     let bpm = before.bpm.clone()
     s.p.clips.clear()
     for c in before.clips {
+        if has(stay, c.track) { s.p.clips.push(c.clone()); continue }
         let last = c.end(bpm)
         let kept = false
         if c.start < left {
@@ -77,5 +97,5 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
         s.p.clips.append_move(move copies)
     }
     thaw_changed(mut s.p, before)
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }

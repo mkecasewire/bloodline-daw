@@ -51,11 +51,14 @@ pub struct ControlRange {
     pub min: f64
     pub max: f64
     pub whole: bool
+    /// As in `catalog.Param`.
+    pub gaps: bool = false
 }
 
 // The value in range that is nearest.
 priv fn fitted(r: ControlRange, value: f64) -> f64 {
-    std.f64.clamp(if r.whole { std.f64.round(value) } else { value }, r.min, r.max)
+    let x = std.f64.clamp(if r.whole { std.f64.round(value) } else { value }, r.min, r.max)
+    if r.gaps { catalog.nearest_drip(x) } else { x }
 }
 
 /// The value at a beat: that of the nearest point before the first and after the last one. A switch or choice is
@@ -104,7 +107,7 @@ priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
-    .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
+    .Some(ControlRange { min: x.min, max: x.max, whole: x.whole, gaps: x.gaps })
 }
 
 priv fn lane_index(lanes: Vec<Lane>, id: Control) -> Option<u64> {

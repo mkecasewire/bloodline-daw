@@ -89,7 +89,7 @@ export function clipsOf(xml) {
   return tracks.map((clips) => Object.assign(clips.map(({ audio, values, markers }) => {
     const number = (name) => Number(values.get(name) ?? 0)
     const [start, end] = [number('CurrentStart'), number('CurrentEnd')]
-    if (values.get('Disabled') === 'true' || !(end > start) || start < 0) return
+    if (!(end > start) || start < 0) return
     let from = number('Loop/LoopStart') + number('Loop/StartRelative')
     if (audio && values.get('IsWarped') === 'true') {
       // The second of the recording at which the clip begins.
@@ -285,7 +285,7 @@ export function shared(text) {
   return text.replace(/^Name(, Name)*( and \d+ more)?: /, '')
     .replace(new RegExp(`\\b\\d+ ${COUNTED}\\b`, 'g'), (_, what) => `N ${what.replace(/^(\w+(?: \w+)?)$/, (word) => word.endsWith('s') ? word : `${word}s`)}`)
     .replace(/(\bN [a-z ]+? that) is /, '$1 are ').replace(/(\bN [a-z ]+? that) plays /, '$1 play ').replace(/ on Name(, Name)*( and \d+ more)?\.$/, '.').replace(/: \d+\.$/, ': N.').replace(/, \d+ of them/, ', N of them').replace(/ \(\d+\)/g, ' (N)')
-    .replace(/^\d+ audio files?, missing or not readable: .*/, 'N audio files, missing or not readable.').replace(/^The tempo of \d+/, 'The tempo of N')
+    .replace(/^\d+ audio files?, missing or not readable: .*/, 'N audio files, missing or not readable.').replace(/( of pads (?:with more than|that only).*?): .*/, '$1.').replace(/^The tempo of \d+/, 'The tempo of N')
 }
 
 /** Imports a set, and once more without names for the sentences. */

@@ -80,7 +80,7 @@ test "a plugin and a second Split stay out of the branches and say so" {
     assert r.m.song.device(delay) is .Some(e) && e.branch == 0
 }
 
-priv fn name_over(r: Rig, branch: u32) -> str { if r.m.song.device(edited(r)) is .Some(x) { branch_name(x, branch) } else { "" } }
+priv fn name_over(r: Rig, branch: u32) -> str { if r.m.song.device(edited(r)) is .Some(x) { branch_name(NoteNames {}, x, branch) } else { "" } }
 
 test "the panel names the ranges and shows the settings of the branches in use" {
     let r = split_rig()
@@ -118,4 +118,43 @@ test "a chain with a Split is kept in My sounds and comes back with its branches
     assert branched(r) == old
     // A branch without a Split is no sound.
     assert !r.m.load_sounds(std.bytes.of_str(book.replace("\"kind\":55", "\"kind\":13")))
+}
+
+test "Keep the level is on for new copies, and its button lets them add up" {
+    let r = split_rig()
+    let id = edited(r)
+    let volume = catalog.split_param_of(1, catalog.SPLIT_VOLUME)
+    assert r.controls("Keep the level").is_empty()
+    assert write_setting(mut r.m, id, catalog.SPLIT_BY.to_u32(), catalog.BY_COPY)
+    r.redraw()
+    assert r.m.song.device(id) is .Some(x) && (x.params[volume] + 6.02).abs() < 0.01
+    press_on(mut r, "Keep the level", 0)
+    assert r.m.song.device(id) is .Some(y) && y.params[volume] == 0.0
+    let .Some(d) = r.m.dock else { fail NotFound {} }
+    let .Some(z) = r.m.song.device(id) else { fail NotFound {} }
+    assert split_note(r.m, d, z).contains("6 dB more")
+    press_on(mut r, "Keep the level", 0)
+    assert r.m.song.device(id) is .Some(w) && (w.params[volume] + 6.02).abs() < 0.01
+}
+
+// Drags the first effect of a name to a height, in rows under the first one.
+priv fn drag_to_row(mut r: Rig, name: str, first: str, row: f64) {
+    let (x, y, _, _) = r.controls(first)[0]
+    let (from_x, from_y, _, h) = r.controls(name)[0]
+    r.drag(0, (from_x + 60.0, from_y + h / 2.0), (x + 60.0, y + row * DEVICE_H))
+}
+
+test "an effect dragged to the very end lands in the last branch, and further down behind the Split" {
+    let r = effects_rig()
+    add_named(mut r, "Reverb")
+    add_named(mut r, "Split")
+    add_over(mut r, 2, "Delay")
+    let start = [(catalog.REVERB, 0u32), (catalog.SPLIT, 0), (catalog.DELAY, 2)]
+    assert branched(r) == start
+    drag_to_row(mut r, "Reverb", "Reverb", 3.0)
+    assert branched(r) == [(catalog.SPLIT, 0u32), (catalog.DELAY, 2), (catalog.REVERB, 2)]
+    r.key(CTRL, 122.0)
+    assert branched(r) == start
+    drag_to_row(mut r, "Reverb", "Reverb", 4.2)
+    assert branched(r) == [(catalog.SPLIT, 0u32), (catalog.DELAY, 2), (catalog.REVERB, 0)]
 }

@@ -160,6 +160,8 @@ pub struct AutoLane {
     /// Index of the track's colour.
     pub colour: u32 = 0
     pub knob: LaneKnob
+    /// How notes are called here.
+    pub names: NoteNames = NoteNames {}
     /// How a plugin writes its values, evenly from the lowest to the highest. Empty for anything else.
     pub texts: Vec<str> = []
     /// The parameter's own value, which counts while there are no points.
@@ -355,7 +357,7 @@ pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
 }
 
 // A switch or a choice has only whole values, between its points too.
-fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) && p.whole { std.f64.round(value) } else { value } }
+fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) { p.slider().fitted(value) } else { value } }
 
 // Whether a line that is straight in value is straight on the screen.
 fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
@@ -372,7 +374,7 @@ fn LaneKnob.bends(k: LaneKnob) -> bool { !(k.param() is .Some(p) && p.whole) }
 priv fn is_switch(p: catalog.Param) -> bool { p.whole && p.min == 0.0 && p.max == 1.0 }
 
 /// A value of the parameter in words.
-pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
+pub fn LaneKnob.text(k: LaneKnob, names: NoteNames, value: f64) -> str {
     match k {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
@@ -381,13 +383,13 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
         .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
-            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole && p.unit != "or none" { choice_text(kind, index, value) } else { setting_text(p, value) }
+            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole && p.unit != "or none" { choice_text(names, kind, index, value) } else { setting_text(names, p, value) }
         }
     }
 }
 
 /// The value that a text such as -6 dB or 25L stands for.
-pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
+pub fn LaneKnob.parse(k: LaneKnob, names: NoteNames, text: str) -> Option<f64> {
     let plain = std.text.lower(text.trim())
     let x: Option<f64> = match k {
         .Gain => parse_gain(plain)
@@ -399,7 +401,7 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
         .Modulation => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
             let .Some(p) = k.param() else { return .None }
-            if is_switch(p) && plain == "on" { .Some(1.0) } else if is_switch(p) && plain == "off" { .Some(0.0) } else { parse_setting(p, plain) }
+            if is_switch(p) && plain == "on" { .Some(1.0) } else if is_switch(p) && plain == "off" { .Some(0.0) } else { parse_setting(names, p, plain) }
         }
     }
     if x is .Some(value) && k.accepts(value) { x } else { .None }
@@ -407,19 +409,19 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
 
 /// A value as the lane shows it: in the words of the plugin, if it has any.
 pub fn AutoLane.text(l: AutoLane, value: f64) -> str {
-    if l.texts.len() < 2 { return l.knob.text(value) }
+    if l.texts.len() < 2 { return l.knob.text(l.names, value) }
     let x = l.texts[std.f64.round(std.f64.clamp(value, 0.0, 1.0) * (l.texts.len() - 1).to_f64()).to_u64()]
-    if x.trim().is_empty() { l.knob.text(value) } else { x.clone() }
+    if x.trim().is_empty() { l.knob.text(l.names, value) } else { x.clone() }
 }
 
 /// The value that a text stands for, in the words of the plugin too.
 pub fn AutoLane.parse(l: AutoLane, text: str) -> Option<f64> {
     let plain = std.text.lower(text.trim())
     for i in 0..l.texts.len() { if !plain.is_empty() && std.text.lower(l.texts[i].trim()) == plain { return .Some(i.to_f64() / (l.texts.len() - 1).to_f64()) } }
-    l.knob.parse(text)
+    l.knob.parse(l.names, text)
 }
 
-priv fn LaneKnob.help(k: LaneKnob) -> str {
+priv fn LaneKnob.help(k: LaneKnob, names: NoteNames) -> str {
     match k {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
@@ -429,7 +431,7 @@ priv fn LaneKnob.help(k: LaneKnob) -> str {
         .Setting { .. } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { "Type on or off." } else if p.whole { "Type a number from ${short_number(p.min, 0)} to ${short_number(p.max, 0)}." }
-            else { "${p.name} goes from ${setting_text(p, p.min)} to ${setting_text(p, p.max)}." }
+            else { "${p.name} goes from ${setting_text(names, p, p.min)} to ${setting_text(names, p, p.max)}." }
         }
     }
 }
@@ -914,7 +916,7 @@ priv fn finish_point(mut l: AutoLane) {
     if text == l.field_text(old, x.field) { return }
     let before = l.list.clone()
     if x.field is .Value {
-        if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
+        if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help(l.names) }
     } else if parse_place(text, l.lines.meter) is .Some(beat) {
         let rest = [before[i] for i in 0..before.len() if i != ix]
         let (list, at) = inserted(rest, session.Point { beat, ..old }, false)
@@ -1023,7 +1025,11 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
             if l.moved(before, l.picked.clone(), by, 0.0) && l.span is .Some(s) { l.span = .Some((std.f64.max(0.0, s.0 + by), std.f64.min(session.MAX_BEATS, s.1 + by))) }
         }
         .Shift { up, fine } => {
-            let by: f64 = match l.knob.param() { .Some(p) if p.whole => 1.0 / (p.max - p.min), _ => if fine { 0.002 } else { 0.02 } }
+            let by: f64 = if l.knob.param() is .Some(p) && p.whole {
+                // The next number is further away beyond a gap.
+                let at = if l.lead() is .Some(ix) { l.list[ix].value } else { p.min }
+                std.f64.max(1.0, (p.slider().stepped(at, if up { 1.0 } else { -1.0 }) - at).abs()) / (p.max - p.min)
+            } else if fine { 0.002 } else { 0.02 }
             let way = if up { by } else { -by }
             if l.span is .Some(s) { l.lifted(before, s, way) } else { let _ = l.moved(before, l.picked.clone(), 0.0, way) }
         }
@@ -1185,8 +1191,7 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
         block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if strong { LINE_BAR } else { LINE_LANE }))
     }
     if l.span is .Some(s) {
-        let from = std.f64.clamp(l.x_of(s.0), 0.0, l.w)
-        block(mut v, from, 0.0, std.f64.clamp(l.x_of(s.1), 0.0, l.w) - from, tall, rgb(ON).with_alpha(0.18))
+        picked_span(mut v, l.x_of(s.0), l.x_of(s.1), 0.0, l.w, 0.0, tall, rgb(ON).with_alpha(0.18))
     }
     let p = l.knob.param()
     if l.list.is_empty() {
@@ -1248,7 +1253,7 @@ priv fn paint_points(mut v: ui.View<Msg>, l: AutoLane, p: Option<catalog.Param>,
         last = (x, y)
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new((x - half).to_f32(), (y - half).to_f32(), POINT_PX.to_f32(), POINT_PX.to_f32())
-            fill: rgb(if front { ON } else { WHITE }), border_w: 1.0, border_color: rgb(TEXT)
+            fill: rgb(if front { LINK } else { WHITE }), border_w: 1.0, border_color: rgb(TEXT)
         })
     }
 }
@@ -1302,7 +1307,7 @@ priv fn paint_run(mut v: ui.View<Msg>, l: AutoLane, run: [session.Point]) {
     if run.len < 2 { return }
     let (from, to) = (std.f64.max(run[0].beat, l.left), std.f64.min(run[run.len - 1].beat, l.left + l.w / l.zoom))
     if to <= from { return }
-    for (x, w, top, bottom) in columns(line_between(l, l.knob.param(), run, from, to), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(RED)) }
+    for (x, w, top, bottom) in columns(line_between(l, l.knob.param(), run, from, to), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(SIGNAL)) }
 }
 
 // Columns this wide keep a dense curve to a few hundred shapes.
@@ -1389,7 +1394,7 @@ priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane, w: f64) {
     }
     for (key, name, field) in [("beat", "Position", PointField.Beat), ("value", "Value", .Value)] {
         if l.typing is .Some(x) && x.field == field {
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { w: px((w - 6.0) / 2.0), h: px(19.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
             v.text_field("edit", name, x.text, spec, |move change| l.ask(.Typed { change }))
             v.on_key(.Enter, ui.Mods {}, l.ask(.EditDone))

@@ -66,10 +66,15 @@ priv fn moves_within(xs: [session.Point], from: f64, to: f64) -> Vec<session.Poi
     out
 }
 
+priv fn brightness_moves(t: midi.Track) -> Vec<session.Point> {
+    [session.Point { beat: c.beat, value: std.f64.clamp((c.value.to_f64() - 64.0) / 63.0, -1.0, 1.0) } for c in t.controls if c.number == BRIGHTNESS]
+}
+
+priv fn pressure_moves(t: midi.Track) -> Vec<session.Point> { [session.Point { beat: p.beat, value: p.value.to_f64() / 127.0 } for p in t.pressures] }
+
 priv fn add_fingers(t: midi.Track, range: f64, mut out: Vec<midi.Note>, mut curves: Vec<session.NoteCurves>) {
     let bends = [session.Point { beat: x.beat, value: std.f64.clamp(x.value, -session.MAX_NOTE_BEND, session.MAX_NOTE_BEND) } for x in bend_moves(t, range)]
-    let brightness = [session.Point { beat: c.beat, value: std.f64.clamp((c.value.to_f64() - 64.0) / 63.0, -1.0, 1.0) } for c in t.controls if c.number == BRIGHTNESS]
-    let pressure = [session.Point { beat: p.beat, value: p.value.to_f64() / 127.0 } for p in t.pressures]
+    let (brightness, pressure) = (brightness_moves(t), pressure_moves(t))
     for n in t.notes {
         let end = n.start + n.length
         let c = session.finger_curves(moves_within(bends, n.start, end), moves_within(brightness, n.start, end), moves_within(pressure, n.start, end))

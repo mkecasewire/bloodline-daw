@@ -2,9 +2,10 @@
 import { loadEngine } from './audio.js'
 import { renderBuiltin } from './builtin.js'
 import { alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** The numbers that `alike_describe` gives. */
-export const FEATURES = 20
+export const FEATURES = 23
 
 /** What a sound is like, or null if it is silent. */
 export function describe(x, { rate, channels: [left, right = new Float32Array(0)] }) {
@@ -30,7 +31,7 @@ export function nearest(x, want, all, most) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   const load = async (bytes) => instantiate(await WebAssembly.compile(await bytes))
-  const alike = load(fetch(new URL('./alike.wasm', import.meta.url)).then((response) => {
+  const alike = load(fetchPart(new URL('./alike.wasm', import.meta.url)).then((response) => {
     if (!response.ok) throw Error(`alike.wasm could not be loaded (${response.status})`)
     return response.arrayBuffer()
   }))

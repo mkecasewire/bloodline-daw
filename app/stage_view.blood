@@ -58,7 +58,7 @@ pub fn Model.on_stage(mut m: Model, msg: StageMsg) {
 priv fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
 
 /// What the view says at the present place of the song.
-pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.project().loop_on) }
+pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.loops()) }
 
 /// What it says at a beat. A set list plays past the end of a loop, so `looped` is false there.
 fn Model.stage_at(m: Model, at: f64, looped: bool) -> StageNow {
@@ -79,11 +79,11 @@ fn Model.stage_at(m: Model, at: f64, looped: bool) -> StageNow {
         if p.markers.is_empty() { next = "" }
     }
     let left = std.f64.max(0.0, std.f64.ceil(m.bars().bars(to) - m.bars().bars(at) - 0.001))
-    let chord = if m.song.chord_at(at) is .Some(c) { c.text() } else { "" }
+    let chord = if m.song.chord_at(at) is .Some(c) { m.chord_text(c) } else { "" }
     let chord_next = ""
-    for c in m.song.chords() { if c.beat > at + 0.001 && !(round && c.beat >= end - 0.001) { chord_next = c.text(); break } }
+    for c in m.song.chords() { if c.beat > at + 0.001 && !(round && c.beat >= end - 0.001) { chord_next = m.chord_text(c); break } }
     if round && chord_next.is_empty() {
-        for c in m.song.chords() { if c.end() > from + 0.001 && c.beat < end { chord_next = c.text(); break } }
+        for c in m.song.chords() { if c.end() > from + 0.001 && c.beat < end { chord_next = m.chord_text(c); break } }
     }
     StageNow { part, next, bars: left.to_u64(), chord, chord_next }
 }
@@ -142,15 +142,15 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
         // The beat.
         let top = m.h - band
         let each = m.w / many.to_f64()
-        if lit { block(mut v, 0.0, top, m.w, band, rgb(ON)) } else {
+        if lit { block(mut v, 0.0, top, m.w, band, rgb(LINK)) } else {
             block(mut v, 0.0, top, m.w, band, rgb(MAIN))
-            if m.clock.playing { block(mut v, each * count.to_f64(), top, each, band, rgb(ON)) }
+            if m.clock.playing { block(mut v, each * count.to_f64(), top, each, band, rgb(LINK)) }
         }
         block(mut v, 0.0, top, m.w, 1.0, rgb(RULE))
         for i in 1..many { block(mut v, std.f64.floor(each * i.to_f64()), top, 1.0, band, rgb(RULE)) }
         for i in 0..many {
             let on = lit || m.clock.playing && i == count
-            stage_line(mut v, "${i + 1}", each * i.to_f64(), top, each, band, if on { WHITE } else { DIM_TEXT }, ui.FACE_SEMIBOLD, .Center)
+            stage_line(mut v, "${i + 1}", each * i.to_f64(), top, each, band, if on { ON_LINK } else { DIM_TEXT }, ui.FACE_SEMIBOLD, .Center)
         }
 
         // The part and its bars.
@@ -173,13 +173,19 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
             let text = if line is .Some(i) { all[i].text.clone() } else { "" }
             let after = if m.song.lyric_after(line) is .Some(k) { all[k].text.clone() } else { "" }
             let below = y + chord_h + h * 0.01
-            stage_line(mut v, text, x, below, w, h * 0.16, TEXT, ui.FACE_SEMIBOLD, .Center)
+            if !text.is_empty() {
+                let sung = if line is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
+                let size = stage_size(text, w, h * 0.16)
+                write_sung(mut v, text, x, below + (h * 0.16 - size * 1.25) / 2.0, w, size, mut sung)
+            }
             stage_line(mut v, after, x, below + h * 0.16, w, h * 0.09, DIM_TEXT, 0, .Center)
         }
 
         // What it says about a key that did nothing takes the place of the tempo.
         let tempo = "${short_number(m.bpm().at(m.stage_beat()), 1)} BPM · ${m.bars().change(m.stage_beat()).text()}"
-        stage_line(mut v, if m.notice.is_empty() { tempo } else { m.notice.clone() }, x, 4.0, w - 250.0, 36.0, TEXT, ui.FACE_SEMIBOLD, .Left)
+        let marked = m.marked_text()
+        let told = if m.notice.is_empty() { tempo } else { m.notice.clone() }
+        stage_line(mut v, if marked.is_empty() { told } else { "$marked · $told" }, x, 4.0, w - 250.0, 36.0, TEXT, ui.FACE_SEMIBOLD, .Left)
         v.row("buttons", ui.Box { w: .Fill, h: px(STAGE_TOP), align: .Center, gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
             v.space()
             button(mut v, "flash", "Flash on the beat", if m.stage.flash { .On } else { .Plain }, 122.0, 24.0, false, Msg.Stage { msg: .Flash })

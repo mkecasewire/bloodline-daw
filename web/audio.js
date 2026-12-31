@@ -3,19 +3,25 @@ import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
+import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
 const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // `session.FIRST_RENDER`: from here on, samples are the sounds of plugin tracks.
 const FIRST_RENDER = 2 ** 30
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
-const MIXED_BY_BROWSER = [1, 2, 4, 6]
+const MIXED_BY_BROWSER = [4, 6]
 
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+// Frames of a loop that the audio thread hands over at once.
+const LOOP_PART = 8192
+// Parts of a loop with all its layers that the audio thread copies at once.
+const LAYER_PARTS = 4
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
@@ -33,7 +39,7 @@ const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
 export function loadEngine() {
-  engineBytes ??= fetch(new URL('./engine.wasm', import.meta.url)).then((response) => {
+  engineBytes ??= fetchPart(new URL('./engine.wasm', import.meta.url)).then((response) => {
     if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
     return response.arrayBuffer()
   })
@@ -45,7 +51,8 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-async function decodeWithWorker(file, rate) {
+/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
@@ -53,9 +60,9 @@ async function decodeWithWorker(file, rate) {
   try {
     result = await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => resolve(data)
-      worker.postMessage({ wasm, file, rate })
+      worker.postMessage({ ...job, wasm, rate })
     })
     return result
   } finally {
@@ -74,10 +81,17 @@ export function needsConversion(sample, rate) {
 /** The sample at another rate and with at most two channels. */
 export async function convert(sample, rate) {
   if (!needsConversion(sample, rate)) return sample
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(Math.min(2, channels.length), frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
+  const stereo = sample.channels.length > 2 ? await inStereo(sample) : sample
+  if (sample.rate === rate) return stereo
+  const result = await decodeWithWorker({ sample: { rate: sample.rate, channels: stereo.channels } }, rate)
+  if (!result.ok) throw Error(result.error)
+  return result.sample
+}
+
+/** The browser only mixes: at another rate, Chrome would draw straight lines between the samples, which dulls the sound. */
+async function inStereo({ rate, channels }) {
+  const offline = new OfflineAudioContext(2, channels[0].length, rate)
+  const buffer = offline.createBuffer(channels.length, channels[0].length, rate)
   channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
   const source = new AudioBufferSourceNode(offline, { buffer })
   if (MIXED_BY_BROWSER.includes(channels.length)) source.connect(offline.destination)
@@ -243,6 +257,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Launches that wait for an answer, by their own number.
   const launches = new Map()
   let launched = 0
+  // Parts of a loop that the engine is reading, by a number.
+  const loops = new Map()
+  let loopParts = 0
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
@@ -303,7 +320,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
       loadEngine(),
-      target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
+      arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
     const [wasm] = await parts.catch((error) => {
@@ -379,6 +396,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       launches.get(message.seq)?.(message)
       launches.delete(message.seq)
     }
+    else if (message.type === 'loop') {
+      loops.get(message.id)?.(message)
+      loops.delete(message.id)
+    }
     else if (message.type === 'shed') {
       if (!message.what) gave.clear()
       else if (!gave.has(message.what)) {
@@ -419,6 +440,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     playing = false
     uploads.clear()
     gave.clear()
+    for (const answer of loops.values()) answer({ total: 0, parts: [] })
+    loops.clear()
     endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
@@ -490,12 +513,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (error.missing && id >= FIRST_RENDER) return
       report(`An audio file could not be loaded: ${error.message}`)
     })
+    // Otherwise every recording that was deleted this evening stays. What makes the others lets go of them itself.
+    for (const id of uploads.unused()) if (id < FIRST_RENDER) drop(id)
     if (uploads.arriving().length) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
     if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
+  /** The audio thread keeps what still sounds with it until that ends. */
   function drop(id) {
     if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
@@ -546,17 +572,21 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      * `now`, `beat` or `bar`. A song at rest starts at `at` seconds. Resolves to `{ seq, code, frame, beat }`: 0 or why not,
      * as in `bl_launch`, the context's frame of the switch and the beat of the song there.
      */
-    async launch({ action, id = 0, grid = 'bar', expected = 0, at = position }) {
-      const starts = action === 'go' || action === 'row'
+    async launch(asked) {
+      return (await this.launchAll([asked]))[0]
+    },
+
+    /** Does that for several, which the engine gets before the same block, in their order. */
+    async launchAll(list) {
+      const starts = list.some(({ action }) => action === 'go' || action === 'row')
       if (starts) preview.stop()
-      const mine = ++launched
+      const all = list.map(({ action, id = 0, grid = 'bar', expected = 0, at = position }) => ({ seq: ++launched, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at }))
       await open()
       if (starts) resume()
-      if (failed) return { seq: mine, ...NO_ENGINE }
-      return new Promise((resolve) => {
-        launches.set(mine, resolve)
-        port.postMessage({ type: 'launch', seq: mine, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at })
-      })
+      if (failed) return all.map(({ seq }) => ({ seq, ...NO_ENGINE }))
+      const answers = all.map(({ seq }) => new Promise((resolve) => launches.set(seq, resolve)))
+      port.postMessage({ type: 'launches', all })
+      return Promise.all(answers)
     },
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
@@ -656,6 +686,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'streamLanes', ...change })
     },
 
+    /** Has the stream of `playStream` on a track play the notes of the song too, as in `PlayedStream.sing`, or no longer with null. */
+    streamNotes(track, song) {
+      sendLive({ type: 'streamNotes', track, song })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },
@@ -744,6 +779,53 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'watch', device })
     },
 
+    /** One round of what a looper plays, as `{ rate, channels }`, or null if it has nothing. It is read in parts, so that the sound goes on. */
+    async readLoop(device) {
+      await open()
+      resume()
+      if (failed || !device) return null
+      const from = port
+      const channels = []
+      for (let at = 0, total = 1; at < total; at += LOOP_PART) {
+        const id = ++loopParts
+        const answer = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLoop', id, device, at, frames: LOOP_PART })
+        })
+        if (!answer.total || port !== from || (at && answer.total !== total)) return null
+        total = answer.total
+        answer.parts.forEach((part, i) => (channels[i] ??= new Float32Array(total)).set(part, at))
+      }
+      return { rate: context.sampleRate, channels }
+    },
+
+    /** What a looper has as `read` of web/loop-layers.js, all its parts together, with `rate`. Null if there is nothing or it changed meanwhile. */
+    async readLayers(device) {
+      await open()
+      resume()
+      if (failed) return null
+      const from = port
+      let all = null
+      for (let at = 0; !all || at * 1024 < all.frames; at += LAYER_PARTS) {
+        const id = ++loopParts
+        const { read } = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLayers', id, device, from: at, count: LAYER_PARTS })
+        })
+        if (!read || port !== from || (all && (all.edits !== read.edits || all.half !== read.half || all.backwards !== read.backwards))) return null
+        if (all) all.parts.push(...read.parts)
+        else all = read
+      }
+      return { ...all, rate: context.sampleRate }
+    },
+
+    /** Presses a looper past its settings; see `bl_loop_press`. */
+    pressLoop(device, which) {
+      open()
+        .then(() => (resume(), port?.postMessage({ type: 'pressLoop', device, which })))
+        .catch((error) => report(error.message))
+    },
+
     /** Include the engine's current load in the usual meter reports. */
     showLoad(on) {
       showLoad = on
@@ -762,9 +844,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'ears', way })
     },
 
-    /** Evens out the room for the ears, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
+    /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {
       room = sides
+      evenPreviews(sides)
       port?.postMessage({ type: 'evenOut', sides })
     },
 
@@ -822,7 +905,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id, now: true })
       uploads.clear()
     },
 
@@ -834,7 +917,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Decodes a WAV file at this rate, which may be its own. */
     async decodeAt(file, rate) {
-      const result = await decodeWithWorker(file, rate)
+      const result = await decodeWithWorker({ file }, rate)
       if (!result?.ok) throw Error('it could not be read')
       return result.sample
     },
@@ -846,9 +929,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker(file, rate).catch(() => ({ ok: false }))
+        const result = await decodeWithWorker({ file }, rate).catch((error) => ({ ok: false, fault: error.message }))
         if (result?.ok) return result.sample
-        if (kind === 'aiff') throw Error('it could not be read as AIFF')
+        if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }
       const channels = []
       let rate

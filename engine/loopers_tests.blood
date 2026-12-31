@@ -1,0 +1,127 @@
+namespace engine
+
+/// A track without clips and a looper with the id 5, and its settings changed by place.
+priv fn loop_plan(settings: [(u32, f64)]) -> Vec<f64> {
+    let words = with_devices(plan([1.0], []), [(5.0, 0.0, catalog.LOOPER)])
+    for s in settings { words[settings_at(1) + s.0.to_u64()] = s.1 }
+    words
+}
+
+priv fn mode_of(e: Engine) -> f64 {
+    let out = Vec.filled(LOOP_WORDS, -1.0f64)
+    if e.read_loops(mut out) != LOOP_WORDS { return -1.0 }
+    out[1]
+}
+
+/// Renders with a steady sound at the input of the track, or without one.
+priv fn feed(mut e: Engine, frames: u64, level: f32) -> f32 {
+    let most: f32 = 0.0
+    let x = Vec.filled<f32>(128, level)
+    for _ in 0..frames / 128 {
+        if level > 0.0 { assert e.give_input(0, x, x) }
+        let (l, _) = render(mut e, 128, 128)
+        most = std.num.max(most, loudest(l))
+    }
+    most
+}
+
+test "a loop is recorded and goes round in a stopped song until a stop, and starts again" {
+    let e = open()
+    e.let_loops()
+    assert e.set_plan(loop_plan([(0, 1.0)])) == PLAN_OK && e.hear_on(0, 1)
+    assert mode_of(e) == 0.0
+    let _ = feed(mut e, 1280, 0.25)
+    assert e.set_plan(loop_plan([(0, 2.0)])) == PLAN_OK
+    let _ = feed(mut e, 8000, 0.25)
+    assert mode_of(e) == 1.0
+    assert e.set_plan(loop_plan([(0, 1.0)])) == PLAN_OK
+    // Far beyond the time after which a chain rests and a tail ends.
+    let _ = feed(mut e, 8000 * 45, 0.0)
+    assert mode_of(e) == 2.0 && feed(mut e, 8000, 0.0) > 0.2
+    let l = Vec.filled<f32>(100, 0.0)
+    let r = l.clone()
+    let long = e.read_loop(5, 4000, mut l, mut r)
+    assert long > 7000 && long < 9000 && l[50] == 0.25 && e.read_loop(6, 0, mut l, mut r) == 0
+    e.stop()
+    let _ = feed(mut e, 4000, 0.0)
+    assert mode_of(e) == 4.0 && feed(mut e, 8000, 0.0) == 0.0 && !e.is_ringing()
+    // The pedal alone wakes the engine.
+    assert e.set_plan(loop_plan([(0, 2.0)])) == PLAN_OK
+    let _ = feed(mut e, 1280, 0.0)
+    assert mode_of(e) == 2.0 && feed(mut e, 8000, 0.0) > 0.2
+    // A song that ends takes the loop with it, and keeps what was recorded.
+    assert e.play(0.0)
+    assert feed(mut e, 8000, 0.0) > 0.2
+    e.stop()
+    let _ = feed(mut e, 1280, 0.0)
+    assert mode_of(e) == 4.0
+    // Without the effect there is no loop.
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = feed(mut e, 4000, 0.0)
+    assert mode_of(e) == 0.0 - 1.0
+}
+
+test "with the song running a loop begins and ends on its bars" {
+    let e = open()
+    e.let_loops()
+    let wait = catalog.LOOP_WAIT
+    assert e.set_plan(loop_plan([(wait, 1.0)])) == PLAN_OK && e.hear_on(0, 1) && e.play(0.0)
+    let _ = feed(mut e, 1280, 0.25)
+    assert e.set_plan(loop_plan([(wait, 1.0), (0, 1.0)])) == PLAN_OK
+    let _ = feed(mut e, 1280, 0.25)
+    assert mode_of(e) == 5.0
+    let bar = to_bar(e.current.plan, 1.0, 8000.0) + 1
+    let _ = feed(mut e, bar, 0.25)
+    assert mode_of(e) == 1.0
+    assert e.set_plan(loop_plan([(wait, 1.0), (0, 2.0)])) == PLAN_OK
+    let _ = feed(mut e, 1280, 0.25)
+    assert mode_of(e) == 6.0
+    let _ = feed(mut e, bar, 0.25)
+    let none: Vec<f32> = []
+    let other: Vec<f32> = []
+    assert mode_of(e) == 2.0 && e.read_loop(5, 0, mut none, mut other) == bar
+}
+
+test "bar lines are found from every frame of a song that changes its tempo and signature" {
+    let p = Plan { tracks: [], clips: [] }
+    p.bars = [Bars { beat: 0.0, beats: 3.0 }, Bars { beat: 9.0, beats: 4.0 }]
+    let lines = [song_beat_frame(p.paces, b, 8000.0) for b in [0.0f64, 3.0, 6.0, 9.0, 13.0, 17.0]]
+    for i in 0..lines[5] {
+        let next = lines[lines.view_of().find_index({ x => x >= i }) ?? 0]
+        assert to_bar(p, i.to_f64(), 8000.0) == next - i
+    }
+}
+
+test "an export passes the sound through whatever its pedals do, and more than four loopers get no memory" {
+    let e = open()
+    assert e.set_plan(loop_plan([])) == PLAN_OK && e.hear_on(0, 1)
+    for i in 0..6u64 {
+        assert e.set_plan(loop_plan([(0, (1 + i % 2).to_f64())])) == PLAN_OK
+        assert feed(mut e, 2560, 0.25) <= 0.2501
+    }
+    assert mode_of(e) == -1.0
+    let many = open()
+    many.let_loops()
+    assert many.set_plan(with_devices(plan([1.0], []), [(5.0 + i.to_f64(), 0.0, catalog.LOOPER) for i in 0..6u64])) == PLAN_OK
+    let none: Vec<f64> = []
+    assert many.read_loops(mut none) == 4 * LOOP_WORDS
+}
+
+test "a press past the settings counts, and the exports for layers refuse what does not fit" {
+    let h = bl_open(8000.0)
+    assert bl_let_loops(h) && bl_plan(h, loop_plan([])) == PLAN_OK
+    assert bl_loop_press(h, 5, 0) && !bl_loop_press(h, 5, 9) && !bl_loop_press(h, 6, 0) && !bl_loop_press(0, 5, 0)
+    let l = Vec.filled<f32>(128, 0.0)
+    let r = l.clone()
+    for _ in 0..10 { let _ = bl_render(h, mut l, mut r) }
+    let loops = Vec.filled(LOOP_WORDS, 0.0f64)
+    assert bl_loops(h, mut loops) == LOOP_WORDS.to_u32() && loops[1] == 1.0
+    let page = Vec.filled<f32>(fx.LOOP_PAGE_WORDS, std.f32.NAN)
+    let place = Vec.filled(2, 0u32)
+    let out = Vec.filled(5, 0.0f64)
+    assert !bl_loop_out(h, mut place, mut page) && !bl_loop_wants(h, mut place) && !bl_loop_layers(h, 5, mut out)
+    for key in [0u32, 1, std.u32.MAX - 1, std.u32.MAX] {
+        assert !bl_loop_in(h, 5, key, page) && !bl_loop_in(h, 5, key, []) && bl_loop_page(h, 5, key, key, mut page) == 0
+    }
+    assert bl_close(h)
+}

@@ -1,7 +1,8 @@
 /// Clips of a DAWproject, which may hold clips of their own, laid out on their track.
 ///
-/// Every timeline is counted in beats here: seconds become beats at the first tempo of the song. A clip shows a part of the
-/// timeline in it, once or going round, and `Warps` stretch the timeline in them.
+/// Every timeline keeps its own unit, beats or seconds, until it is put on the one around it: `zero` is the beat of the song where
+/// it begins, and `across` converts with the tempos from there. A clip shows a part of the timeline in it, once or going round, and
+/// `Warps` stretch the timeline in them.
 namespace dawproject
 
 /// Clips inside clips that are read, counted from the track.
@@ -17,6 +18,10 @@ priv const FAR: f64 = 1000000000000.0
 priv const STRAIGHT: f64 = 0.005
 priv const SHORTEST: f64 = 0.001
 priv const SAME: f64 = 0.000001
+/// Elements that linked clips may have read once more.
+priv const MAX_AGAIN: u64 = 1000000
+/// Seconds between the edges of two clips that touch.
+priv const TOUCHING: f64 = 0.001
 /// What a clip can do with the speed of a recording.
 priv const SLOWEST: f64 = 0.25
 priv const FASTEST: f64 = 4.0
@@ -24,23 +29,29 @@ priv const FASTEST: f64 = 4.0
 priv struct Recording { file: str, rate: u32, channels: u32, seconds: f64 }
 
 // A recording or notes on a timeline. `offset` is what plays first: seconds of the recording, or beats of the notes. One of
-// them takes `rate` beats.
+// them takes `rate` of the unit of the timeline, unless it is a recording that keeps its speed or notes that keep their beats.
 priv struct Piece {
     name: str = ""
     from: f64 = 0.0
     dur: f64
     offset: f64 = 0.0
     rate: f64
-    // It was stretched, so it follows the tempo.
+    // `Warps` say how long it takes.
     follows: bool = false
     fade_in: f64 = 0.0
     fade_out: f64 = 0.0
+    // How much earlier and later a crossfade with the next clip lets it be heard.
+    cross_in: f64 = 0.0
+    cross_out: f64 = 0.0
     gain: f64 = 1.0
+    mute: bool = false
     recording: Option<Recording> = .None
     notes: Vec<Note> = []
     // It has no end of its own. `long` is its length if the clip around it does not tell.
     open: bool = false
     long: f64 = 0.0
+    // It is all that its clip shows, or a turn of that.
+    alone: bool = false
 }
 
 // A straight part of a warped timeline: from `a` to `b` in the content, which takes `k` times as long. Its place `zero` lies at `at`.
@@ -54,11 +65,44 @@ priv fn number(r: Reader, node: u32, name: str) -> Option<f64> fails { Refused }
     .Some(std.f64.clamp(v, -MAX_NUMBER, MAX_NUMBER))
 }
 
-priv fn in_beats(r: Reader, value: f64, unit: str) -> f64 { if unit == "seconds" { seconds_to_beats_at(r.project.bpm, value) } else { value } }
+// How long something takes in unit `to` that begins at beat `at` of the song and takes `value` in unit `from`. Below 0 it ends there.
+priv fn across(r: Reader, at: f64, value: f64, from: str, to: str) -> f64 {
+    if value == 0.0 || (from == "seconds") == (to == "seconds") { return value }
+    if from == "seconds" { r.tempo.after(at, value) - at } else { r.tempo.between(at, at + value) }
+}
 
-priv fn beats_of(r: Reader, node: u32, name: str, unit: str) -> Option<f64> fails { Refused } {
-    let .Some(v) = number(r, node, name)? else { return .None }
-    .Some(in_beats(r, v, unit))
+// A timeline: the unit it counts in, and the beat of the song where it begins.
+priv struct Line { unit: str, zero: f64 }
+
+priv fn Line.beat(x: Line, r: Reader, at: f64) -> f64 { x.zero + across(r, x.zero, at, x.unit, "beats") }
+
+// Seconds of the recording, or beats of the notes, that a piece plays between two places of its timeline.
+priv fn heard(r: Reader, on: Line, p: Piece, a: f64, b: f64) -> f64 {
+    if p.follows { (b - a) / p.rate } else { across(r, on.beat(r, a), b - a, on.unit, if p.recording.is_some() { "seconds" } else { "beats" }) }
+}
+
+// A piece on another timeline, where the place `a` of the one is the place `b` of the other.
+priv fn moved(r: Reader, move piece: Piece, on: Line, a: f64, to: Line, b: f64) -> Piece {
+    let p = move piece
+    if on.unit == to.unit { p.from += b - a; return p }
+    let at = on.beat(r, a)
+    let start = on.beat(r, p.from)
+    let from = b + across(r, at, p.from - a, on.unit, to.unit)
+    let ratio = across(r, start, 1.0, on.unit, to.unit)
+    if p.dur < FAR / 2.0 {
+        let end = on.beat(r, p.from + p.dur)
+        let dur = across(r, start, p.dur, on.unit, to.unit)
+        if p.dur > 0.0 && dur > 0.0 { ratio = dur / p.dur }
+        p.fade_out = -across(r, end, -p.fade_out, on.unit, to.unit)
+        p.cross_out = across(r, end, p.cross_out, on.unit, to.unit)
+        p.dur = dur
+    }
+    p.fade_in = across(r, start, p.fade_in, on.unit, to.unit)
+    p.cross_in = -across(r, start, -p.cross_in, on.unit, to.unit)
+    p.long = across(r, start, p.long, on.unit, to.unit)
+    p.rate *= ratio
+    p.from = from
+    p
 }
 
 priv fn unit_of(r: Reader, node: u32, name: str, otherwise: str) -> str fails { Refused } {
@@ -67,7 +111,7 @@ priv fn unit_of(r: Reader, node: u32, name: str, otherwise: str) -> str fails { 
 }
 
 // What lies between two places. `.None` if that is shorter than `least`.
-priv fn cut(move piece: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
+priv fn cut(r: Reader, on: Line, move piece: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
     let p = move piece
     let end = p.from + p.dur
     let lo = std.f64.max(p.from, a)
@@ -76,12 +120,14 @@ priv fn cut(move piece: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
     let head = lo - p.from
     let tail = end - hi
     if head > 0.0 {
-        p.offset += head / p.rate
+        p.offset += heard(r, on, p, p.from, lo)
+        p.cross_in = 0.0
         p.fade_in = std.f64.max(0.0, p.fade_in - head)
         p.long = std.f64.max(least, p.long - head)
         p.from = lo
     }
     if tail > 0.0 {
+        p.cross_out = 0.0
         p.fade_out = std.f64.max(0.0, p.fade_out - tail)
         p.open = false
     }
@@ -90,14 +136,14 @@ priv fn cut(move piece: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
 }
 
 // The same of a piece that is needed again, with only the notes that are heard.
-priv fn cut_copy(p: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
-    let lo = p.offset + std.f64.max(0.0, a - p.from) / p.rate
-    let hi = p.offset + (std.f64.min(p.from + p.dur, b) - p.from) / p.rate
+priv fn cut_copy(r: Reader, on: Line, p: Piece, a: f64, b: f64, least: f64) -> Option<Piece> {
+    let lo = p.offset + heard(r, on, p, p.from, std.f64.max(p.from, a))
+    let hi = p.offset + heard(r, on, p, p.from, std.f64.min(p.from + p.dur, b))
     let notes = [n for n in p.notes if n.time + n.duration > lo && n.time < hi]
     let recording: Option<Recording> = if p.recording is .Some(x) { .Some(Recording { file: x.file.clone(), rate: x.rate, channels: x.channels, seconds: x.seconds }) } else { .None }
-    cut(Piece {
+    cut(r, on, Piece {
         name: p.name.clone(), from: p.from, dur: p.dur, offset: p.offset, rate: p.rate, follows: p.follows
-        fade_in: p.fade_in, fade_out: p.fade_out, gain: p.gain, recording, notes, open: p.open, long: p.long
+        fade_in: p.fade_in, fade_out: p.fade_out, cross_in: p.cross_in, cross_out: p.cross_out, gain: p.gain, mute: p.mute, recording, notes, open: p.open, long: p.long
     }, a, b, least)
 }
 
@@ -108,34 +154,41 @@ priv fn notes_in(pieces: Vec<Piece>) -> u64 {
 }
 
 // What is on a timeline, whatever kind it is. Only what lies between the two places of `want` is needed. `level` counts the clips around it.
-priv fn read_timeline(mut r: Reader, node: u32, unit: str, want: (f64, f64), level: u64) -> Vec<Piece> fails { Refused } {
+priv fn read_timeline(mut r: Reader, node: u32, on: Line, want: (f64, f64), level: u64) -> Vec<Piece> fails { Refused } {
     let out: Vec<Piece> = []
     if r.doc.is(node, "Audio") {
         // The format counts a recording in seconds whatever is around it.
-        if read_audio_node(mut r, node, "seconds")? is .Some((file, rate, channels, seconds)) {
+        if read_audio_node(mut r, node, "seconds", on.zero)? is .Some((file, rate, channels, seconds)) {
             // Some files give a wrong length. The recording itself ends what is too long, once it is there.
-            let long = seconds_to_beats_at(r.project.bpm, std.f64.clamp(seconds, SHORTEST, MAX_NUMBER))
+            let long = across(r, on.zero, std.f64.clamp(seconds, SHORTEST, MAX_NUMBER), "seconds", on.unit)
             out.push(Piece {
-                dur: FAR, rate: seconds_to_beats_at(r.project.bpm, 1.0)
+                dur: FAR, rate: across(r, on.zero, 1.0, "seconds", on.unit)
                 recording: .Some(Recording { file, rate, channels, seconds }), open: true, long
             })
         }
     } else if r.doc.is(node, "Notes") {
-        let notes = read_notes_list(mut r, node, unit)?
+        let notes = read_notes_list(mut r, node, on.unit, on.zero)?
         let long: f64 = 4.0
         for n in notes { long = std.f64.max(long, n.time + n.duration) }
-        out.push(Piece { dur: FAR, rate: 1.0, notes, open: true, long })
+        out.push(Piece { dur: FAR, rate: across(r, on.zero, 1.0, "beats", on.unit), notes, open: true, long: across(r, on.zero, long, "beats", on.unit) })
     } else if r.doc.is(node, "Warps") {
-        return read_warps(mut r, node, unit, want, level)?
+        return read_warps(mut r, node, on, want, level)?
     } else if r.doc.is(node, "Clips") {
-        let own = unit_of(r, node, "timeUnit", unit)?
-        for c in r.doc.all(node, "Clip") { out.append_move(read_clip(mut r, c, own, level + 1)?) }
+        let own = Line { unit: unit_of(r, node, "timeUnit", on.unit)?, zero: on.zero }
+        for c in r.doc.all(node, "Clip") {
+            let shown = read_clip(mut r, c, own, level + 1)?
+            for p in move shown { out.push(moved(r, p, own, 0.0, on, 0.0)) }
+        }
     } else if r.doc.is(node, "Lanes") {
-        let own = unit_of(r, node, "timeUnit", unit)?
+        let own = Line { unit: unit_of(r, node, "timeUnit", on.unit)?, zero: on.zero }
+        let wanted = (reach(r, on, want.0, own.unit), reach(r, on, want.1, own.unit))
         let gain: f64 = 1.0
         let c = r.doc.first(node)
         while c != 0 {
-            if r.doc.is(c, "Points") { gain *= read_clip_gain(mut r, c)? } else { out.append_move(read_timeline(mut r, c, own, want, level)?) }
+            if r.doc.is(c, "Points") { gain *= read_clip_gain(mut r, c)? } else {
+                let shown = read_timeline(mut r, c, own, wanted, level)?
+                for p in move shown { out.push(moved(r, p, own, 0.0, on, 0.0)) }
+            }
             c = r.doc.next(c)
         }
         for p in mut out { p.gain = clamp_gain(p.gain * clamp_gain(gain)) }
@@ -146,6 +199,9 @@ priv fn read_timeline(mut r: Reader, node: u32, unit: str, want: (f64, f64), lev
     } else { r.other_count += 1 }
     out
 }
+
+// A place of a timeline in another unit. What is beyond all numbers stays there.
+priv fn reach(r: Reader, on: Line, at: f64, unit: str) -> f64 { if std.f64.abs(at) >= FAR { at } else { across(r, on.zero, at, on.unit, unit) } }
 
 // The level that `Points` in a clip set, 1 if they move something else.
 priv fn read_clip_gain(mut r: Reader, node: u32) -> f64 fails { Refused } {
@@ -181,9 +237,10 @@ priv fn straight_parts(points: Vec<(f64, f64)>, near: f64) -> Vec<Stretched> {
     out
 }
 
-priv fn read_warps(mut r: Reader, node: u32, unit: str, want: (f64, f64), level: u64) -> Vec<Piece> fails { Refused } {
-    let outer = unit_of(r, node, "timeUnit", unit)?
-    let inner = unit_of(r, node, "contentTimeUnit", "seconds")?
+priv fn read_warps(mut r: Reader, node: u32, on: Line, want: (f64, f64), level: u64) -> Vec<Piece> fails { Refused } {
+    let outer = Line { unit: unit_of(r, node, "timeUnit", on.unit)?, zero: on.zero }
+    let inner = Line { unit: unit_of(r, node, "contentTimeUnit", "seconds")?, zero: on.zero }
+    let wanted = (reach(r, on, want.0, outer.unit), reach(r, on, want.1, outer.unit))
     let content = r.doc.first(node)
     while content != 0 && r.doc.is(content, "Warp") { content = r.doc.next(content) }
     if content == 0 { return [] }
@@ -192,32 +249,35 @@ priv fn read_warps(mut r: Reader, node: u32, unit: str, want: (f64, f64), level:
 
     let all: Vec<(f64, f64)> = []
     for w in r.doc.all(node, "Warp") {
-        if beats_of(r, w, "time", outer)? is .Some(t) && beats_of(r, w, "contentTime", inner)? is .Some(c) { all.push((t, c)) }
+        if number(r, w, "time")? is .Some(t) && number(r, w, "contentTime")? is .Some(c) { all.push((t, c)) }
     }
     all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     let points: Vec<(f64, f64)> = []
     for x in all {
         if points.is_empty() || x.0 - points[points.len() - 1].0 > SAME && x.1 - points[points.len() - 1].1 > SAME { points.push(x) }
     }
-    if points.len() < 2 { r.warp_count += 1; return pieces }
+    if points.len() < 2 {
+        r.warp_count += 1
+        return [moved(r, p, inner, 0.0, on, 0.0) for p in move pieces]
+    }
 
-    let parts = straight_parts(points, seconds_to_beats_at(r.project.bpm, STRAIGHT))
+    let parts = straight_parts(points, across(r, on.zero, STRAIGHT, "seconds", outer.unit))
     // Outside the points, the speed of the nearest two goes on.
     let last = parts.len() - 1
     parts[0].a = -FAR
     parts[last].b = FAR
-    parts.retain { x => x.place(x.b) > want.0 && x.place(x.a) < want.1 }
+    parts.retain { x => x.place(x.b) > wanted.0 && x.place(x.a) < wanted.1 }
     if parts.len() > 1 && (r.made + parts.len() > MAX_MADE || parts.len() * (pieces.len() + notes_in(pieces)) > MAX_WORK) {
         r.average_count += 1
         let (a, b) = (points[0], points[points.len() - 1])
         let k = (b.0 - a.0) / (b.1 - a.1)
         parts = [Stretched { a: -FAR, b: FAR, zero: a.1, at: a.0, k }]
     }
-    let least = seconds_to_beats_at(r.project.bpm, SHORTEST)
+    let least = across(r, on.zero, SHORTEST, "seconds", outer.unit)
     let out: Vec<Piece> = []
     for x in parts {
         for p in pieces {
-            let .Some(made) = cut_copy(p, x.a, x.b, 0.000000001) else { continue }
+            let .Some(made) = cut_copy(r, inner, p, x.a, x.b, 0.000000001) else { continue }
             let rate = made.rate * x.k
             // No song has such a speed, and numbers must stay in range.
             if !(rate > SAME && rate < 1.0 / SAME) { r.speed_count += 1; continue }
@@ -227,8 +287,10 @@ priv fn read_warps(mut r: Reader, node: u32, unit: str, want: (f64, f64), level:
             made.long *= x.k
             made.fade_in *= x.k
             made.fade_out *= x.k
-            if outer != inner || std.f64.abs(x.k - 1.0) > SAME { made.follows = true }
-            if made.dur >= least { out.push(made) }
+            made.cross_in *= x.k
+            made.cross_out *= x.k
+            if outer.unit != inner.unit || std.f64.abs(x.k - 1.0) > SAME { made.follows = true }
+            if made.dur >= least { out.push(moved(r, made, outer, 0.0, on, 0.0)) }
         }
     }
     r.made += std.num.max(out.len(), pieces.len()) - pieces.len()
@@ -236,27 +298,66 @@ priv fn read_warps(mut r: Reader, node: u32, unit: str, want: (f64, f64), level:
     out
 }
 
-// What a clip shows, on the timeline that it lies on, which counts in `unit`.
-priv fn read_clip(mut r: Reader, node: u32, unit: str, level: u64) -> Vec<Piece> fails { Refused } {
-    if r.doc.attr(node, "enable")? == "false" { r.disabled_clip_count += 1; return [] }
-    let content = r.doc.first(node)
-    if content == 0 {
-        if !r.doc.attr(node, "reference")?.is_empty() { r.linked_count += 1 }
-        return []
+// What a clip shows: the timeline in it, or one elsewhere that it refers to. 0 for none, and whether it is elsewhere.
+priv fn content_of(mut r: Reader, node: u32) -> (u32, bool) fails { Refused } {
+    let own = r.doc.first(node)
+    if own != 0 { return (own, false) }
+    let id = r.doc.attr(node, "reference")?
+    if id.is_empty() { return (0, false) }
+    if r.timelines.is_none() {
+        let all = Map.new<str, u32>()
+        for n in 1..r.doc.len() {
+            if !(r.doc.is(n, "Clips") || r.doc.is(n, "Notes") || r.doc.is(n, "Audio") || r.doc.is(n, "Warps") || r.doc.is(n, "Lanes")) { continue }
+            let own_id = r.doc.attr(n, "id")?
+            if !own_id.is_empty() && all.get_view(own_id).is_none() { let _ = all.insert(own_id, n) }
+        }
+        r.timelines = .Some(all)
     }
+    let found = if r.timelines is .Some(all) { all.get_cloned(id) ?? 0 } else { 0 }
+    (found, true)
+}
+
+// How many elements there are in one, and itself.
+priv fn elements_in(doc: Doc, node: u32) -> u64 {
+    let n: u64 = 1
+    let c = doc.first(node)
+    while c != 0 {
+        n += elements_in(doc, c)
+        c = doc.next(c)
+    }
+    n
+}
+
+// Whether what a linked clip shows may be read once more.
+priv fn read_again(mut r: Reader, content: u32) -> bool {
+    let size = r.linked.get_cloned(content) ?? elements_in(r.doc, content)
+    let _ = r.linked.insert(content, size)
+    if r.again + size > MAX_AGAIN { return false }
+    r.again += size
+    true
+}
+
+// What a clip shows, on the timeline that it lies on.
+priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> fails { Refused } {
+    let (content, elsewhere) = content_of(mut r, node)?
+    if elsewhere && (content == 0 || !read_again(mut r, content)) { r.linked_count += 1; return [] }
+    if content == 0 { return [] }
     if level > MAX_LEVELS { r.deep_count += 1; return [] }
 
     // Without a unit, a clip counts what is in it as the timeline around it does, but a recording in seconds.
     let plays_file = r.doc.is(content, "Audio") || r.doc.is(content, "Lanes") && r.doc.child(content, "Audio") != 0
-    let inside = unit_of(r, node, "contentTimeUnit", if plays_file { "seconds" } else { unit })?
-    let start = beats_of(r, node, "time", unit)? ?? 0.0
-    let play = beats_of(r, node, "playStart", inside)? ?? 0.0
-    let loop_from = beats_of(r, node, "loopStart", inside)? ?? 0.0
-    let loop_to = beats_of(r, node, "loopEnd", inside)? ?? loop_from
-    let least = seconds_to_beats_at(r.project.bpm, SHORTEST)
+    let unit = unit_of(r, node, "contentTimeUnit", if plays_file { "seconds" } else { on.unit })?
+    let start = number(r, node, "time")? ?? 0.0
+    // Where the clip begins in the song.
+    let at = on.beat(r, start)
+    let play = number(r, node, "playStart")? ?? 0.0
+    let inside = Line { unit: unit.clone(), zero: at + across(r, at, -play, unit, "beats") }
+    let loop_from = number(r, node, "loopStart")? ?? 0.0
+    let loop_to = number(r, node, "loopEnd")? ?? loop_from
+    let least = across(r, at, SHORTEST, "seconds", unit)
     let round = loop_to - loop_from >= least && play < loop_to
-    let shown = (beats_of(r, node, "playStop", inside)? ?? play) - play
-    let given = beats_of(r, node, "duration", unit)? ?? 0.0
+    let shown = (number(r, node, "playStop")? ?? play) - play
+    let given = across(r, at, number(r, node, "duration")? ?? 0.0, on.unit, unit)
     // A recording says best itself what plays of it, also where the tempo changes.
     let len = if round { given } else if shown > 0.0 && (plays_file || !(given > 0.0)) { shown } else if shown > 0.0 { std.f64.min(given, shown) } else { given }
 
@@ -268,27 +369,42 @@ priv fn read_clip(mut r: Reader, node: u32, unit: str, level: u64) -> Vec<Piece>
         len = std.f64.max(len, least)
     }
 
+    let alone = pieces.len() == 1
     let out: Vec<Piece> = []
     if !round || play + len <= loop_to + least {
         for p in move pieces {
-            if cut(p, play, play + len, least) is .Some(x) { x.from += start - play; out.push(x) }
+            if cut(r, inside, p, play, play + len, least) is .Some(x) { out.push(moved(r, x, inside, play, on, start)) }
         }
     } else {
+        // Clips that show the same notes keep all of them, so that they can change together. Others keep those that are heard.
+        let turns = (len + loop_to - loop_from) / (loop_to - loop_from)
+        let whole = r.doc.is(content, "Notes") && (elsewhere || !r.doc.attr(content, "id")?.is_empty())
+            && r.note_count.to_f64() + (turns + 1.0) * notes_in(pieces).to_f64() < MAX_NOTES.to_f64()
+        let all: Vec<Note> = if whole && alone { pieces[0].notes.clone() } else { [] }
         for p in pieces {
-            if cut_copy(p, play, loop_to, least) is .Some(x) { x.from += start - play; out.push(x) }
+            if cut_copy(r, inside, p, play, loop_to, least) is .Some(x) {
+                if !all.is_empty() { x.notes = all.clone() }
+                out.push(moved(r, x, inside, play, on, start))
+            }
         }
         let again: Vec<Piece> = []
-        for p in pieces { if cut_copy(p, loop_from, loop_to, least) is .Some(x) { again.push(x) } }
+        for p in pieces { if cut_copy(r, inside, p, loop_from, loop_to, least) is .Some(x) {
+            if !all.is_empty() { x.notes = all.clone() }
+            again.push(x)
+        } }
         let notes = notes_in(again)
-        let first = start + loop_to - play
         let turn: f64 = 0.0
         while !again.is_empty() {
-            let at = first + turn * (loop_to - loop_from)
-            let left = start + len - at
+            let from = loop_to + turn * (loop_to - loop_from)
+            let left = play + len - from
             if !(left >= least) { break }
             if r.made + again.len() > MAX_MADE || r.note_count + notes > MAX_NOTES { r.repeat_count += 1; break }
             for p in again {
-                if cut_copy(p, loop_from, loop_from + left, least) is .Some(x) { x.from += at - loop_from; out.push(x) }
+                if cut_copy(r, inside, p, loop_from, loop_from + left, least) is .Some(x) {
+                    x.from += from - loop_from
+                    if !all.is_empty() { x.notes = all.clone() }
+                    out.push(moved(r, x, inside, play, on, start))
+                }
             }
             r.made += again.len()
             r.note_count += notes
@@ -297,10 +413,12 @@ priv fn read_clip(mut r: Reader, node: u32, unit: str, level: u64) -> Vec<Piece>
     }
 
     let fades = unit_of(r, node, "fadeTimeUnit", "seconds")?
-    let fade_in = beats_of(r, node, "fadeInTime", fades)? ?? 0.0
-    let fade_out = beats_of(r, node, "fadeOutTime", fades)? ?? 0.0
-    if fade_in < 0.0 || fade_out < 0.0 { r.cross_count += 1 }
+    let long = across(r, at, len, unit, on.unit)
+    // Below 0 they begin before the clip or end after it, which is how the format says a crossfade.
+    let fade_in = across(r, at, number(r, node, "fadeInTime")? ?? 0.0, fades, on.unit)
+    let fade_out = -across(r, on.beat(r, start + long), -(number(r, node, "fadeOutTime")? ?? 0.0), fades, on.unit)
     let name = r.doc.attr(node, "name")?
+    let mute = r.doc.attr(node, "enable")? == "false"
     let (first, last) = (FAR, -FAR)
     for x in out {
         first = std.f64.min(first, x.from)
@@ -308,51 +426,169 @@ priv fn read_clip(mut r: Reader, node: u32, unit: str, level: u64) -> Vec<Piece>
     }
     // Only the first and the last piece can fade: another one would begin or end with silence.
     for x in mut out {
-        if x.from <= first + SAME { x.fade_in = std.f64.min(x.dur, std.f64.max(x.fade_in, fade_in - (x.from - start))) }
-        if x.from + x.dur >= last - SAME { x.fade_out = std.f64.min(x.dur, std.f64.max(x.fade_out, fade_out - (start + len - x.from - x.dur))) }
+        if x.from <= first + SAME {
+            x.fade_in = std.f64.min(x.dur, std.f64.max(x.fade_in, fade_in - (x.from - start)))
+            if fade_in < 0.0 { x.cross_in = -fade_in }
+        }
+        if x.from + x.dur >= last - SAME {
+            x.fade_out = std.f64.min(x.dur, std.f64.max(x.fade_out, fade_out - (start + long - x.from - x.dur)))
+            if fade_out < 0.0 { x.cross_out = -fade_out }
+        }
         if x.name.is_empty() { x.name = name.clone() }
+        x.alone = alone
+        x.mute = x.mute || mute
     }
     out
 }
 
-// Puts a clip of the arrangement on its track, as one clip for each piece.
+// Puts a clip of the arrangement on its track, as one clip for each piece. The turns of a loop change together. `r.full` if there are too many.
 priv fn place_clip(mut r: Reader, node: u32, track: u64, unit: str) fails { Refused } {
-    let pieces = read_clip(mut r, node, unit, 1)?
+    let on = Line { unit: unit.clone(), zero: 0.0 }
+    let song = Line { unit: "beats", zero: 0.0 }
+    let pieces = read_clip(mut r, node, on, 1)?
+    let link = if pieces.len() == 1 || pieces.view_of().all({ x => x.alone }) { content_of(mut r, node)?.0 } else { 0 }
     for piece in move pieces {
-        let .Some(p) = cut(piece, 0.0, FAR, 0.000000001) else { continue }
-        if r.clip_count >= MAX_CLIPS { fail refuse("This DAWproject file has too many clips (limit is 10000).") }
+        let .Some(p) = cut(r, song, moved(r, piece, on, 0.0, song, 0.0), 0.0, FAR, 0.000000001) else { continue }
+        if r.clip_count >= MAX_CLIPS { r.full = true }
+        if r.full { return }
         r.clip_count += 1
         if p.recording is .Some(x) {
-            let speed = seconds_to_beats_at(r.project.bpm, 1.0) / p.rate
+            let speed = r.tempo.at(p.from) / 60.0 / p.rate
             let tempo = 60.0 * p.rate
             let fits = speed >= SLOWEST && speed <= FASTEST && tempo >= MIN_BPM && tempo <= MAX_BPM
             if p.follows && !fits { r.speed_count += 1 }
-            let stretched = p.follows && fits
-            // Beats of the song that one second of the recording takes.
-            let rate = if stretched { p.rate } else { seconds_to_beats_at(r.project.bpm, 1.0) }
+            // Otherwise it plays at its own speed for as long.
+            p.follows = p.follows && fits
+            let end = p.from + p.dur
             r.project.tracks[track].audio_clips.push(AudioClip {
                 name: if p.name.is_empty() { x.file.clone() } else { p.name.clone() }
                 file: x.file.clone()
                 start: p.from
                 offset: p.offset
-                dur: p.dur / rate
+                dur: heard(r, song, p, p.from, end)
                 gain: p.gain
-                fade_in: p.fade_in / rate
-                fade_out: p.fade_out / rate
-                tempo: if stretched { tempo } else { 0.0 }
+                fade_in: heard(r, song, p, p.from, p.from + p.fade_in)
+                fade_out: heard(r, song, p, end - p.fade_out, end)
+                tempo: if p.follows { tempo } else { 0.0 }
                 sample_rate: x.rate
                 channels: x.channels
                 file_dur: x.seconds
+                cross_in: r.tempo.between(p.from - p.cross_in, p.from)
+                cross_out: r.tempo.between(end, end + p.cross_out)
+                link
+                mute: p.mute
             })
         } else {
-            let notes = if p.rate == 1.0 { p.notes.clone() } else { [Note { time: n.time * p.rate, duration: n.duration * p.rate, ..n } for n in p.notes] }
+            let notes = if p.follows { [Note { time: n.time * p.rate, duration: n.duration * p.rate, ..n } for n in p.notes] } else { p.notes.clone() }
             r.project.tracks[track].note_clips.push(NoteClip {
                 name: if p.name.is_empty() { "Notes" } else { p.name.clone() }
                 start: p.from
-                offset: p.offset * p.rate
+                offset: if p.follows { p.offset * p.rate } else { p.offset }
                 dur: p.dur
                 notes
+                link
+                mute: p.mute
             })
         }
     }
+}
+
+// Once all clips are there: what two of them share.
+priv fn finish_clips(mut r: Reader) {
+    for i in 0..r.project.tracks.len() {
+        uncover(mut r, i)
+        join_crossfades(mut r, i)
+        for c in mut r.project.tracks[i].audio_clips { if r.linked.get_view(c.link).is_none() { c.link = 0 } }
+        for c in mut r.project.tracks[i].note_clips { if r.linked.get_view(c.link).is_none() { c.link = 0 } }
+    }
+}
+
+// The beat a part of a recording takes a clip to, from another beat.
+priv fn AudioClip.beat_after(c: AudioClip, at: f64, seconds: f64, tempo: session.Tempo) -> f64 {
+    if c.tempo > 0.0 { at + seconds * c.tempo / 60.0 } else { tempo.after(at, seconds) }
+}
+
+priv fn AudioClip.heard(c: AudioClip, from: f64, to: f64, tempo: session.Tempo) -> f64 {
+    if c.tempo > 0.0 { (to - from) * 60.0 / c.tempo } else { tempo.between(from, to) }
+}
+
+// Other programs let a muted clip lie over one that is heard. On a track of a song it would cut it, so it stays behind.
+priv fn uncover(mut r: Reader, track: u64) {
+    let t = r.project.tracks[track].clone()
+    let heard = [(c.start, c.beat_after(c.start, c.dur, r.tempo)) for c in t.audio_clips if !c.mute]
+    for c in t.note_clips { if !c.mute { heard.push((c.start, c.start + c.dur)) } }
+    if heard.len() == t.audio_clips.len() + t.note_clips.len() { return }
+    heard.sort_by { a, b => a.0.cmp(b.0) }
+    // From here on, how far those before reach.
+    for i in 1..heard.len() { heard[i].1 = std.f64.max(heard[i].1, heard[i - 1].1) }
+    t.audio_clips.retain { c => !c.mute || is_free(heard, c.start, c.beat_after(c.start, c.dur, r.tempo)) }
+    t.note_clips.retain { c => !c.mute || is_free(heard, c.start, c.start + c.dur) }
+    let all: view Track = r.project.tracks[track]
+    r.covered_count += all.audio_clips.len() + all.note_clips.len() - t.audio_clips.len() - t.note_clips.len()
+    r.project.tracks[track] = t
+}
+
+// Whether nothing is heard between two beats. `heard` is in order, each with the last beat of all up to it.
+priv fn is_free(heard: [(f64, f64)], from: f64, to: f64) -> bool {
+    let (low, high) = (0u64, heard.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if heard[middle].0 < to - TOUCHING { low = middle + 1 } else { high = middle }
+    }
+    low == 0 || heard[low - 1].1 <= from + TOUCHING
+}
+
+// Two clips fade into each other if one touches the other and says so with a fade below 0, or if they overlap and both fade just as
+// long as that. They then touch in the middle of it, as crossfades of a song do.
+priv fn join_crossfades(mut r: Reader, track: u64) {
+    let clips = std.mem.replace(mut r.project.tracks[track].audio_clips, [])
+    let rows = [i for i in 0..clips.len()]
+    rows.sort_by { i, j => clips[i].start.cmp(clips[j].start) }
+    let ins = Vec.filled(clips.len(), 0.0f64)
+    let outs = Vec.filled(clips.len(), 0.0f64)
+    for k in 1..rows.len() {
+        let (a, b) = (clips[rows[k - 1]].clone(), clips[rows[k]].clone())
+        let end = a.beat_after(a.start, a.dur, r.tempo)
+        let over = r.tempo.between(b.start, end)
+        let (before, after) = (b.cross_in, a.cross_out)
+        // The first clip may have no more sound, and the second none before.
+        let latest = std.f64.max(end, a.beat_after(end, a.file_dur - a.offset - a.dur, r.tempo))
+        let stays = false
+        if before + after > 0.0 {
+            if std.f64.abs(over) > TOUCHING { continue }
+            // A recording that ends in its part of the crossfade leaves the edge where it is, as it does in a song.
+            stays = after < before && after >= r.tempo.between(end, latest) - TOUCHING
+                || before < after && before >= r.tempo.between(b.beat_after(b.start, -b.offset, r.tempo), b.start) - TOUCHING
+        } else {
+            let out = r.tempo.between(a.beat_after(end, -a.fade_out, r.tempo), end)
+            let rise = r.tempo.between(b.start, b.beat_after(b.start, b.fade_in, r.tempo))
+            if over <= TOUCHING || std.f64.abs(out - over) > TOUCHING || std.f64.abs(rise - over) > TOUCHING { continue }
+            after = over
+        }
+        let middle = if stays { b.start } else { std.f64.min(r.tempo.after(b.start, (after - before) / 2.0), latest) }
+        let edge = std.f64.max(middle, b.beat_after(b.start, -b.offset, r.tempo))
+        let long = a.heard(a.start, edge, r.tempo)
+        let late = b.heard(b.start, edge, r.tempo)
+        if edge < 0.0 || !(long > SHORTEST && b.dur - late > SHORTEST) { continue }
+        let (i, j) = (rows[k - 1], rows[k])
+        clips[i].dur = long
+        clips[i].fade_out = 0.0
+        clips[j].start = edge
+        clips[j].offset = std.f64.max(0.0, b.offset + late)
+        clips[j].dur = b.dur - late
+        clips[j].fade_in = 0.0
+        outs[i] = before + after
+        ins[j] = before + after
+        // The clips are heard for as long as before, wherever the edge is.
+        let shift = r.tempo.between(b.start, edge)
+        clips[i].late = std.f64.max(0.0, after - shift)
+        clips[j].early = std.f64.max(0.0, before + shift)
+    }
+    for i in 0..clips.len() {
+        if clips[i].cross_in > 0.0 && ins[i] == 0.0 { r.cross_count += 1 }
+        if clips[i].cross_out > 0.0 && outs[i] == 0.0 { r.cross_count += 1 }
+        clips[i].cross_in = ins[i]
+        clips[i].cross_out = outs[i]
+    }
+    r.project.tracks[track].audio_clips = clips
 }

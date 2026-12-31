@@ -1,0 +1,104 @@
+/// Ornaments as a player plays them: each takes its time from its own note and never moves the beat. Lengths are in beats.
+namespace ornaments
+
+// Seconds of one note in a trill, of the quick notes in a roll, of a quick grace note, and of the steps of a slide.
+priv const TRILL: f64 = 0.08
+priv const CUT: f64 = 0.055
+priv const GRACE: f64 = 0.07
+priv const SLIDE: f64 = 0.05
+// A repeated note is not faster than this, and the steps of a long slide neither.
+priv const REPEAT: f64 = 0.055
+priv const RUN: f64 = 0.02
+// A roll has its five notes from this length on, and two of them below the other.
+priv const LONG_ROLL: f64 = 0.36
+priv const SHORT_ROLL: f64 = 0.15
+/// The most notes of one ornament. A longer one gets slower notes.
+pub const MAX_PIECES: u64 = 400
+
+/// How a note is decorated. `Tremolo` has the strokes through its stem, and `Glide` the semitones to the note that it slides to.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    None, Trill, Mordent, UpperMordent, Turn, LowerTurn, LateTurn, Roll, SlideIn
+    Tremolo { strokes: u32 }
+    Glide { by: i32 }
+}
+
+/// One of the notes that an ornament consists of: the semitones from the written note, and how long it is.
+@derive(Copy, Eq, Show)
+pub struct Piece { pub step: i32, pub length: f64 }
+
+// Beats in a second.
+priv fn pace(bpm: f64) -> f64 { if bpm.is_finite() && bpm > 0.0 { bpm / 60.0 } else { 2.0 } }
+
+/// The notes that a note of some length is played as. `above` and `below` are the semitones to its neighbours. Together they are
+/// as long as the note.
+pub fn played(kind: Kind, length: f64, bpm: f64, above: i32, below: i32) -> Vec<Piece> {
+    let beat = pace(bpm)
+    if !(length > 0.0) || !length.is_finite() { return [Piece { step: 0, length: 0.0 }] }
+    let quick = std.f64.min(TRILL * beat, length / 4.0)
+    let cut = std.f64.min(CUT * beat, length / 4.0)
+    // The last one takes what is left.
+    let steps: Vec<(i32, f64)> = match kind {
+        .None => []
+        .Trill => {
+            let fits = std.f64.clamp(length / std.f64.max(TRILL * beat, 0.001), 3.0, MAX_PIECES.to_f64()).to_u64()
+            // An even number of notes would end on the wrong one.
+            fits -= 1 - fits % 2
+            Vec.from_fn(fits - 1) { i => (if i % 2 == 0 { 0 } else { above }, length / fits.to_f64()) }
+        }
+        .Mordent => [(0, quick), (below, quick)]
+        .UpperMordent => [(0, quick), (above, quick)]
+        .Turn => [(above, quick), (0, quick), (below, quick)]
+        .LowerTurn => [(below, quick), (0, quick), (above, quick)]
+        .LateTurn => [(0, length / 2.0), (above, quick / 2.0), (0, quick / 2.0), (below, quick / 2.0)]
+        .Roll => {
+            if length >= LONG_ROLL * beat { [(0, length / 3.0), (above, cut), (0, length / 3.0 - cut), (below, cut)] }
+            else if length >= SHORT_ROLL * beat { [(above, cut), (0, length / 2.0 - cut), (below, cut)] }
+            else { [(above, cut)] }
+        }
+        .SlideIn => { let x = std.f64.min(SLIDE * beat, length / 6.0); [(-2, x), (-1, x)] }
+        .Tremolo { strokes } => {
+            let n = strokes_in(length, beat, strokes)
+            Vec.from_fn(n - 1) { _ => (0, length / n.to_f64()) }
+        }
+        .Glide { by } => {
+            let far = std.num.clamp(by, -127, 127)
+            let between = far.abs().to_f64() - 1.0
+            if between < 1.0 { [] } else {
+                let room = std.f64.min(length / 2.0, SLIDE * beat * between)
+                let n = std.f64.clamp(room / (RUN * beat), 1.0, between).to_u64()
+                let out: Vec<(i32, f64)> = [(0, length - room)]
+                for k in 1..=n { out.push((std.f64.round(far.to_f64() * k.to_f64() / (n + 1).to_f64()).to_i32(), room / n.to_f64())) }
+                return [Piece { step, length } for (step, length) in out]
+            }
+        }
+    }
+    let out: Vec<Piece> = []
+    let left = length
+    for (step, size) in steps { out.push(Piece { step, length: size }); left -= size }
+    out.push(Piece { step: 0, length: left })
+    out
+}
+
+// How often a tremolo strikes. One stroke halves an eighth, and divides a longer note into eighths.
+priv fn strokes_in(length: f64, beat: f64, strokes: u32) -> u64 {
+    let unit: f64 = 1.0
+    while unit > length + 0.000001 && unit > 0.001 { unit /= 2.0 }
+    for _ in 0..std.num.clamp(strokes, 1, 8) { unit /= 2.0 }
+    let n = std.f64.floor(length / unit + 0.000001)
+    while n > 3.0 && length / n < REPEAT * beat { n = std.f64.floor(n / 2.0) }
+    std.f64.clamp(n, 2.0, MAX_PIECES.to_f64()).to_u64()
+}
+
+/// How often two notes or chords strike together if they take turns for some length: an even number, at least 2.
+pub fn turns(length: f64, bpm: f64, strokes: u32) -> u64 {
+    if !(length > 0.0) || !length.is_finite() { return 2 }
+    let n = strokes_in(length, pace(bpm), strokes)
+    n - n % 2
+}
+
+/// How long each of `count` grace notes before a note is. A single `long` one takes half of the note. Together they never take more.
+pub fn grace_length(count: u64, long: bool, length: f64, bpm: f64) -> f64 {
+    let most = length / 2.0 / std.num.max(count, 1).to_f64()
+    if long && count == 1 { most } else { std.f64.min(GRACE * pace(bpm), most) }
+}

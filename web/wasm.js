@@ -75,6 +75,13 @@ export function instantiate(module) {
   return x
 }
 
+/** The same for `app.wasm` on the page, where Chrome starts a module above 8 MB only asynchronously. */
+export async function instantiateLarge(module) {
+  const { exports } = await WebAssembly.instantiate(module, {})
+  exports.__wasm_call_ctors()
+  return exports
+}
+
 /** Takes every pending request of the app, as `[effect, argument]` pairs. */
 export function drainEffects(x, handle) {
   const effects = []
@@ -135,11 +142,14 @@ export function withoutTracks(plan, ids) {
     some = true
   }
   for (let i = 0, at = HEADER_WORDS + count * TRACK_WORDS; i < plan[9]; i++, at += DEVICE_WORDS) {
-    // Above the role is the branch of a Split that the device is in.
-    const row = Math.floor((plan[at + 2] % 65536 - 2) / 2)
+    const device = plan.subarray(at, at + DEVICE_WORDS)
+    // Notes can't be let through, and what follows the chords of the song follows no track.
+    const row = isPlayed(device) ? -1 : followedRow(device)
     if (row >= 0 && row < count && ids.includes(plan[HEADER_WORDS + row * TRACK_WORDS])) words[at + 2] = -plan[at + 2]
   }
   for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {
+    // That of a marked group is left out as a whole.
+    if (plan[at] < count && ids.includes(plan[HEADER_WORDS + plan[at] * TRACK_WORDS])) continue
     if (plan[at] === count || plan[HEADER_WORDS + plan[at] * TRACK_WORDS + 4]) {
       throw Error('A plugin on a group, a return or Main already has the tracks marked Listen first in its sound. Take the marks away to export.')
     }
@@ -319,8 +329,8 @@ export function mixPlan(plan) {
   return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
-// `catalog.takes_notes`: Filter, Pitch and harmony, and Resonators.
-const PLAYED = new Set([22, 25, 27])
+// `catalog.takes_notes`: Filter, Pitch and harmony, Resonators, and Stop and start.
+const PLAYED = new Set([22, 25, 27, 57])
 const KEEPS = 1024
 const CHORDS = 3
 

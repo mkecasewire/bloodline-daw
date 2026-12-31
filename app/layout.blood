@@ -72,13 +72,21 @@ pub fn Model.row_added(mut m: Model, id: u32) { m.rows_added([id]) }
 
 /// Gives tracks that were just added their height: folded if all others are. An undone track may have had the same id.
 pub fn Model.rows_added(mut m: Model, ids: [u32]) {
-    let others = [t.id for t in m.song.project().tracks if !ids.any({ x => x == t.id })]
-    let folded = !others.is_empty() && !others.view_of().any({ id => !m.is_folded(id) })
+    let folded = m.all_folded(ids)
     for id in ids {
         m.heights.remove(id)
         if folded { m.set_height(id, FOLD_H) }
     }
 }
+
+/// Whether there are tracks besides `but`, and all of those are folded.
+pub fn Model.all_folded(m: Model, but: [u32]) -> bool {
+    let others = [t.id for t in m.song.project().tracks if !but.any({ x => x == t.id })]
+    !others.is_empty() && !others.view_of().any({ id => !m.is_folded(id) })
+}
+
+/// Folds every track of a song that was just made.
+pub fn Model.fold_new(mut m: Model) { for id in [t.id for t in m.song.project().tracks] { m.set_height(id, FOLD_H) } }
 
 /// Folds or opens a track, or does the same to all of them.
 pub fn Model.fold(mut m: Model, id: u32, all: bool) {
@@ -242,6 +250,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.stage.on { return true }
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
     if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
+    if m.menu is .Cover { return m.wheel_cover(dx, dy, mods) }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }
@@ -272,7 +281,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.wheel_lyrics(x, y, dy, mods) || m.wheel_to_do(x, y, dy, mods) { return true }
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
-        if m.wheel_sample(x, y, dx, dy, mods) { m.stale = true; return true }
+        if m.wheel_sample(x, y, dx, dy, mods) || m.wheel_drip(x, y, if dy == 0.0 { dx } else { dy }, mods) { m.stale = true; return true }
         if x >= FILES_W && mods & 9 == 0 && (m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) || m.wheel_drawbar(if dy == 0.0 { dx } else { dy }, mods & 2 != 0)) {
             m.stale = true
             return true

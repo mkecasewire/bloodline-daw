@@ -104,6 +104,25 @@ test('a tool that works in pieces asks for them, shows notes early and gives its
   assert.equal(workers[1].input, null)
 })
 
+test('for several clips a tool gets more of the recording, only the clip is heard, and messages name it', async (t) => {
+  const { jobs, workers, errors } = setup(t)
+  const part = { from: 0.001, dur: 0.014, name: 'Voice' }
+  const started = jobs.start({ ...request, part })
+  await new Promise(setImmediate)
+  const { input } = workers[0]
+  assert.deepEqual([input.offset, input.dur], [0.001, 0.014])
+  workers[0].send({ channels: input.channels.map((c) => c.slice(8, 120)), offset: 0, dur: 0.014 })
+  assert.equal(await started, true)
+  assert.deepEqual([jobs.before.offset, jobs.before.dur, jobs.after.dur], [0.002, 0.01, 0.01])
+  assert.ok(Math.abs(jobs.after.offset - 0.001) < 1e-12)
+  assert.equal(jobs.after.channels[0].length, 112)
+
+  jobs.start({ ...request, part })
+  await new Promise(setImmediate)
+  workers[1].send({ error: 'No hum' })
+  assert.deepEqual(errors, ['Voice: No hum'])
+})
+
 test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
   const rate = 44100
   const channels = [new Float32Array(14991).fill(0.5)]
@@ -306,4 +325,12 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.ok(x.app_clip_replace(h, clip.id, fresh, 0.25, 0.5))
   assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
+})
+
+test('a new recording has the name of its track in front', async (t) => {
+  const { jobs, imported } = setup(t)
+  globalThis.Worker = WebWorker
+  await jobs.start({ ...request, track: 'Voice' })
+  await jobs.apply()
+  assert.equal(imported[0].tool, 'Voice - Turn upside down')
 })

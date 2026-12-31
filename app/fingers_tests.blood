@@ -58,6 +58,67 @@ test "a finger reaches 22 pixels to both sides of the end of a clip, and the mou
     assert r.m.grab_lane(end - 20.0, y) is .Header { .. } && r.m.grab_lane(end - 3.0, y) is .Edge { right: true, .. } && r.m.grab_lane(end + 1.0, y) is .Lane
 }
 
+test "a finger 15 pixels beside a short clip takes hold of its nearest end down to 40 pixels, and the mouse does not" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    // The first clip is 32 pixels wide, and the next one begins 32 pixels behind it.
+    r.m.zoom = 8.0
+    let (from, end) = (r.m.timeline_x(), r.m.timeline_x() + 32.0)
+    for y in [LANES_Y + 7.0, LANES_Y + 38.0] {
+        assert r.m.grab_lane(end + 15.0, y) is .Edge { right: true, .. } && r.m.on_handle(end + 15.0, y)
+        assert r.m.grab_lane(end - 6.0, y) is .Edge { right: true, .. } && r.m.grab_lane(from + 6.0, y) is .Edge { right: false, .. }
+    }
+    assert r.m.grab_lane(end + 20.0, LANES_Y + 7.0) is .Edge { right: false, .. }
+    // Its middle still moves it, and below the ends a finger scrolls.
+    assert r.m.grab_lane(from + 16.0, LANES_Y + 7.0) is .Header { .. } && !r.m.on_handle(end + 15.0, LANES_Y + 42.0)
+    r.m.fingers.now = false
+    assert r.m.grab_lane(end + 15.0, LANES_Y + 7.0) is .Lane && r.m.grab_lane(end - 6.0, LANES_Y + 7.0) is .Header { .. }
+}
+
+test "of two fades that a finger reaches it takes the nearer one" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    let id = r.m.song.project().clips[0].id
+    r.m.zoom = 40.0
+    // The handles lie 20 pixels apart in the middle of the clip.
+    let bpm = r.m.bpm()
+    let long = bpm.between(0.0, 1.75)
+    assert r.m.song.set_fade_in(id, long) && r.m.song.set_fade_out(id, long)
+    let middle = r.m.timeline_x() + 80.0
+    let y = LANES_Y + CLIP_HEAD_H + 20.0
+    assert r.m.grab_lane(middle - 8.0, y) is .Fade { right: false, .. } && r.m.grab_lane(middle + 8.0, y) is .Fade { right: true, .. }
+    r.m.fingers.now = false
+    assert !(r.m.grab_lane(middle + 8.0, y) is .Fade { .. })
+}
+
+test "of two neighbouring points a finger 15 pixels beside takes the nearer one, and the mouse none" {
+    let r = LaneRig.with(.Pan, [lane_point(8.0, 0.0), lane_point(9.0, 0.0)])
+    let l = r.d.lane.clone()
+    let y = l.y_of(l.knob.param(), 0.0)
+    let xs = [8.0 * LANE_BEAT, 9.0 * LANE_BEAT]
+    l.finger = true
+    for (x, want) in [(xs[0] - 15.0, 0u64), (xs[0] + 8.0, 0), (xs[0] + 15.0, 1), (xs[1] + 15.0, 1)] {
+        for down in [-15.0f64, 0.0, 15.0] { assert lane_hit(l, x, y + down) is .Point { ix } && ix == want }
+    }
+    l.finger = false
+    for x in [xs[0] - 15.0, xs[1] + 15.0] { assert !(lane_hit(l, x, y) is .Point { .. }) }
+}
+
+test "a finger takes hold of the ends of the loop over the whole ruler, where a tap still sets the start marker" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.song.set_loop(8.0, 16.0)
+    let end = r.m.timeline_x() + 16.0 * r.m.zoom
+    for y in [RULER_Y + 3.0, LANES_Y - 3.0] {
+        assert r.m.grab_ruler(end + 15.0, y) is .LoopEnd { right: true } && r.m.grab_ruler(end - 15.0, y) is .LoopEnd { right: true }
+    }
+    assert r.m.grab_ruler(end + 30.0, LANES_Y - 3.0) is .Ruler && r.m.grab_ruler(end - 60.0, LANES_Y - 3.0) is .Ruler
+    r.click(0, end - 4.0, LANES_Y - 3.0)
+    assert r.m.marker == 16.0 && r.m.song.project().loop_end == 16.0
+    r.m.fingers.now = false
+    assert r.m.grab_ruler(end - 3.0, LANES_Y - 3.0) is .Ruler && r.m.grab_ruler(end + 15.0, RULER_Y + 3.0) is .Ruler
+}
+
 test "a finger behind a note takes hold of its end, and draws there while Draw is on" {
     let r = Rig.new()
     r.finger(1440.0, 900.0)
@@ -72,6 +133,8 @@ test "a finger behind a note takes hold of its end, and draws there while Draw i
     roll.finger = true
     roll.drawing = false
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .End { ix: 0 } && roll.hit_note(list, 0.0, end + 26.0, y) is .Empty
+    // Rows are lower than a fingertip, so also from the row above or below.
+    assert roll.hit_note(list, 0.0, end + 10.0, y + PITCH_H + 4.0) is .End { ix: 0 } && roll.hit_note(list, 0.0, end - 10.0, y + PITCH_H + 4.0) is .Note { ix: 0 }
     roll.drawing = true
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .Empty
     roll.finger = false
@@ -222,4 +285,83 @@ test "the exports for fingers take any number" {
     assert app_pointer(h, 9, -5.0, 100000000.0) == 0
     let _ = app_pointer(h, 1, 500.0, 500.0)
     assert app_held(h) == 0 && close_surface(h)
+}
+
+test "a finger held still does not stop the line that counts in and tells about the take" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    // Once before the take, and once while it counts in.
+    r.m.finger_holds()
+    assert !r.m.finger_hint.is_empty()
+    r.m.rec.stage = .CountIn
+    r.m.rec.count = 4.0
+    assert status_text(r.m).contains("Escape cancels")
+    r.m.finger_holds()
+    r.m.rec.stage = .Running
+    assert status_text(r.m) == r.m.take_text()
+    // Nothing of it comes back after the take.
+    r.m.rec.stage = .Idle
+    assert !status_text(r.m).contains("Recording")
+}
+
+test "a finger moves the slider of an effect from where it stands, and the mouse takes it along" {
+    let r = effects_rig()
+    add_named(mut r, "Limiter")
+    let id = edited(r)
+    r.finger(1440.0, 900.0)
+    let .Some((p, start)) = r.m.setting(id, 0) else { assert false; return }
+    let (x, y, w, h) = r.control(p.name)
+    let from = travel_of(p, start)
+    // Far from the handle: a press alone changes nothing.
+    let far = x + w * if from < 0.5 { 0.8 } else { 0.2 }
+    let by = if from < 0.5 { 0.1 } else { -0.1 }
+    r.press(0, far, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && now == start
+    r.move_to(0, far + by * w, y + h - 6.0)
+    r.lift(0, far + by * w, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && std.f64.abs(travel_of(p, now) - from - by) < 0.02
+    r.m.fingers.now = false
+    r.click(0, far, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && std.f64.abs(travel_of(p, now) - (far - x) / w) < 0.02
+}
+
+test "a slider that goes to the press tells the page where its handle is" {
+    let r = Rig.new()
+    r.m.menu = .Clicks
+    r.redraw()
+    let at = (r.m.clicks.level - LOW_DB) / (HIGH_DB - LOW_DB)
+    assert spoken_value(r, "Metronome level").ends_with("\u{1}\u{1}${at}")
+}
+
+test "a note keeps a finger from the button above it" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.marker = 4.0
+    r.m.new_notes(r.m.song.project().tracks[0].id)
+    r.redraw()
+    let top = r.m.h - r.m.status_h() - r.m.notes_h() + 1.0 + TABS_H
+    let (beat, down) = (1.0f64, 4.0f64)
+    r.m.with_notes { mut n =>
+        n.roll.drawing = false
+        n.roll.list = [notes.Note { start: beat, length: 1.0, pitch: n.roll.pitch_at(down) }]
+        n.roll.picked = [false]
+    }
+    let .Some(n) = r.m.notes else { assert false; return }
+    let x = FILES_W + KEYS_W + n.roll.x_of(beat + 0.5 + n.roll.origin)
+    let y = top + ROLL_TOOLS_H + ROLL_RULER_H + down
+    assert r.m.on_handle(x, y) && !r.m.on_handle(x, y + 60.0) && !r.m.on_handle(x, top + 10.0)
+}
+
+test "a finger 20 pixels beside takes hold of the end of a take and of the song map, and the mouse does not" {
+    let (r, _) = take_rig()
+    r.click_on(0, "Show takes")
+    r.drag(0, (at(0.0) + 1.0, lane_y(1.0)), (at(2.0), lane_y(1.0)))
+    r.m.zoom = 120.0
+    let cut = r.m.x_of(2.0) + r.m.timeline_x()
+    let end = r.m.map_box().1
+    for finger in [true, false] {
+        r.m.fingers.now = finger
+        assert (r.m.grab_lane(cut - 20.0, lane_y(1.0)) is .Seam { .. }) == finger
+        assert (r.m.grab_map(end + 20.0) is .MapEnd { right: true }) == finger
+    }
 }

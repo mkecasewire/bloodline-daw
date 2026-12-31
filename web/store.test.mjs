@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
+import { mainParts } from '../tools/main_parts.mjs'
 import { createPreview } from './preview.js'
 import { openStore, whyRefused } from './store.js'
 import { createStrays } from './strays.js'
@@ -140,7 +141,9 @@ test('reusing an id cannot overwrite old audio, even for identical JSON', async 
   assert.deepEqual(await s.sample(1), audio(1))
   const [backup] = await s.versions()
   assert.notEqual(backup.id, first.id)
+  assert.deepEqual(await s.leftVersion(), { time: backup.time, name: '' })
   assert.equal(await s.restoreVersion(backup.id), true)
+  assert.equal((await s.leftVersion()).name, 'first')
   assert.deepEqual(await s.sample(1), audio(2))
   assert.equal(await s.deleteVersion(first.id), true)
   assert.equal(await s.readVersion(first.id), undefined)
@@ -609,6 +612,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   await s.rescue.begin({ rate: 48000, played: 7 })
   assert.equal(await s.rescue.read(), undefined)
   await s.rescue.piece(1, piece(1))
+  await s.rescue.piece(1000, piece(1000))
+  // What the project has already goes, and the rest stays and goes on.
+  await s.rescue.end(1000)
+  await s.rescue.piece(1003, piece(1003))
+  const rest = await s.rescue.read()
+  assert.deepEqual([rest.from, rest.end, rest.rate], [1000, 1006, 48000])
   await s.rescue.end()
   await s.rescue.piece(4, piece(4))
   assert.equal(await s.rescue.read(), undefined)
@@ -1545,6 +1554,68 @@ test('audio of a song can be read after another one was opened, until no song ha
   assert.equal(await later.get(1)(), undefined)
 })
 
+test('audio for an export stays until it is done, whatever happens to the song', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('first', [{ id: 1 }]))
+  // The second one is still on its way to the disk.
+  s.putSample(2, audio(2))
+  const lent = s.borrow([1, 2, 9])
+  const again = s.borrow([1])
+  await s.putSample(1, audio(3))
+  await s.saveProject(song('changed', [{ id: 1 }]))
+  await s.saveProject(song('empty'))
+  await s.newSong()
+  await s.saveProject(song('another'))
+  again.done()
+  await s.saveProject(song('another one'))
+  assert.deepEqual([await lent.sample(1), await lent.sample(2), await lent.sample(9)], [audio(1), audio(2), undefined])
+  lent.done()
+  // What nobody needs goes with the next audio that a song lets go of.
+  await s.putSample(5, audio(5))
+  await s.saveProject(song('another one', [{ id: 5 }]))
+  await s.saveProject(song('another one'))
+  assert.equal(env.audioCount(), 0)
+})
+
+for (const same of [true, false]) {
+  test(`a save while an imported file is compared leaves no sound missing, and the file is ${same ? 'the same' : 'another'}`, async () => {
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(1))
+    await s.saveProject(song('mine', [{ id: 1 }]))
+    const list = [{ id: 1 }]
+    let compared = 0
+    const store = Object.assign(Object.create(s), {
+      async isSame(...args) {
+        const answer = await s.isSame(...args)
+        // The automatic save. Then nothing else happens before the page is closed.
+        assert.equal(await s.saveProject(song('mine', list)), true)
+        compared++
+        return answer
+      },
+    })
+    const exports = { app_sampled_twin: (_, id, other) => other ? 0 : 1, app_import_recorded() {} }
+    const { importFile } = mainParts(['importFile', 'storedTwin'], {
+      store, ui: { exports, handle: 1, wake() {} }, resolveImportTempo: async () => 0, findTempo: null,
+      async importSample(name, sample, begun = () => {}) {
+        begun(2)
+        list.push({ id: 2 })
+        return 2
+      },
+    })
+    const sample = { ...audio(same ? 1 : 2), recorded: same ? undefined : 7 }
+    let shared = 0
+    assert.equal(await importFile({ file: { name: 'Loop.wav' }, tags: {}, sample }, null, 0, { aborted: false }, () => shared++), 2)
+    assert.deepEqual([compared, shared], [1, same ? 1 : 0])
+    assert.equal(env.audioCount(), 2)
+    s = await env.open()
+    assert.deepEqual((await s.sample(2))?.channels, sample.channels)
+    assert.deepEqual([...s.recorded()], same ? [] : [[2, 7]])
+  })
+}
+
 test('a copy has all versions with their sound, and either song can be deleted', async () => {
   for (const [gone, stays] of [[1, 2], [2, 1]]) {
     const env = browser()
@@ -1888,6 +1959,17 @@ test('what can be made again makes room for a recording under way, the videos la
   assert.deepEqual(await again.project(), song('open'))
 })
 
+test('what is stored beside the songs makes room as they do', async () => {
+  const env = browser()
+  const s = await env.open(undefined, { dropSounds: async () => true })
+  let tries = 0
+  const write = async () => {
+    if (!tries++) throw new DOMException('full', 'QuotaExceededError')
+    return 'kept'
+  }
+  assert.deepEqual([await s.squeeze(write), tries], ['kept', 2])
+})
+
 test('a long recording is whole when the disk was full at its first, a middle or its last write', async () => {
   const frames = 3 * (1 << 19) + 5
   const long = { rate: 48000, channels: [Float32Array.from({ length: frames }, (_, i) => i % 1000)] }
@@ -1908,6 +1990,17 @@ test('a long recording is whole when the disk was full at its first, a middle or
     s = await env.open()
     assert.deepEqual(await s.sample(2), long, `full after ${room}`)
   }
+})
+
+test('a recording is put together from others of the song, one at a time', async () => {
+  const s = await browser().open()
+  const frames = (1 << 19) + 9
+  await s.putSample(1, { rate: 48000, channels: [new Float32Array(frames).fill(0.25)] })
+  await s.putSample(2, { rate: 48000, channels: [new Float32Array(frames).fill(0.5)] })
+  const readChunk = async (i, sample) => (await sample(i + 1)).channels
+  assert.equal(await s.putSampleChunks(3, { rate: 48000, sides: 1, frames: 2 * frames, chunkFrames: frames, readChunk }), true)
+  const { channels: [all] } = await s.sample(3)
+  assert.deepEqual([all.length, all[0], all[frames - 1], all[frames], all.at(-1)], [2 * frames, 0.25, 0.25, 0.5, 0.5])
 })
 
 test('a refused name says so, and undo steps give way to a new song and to a switch of variants', async () => {
@@ -1932,4 +2025,70 @@ test('a refused name says so, and undo steps give way to a new song and to a swi
   env.quota = 1
   const [{ id }] = (await s.variants()).others
   assert.equal(await s.switchVariant(id), true)
+})
+
+test('the same sound takes its space once, also in pieces, and each id keeps it without the other', async () => {
+  for (const frames of [1, (1 << 19) + 77]) {
+    const env = browser()
+    let s = await env.open()
+    const sound = () => tone(0.1, frames, 2)
+    await s.putSample(1, sound())
+    assert.equal(await s.isSame(1, sound()), true)
+    const before = env.audioCount()
+    assert.equal(await s.putSample(2, sound(), 1), true)
+    assert.equal(env.audioCount(), before)
+    const other = sound()
+    other.channels[1][frames - 1] += 0.001
+    assert.equal(await s.isSame(1, other), false, 'only its last sample differs')
+    for (const not of [{ ...sound(), rate: 44100 }, tone(0.1, frames), tone(0.1, frames + 1, 2), { ...sound(), recorded: 5 }]) assert.equal(await s.isSame(1, not), false)
+    assert.equal(await s.isSame(9, sound()), false)
+    await s.saveProject(song('both', [{ id: 1 }, { id: 2 }]))
+    // Without the first, also for the next page.
+    await s.saveProject(song('one', [{ id: 2 }]))
+    s = await env.open()
+    for (const { id } of await s.versions()) await s.deleteVersion(id)
+    assert.deepEqual([await s.sample(1), await s.sample(2)], [undefined, sound()])
+    assert.equal(env.audioCount(), before)
+    // One that is gone meanwhile is no help.
+    await s.putSample(3, sound(), 1)
+    assert.deepEqual(await s.sample(3), sound())
+    await s.saveProject(song('none'))
+    for (const { id } of await s.versions()) await s.deleteVersion(id)
+    assert.equal(env.audioCount(), 0)
+  }
+})
+
+test('doubles that are there already are joined within a song, open or not, and its versions and undo steps stay', async () => {
+  const env = browser()
+  const s = await env.open()
+  const fill = async () => {
+    for (const [id, value] of [[1, 0.1], [2, 0.2], [3, 0.1]]) await s.putSample(id, tone(value))
+    await s.putSample(4, { ...tone(0.1), recorded: 5 })
+    await s.saveProject(song('all', [1, 2, 3, 4].map((id) => ({ id }))), undefined, kept('all'))
+    await s.keepVersion('mine')
+    await s.steps()
+  }
+  const check = async () => {
+    assert.deepEqual(await Promise.all([1, 2, 3, 4].map((id) => s.sample(id).then(({ channels }) => channels))), [0.1, 0.2, 0.1, 0.1].map((value) => tone(value).channels))
+    assert.deepEqual((await s.steps()).json, kept('all'))
+    const [version] = await s.versions()
+    assert.deepEqual(await s.sample(3, version.id), tone(0.1))
+    assert.deepEqual(s.recorded(), [[4, 5]])
+  }
+  await fill()
+  assert.equal((await s.space()).songs[0].alike, 3, 'one was recorded at another time')
+  await s.makeRoom(1, 'doubles')
+  assert.equal(env.audioCount(), 3)
+  await check()
+  await s.newSong()
+  const second = s.song()
+  await fill()
+  assert.equal(env.audioCount(), 7)
+  await s.openSong(1)
+  await s.makeRoom(second, 'doubles')
+  assert.equal(env.audioCount(), 6)
+  assert.equal((await s.space()).songs.find(({ id }) => id === second).alike, 2)
+  await check()
+  await s.openSong(second)
+  await check()
 })

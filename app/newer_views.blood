@@ -17,6 +17,7 @@ priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
         catalog.DRONE => drone_sections()
         catalog.REEDBOX => reed_sections()
         catalog.CHIP => chip_sections(x.params)
+        catalog.KICK => kick_sections()
         catalog.VECTOR => vector_sections()
         _ => []
     }
@@ -33,6 +34,7 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
             catalog.DRONE => drone_section(mut v, m, x, i)
             catalog.REEDBOX => reed_section(mut v, m, x, i)
             catalog.CHIP => chip_section(mut v, m, x, newer_sections(x)[i].0, i)
+            catalog.KICK => kick_section(mut v, m, x, i)
             catalog.VECTOR => vector_section(mut v, m, x, i)
             _ => ()
         }
@@ -53,7 +55,7 @@ priv fn newer_hold(mut v: ui.View<Msg>, m: Model, id: u32, across: Option<u32>, 
 
 // A setting with many choices as a button that opens their list. `left` is where it begins inside section `at`.
 priv fn newer_list(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, at: u64, left: f64, w: f64) {
-    synth_button(mut v, m, x, index, note_choice(x, index, x.params[index.to_u64()]) ?? choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w, Msg.Open { menu: .Choice { index, x: m.newer_left(x, at) + left, y: m.h } })
+    synth_button(mut v, m, x, index, note_choice(m.prefs.notes, x, index, x.params[index.to_u64()]) ?? choice_text(m.prefs.notes, x.kind, index, x.params[index.to_u64()]), .Field, w, Msg.Open { menu: .Choice { index, x: m.newer_left(x, at) + left, y: m.h } })
 }
 
 // The same in the place of a knob, with its name above.
@@ -716,7 +718,7 @@ priv fn newer_columns(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
                 let value = x.params[index.to_u64()]
                 let clear = invisible(mut v)
                 v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value } })
-                describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+                describe_slider(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value))
                 for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Nudge { index, up, fine: false } }) }
                 v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
                 v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })

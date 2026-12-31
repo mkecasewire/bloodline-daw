@@ -136,10 +136,15 @@ pub fn Model.recorded_text(m: Model) -> str {
 
 /// The buttons before the offer in the status bar.
 pub fn recorded_buttons(mut v: ui.View<Msg>, m: Model) {
-    let h = m.status_h()
     let one = m.recorded.fresh.len() == 1
-    v.row("recorded", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        button(mut v, "put", if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, .Plain, PUT_PLACE_W, 20.0, false, Msg.Recorded { act: .Fresh })
-        value_button(mut v, "close", "Leave the files where they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.Recorded { act: .Dismiss })
+    offer_buttons(mut v, m, if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, "Leave the files where they are", Msg.Recorded { act: .Fresh }, Msg.Recorded { act: .Dismiss })
+}
+
+/// A button that takes an offer in the status bar, and one that closes it.
+pub fn offer_buttons(mut v: ui.View<Msg>, m: Model, take: str, leave: str, move yes: Msg, move no: Msg) {
+    let h = m.status_h()
+    v.row("offer", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "take", take, .Plain, PUT_PLACE_W, 20.0, false, move yes)
+        value_button(mut v, "close", leave, "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), move no)
     }
 }

@@ -168,8 +168,9 @@ pub fn Model.on_chords(mut m: Model, move msg: ChordMsg) {
         .Type { change } => if m.menu is .Chord { let _ = m.chords.field.apply_change(change) }
         .Enter => if m.menu is .Chord {
             let text = m.chords.field.value.trim()
-            if session.parse_chord(text) is .Some(c) { m.name_chord(session.SongChord { root: c.root, kind: c.kind, bass: c.bass, ..m.chords.draft }) } else if text.is_empty() { m.menu = .None } else {
-                m.notice = "Type a chord such as Am, F#m7 or C/E."
+            if m.prefs.notes.parse_chord(text) is .Some(c) { m.name_chord(session.SongChord { root: c.root, kind: c.kind, bass: c.bass, ..m.chords.draft }) } else if text.is_empty() { m.menu = .None } else {
+                let names = m.prefs.notes
+                m.notice = "Type a chord such as ${names.shown("Am")}, ${names.shown("F#m7")} or ${names.shown("C/E")}."
             }
         }
         .Hear => m.hear_chord_at(m.chords.draft.beat)
@@ -214,7 +215,7 @@ pub fn Model.open_chord(mut m: Model, beat: f64, snap: bool) {
     if x < 0.0 || x > m.timeline_w() - 40.0 { m.left = std.f64.max(0.0, m.chords.draft.beat - 0.1 * m.timeline_w() / m.zoom); m.clamp_view() }
     m.chords.picked = if m.song.chord_at(m.chords.draft.beat).is_some() { [m.chords.draft.beat] } else { [] }
     m.menu = .Chord
-    m.chords.field.set(if m.chords.picked.is_empty() { "" } else { m.chords.draft.text() })
+    m.chords.field.set(if m.chords.picked.is_empty() { "" } else { m.chord_text(m.chords.draft) })
     m.chords.field.select_all()
     m.access.focus = .Some(chord_field_id())
 }
@@ -223,7 +224,7 @@ priv fn Model.name_chord(mut m: Model, c: session.SongChord) {
     if !m.song.put_chord(c) { m.notice = "A song has at most ${session.MAX_CHORDS} chords."; return }
     m.chords.draft = c
     m.chords.picked = [c.beat]
-    m.chords.field.set(c.text())
+    m.chords.field.set(m.chord_text(c))
     m.hear_chord(c)
 }
 
@@ -318,13 +319,13 @@ priv fn Model.draw_chord(mut m: Model) {
     // The next press writes the next chord.
     if !m.clock.playing { m.marker = std.f64.min(x.end(), session.MAX_BEATS) }
     m.hear_chord(x)
-    m.notice = "Wrote ${x.text()}."
+    m.notice = "Wrote ${m.chord_text(x)}."
 }
 
 // Moving notes
 
 /// Whether the song holds moved notes that are only being tried.
-pub fn Model.moving_notes(m: Model) -> bool { m.menu is .ChordNotes && !m.chords.moving.is_empty() && m.song.in_gesture() }
+pub fn Model.moving_notes(m: Model) -> bool { m.menu is .ChordNotes && !m.chords.moving.is_empty() && m.song.in_trial() }
 
 /// Comes before every message. Playing and the panel's own controls keep what is tried, and anything else finds the song as it
 /// was. True if that was all the message had to do.
@@ -345,7 +346,7 @@ priv fn Model.open_moving(mut m: Model) {
     if ids.is_empty() { m.notice = "Select clips with notes first. Drums have no chords."; return }
     m.chords.moving = ids
     m.menu = .ChordNotes
-    m.song.begin()
+    m.song.begin_trial()
     m.move_notes()
 }
 
@@ -364,7 +365,7 @@ priv fn Model.move_notes(mut m: Model) {
 
 priv fn Model.end_moving(mut m: Model, keep: bool) {
     if !m.moving_notes() { return }
-    if keep { m.song.commit() } else { m.song.cancel() }
+    if keep { m.song.keep_trial() } else { m.song.cancel() }
     if keep { m.notice = "Moved ${counted(m.chords.moved, "note")} to the chords." }
     m.chords.moving = []
     m.menu = .None
@@ -375,7 +376,7 @@ priv fn Model.end_moving(mut m: Model, keep: bool) {
 pub fn Model.check_chords(mut m: Model) {
     if m.chords.moving.is_empty() || m.moving_notes() { return }
     m.chords.moving = []
-    if m.menu is .ChordNotes { m.menu = .None } else if m.song.in_gesture() && m.drag.is_none() { m.song.cancel() }
+    if m.menu is .ChordNotes { m.menu = .None } else if m.song.in_trial() { m.song.cancel() }
 }
 
 // Drawing
@@ -403,7 +404,7 @@ pub fn draw_chords(mut v: ui.View<Msg>, m: Model) {
         for (_, c) in shown {
             // The name of a chord that begins to the left of the window stays in view.
             let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.beat))) + 5.0
-            write(mut v, c.text(), from, 4.0, m.x_of(c.end()) - from - 3.0, 14.0, if m.chords.picked.contains(c.beat) { WHITE } else { TEXT }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, m.chord_text(c), from, 4.0, m.x_of(c.end()) - from - 3.0, 14.0, if m.chords.picked.contains(c.beat) { WHITE } else { TEXT }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         }
         if m.song.chords().is_empty() { write(mut v, "Double-click here for a chord, or press Find to take the chords from the notes of the song.", 10.0, 4.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         let clear = invisible(mut v)
@@ -413,7 +414,7 @@ pub fn draw_chords(mut v: ui.View<Msg>, m: Model) {
         for (i, c) in shown {
             let (x0, x1) = (std.f64.max(0.0, m.x_of(c.beat)), std.f64.min(w, m.x_of(c.end())))
             v.col_at("at", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x0.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.button_box("chord", c.text(), px(x1 - x0), px(CHORDS_H - 1.0), clear, ask_chords(.Open { beat: .Some(c.beat) }))
+                v.button_box("chord", m.chord_text(c), px(x1 - x0), px(CHORDS_H - 1.0), clear, ask_chords(.Open { beat: .Some(c.beat) }))
                 v.describe(0, "Chord at ${ruler_label(c.beat, m.bars())}. Enter changes it, Delete removes it, the arrow keys move it, and with Shift its end.")
                 v.on_key(.Delete, ui.Mods {}, ask_chords(.Delete { beat: c.beat }))
                 for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] {

@@ -329,6 +329,7 @@ priv fn Model.follow_clips(mut m: Model) {
     }
     let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
+    n.roll.note_names = m.prefs.notes
     if n.seen != m.song.revision() || n.shown != shown {
         let .Some(c) = m.song.clip(n.clip) else { return }
         let .Some(xs) = m.song.clip_notes(n.clip) else { return }
@@ -383,6 +384,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     let .Some(xs) = m.song.clip_notes(n.clip) else { return false }
     let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
+    n.roll.note_names = m.prefs.notes
     if n.seen != m.song.revision() {
         n.roll.name = x.name.clone()
         n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
@@ -395,12 +397,14 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.shown = []
         m.name_keys(mut n.roll, c.track)
         if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
+        let old = n.roll.list.clone()
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
         n.roll.bend_by(m.song.bend_range(c.track))
         n.roll.show_lines(m.song)
         n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         n.roll.refit()
+        n.roll.show_new(old)
         n.roll.settle()
         n.seen = m.song.revision()
     }
@@ -485,11 +489,11 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 if !n.cell && m.chord_to_draw() is .Some(c) {
-                    value_button_with(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw }) { mut v =>
+                    value_button_with(mut v, "draw", "Draw chord", "Draw ${m.chord_text(c)}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw }) { mut v =>
                         v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
                     }
                 }
-                button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
+                close_button(mut v, "the notes", "Close", 64.0, 23.0, Msg.CloseNotes)
             }
         }
         v.on_input(|move e| { pointer(m, e, .NotesEdge) })

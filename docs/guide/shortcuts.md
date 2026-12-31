@@ -58,14 +58,15 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | R | Start or stop a take on the armed tracks. If none is armed, open the [recording panel](recording.md). |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
+| Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
-| 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
+| 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Alt+Shift+`,` or Alt+Shift+`.` | Go to the previous or next cut in the video. |
-| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
+| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel, and go back to the button that opened it. |
 
 ## Edit the arrangement
 
@@ -78,6 +79,7 @@ For a whole track, click its name on the right.
 | Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. With only tracks selected, Ctrl+C copies the sound of the track. |
 | Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
 | Ctrl+D | Duplicate the selected clips, time range or track. |
+| Alt+M | Mute the selected clips, or let them sound again. |
 | Ctrl+Shift+D | Duplicate the selected clips or time range as linked copies, which change together. |
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
@@ -227,12 +229,17 @@ These work in the [clip launcher](launcher.md).
 | --- | --- |
 | G | Open the launcher, or go back to the arrangement. |
 | Arrows, Home, End | Choose a cell. |
+| Ctrl+Shift+arrows, or Shift+Left and Shift+Right | Choose [several cells](launcher.md). |
+| Shift+click or Ctrl+click a cell's name | Choose all cells up to that one, or add only that one. Again removes it. |
 | L, Shift+L | Launch the cell, or its whole row. |
+| Shift+Up or Shift+Down | Launch the row above or below. |
+| 1 to 9, and 0 | Launch the rows with these numbers. |
+| Shift+Page Down or Shift+Page Up | Use the number keys for the next ten rows, or the ten before. |
 | Esc | Cancel the cell that is waiting to start. |
 | X | Stop the track. |
 | B, Shift+B | Return the track, or all tracks, to the song. |
-| Enter | Open the details of the cell. |
-| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. After you copied an effect, an instrument or the sound of a track, Ctrl+V pastes it onto the track. |
+| Enter | Open the details of the cell, or of all chosen cells. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the chosen cells. After you copied an effect, an instrument or the sound of a track, Ctrl+V pastes it onto the track. |
 
 ## Use a screen reader
 

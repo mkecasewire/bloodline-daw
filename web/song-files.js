@@ -1,14 +1,14 @@
 // "Open as the tracks of one song…": listens to several recordings together for their beats and their key, and joins two mono
 // files that are the left and right side of one track.
+import { workerFault } from './late.js'
 
 // More of a song tells nothing new.
 const MOST_S = 600
 const LOOK_AGAIN_MS = 250
-const SAME_BEAT_S = 0.07
 
-/** The recordings of `files` { id, at } together in mono, each `at` seconds after the first. Null if there is none. */
-export async function together(files, read, goesOn = () => true) {
-  let mix, rate
+/** The recordings of `files` { id, at } together in mono, each `at` seconds after the first, at `rate` or that of the first. Null if there is none. */
+export async function together(files, read, goesOn = () => true, rate = undefined) {
+  let mix
   for (const { id, at } of files) {
     const sample = await read(id)
     if (!goesOn()) return null
@@ -41,38 +41,29 @@ export function joinSides(left, right) {
   }) }
 }
 
-/** The numbers of `beats_finish` for a recording, from a worker of its own. None if there is no beat. */
-export function beatsOf(audio, signal) {
-  const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
-  return new Promise((resolve, reject) => {
-    signal.addEventListener('abort', () => resolve([]), { once: true })
-    worker.onerror = (event) => reject(Error(event.message || 'The search for beats failed'))
-    worker.onmessage = ({ data }) => {
-      if (data.error) reject(Error(data.error))
-      else if (data.words) resolve(data.words)
-    }
-    worker.postMessage(audio)
-    worker.postMessage({ hints: [0, 0], turn: 1 })
-  }).finally(() => worker.terminate())
-}
-
 /**
- * The beats `words` with the bars of `others`, where both agree on the beats. Drums alone often do not tell the first beat of a bar from the third,
- * but the chords do. Both are numbers of `beats_finish`.
+ * Listens to the parts of a song in a worker of its own. `hear(part, audio)` takes one of `hearPart`, `likely()` gives the numbers of
+ * `beats_parts_likely`, none if there is no beat, and `close()` ends it. After `signal` nothing is found any more.
  */
-export function withBarsOf(words, others) {
-  const [bar, count] = words
-  if (others[0] !== bar) return words
-  const votes = new Array(bar).fill(0)
-  for (let i = 0, k = 0; i < count; i++) {
-    const time = words[2 + i]
-    while (k + 1 < others[1] && Math.abs(others[3 + k] - time) <= Math.abs(others[2 + k] - time)) k++
-    if (others[1] && Math.abs(others[2 + k] - time) < SAME_BEAT_S) votes[(others[2 + others[1] + k] - words[2 + count + i] + bar) % bar]++
+export function beatsOfParts(signal) {
+  const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
+  const ask = (message, move = []) => new Promise((resolve, reject) => {
+    const stop = () => resolve([])
+    if (signal.aborted) return stop()
+    signal.addEventListener('abort', stop, { once: true })
+    worker.onerror = (event) => reject(Error(workerFault(event)))
+    worker.onmessage = ({ data }) => {
+      signal.removeEventListener('abort', stop)
+      if (data.error) reject(Error(data.error))
+      else resolve(data.words ?? [])
+    }
+    worker.postMessage(message, move)
+  })
+  return {
+    hear: (part, audio) => ask({ part, ...audio }, audio.channels.map((data) => data.buffer)),
+    likely: () => ask({ likely: true }),
+    close: () => worker.terminate(),
   }
-  const most = Math.max(...votes)
-  if (most * 2 <= count) return words
-  const by = votes.indexOf(most)
-  return Array.from(words, (word, i) => (i >= 2 + count && i < 2 + 2 * count ? (word + by) % bar : word))
 }
 
 /** What a search gives, or `none`: the files open without a tempo or a key too. */
@@ -89,25 +80,32 @@ async function found(search, none) {
  * Does what `app_song_files_job` asks for. `host` has the page's own ways to do that; see `runTidyJob`. Closing the window ends
  * the job, and joined files that the song did not take are dropped again.
  */
-export async function runSongFilesJob(host, beats = beatsOf) {
+export async function runSongFilesJob(host, beats = beatsOfParts) {
   const text = host.job()
   if (!text) return
-  const { make, drums, all, tones, pairs } = JSON.parse(text)
+  const { make, drums, kick, snare, bass, all, tones, pairs } = JSON.parse(text)
   const goesOn = () => host.job() === text
   if (make) return join(host, pairs, goesOn)
 
   const stop = new AbortController()
   const look = setInterval(() => goesOn() || stop.abort(), LOOK_AGAIN_MS)
   try {
-    const listen = (files) => found(async () => {
-      const mix = await together(files, host.read, goesOn)
-      return mix && !stop.signal.aborted ? beats(mix, stop.signal) : []
+    const words = await found(async () => {
+      const ears = beats(stop.signal)
+      let rate
+      try {
+        // One after another, so that only one mix is in memory. Without drums everything has the beat.
+        for (const [part, files] of Object.entries({ hits: drums.length ? drums : all, kick, snare, bass, all: drums.length ? all : [] })) {
+          const mix = files.length && await together(files, host.read, goesOn, rate)
+          if (!goesOn()) return []
+          rate ??= mix?.rate
+          if (mix) await ears.hear(part, mix)
+        }
+        return await ears.likely()
+      } finally {
+        ears.close()
+      }
     }, [])
-    let words = await listen(drums)
-    if (goesOn() && drums.length < all.length) {
-      const others = await listen(all)
-      words = words[1] > 0 ? withBarsOf(words, others) : others
-    }
     const { key, runnerUp } = await found(async () => {
       const mix = goesOn() && await together(tones, host.read, goesOn)
       return mix ? host.key(mix, stop.signal) : {}

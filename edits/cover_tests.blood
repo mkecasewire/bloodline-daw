@@ -1,0 +1,74 @@
+namespace edits
+
+priv const PHRASE_RATE: f64 = 16000.0
+
+// "La la la": three vowels of 300 ms with 60 ms of nothing between them, over a faint hum. The second is from 0.36 to 0.66 s.
+priv fn phrase(shift: f64) -> Vec<f32> {
+    Vec.from_fn(16000) { i =>
+        let t = i.to_f64() / PHRASE_RATE
+        let inside = t - 0.36 * std.f64.floor(t / 0.36)
+        let swell = if t < 1.02 && inside < 0.3 { std.f64.sin(std.f64.PI * inside / 0.3) } else { 0.0 }
+        let sum = 0.0f64
+        for k in 1..13u64 { sum += std.f64.sin(2.0 * std.f64.PI * 150.0 * k.to_f64() * t + shift * k.to_f64()) }
+        (0.06 * swell * sum + 0.0005 * std.f64.sin(2.0 * std.f64.PI * 50.0 * t)).to_f32()
+    }
+}
+
+priv fn power(data: [f32]) -> f64 {
+    let sum = 0.0f64
+    for x in data { sum += x.to_f64() * x.to_f64() }
+    std.f64.sqrt(sum / data.len().to_f64())
+}
+
+test "borders that are a bit off move to the quiet around the word" {
+    let (l, r) = (phrase(0.0), phrase(1.0))
+    let .Some(s) = quiet_borders(16000.0, l, r, Span { start: 5920, end: 10400 }) else { assert false; return }
+    // 370 and 650 ms were chosen, just inside the word.
+    assert s.start >= 4800 && s.start <= 5800 && s.end >= 10520 && s.end <= 10880
+    assert quiet_borders(16000.0, l, r, Span { start: 5, end: 5 }).is_none() && quiet_borders(16000.0, l, r, Span { start: 5, end: 16001 }).is_none()
+    // In silence nothing moves, and a place at the very ends stays inside.
+    let flat = Vec.filled(1000, 0.0f32)
+    assert quiet_borders(16000.0, flat, [], Span { start: 0, end: 1000 }) == .Some(Span { start: 0, end: 1000 })
+    assert quiet_borders(16000.0, flat, [], Span { start: 400, end: 402 }) == .Some(Span { start: 400, end: 402 })
+}
+
+test "every way changes only the place, on both sides, without a click" {
+    let (l, r) = (phrase(0.0), phrase(1.0))
+    // In the middle of a vowel, where a hard cut would be heard.
+    let span = Span { start: 7000, end: 9400 }
+    let loud = power(l[7100..9300])
+    let steep = steepest(l, 0, l.len())
+    let ways: Vec<(Cover, f64, f64)> = [(.Silence, 0.0, 0.0001), (.Tone, 0.7, 1.4), (.Backwards, 0.9, 1.1), (.Dull, 0.05, 0.6), (.Given, 0.9, 1.1)]
+    for (way, least, most) in ways {
+        let (a, b) = (l.clone(), r.clone())
+        assert cover(16000.0, l, r, span, way, mut a, mut b)
+        assert a[0..7000] == l[0..7000] && a[9400..] == l[9400..] && b[0..7000] == r[0..7000] && b[9400..] == r[9400..]
+        assert way == .Given || a[7000..9400] != l[7000..9400] && b[7000..9400] != r[7000..9400]
+        let now = power(a[7100..9300]) / loud
+        assert now >= least && now <= most
+        // A tone of 1 kHz is steeper than the word by itself.
+        assert steepest(a, 6990, 7090) <= 1.6 * steep && steepest(a, 9310, 9410) <= 1.6 * steep
+    }
+}
+
+test "backwards is the original turned around, and a second cover lies over the first" {
+    let l = phrase(0.0)
+    let a = l.clone()
+    let none: Vec<f32> = []
+    assert cover(16000.0, l, [], Span { start: 6000, end: 10000 }, .Backwards, mut a, mut none)
+    assert a[7000] == l[8999]
+    assert cover(16000.0, l, [], Span { start: 7000, end: 8000 }, .Silence, mut a, mut none)
+    assert a[7500] == 0.0 && a[6500] == l[9499] && a[8500] == l[7499]
+    let before = a.clone()
+    assert !cover(16000.0, l, [], Span { start: 7000, end: 7004 }, .Silence, mut a, mut none)
+    assert !cover(16000.0, l, [], Span { start: 7000, end: 16001 }, .Silence, mut a, mut none)
+    assert a == before
+}
+
+test "a recording that is far too loud stays finite under every cover" {
+    let left = Vec.filled(4000, std.f32.MAX)
+    for how in [Cover.Silence, Cover.Tone, Cover.Backwards, Cover.Dull] {
+        let (out, none) = (left.clone(), Vec.new<f32>())
+        assert cover(16000.0, left, [], Span { start: 1, end: 3000 }, how, mut out, mut none) && out.all({ x => x.is_finite() })
+    }
+}

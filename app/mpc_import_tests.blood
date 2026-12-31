@@ -73,6 +73,18 @@ test "a pad plays the layer that is there when the louder one cannot be read" {
     assert d.samples[2 * 8] == ids[0] && d.params[at + 2] == 0.0 && d.params[at + 3] == 1.0 && (d.params[at + 6] - 0.28).abs() < 0.001
 }
 
+test "the layers of a pad keep the strengths of the file" {
+    let kit = MPC_KIT.replace("<Layer number='1'><SampleName>closed</SampleName></Layer>", "<Layer number='1'><SampleName>closed</SampleName><VelEnd>99</VelEnd></Layer><Layer number='2'><SampleName>kick</SampleName><VelStart>100</VelStart></Layer>")
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_sampled(1, "Pack", mpc_folder(kit, ["kick.wav", "closed.wav", "open.wav"]), 0)
+    if m.sampled.mpc is .Some(x) { assert !mpc_lines(x).any({ l => l.1.contains("too many") }) }
+    mpc_import(mut m)
+    let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100), add_tone(mut m, 4200)]
+    assert m.add_sampled(ids, [-0.0; 9])
+    let d = instrument_of(m)
+    assert d.samples[16..18].to_vec() == [ids[1], ids[0]] && session.pad_borders(d, 2) == [100]
+}
+
 test "key groups become an instrument in the Sampler" {
     let m = Model.new(1440.0, 900.0)
     assert m.open_sampled(1, "Pack", mpc_folder(MPC_KEYS, ["low.wav", "high.wav"]), 0)
@@ -82,6 +94,23 @@ test "key groups become an instrument in the Sampler" {
     let d = instrument_of(m)
     assert d.kind == catalog.SAMPLED && d.samples == ids && multisample.zone_count(d.zones()) == 2
     assert m.song.undo() && m.song.project().tracks.is_empty()
+}
+
+test "a key group without a root key takes the one inside its recording" {
+    let m = Model.new(1440.0, 900.0)
+    let keys = MPC_KEYS.replace("<RootNote>49</RootNote>", "").replace("<RootNote>73</RootNote>", "")
+    for (roots, first, second, named, said) in [([55.0f64, 72.0], 55.0f64, 72.0f64, false, "low.wav G3, high.wav C5"), ([-1.0, 72.0], 60.0, 72.0, true, "high.wav C5"), ([60.0, 60.0], 60.0, 60.0, false, "C4 in all 2, perhaps only a default")] {
+        assert m.open_sampled(1, "Pack", mpc_folder(keys.replace("<LowNote>0<", "<LowNote>60<").replace("<HighNote>60<", "<HighNote>70<").replace("<LowNote>61<", "<LowNote>71<"), ["low.wav", "high.wav"]), 0)
+        mpc_import(mut m)
+        let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100)]
+        assert m.add_sampled(ids, [8000.0, -1.0, -1.0, 8000.0, -1.0, -1.0, roots[0], roots[1]])
+        let d = instrument_of(m)
+        let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
+        assert zones[0].zone.root == first && zones[1].zone.root == second
+        assert m.sampled.left_out.view_of().any({ l => l.device == d.id && l.text.contains(multisample.NO_ROOT) }) == named
+        assert [l.roots.clone() for l in m.sampled.left_out if l.device == d.id] == [said.clone()]
+        assert m.song.undo()
+    }
 }
 
 test "a program without recordings, a damaged one and a cancelled one change nothing" {

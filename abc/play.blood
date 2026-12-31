@@ -3,7 +3,7 @@ namespace abc
 
 // A bar as all voices have it together.
 // `pace` is the tempo it begins with.
-priv struct Frame { length: u64 = 0, opens: bool = false, again: u64 = 0, ends: bool = false, rounds: Vec<(u64, u64)> = [], meter: Meter = Meter {}, pace: f64 = 120.0 }
+priv struct Frame { length: u64 = 0, opens: bool = false, again: u64 = 0, ends: bool = false, rounds: Vec<(u64, u64)> = [], meter: Meter = Meter {}, pace: f64 = 120.0, signs: Signposts = Signposts {} }
 
 fn Reader.frames(r: Reader) -> Vec<Frame> {
     let out: Vec<Frame> = []
@@ -19,6 +19,7 @@ fn Reader.frames(r: Reader) -> Vec<Frame> {
             f.again = std.num.max(f.again, b.again)
             if b.opens { f.opens = true }
             if b.ends { f.ends = true }
+            f.signs.add(b, i)
             if f.rounds.is_empty() { f.rounds = b.rounds.clone() }
             if b.meter is .Some(m) { meter = m }
             if !b.paces.is_empty() { pace = b.paces[b.paces.len() - 1].1 }
@@ -111,6 +112,8 @@ priv fn sections_of(text: str) -> Vec<u8> {
 
 fn Reader.bar_order(mut r: Reader, frames: [Frame]) -> Vec<u64> {
     let out: Vec<u64> = []
+    // Those that are followed are taken off again.
+    r.lost.jumps = r.jumps
     let sections = sections_of(r.order)
     if !r.sections.is_empty() && sections.any({ c => r.sections.any({ x => x.0.byte(0) == c }) }) {
         for c in sections {
@@ -122,6 +125,7 @@ fn Reader.bar_order(mut r: Reader, frames: [Frame]) -> Vec<u64> {
         }
         if !out.is_empty() { return out }
     }
+    if r.jump_back(frames, mut out) { return out }
     if !play_section(frames, 0, frames.len, mut out) { r.lost.long = true }
     // Only endings for later rounds: every bar plays once.
     if out.is_empty() { out = [i for i in 0..frames.len] }
@@ -147,6 +151,7 @@ fn Reader.finish(mut r: Reader) -> Tune fails { Refused } {
     for i in order { starts.push(now); now += frames[i].length }
     out.end = beats(now)
 
+    r.play_ornaments(frames)
     r.write_time(frames, order, starts, mut out)
     r.write_words(order, starts, mut out)
     let left = MAX_NOTES
@@ -155,11 +160,12 @@ fn Reader.finish(mut r: Reader) -> Tune fails { Refused } {
         if notes.is_empty() { continue }
         let v: view Voice = r.voices[k]
         let name = if !v.name.is_empty() { v.name.clone() } else if r.voices.len() == 1 { "Melody" } else { "Voice ${if v.id.is_empty() { "1" } else { v.id }}" }
-        out.song.tracks.push(midi.Track { name: short(name, MAX_TITLE), channel: 0, notes: move notes })
+        out.song.tracks.push(midi.Track { name: short(name, MAX_TITLE), channel: if v.drums { 9 } else { 0 }, notes: move notes })
     }
     if left == 0 { r.lost.long = true }
     if out.song.tracks.is_empty() { fail refuse("The tune has no notes.") }
     if r.key is .Some(k) { out.song.keys.push(midi.Key { beat: 0.0, sharps: std.num.clamp(r.sharps, -7, 7).to_i8(), minor: k.mode is .Minor }) }
+    out.ornaments = r.found
     out.left_out = r.lost.lines()
     out
 }

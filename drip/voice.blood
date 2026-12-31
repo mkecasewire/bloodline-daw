@@ -28,6 +28,8 @@ pub struct Voice {
     age: u32 = 0,
     seed: u32 = 0,
     vel: f32 = 0.0,
+    /// Where `vel` goes: a voice struck again more softly takes 5 ms to get there.
+    struck: f32 = 0.0,
     pitch: f32 = 0.0,
     target: f32 = 0.0,
     drift: f32 = 0.0,
@@ -75,6 +77,9 @@ pub struct Voice {
     code: f32 = 0.0,
     mono: MonoVoice = MonoVoice {},
     waves: WaveVoice = WaveVoice {},
+    /// Whether it plays at twice the sample rate, and what takes the extra samples out again.
+    fine: bool = false,
+    halves: [Half; 2] = [Half {}; 2],
 }
 
 /// What every voice needs to know for one block.
@@ -87,6 +92,8 @@ pub struct Block {
     glass: f32 = 0.0,
     velvet: f32 = 0.0,
     blend: f32 = 0.0,
+    /// How much those three grow with each sample. They say where the block ends.
+    by: [f32; 3] = [0.0; 3],
     patch: Patch = Patch {},
     algo: u64 = 0,
     bright: f32 = 0.0,
@@ -142,7 +149,17 @@ pub struct Block {
     whole: f32 = 0.0,
     /// How loud the fourth layer of a wave voice is.
     fourth: f32 = 0.0,
+    /// The first key that plays at twice the sample rate.
+    fine_from: f32 = 1000.0,
 }
+
+/// Glass, velvet and the blend at sample `k` of the block.
+@inline(always)
+fn Block.glass_at(b: Block, k: u64) -> f32 { b.glass - b.by[0] * (b.n - 1 - k).to_f32() }
+@inline(always)
+fn Block.velvet_at(b: Block, k: u64) -> f32 { b.velvet - b.by[1] * (b.n - 1 - k).to_f32() }
+@inline(always)
+fn Block.blend_at(b: Block, k: u64) -> f32 { b.blend - b.by[2] * (b.n - 1 - k).to_f32() }
 
 /// The chords a trill runs through, up to four notes each, and how many.
 const TRILLS: [[f32; 4]; 12] = [
@@ -249,7 +266,8 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, key: Key, age: u32, from: f32,
     v.held = 1
     v.key = key
     v.age = age
-    v.vel = vel
+    v.struck = vel
+    if fresh || vel > v.vel { v.vel = vel }
     v.target = note.to_f32() + key.fine
     v.pitch = if glide { from } else { v.target }
     v.seed = v.seed.wrapping_mul(31u32).wrapping_add(age.wrapping_mul(2654435761u32)) | 1u32
@@ -367,7 +385,15 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
     let b = shared
     let q = poly_knobs
     let m = mono_knobs
+    if v.time == 0.0 && v.fine != (v.target >= b.fine_from) {
+        v.fine = !v.fine
+        v.halves = [Half { s: [NEW; 10] }; 2]
+        // a voice that still sounds has a filter whose number depends on the rate
+        v.g *= if v.fine { 0.5 } else { 2.0 }
+    }
+    if v.fine { return render_small_fine(mut v, c, slow, b, poly, q, m, w, mut t, single, hiss, mut two, mut four, mut left, mut right) }
     v.follow_key(b)
+    v.vel = std.f32.max(v.vel - b.dt / FADE_S, v.struck)
     if v.now.brightness != 0.0 || v.now.pressure != 0.0 {
         let bright = 2.0 * v.now.brightness + v.now.pressure
         b.bright *= std.f32.exp2(bright)
@@ -409,7 +435,9 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         let gains: [f32; 6] = [0.0; 6]
         let slope: [f32; 6] = [0.0; 6]
         let heard: [f32; 6] = [0.0; 6]
-        let mods: [f32; 36] = [0.0; 36]
+        // for each operator those that bend it, and how many they are
+        let mods: [u64; 36] = [0; 36]
+        let many: [u64; 6] = [0; 6]
         let voices = 0.0f32
         // six operators that you all hear
         let plain = (b.algo >> 36) & 63 == 63
@@ -439,9 +467,14 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
             slope[i] = (to - v.gain[i]) / b.n.to_f32()
             v.gain[i] = to
             let m = algo_mods(b.algo, i)
-            for j in 0..6 { if ((m >> j) & 1) == 1 { mods[i * 6 + j] = 1.0 } }
+            for j in i + 1..6 {
+                if ((m >> j) & 1) == 1 {
+                    mods[i * 6 + many[i]] = j
+                    many[i] += 1
+                }
+            }
         }
-        let scale = b.patch.gain * b.glass * 0.42 / std.f32.sqrt(std.f32.max(voices, 1.0))
+        let scale = b.patch.gain * 0.42 / std.f32.sqrt(std.f32.max(voices, 1.0))
         let fto = algo_feedback_to(b.algo)
         let ffrom = algo_feedback_from(b.algo)
         let out: [f32; 6] = [0.0; 6]
@@ -450,7 +483,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
             for r in 0..6 {
                 let i = 5 - r
                 let m = if i == fto { (v.fb1 + v.fb2) * b.feedback } else { 0.0 }
-                for j in i + 1..6 { m += out[j] * mods[i * 6 + j] }
+                for j in 0..many[i] { m += out[mods[i * 6 + j]] }
                 let g = gains[i] + slope[i]
                 gains[i] = g
                 let p = v.phase[i] + incs[i]
@@ -463,14 +496,14 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
                 }
                 sum += out[i] * heard[i]
             }
-            glass[k] = sum * scale
+            glass[k] = sum * scale * b.glass_at(k)
         }
     }
 
     let uses_filter = b.velvet > 0.001 || b.blend > 0.001
     if poly.on == 1 && uses_filter {
         let heard = render_poly(mut v, q, b, inc, glass, mut two)
-        for i in 0..b.n { glass[i] = glass[i] * (1.0 - b.blend) }
+        for i in 0..b.n { glass[i] = glass[i] * (1.0 - b.blend_at(i)) }
         loudest = std.f32.max(loudest * (1.0 - b.blend), heard)
         for i in 0..b.n {
             left[i] += glass[i]
@@ -496,8 +529,8 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
     if w.on == 1 && uses_filter {
         let heard = render_waves(mut v, w, mut t, b, semis, b.sixteenth, glass, mut left, mut right)
         for i in 0..b.n {
-            left[i] += glass[i] * (1.0 - b.blend)
-            right[i] += glass[i] * (1.0 - b.blend)
+            left[i] += glass[i] * (1.0 - b.blend_at(i))
+            right[i] += glass[i] * (1.0 - b.blend_at(i))
         }
         loudest = std.f32.max(loudest * (1.0 - b.blend), heard)
         // a layer that has died away frees its voice, even with the key down
@@ -567,7 +600,8 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
             let q2 = if q >= 0.5 { q - 0.5 } else { q + 0.5 }
             let sub = (if q < 0.5 { 1.0 } else { -1.0 }) + wide_corner(q, inc * 0.5) - wide_corner(q2, inc * 0.5)
             let x = saw * b.saw + pulse * b.pulse + sub * b.sub + noise(mut v.seed) * b.noise
-            x = x * 0.42 * b.velvet + glass[i] * b.blend * 1.6
+            let blend = b.blend_at(i)
+            x = x * 0.42 * b.velvet_at(i) + glass[i] * blend * 1.6
             v.hp += hp * (x - v.hp)
             x -= v.hp
 
@@ -590,7 +624,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
             let e = (y3 - v.s4) * gg
             let y4 = e + v.s4
             v.s4 = y4 + e
-            glass[i] = glass[i] * (1.0 - b.blend) + y4 * v.amp * 0.95
+            glass[i] = glass[i] * (1.0 - blend) + y4 * v.amp * 0.95
         }
         v.g = g_to
         v.amp = amp_to

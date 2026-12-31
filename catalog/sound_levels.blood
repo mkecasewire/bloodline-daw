@@ -23,6 +23,9 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         REEDBOX => REEDBOX_LEVEL
         BLOODSYNTH => BLOODSYNTH_LEVEL
         SIX => SIX_LEVEL
+        VECTOR => VECTOR_LEVEL
+        KICK => KICK_LEVEL
+        PIANOFORTE => PF_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None
     })
@@ -133,7 +136,22 @@ pub fn sound_trim(kind: u32, index: u32) -> f64 {
         ], index)
         // Six operators
         126 => in_list([
-            3.2, 5.2, 5.2, 3.8, 2.8, 4.4, 3.5, 2.1,
+            3.2, 5.2, 5.2, 3.8, 2.8, 4.4, 3.5, 2.1, 0.3, 9.7, 0.5, 3.9, 7.0, 6.8, 7.5, 8.0, 3.6, 2.3, 9.0, 1.2,
+            5.3, 3.4,
+        ], index)
+        // Piano
+        129 => in_list([
+            -4.6, -3.5, -2.0, -2.7, -4.8, -2.7, -0.1, -7.4, -2.7, -3.3, -1.7, -2.4, -2.5, 0.7, -4.0, -5.2, -4.1, -6.1,
+        ], index)
+        // Kick maker
+        127 => in_list([
+            -9.3, -9.8, -9.6, -0.4, -8.8, -10.0, -9.0, -8.4, -9.8, -9.8, -8.9, -9.7, 3.4, -9.0, -0.7, -9.8, -10.5, 0.8, -8.4, -10.4,
+            -6.7, -9.0, -10.2, -8.2, -10.9, -9.0, -12.0, -9.0, -8.4, -10.7, -9.7, -10.3, -10.8, -11.0,
+        ], index)
+        // Four sounds
+        128 => in_list([
+            1.6, 1.3, 1.2, 2.6, 4.3, 1.5, 1.4, 3.0, 1.3, 3.5, 7.3, 7.2, 6.2, 1.1, 1.3, 1.3, 1.2, 1.4, 4.0, 1.6,
+            6.6, 6.5, 1.3, 1.4, -0.6, 8.5, 9.1, 10.2, 9.9, 9.1, 8.3, 8.9,
         ], index)
         _ => 0.0
     }
@@ -155,7 +173,25 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
 
 // Moves a level by so many dB, to three places of its range.
 priv fn louder(mut p: Preset, kind: u32, index: u32, trim: f64) {
-    let .Some(x) = param(kind, index) else { return }
-    let share = std.f64.min(1.0, p.values[index.to_u64()] / x.max * std.f64.pow(10.0, trim / 20.0))
-    p.values[index.to_u64()] = std.f64.round(share * 1000.0) / 1000.0 * x.max
+    p.values[index.to_u64()] = level_moved(kind, index, p.values[index.to_u64()], trim)
+}
+
+/// A level of an instrument, moved by so many dB within its range.
+pub fn level_moved(kind: u32, index: u32, level: f64, trim: f64) -> f64 {
+    let .Some(x) = param(kind, index) else { return level }
+    std.f64.round(std.f64.min(1.0, level / x.max * std.f64.pow(10.0, trim / 20.0)) * 1000.0) / 1000.0 * x.max
+}
+
+/// The usual settings of an instrument that stands in for one we do not have. It is as loud as a factory sound, since nobody knows how
+/// loud the other was. The numbers are the way from the measured level of the usual settings to -18 LUFS. The kits need none.
+pub fn stand_in_params(kind: u32) -> Vec<f64> {
+    let out = [p.default for p in params(kind)]
+    let trim: f64 = match kind {
+        FM => -7.5, WAVETABLE => 3.7, ORGAN => -10.7, PIANO => -6.4, GRANULAR => -1.6, ACID => 1.6, CHOIR => 3.1, WINDS => -5.9, ADDITIVE => -1.6
+        TRANSITIONS => 3.7, STRUCK => -1.4, DRONE => 4.2, PHASEBEND => 3.5, REEDBOX => 4.2, VECTOR => 3.7, PIANOFORTE => -3.5, KICK => -6.4
+        _ => 0.0
+    }
+    let i = level_setting(kind) ?? named_level(kind) ?? return out
+    if trim != 0.0 { out[i.to_u64()] = level_moved(kind, i, out[i.to_u64()], trim) }
+    out
 }
