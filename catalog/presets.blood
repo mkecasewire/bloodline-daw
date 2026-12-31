@@ -253,7 +253,7 @@ pub fn preset_count(kind: u32) -> u32 {
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
         BLOODSYNTH => BLOODSYNTH_SOUNDS.len().to_u32()
         DRIP => DRIP_SOUNDS.len().to_u32()
-        SIX => SIX_SOUNDS.len().to_u32()
+        SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()

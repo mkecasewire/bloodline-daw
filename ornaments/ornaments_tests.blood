@@ -1,0 +1,61 @@
+/// Every ornament at a slow and a fast tempo.
+namespace ornaments
+
+// "step:milliseconds" of a note that is a quarter long, or as many beats as given.
+priv fn heard(kind: Kind, bpm: f64, length: f64) -> str {
+    let xs = played(kind, length, bpm, 2, -1)
+    let total: f64 = 0.0
+    for x in xs { assert x.length > 0.0; total += x.length }
+    assert std.f64.abs(total - length) < 0.000001
+    std.text.join(["${x.step}:${std.f64.round(x.length * 60000.0 / bpm).to_u64()}" for x in xs], " ")
+}
+
+test "mordents, turns and slides are quick at 60, and still fit at 180" {
+    assert heard(.Mordent, 60.0, 1.0) == "0:80 -1:80 0:840" && heard(.Mordent, 180.0, 1.0) == "0:80 -1:80 0:173"
+    assert heard(.UpperMordent, 60.0, 1.0) == "0:80 2:80 0:840" && heard(.UpperMordent, 180.0, 0.5) == "0:42 2:42 0:83"
+    assert heard(.Turn, 60.0, 1.0) == "2:80 0:80 -1:80 0:760" && heard(.Turn, 180.0, 1.0) == "2:80 0:80 -1:80 0:93"
+    assert heard(.LowerTurn, 60.0, 1.0) == "-1:80 0:80 2:80 0:760" && heard(.LowerTurn, 180.0, 1.0) == "-1:80 0:80 2:80 0:93"
+    assert heard(.LateTurn, 60.0, 1.0) == "0:500 2:40 0:40 -1:40 0:380" && heard(.LateTurn, 180.0, 1.0) == "0:167 2:40 0:40 -1:40 0:47"
+    assert heard(.SlideIn, 60.0, 1.0) == "-2:50 -1:50 0:900" && heard(.SlideIn, 180.0, 0.5) == "-2:28 -1:28 0:111"
+}
+
+test "a trill has fewer notes at 180 than at 60, begins and ends on its note, and has a limit" {
+    let (slow, fast) = (played(.Trill, 1.0, 60.0, 1, -2), played(.Trill, 1.0, 180.0, 1, -2))
+    assert slow.len() == 11 && fast.len() == 3 && [x.step for x in fast] == [0, 1, 0] && slow[10].step == 0
+    assert played(.Trill, 4096.0, 1.0, 2, -2).len() == MAX_PIECES - 1
+}
+
+test "a roll has five notes on a long note, four on a short one and two on a very short one" {
+    assert heard(.Roll, 60.0, 1.5) == "0:500 2:55 0:445 -1:55 0:445" && heard(.Roll, 180.0, 1.5) == "0:167 2:55 0:112 -1:55 0:112"
+    assert heard(.Roll, 180.0, 1.0) == "2:55 0:112 -1:55 0:112" && heard(.Roll, 240.0, 0.5) == "2:31 0:94"
+}
+
+test "a tremolo follows its strokes, and is not faster than a player" {
+    assert played(.Tremolo { strokes: 2 }, 1.0, 60.0, 2, -2).len() == 4 && played(.Tremolo { strokes: 2 }, 1.0, 180.0, 2, -2).len() == 4
+    assert played(.Tremolo { strokes: 3 }, 1.0, 60.0, 2, -2).len() == 8 && played(.Tremolo { strokes: 3 }, 1.0, 180.0, 2, -2).len() == 4
+    // An eighth, one with a dot and one of a triplet.
+    for (length, n) in [(0.5f64, 2u64), (0.75, 3), (1.0 / 3.0, 2)] { assert played(.Tremolo { strokes: 1 }, length, 60.0, 2, -2).len() == n }
+}
+
+test "a slide passes the notes between, and fewer of them if it is far" {
+    assert heard(.Glide { by: 4 }, 60.0, 1.0) == "0:850 1:50 2:50 3:50" && heard(.Glide { by: -3 }, 180.0, 1.0) == "0:233 -1:50 -2:50"
+    assert heard(.Glide { by: 1 }, 60.0, 1.0) == "0:1000"
+    let far = played(.Glide { by: 60 }, 1.0, 180.0, 2, -2)
+    assert far.len() == 9 && far[8].step == 53
+}
+
+test "grace notes take at most half of their note" {
+    assert std.f64.abs(grace_length(1, false, 1.0, 60.0) - 0.07) < 0.0001 && std.f64.abs(grace_length(2, true, 1.0, 180.0) - 0.21) < 0.0001
+    assert grace_length(1, true, 1.0, 60.0) == 0.5 && grace_length(5, false, 0.5, 180.0) == 0.05
+}
+
+test "numbers that make no sense do not stop it" {
+    for kind in [Kind.None, Kind.Trill, Kind.Roll, Kind.SlideIn, Kind.LateTurn, Kind.Tremolo { strokes: 4294967295 }, Kind.Tremolo { strokes: 0 }, Kind.Glide { by: -2147483648 }] {
+        for length in [0.0f64, -1.0, 0.0000000001, 1.0e300, std.f64.NAN, std.f64.INFINITY] {
+            for bpm in [0.0f64, 1.0e300, 0.0000001, std.f64.NAN] {
+                let xs = played(kind, length, bpm, 2, -2)
+                assert !xs.is_empty() && xs.len() <= MAX_PIECES && xs.all({ x => x.length.is_finite() })
+            }
+        }
+    }
+}

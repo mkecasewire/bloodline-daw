@@ -10,6 +10,8 @@ priv struct Reader {
     later: bool
     // Notes, turns and changes so far.
     stored: u64 = 0
+    // The time of the strum of the last beat with effects, below 0 from the highest string on, or 0.
+    strum: f64 = 0.0
 }
 
 // A channel as the mixer of the file has it.
@@ -268,6 +270,8 @@ priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
         for k in first..score.parts[p].bars[bar].len() { if score.parts[p].bars[bar][k].bends == 0 { score.parts[p].bars[bar][k].bend = from; score.parts[p].bars[bar][k].bends = whammy.len() } }
     }
     if vibrato { for k in first..score.parts[p].bars[bar].len() { score.parts[p].bars[bar][k].vibrato = true } }
+    // Strings count from the highest one here.
+    if flags & 8 != 0 && r.strum != 0.0 && !neck.drums { strum(mut score.parts[p].bars[bar], first, at, r.strum.abs(), r.strum < 0.0) }
     if r.major == 5 {
         let _ = r.byte()?
         if r.byte()? & 8 != 0 { r.skip(1)? }
@@ -292,6 +296,9 @@ priv fn Reader.chord(mut r: Reader) fails { Refused } {
     }
 }
 
+// 6 is half a beat, and each step down half as long.
+priv fn stroke_time(speed: u32) -> f64 { 1.0 / (1u32 << (7 - std.num.clamp(speed, 2, 6))).to_f64() }
+
 priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool, mut rings: u32) fails { Refused } {
     let flags = r.byte()?
     // Version 3 has harmonics here: 4 is a natural one, 8 one made by the player.
@@ -307,7 +314,13 @@ priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: b
         }
     }
     if more & 4 != 0 { whammy = r.bend()? }
-    if flags & 64 != 0 { r.skip(2)? }
+    r.strum = if more & 1 != 0 { STRUM } else { 0.0 }
+    if flags & 64 != 0 {
+        let (a, b) = (r.byte()?, r.byte()?)
+        // Version 5 has them the other way round.
+        let (down, up) = if r.major == 5 { (b, a) } else { (a, b) }
+        if up > 0 { r.strum = -stroke_time(up) } else if down > 0 { r.strum = stroke_time(down) }
+    }
     if more & 2 != 0 { r.skip(1)? }
 }
 

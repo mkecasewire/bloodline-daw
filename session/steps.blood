@@ -75,6 +75,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 
 // The first kind of difference that is found names the step: what is above often brings what is below with it.
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
+    if a.imports.len() == b.imports.len() && a.imports != b.imports { return step("Find missing audio") }
     if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
     if compare_links(a.links, b.links) is .Some(name) { return step(name) }
@@ -120,6 +121,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.name != b.name { return step("Rename the song") }
     if a.tuning != b.tuning { return step("Change the tuning") }
     if a.credits != b.credits { return step("Change the credits") }
+    if a.imports != b.imports { return step(if b.imports.len() < a.imports.len() { "Remove the list of an import" } else { "Keep the list of an import" }) }
     if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
@@ -311,6 +313,7 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.mute != b.mute { return if b.mute.is_some() { "Mute a clip" } else { "Unmute a clip" } }
     if a.link != b.link { return "Make a clip independent" }
     if a.boxed != b.boxed { return if b.boxed.is_none() { "Take clips out of a box" } else if a.boxed is .Some(x) && b.boxed is .Some(y) && x.id == y.id { "Rename a box" } else { "Put clips into a box" } }
     "Change clips"
