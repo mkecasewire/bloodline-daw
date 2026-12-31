@@ -1,0 +1,82 @@
+namespace app;
+
+priv const MPC_KIT: str = "<MPCVObject><Program type='Drum'><ProgramName>Kit</ProgramName><Instruments>
+<Instrument number='1'><OneShot>True</OneShot><Layers><Layer number='1'><SampleName>kick</SampleName><SliceStart>1000</SliceStart><SliceEnd>3000</SliceEnd></Layer></Layers></Instrument>
+<Instrument number='3'><OneShot>True</OneShot><MuteGroup>20</MuteGroup><TuneCoarse>-3</TuneCoarse><Layers><Layer number='1'><SampleName>closed</SampleName></Layer></Layers></Instrument>
+<Instrument number='4'><OneShot>True</OneShot><MuteGroup>20</MuteGroup><Layers><Layer number='1'><SampleName>open</SampleName></Layer></Layers></Instrument>
+<Instrument number='18'><OneShot>True</OneShot><Layers><Layer number='1'><SampleName>bell</SampleName></Layer></Layers></Instrument>
+</Instruments></Program></MPCVObject>"
+
+priv const MPC_KEYS: str = "<MPCVObject><Program type='Keygroup'><ProgramName>Keys</ProgramName><Instruments>
+<Instrument number='1'><LowNote>0</LowNote><HighNote>60</HighNote><Layers><Layer number='1'><SampleName>low</SampleName><RootNote>49</RootNote></Layer></Layers></Instrument>
+<Instrument number='2'><LowNote>61</LowNote><HighNote>127</HighNote><Layers><Layer number='1'><SampleName>high</SampleName><RootNote>73</RootNote></Layer></Layers></Instrument>
+</Instruments></Program></MPCVObject>"
+
+priv fn mpc_folder(program: str, sounds: [str]) -> Vec<u8> {
+    let all: Vec<SfzText> = [SfzText { path: "Pack/Kit.xpm", text: program.clone() }]
+    for x in sounds { all.push(SfzText { path: "Pack/$x", text: "" }) }
+    std.bytes.of_str(std.json.encode(all)).to_vec()
+}
+
+priv fn mpc_import(mut m: Model) { sampled_command(mut m, .Mpc { msg: .Import }) }
+
+test "a drum program goes on a drum machine with its choke groups in one undo step" {
+    let m = Model.new(1440.0, 900.0)
+    let before = m.song.save()
+    assert m.open_sampled(1, "Pack", mpc_folder(MPC_KIT, ["Kick.WAV", "CLOSED.wav", "open.wav", "bell.wav"]), 0)
+    // Only a preview so far.
+    let .Some(x) = m.sampled.mpc else { assert false; return }
+    assert m.sampled_needs().is_empty() && m.song.save() == before
+    assert mpc_lines(x).any({ l => l.0 == MPC_LEFT && l.1.contains("other banks") }) && !mpc_lines(x).any({ l => l.0 == "Missing" })
+    mpc_import(mut m)
+    let needs = m.sampled_needs()
+    assert needs.contains("Pack/Kick.WAV") && needs.contains("Pack/CLOSED.wav") && !needs.contains("bell")
+    let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100), add_tone(mut m, 4200)]
+    let own = [8000.0f64, -1.0, -1.0, 8000.0, -1.0, -1.0, 8000.0, -1.0, -1.0]
+    assert m.add_sampled(ids, own) && m.menu is .None && m.notice.is_empty()
+    assert m.song.project().tracks.len() == 1 && m.song.project().tracks[0].name == "Kit"
+    let d = instrument_of(m)
+    let at = catalog.PAD_PARAMS.to_u64()
+    assert d.kind == catalog.DRUMS && d.samples[0] == ids[0] && d.samples[2 * 8] == ids[1] && d.samples[3 * 8] == ids[2]
+    assert d.params[2] == 0.25 && d.params[3] == 0.5 && d.params[9] == 0.0
+    // The group's number is beyond what the drum machine has.
+    assert d.params[2 * at + 9] == 1.0 && d.params[3 * at + 9] == 1.0 && d.params[2 * at + 1] == -3.0
+    assert d.samples[8] == 0 && d.params[at] == catalog.PAD_SAMPLE.to_f64()
+    assert m.song.undo() && m.song.project().tracks.is_empty()
+}
+
+test "other banks get tracks of their own, and a missing recording is named" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_sampled(1, "Pack", mpc_folder(MPC_KIT, ["kick.wav", "open.wav", "bell.wav"]), 0)
+    sampled_command(mut m, .Mpc { msg: .Banks { on: true } })
+    let .Some(x) = m.sampled.mpc else { assert false; return }
+    assert mpc_lines(x).any({ l => l.0 == "Missing" && l.1 == "closed" })
+    mpc_import(mut m)
+    let ids = [add_tone(mut m, 4000), 0, add_tone(mut m, 4200), add_tone(mut m, 4300)]
+    assert m.add_sampled(ids, [-0.0; 12]) && m.notice.contains("Missing: closed")
+    let tracks = m.song.project().tracks
+    assert tracks.len() == 2 && tracks[1].name == "Kit B" && tracks[1].instrument is .Some(d) && d.samples[8] == ids[3]
+    assert m.song.undo() && m.song.project().tracks.is_empty()
+}
+
+test "key groups become an instrument in the Sampler" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_sampled(1, "Pack", mpc_folder(MPC_KEYS, ["low.wav", "high.wav"]), 0)
+    mpc_import(mut m)
+    let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100)]
+    assert m.add_sampled(ids, [8000.0, -1.0, -1.0, 8000.0, -1.0, -1.0])
+    let d = instrument_of(m)
+    assert d.kind == catalog.SAMPLED && d.samples == ids && multisample.zone_count(d.zones()) == 2
+    assert m.song.undo() && m.song.project().tracks.is_empty()
+}
+
+test "a program without recordings, a damaged one and a cancelled one change nothing" {
+    let m = Model.new(1440.0, 900.0)
+    let before = m.song.save()
+    assert m.open_sampled(1, "Pack", mpc_folder("/* XPM */", []), 0) && m.sampled.mpc is .None && m.notice.contains("not a drum")
+    assert m.open_sampled(1, "Pack", mpc_folder(MPC_KIT, []), 0)
+    mpc_import(mut m)
+    assert m.sampled_needs().is_empty() && m.notice.contains("Drop the folder")
+    on(mut m, .Escape, ui.Cmds.new())
+    assert m.menu is .None && m.sampled.mpc is .None && m.song.save() == before
+}

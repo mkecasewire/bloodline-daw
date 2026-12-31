@@ -1,0 +1,437 @@
+/// Drum and key group programs of the MPC (`.xpm`), as zones like those of the other formats.
+///
+/// The file is XML without units or a published description. What is read here goes by the names of its elements; where the
+/// scale of a number is not known for certain, a comment says what was assumed, and `MpcProgram.estimated` is true.
+namespace multisample
+
+/// The pads of a drum program.
+pub const MPC_PADS: u64 = 128
+/// The pads of one bank.
+pub const MPC_BANK: u64 = 16
+
+// What the MPC writes for a volume that nobody has touched, on pads and programs. Layers have 1.
+priv const MPC_UNITY: f64 = 0.707946
+priv const MPC_AUDIO: [str; 8] = [".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".wave"]
+
+/// A pad with something to play. Its zones follow each other in the instrument.
+@derive(Copy, Eq, Show)
+pub struct MpcPad {
+    /// From 0.
+    pub number: u64
+    pub first: u64
+    pub count: u64
+    /// A new hit ends the one before.
+    pub cut: bool = false
+    /// Its layers take turns, whatever the strength.
+    pub turns: bool = false
+}
+
+/// A program and what is missing from it.
+pub struct MpcProgram {
+    pub name: str
+    /// False for key groups.
+    pub drums: bool
+    pub instrument: Instrument
+    /// Of a drum program, in order. Their zones have no keys.
+    pub pads: Vec<MpcPad>
+    pub left_out: Vec<LeftOut>
+    /// Whether each recording is in the selection.
+    pub found: Vec<bool>
+    /// Some envelope times, filter frequencies or missing root keys are estimates.
+    pub estimated: bool
+}
+
+/// Whether a path names a program.
+pub fn is_mpc(path: str) -> bool { std.text.lower(path).ends_with(".xpm") }
+
+/// Reads the program at `path`. `files` has the paths of all files in the selection, where its recordings are looked for by
+/// name, whatever the case and the folder.
+pub fn read_mpc(path: str, text: str, files: [str]) -> Result<MpcProgram, Error> { try mpc_read(path, text, files) }
+
+/// The part of a drum program that is in its first bank.
+pub fn MpcProgram.first_bank(p: MpcProgram) -> MpcProgram {
+    let out = MpcProgram {
+        name: p.name.clone(), drums: p.drums, instrument: Instrument { choices: p.instrument.choices.clone() }, pads: []
+        left_out: p.left_out.clone(), found: [], estimated: p.estimated
+    }
+    let places: Map<u64, u64> = Map.new<u64, u64>()
+    for pad in p.pads {
+        if pad.number >= MPC_BANK { continue }
+        out.pads.push(MpcPad { first: out.instrument.zones.len(), ..pad })
+        for i in pad.first..pad.first + pad.count {
+            let z: view Zone = p.instrument.zones[i]
+            let at = places.lookup(z.recording) ?? out.found.len()
+            if at == out.found.len() {
+                places.insert(z.recording, at)
+                out.found.push(p.found[z.recording])
+                out.instrument.recordings.push(p.instrument.recordings[z.recording].clone())
+            }
+            out.instrument.zones.push(Zone { recording: at, ..p.instrument.zones[i].clone() })
+        }
+    }
+    out
+}
+
+/// The zones of a pad for each of the fewest equal steps of strength, at most eight, that give what the file asks for. Only the
+/// loudest of those that sound together fits. For a pad with turns, its layers in order.
+pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad) -> Vec<u64> {
+    let all = [i for i in pad.first..pad.first + pad.count]
+    if pad.turns { return [i for i in all[0..std.num.min(all.len(), 8)]] }
+    let best = [loudest_at(p.instrument.zones, all, v) for v in 1..128u8]
+    for n in 1..9u64 {
+        let steps: Vec<Option<u64>> = []
+        for k in 0..n { steps.push(best[std.num.min(126, (127 * (2 * k + 1)) / (2 * n))]) }
+        let same = true
+        // As the drum machine chooses.
+        for v in 0..127u64 { if best[v] != steps[std.num.min(n - 1, (v + 1) * n / 127)] { same = false } }
+        if same || n == 8 { return [i ?? NO_ZONE for i in steps] }
+    }
+    []
+}
+
+/// A step of strength without a sound.
+pub const NO_ZONE: u64 = 1_000_000_000
+
+priv fn loudest_at(zones: [Zone], picks: [u64], velocity: u8) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in picks {
+        if velocity < zones[i].velocity_low || velocity > zones[i].velocity_high { continue }
+        if best is .Some(b) && zones[b].gain >= zones[i].gain { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+priv struct MpcReader {
+    program: Map<str, str> = Map.new<str, str>()
+    // The one of the pad or key group being read, and its layers.
+    own: Map<str, str> = Map.new<str, str>()
+    layers: Vec<Map<str, str>> = []
+    number: u64 = 0
+    drums: bool = false
+    zones: Vec<Zone> = []
+    pads: Vec<MpcPad> = []
+    recordings: Vec<Recording> = []
+    found: Vec<bool> = []
+    known: Map<str, u64> = Map.new<str, u64>()
+    // The audio files of the selection by name without ending, in small letters.
+    audio: Map<str, Vec<u64>> = Map.new<str, Vec<u64>>()
+    lost: Tally = Tally {}
+    estimated: bool = false
+}
+
+priv fn mpc_stem(name: str) -> str {
+    let low = std.text.lower(name.trim())
+    for e in MPC_AUDIO { if low.ends_with(e) { return low[0..low.len() - e.len()].clone() } }
+    low
+}
+
+priv fn has_audio_ending(low: str) -> bool {
+    for e in MPC_AUDIO { if low.ends_with(e) { return true } }
+    false
+}
+
+priv fn mpc_text(raw: str) -> str {
+    raw.trim().replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+// A number in its range. One that cannot be read counts as left out.
+priv fn mpc_number(from: Map<str, str>, name: str, usual: f64, low: f64, high: f64, mut lost: Tally) -> f64 {
+    let text = from.lookup(name) ?? return usual
+    if text.is_empty() { return usual }
+    let .Some(x) = number(text) else { lost.add("$name (not a number)"); return usual }
+    limit(x, low, high)
+}
+
+priv fn mpc_frames(from: Map<str, str>, name: str, mut lost: Tally) -> u64 { mpc_number(from, name, 0.0, 0.0, 4_294_967_295.0, mut lost).to_u64() }
+
+priv fn mpc_on(from: Map<str, str>, name: str, usual: bool) -> bool {
+    let text = std.text.lower(from.lookup(name) ?? return usual)
+    if text == "true" || text == "1" { true } else if text == "false" || text == "0" { false } else { usual }
+}
+
+// Times go from 0 to 1 in the file. The curve is assumed: from 1 ms to 30 s, each step the same factor.
+priv fn MpcReader.time(mut r: MpcReader, name: str) -> f64 {
+    let x = mpc_number(r.own, name, 0.0, 0.0, 1.0, mut r.lost)
+    if x == 0.0 { return 0.0 }
+    r.estimated = true
+    0.001 * std.f64.pow(30_000.0, x)
+}
+
+priv fn MpcReader.envelope(mut r: MpcReader, part: str) -> Envelope {
+    let e = Envelope {
+        attack: r.time("${part}Attack"), hold: r.time("${part}Hold"), decay: r.time("${part}Decay")
+        sustain: mpc_number(r.own, "${part}Sustain", 1.0, 0.0, 1.0, mut r.lost), release: r.time("${part}Release")
+    }
+    // An envelope of attack and decay only. `DecayType` is assumed to be true for a decay that ends with the recording, as pads
+    // that nobody has touched have it: that is only a short fade at the end.
+    if mpc_on(r.own, "${part}ADEnvelope", false) {
+        if mpc_on(r.own, "${part}DecayType", true) { e.decay = 0.0; e.sustain = 1.0 } else { e.sustain = 0.0 }
+    }
+    e
+}
+
+// The numbers are assumed to follow the list in the program: off, classic, then low, high, band and notch filters with 1, 2, 4, 6
+// and 8 poles each.
+priv fn MpcReader.filter(mut r: MpcReader) -> Option<Filter> {
+    let kind = mpc_number(r.own, "FilterType", 0.0, 0.0, 1000.0, mut r.lost).to_u64()
+    let place = mpc_number(r.own, "Cutoff", 1.0, 0.0, 1.0, mut r.lost)
+    let depth = mpc_number(r.own, "FilterEnvAmt", 0.0, -1.0, 1.0, mut r.lost)
+    let low = kind >= 1 && kind <= 6
+    if kind == 0 || (low && place >= 1.0) || (kind >= 7 && kind <= 11 && place == 0.0 && depth == 0.0) { return .None }
+    let shape: FilterKind = match kind {
+        1 | 3 => .Low2, 2 => .Low1, 4 => .Low4, 5 | 6 => .Low6
+        7 => .High1, 8 => .High2, 9 => .High4, 10 | 11 => .High6
+        12 => .Band1, 13 | 14 | 15 | 16 => .Band2, 17 => .Notch1, 18 | 19 | 20 | 21 => .Notch2
+        _ => { r.lost.add("special filters"); return .None }
+    }
+    r.estimated = true
+    let resonance = mpc_number(r.own, "Resonance", 0.0, 0.0, 1.0, mut r.lost)
+    .Some(Filter {
+        kind: shape, cutoff: 20.0 * std.f64.pow(1000.0, place), resonance: 24.0 * resonance
+        // All the way moves the cutoff over its whole range.
+        depth: depth * 1200.0 * std.f64.log2(1000.0), envelope: if depth == 0.0 { Envelope {} } else { r.envelope("Filter") }
+    })
+}
+
+// What cannot be played, in the words of a person.
+priv fn MpcReader.count_unused(mut r: MpcReader) {
+    let groups: [(str, [str; 5]); 6] = [
+        ("slow movements (LFO)", ["LfoPitch", "LfoCutoff", "LfoVolume", "LfoPan", ""])
+        ("strength moving the sound", ["VelocityToStart", "VelocityToFilter", "VelocityToFilterEnvelope", "VelocityToPitch", "VelocityToPan"])
+        ("strength moving envelopes", ["VelocityToFilterAttack", "VelocityToVolumeAttack", "", "", ""])
+        ("pads that stop named pads", ["MuteTarget1", "MuteTarget2", "MuteTarget3", "MuteTarget4", ""])
+        ("pads that play other pads", ["SimultTarget1", "SimultTarget2", "SimultTarget3", "SimultTarget4", ""])
+        ("sends to effects", ["Send1", "Send2", "Send3", "Send4", ""])
+    ]
+    for (what, names) in groups {
+        let used = false
+        for name in names { if !name.is_empty() && mpc_number(r.own, name, 0.0, -1.0e9, 1.0e9, mut r.lost) != 0.0 { used = true } }
+        if used { r.lost.add(what) }
+    }
+    if mpc_on(r.own, "WarpEnable", false) { r.lost.add("stretching to the tempo") }
+}
+
+// Where a recording is in the selection: best in the folder of the program's own recordings, then anywhere below the program.
+priv fn MpcReader.find(r: MpcReader, path: str, files: [str], name: str) -> Option<str> {
+    let home = std.text.lower(folder_part(path))
+    let own = "$home${mpc_stem(file_name(path)).replace(".xpm", "")}_[programdata]/"
+    let full = std.text.lower(name)
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for k in r.audio.lookup(mpc_stem(name)) ?? [] {
+        let low = std.text.lower(files[k])
+        let score: u64 = 1 + if low.starts_with(own) { 8 } else if folder_part(low) == home { 4 } else if low.starts_with(home) { 2 } else { 0 }
+        if file_name(low) == full { score = score * 2 + 1 } else { score *= 2 }
+        if score > most { most = score; best = .Some(k) }
+    }
+    if best is .Some(k) { .Some(files[k].clone()) } else { .None }
+}
+
+priv fn folder_part(path: str) -> str { path[0..path.len() - file_name(path).len()].clone() }
+
+priv fn MpcReader.recording(mut r: MpcReader, path: str, files: [str], layer: Map<str, str>) -> Option<u64> fails { Error } {
+    let name = ""
+    for key in ["SampleFile", "SampleName"] {
+        if !name.is_empty() { break }
+        // Some programs hold the whole path on the computer that made them.
+        name = file_name((layer.lookup(key) ?? "").replace("\\", "/")).trim().clone()
+    }
+    if name.is_empty() { return .None }
+    if name.len() > MAX_PATH { fail .Damaged }
+    let key = std.text.lower(name)
+    if r.known.lookup(key) is .Some(at) { return .Some(at) }
+    let there = r.find(path, files, name)
+    // For a missing one, a path that is in no selection.
+    let place = if there is .Some(x) { x.clone() } else { "${folder_part(path)}$name" }
+    let at = r.recordings.len()
+    r.recordings.push(Recording { name: file_name(place), source: .File { path: place } })
+    r.found.push(there.is_some())
+    r.known.insert(move key, at)
+    .Some(at)
+}
+
+// The end of a pad or key group.
+priv fn MpcReader.finish(mut r: MpcReader, path: str, files: [str]) fails { Error } {
+    let layers = std.mem.replace(mut r.layers, [])
+    let first = r.zones.len()
+    if mpc_on(r.own, "Mute", false) {
+        if layers.any({ l => !(l.lookup("SampleName") ?? "").is_empty() }) { r.lost.add(if r.drums { "muted pads" } else { "muted key groups" }) }
+        return
+    }
+    let low = mpc_number(r.own, "LowNote", 0.0, 0.0, 127.0, mut r.lost).to_u8()
+    let high = mpc_number(r.own, "HighNote", 127.0, 0.0, 127.0, mut r.lost).to_u8()
+    for layer in layers {
+        let soft = mpc_number(layer, "VelStart", 0.0, 0.0, 127.0, mut r.lost).to_u8()
+        let loud = mpc_number(layer, "VelEnd", 127.0, 0.0, 127.0, mut r.lost).to_u8()
+        let .Some(recording) = r.recording(path, files, layer)? else { continue }
+        if !mpc_on(layer, "Active", true) || mpc_on(layer, "Mute", false) { r.lost.add("layers that are off"); continue }
+        if soft > loud || (!r.drums && low > high) { r.lost.add("layers that nothing can play"); continue }
+        if r.zones.len() >= MAX_ZONES { fail .Limit }
+        let z = r.zone(layer, recording)
+        z.velocity_low = soft
+        z.velocity_high = loud
+        if !r.drums { z.key_low = low; z.key_high = high }
+        r.zones.push(z)
+    }
+    let count = r.zones.len() - first
+    if count == 0 { return }
+    r.count_unused()
+    // 0 takes turns, 1 goes by strength, 2 is by chance.
+    let play = if count == 1 { 1.0 } else { mpc_number(r.own, "ZonePlay", 1.0, 0.0, 100.0, mut r.lost) }
+    let by_chance = play == 2.0
+    if by_chance && r.drums { r.lost.add("layers by chance, which take turns instead") }
+    if play > 2.0 { r.lost.add("another order of layers") }
+    if r.drums {
+        let one = mpc_on(r.own, "Mono", false) || mpc_number(r.own, "Polyphony", 0.0, 0.0, 1000.0, mut r.lost) == 1.0
+        r.pads.push(MpcPad { number: r.number, first, count, cut: one, turns: play == 0.0 || by_chance })
+        return
+    }
+    for i in 0..count {
+        let place = i.to_f64()
+        if play == 0.0 { r.zones[first + i].round_length = count; r.zones[first + i].round_place = i }
+        if by_chance { r.zones[first + i].random_low = place / count.to_f64(); r.zones[first + i].random_high = (place + 1.0) / count.to_f64() }
+    }
+}
+
+priv fn MpcReader.zone(mut r: MpcReader, layer: Map<str, str>, recording: u64) -> Zone {
+    let gain = mpc_number(r.program, "Volume", MPC_UNITY, 0.0, 16.0, mut r.lost) / MPC_UNITY
+    gain *= mpc_number(r.own, "Volume", MPC_UNITY, 0.0, 16.0, mut r.lost) / MPC_UNITY * mpc_number(layer, "Volume", 1.0, 0.0, 16.0, mut r.lost)
+    let pan = 0.0
+    let tune = 0.0
+    for from in [r.program.clone(), r.own.clone(), layer.clone()] {
+        // 0 is left, 1 is right.
+        pan += 2.0 * mpc_number(from, "Pan", 0.5, 0.0, 1.0, mut r.lost) - 1.0
+        tune += 100.0 * mpc_number(from, "TuneCoarse", 0.0, -120.0, 120.0, mut r.lost) + mpc_number(from, "TuneFine", 0.0, -100.0, 100.0, mut r.lost)
+        if mpc_number(from, "Pitch", 0.0, -1.0e9, 1.0e9, mut r.lost) != 0.0 { r.lost.add("the extra setting Pitch") }
+    }
+    if !r.drums { tune += 100.0 * mpc_number(r.program, "KeygroupMasterTranspose", 0.0, -120.0, 120.0, mut r.lost) }
+    let start = mpc_frames(layer, "SampleStart", mut r.lost)
+    let end = mpc_frames(layer, "SampleEnd", mut r.lost)
+    // A pad that plays a part keeps its places here; a number below 128 means a mark inside the recording instead.
+    let slice = mpc_number(layer, "SliceIndex", 128.0, 0.0, 1.0e6, mut r.lost)
+    if end <= start {
+        start = mpc_frames(layer, "SliceStart", mut r.lost)
+        end = mpc_frames(layer, "SliceEnd", mut r.lost)
+        if slice < 128.0 && end <= start { r.lost.add("slices marked inside a recording") }
+    }
+    if end <= start { start = 0; end = 0 }
+    let z = Zone { recording, gain: limit(gain, 0.0, 1000.0), pan: limit(pan, -1.0, 1.0), tune: limit(tune, -12_000.0, 12_000.0), start, end: if end > start { .Some(end) } else { .None } }
+    if mpc_number(layer, "Offset", 0.0, -1.0e9, 1.0e9, mut r.lost) != 0.0 { r.lost.add("a later or earlier start of a layer") }
+    z.reversed = mpc_number(layer, "Direction", 0.0, 0.0, 100.0, mut r.lost) == 1.0
+    z.amp = r.envelope("Volume")
+    z.filter = r.filter()
+    z.velocity_depth = mpc_number(r.own, "VelocitySensitivity", 1.0, 0.0, 1.0, mut r.lost)
+    let group = mpc_number(r.own, "MuteGroup", 0.0, 0.0, 1000.0, mut r.lost).to_i64()
+    z.group = group
+    z.stopped_by = group
+    // `TriggerMode` came later; its 0 is assumed to be One Shot.
+    let shot = mpc_on(r.own, "OneShot", r.own.contains("TriggerMode") && mpc_number(r.own, "TriggerMode", 0.0, 0.0, 100.0, mut r.lost) == 0.0)
+    let looped = mpc_number(layer, "SliceLoop", 0.0, 0.0, 100.0, mut r.lost)
+    let whole = mpc_on(layer, "Loop", false)
+    if looped > 1.0 { r.lost.add("loops that turn round") }
+    if shot { z.loop_kind = .OneShot }
+    if (looped > 0.0 || whole) && !shot {
+        let from = mpc_frames(layer, if looped > 0.0 { "SliceLoopStart" } else { "LoopStart" }, mut r.lost)
+        let to = if looped > 0.0 { end } else { mpc_frames(layer, "LoopEnd", mut r.lost) }
+        if end > 0 { to = std.num.min(to, end) }
+        if to > from && from >= start {
+            z.loop_kind = .Always
+            z.loop_start = .Some(from)
+            z.loop_end = .Some(to)
+        } else { r.lost.add("loops without a length") }
+    }
+    if r.drums {
+        if z.loop_kind == .Always { r.lost.add("loops") } else if !shot { r.lost.add("pads that stop when let go") }
+        if z.amp.attack > 0.0 || z.amp.hold > 0.0 { r.lost.add("attack and hold of pads") }
+        return z
+    }
+    // One more than the key; 0 is none.
+    let root = mpc_number(layer, "RootNote", 0.0, 0.0, 128.0, mut r.lost)
+    if root == 0.0 { r.estimated = true; r.lost.add("root keys, which the file does not name: middle C is used") }
+    z.root = if root == 0.0 { 60.0 } else { root - 1.0 }
+    z.key_track = if mpc_on(layer, "KeyTrack", true) { 100.0 } else { 0.0 }
+    z
+}
+
+priv fn mpc_read(path: str, s: str, files: [str]) -> MpcProgram fails { Error } {
+    if s.len() > MAX_TEXT || path.len() > MAX_PATH { fail .Limit }
+    let r = MpcReader {}
+    for k in 0..files.len() {
+        let name = std.text.lower(file_name(files[k]))
+        if !has_audio_ending(name) { continue }
+        let places = r.audio.lookup(mpc_stem(name)) ?? []
+        places.push(k)
+        r.audio.insert(mpc_stem(name), move places)
+    }
+    let stack: Vec<str> = []
+    let layer: Map<str, str> = Map.new<str, str>()
+    let seen = false
+    let begun = false
+    // Where the text of the element that was opened last begins.
+    let open: Option<u64> = .None
+    let at: u64 = if s.starts_with("\u{FEFF}") { 3 } else { 0 }
+    while at < s.len() {
+        if s.byte(at) != 60 {
+            if stack.is_empty() { ds_space(s, mut at); if at < s.len() && s.byte(at) != 60 { fail .Damaged } } else { at += 1 }
+            continue
+        }
+        if s.matches_at(at, "<!") || s.matches_at(at, "<?") {
+            let stop = if s.matches_at(at, "<?") { "?>" } else if s.matches_at(at, "<!--") { "-->" } else { ">" }
+            at += 2
+            while at < s.len() && !s.matches_at(at, stop) { at += 1 }
+            if at >= s.len() { fail .Truncated }
+            at += stop.len()
+            continue
+        }
+        let before = at
+        at += 1
+        let tag = ds_tag(s, mut at)?
+        if tag.close {
+            if stack.try_pop() != .Some(tag.name.clone()) { fail .Damaged }
+            let parent = if stack.is_empty() { "" } else { stack[stack.len() - 1].clone() }
+            if open is .Some(from) && (parent == "Layer" || parent == "Instrument" || parent == "Program") {
+                let value = mpc_text(s[from..before])
+                if parent == "Layer" { layer.insert(tag.name.clone(), move value) }
+                else if parent == "Instrument" { r.own.insert(tag.name.clone(), move value) }
+                else { r.program.insert(tag.name.clone(), move value) }
+            }
+            open = .None
+            if tag.name == "Layer" && stack.contains("Instrument") { r.layers.push(std.mem.replace(mut layer, Map.new<str, str>())) }
+            if tag.name == "Instrument" { r.finish(path, files)? }
+            continue
+        }
+        if stack.len() >= 64 { fail .Limit }
+        if stack.is_empty() {
+            if seen || tag.name != "MPCVObject" { fail .Damaged }
+            seen = true
+        }
+        if tag.name == "Program" {
+            if begun { fail .Damaged }
+            begun = true
+            let kind = std.text.lower(tag.attrs.lookup("type") ?? "")
+            if kind != "drum" && kind != "keygroup" { fail .Empty }
+            r.drums = kind == "drum"
+        } else if tag.name == "Instrument" {
+            if !begun || stack.contains("Instrument") { fail .Damaged }
+            let n = number(tag.attrs.lookup("number") ?? "") ?? 0.0
+            if !(n >= 1.0 && n <= MPC_PADS.to_f64()) || std.f64.floor(n) != n { fail .Damaged }
+            r.number = n.to_u64() - 1
+            r.own = Map.new<str, str>()
+            r.layers.clear()
+            if r.pads.any({ p => p.number == n.to_u64() - 1 }) { fail .Damaged }
+        } else if tag.name == "Layer" { layer = Map.new<str, str>() }
+        open = if tag.empty { .None } else { .Some(at) }
+        if !tag.empty { stack.push(tag.name.clone()) }
+    }
+    if !stack.is_empty() { fail .Truncated }
+    if !seen { fail .Damaged }
+    if r.zones.is_empty() { fail .Empty }
+    r.pads.sort_by { a, b => a.number.cmp(b.number) }
+    let title = r.program.lookup("ProgramName") ?? ""
+    if title.is_empty() { title = file_name(path).replace(".xpm", "").replace(".XPM", "") }
+    MpcProgram {
+        name: title, drums: r.drums, instrument: Instrument { zones: move r.zones, recordings: move r.recordings, choices: Choices { whole: true } }
+        pads: move r.pads, left_out: r.lost.list(), found: move r.found, estimated: r.estimated
+    }
+}

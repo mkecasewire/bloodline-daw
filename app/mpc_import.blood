@@ -1,0 +1,283 @@
+/// Programs of the MPC: a preview of what comes in, and the pads on drum machines. Key groups go the way of SFZ instruments.
+namespace app
+
+priv const MPC_W: f64 = 640.0
+priv const MPC_ROW: f64 = 20.0
+priv const MPC_ROWS: f64 = 14.0
+// The level of our pads that nobody has touched.
+priv const MPC_LEVEL: f64 = 0.7
+
+/// What the controls of the preview ask for.
+@derive(Copy, Eq)
+pub enum MpcMsg {
+    /// Whether the pads after the first bank come in as well.
+    Banks { on: bool }
+    Page { page: u64 }
+    Import
+    /// Back to the list of programs.
+    Back
+}
+
+/// A program that was read but not imported.
+pub struct MpcPreview {
+    priv program: multisample.MpcProgram
+    priv banks: bool = false
+    priv page: u64 = 0
+}
+
+// Shows the preview if this sound of the open files is an MPC program: whether it could be read, or none for another kind.
+priv fn preview_mpc(mut m: Model, index: u64) -> Option<bool> {
+    let .Some(set) = m.sampled.set else { return .None }
+    if index >= set.sounds.len() || !(set.file is .Sfz { .. }) { return .None }
+    let read = if set.file is .Sfz { texts } {
+        let at = set.sounds[index].1
+        if !multisample.is_mpc(texts[at].path) { return .None }
+        multisample.read_mpc(texts[at].path, texts[at].text, [t.path.clone() for t in texts])
+    } else { return .None }
+    let name = set.sounds[index].0.clone()
+    match move read {
+        .Ok(program) => {
+            m.sampled.mpc = .Some(MpcPreview { program })
+            m.notice = ""
+            .Some(true)
+        }
+        .Err(e) => {
+            m.notice = "$name was not opened. ${mpc_reason(e)}"
+            .Some(false)
+        }
+    }
+}
+
+priv fn mpc_reason(e: multisample.Error) -> str {
+    match e {
+        .Damaged => "It is damaged, or not a drum or key group program of the MPC."
+        .Empty => "It has no pads or key groups with recordings."
+        _ => e.reason()
+    }
+}
+
+// What the import takes.
+priv fn MpcPreview.wanted(x: MpcPreview) -> multisample.MpcProgram {
+    if !x.program.drums || x.banks { x.program.clone() } else { x.program.first_bank() }
+}
+
+priv fn mpc_command(mut m: Model, msg: MpcMsg) {
+    let .Some(x) = std.mem.replace(mut m.sampled.mpc, .None) else { return }
+    match msg {
+        .Banks { on } => { x.banks = on; x.page = 0 }
+        .Page { page } => x.page = page
+        .Back => return
+        .Import => {
+            let p = x.wanted()
+            let count = p.instrument.recordings.len()
+            if !p.found.contains(true) { m.notice = "None of the recordings of ${p.name} are in the selection. Drop the folder that holds the program and its recordings." }
+            else if m.taking() { m.notice = stop_first("add an instrument") }
+            else if p.instrument.zones.len() > multisample.MAX_STORED || count > multisample.MAX_RECORDINGS {
+                m.notice = "This program has ${p.instrument.zones.len()} layers and $count recordings. At most ${multisample.MAX_STORED} and ${multisample.MAX_RECORDINGS} can be loaded."
+            } else {
+                let loaded = multisample.Loaded { instrument: p.instrument.clone(), left_out: p.left_out.clone() }
+                m.sampled.loading = .Some(Loading { name: p.name.clone(), sounds: [LoadingSound { name: p.name.clone(), loaded }], mpc: if p.drums { .Some(p) } else { .None } })
+                m.notice = ""
+                m.ask(LOAD_SAMPLED, 0.0)
+                return
+            }
+        }
+    }
+    m.sampled.mpc = .Some(x)
+}
+
+// Putting it on tracks
+
+// Puts each bank of a drum program on a drum machine: the first on the track whose instrument is open or on a new one, the
+// others on tracks of their own. One undo step.
+priv fn add_mpc_drums(mut m: Model, name: str, p: multisample.MpcProgram, ids: [u32], about: [f64]) -> bool {
+    if ids.view_of().all({ id => id == 0 }) { m.notice = "None of the recordings of $name were found."; return false }
+    let missing = [ids[i] for i in 0..ids.len() if ids[i] == 0].len()
+    let old = sampled_track(m)
+    let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
+    m.song.begin()
+    let done: Vec<u32> = []
+    for bank in 0..multisample.MPC_PADS / multisample.MPC_BANK {
+        let pads = [pad for pad in p.pads if pad.number / multisample.MPC_BANK == bank]
+        if pads.is_empty() { continue }
+        let title = if bank == 0 { name.clone() } else { "$name ${mpc_letter(bank)}" }
+        let into = if done.is_empty() { old } else { .None }
+        let track = into ?? m.song.add_track(title) ?? 0
+        if !mpc_drums(mut m, track, p, pads, ids, about) {
+            m.song.cancel()
+            m.notice = "There is no room for this instrument in the project."
+            return false
+        }
+        if into is .Some(t) && plain { name_after(mut m, t, title) }
+        done.push(track)
+    }
+    m.song.commit()
+    m.menu = .None
+    m.notice = if missing == 0 { "" } else {
+        let first = [p.instrument.recordings[i].name.clone() for i in 0..ids.len() if ids[i] == 0][0]
+        "${if missing == 1 { "1 recording was" } else { "$missing recordings were" }} not found. The pads that need them are silent. Missing: $first."
+    }
+    if old.is_none() { m.heights.remove(done[0]); choose_track(mut m, done[0]) }
+    open_instrument(mut m, done[0])
+    if old.is_none() && m.song.project().tracks.find_index({ t => t.id == done[0] }) is .Some(row) { m.reveal_row(row) }
+    true
+}
+
+priv fn mpc_letter(bank: u64) -> str { ["A", "B", "C", "D", "E", "F", "G", "H"][std.num.min(bank, 7)].clone() }
+
+priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [multisample.MpcPad], ids: [u32], about: [f64]) -> bool {
+    let device = m.song.set_instrument(track, catalog.DRUMS) ?? return false
+    let groups = mpc_groups(p, pads)
+    // A pad that the program does not use is silent.
+    for k in 0..catalog.DRUM_PADS { if !m.song.set_device_param(device, k * catalog.PAD_PARAMS, catalog.PAD_SAMPLE.to_f64()) { return false } }
+    for pad in pads {
+        let k = (pad.number % multisample.MPC_BANK).to_u32()
+        let steps = p.steps(pad)
+        let .Some(main) = steps.view_of().find({ i => i != multisample.NO_ZONE }) else { continue }
+        let z: view multisample.Zone = p.instrument.zones[main]
+        for i in 0..steps.len() {
+            if steps[i] == multisample.NO_ZONE { continue }
+            let id = ids[p.instrument.zones[steps[i]].recording]
+            if !m.song.set_device_sample(device, k * catalog.PAD_LAYERS + i.to_u32(), id) { return false }
+        }
+        let at = z.recording
+        let (start, length) = if m.song.sample(ids[at]) is .Some(s) {
+            // The places in the file count frames of its own rate.
+            let frames = std.f64.max(1.0, s.seconds() * (if about[3 * at] > 0.0 { about[3 * at] } else { s.rate }))
+            let from = z.start.to_f64() / frames
+            if from >= 1.0 { from = 0.0 }
+            let to = if z.end is .Some(e) { std.f64.min(1.0, e.to_f64() / frames) } else { 1.0 }
+            (from, to - from)
+        } else { (0.0, 1.0) }
+        let group = groups.find_index({ g => g == z.group })
+        let values = [
+            catalog.PAD_SAMPLE.to_f64(), z.tune / 100.0, start, length
+            // Our pads have no sustain: the longest decay is the closest to none.
+            if z.amp.sustain < 0.01 { z.amp.decay } else { 8.0 }
+            z.pan, MPC_LEVEL * z.gain, if z.filter is .Some(f) && mpc_low(f.kind) { f.cutoff } else { 20000.0 }
+            z.velocity_depth, if group is .Some(g) { (g + 1).to_f64() } else { 0.0 }, if pad.cut { 1.0 } else { 0.0 }
+            steps.len().to_f64(), if pad.turns { 1.0 } else { 0.0 }
+        ]
+        for i in 0..values.len() {
+            let .Some(range) = catalog.param(catalog.DRUMS, i.to_u32()) else { return false }
+            if !m.song.set_device_param(device, k * catalog.PAD_PARAMS + i.to_u32(), std.f64.clamp(values[i], range.min, range.max)) { return false }
+        }
+    }
+    true
+}
+
+priv fn mpc_low(kind: multisample.FilterKind) -> bool { kind == .Low1 || kind == .Low2 || kind == .Low4 || kind == .Low6 }
+
+// The choke groups of a bank in order. The drum machine has sixteen, and the MPC more.
+priv fn mpc_groups(p: multisample.MpcProgram, pads: [multisample.MpcPad]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for pad in pads {
+        let g = p.instrument.zones[pad.first].group
+        if g != 0 && !out.contains(g) { out.push(g) }
+    }
+    out
+}
+
+// The preview
+
+priv const MPC_COMES: str = "Comes in"
+priv const MPC_LEFT: str = "Left out"
+
+// The lines of the preview: what each is about, and its text.
+priv fn mpc_lines(x: MpcPreview) -> Vec<(str, str)> {
+    let p = x.wanted()
+    let out: Vec<(str, str)> = []
+    let sounds = "${counted(p.instrument.recordings.len(), "recording")}"
+    if !p.drums {
+        out.push((MPC_COMES, "${counted(p.instrument.zones.len(), "zone")} with $sounds, as an instrument in the Sampler"))
+        out.push((MPC_COMES, "Keys, strength, tuning, level, pan, envelopes, filter, loops, start and end"))
+    } else {
+        let banks: Vec<u64> = []
+        for pad in p.pads { let b = pad.number / multisample.MPC_BANK; if !banks.contains(b) { banks.push(b) } }
+        out.push((MPC_COMES, "${counted(p.pads.len(), "pad")} with $sounds, on ${counted(banks.len(), "drum machine")}"))
+        out.push((MPC_COMES, "Tuning, level, pan, decay, low pass, start and end, layers and choke groups"))
+        mpc_losses(p, mut out)
+    }
+    let other = x.program.pads.len() - p.pads.len()
+    if other > 0 { out.push((MPC_LEFT, "${counted(other, "pad")} of the other banks")) }
+    for i in 0..p.found.len() { if !p.found[i] { out.push(("Missing", p.instrument.recordings[i].name.clone())) } }
+    if p.estimated { out.push(("About", "Times and filter frequencies are estimates: the file has no units for them")) }
+    for l in p.left_out { out.push((MPC_LEFT, if l.uses > 1 { "${l.name}, ${l.uses} times" } else { l.name.clone() })) }
+    out
+}
+
+// What the drum machine cannot do, with the number of pads.
+priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
+    let together: u64 = 0
+    let uneven: u64 = 0
+    let shapes: u64 = 0
+    let backwards: u64 = 0
+    let filters: u64 = 0
+    let bent: u64 = 0
+    let loud: u64 = 0
+    for pad in p.pads {
+        let steps = p.steps(pad)
+        let all = pad.first..pad.first + pad.count
+        if all.any({ i => !steps.contains(i) }) { together += 1 }
+        let z: view multisample.Zone = p.instrument.zones[pad.first]
+        for i in all {
+            let y: view multisample.Zone = p.instrument.zones[i]
+            if y.tune != z.tune || y.gain != z.gain || y.pan != z.pan || y.start != z.start || y.end != z.end { uneven += 1; break }
+        }
+        if z.amp.sustain >= 0.01 && z.amp.sustain < 1.0 { shapes += 1 }
+        if all.any({ i => p.instrument.zones[i].reversed }) { backwards += 1 }
+        if z.filter is .Some(f) && (!mpc_low(f.kind) || f.depth != 0.0 || f.resonance > 0.0) { filters += 1 }
+        if z.tune.abs() > 2400.0 { bent += 1 }
+        if z.gain * MPC_LEVEL > 1.0 { loud += 1 }
+    }
+    for (count, what) in [
+        (together, "layers that sound together or are too many"), (uneven, "a tuning, level, pan, start and end of each layer: all have those of the first")
+        (shapes, "the sustain level of the envelope"), (backwards, "playing backwards"), (filters, "filters other than a plain low pass")
+        (bent, "tuning beyond two octaves"), (loud, "level beyond the loudest here")
+    ] { if count > 0 { out.push((MPC_LEFT, "Of ${counted(count, "pad")}: $what")) } }
+}
+
+priv fn mpc_msg(msg: MpcMsg) -> Msg { Msg.Sampled { msg: .Mpc { msg } } }
+
+priv fn draw_mpc(mut v: ui.View<Msg>, m: Model, x: MpcPreview) {
+    let small = ui.Font.sized(11.0, 0)
+    let lines = mpc_lines(x)
+    let banked = x.program.drums && x.program.pads.any({ p => p.number >= multisample.MPC_BANK })
+    let extra = if banked { 32.0 } else { 0.0 }
+    let size = std.f64.clamp(std.f64.floor((m.h - 180.0 - extra) / MPC_ROW), 1.0, MPC_ROWS).to_u64()
+    let pages = std.num.max(1, rows_of(lines.len(), size))
+    let page = std.num.min(x.page, pages - 1)
+    let w = std.f64.min(MPC_W, m.w - 20.0)
+    let h = 112.0 + extra + std.num.min(size, lines.len()).to_f64() * MPC_ROW
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("head", ui.Box { h: px(58.0) }) { mut v =>
+            write(mut v, "Import “${x.program.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            let place = if sampled_track(m) is .Some(id) && m.song.track(id) is .Some(t) { "It becomes the instrument of “${t.name}”." } else { "It gets a track of its own." }
+            write(mut v, "${if x.program.drums { "MPC drum program." } else { "MPC key groups." }} $place", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+        }
+        v.stack("lines", ui.Box { h: px(std.num.min(size, lines.len()).to_f64() * MPC_ROW + 10.0) }) { mut v =>
+            for i in page * size..std.num.min(lines.len(), (page + 1) * size) {
+                let y = (i - page * size).to_f64() * MPC_ROW
+                write(mut v, lines[i].0, 16.0, y, 62.0, 16.0, if lines[i].0 == "Missing" { RED } else { DIM_TEXT }, small)
+                write(mut v, lines[i].1, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+        }
+        if banked {
+            v.row("banks", ui.Box { h: px(extra), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                v.stack("label", ui.Box { w: px(230.0), h: px(16.0) }) { mut v => write(mut v, "Other banks, each on a track of its own", 0.0, 0.0, 230.0, 16.0, TEXT, small) }
+                button(mut v, "all", if x.banks { "On" } else { "Off" }, if x.banks { .On } else { .Plain }, 44.0, 23.0, false, mpc_msg(.Banks { on: !x.banks }))
+                v.describe(0, "Other banks, each on a track of its own: ${if x.banks { "on" } else { "off" }}")
+            }
+        }
+        v.row("foot", ui.Box { h: px(44.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            if m.sampled.set is .Some(set) && set.sounds.len() > 1 { button(mut v, "back", "Other programs", .Plain, 104.0, 24.0, false, mpc_msg(.Back)) }
+            if pages > 1 {
+                button(mut v, "prev", "Earlier", if page > 0 { .Plain } else { .Off }, 56.0, 24.0, false, mpc_msg(.Page { page: std.u64.saturating_sub(page, 1) }))
+                button(mut v, "next", "More", if page + 1 < pages { .Plain } else { .Off }, 50.0, 24.0, false, mpc_msg(.Page { page: std.num.min(page + 1, pages - 1) }))
+            }
+            v.space()
+            button(mut v, "cancel", "Cancel", .Plain, 62.0, 24.0, false, Msg.Escape)
+            button(mut v, "import", "Import", .On, 70.0, 24.0, false, mpc_msg(.Import))
+        }
+    }
+}

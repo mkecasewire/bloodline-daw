@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine with their choke groups,
+  and key groups become an instrument in the Sampler. Read more in [MPC programs](soundfonts.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

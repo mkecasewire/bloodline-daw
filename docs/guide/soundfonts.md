@@ -1,4 +1,4 @@
-# SF2, SF3, SFZ and Decent Sampler instruments
+# SF2, SF3, SFZ, Decent Sampler and MPC instruments
 
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Instruments](instruments.md)
 
@@ -33,6 +33,21 @@ Choose a sound to load only its recordings. **Edit zones…** shows which keys p
 Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
 A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
 they have a matching control. The instrument panel names settings that could not be used.
+
+## MPC programs
+
+Many sample packs come with programs for the MPC, files that end in `.xpm`. Drop the **folder** of the pack, or a ZIP of it, so that the
+recordings are found; capitals in their names do not matter. If there are several programs, choose one.
+
+A preview first says what comes in, what is left out and which recordings are missing. Nothing changes until you click
+**Import**, and one undo takes it back.
+
+- **Drum programs:** the first 16 pads go on a drum machine with their tuning, level, pan, low pass, start and end, layers and choke
+  groups. Turn on **Other banks** to get the other pads as well, with a track for each 16.
+- **Key groups** become an instrument in the Sampler, with their keys, layers, envelopes, filter and loops.
+
+A pad holds one tuning and level for all its layers and plays one layer at a time. Envelope times and filter frequencies are estimates, because
+the file gives no units for them, so listen and adjust. Only programs saved as XML can be read.
 
 ## Make one from your own recordings
 

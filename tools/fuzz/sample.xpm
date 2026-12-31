@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MPCVObject>
+<Version><File_Version>2.1</File_Version></Version>
+<Program type="Drum">
+<ProgramName>Invented kit</ProgramName><Volume>0.707946</Volume><Pan>0.500000</Pan><KeygroupMasterTranspose>0</KeygroupMasterTranspose>
+<Instruments>
+<Instrument number="1">
+<Volume>0.8</Volume><Pan>0.5</Pan><Mono>True</Mono><OneShot>True</OneShot><LowNote>0</LowNote><HighNote>59</HighNote><ZonePlay>1</ZonePlay>
+<Layers>
+<Layer number="1"><Active>True</Active><Volume>1.0</Volume><VelStart>0</VelStart><VelEnd>80</VelEnd><SampleName>Kick</SampleName><SliceIndex>129</SliceIndex><SliceStart>10</SliceStart><SliceEnd>4000</SliceEnd><RootNote>49</RootNote></Layer>
+<Layer number="2"><VelStart>81</VelStart><VelEnd>127</VelEnd><SampleName>Kick hard</SampleName></Layer>
+</Layers>
+</Instrument>
+<Instrument number="3">
+<MuteGroup>1</MuteGroup><TuneCoarse>-2</TuneCoarse><TuneFine>25</TuneFine><OneShot>True</OneShot><FilterType>3</FilterType><Cutoff>0.7</Cutoff><Resonance>0.2</Resonance><FilterEnvAmt>0.3</FilterEnvAmt><FilterDecay>0.4</FilterDecay>
+<Layers>
+<Layer number="1"><SampleName>HAT</SampleName><SampleFile>HAT.WAV</SampleFile></Layer>
+</Layers>
+</Instrument>
+<Instrument number="4">
+<MuteGroup>1</MuteGroup><OneShot>False</OneShot><ZonePlay>0</ZonePlay><VolumeADEnvelope>True</VolumeADEnvelope><VolumeDecayType>False</VolumeDecayType><VolumeDecay>0.5</VolumeDecay><LfoPitch>0.1</LfoPitch>
+<Layers>
+<Layer number="1"><SampleName>Hat</SampleName><Direction>1</Direction></Layer>
+<Layer number="2"><SampleName>Kick</SampleName><SliceEnd>3000</SliceEnd><SliceLoop>1</SliceLoop><SliceLoopStart>500</SliceLoopStart></Layer>
+</Layers>
+</Instrument>
+<Instrument number="17">
+<OneShot>True</OneShot>
+<Layers>
+<Layer number="1"><SampleName>Bell</SampleName></Layer>
+</Layers>
+</Instrument>
+</Instruments>
+</Program>
+</MPCVObject>

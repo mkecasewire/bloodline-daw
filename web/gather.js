@@ -22,11 +22,16 @@ const NAMES = [
   ['tracker', /\.(xm|it|s3m)$/i],
   ['live', /\.als$/i],
   ['renoise', /\.xrns$/i],
+  // Pictures of X11 have the same ending; the app says so when it reads one.
+  ['program', /\.xpm$/i],
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
   ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
 ]
+
+/** Whether a file is called like a program of the MPC. */
+export const isProgram = ({ name }) => /\.xpm$/i.test(name)
 
 // Files that systems add by themselves. `Icon\r` is a Mac folder's own picture.
 export const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i

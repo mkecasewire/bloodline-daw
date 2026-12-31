@@ -1,6 +1,7 @@
-// SF2, SF3, SFZ and Decent Sampler instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
+// SF2, SF3, SFZ, Decent Sampler and MPC instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
 // the chosen sound plays. A file can be hundreds of megabytes, so nothing else is taken into memory.
 import { sameAudio } from './exchange.js'
+import { AUDIO_NAME, isProgram } from './gather.js'
 import { unzip } from './reaper.js'
 import { breathe } from './wasm.js'
 
@@ -9,18 +10,20 @@ const MB = 1024 * 1024
 export const MAX_AUDIO = 512 * MB
 const MAX_TABLES = 64 * MB
 const MAX_TEXT = 16 * MB
+// A pack holds many MPC programs, of up to a megabyte each.
+const MAX_PROGRAMS = 64 * MB
 const MAX_CHUNKS = 1000
 const MIN_RATE = 8000
 // The app takes no recording under a millisecond, but the loop of a synthetic sound can be shorter.
 const MIN_SECONDS = 0.002
-const TEXTS = /\.(dspreset|sfz|sfzi|sfzh|inc|h|txt)$/i
+const TEXTS = /\.(dspreset|sfz|sfzi|sfzh|inc|h|txt|xpm)$/i
 
 const EARLY = 'The file ends too early. It may not have been copied completely.'
 
 const path = (file) => (file.webkitRelativePath || file.name).replaceAll('\\', '/')
 const key = (name) => name.normalize('NFC').toLowerCase()
 const isSf2 = (file) => /\.sf[23]$/i.test(file.name)
-const isPreset = (file) => /\.(sfz|dspreset)$/i.test(file.name)
+const isPreset = (file) => /\.(sfz|dspreset)$/i.test(file.name) || isProgram(file)
 
 /** Whether these files hold an instrument. A REAPER project among them goes first. */
 export const holdsInstrument = (files) =>
@@ -190,9 +193,11 @@ export async function readInstrument(files) {
   if (files.some(isPreset)) {
     const texts = []
     let total = 0
+    const programs = files.some(isProgram)
+    const most = programs ? MAX_PROGRAMS : MAX_TEXT
     for (const file of files.filter((x) => TEXTS.test(x.name))) {
       total += file.size
-      if (total > MAX_TEXT) throw Error('The text files of this instrument are larger than 16 MB.')
+      if (total > most) throw Error(programs ? 'These MPC programs are larger than 64 MB together. Choose a folder with fewer of them.' : 'The text files of this instrument are larger than 16 MB.')
       const bytes = await file.arrayBuffer()
       let text
       try {
@@ -200,14 +205,16 @@ export async function readInstrument(files) {
       } catch {
         text = new TextDecoder('windows-1252').decode(bytes)
       }
-      texts.push({ path: path(file).normalize('NFC'), text })
+      texts.push({ path: path(file).normalize('NFC'), text: isProgram(file) ? text.normalize('NFC') : text })
     }
+    // A program names its recordings without their folder, so the app looks for them in the selection.
+    if (programs) for (const file of files) if (AUDIO_NAME.test(file.name)) texts.push({ path: path(file).normalize('NFC'), text: '' })
     const name = files.find(isPreset)
     const folder = path(name).split('/').at(-2)
     const data = new TextEncoder().encode(JSON.stringify(texts))
     return { name: folder ?? name.name, kind: 1, data, frames: 0, source: { files: new Map(files.map((x) => [key(path(x)), x])) } }
   }
-  if (!banks.length) throw Error('There is no SF2, SF3, SFZ or Decent Sampler instrument in this selection.')
+  if (!banks.length) throw Error('There is no SF2, SF3, SFZ, Decent Sampler or MPC instrument in this selection.')
   if (banks.length > 1) throw Error('Choose one SF2 file or SF3 file at a time.')
   const [file] = banks
   const { tables, frames, at, end, fine } = await readSf2(file)

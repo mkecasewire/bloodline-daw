@@ -360,3 +360,23 @@ pub fn read_tracker(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Reads an MPC program and what its pads play. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_mpc")
+pub fn read_mpc(data: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(data) catch { std.Malformed { .. } => std.text.from_windows_1252(data) }
+    let .Ok(p) = multisample.read_mpc("Kit/Kit.xpm", text, ["Kit/kick.WAV", "Kit/Kit_[ProgramData]/Hat.wav"]) else { return 2 }
+    let zones = p.instrument.zones.len()
+    if zones == 0 || p.found.len() != p.instrument.recordings.len() || p.drums == p.pads.is_empty() { return BAD_OUTPUT }
+    let words = multisample.choice_words(p.instrument.choices)
+    for z in p.instrument.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    if !multisample.valid_zones(words, p.instrument.recordings.len()) { return BAD_OUTPUT + 1 }
+    for pad in p.pads {
+        if pad.number >= multisample.MPC_PADS || pad.count == 0 || pad.first + pad.count > zones { return BAD_OUTPUT + 2 }
+        let steps = p.steps(pad)
+        if steps.is_empty() || steps.len() > 8 || steps.any({ i => i != multisample.NO_ZONE && (i < pad.first || i >= pad.first + pad.count) }) { return BAD_OUTPUT + 3 }
+    }
+    let first = p.first_bank()
+    if first.instrument.zones.any({ z => z.recording >= first.found.len() }) { return BAD_OUTPUT + 4 }
+    0
+}

@@ -1,0 +1,85 @@
+namespace multisample
+
+priv const MPC_TAIL: str = "</Instruments></Program></MPCVObject>"
+
+priv fn mpc_file(kind: str, head: str, body: str) -> str {
+    "<?xml version='1.0' encoding='UTF-8'?>\n<MPCVObject><Version><File_Version>2.1</File_Version></Version>\n<Program type=\"$kind\"><ProgramName>Test &amp; Kit</ProgramName>$head<Instruments>$body$MPC_TAIL"
+}
+
+priv fn mpc_pad(number: u64, own: str, layers: [str]) -> str {
+    let all = ""
+    for i in 0..layers.len() { all.push("<Layer number=\"${i + 1}\">${layers[i]}</Layer>") }
+    "<Instrument number=\"$number\">$own<Layers>$all</Layers></Instrument>"
+}
+
+priv const MPC_FILES: [str; 5] = ["Pack/Kit.xpm", "Pack/Other/KICK.WAV", "Pack/Kit_[ProgramData]/Kick.wav", "Pack/Hat Closed.WAV", "Pack/hat open.aif"]
+
+test "a drum program gives its pads, choke groups, parts and layers" {
+    let body = mpc_pad(1, "<MuteGroup>0</MuteGroup><OneShot>True</OneShot><Mono>True</Mono>", [
+        "<SampleName>kick</SampleName><VelStart>0</VelStart><VelEnd>63</VelEnd><Volume>0.5</Volume><SliceIndex>129</SliceIndex><SliceStart>100</SliceStart><SliceEnd>900</SliceEnd>"
+        "<SampleName>snare</SampleName><VelStart>64</VelStart><VelEnd>127</VelEnd>", "<SampleName/>"
+    ])
+    body.push(mpc_pad(3, "<MuteGroup>5</MuteGroup><OneShot>True</OneShot><Pan>0.25</Pan><TuneCoarse>-2</TuneCoarse><TuneFine>50</TuneFine>", ["<SampleName>HAT CLOSED</SampleName><Active>True</Active>"]))
+    body.push(mpc_pad(17, "<MuteGroup>5</MuteGroup><OneShot>True</OneShot><LfoPitch>0.5</LfoPitch>", ["<SampleFile>C:\\Kits\\hat open.aif</SampleFile>"]))
+    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Drum", "<Volume>0.707946</Volume>", body), MPC_FILES) else { assert false; return }
+    assert p.name == "Test & Kit" && p.drums && p.pads.len() == 3 && p.instrument.zones.len() == 4
+    let paths = [if r.source is .File { path } { path.clone() } else { "" } for r in p.instrument.recordings]
+    assert paths == ["Pack/Kit_[ProgramData]/Kick.wav", "Pack/snare", "Pack/Hat Closed.WAV", "Pack/hat open.aif"]
+    assert p.found == [true, false, true, true]
+    let z = p.instrument.zones
+    assert z[0].start == 100 && z[0].end == .Some(900) && z[0].gain == 0.5 && z[1].end.is_none()
+    assert z[2].stopped_by == 5 && stops(z[3], z[2]) && !stops(z[0], z[2]) && z[2].pan == -0.5 && z[2].tune == -150.0
+    assert p.pads[0].cut && !p.pads[1].cut && p.pads[2].number == 16
+    assert p.steps(p.pads[0]) == [0, 1] && p.steps(p.pads[1]) == [2]
+    assert p.left_out.len() == 1 && p.left_out[0].name.contains("LFO")
+    let first = p.first_bank()
+    assert first.pads.len() == 2 && first.instrument.recordings.len() == 3 && first.found == [true, false, true]
+}
+
+test "layers of a pad are divided by strength, by turns, and by the loudest" {
+    let kick = "<SampleName>kick</SampleName>"
+    let hat = "<SampleName>hat closed</SampleName>"
+    let body = mpc_pad(1, "<ZonePlay>1</ZonePlay>", ["$kick<VelEnd>95</VelEnd>", "$hat<VelStart>96</VelStart>"])
+    body.push(mpc_pad(2, "<ZonePlay>0</ZonePlay>", [kick.clone(), hat.clone()]))
+    body.push(mpc_pad(3, "<ZonePlay>1</ZonePlay>", ["$kick<Volume>0.4</Volume>", hat]))
+    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Drum", "", body), MPC_FILES) else { assert false; return }
+    let uneven = p.steps(p.pads[0])
+    assert uneven == [0, 0, 0, 1]
+    assert p.pads[1].turns && p.steps(p.pads[1]) == [2, 3] && p.steps(p.pads[2]) == [5]
+}
+
+test "key groups become zones over the keys" {
+    let body = mpc_pad(1, "<LowNote>0</LowNote><HighNote>59</HighNote><VolumeSustain>0.5</VolumeSustain><FilterType>4</FilterType><Cutoff>0.5</Cutoff>",
+        ["<SampleName>kick</SampleName><RootNote>49</RootNote><KeyTrack>True</KeyTrack><SliceEnd>4000</SliceEnd><SliceLoop>1</SliceLoop><SliceLoopStart>1000</SliceLoopStart>"])
+    body.push(mpc_pad(2, "<LowNote>60</LowNote><HighNote>127</HighNote><ZonePlay>0</ZonePlay>", ["<SampleName>hat open</SampleName><RootNote>73</RootNote>", "<SampleName>gone</SampleName><RootNote>73</RootNote>"]))
+    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Keygroup", "<KeygroupMasterTranspose>12</KeygroupMasterTranspose>", body), MPC_FILES) else { assert false; return }
+    assert !p.drums && p.pads.is_empty() && p.instrument.zones.len() == 3 && p.found == [true, true, false] && p.estimated
+    let z = p.instrument.zones
+    // The file holds one more than the key.
+    assert z[0].root == 48.0 && z[0].tune == 1200.0 && z[0].amp.sustain == 0.5
+    assert z[0].loop_kind == .Always && z[0].loop_start == .Some(1000) && z[0].loop_end == .Some(4000)
+    assert z[0].filter is .Some(f) && f.kind == .Low4 && (f.cutoff - 632.5).abs() < 1.0
+    let low = choose(p.instrument, 48, 100, 0, 0.0)
+    assert low.count == 1 && low.hits[0].zone == 0 && low.hits[0].speed == 2.0
+    assert choose(p.instrument, 72, 100, 0, 0.0).hits[0].zone == 1 && choose(p.instrument, 72, 100, 1, 0.0).hits[0].zone == 2
+}
+
+test "damaged and other files are refused, and strange numbers do no harm" {
+    let layer = ["<SampleName>kick</SampleName>"]
+    let good = mpc_file("Drum", "", mpc_pad(1, "", layer))
+    assert read_mpc("a.xpm", good, []) is .Ok(p) && p.found == [false]
+    for end in 0..good.len() { assert read_mpc("a.xpm", good[0..end], []) is .Err(_) }
+    for bad in ["/* XPM */", "<a></a>", "<MPCVObject></MPCVObject>", mpc_file("Plugin", "", ""), mpc_file("Drum", "", mpc_pad(129, "", layer)), mpc_file("Drum", "", "${mpc_pad(1, "", layer)}${mpc_pad(1, "", layer)}")] {
+        assert read_mpc("a.xpm", bad, []) is .Err(_)
+    }
+    for x in ["nan", "-1e999", "1e999", "-5", "99999999999", "", "x"] {
+        let own = "<Volume>$x</Volume><Pan>$x</Pan><TuneCoarse>$x</TuneCoarse><MuteGroup>$x</MuteGroup><FilterType>$x</FilterType><Cutoff>$x</Cutoff><VolumeDecay>$x</VolumeDecay><HighNote>$x</HighNote><ZonePlay>$x</ZonePlay>"
+        let part = "<SampleName>kick</SampleName><SliceStart>$x</SliceStart><SliceEnd>$x</SliceEnd><RootNote>$x</RootNote><VelEnd>$x</VelEnd><SliceLoop>1</SliceLoop>"
+        for kind in ["Drum", "Keygroup"] {
+            let .Ok(p) = read_mpc("a.xpm", mpc_file(kind, "", mpc_pad(1, own, [part.clone()])), []) else { continue }
+            let words = choice_words(p.instrument.choices)
+            for z in p.instrument.zones { push_zone(mut words, z, 48000.0, .None) }
+            assert valid_zones(words, p.instrument.recordings.len())
+        }
+    }
+}
