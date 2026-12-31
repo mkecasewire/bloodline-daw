@@ -77,8 +77,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
             m.song.begin()
             if m.song.add_track("Synth") is .Some(id) && m.song.set_instrument(id, catalog.SYNTH).is_some() {
                 m.song.commit()
-                // An undone track may have had the same id.
-                m.heights.remove(id)
+                m.row_added(id)
                 choose_track(mut m, id)
             } else {
                 m.song.cancel()

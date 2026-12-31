@@ -126,8 +126,7 @@ priv fn place_clip_sound(mut m: Model) {
     for t in m.song.project().tracks {
         if !(t.instrument is .Some(d) && d.id == device) { continue }
         let id = t.id
-        // An undone track may have had the same id.
-        m.heights.remove(id)
+        m.row_added(id)
         show_instrument(mut m, id)
         if !m.live_play.on { m.use_keys(true) }
         break
@@ -238,7 +237,7 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
     }
     m.song.commit()
     let track = [t.id for t in m.song.project().tracks if t.instrument is .Some(d) && d.id == id][0]
-    if to == 0 { m.heights.remove(track) }
+    if to == 0 { m.row_added(track) }
     show_instrument(mut m, track)
     if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
     m.notice = "“${c.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."

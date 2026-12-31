@@ -1724,6 +1724,26 @@ test "a track dragged past others of another height ends under the pointer" {
     }
 }
 
+test "a new track comes folded if all others are" {
+    let r = Rig.new()
+    r.click_on(ALT, "Fold A")
+    r.key(ALT, 116.0)
+    assert heights(r) == "A27 B27 Track 327 "
+    // Also one that comes with a file, a return and several at once.
+    let file = sample(mut r.m, "take", 1.0)
+    assert r.m.place_clip(file, .None, 0.0)
+    on(mut r.m, .AddReturn, ui.Cmds.new())
+    assert heights(r) == "A27 B27 Track 327 take27 Return 127 "
+    let two = [r.m.song.add_track("X") ?? 0, r.m.song.add_track("Y") ?? 0]
+    r.m.rows_added(two)
+    assert heights(r) == "A27 B27 Track 327 take27 Return 127 X27 Y27 "
+    // It opens to the usual height, and then new ones are tall again.
+    r.redraw()
+    r.click_on(0, "Open Track 3")
+    r.key(ALT, 116.0)
+    assert heights(r).ends_with("Y27 Track 866 ") && heights(r).contains("Track 366 ")
+}
+
 test "Alt+wheel over the headers changes all heights around the pointer" {
     let r = Rig.many()
     let x = r.m.w - 40.0

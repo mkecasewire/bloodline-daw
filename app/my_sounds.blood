@@ -494,6 +494,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     if trying { m.song.restart() } else { m.song.begin() }
     let placed = if goal.insert is .Some(at) {
         let .Some(track) = m.song.add_track(s.name) else { m.song.cancel(); m.notice = "There is no room for another track."; return false }
+        m.row_added(track)
         if at + 1 < m.song.project().tracks.len() && !m.song.reorder_track(track, at) { m.song.cancel(); return false }
         SoundGoal { track, ..goal }
     } else { goal }

@@ -87,7 +87,7 @@ fn Model.voice_to_track(mut m: Model, mut n: NotesPanel) -> bool {
     if m.song.add_track_like(from_track, all) is .Some(id) && m.song.rename_track(id, name) && m.song.add_note_clip(id, "Second voice", from, to - from, made).is_some() {
         m.song.commit()
         drop_quantise(mut n.roll)
-        m.heights.remove(id)
+        m.row_added(id)
         m.notice = "The new voice is on the track below."
         // Shows the stored notes again.
         n.seen = 0
