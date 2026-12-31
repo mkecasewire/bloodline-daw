@@ -326,8 +326,33 @@ pub fn Session.set_device_param(mut s: Session, id: u32, index: u32, value: f64)
     let .Some(p) = catalog.param(kind, index) else { return false }
     if !value.is_finite() { return false }
     let v = std.f64.clamp(if p.whole { std.f64.round(value) } else { value }, p.min, p.max)
+    if catalog.is_press(kind, index) { return s.press_device(id, index, v) }
     edit_device(mut s, id) { mut d => d.params[index.to_u64()] = v }
 }
+
+// Pressing a pedal is no edit: it makes no undo step, and undo must not press it again.
+priv fn Session.press_device(mut s: Session, id: u32, index: u32, value: f64) -> bool {
+    if !put_pressed(mut s.p, id, index, value) { return false }
+    s.rev += 1
+    true
+}
+
+priv fn put_pressed(mut p: Project, id: u32, index: u32, value: f64) -> bool {
+    for x in mut p.main_effects { if x.id == id { x.params[index.to_u64()] = value; return true } }
+    for t in mut p.tracks { for x in mut t.effects { if x.id == id { x.params[index.to_u64()] = value; return true } } }
+    false
+}
+
+/// Where the pedals of all effects are: the effect, the setting and its value.
+fn Session.pressed(s: Session) -> Vec<(u32, u32, f64)> {
+    let out: Vec<(u32, u32, f64)> = []
+    for x in s.p.main_effects { if x.kind == catalog.LOOPER { for i in 0..catalog.LOOP_CLEAR + 1 { out.push((x.id, i, x.params[i.to_u64()])) } } }
+    for t in s.p.tracks { for x in t.effects { if x.kind == catalog.LOOPER { for i in 0..catalog.LOOP_CLEAR + 1 { out.push((x.id, i, x.params[i.to_u64()])) } } } }
+    out
+}
+
+/// Leaves the pedals where they were before an undo.
+fn Session.keep_pressed(mut s: Session, held: [(u32, u32, f64)]) { for (id, index, value) in held { let _ = put_pressed(mut s.p, id, index, value) } }
 
 /// Puts a sample into a slot of a device; 0 empties it. False for an unknown device, slot or sample, and for a sample
 /// still being fed.

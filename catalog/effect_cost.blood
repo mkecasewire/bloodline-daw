@@ -52,6 +52,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         VOLUME_SHAPE => 5
         BITCRUSHER => 6
         DYNAMIC_EQ => 2
+        LOOPER => 2
         _ => 1
     }
 }
