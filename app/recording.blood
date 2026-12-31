@@ -54,6 +54,8 @@ pub struct Recorder {
     pub input: u32 = INPUT_CLOSED
     /// The names of the inputs, and which one is in use.
     pub names: Vec<str> = []
+    /// Names in the channel order of the sound driver. Empty for a browser input.
+    pub driver_inputs: Vec<str> = []
     pub device: u64 = 0
     /// How many inputs it has, 0 while none is open.
     pub channels: u32 = 0
@@ -284,6 +286,7 @@ pub fn Model.choose_input(mut m: Model, device: u64) {
 /// Has the host measure the delay from playing a sound to recording it.
 pub fn Model.measure_delay(mut m: Model) {
     if m.rec.input != INPUT_OPEN { m.notice = "Open an input first."; return }
+    if !m.rec.driver_inputs.is_empty() { m.notice = "The sound driver reports the delay. No measurement is needed."; return }
     if m.clock.playing { m.notice = "Stop playback before you measure the delay."; return }
     m.ask(MEASURE_DELAY, 0.0)
 }
@@ -454,8 +457,12 @@ pub fn Model.input_state(mut m: Model, state: u32, channels: u32) {
 /// The names of the inputs, one per line, and which one is in use.
 pub fn Model.input_names(mut m: Model, names: str, device: u32) {
     m.rec.names = if names.is_empty() { [] } else { names.split("\n") }
-    m.rec.names.truncate(MAX_INPUTS)
-    m.rec.device = device.to_u64()
+    // For a driver the first line is the device, followed by its channels in stream order.
+    let driver = device == std.u32.MAX && m.rec.names.len() > 1
+    m.rec.driver_inputs = if driver { [name.clone() for name in m.rec.names[1..]] } else { [] }
+    m.rec.driver_inputs.truncate(MAX_CHANNELS.to_u64())
+    m.rec.names.truncate(if driver { 1 } else { MAX_INPUTS })
+    m.rec.device = if driver { 0 } else { device.to_u64() }
     m.stale = true
 }
 
@@ -587,6 +594,10 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "Default input" }
         group(mut v, "device") { mut v =>
             value_button(mut v, "name", "Choose the input", name, .Field, w - 2.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Inputs })
+        }
+        if !r.driver_inputs.is_empty() && r.input == INPUT_OPEN {
+            write(mut v, "Driver reports delay", 10.0, 88.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            return
         }
         button(mut v, "check", "Check microphone", .Plain, w, 22.0, false, Msg.Mic { action: .Check })
         if r.input == INPUT_OPEN {

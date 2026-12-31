@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
-import { SONG, createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
+import { SONG, createRecorder, explain, findDelay, findTakes, recordSynth, startTake, Take, testSound } from './recorder.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { chunks } from './wasm.js'
+import { madeUpDriver } from '../tools/driver_stand_in.mjs'
+import { createCellTake } from './cell-take.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -1001,9 +1003,9 @@ function player(words, sound) {
       answer = resolve
       send({ type: 'count', at: FROM, beats: 0, seq: 1 })
     }),
-    block() {
+    block(input = []) {
       const outputs = [2, 32].map((count) => Array.from({ length: count }, () => new Float32Array(BLOCK)))
-      node.process([], outputs)
+      node.process([input], outputs)
       return outputs
     },
   }
@@ -1319,4 +1321,144 @@ test('the microphone check borrows just the chosen input for ten seconds, then r
   assert.ok(sample.channels[0].every(x => x === -0.25))
   assert.equal(monitored(), 1)
   assert.equal(recorder.recording(), false)
+})
+
+// The driver worker's public contract. The real processors share the frame counter, and the stand-in feeds
+// each output back to two inputs after both delays and the margin. The browser clock is deliberately different.
+function driverDesk(t, buffer, listening = true) {
+  let answer, block
+  const source = madeUpDriver((data) => {
+    if (typeof data === 'string') answer = JSON.parse(data)
+    else block = data
+  }, { pace: 0, listening })
+  t.after(source.stop)
+  source.message('1 drivers')
+  source.message('2 driver open ' + answer.drivers[0].id)
+  const info = { ...answer, margin: 512, late: 0 }
+  source.message('3 driver start 48000 ' + buffer + ' 512 0,1,2,3 0,1')
+  Object.assign(info, answer)
+  const clock = { sampleRate: RATE, state: 'running', get currentTime() { return context.currentTime } }
+  const driver = {
+    clock, info,
+    node(name, options) {
+      assert.equal(name, 'bloodline-recorder')
+      return new AudioWorkletNode(context, name, options)
+    },
+  }
+  const device = createRecorder({ context: { currentTime: 500 }, driver, onLevel() {}, onProblem: (text) => problems.push(text) })
+  // One answer for every buffer. Large buffers go through the engine in blocks of 128.
+  async function run(frames, play) {
+    for (const end = context.frame + frames; context.frame < end;) {
+      if (!block) await new Promise(setImmediate)
+      assert.equal(block.readDoubleLE(16), context.frame)
+      const size = block.readUInt32LE(12)
+      const reply = Buffer.alloc(48 + 8 * size)
+      reply.writeUInt32LE(8, 0)
+      reply.writeUInt32LE(size, 12)
+      reply.writeDoubleLE(context.frame, 16)
+      reply.writeUInt32LE(2, 40)
+      const start = context.frame
+      render(size, (at) => {
+        const offset = at - start
+        const input = Array.from({ length: block.readUInt32LE(40) }, (_, c) =>
+          Float32Array.from({ length: BLOCK }, (_, i) => block.readFloatLE(48 + 4 * (c * size + offset + i))))
+        const out = play(at, input)
+        out.forEach((side, c) => side.forEach((sample, i) => reply.writeFloatLE(sample, 48 + 4 * (c * size + offset + i))))
+        return input
+      })
+      block = null
+      source.message(reply)
+    }
+  }
+  return { device, clock, info, run, delay: () => device.latency().total }
+}
+
+for (const buffer of [64, 512]) test('driver inputs place the metronome on its frame with a buffer of ' + buffer, async (t) => {
+  const { device, run, delay } = driverDesk(t, buffer)
+  assert.deepEqual(await device.open(), { label: 'Made-up interface', channels: 4 })
+  assert.deepEqual(device.channelNames, ['In 1', 'In 2', 'In 3', 'In 4'])
+  assert.equal(track.asked, undefined)
+  assert.equal(nodes.length, 1)
+  await assert.rejects(device.measureLatency(), /No measurement/)
+  const song = engine(RATE)
+  const take = startTake(device, RATE, song.count, delay, { use: [0, 1, 2, 3] })
+  await run(2 * RATE, () => {
+    const click = song.block()
+    return [click, click.map((x) => -x)]
+  })
+  await take.started
+  const { channels, offset } = await take.stop()
+  const frame = Math.round(offset * RATE)
+  assert.equal(channels[0].subarray(frame).findIndex((x) => x !== 0), 1)
+  assertSame(channels[2], channels[0])
+  assertSame(channels[3], channels[1])
+  assertSame(channels[1], channels[0].map((x) => -x))
+})
+
+test('driver inputs require permission in the companion, without a fallback to the browser', async (t) => {
+  const { device } = driverDesk(t, 128, false)
+  await assert.rejects(device.open(), /Allow inputs in the companion/)
+  assert.equal(track.asked, undefined)
+  assert.equal(nodes.length, 0)
+})
+
+test('driver inputs can be heard through a limiter while the dry loop and late blocks are kept', async (t) => {
+  const { device, info, run, delay } = driverDesk(t, 128)
+  await device.open()
+  const song = player(songOf(0, true), noise)
+  song.send({ type: 'hear', inputs: [{ track: 1, left: 0, right: 1 }] })
+  device.monitor(true)
+  const take = startTake(device, RATE, async () => ({ frame: 0, latency: 0 }), delay, { loop: { start: 0, end: 0.1 }, use: [0] })
+  await take.started
+  let peak = 0
+  await run(11008, (at, input) => {
+    if (at === 4096) info.late++
+    const [out] = song.block(input)
+    for (const sample of out[0]) peak = Math.max(peak, Math.abs(sample))
+    return [new Float32Array(BLOCK).fill(1.5), new Float32Array(BLOCK)]
+  })
+  const { channels, offset, pass, takes, gaps } = await take.stop()
+  assert.ok(peak > 0 && peak < 1.5)
+  assert.equal(channels[0][Math.round(offset * RATE)], 1.5)
+  assert.deepEqual([pass, takes], [0.1, 2])
+  assert.equal(gaps.length, 1)
+  assert.equal(gaps[0].frames, 128)
+})
+
+test('driver inputs record four tracks into the launcher at the same frame', async (t) => {
+  const { device, clock, run, delay } = driverDesk(t, 128)
+  await device.open()
+  let id = 0
+  const stored = []
+  const cell = createCellTake({
+    audio: { sampleRate: () => RATE, count: async () => ({ frame: 0, latency: 0 }), launch: async () => ({ code: 0 }), patch() {} },
+    recorder: () => device, delay, now: () => clock.currentTime, wait: async () => {},
+    app: {
+      request: () => [1, 0, 0, 0.25, 0, 2, 4, 0, 0, 0, 0.5],
+      routes: () => [0, 1, 2, 3].map(i => ({ track: i + 1, channels: [i] })),
+      began: () => true, accepted() {}, loop: (ids) => ids, done() {},
+    },
+    importSample: async () => ++id, plan() {}, again() {}, keep: { begin() {}, piece() {} },
+    store: async (made) => stored.push(...made), report: assert.fail,
+  })
+  await cell.begin()
+  const play = (at) => [signal(at, BLOCK), signal(at + 1000, BLOCK)]
+  await run(6000, play)
+  const done = cell.finish()
+  await run(14000, play)
+  await done
+  assert.equal(stored.length, 4)
+  stored.forEach(([, sample], i) => assertSame(sample.channels[0], signal((i % 2) * 1000, 12000)))
+})
+
+test('driver inputs place the return of an outside synth on the scheduled MIDI frame', async (t) => {
+  const { device, clock, delay, run } = driverDesk(t, 512)
+  await device.open()
+  let note
+  const made = await recordSynth({ hardware: 1, start: 0.25, end: 0.5 }, {
+    recorder: device, context: clock, delay: delay(), channels: [2], signal: new AbortController().signal,
+    midiOut: { record(_, start, at) { note = Math.round(at * RATE); return { step() {}, stop() {} } } },
+    wait: () => run(2048, (at) => [Float32Array.from({ length: BLOCK }, (_, i) => at + i === note ? 1 : 0)]),
+  })
+  assert.equal(made.channels[0].indexOf(1), RATE / 4)
 })

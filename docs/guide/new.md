@@ -220,6 +220,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Record several inputs through a sound driver.** On Windows, choose each input by name and record them together.
+  The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Say when each word is sung.** Press **T** as each word begins, or drag the words over the waveform of the voice. Bloodline can also
   guess first times from the notes that begin there. The large view, videos and the page to listen then colour each word, and LRC and
   the new VTT subtitles keep the times. [Lyrics: Times of the words…](app) See [Lyrics](lyrics.md).
