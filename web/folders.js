@@ -69,7 +69,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           if (kind === 'audio' || kind === 'video') sounds.push(item)
           else if (!folder && kind === 'midi') midi.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }

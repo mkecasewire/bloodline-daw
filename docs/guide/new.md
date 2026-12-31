@@ -132,6 +132,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
+- **Bring your songs over from LMMS.** Notes, beats, samples, mixer channels and automation of a `.mmp` or `.mmpz` project become a song
+  with the closest of our instruments. [Import LMMS project…](app) Read more in [Files](files.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose
   **DAWproject** under **Files** when you export. [Import DAWproject…](app) Read more in [Files](files.md).
 - **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords

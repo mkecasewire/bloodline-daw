@@ -113,6 +113,7 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import LMMS project…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',

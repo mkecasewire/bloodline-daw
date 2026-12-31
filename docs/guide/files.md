@@ -161,6 +161,26 @@ Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
 
+## Import an LMMS project
+
+Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
+
+1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
+   place in its own sample folder. Use **Choose folder…** and pick that folder to supply all of them at once.
+2. Click **Import**. It makes a new song, and the one you have open stays in **Songs…**. The list stays with the new song.
+
+What comes along:
+
+- Notes, sample tracks, tempo, time signature, volume, pan, and the automation of tempo, volume and pan.
+- Beats and basslines. Each of their instruments becomes a track, with the notes written out as often as the beat plays.
+- Channels of the mixer. A channel with several tracks becomes a group. One with a single track becomes part of that track.
+- AudioFileProcessor becomes our Sampler, TripleOscillator and Kicker our Synth, and LB302 our Bass line, with settings that come near.
+  Any other instrument gets the closest of ours. Expect to adjust the sounds.
+
+Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
+project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
+
 ## Import a DAWproject
 
 Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.

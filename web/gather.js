@@ -15,6 +15,7 @@ const NAMES = [
   ['midi', /\.(midi?|rmi)$/i],
   ['live', /\.als$/i],
   ['dawproject', /\.dawproject$/i],
+  ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
 ]
 

@@ -67,6 +67,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
     (.Project, "Import", "Import REAPER project…", "Import REAPER project…")
     (.Project, "Import", "Import DAWproject…", "Import DAWproject…")
+    (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
     (.Project, "Import", "What the import changed…", "What the import changed…")

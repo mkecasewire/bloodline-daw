@@ -202,3 +202,30 @@ pub fn read_dawproject(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Checks that everything the LMMS reader returns is finite, in range and names what exists.
+@export("read_lmms")
+pub fn read_lmms(data: [u8]) -> u32 {
+    let s = lmms.read(data) catch { lmms.Refused { .. } => return 2 }
+    if !time(s.bpm) || s.bpm == 0.0 || !time(s.gain) || s.numerator == 0 || s.denominator == 0 || s.channels.is_empty() { return BAD_OUTPUT }
+    if !lmms_moves(s.tempo) || !lmms_moves(s.gain_moves) { return BAD_OUTPUT }
+    for c in s.channels { if c.to >= s.channels.len() || !time(c.gain) || !time(c.send) || !lmms_moves(c.gain_moves) { return BAD_OUTPUT } }
+    for t in s.tracks {
+        if t.channel >= s.channels.len() || !time(t.gain) || !t.pan.is_finite() || !lmms_moves(t.gain_moves) || !lmms_moves(t.pan_moves) { return BAD_OUTPUT }
+        if t.instrument is .Some(i) {
+            if i.file is .Some(k) && k >= s.files.len() { return BAD_OUTPUT }
+            for (_, v) in i.values { if !v.is_finite() { return BAD_OUTPUT } }
+        }
+        for p in t.parts {
+            if !time(p.start) || !time(p.length) { return BAD_OUTPUT }
+            for n in p.notes { if !time(n.start) || !time(n.length) || n.pitch < 0 || n.pitch > 127 || !time(n.level) { return BAD_OUTPUT } }
+        }
+        for x in t.sounds { if x.file >= s.files.len() || !time(x.start) || !time(x.length) || !x.shift.is_finite() { return BAD_OUTPUT } }
+    }
+    0
+}
+
+priv fn lmms_moves(xs: [lmms.Move]) -> bool {
+    for i in 0..xs.len() { if !time(xs[i].beat) || !xs[i].value.is_finite() || i > 0 && xs[i].beat < xs[i - 1].beat { return false } }
+    true
+}
