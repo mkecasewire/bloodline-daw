@@ -120,7 +120,8 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **String section** plays violins, violas, cellos and basses together, by calculation. **Playing** chooses long, short, plucked or
-  trembling notes. With **Chosen by** the keys C0 to D#0 do it while you play, or your touch: soft notes are plucked and the hardest are short.
+  trembling notes. With **Chosen by** the four lowest keys from C0 up do it while you play, or your touch: soft notes are plucked and
+  the hardest are short.
   Push the modulation wheel to bow harder, which is louder and brighter. Let notes overlap to bind them, and turn on **One line** for a
   melody. **Players** goes from one to sixteen, and **Divide** shares a chord out among the groups, so that it does not get louder with each
   note. Try **Slow curtain**, **Plucked together** and **Cello song**.
