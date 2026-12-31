@@ -10,7 +10,7 @@ const MANY = 8
 export const isClip = (control) => !!control.value?.startsWith('\u0001clip')
 
 /** Whether two controls say the same and lie in the same place. */
-export const sameControl = (x, y) =>
+const sameControl = (x, y) =>
   x === y || (x.id === y.id && x.role === y.role && x.flags === y.flags && x.name === y.name && x.value === y.value && x.rect.every((v, k) => v === y.rect[k]))
 const alike = (a, b) => a.length === b.length && a.every((x, i) => sameControl(x, b[i]))
 
