@@ -20,7 +20,7 @@ test "fractional cycles stay on time across blocks, song wraps and a tempo chang
                         (3, .Back(30), .Beat), (4, .Go(3), .Now)]
         for (i, action, grid) in commands {
             let _ = l.command(Command { generation: l.generation(), material: 1, seq: i, grid, action })?
-            if i == 3 { assert l.set_clock(Clock { bpm: 111.0, beats_per_bar: 3, ..clock }) }
+            if i == 3 { assert l.set_clock(Clock { bpm: 111.0, beats_per_bar: 3.0, ..clock }) }
             for _ in 0..interval / size.to_u64() {
                 let first = l.frame()
                 let start = events.len()

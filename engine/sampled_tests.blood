@@ -1,21 +1,25 @@
 namespace engine
 
-priv const SETTINGS: u64 = 13
+priv const SETTINGS: u64 = 37
 
 /// One track with two zones, split at key 60, that play samples 7 and 8 at half level.
 priv fn split(notes: [Placed]) -> Vec<f64> {
+    let rows: Vec<f64> = []
+    multisample.push_zone(mut rows, multisample.Zone { key_high: 59, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
+    multisample.push_zone(mut rows, multisample.Zone { recording: 1, key_low: 60, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
+    sampled_plan(notes, rows)
+}
+
+priv fn sampled_plan(notes: [Placed], rows: Vec<f64>) -> Vec<f64> {
     let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.SAMPLED)])
     let first = settings_at(1)
-    let low = multisample.zone_words(multisample.Zone { key_high: 59, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
-    let high = multisample.zone_words(multisample.Zone { recording: 1, key_low: 60, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
     let out = words[0..first + SETTINGS].to_vec()
-    for x in low { out.push(x) }
-    for x in high { out.push(x) }
+    for x in rows { out.push(x) }
     out.append_copy([7.0, 8.0])
     for x in words[first + SETTINGS + 38 + 1..] { out.push(x) }
-    out[10] = 89.0
+    out[10] = (SETTINGS + rows.len()).to_f64()
     out[11] = 2.0
-    out[30] = 89.0
+    out[30] = (SETTINGS + rows.len()).to_f64()
     out[31] = 2.0
     out
 }
@@ -38,7 +42,7 @@ test "zones reach the engine, play their own recordings and stay through changes
     assert (l[1500] - 0.1).abs() < 0.001 && (l[3500] - 0.4).abs() < 0.001
     // A short plan has the settings without the zones.
     let short = words[0..32 + SETTINGS].to_vec()
-    for (at, value) in [(10u64, 13.0f64), (14, 0.0), (15, 0.0), (16, 0.0), (30, 13.0), (35, 1.0)] { short[at] = value }
+    for (at, value) in [(10u64, SETTINGS.to_f64()), (14, 0.0), (15, 0.0), (16, 0.0), (30, SETTINGS.to_f64()), (35, 1.0)] { short[at] = value }
     short.append_copy([7.0, 8.0])
     assert e.set_plan(short) == PLAN_OK
     let (louder, _) = render(mut e, 1000, 128)
@@ -54,7 +58,7 @@ test "zones reach the engine, play their own recordings and stay through changes
 test "a sampled instrument with damaged zones is refused" {
     let good = split([note(0, 2000, 48)])
     let zones = settings_at(1) + SETTINGS
-    for (at, value) in [(zones, 2.0f64), (zones, -1.0), (zones + 1, 128.0), (zones + 8, std.f64.NAN), (zones + 20, 1.0e9), (30, 88.0), (30, 12.0), (30, 1.0e12), (31, 1.0), (31, 1001.0)] {
+    for (at, value) in [(zones, 2.0f64), (zones, -1.0), (zones + 1, 128.0), (zones + 8, std.f64.NAN), (zones + 20, 1.0e9), (30, 112.0), (30, 36.0), (30, 1.0e12), (31, 1.0), (31, 1001.0)] {
         let e = loaded()
         let bad = good.clone()
         bad[at] = value
@@ -68,5 +72,39 @@ test "sixty-four sampled voices play without allocating" {
     let notes: Vec<Placed> = []
     for k in 0..80u32 { notes.push(Placed { track: 0, start: k.to_u64() * 10, end: 6000 + k.to_u64() * 10, pitch: 20 + k }) }
     assert e.set_plan(split(notes)) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 80) == 10_240
+}
+
+/// Every new filter, faded by velocity and by key, and a sound that the pedal starts.
+priv fn pedalled(notes: [Placed]) -> Vec<f64> {
+    let rows = multisample.choice_words(multisample.Choices { whole: true, sliders: [multisample.Slider { name: "Sustain pedal", pedal: true }] })
+    for kind in [multisample.FilterKind.Comb, .LowShelf, .HighShelf, .All1, .Band1, .Notch1] {
+        let filter: Option<multisample.Filter> = .Some(multisample.Filter { kind, cutoff: 700.0, resonance: 6.0, gain: 6.0 })
+        let fade = multisample.Crossfade { in_low: 0.0, in_high: 1.0, out_low: 2.0, out_high: 3.0 }
+        multisample.push_zone(mut rows, multisample.Zone { filter, velocity_fade: .Some(fade), loop_kind: .Always }, RATE, .None)
+    }
+    let turned = multisample.Gate { source: 1, low: 64.0 }
+    multisample.push_zone(mut rows, multisample.Zone { recording: 1, trigger: .Control, loop_kind: .OneShot, velocity_depth: 0.0, turned }, RATE, .None)
+    sampled_plan(notes, rows)
+}
+
+test "the pedal starts its sound in a stopped song, and nonsense is ignored" {
+    let e = loaded()
+    assert !e.pedal(1, 1.0)
+    assert e.set_plan(pedalled([])) == PLAN_OK
+    for (track, value) in [(0u32, 1.0f64), (99, 1.0), (1, std.f64.NAN), (1, std.f64.INFINITY)] { assert !e.pedal(track, value) }
+    let (still, _) = render(mut e, 1000, 128)
+    assert still.all({ x => x == 0.0 })
+    assert e.pedal(1, 1.0)
+    let (l, _) = render(mut e, 1000, 128)
+    assert l[900] > 0.1
+    assert e.pedal(1, 0.0)
+}
+
+test "filters with a memory, crossfades and the pedal play without allocating" {
+    let e = loaded()
+    let notes: Vec<Placed> = []
+    for k in 0..20u32 { notes.push(Placed { track: 0, start: k.to_u64() * 10, end: 6000 + k.to_u64() * 10, pitch: 20 + k }) }
+    assert e.set_plan(pedalled(notes)) == PLAN_OK && e.play(0.0) && e.pedal(1, 1.0)
     assert render_without_heap(mut e, 80) == 10_240
 }

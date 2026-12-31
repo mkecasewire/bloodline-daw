@@ -1,0 +1,36 @@
+/// Tests for the panel of "Drum bus".
+namespace app;
+
+priv fn boom_is(r: Rig, note: f64) -> bool {
+    r.m.song.project().tracks[0].effects[0].params[catalog.DB_NOTE.to_u64()] == note
+}
+
+test "Boom takes the nearest note of the key of the song, which is asked for if there is none" {
+    let r = Rig.new()
+    r.click_on(0, "Effects of A")
+    let _ = on(mut r.m, .Device { msg: .Add { kind: catalog.DRUM_BUS } }, ui.Cmds.new())
+    r.redraw()
+    assert boom_is(r, 33.0) && choice_text(catalog.DRUM_BUS, catalog.DB_CHARACTER, 2.0) == "Hard"
+    r.press_button("Key of the song…")
+    assert r.m.menu is .SongKey && boom_is(r, 33.0)
+    r.m.menu = .None
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 2, scale: 1 }))
+    r.redraw()
+    // D2 is 38 and D1 is 26, so the upper one is nearer to A1.
+    r.press_button("Boom in D")
+    assert boom_is(r, 38.0)
+    let _ = on(mut r.m, .Device { msg: .TuneBoom }, ui.Cmds.new())
+    assert boom_is(r, 38.0)
+    r.key(CTRL, 122.0)
+    assert boom_is(r, 33.0)
+    for tonic in 0..12u32 { for now in [24.0f64, 41.0, 60.0] {
+        let note = boom_note(now, tonic)
+        assert note.to_u32() % 12 == tonic && note >= 24.0 && note <= 60.0 && std.f64.abs(note - now) <= 11.0
+    } }
+}
+
+test "the command to tune Boom needs an open drum bus" {
+    let r = Rig.new()
+    let _ = on(mut r.m, .Device { msg: .TuneBoom }, ui.Cmds.new())
+    assert r.m.notice == "Open a Drum bus first."
+}
