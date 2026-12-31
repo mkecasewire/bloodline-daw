@@ -592,6 +592,9 @@ const CALLS = {
     app_import_text: ['h', 'out8'],
     app_groove: ['h', 'id', 'out8'],
     app_groove_open: ['h', 'json'],
+    app_key_names: ['h', 'out8'],
+    app_key_list: ['text', 'out8'],
+    app_key_names_set: ['h', 'text'],
     app_live_found: ['h', 'out8'],
     app_live_unsure: ['h', 'json'],
     app_live_looking: ['h', 'id'],
@@ -1100,7 +1103,7 @@ export function open(target, files = {}) {
   if (target === 'audacity') return { ...reader('audacity', modules, 'aupdoc', (r) => (r.chance(0.5) ? AUDACITY : new Uint8Array(Buffer.from(damageXml(r, AUDACITY_TEXT))))), modules }
   if (target === 'lmms') return { ...reader('lmms', modules, 'mmp', (r) => damageXml(r, SAMPLE_LMMS)), modules }
   if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
-  if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif'])}`)))), modules }
+  if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
