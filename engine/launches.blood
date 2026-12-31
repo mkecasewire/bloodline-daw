@@ -353,6 +353,14 @@ fn Engine.link_grid(mut e: Engine) {
     }
 }
 
+/// Whether a cell plays this recording or fades out of it, or keeps it because its new one is not complete.
+fn Engine.cell_sounds(e: Engine, sample: u32) -> bool {
+    if e.grid.held.view_of().any({ h => h is .Some(c) && c.sample == sample }) { return true }
+    e.playing && e.grid.decks.view_of().any({ d => turn_plays(d.now, sample) || (d.left > 0 && turn_plays(d.was, sample)) })
+}
+
+priv fn turn_plays(t: Turn, sample: u32) -> bool { if t is .Cell(c, _, _) { c.sample == sample } else { false } }
+
 /// The tempo, the bar and the loop of the plan that plays now.
 fn Engine.time_grid(mut e: Engine) { let _ = e.grid.launcher.set_clock(clock_of(e.current.plan)) }
 

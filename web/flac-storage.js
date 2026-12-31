@@ -1,6 +1,7 @@
 // Lossless FLAC storage for IndexedDB samples: detects exact 16/24-bit float32 audio,
 // encodes and decodes via engine.wasm, and verifies every float bit before accepting FLAC.
 import { alloc, instantiate } from './wasm.js'
+import { workerFault } from './late.js'
 
 const MIN_RATE = 8000
 const MAX_RATE = 192000
@@ -548,7 +549,7 @@ function workerChannel(loadWasm, workerUrl, idleMs = 0) {
           else job.reject(Error(data.message || 'FLAC worker failed'))
         }
         worker.onmessageerror = () => drop(Error('FLAC worker message failed'))
-        worker.onerror = (event) => drop(Error(event.message?.replace(/^Uncaught Error: /, '') || 'FLAC worker failed'))
+        worker.onerror = (event) => drop(Error(workerFault(event)))
       }
       const id = ++seq
       const first = !sentWasm

@@ -244,9 +244,9 @@ pub fn draw_pattern_title(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Dev
     line(mut v, "even", "Even notes", 11.0, 0, TEXT)
     group(mut v, "hits") { mut v =>
         let font = ui.Font.aligned(11.0, 0, .Center)
-        value_button(mut v, "fewer", "Fewer notes, spread evenly", "\u{2212}", if hits > 0 { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.u32.saturating_sub(hits, 1) }))
-        value_button(mut v, "spread", "Spread the notes evenly", "$hits of $n", .Plain, 62.0, 21.0, font, ask_pattern(.Spread { hits }))
-        value_button(mut v, "more", "More notes, spread evenly", "+", if hits < n { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.num.min(hits + 1, n) }))
+        title_button(mut v, m, .SpreadNotes, "fewer", "Fewer notes, spread evenly", "\u{2212}", if hits > 0 { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.u32.saturating_sub(hits, 1) }))
+        title_button(mut v, m, .SpreadNotes, "spread", "Spread the notes evenly", "$hits of $n", .Plain, 62.0, 21.0, font, ask_pattern(.Spread { hits }))
+        title_button(mut v, m, .SpreadNotes, "more", "More notes, spread evenly", "+", if hits < n { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.num.min(hits + 1, n) }))
     }
 }
 
