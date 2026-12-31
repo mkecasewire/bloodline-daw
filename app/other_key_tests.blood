@@ -35,6 +35,21 @@ test "other_key preview cancels cleanly and apply commits one undo step" {
     assert r.m.song.save() == before
 }
 
+test "chords placed above the words move with the key, in the same undo step" {
+    let r = other_key_rig()
+    let line = session.LyricLine { text: "Hello there", chords: [session.LineChord { at: 0, name: "Am7" }, session.LineChord { at: 6, name: "G/B" }] }
+    assert r.m.song.set_lyrics([line])
+    let before = r.m.song.save()
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 2 })
+    on_other_key(mut r.m, .Step { by: 1 })
+    on_other_key(mut r.m, .Apply)
+    let now = r.m.song.lyrics()[0].chords.clone()
+    assert now.len() == 2 && now[0].name == "Cm7" && now[1].name == "Bb/D" && now[1].at == 6
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
 test "other_key listen toggles preview playback without committing" {
     let r = Rig.new()
     let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
