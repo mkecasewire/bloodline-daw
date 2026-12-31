@@ -11,6 +11,12 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
+## Windows for your instruments
+
+- **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
+  window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
+  instrument](app).
+
 ## Ten good ones to start with
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
@@ -204,11 +210,20 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
   or mute your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
+- **See how well you play a part.** After each round of **Practise…**, read which notes you missed and which came early or
+  late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
+  along](practice.md).
 - **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb
   and chords. [Train your ears…](app) See [Practise along](practice.md).
 
 ## Sing and record
 
+- **Say when each word is sung.** Press **T** as each word begins, or drag the words over the waveform of the voice. Bloodline can also
+  guess first times from the notes that begin there. The large view, videos and the page to listen then colour each word, and LRC and
+  the new VTT subtitles keep the times. [Lyrics: Times of the words…](app) See [Lyrics](lyrics.md).
+- **Repair gaps in a recording.** Red marks stay in saved songs, rescued takes and launcher cells. [Repair gaps](recording.md) from the large waveform.
+- **Record two players at once.** Give each keyboard and game controller a track of its own. All of them record together, and one undo
+  takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
   [Sing along…](app) See [Practise along with a song](practice.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
@@ -253,6 +268,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
+  Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
@@ -723,6 +740,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw. Each
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
+- **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
+  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  detail](each-effect.md).
 - **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
   down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
   more** in **Effects**. See [Each effect in detail](each-effect.md).
@@ -759,6 +779,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Copy between the song and the launcher.** Copy one clip with **Ctrl+C**, switch views with **G** and
+  press **Ctrl+V** to paste it. **Alt+M** mutes the selected cell. See [The launcher](launcher.md).
 - **Check a whole group in your headphones.** Choose a second output, then right-click the group and choose
   **Send and delay › Listen first**. You hear its effects, volume and any returns it has to itself. See [Launcher](launcher.md).
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
@@ -832,6 +854,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   a recording. When one track alone is too long, the first 10,000 clips still come in. [Import DAWproject…](app)
 - **Hear a tremolo across a bar line.** Open a score with two chords that take turns across the bar line. Slides in
   MuseScore 1 and 2 files play too. [Import sheet music…](app)
+- **Tagged loops follow the song tempo.** Use the measured tempo instead if the file got it wrong. See [Drop a loop](import.md).
+
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
@@ -1081,6 +1105,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Undo steps…](app) See [Saving and backups](storage.md).
 - **Try a different chorus.** Keep up to four arrangements of a song and take tracks from one into another. [Try a
   variant…](app) See [Saving and backups](storage.md).
+- **Put your songs in order.** Sort them by name, length or tempo, drag them into folders and mark each as a sketch, in work or
+  finished. Press ▶ to hear one without opening it. [Songs…](app) See [Saving and backups](storage.md).
 - **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take a track or a
   clip into the open song. [Songs…](app) See [Saving and backups](storage.md).
 - **See what takes space, and make some.** A new panel shows how much each song uses, and its buttons say what you

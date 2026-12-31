@@ -31,8 +31,10 @@ instrument in a sample folder. If a recording is missing, choose the whole folde
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
 Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
-they have a matching control. The instrument panel names settings that could not be used.
+A loop blend is made in a copy of the recording. Instrument **effects** (filters, EQ, reverb, delay including note
+values, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) are placed on the track
+in file order before any effects already there, keeping bypassed or silent ones. Filters inside a group stay on that
+group's zones. Convolution and unknown effects are named in the list of settings that could not be used.
 
 ## MPC programs
 

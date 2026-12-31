@@ -1,0 +1,7 @@
+/// The face of the Drum machine in its window. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const DRUMS_FACE: (f64, f64) = (940.0, 560.0)
+
+pub fn draw_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }

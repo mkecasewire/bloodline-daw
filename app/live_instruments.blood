@@ -168,14 +168,11 @@ priv fn tension_from(d: ableton.Device) -> Option<Voice> {
 priv fn electric_from(d: ableton.Device) -> Option<Voice> {
     let stiffness = guessed_of(d, "MalletStiffness|HammerStiffness|MStiffness|Mallet.Stiffness|Hammer.Stiffness")?
     let distance = guessed_of(d, "PickupDistance|PDistance|Pickup.Distance")?
-    let v = Voice { draft: Draft { device: new_device(catalog.PIANO) } }
-    // Ours, in their order: hardness, colour of the pickup, tremolo, its rate, level.
-    v.take(d, 0, stiffness.name) { x => stiffness.share(x) }
-    // The nearer the pickup, the more it colours.
-    v.take(d, 1, distance.name) { x => 1.0 - distance.share(x) }
-    v.put(2, 0.0)
+    let v = Voice { draft: Draft { device: new_device(catalog.EKEYS) } }
+    v.take(d, catalog.EK_HAMMER, stiffness.name) { x => stiffness.share(x) }
+    v.take(d, catalog.EK_GAP, distance.name) { x => distance.share(x) }
     // Half of it is about as loud as our other pianos.
-    v.near(d, catalog.PIANO_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|=Volume", "the volume") { p, x => 0.5 * p.level(x) }
+    v.near(d, catalog.EK_LEVEL, "GlobalVolume|OutputVolume|MasterVolume|=Volume", "the volume") { p, x => 0.5 * p.level(x) }
     v.guessed_tuning(d, "=Octave|GlobalOctave", "=Semitone|=Semi|=Transpose|GlobalTranspose", "=Detune|=FineTune|=Fine")
     for (names, what) in [
         ("MalletForce|HammerForce|MForce", "the force of the hammer"), ("NoiseAmount|HammerNoiseAmount|MalletNoiseAmount", "the noise of the hammer")
