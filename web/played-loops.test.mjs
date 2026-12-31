@@ -3,14 +3,17 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { renderBuiltin } from './builtin.js'
+import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
-import { measureAudio } from './wav.js'
+import { measureAudio, renderMix } from './wav.js'
 
-const load = async (name) => instantiate(new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
+const wasm = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
+const load = async (name) => instantiate(await wasm(name))
 
 test('forty playable loops fill two bars, within 3 LU of each other and without clipping', async (t) => {
   const x = await load('app')
   const engine = await load('engine')
+  const engineModule = await wasm('engine')
   const h = x.open_surface(1440, 900, 0)
   t.after(() => x.close_surface(h))
   let now = 0n
@@ -40,6 +43,9 @@ test('forty playable loops fill two bars, within 3 LU of each other and without 
     loudest = Math.max(loudest, peak)
     assert.ok(Number.isFinite(lufs) && peak > 0 && peak < 1, request.name)
     levels.push(lufs)
+    // The preview is brought to one level. A loop that is dropped into the song has only the volume of its track.
+    const track = measureAudio(await renderMix(new Engine(engineModule, 48000), Float64Array.from(request.plan), 48000, { endSec: 4 }), 48000)
+    assert.ok(Math.abs(track.lufs + 24) < 1 && track.peak < 1, `${request.name} is at ${track.lufs} LUFS in the song and peaks at ${track.peak}`)
   }
   assert.equal(names.size, 40)
   t.diagnostic(`${Math.min(...levels).toFixed(2)} to ${Math.max(...levels).toFixed(2)} LUFS, highest peak ${loudest.toFixed(3)}`)

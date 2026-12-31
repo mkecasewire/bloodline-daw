@@ -131,7 +131,7 @@ under way. [More about saving](docs/guide/storage.md)
 - **Built-in sounds:** click **Sounds** beside **Project audio**. Drum hits, loops and single sounds are in groups. Turn on **Auto** to hear each one as you
   click it. Loops come at the tempo of the song, and **Key of the loops** sets their key.
 - **Your sample library:** in **Sounds**, click **Add a folder…**. Nothing is copied until you place a sound, and a star keeps favourites.
-- **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
+- **MIDI:** choose **Import › Import MIDI** or drop a `.mid` or `.kar` file. Each part gets a track with a fitting instrument.
 - **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
   Dorico. Repeats and endings are played out.
 - **Songs from other programs:** the menu **Import** has REAPER, DAWproject (Bitwig Studio, Studio One, Cubase), Guitar Pro, Audacity, LMMS, Renoise
@@ -328,7 +328,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes |
+| **More** | Channel strip, Around the head, Drawn echoes, Amp capture |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -520,3 +520,5 @@ Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad
 The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
+
+[NOTICE](NOTICE) names work of others that Bloodline learned from.

@@ -23,6 +23,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
+- **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
+  so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
   right where the last one ends. Read more in [Recording](recording.md).
 - **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and choose **Tracks
@@ -122,6 +124,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play the coda after the
   Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go back and forth. Read more in
   [Files](files.md).
+- **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through it, live or on a
+  recording. The song keeps the capture and takes it along. Read more in [Mixing](mixing.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
