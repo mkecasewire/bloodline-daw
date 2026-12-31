@@ -194,3 +194,24 @@ test "same pitch can repeat without a gap in the waveform" {
     assert notes.len() == 2
     assert score(notes, [69, 69], 0.25) == 2
 }
+
+test "listening while the recording comes in changes neither notes nor drums" {
+    let whole = track(44_100.0)
+    sing(mut whole, 60.0, 60.0, 0.0, 0.4, 0.5)
+    rest(mut whole, 0.1)
+    sing(mut whole, 60.0, 67.0, 0.2, 0.5, 0.3)
+    let pieces = track(44_100.0)
+    let at: u64 = 0
+    for size in [1u64, 700, 13, 9000, 16384, 100, 50_000] {
+        let end = std.num.min(whole.samples.len(), at + size)
+        assert pieces.mono(whole.samples[at..end])
+        pieces.hear_pitch()
+        pieces.hear_drums()
+        at = end
+    }
+    assert at == whole.samples.len()
+    let notes = melody(pieces, .None)
+    assert notes.len() > 0 && notes == melody(whole, .None)
+    let hits = drums(pieces, .None)
+    assert hits.len() > 0 && hits == drums(whole, .None)
+}

@@ -84,6 +84,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
+    all.append_move(macro_commands(m, id))
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(range_commands())
@@ -470,6 +471,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
@@ -542,6 +544,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Even out the track…", msg: .Ride { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
+        Command { name: "Support the track with a sound…", msg: .Support { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
@@ -549,6 +552,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Add a layer", msg: .Layers { msg: .Add { track: id } }, needs: .Plain, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Another pattern for the bass line", msg: .Bass { msg: .Another }, needs: .Plain, track: true },
+        Command { name: "Find a sound…", msg: .Browse { msg: .On { track: id } }, needs: .Plain, track: true },
         Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
         Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },

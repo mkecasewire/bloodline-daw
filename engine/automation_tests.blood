@@ -81,6 +81,31 @@ test "two points at one time spread a jump over exactly the step containing it" 
     }
 }
 
+test "a lane that repeats goes round for as long as the song plays" {
+    // A ramp over 640 frames, then 512 frames again and again: loud for 192, quiet for 320.
+    let round: Vec<(f64, f64)> = [(640.0, 0.2), (640.0, 1.0), (832.0, 1.0), (832.0, 0.5), (1152.0, 0.5)]
+    let points: Vec<(f64, f64)> = [(0.0, 0.0)]
+    for x in round { points.push(x) }
+    let words = volume_curve(points)
+    words[18] = 7.0
+    let lane = words.len() - 16
+    words[lane + 2] = 4294967296.0
+    words[lane + 3] = 7.0
+    words.insert(lane + 4, 640.0 / RATE)?
+    words.insert(lane + 5, 512.0 / RATE)?
+    let long: Vec<(f64, f64)> = [(0.0, 0.0)]
+    for k in 0..15 { for x in round { if k == 0 || x.0 != 640.0 || x.1 == 1.0 { long.push((x.0 + 512.0 * k.to_f64(), x.1)) } } }
+    let e = play_automated(words)
+    let other = play_automated(volume_curve(long))
+    let (l, r) = render(mut e, 7000, 128)
+    let (a, b) = render(mut other, 7000, 128)
+    assert !silent(l) && l == r && a == b
+    for i in 0..l.len() { assert near(l[i], a[i]) }
+    // Neither a part without a length nor a lane without points.
+    words[lane + 5] = 0.0
+    assert e.set_plan(words) == PLAN_AUTOMATION
+}
+
 test "a seek in either direction lands inside the volume ramp at the new frame" {
     let e = play_automated(volume_curve([(256.0, 0.125), (4352.0, 0.875)]))
     let _ = render(mut e, 173, 64)
