@@ -30,7 +30,7 @@ priv const FILTER_STEPS: u64 = 80
 // Turning
 
 /// Where a setting is now: under the hand, on its lane, or as it was set.
-priv fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
+fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
     let stored = if index.to_u64() < x.params.len() { x.params[index.to_u64()] } else { 0.0 }
     m.led(m.setting_control(x.id, index)) ?? stored
 }

@@ -43,10 +43,16 @@ priv fn built_bloodsynth() -> Vec<u32> { [i.to_u32() for i in 0..catalog.BLOODSY
 // The built sounds of a family.
 priv fn bloodsynth_family(family: u64) -> Vec<u32> { [i for i in built_bloodsynth() if i.to_u64() / 10 == family] }
 
-priv fn Model.open_bloodsynth(m: Model) -> Option<(Dock, u32)> {
+// The open Bloodsynth and the sound that is heard: under the hand, on its lane, or as it was chosen.
+fn Model.open_bloodsynth(m: Model) -> Option<(Dock, u32)> {
     if m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.BLOODSYNTH {
-        .Some((d, x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u32()))
+        .Some((d, m.bloodsynth_sound(x)))
     } else { .None }
+}
+
+// Between two sounds of a lane the nearer one is heard.
+priv fn Model.bloodsynth_sound(m: Model, x: session.Device) -> u32 {
+    std.f64.clamp(std.f64.round(m.value_now(x, catalog.BLOODSYNTH_SOUND)), 0.0, catalog.BLOODSYNTH_SOUNDS.len().to_f64() - 1.0).to_u32()
 }
 
 /// Handles a message of the panel.
@@ -80,7 +86,9 @@ priv fn bloodsynth_after(now: u32, by: i64) -> u32 {
 priv fn Model.tour_bloodsynth(mut m: Model, id: u32, now: u32, to: u32) {
     if now == to { return }
     let of = m.setting_control(id, catalog.BLOODSYNTH_SOUND)
-    if m.bloodsynth_tour == .Some((id, m.song.revision())) && !m.writes_to(of) { let _ = m.song.undo() }
+    // While the choice is written into a lane, or a lane has the say, the song itself does not change.
+    if m.writes_to(of) || m.led(of).is_some() { let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64()); return }
+    if m.bloodsynth_tour == .Some((id, m.song.revision())) { let _ = m.song.undo() }
     m.bloodsynth_tour = .None
     let before = m.song.revision()
     let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64())
@@ -97,7 +105,7 @@ pub fn Model.bloodsynth_note(m: Model) -> Vec<f64> {
 /// The panel: the families, the sounds of the chosen one, and the controls.
 priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let room = m.w - FILES_W - 24.0
-    let now = x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u32()
+    let now = m.bloodsynth_sound(x)
     let chosen = now.to_u64() / 10
     v.col("bloodsynth", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         let home = v.scope_id()
@@ -109,7 +117,7 @@ priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.row("families", ui.Box { h: px(CHOICE_H), gap: 2.0 }) { mut v =>
             for f in families {
                 let name = catalog.BLOODSYNTH_FAMILIES[f]
-                bloodsynth_button(mut v, "family", f, name, std.f64.floor(name.len().to_f64() * BLOODSYNTH_LETTER_W + side), f == chosen, bloodsynth_family(f)[0], home, ui.Insets.zero())
+                bloodsynth_button(mut v, m, x.id, "family", f, name, std.f64.floor(name.len().to_f64() * BLOODSYNTH_LETTER_W + side), f == chosen, bloodsynth_family(f)[0], home, ui.Insets.zero())
             }
         }
         let sounds = bloodsynth_family(chosen)
@@ -120,7 +128,7 @@ priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             for k in 0..sounds.len() {
                 let i = sounds[k]
                 let pad = ui.Insets { left: ((k % across).to_f64() * (w + 2.0)).to_f32(), top: ((k / across).to_f64() * (CHOICE_H + 2.0)).to_f32(), right: 0.0, bottom: 0.0 }
-                bloodsynth_button(mut v, "sound", i.to_u64() % 10, catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name, w, i == now, i, home, pad)
+                bloodsynth_button(mut v, m, x.id, "sound", i.to_u64() % 10, catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name, w, i == now, i, home, pad)
             }
         }
         v.row("controls", ui.Box { h: px(KNOB_H), gap: 12.0 }) { mut v =>
@@ -138,11 +146,14 @@ priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 }
 
 // A family or a sound. The arrow keys go from sound to sound from either.
-priv fn bloodsynth_button(mut v: ui.View<Msg>, key: str, i: u64, name: str, w: f64, on: bool, sound: u32, home: ui.Id, at: ui.Insets) {
+priv fn bloodsynth_button(mut v: ui.View<Msg>, m: Model, id: u32, key: str, i: u64, name: str, w: f64, on: bool, sound: u32, home: ui.Id, at: ui.Insets) {
     v.stack_at(key, i, ui.Box { w: px(w + at.left.to_f64()), h: px(CHOICE_H + at.top.to_f64()), pad: at }) { mut v =>
         let style = button_style(mut v, if on { .On } else { .Plain }, false, ui.Font.aligned(11.0, 0, .Center))
         v.button_box("press", name, .Fill, .Fill, style, Msg.Instrument { msg: .Bloodsynth { msg: .Pick { sound } } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if key == "family" { "Family" } else { "Sound" })
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.BLOODSYNTH_SOUND) }) } else { .Pass }
+        })
         for (press, by) in [(ui.KeyIn.Right, 1i64), (.Down, 1), (.Left, -1), (.Up, -1), (.Home, -90), (.End, 90)] {
             v.on_key(press, ui.Mods {}, Msg.Instrument { msg: .Bloodsynth { msg: .Step { by, home } } })
         }

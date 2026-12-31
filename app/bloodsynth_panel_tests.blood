@@ -96,3 +96,42 @@ test "Listen plays the home key of a Bloodsynth sound while the song stands stil
     r.press_button("Listen")
     assert !r.m.effects.contains((HEAR_PHRASE, 1.0))
 }
+
+test "while the song plays with Write on, the arrow keys go on from the sound that is heard" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let id = edited(r)
+    let built = [i for i in 0..catalog.BLOODSYNTH_SOUNDS.len() if bloodsynth.built(i)]
+    r.pick_bloodsynth(built[0])
+    let of = r.m.setting_control(id, catalog.BLOODSYNTH_SOUND)
+    r.write_from(1.0)
+    r.pick_bloodsynth(built[0])
+    for i in 1..3 {
+        r.key(0, RIGHT_KEY)
+        assert r.m.led(of) == .Some(built[i].to_f64())
+        // The keyboard and the mark go along; the chosen sound stays until the lane is there.
+        assert r.m.open_bloodsynth() is .Some((_, now)) && now.to_u64() == built[i] && sound_now(r.m, id) == built[0]
+    }
+    r.halt()
+}
+
+test "a lane of the sound of Bloodsynth leads the panel, and a right click finds it" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let id = edited(r)
+    let of = r.m.setting_control(id, catalog.BLOODSYNTH_SOUND)
+    let families = [f for f in 0..catalog.BLOODSYNTH_FAMILIES.len() if !bloodsynth_family(f).is_empty()]
+    let sound = bloodsynth_family(families[1])[1]
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: sound.to_f64() }])
+    r.redraw()
+    // The sounds of its family are on the screen, and choosing another is refused.
+    let revision = r.m.song.revision()
+    r.pick_bloodsynth(bloodsynth_family(families[1])[2].to_u64())
+    assert r.m.notice.contains("Right-click") && r.m.song.revision() == revision
+    for name in [catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].name, catalog.BLOODSYNTH_FAMILIES[families[0]]] {
+        let all = r.controls(name)
+        let (x, y, w, h) = all[all.len() - 1]
+        r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+        assert r.m.menu is .Control { of: found, .. } && found == of && r.controls("Show automation lane").len() == 1
+        r.m.menu = .None
+        r.redraw()
+    }
+}
