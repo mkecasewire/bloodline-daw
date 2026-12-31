@@ -644,6 +644,7 @@ const CALLS = {
     app_save_apart: ['h', 'out8'],
     app_setting: ['h', 'text', 'out8'],
     app_steps_save: ['h', 'out8'],
+    app_fault: ['h', 'out8'],
     app_steps_load: ['h', 'json', 'ids'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

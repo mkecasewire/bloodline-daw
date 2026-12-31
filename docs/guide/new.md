@@ -24,6 +24,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Saving and backups](storage.md).
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
   touching the song. [Convert files…](app) Read more in [Export](export.md).
+- **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text with the version,
+  your browser and the last steps, but no names, words or notes. You read it, change it, and copy or save it yourself.
+  [Something went wrong…](app) Read more in [Your first song](README.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).

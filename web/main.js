@@ -93,6 +93,7 @@ import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems, createSession } from './problems.js'
+import { createFaults } from './fault-report.js'
 import { watchSound } from './devices.js'
 import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
@@ -297,6 +298,7 @@ const EFFECT = {
   zoneJob: 243,
   saveZones: 244,
   tuner: 90,
+  tellFault: 398,
   album: 261,
   songMix: 360,
   micCheck: 271,
@@ -401,6 +403,21 @@ document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 // Keep the news line available at startup. Only build the search index when it is used.
 let guideReady
+/** Shows the text about a fault. The guide tells which words of a message are no names. */
+async function tellFault() {
+  const [{ faultText, guideWords, openFault, textsOf }, html] = await Promise.all([
+    import('./fault-report.js'),
+    fetch('./guide.html').then((response) => (response.ok ? response.text() : ''), () => ''),
+  ])
+  const project = await Promise.resolve(ui && !appFailed ? projectJson(ui.handle) : store.project()).catch(() => null)
+  const texts = project ? textsOf(JSON.parse(new TextDecoder().decode(project))) : []
+  const songs = await store.songs().catch(() => [])
+  const [load, count] = gaps.current
+  openFault(faultText({
+    build: binary.build, agent: navigator.userAgent, system: detectSystem(), rate: audio.sampleRate(), load, gaps: count,
+    output: settings.get('output') ? 'an output that was chosen' : 'the output of the computer',
+  }, faults.now(), faults.last, { names: [...texts, ...songs.map(({ name }) => name).filter(Boolean)], words: guideWords(html) }))
+}
 function openGuide(page, heading) {
   guideReady ??= loadGuide().catch(error => {
     guideReady = null
@@ -525,12 +542,18 @@ function pluginFault(device, name, repeated) {
 const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
 const SAVE_COPY = 'You have worked on this song for an hour without saving a copy to a file.'
 // Sentences with a button behind them: its name, and what it does.
-const offers = new Map([[SAVE_COPY, ['Save a copy', () => saveCopy()]]])
+const CLOSED = 'Bloodline closed unexpectedly the last time. A short text about it helps whoever repairs it. Nothing is sent.'
+const offers = new Map([[SAVE_COPY, ['Save a copy', () => saveCopy()]], [CLOSED, ['Read the text', () => settle(tellFault())]]])
 let warned = false
 const lines = new Set()
+const faults = createFaults({
+  app: () => (ui && !appFailed ? JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_fault(ui.handle, ptr, n)))) : undefined),
+  song: () => store.song(),
+})
 // The timers of those that go away by themselves.
 const brief = new Map()
 function show(text) {
+  if (!offers.has(text)) faults.message(text)
   clearTimeout(brief.get(text))
   brief.delete(text)
   lines.add(text)
@@ -854,6 +877,7 @@ const audio = createAudio({
     sendHostState()
   },
   onEngineError(error) {
+    faults.error(error)
     matcher.resetReferences()
     problems.notice('engine', error)
   },
@@ -943,11 +967,13 @@ function disableApp() {
 }
 
 function onAppError(error) {
+  faults.error(error)
   disableApp()
   problems.notice('app', error)
 }
 
 function storageProblem(error) {
+  faults.error(error)
   if (error.name === 'QuotaExceededError') problems.notice('full', error)
   else if (error.name === 'SecurityError' || error.name === 'NotAllowedError') problems.notice('denied', error)
   else problems.notice('page', error)
@@ -1568,11 +1594,12 @@ addEventListener('pagehide', (event) => {
   midiOut.close()
   problems.playing(false)
   saveBeforeLeaving()
-  if (store.writable()) session.close()
+  if (store.writable()) { session.close(); faults.clear() }
   if (event.persisted) return
   store.close()
   pageClosed = true
   problems.close()
+  faults.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
 })
@@ -1735,6 +1762,10 @@ try {
     })
     .catch(() => {})
   storedRevision = opened.exports.app_revision(opened.handle)
+  if (session.lost && store.writable()) {
+    faults.recall()
+    if (saved) show(CLOSED)
+  }
   if (store.writable()) session.open()
   // What was cut off stays in storage until it is in the song.
   enqueue(() => recover(true), 0)
@@ -2173,6 +2204,7 @@ function perform(effect, argument) {
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.room: return argument ? useRoom({ ...settings.get('room'), on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), room: settings.get('room'), inputId: inputSettings().id, onChange: useRoom })))
+    case EFFECT.tellFault: return settle(tellFault())
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.songMix: return openSongMix({
@@ -2925,7 +2957,7 @@ async function saveNow(force = false) {
   }
   if (ok) {
     storedRevision = saving
-    if (!pageClosed) session.open()
+    if (!pageClosed) { session.open(); faults.keep() }
   }
   if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
   return ok
@@ -5592,7 +5624,7 @@ async function switchSong(enter) {
     swells.stop()
     twoSongs(0)
     copied.leave()
-    if (store.writable()) session.close()
+    if (store.writable()) { session.close(); faults.clear() }
     releaseHardware()
     midiOut.close()
     audio.stop()

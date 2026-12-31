@@ -40,6 +40,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
+    m.note_step(msg)
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
@@ -310,6 +311,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     m.check_grouped()
     m.forget_explained(explained)
+    m.note_change()
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
@@ -675,6 +677,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Mic { action } => m.mic_action(action)
         .EarRoom { msg: asked } => m.on_ear_room(asked)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
