@@ -1,8 +1,10 @@
 #include "children.h"
+#include "clap.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <unordered_map>
 #include <sstream>
 
@@ -52,24 +54,34 @@ std::shared_ptr<Child> Child::start (const std::vector<std::string>& arguments, 
 bool Child::send (Pipe::Type type, Bytes data) {
 	std::lock_guard<std::mutex> guard (lock);
 	if (stopping || waiting.size () >= 32) return false;
-	Head head {};
-	if (type == Pipe::BINARY && data.size () >= sizeof head) memcpy (&head, data.data (), sizeof head);
-	asked.push_back (head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO);
+	Limit limit {60};
+	if (type == Pipe::BINARY) {
+		Head head {};
+		if (data.size () >= sizeof head) memcpy (&head, data.data (), sizeof head);
+		limit = head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO ? Limit (8) : PATIENT;
+	} else {
+		std::istringstream words (std::string (data.begin (), data.end ()));
+		std::string re, word;
+		words >> re >> word;
+		if (word == "show") limit = PATIENT;
+	}
+	asked.push_back (limit);
 	waiting.push_back ({type, std::move (data)});
 	progress.notify_one ();
 	more.notify_one ();
 	return true;
 }
 
-// Neither waiting for a blocked pipe nor a steady stream of meter events can hide audio that hangs.
-// Everything else may take as long as it likes: opening can show a licence dialog, and settings can load a whole library.
+// Neither waiting for a blocked pipe nor a steady stream of meter events can hide a request that hangs. A crash can look like that
+// too: Windows may hide a fault in work that came as a message, and then nobody answers. Ending the process tells the page.
 void Child::watch () {
 	std::unique_lock<std::mutex> guard (lock);
 	for (;;) {
-		progress.wait (guard, [this] { return stopping || (!asked.empty () && asked.front ()); });
+		progress.wait (guard, [this] { return stopping || !asked.empty (); });
 		if (stopping) return;
 		auto before = answers;
-		if (!progress.wait_for (guard, std::chrono::seconds (8), [this, before] { return stopping || answers != before; })) {
+		auto limit = asked.front ();
+		if (!progress.wait_for (guard, limit, [this, before] { return stopping || answers != before; })) {
 			process->kill ();
 			return;
 		}
@@ -134,6 +146,35 @@ static std::string write_plugins (const std::vector<Found>& plugins) {
 
 static constexpr auto TIMEOUT = "It did not answer within 30 seconds";
 
+/** Adds the CLAP plugins in a folder and those below. On a Mac each of them is a folder itself. */
+static void find_claps (const std::filesystem::path& folder, std::vector<std::string>& paths, int depth = 0) {
+	std::error_code wrong;
+	for (std::filesystem::directory_iterator at (folder, std::filesystem::directory_options::skip_permission_denied, wrong), end; !wrong && at != end; at.increment (wrong)) {
+		std::string path;
+		// Windows allows names that are no text.
+		try { path = at->path ().u8string (); } catch (const std::exception&) { continue; }
+		std::error_code unknown;
+		if (is_clap (path)) paths.push_back (path);
+		else if (depth < 8 && at->is_directory (unknown)) find_claps (at->path (), paths, depth + 1);
+	}
+}
+
+static std::vector<std::string> all_plugins () {
+	std::vector<std::string> claps;
+	// Two names may lead to one folder.
+	std::set<std::filesystem::path> seen;
+	for (auto& folder : clap_folders ()) {
+		std::error_code missing;
+		auto real = std::filesystem::canonical (std::filesystem::u8path (folder), missing);
+		if (!missing && seen.insert (real).second) find_claps (std::filesystem::u8path (folder), claps);
+	}
+	std::sort (claps.begin (), claps.end ());
+	claps.erase (std::unique (claps.begin (), claps.end ()), claps.end ());
+	auto paths = plugin_paths ();
+	paths.insert (paths.end (), claps.begin (), claps.end ());
+	return paths;
+}
+
 // A maker can change the description without replacing the plugin, or remove it altogether.
 static uint64_t scan_stamp (const std::string& path) {
 	auto stamp = changed_at (path);
@@ -193,7 +234,7 @@ void Scanner::run (bool failed) {
 	struct Job { size_t slot; File file; bool late, failed; };
 	std::vector<Job> jobs;
 	std::vector<File> now;
-	for (auto& path : plugin_paths ()) {
+	for (auto& path : all_plugins ()) {
 		auto changed = scan_stamp (path);
 		auto old = before.find (path);
 		if (old != before.end () && old->second.changed == changed && !(failed && !old->second.why.empty ())) {

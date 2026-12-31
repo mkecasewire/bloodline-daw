@@ -192,6 +192,7 @@ private:
 	bool save (Bytes& into);
 	std::string settings ();
 	std::string texts (std::stringstream& words);
+	void fit ();
 	bool show ();
 	void send_event (const std::string& name, const std::string& more = "") {
 		pipe.send ("{\"event\":\"" + name + "\",\"plugin\":" + std::to_string (number) + more + "}");
@@ -699,6 +700,12 @@ void Clap::request (const std::string& text) {
 
 // ---- The window
 
+/** Gives the window the size that the plugin has. */
+void Clap::fit () {
+	uint32_t width = 0, height = 0;
+	if (gui->get_size (plugin, &width, &height)) window->resize (static_cast<int> (width), static_cast<int> (height));
+}
+
 bool Clap::show () {
 	if (!gui) return false;
 	if (!window) {
@@ -712,14 +719,13 @@ bool Clap::show () {
 				width = static_cast<int> (wide), height = static_cast<int> (high);
 				return true;
 			},
-			[this] (float scale) { gui->set_scale (plugin, scale); },
+			[this] (float scale) { gui->set_scale (plugin, scale); fit (); },
 			[this] (bool shift) { send_event ("space", shift ? ",\"shift\":true" : ""); }
 		});
 		bool shown = window != nullptr;
 		if (shown) {
 			if (float scale = window->scale ()) gui->set_scale (plugin, scale);
-			uint32_t width = 0, height = 0;
-			if (gui->get_size (plugin, &width, &height)) window->resize (static_cast<int> (width), static_cast<int> (height));
+			fit ();
 			auto parent = clap_parent (window->parent ());
 			shown = gui->set_parent (plugin, &parent);
 		}
