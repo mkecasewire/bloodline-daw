@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Shortcuts](shortcuts.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
+- **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
+  last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).

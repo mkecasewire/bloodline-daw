@@ -439,6 +439,8 @@ pub enum Msg {
     MatchLevel
     /// Teaches the open noise remover its noise, or stops that.
     LearnNoise
+    /// For the pedals of a looper; see `on_looper`.
+    Looper { msg: LooperMsg }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -794,6 +796,8 @@ pub struct Model {
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
     pub learning: NoiseLearning = NoiseLearning {}
+    /// The loopers that have memory in the engine.
+    pub loops: Vec<LoopNow> = []
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}

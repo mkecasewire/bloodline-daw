@@ -464,6 +464,8 @@ const CALLS = {
     app_view_sources: ['h', 'ids'],
     app_viewed: ['h', 'channel', 'f32'],
     app_effect_cuts: ['h', 'words'],
+    app_loops: ['h', 'words'],
+    app_loop_kept: ['h', 'id', 'id'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],

@@ -1,0 +1,48 @@
+/// The looper's panel, driven with real clicks. The test plays the engine's part.
+namespace app;
+
+priv fn pedals(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { x.params[0..4].to_vec() } else { [] } }
+
+test "the pedals of a looper say what comes next, press every time and make no undo steps" {
+    let (r, id) = metered("Looper")
+    let steps = r.m.song.steps().len()
+    // Until the engine has the effect a press would be lost.
+    press_on(mut r, "Record", 0)
+    assert pedals(r, id)[0] == 0.0 && asked(mut r).contains("305:0")
+    assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0])
+    r.redraw()
+    press_on(mut r, "Record", 0)
+    assert pedals(r, id)[0] == 1.0
+    for (doing, label, value) in [(1.0f64, "Play", 2.0f64), (2.0, "Add", 1.0), (3.0, "Stop", 2.0), (4.0, "Play", 1.0)] {
+        assert r.m.set_loops([id.to_f64(), doing, 3.2, 1.0])
+        r.redraw()
+        press_on(mut r, label, 0)
+        assert pedals(r, id)[0] == value
+    }
+    r.m.on_looper(.Press { device: 0, index: catalog.LOOP_UNDO })
+    assert pedals(r, id)[2] == 1.0 && r.m.song.steps().len() == steps
+    for bad in [[1.0f64, 2.0, 3.0], [0.0, 1.0, 1.0, 1.0], [1.0, 10.0, 1.0, 1.0], [1.0, 1.0, std.f64.NAN, 1.0]] { assert !r.m.set_loops(bad) }
+}
+
+test "a loop becomes a clip on a new track as one undo step, and one that was not kept is not lost silently" {
+    let (r, id) = metered("Looper")
+    r.m.on_looper(.Keep { device: id })
+    assert r.m.notice == "There is no loop to keep yet." && !asked(mut r).contains("305:")
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5])
+    r.redraw()
+    press_on(mut r, "Keep as a clip", 0)
+    assert asked(mut r).contains("305:$id")
+    let sample = r.m.song.begin_sample("Loop", 48000.0, 2, 96_000) ?? 0
+    let part = Vec.filled<f32>(96_000, 0.25)
+    assert r.m.song.feed_sample(sample, part, part)
+    let (tracks, clips) = (r.m.song.project().tracks.len(), r.m.song.project().clips.len())
+    assert r.m.loop_kept(id, sample)
+    let p = r.m.song.project()
+    assert p.tracks.len() == tracks + 1 && p.clips.len() == clips + 1 && p.tracks[tracks].effects.is_empty()
+    r.m.notice = ""
+    assert r.m.set_loops([]) && r.m.notice.is_empty()
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == tracks
+    // Another loop, and then its effect goes.
+    assert r.m.set_loops([id.to_f64(), 4.0, 2.0, 0.0]) && r.m.set_loops([])
+    assert r.m.notice.contains("is gone")
+}
