@@ -397,7 +397,7 @@ fn Model.list_sounds(mut m: Model) {
 priv fn factory_sounds() -> Vec<ListedSound> {
     let rows: Vec<ListedSound> = []
     for kind in catalog.INSTRUMENTS {
-        for index in 0..sound_count(kind) {
+        for index in catalog.shown_order(kind, sound_count(kind)) {
             let .Some(p) = sound(kind, index) else { continue }
             let name = catalog.sound_group(kind, index)
             let group = catalog.SOUND_GROUPS.find_index({ g => g == name }) ?? catalog.SOUND_GROUPS.len() - 1

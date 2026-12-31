@@ -1,0 +1,115 @@
+/// Tests for "Details…" in the export. All names and codes are made up.
+namespace app;
+
+priv fn details_rig() -> Rig {
+    let r = dialog()
+    assert r.m.song.set_name("Night")
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Details\u{2026}")
+    r
+}
+
+// Types over what a field has, as the person does.
+priv fn Rig.detail(mut r: Rig, detail: ExportDetail, text: str) {
+    let field = match detail { .Isrc => r.m.export_ui.isrc.clone(), .Number => r.m.export_ui.number.clone(), .Language => r.m.export_ui.language.clone(), .Composer => r.m.export_ui.composer.clone(), _ => r.m.export_ui.artist.clone() }
+    let change = ui.FieldChange {
+        operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: field.value.len() }, text: text.clone(), time_ns: r.t, basis: .Some(field.rev)
+    }
+    let _ = on(mut r.m, Msg.ExportText { detail, change }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "details are kept with the song while they are typed, and one undo takes all of them back" {
+    let r = details_rig()
+    r.detail(.Artist, "Ada")
+    r.detail(.Composer, "Анна")
+    // What is typed is in the saved song at once.
+    assert r.m.song.save().contains("Анна")
+    r.detail(.Composer, "Анна 月")
+    r.detail(.Isrc, "qz-a1b-26-00042")
+    r.detail(.Number, "4")
+    r.click_on(0, "Yes")
+    r.click_on(0, "Done")
+    let .Some(d) = r.m.song.project().details.clone() else { fail NotFound {} }
+    assert d.title.is_empty() && d.composer == "Анна 月" && d.isrc == "QZA1B2600042" && d.number == 4 && d.explicit == .Some(true)
+    let json = r.m.export_settings_json()
+    assert json.contains("\"title\":\"Night\"") && json.contains("\"isrc\":\"QZA1B2600042\"") && json.contains("\"explicit\":\"yes\"") && json.contains("\"number\":4")
+    assert r.m.song.undo()
+    r.redraw()
+    assert r.m.song.project().details.is_none() && r.m.export_ui.composer.value.is_empty() && r.m.export_ui.isrc.value.is_empty()
+    assert r.m.song.redo()
+    r.redraw()
+    assert r.m.export_ui.composer.value == "Анна 月" && r.m.export_ui.isrc.value == "QZA1B2600042"
+    // Closing the panel by Escape keeps them too.
+    r.click_on(0, "Details\u{2026}")
+    r.detail(.Composer, "Bo")
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    r.redraw()
+    assert r.m.song.project().details is .Some(x) && x.composer == "Bo"
+    // Another song has none of it, but for the artist.
+    let other = Rig.new()
+    let empty = other.m.song.save()
+    assert r.m.load(empty)
+    r.redraw()
+    assert r.m.export_ui.composer.value.is_empty() && r.m.export_ui.isrc.value.is_empty() && r.m.export_ui.artist.value == "Ada" && r.m.song.project().details.is_none()
+}
+
+test "a wrong ISRC is said and never reaches the song or a file" {
+    let r = details_rig()
+    r.detail(.Isrc, "QZA1B26")
+    assert r.m.export_settings_json().contains("\"isrc\":\"\"")
+    r.detail(.Composer, "Bo")
+    r.click_on(0, "Done")
+    assert r.m.notice.contains("ISRC") && r.m.song.project().details is .Some(d) && d.isrc.is_empty() && d.composer == "Bo"
+}
+
+test "the words go into files only once they are ticked, and not for the next song" {
+    let r = details_rig()
+    assert r.controls("Words in the file").is_empty()
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Paper boats" }, session.LyricLine { text: "雨の歌" }])
+    r.redraw()
+    assert !r.m.export_ui.words && r.m.export_settings_json().contains("\"lyrics\":\"\"")
+    r.click_on(0, "Words in the file")
+    assert r.m.export_settings_json().contains("\"lyrics\":\"Paper boats\\n雨の歌\"")
+    assert r.m.details_left_out() == ["The words go into MP3 and FLAC only."]
+    let same = r.m.song.save()
+    assert r.m.load(same) && !r.m.export_ui.words
+}
+
+test "the text for a form has the length, tempo and key of the song" {
+    let r = details_rig()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    r.redraw()
+    r.detail(.Language, "de")
+    r.m.effects.clear()
+    r.redraw()
+    r.click_on(0, "Copy as text")
+    assert r.m.effects == [(EXPORT_WAV, 4.0)]
+    assert r.m.details_text() == "Title: Night\nLanguage: de\nLength: 0:06\nTempo: 120 BPM\nKey: ${r.m.song_key_text()}"
+    assert r.m.export_settings_json().contains("\"language\":\"deu\"")
+    r.detail(.Language, "Swiss")
+    assert language_code(r.m.export_ui.language.value).is_empty() && language_code("gsw") == "gsw" && language_code("日") == ""
+}
+
+test "the artist and album of an opened song are never remembered for other songs" {
+    let r = dialog()
+    assert r.m.load_export_prefs(std.bytes.of_str("{\"artist\":\"Me\",\"album\":\"Mine\"}"))
+    let theirs = dialog()
+    assert theirs.m.song.set_song_details(session.SongDetails { artist: "Bob", album: "Bobs album" })
+    let bobs = theirs.m.song.save()
+    assert r.m.load(bobs)
+    r.redraw()
+    // The song keeps them, and a change to something else does not make them the person's own.
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Details\u{2026}")
+    r.detail(.Composer, "Bo")
+    r.click_on(0, "Done")
+    let left = r.m.export_settings_json()
+    assert left.contains("\"artist\":\"Bob\"") && left.contains("\"album\":\"Bobs album\"") && left.contains("\"composer\":\"Bo\"")
+    // After a reload the page hands them back, and the next song has no details.
+    let later = dialog()
+    assert later.m.load_export_prefs(std.bytes.of_str(left))
+    later.redraw()
+    let mine = later.m.export_settings_json()
+    assert mine.contains("\"artist\":\"Me\"") && mine.contains("\"album\":\"Mine\"") && !mine.contains("Bob")
+}

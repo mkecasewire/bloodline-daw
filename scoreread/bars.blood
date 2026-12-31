@@ -76,11 +76,18 @@ struct Sound {
     line: u64 = 0
     alter: i32 = 0
     slide: u32 = 0
+    // The two chords of a tremolo that it belongs to, from 1, and whether to the second one.
+    pair: u32 = 0
+    second: bool = false
 }
 
 // Grace notes that are played together, in time of the note after them, or of the one before if `late`.
 @derive(Copy)
 struct GraceGroup { count: u64, long: bool, late: bool }
+
+// A tremolo between two chords. `to` is where the first one ends, and it is played once the second one is `found`.
+@derive(Copy)
+struct Pair { strokes: u32, to: f64, found: bool = false }
 
 struct PartBar {
     sounds: Vec<Sound> = []
@@ -91,6 +98,10 @@ struct PartBar {
     accents: Vec<f64> = []
     wedges: Vec<Wedge> = []
     graces: Vec<GraceGroup> = []
+    pairs: Vec<Pair> = []
+    // Ends of a tremolo at the two edges of the bar, counted from 1.
+    incoming: u32 = 0
+    outgoing: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -116,6 +127,10 @@ struct PartReader {
     // The group before the note or chord that is being read, and a tremolo, which is written on the first note of a chord.
     led: u32 = 0
     trembles: ornaments.Kind = .None
+    // The tremolo that waits for its second chord, and what the notes of this chord have of one.
+    waits: u32 = 0
+    pair: u32 = 0
+    second: bool = false
     // Where the slides of the part lead, and those that have no end yet, by their number.
     slides: Vec<Option<u8>> = []
     sliding: [u32; 17] = [0; 17]
@@ -170,6 +185,8 @@ fn PartReader.bar(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut lost: Los
         c = d.next(c)
     }
     r.place_graces(mut out, false)
+    out.outgoing = r.waits
+    r.waits = 0
     bar.length = std.f64.max(bar.length, end)
     out.sounds.sort_by { a, b => by_beat(a.at, b.at).then(a.pitch.cmp(b.pitch)) }
     follow_signs(mut out.sounds)
@@ -279,6 +296,10 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
         if r.plain { ornament = .None }
     }
     if chord && ornament == .None { ornament = r.trembles } else { r.trembles = if ornament is .Tremolo { .. } { ornament } else { .None } }
+    // Two notes in turn have no other ornament.
+    let turn: Option<(bool, u32)> = if grace { .None } else { turn_of(d, signs) }
+    if !chord || turn.is_some() && r.pair == 0 { r.take_turns(turn, mut out, mut lost) }
+    if r.pair > 0 { if ornament != .None { lost.ornaments += 1; ornament = .None }; r.trembles = .None }
     let (line, own, signed_above, signed_below) = (0u64, 0i32, false, false)
     let free = d.find(n, "unpitched")
     let pitch = if free != 0 {
@@ -312,10 +333,10 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
         std.f64.round(exact).to_u8()
     }
     // A wavy line alone belongs to a trill before it.
-    if signs != 0 && ornament == .None && !(d.has(signs, "wavy-line") && !d.has(signs, "tremolo")) { lost.ornaments += 1 }
+    if signs != 0 && ornament == .None && turn.is_none() && !(d.has(signs, "wavy-line") && !d.has(signs, "tremolo")) { lost.ornaments += 1 }
     let rolled = d.find(marks, "arpeggiate")
     let roll = if rolled == 0 || grace { 0 } else if d.attr(rolled, "direction") == "down" { -1 } else { 1 }
-    let s = Sound { at: r.last, length, pitch, program, swings: !d.has(n, "time-modification"), roll, early: r.led, ornament, above, below, signed_above, signed_below, line, alter: own }
+    let s = Sound { at: r.last, length, pitch, program, swings: !d.has(n, "time-modification"), roll, early: r.led, ornament, above, below, signed_above, signed_below, line, alter: own, pair: r.pair, second: r.second }
     if marks != 0 { s.slide = r.slide(d, marks, pitch, grace || free != 0, mut lost) }
     for path in ["tie", "notations/tied"] {
         let up = path.split("/")
@@ -328,7 +349,7 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
     let shape = d.find(marks, "articulations")
     if shape != 0 {
         if d.has(shape, "accent") || d.has(shape, "strong-accent") { s.velocity = -ACCENT }
-        if (d.has(shape, "staccato") || d.has(shape, "staccatissimo")) && !s.to { s.length = length / 2.0 }
+        if (d.has(shape, "staccato") || d.has(shape, "staccatissimo")) && !s.to && s.pair == 0 { s.length = length / 2.0 }
     }
     if number(d.attr(n, "dynamics")) is .Some(x) && x > 0.0 { s.velocity = std.f64.clamp(x * 0.9, 1.0, 127.0) }
     if !grace { out.sounds.push(s); return }
@@ -339,6 +360,37 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
     r.group = GraceGroup { count: 0, long, late }
     let index = if r.graces.is_empty() { 0 } else { r.graces[r.graces.len() - 1].0 + if chord { 0u64 } else { 1 } }
     r.graces.push((index, Sound { from: false, to: false, swings: false, ornament: .None, early: 0, ..s }))
+}
+
+// Begins a tremolo between two chords at this one, or ends it if this one comes right after the first.
+priv fn PartReader.take_turns(mut r: PartReader, turn: Option<(bool, u32)>, mut out: PartBar, mut lost: Lost) {
+    r.pair = 0
+    r.second = false
+    let .Some((ends, strokes)) = turn else { return }
+    if !ends {
+        r.found += 1
+        if r.plain { lost.ornaments += 1; return }
+        if r.waits > 0 { lost.ornaments += 1 }
+        out.pairs.push(Pair { strokes, to: r.at })
+        r.waits = out.pairs.len().to_u32()
+        r.pair = r.waits
+        return
+    }
+    if r.plain { return }
+    if r.waits == 0 {
+        if r.last > NEAR || out.incoming != 0 { lost.ornaments += 1; return }
+        out.pairs.push(Pair { strokes, to: 0.0 })
+        out.incoming = out.pairs.len().to_u32()
+        r.pair = out.incoming
+        r.second = true
+        return
+    }
+    let k = (r.waits - 1).to_u64()
+    if (out.pairs[k].to - r.last).abs() > NEAR { return }
+    out.pairs[k].found = true
+    r.pair = r.waits
+    r.second = true
+    r.waits = 0
 }
 
 // Ends and begins the slides at a note. Returns the one that begins here, from 1. Those of drums and grace notes are not played.

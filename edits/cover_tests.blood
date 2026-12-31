@@ -64,3 +64,11 @@ test "backwards is the original turned around, and a second cover lies over the 
     assert !cover(16000.0, l, [], Span { start: 7000, end: 16001 }, .Silence, mut a, mut none)
     assert a == before
 }
+
+test "a recording that is far too loud stays finite under every cover" {
+    let left = Vec.filled(4000, std.f32.MAX)
+    for how in [Cover.Silence, Cover.Tone, Cover.Backwards, Cover.Dull] {
+        let (out, none) = (left.clone(), Vec.new<f32>())
+        assert cover(16000.0, left, [], Span { start: 1, end: 3000 }, how, mut out, mut none) && out.all({ x => x.is_finite() })
+    }
+}

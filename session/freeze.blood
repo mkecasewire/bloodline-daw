@@ -228,7 +228,7 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
     x.instrument == y.instrument && x.layer == y.layer && x.bend_range == y.bend_range && x.effects == y.effects && device_lanes(x) == device_lanes(y)
-        && [Clip { link: .None, boxed: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, boxed: .None, ..c.clone() } for c in b.clips if c.track == id]
+        && [Clip { link: .None, boxed: .None, locked: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, boxed: .None, locked: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -506,6 +506,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     for t in song.tracks {
         let x = t.clone()
         x.joined = .None
+        x.locked = .None
         x.id = renamed(rows, t.id)
         x.group = renamed(rows, t.group)
         x.name = ""
@@ -528,9 +529,10 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.tracks = tracks
     mark_links(mut song, rows)
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None; c.boxed = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None; c.boxed = .None; c.locked = .None }
     song.video = .None
     song.lyrics.clear()
+    song.details = .None
     song.credits = .None
     song.imports.clear()
     song.to_dos.clear()

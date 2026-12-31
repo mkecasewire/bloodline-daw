@@ -74,7 +74,7 @@ pub fn Session.order_parts(mut s: Session, order: [u64]) -> bool {
         s.p = move before
         return false
     }
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }
 
 // Makes the song of these pieces of the old one. False, with the project half changed, if something does not fit.
@@ -82,7 +82,7 @@ priv fn order_song(mut p: Project, before: Project, moves: [Move]) -> bool {
     let pieces = [(x.from, x.to, x.at - x.from) for x in moves]
     p.bpm = before.bpm.pieced(pieces)
     p.beats_per_bar = before.beats_per_bar.pieced(pieces)
-    if !p.bpm.is_valid() || !p.beats_per_bar.is_valid() || !order_lanes(mut p, moves) || !order_chords(mut p, before, moves) { return false }
+    if !p.bpm.is_valid() || !p.beats_per_bar.is_valid() || !order_lanes(mut p, moves) || !order_chords(mut p, before, moves) || !order_lyrics(mut p, before, moves) { return false }
     order_loop(mut p, moves)
     order_markers(mut p, before, moves)
     order_to_dos(mut p, before, moves)

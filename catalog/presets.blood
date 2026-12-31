@@ -220,17 +220,20 @@ pub fn preset_count(kind: u32) -> u32 {
         AROUND => AROUND_SOUNDS.len().to_u32()
         STRIP => CHANNEL_STRIP_SOUNDS.len().to_u32()
         AMPCAP => AMP_CAPTURE_SOUNDS.len().to_u32()
+        DEEP => DEEP_END_SOUNDS.len().to_u32()
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
         TAPS => TAPS_SOUNDS
         LOOPER => LOOPER_SOUNDS.len().to_u32()
+        STOPPER => STOPPER_SOUNDS.len().to_u32()
         PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
         SURROUND_WIDTH => WIDTH_SOUNDS.len().to_u32()
         SOFTEN => SOFTEN_SOUNDS.len().to_u32()
+        BADLINE => LINE_SOUNDS.len().to_u32()
         WORN => WORN_SOUNDS.len().to_u32()
         STEP_FX => STEP_SOUNDS.len().to_u32()
         WARMTH => WARMTH_SOUNDS.len().to_u32()
@@ -247,7 +250,7 @@ pub fn preset_count(kind: u32) -> u32 {
         ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
         TRANSITIONS => TRANSITION_SOUNDS
         DRONE => DRONE_SOUNDS.len().to_u32()
-        KICK => KICK_SOUNDS.len().to_u32()
+        KICK => (KICK_SOUNDS.len() + KICK_MORE.len()).to_u32()
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
@@ -255,6 +258,7 @@ pub fn preset_count(kind: u32) -> u32 {
         DRIP => DRIP_SOUNDS.len().to_u32()
         SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
+        PIANOFORTE => PIANOFORTE_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
         ACOUSTIC_KIT => ACOUSTIC_PRESETS.len().to_u32()
@@ -367,6 +371,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = AMP_CAPTURE_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == DEEP {
+        let p = DEEP_END_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == VOWEL {
         let p = VOWEL_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -391,6 +399,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = LOOPER_SOUNDS[i]
         return .Some(filled(LOOPER, p.name, p.values, []))
     }
+    if kind == STOPPER {
+        let p = STOPPER_SOUNDS[i]
+        return .Some(filled(STOPPER, p.name, p.values, []))
+    }
     if kind == VOLUME_SHAPE {
         let p = VSHAPE_SOUNDS[i]
         return .Some(filled(VOLUME_SHAPE, p.name, p.values, []))
@@ -402,6 +414,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == CLIPPER {
         let p = CLIPPER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == BADLINE {
+        let p = LINE_SOUNDS[i]
+        return .Some(filled(BADLINE, p.name, p.values, []))
     }
     if kind == WORN {
         let p = WORN_SOUNDS[i]
@@ -429,7 +445,7 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == KICK {
-        let p = KICK_SOUNDS[i]
+        let p = if i < KICK_SOUNDS.len() { KICK_SOUNDS[i] } else { KICK_MORE[i - KICK_SOUNDS.len()] }
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == STRINGS {
@@ -438,6 +454,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == GRANULAR {
         let p = if i < GRANULAR_PRESETS.len() { GRANULAR_PRESETS[i] } else { MORE_GRAINS[i - GRANULAR_PRESETS.len()] }
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == PIANOFORTE {
+        let p = PIANOFORTE_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == REEDBOX {
@@ -466,4 +486,20 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if i >= PRESETS.len() + SYNTH_NEW.to_u64() { return .Some(synth_sound(index - PRESETS.len().to_u32() - SYNTH_NEW)) }
     if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
     .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
+}
+
+/// Two sounds of Drip Synth for each of `DRIP_FAMILIES`, to be shown before the others: one that is like most of its family and one with
+/// another character. They were chosen by measurement, not by ear.
+pub const DRIP_FIRST: [u32; 24] = [
+    736, 306, 323, 702, 683, 280, 673, 359, 714, 275, 693, 347,
+    417, 699, 657, 423, 678, 362, 334, 404, 370, 424, 439, 437,
+]
+
+/// The places of the `count` factory sounds of an instrument in the order in which a list shows them. A place is saved with a star,
+/// so the sounds keep theirs.
+pub fn shown_order(kind: u32, count: u32) -> Vec<u32> {
+    let first: Vec<u32> = if kind == DRIP { [drip_place(n.to_f64()).to_u32() for n in DRIP_FIRST] } else { [] }
+    let rest = [i for i in 0..count if !first.contains(i)]
+    first.append_copy(rest)
+    first
 }

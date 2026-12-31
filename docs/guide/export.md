@@ -56,7 +56,7 @@ A song without them sounds the same.
 
 - Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
 - The file is as long and as large as without it, and has the sample rate you chose.
-- Frozen tracks and the sound of VST3 plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- Frozen tracks and the sound of plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
 - It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
 
 ## Podcasts and audiobooks
@@ -130,8 +130,9 @@ The set contains the arrangement, notes, recordings, groups, returns, mix levels
 tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells, modulation and
-pressure. Bends are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, and launcher cells.
+What single notes do goes along: bend, slide (their brightness here) and pressure. The wheel's modulation and pressure become envelopes
+inside the clips. Bends of the wheel are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
 that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
@@ -186,7 +187,7 @@ WAV and AIFF files say where they belong, so nobody has to line them up by hand 
 | WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](song-parts.md) as markers |
 | AIFF | The named parts as markers |
 
-With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Details…**.
 
 - This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
 - In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
@@ -196,14 +197,31 @@ With the range **Loop**, both also hold the ends of the loop and the root of the
 
 To bring such files back, see [Files and formats](files.md).
 
-## Artist, title and picture
+## Details for shops and players
 
-Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,
-artist, album, year and key, and choose a cover picture. A large picture is made smaller for the files.
+Click **Details…** to say what the files are. You can fill in the title, artist, album, track number, composer, lyricist, year, genre,
+language, copyright line and ISRC, and whether the song is explicit. Music players and most DAWs show some of this, and shops ask for it.
 
-Bloodline remembers the artist and the album. The picture stays until you close or reload the page and isn't kept in the song.
-The tempo is written by itself if it doesn't change during the song. This works for the whole mix, not for
-**Every track on its own**.
+- They are kept with the song, and undo takes them back. The next song starts with the last artist and album that you typed.
+- An empty artist, composer or ISRC is filled in from **Credits…**.
+- The **Key**, the **Episode** and the cover picture are not kept in the song. A large picture is made smaller for the files, and it stays until
+  you close or reload the page.
+- An **ISRC** has 12 characters: two letters, three letters or digits, and seven digits. Your distributor or the ISRC agency of your country
+  gives you one. Bloodline checks only its form, and never makes one up.
+- The ISRC goes only into a file of the whole song. Loops, single parts, videos and versions such as an instrumental are recordings of their own.
+- If the song has [lyrics](lyrics.md), turn on **Words in the file** to put them into an MP3 or a FLAC. It is off for every song you open.
+- The tempo is written by itself if it doesn't change during the song.
+
+| Format | What it keeps |
+| --- | --- |
+| MP3, FLAC | Everything |
+| WAV, AIFF | Everything but the lyrics. Older programs do not show the ISRC and **Explicit** of a WAV |
+| Opus, M4A | Everything but the lyrics |
+
+A line in the window says what the formats you chose leave out. **Copy as text** puts the details on the clipboard for the form of a
+distributor, with the length, tempo and key of the song. The length ends with the last clip, without what still rings.
+
+This works for the whole mix, not for **Every track on its own**.
 
 ## Every track on its own
 
@@ -219,7 +237,7 @@ place them all at the same position.
   or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
-- A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
+- A plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
 - **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in, and so do the effects
   of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
@@ -280,7 +298,7 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
 
-A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
+A loop that is too loud for its file is turned down. A loop with a plugin stays out, and Bloodline
 names it: bounce the clip first to take it along.
 
 ## Convert files at once
@@ -303,7 +321,7 @@ Turn a pile of sound files into another format without opening them in a song.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
 - Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
   Further loops stay only from one WAV file to another.
-- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
+- The list names what a new file has lost: markers, loops, chapters, a cue sheet, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
@@ -333,6 +351,9 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- Crossfades keep their place and length. DAWproject has no curves for fades, so if you chose another curve for one, the message names it.
+- Linked clips stay linked when they use the same recording. Copies stretched or shifted in pitch the same way share
+  one recording unless they need different lengths, for example at a crossfade.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.

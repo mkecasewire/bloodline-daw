@@ -55,6 +55,10 @@ test('a place without a tone or without anything louder keeps the audio and says
   assert.deepEqual([...same.notes], [-2])
   const huge = run(x, { offset: 0, dur: 200, channels: [new Float32Array(200 * RATE)] }, [box(0, 200, 0, 22050)])
   assert.deepEqual([...huge.notes], [-1])
+  const loud = channels()[0].map((v) => v * 1e38)
+  const refused = run(x, { ...clip, channels: [loud.slice()] }, [box(1, 1.2, 300, 360)])
+  assert.deepEqual([...refused.notes], [-3])
+  assert.deepEqual(refused.channels, [loud])
 })
 
 test('the exports refuse numbers that make no sense', () => {

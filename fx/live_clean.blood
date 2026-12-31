@@ -7,8 +7,10 @@
 /// (after Mauler and Martin 2007). The quick way has no delay: it makes a short minimum-phase filter from the same gains,
 /// by folding the cepstrum (Oppenheim and Schafer).
 ///
-/// The work for a window is done in two halves. The last frame of a hop brings the gains, and the frame after it, which with
-/// blocks of 128 is in the next one, the sound or the filter. So no block has to do all of it.
+/// The work for a window is done in two halves. The last frame of a hop listens, and the frame after it, which with blocks of
+/// 128 is in the next one, brings the gains and the sound or the filter. So no block has to do all of it.
+///
+/// Much of what is recorded with one microphone is the same on both sides. Then one side is worked out for both.
 ///
 /// Hum: an adaptive canceller (Widrow et al. 1975) for each harmonic. It never takes away more than the level
 /// that was there for some seconds, so a note on the same frequency stays.
@@ -105,7 +107,8 @@ priv fn clean_transform(r: CleanRoots, mut re: [f32], mut im: [f32]) {
     }
 }
 
-/// One harmonic of the hum: a wave that turns with it, and how much of that is in each channel.
+/// One harmonic of the hum: a wave that turns with it, and how much of that is in each channel. Between two decisions what
+/// changes with each frame is in `CleanWaves`.
 @derive(Copy)
 priv struct CleanHarmonic {
     c: f64 = 1.0
@@ -126,6 +129,37 @@ priv struct CleanHarmonic {
     step: f64 = 0.0
 }
 
+/// Four harmonics side by side. Those that do not run are all 0.
+@derive(Copy)
+priv struct CleanWaves {
+    c: simd<f32, 4>
+    s: simd<f32, 4>
+    dc: simd<f32, 4>
+    ds: simd<f32, 4>
+    pace: simd<f32, 4>
+    lc: simd<f32, 4>
+    ls: simd<f32, 4>
+    rc: simd<f32, 4>
+    rs: simd<f32, 4>
+    part: simd<f32, 4>
+    step: simd<f32, 4>
+}
+
+/// A transform of a sound that is the same on both sides, at half the size: its bins, taken apart into those of the even
+/// and those of the odd frames. The first bin and the middle one are by themselves.
+priv struct CleanOneSide {
+    fft: stretch.Fft
+    /// How far the odd frames of each bin turn, from bin 1 on.
+    c: Vec<f32>
+    s: Vec<f32>
+    even_re: Vec<f32>
+    even_im: Vec<f32>
+    odd_re: Vec<f32>
+    odd_im: Vec<f32>
+    first: f32 = 0.0
+    middle: f32 = 0.0
+}
+
 priv struct LiveClean {
     rate: f64
     n: u64
@@ -134,6 +168,7 @@ priv struct LiveClean {
     span: u64
     taps: u64
     fft: stretch.Fft
+    one: CleanOneSide
     small: stretch.Fft
     hear: Vec<f32>
     play: Vec<f32>
@@ -162,11 +197,18 @@ priv struct LiveClean {
     /// The filter of the quick way, twice over, and its past, newest first and mirrored.
     fir: Vec<f32>
     fir_next: Vec<f32>
+    /// The way from the one filter to the other.
+    fir_way: Vec<f32>
     past_l: Vec<f32>
     past_r: Vec<f32>
+    /// Whether the past is kept, which only the quick way needs.
+    past_runs: bool = false
     /// Whether the filter is up to date.
     fir_runs: bool = false
-    /// What the next frame still has to make of the gains.
+    /// Amount, floor and care of the last hop.
+    chosen: [f64; 3] = [0.0; 3]
+    /// What the next frame still has to do: the gains, and what it makes of them.
+    owes_gains: bool = false
     owes_sound: bool = false
     owes_filter: bool = false
 
@@ -192,7 +234,8 @@ priv struct LiveClean {
     mix: Glide = Glide {}
     quick: Glide = Glide {}
 
-    harmonics: [CleanHarmonic; 16] = [CleanHarmonic {}; 16]
+    harmonics: Vec<CleanHarmonic>
+    waves: Vec<CleanWaves>
     /// The hum it works on, the one it should, both in Hz or 0, and how many overtones.
     hum: f64 = 0.0
     hum_want: f64 = 0.0
@@ -207,6 +250,25 @@ priv struct LiveClean {
     /// Zeros in a row, and frames since the last gap.
     zeros: u64 = 0
     whole: u64 = 0
+    /// Frames since both sides last differed, and whether the last transform was of one side for both.
+    alike: u64 = 0
+    was_one: bool = false
+}
+
+priv fn clean_no_waves() -> CleanWaves {
+    let x = splat(0.0)
+    CleanWaves { c: x, s: x, dc: x, ds: x, pace: x, lc: x, ls: x, rc: x, rs: x, part: x, step: x }
+}
+
+priv fn clean_new_one_side(n: u64) -> CleanOneSide {
+    let some = n / 4
+    let turn = TAU_F64 / n.to_f64()
+    CleanOneSide {
+        fft: stretch.Fft.new(n / 2)
+        c: Vec.from_fn(some) { i => std.f64.cos(turn * (i + 1).to_f64()).to_f32() }
+        s: Vec.from_fn(some) { i => -std.f64.sin(turn * (i + 1).to_f64()).to_f32() }
+        even_re: Vec.filled(some, 0.0), even_im: Vec.filled(some, 0.0), odd_re: Vec.filled(some, 0.0), odd_im: Vec.filled(some, 0.0)
+    }
 }
 
 priv fn new_live_clean(rate: f64) -> LiveClean {
@@ -258,14 +320,15 @@ priv fn new_live_clean(rate: f64) -> LiveClean {
     }
     let looks_in_slot = std.num.max(1, frames_in(CLEAN_LOOK_S, rate) / (hop * CLEAN_LOOK_HOPS))
     let u = LiveClean {
-        rate, n, hop, span, taps, fft: stretch.Fft.new(n), small: stretch.Fft.new(2 * taps), hear: move hear, play: move play
+        rate, n, hop, span, taps, fft: stretch.Fft.new(n), one: clean_new_one_side(n), small: stretch.Fft.new(2 * taps), hear: move hear, play: move play
         in_l: Vec.filled(n, 0.0), in_r: Vec.filled(n, 0.0), out_l: Vec.filled(span, 0.0), out_r: Vec.filled(span, 0.0)
         dry_l: Vec.filled(span, 0.0), dry_r: Vec.filled(span, 0.0)
         power: Vec.filled(bins_filled, 0.0), ratio: Vec.filled(bins_filled + 4, 0.0), calm: Vec.filled(bins_filled, 0.0)
         noise: Vec.filled(bins_filled, 0.0), above: Vec.filled(bins_filled, 0.0), gain: Vec.filled(bins_filled, 1.0)
         band_of: move band_of, band_part: move band_part, band_db: move band_db, bins
-        fir: Vec.filled(taps, 0.0), fir_next: Vec.filled(taps, 0.0), past_l: Vec.filled(2 * taps, 0.0), past_r: Vec.filled(2 * taps, 0.0)
+        fir: Vec.filled(taps, 0.0), fir_next: Vec.filled(taps, 0.0), fir_way: Vec.filled(taps, 0.0), past_l: Vec.filled(2 * taps, 0.0), past_r: Vec.filled(2 * taps, 0.0)
         total, peak_fall: decay_of(20.0, rate), least: Vec.filled(CLEAN_BANDS * CLEAN_SLOTS, 0.0), looks_in_slot
+        harmonics: Vec.filled(16, CleanHarmonic {}), waves: Vec.filled(4, clean_no_waves())
     }
     live_clean_reset(mut u)
     u
@@ -322,7 +385,9 @@ priv fn live_clean_reset(mut u: LiveClean) {
     std.slice.fill(mut u.past_r, 0.0)
     std.slice.fill(mut u.calm, 0.0)
     std.slice.fill(mut u.above, 0.0)
+    u.past_runs = false
     u.fir_runs = false
+    u.owes_gains = false
     u.owes_sound = false
     u.owes_filter = false
     clean_forget_noise(mut u)
@@ -333,7 +398,7 @@ priv fn live_clean_reset(mut u: LiveClean) {
     glide_to(mut u.floor, u.floor.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     glide_to(mut u.quick, u.quick.target, 0)
-    u.harmonics = [CleanHarmonic {}; 16]
+    std.slice.fill(mut u.harmonics, CleanHarmonic {})
     u.hum = 0.0
     u.humming = 0
     u.hum_time = 0
@@ -341,84 +406,209 @@ priv fn live_clean_reset(mut u: LiveClean) {
     u.frame = 0
     u.zeros = 0
     u.whole = 0
+    u.alike = 0
 }
 
 @budget(max_heap_allocs: 0)
 priv fn live_clean_process(mut u: LiveClean, mut left: [f32], mut right: [f32]) {
-    for i in 0..left.len() {
+    let i = 0u64
+    while i < left.len() {
         if u.owes_filter { clean_make_filter(mut u) }
         if u.owes_sound { clean_make_sound(mut u) }
-        let l = finite(left[i])
-        let r = finite(right[i])
-        let mix = glide_next(mut u.mix).to_f32()
-        let quick = glide_next(mut u.quick).to_f32()
-        if l == 0.0 && r == 0.0 { u.zeros += 1 } else { u.zeros = 0 }
-        u.whole = if u.zeros >= CLEAN_GAP { 0 } else { u.whole + 1 }
-
-        let x = within(l, LOUDEST)
-        let y = within(r, LOUDEST)
-        if u.frame % CLEAN_HUM_STEP == 0 && (u.humming > 0 || u.hum_want > 0.0) { clean_choose_hum(mut u) }
-        if u.humming > 0 {
-            let (a, b) = clean_without_hum(mut u, x, y)
-            x = a
-            y = b
+        // Up to the frame before the last of a hop nothing is decided, so these frames go together. The last goes alone.
+        let run = std.num.max(1, u.hop - u.frame % u.hop - 1)
+        if u.mix.left > 0 || u.quick.left > 0 { run = 1 }
+        if u.humming > 0 || u.hum_want > 0.0 {
+            if u.frame % CLEAN_HUM_STEP == 0 { clean_choose_hum(mut u) }
+            run = std.num.min(run, CLEAN_HUM_STEP - u.frame % CLEAN_HUM_STEP)
         }
+        run = std.num.min(run, left.len() - i)
+        clean_run(mut u, mut left[i..i + run], mut right[i..i + run])
+        i += run
+    }
+}
 
-        let at = u.frame % u.n
-        u.in_l[at] = x
-        u.in_r[at] = y
-        let place = u.taps - 1 - u.frame % u.taps
-        u.past_l[place] = x
-        u.past_l[place + u.taps] = x
-        u.past_r[place] = y
-        u.past_r[place + u.taps] = y
-        let now = u.frame % u.span
-        u.dry_l[now] = l
-        u.dry_r[now] = r
-        u.frame += 1
-        if u.frame % u.hop == 0 {
-            clean_hop(mut u)
-            if u.owes_sound && u.n <= CLEAN_SHORT { clean_make_sound(mut u) }
+/// Frames that are all within a hop, or the last one of it.
+priv fn clean_run(mut u: LiveClean, mut left: [f32], mut right: [f32]) {
+    let run = left.len()
+    let mix = glide_next(mut u.mix).to_f32()
+    let quick = glide_next(mut u.quick).to_f32()
+    clean_listen(mut u, left, right)
+    if quick == 0.0 { u.past_runs = false } else if !u.past_runs {
+        // Before the first frame there is silence, which the ring still has.
+        u.past_runs = true
+        for back in 1..u.taps {
+            let frame = u.frame + u.n - back
+            clean_remember(mut u.past_l, u.taps - 1 - frame % u.taps, u.in_l[frame % u.n])
+            clean_remember(mut u.past_r, u.taps - 1 - frame % u.taps, u.in_r[frame % u.n])
         }
-
-        let old = u.frame % u.span
-        let wet_l = u.out_l[old]
-        let wet_r = u.out_r[old]
-        u.out_l[old] = 0.0
-        u.out_r[old] = 0.0
-        let dry_l = u.dry_l[old]
-        let dry_r = u.dry_r[old]
+    }
+    // Whether all that the filter reaches is the same on both sides.
+    let one = u.alike >= u.taps + run
+    let frame = u.frame
+    u.frame += run
+    if u.frame % u.hop == 0 {
+        clean_hop(mut u)
+        if u.owes_sound && u.n <= CLEAN_SHORT { clean_make_sound(mut u) }
+    }
+    let now = frame % u.span
+    let old = if now + 1 == u.span { 0 } else { now + 1 }
+    let at = frame % u.n
+    let place = u.taps - 1 - frame % u.taps
+    // With the last frame of a hop the quick way has arrived at the newer filter.
+    let along = frame % u.hop + 1
+    let j = 0u64
+    if quick == 0.0 {
+        let (part, rest) = (splat(mix), splat(1.0 - mix))
+        let nothing = splat(0.0)
+        while j + 4 <= run {
+            let l = clean_finite(std.simd.f32x4.load_slice(left, j))
+            let r = clean_finite(std.simd.f32x4.load_slice(right, j))
+            // The oldest of the ring is read before the newest takes the place in front of it.
+            let dry_l = std.simd.f32x4.load_slice(u.dry_l, old + j)
+            let dry_r = std.simd.f32x4.load_slice(u.dry_r, old + j)
+            std.simd.f32x4.store_slice(l, mut u.dry_l, now + j)
+            std.simd.f32x4.store_slice(r, mut u.dry_r, now + j)
+            let wet_l = std.simd.f32x4.load_slice(u.out_l, old + j)
+            let wet_r = std.simd.f32x4.load_slice(u.out_r, old + j)
+            std.simd.f32x4.store_slice(nothing, mut u.out_l, old + j)
+            std.simd.f32x4.store_slice(nothing, mut u.out_r, old + j)
+            std.simd.f32x4.store_slice(clean_finite(dry_l * rest + wet_l * part), mut left, j)
+            std.simd.f32x4.store_slice(clean_finite(dry_r * rest + wet_r * part), mut right, j)
+            j += 4
+        }
+    }
+    if quick == 1.0 && u.fir_runs && run > 1 {
+        for k in 0..run {
+            left[k] = finite(left[k])
+            right[k] = finite(right[k])
+        }
+        let _ = std.slice.copy_from(mut u.dry_l[now..now + run], left)
+        let _ = std.slice.copy_from(mut u.dry_r[now..now + run], right)
+        std.slice.fill(mut u.out_l[old..old + run], 0.0)
+        std.slice.fill(mut u.out_r[old..old + run], 0.0)
+        for k in 0..run {
+            clean_remember(mut u.past_l, place, u.in_l[at + k])
+            clean_remember(mut u.past_r, place, u.in_r[at + k])
+            let share = (along + k).to_f32() / u.hop.to_f32()
+            let past = u.past_l[place..place + u.taps]
+            let (a, b) = if one {
+                let sum = clean_sum_one(past, u.fir, u.fir_way, share)
+                (sum, sum)
+            } else { clean_sum_both(past, u.past_r[place..place + u.taps], u.fir, u.fir_way, share) }
+            left[k] = finite(mixed(left[k], a, mix))
+            right[k] = finite(mixed(right[k], b, mix))
+            place = if place == 0 { u.taps - 1 } else { place - 1 }
+        }
+        return
+    }
+    while j < run {
+        let l = finite(left[j])
+        let r = finite(right[j])
+        u.dry_l[now + j] = l
+        u.dry_r[now + j] = r
+        let wet_l = u.out_l[old + j]
+        let wet_r = u.out_r[old + j]
+        u.out_l[old + j] = 0.0
+        u.out_r[old + j] = 0.0
+        let dry_l = u.dry_l[old + j]
+        let dry_r = u.dry_r[old + j]
         if quick > 0.0 {
-            let (a, b) = clean_filtered(u, place)
+            clean_remember(mut u.past_l, place, u.in_l[at + j])
+            clean_remember(mut u.past_r, place, u.in_r[at + j])
+            let (a, b) = clean_filtered(u, place, (along + j).to_f32() / u.hop.to_f32(), one)
+            place = if place == 0 { u.taps - 1 } else { place - 1 }
             wet_l = mixed(wet_l, a, quick)
             wet_r = mixed(wet_r, b, quick)
             dry_l = mixed(dry_l, l, quick)
             dry_r = mixed(dry_r, r, quick)
         }
-        left[i] = finite(mixed(dry_l, wet_l, mix))
-        right[i] = finite(mixed(dry_r, wet_r, mix))
+        left[j] = finite(mixed(dry_l, wet_l, mix))
+        right[j] = finite(mixed(dry_r, wet_r, mix))
+        j += 1
     }
 }
 
-/// What the filter of the quick way makes of the newest frame. It moves from one filter to the next within a hop.
+/// What is not a number becomes 0, as in `finite`.
 @inline
-priv fn clean_filtered(u: LiveClean, place: u64) -> (f32, f32) {
+priv fn clean_finite(x: simd<f32, 4>) -> simd<f32, 4> {
+    let nothing = splat(0.0)
+    let below = std.simd.f32x4.select(x <= splat(LARGEST_F32), x, nothing)
+    std.simd.f32x4.select(below >= splat(-LARGEST_F32), below, nothing)
+}
+
+@inline
+priv fn clean_within(x: simd<f32, 4>) -> simd<f32, 4> {
+    let (most, least) = (splat(LOUDEST), splat(-LOUDEST))
+    let low = std.simd.f32x4.select(x > most, most, x)
+    std.simd.f32x4.select(low < least, least, low)
+}
+
+/// Puts frames into the window for listening, without hum, and looks for gaps and for sides that are alike.
+priv fn clean_listen(mut u: LiveClean, left: [f32], right: [f32]) {
+    let at = u.frame % u.n
+    let nothing = splat(0.0)
+    let j = 0u64
+    while j + 4 <= left.len() {
+        let l = clean_finite(std.simd.f32x4.load_slice(left, j))
+        let r = clean_finite(std.simd.f32x4.load_slice(right, j))
+        let quiet = std.simd.f32x4.select(l == nothing, r, splat(1.0)) == nothing
+        if std.simd.boolx4.any(quiet) {
+            for k in 0..4u64 { clean_count(mut u, std.simd.boolx4.lane(quiet, k)) }
+        } else {
+            u.zeros = 0
+            u.whole += 4
+        }
+        std.simd.f32x4.store_slice(clean_within(l), mut u.in_l, at + j)
+        std.simd.f32x4.store_slice(clean_within(r), mut u.in_r, at + j)
+        j += 4
+    }
+    while j < left.len() {
+        let l = finite(left[j])
+        let r = finite(right[j])
+        clean_count(mut u, l == 0.0 && r == 0.0)
+        u.in_l[at + j] = within(l, LOUDEST)
+        u.in_r[at + j] = within(r, LOUDEST)
+        j += 1
+    }
+    if u.humming > 0 { u.peak = clean_without_hum(mut u.waves[0..(u.humming + 3) / 4], mut u.in_l[at..at + left.len()], mut u.in_r[at..at + left.len()], u.peak, u.peak_fall) }
+    for k in at..at + left.len() { u.alike = if u.in_l[k] == u.in_r[k] { u.alike + 1 } else { 0 } }
+}
+
+@inline
+priv fn clean_count(mut u: LiveClean, quiet: bool) {
+    u.zeros = if quiet { u.zeros + 1 } else { 0 }
+    u.whole = if u.zeros >= CLEAN_GAP { 0 } else { u.whole + 1 }
+}
+
+/// Puts a frame into the past of the quick way.
+@inline
+priv fn clean_remember(mut past: [f32], place: u64, x: f32) {
+    past[place] = x
+    past[place + past.len() / 2] = x
+}
+
+/// What the filter of the quick way makes of the past from `place` on. It moves from one filter to the next within a hop.
+@inline
+priv fn clean_filtered(u: LiveClean, place: u64, along: f32, one: bool) -> (f32, f32) {
     if !u.fir_runs { return (u.past_l[place], u.past_r[place]) }
-    // With the last frame of a hop it has arrived at the newer filter.
-    let along = if u.frame % u.hop == 0 { 1.0f32 } else { (u.frame % u.hop).to_f32() / u.hop.to_f32() }
-    // Two sums for each side, so that neither has to wait for the other.
-    let (a, b, c, d) = (splat(0.0), splat(0.0), splat(0.0), splat(0.0))
     let left = u.past_l[place..place + u.taps]
-    let right = u.past_r[place..place + u.taps]
-    let old = u.fir[0..u.taps]
-    let new = u.fir_next[0..u.taps]
+    if one {
+        let sum = clean_sum_one(left, u.fir, u.fir_way, along)
+        (sum, sum)
+    } else { clean_sum_both(left, u.past_r[place..place + u.taps], u.fir, u.fir_way, along) }
+}
+
+/// The sum of both sides times the filter that lies `along` the way from the old one. Two sums for each side, so that
+/// neither has to wait for the other.
+priv fn clean_sum_both(left: [f32], right: [f32], old: [f32], way: [f32], along: f32) -> (f32, f32) {
     let part = splat(along)
+    let (a, b, c, d) = (splat(0.0), splat(0.0), splat(0.0), splat(0.0))
+    let n = std.num.min(std.num.min(left.len(), right.len()), std.num.min(old.len(), way.len()))
     let k = 0u64
-    while k < old.len() {
-        let g = std.simd.f32x4.load_slice(old, k)
-        let h = std.simd.f32x4.load_slice(old, k + 4)
-        g += part * (std.simd.f32x4.load_slice(new, k) - g)
-        h += part * (std.simd.f32x4.load_slice(new, k + 4) - h)
+    while k + 8 <= n {
+        let g = std.simd.f32x4.load_slice(old, k) + part * std.simd.f32x4.load_slice(way, k)
+        let h = std.simd.f32x4.load_slice(old, k + 4) + part * std.simd.f32x4.load_slice(way, k + 4)
         a += std.simd.f32x4.load_slice(left, k) * g
         b += std.simd.f32x4.load_slice(right, k) * g
         c += std.simd.f32x4.load_slice(left, k + 4) * h
@@ -428,52 +618,156 @@ priv fn clean_filtered(u: LiveClean, place: u64) -> (f32, f32) {
     (std.simd.f32x4.reduce_add(a + c), std.simd.f32x4.reduce_add(b + d))
 }
 
+/// The same for one side.
+priv fn clean_sum_one(xs: [f32], old: [f32], way: [f32], along: f32) -> f32 {
+    let part = splat(along)
+    let (a, c) = (splat(0.0), splat(0.0))
+    let n = std.num.min(xs.len(), std.num.min(old.len(), way.len()))
+    let k = 0u64
+    while k + 8 <= n {
+        a += std.simd.f32x4.load_slice(xs, k) * (std.simd.f32x4.load_slice(old, k) + part * std.simd.f32x4.load_slice(way, k))
+        c += std.simd.f32x4.load_slice(xs, k + 4) * (std.simd.f32x4.load_slice(old, k + 4) + part * std.simd.f32x4.load_slice(way, k + 4))
+        k += 8
+    }
+    std.simd.f32x4.reduce_add(a + c)
+}
+
+/// The first, third and so on of eight numbers, and those between them.
+@inline
+priv fn clean_apart(a: simd<f32, 4>, b: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>) {
+    let (x, y) = (std.simd.f32x4.to_array(a), std.simd.f32x4.to_array(b))
+    (std.simd.f32x4.from_array([x[0], x[2], y[0], y[2]]), std.simd.f32x4.from_array([x[1], x[3], y[1], y[3]]))
+}
+
+/// The way back from `clean_apart`.
+@inline
+priv fn clean_together(a: simd<f32, 4>, b: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>) {
+    let (x, y) = (std.simd.f32x4.to_array(a), std.simd.f32x4.to_array(b))
+    (std.simd.f32x4.from_array([x[0], y[0], x[1], y[1]]), std.simd.f32x4.from_array([x[2], y[2], x[3], y[3]]))
+}
+
 @inline
 priv fn clean_reversed(v: simd<f32, 4>) -> simd<f32, 4> {
     let x = std.simd.f32x4.to_array(v)
     std.simd.f32x4.from_array([x[3], x[2], x[1], x[0]])
 }
 
-/// Listens to the last `n` frames and chooses the gains.
-@budget(max_heap_allocs: 0)
-priv fn clean_hop(mut u: LiveClean) {
+/// The powers of the last `n` frames, and their sum.
+priv fn clean_hear_both(mut u: LiveClean) -> f32 {
     let n = u.n
     let half = n / 2
     let from = u.frame % n
-    let j = 0u64
-    while j < n {
-        let w = std.simd.f32x4.load_slice(u.hear, j)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.in_l, from) * w, mut u.fft.re, j)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.in_r, from) * w, mut u.fft.im, j)
-        j += 4
-        from = if from + 4 == n { 0 } else { from + 4 }
-    }
+    // The older part of the ring, then the newer one.
+    clean_through(u.in_l[from..], u.in_r[from..], u.hear, mut u.fft.re, mut u.fft.im)
+    clean_through(u.in_l[..from], u.in_r[..from], u.hear[n - from..], mut u.fft.re[n - from..], mut u.fft.im[n - from..])
     // Both channels at once: the sum of their powers is in the two places of a bin.
     u.fft.transform()
     let first = u.fft.re[0] * u.fft.re[0] + u.fft.im[0] * u.fft.im[0]
     u.power[0] = if first > 1.0e-25 { first } else { 0.0 }
+    clean_powers(u.fft.re, u.fft.im, mut u.power[1..half + 1]) + u.power[0]
+}
+
+/// Both sides times a window.
+priv fn clean_through(left: [f32], right: [f32], window: [f32], mut re: [f32], mut im: [f32]) {
+    let j = 0u64
+    while j + 4 <= left.len() {
+        let w = std.simd.f32x4.load_slice(window, j)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(left, j) * w, mut re, j)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(right, j) * w, mut im, j)
+        j += 4
+    }
+}
+
+/// The power of each bin from the first after 0 on, and their sum.
+priv fn clean_powers(re: [f32], im: [f32], mut out: [f32]) -> f32 {
+    let n = re.len()
     let nothing = splat(0.0)
     let tiny = splat(1.0e-25)
     let part = splat(0.5)
     let sums = nothing
     let k = 1u64
-    while k < half {
+    while k + 3 <= out.len() {
         let m = n - k - 3
-        let a = std.simd.f32x4.load_slice(u.fft.re, k)
-        let b = std.simd.f32x4.load_slice(u.fft.im, k)
-        let c = std.simd.f32x4.load_slice(u.fft.re, m)
-        let d = std.simd.f32x4.load_slice(u.fft.im, m)
+        let a = std.simd.f32x4.load_slice(re, k)
+        let b = std.simd.f32x4.load_slice(im, k)
+        let c = std.simd.f32x4.load_slice(re, m)
+        let d = std.simd.f32x4.load_slice(im, m)
         let p = part * (a * a + b * b + clean_reversed(c * c + d * d))
         let kept = std.simd.f32x4.select(p > tiny, p, nothing)
-        std.simd.f32x4.store_slice(kept, mut u.power, k)
+        std.simd.f32x4.store_slice(kept, mut out, k - 1)
         sums += kept
         k += 4
     }
-    let sum = (std.simd.f32x4.reduce_add(sums) + u.power[0]).to_f64()
+    std.simd.f32x4.reduce_add(sums)
+}
+
+/// The same for sides that are alike: the even and the odd frames go through a transform of half the size.
+priv fn clean_hear_one(mut u: LiveClean) -> f32 {
+    let n = u.n
+    let m = n / 2
+    let from = u.frame % n
+    let j = 0u64
+    while j < m {
+        let (a, b) = clean_apart(std.simd.f32x4.load_slice(u.in_l, from) * std.simd.f32x4.load_slice(u.hear, 2 * j), std.simd.f32x4.load_slice(u.in_l, from + 4) * std.simd.f32x4.load_slice(u.hear, 2 * j + 4))
+        std.simd.f32x4.store_slice(a, mut u.one.fft.re, j)
+        std.simd.f32x4.store_slice(b, mut u.one.fft.im, j)
+        j += 4
+        from = if from + 8 == n { 0 } else { from + 8 }
+    }
+    u.one.fft.transform()
+    u.one.first = u.one.fft.re[0] + u.one.fft.im[0]
+    u.one.middle = u.one.fft.re[0] - u.one.fft.im[0]
+    let nothing = splat(0.0)
+    let tiny = splat(1.0e-25)
+    let (part, twice) = (splat(0.5), splat(2.0))
+    let sums = nothing
+    let k = 1u64
+    while k <= m / 2 {
+        let a = std.simd.f32x4.load_slice(u.one.fft.re, k)
+        let b = std.simd.f32x4.load_slice(u.one.fft.im, k)
+        let c = clean_reversed(std.simd.f32x4.load_slice(u.one.fft.re, m - k - 3))
+        let d = clean_reversed(std.simd.f32x4.load_slice(u.one.fft.im, m - k - 3))
+        let (even_re, even_im) = (part * (a + c), part * (b - d))
+        let (x, y) = (part * (b + d), part * (c - a))
+        let turn_c = std.simd.f32x4.load_slice(u.one.c, k - 1)
+        let turn_s = std.simd.f32x4.load_slice(u.one.s, k - 1)
+        let (odd_re, odd_im) = (x * turn_c - y * turn_s, x * turn_s + y * turn_c)
+        std.simd.f32x4.store_slice(even_re, mut u.one.even_re, k - 1)
+        std.simd.f32x4.store_slice(even_im, mut u.one.even_im, k - 1)
+        std.simd.f32x4.store_slice(odd_re, mut u.one.odd_re, k - 1)
+        std.simd.f32x4.store_slice(odd_im, mut u.one.odd_im, k - 1)
+        // Bin `k` is their sum, and the bin as far from the other end is their difference. Both sides count.
+        let (e, f, g, h) = (even_re + odd_re, even_im + odd_im, even_re - odd_re, even_im - odd_im)
+        let p = twice * (e * e + f * f)
+        let q = twice * (g * g + h * h)
+        let low = std.simd.f32x4.select(p > tiny, p, nothing)
+        let high = std.simd.f32x4.select(q > tiny, q, nothing)
+        std.simd.f32x4.store_slice(clean_reversed(high), mut u.power, m - k - 3)
+        std.simd.f32x4.store_slice(low, mut u.power, k)
+        sums += low + high
+        k += 4
+    }
+    for (place, x) in [(0u64, u.one.first), (m, u.one.middle)] {
+        let p = 2.0 * x * x
+        u.power[place] = if p > 1.0e-25 { p } else { 0.0 }
+    }
+    std.simd.f32x4.reduce_add(sums) + u.power[0] + u.power[m]
+}
+
+/// Listens to the last `n` frames.
+@budget(max_heap_allocs: 0)
+priv fn clean_hop(mut u: LiveClean) {
+    let n = u.n
+    u.was_one = u.alike >= n
+    let sum = (if u.was_one { clean_hear_one(mut u) } else { clean_hear_both(mut u) }).to_f64()
     // What is not whole would make the noise look smaller than it is. Below -140 dB there is nothing to learn.
     if u.follow && u.whole >= n && sum > 1.0e-14 * n.to_f64() * u.total { clean_follow_noise(mut u) }
-    clean_use_noise(mut u)
-    clean_choose_gains(mut u)
+    // The settings count from here on, but the gains can wait for the next frame.
+    let _ = glide_next(mut u.amount)
+    let _ = glide_next(mut u.floor)
+    let _ = glide_next(mut u.care)
+    u.chosen = [u.amount.now, u.floor.now, u.care.now]
+    u.owes_gains = true
     u.hops += 1
 
     u.owes_filter = u.quick.now > 0.0 || u.quick.target > 0.0
@@ -481,23 +775,22 @@ priv fn clean_hop(mut u: LiveClean) {
     u.owes_sound = u.quick.now != 1.0 || u.quick.target != 1.0
 }
 
+/// Chooses the gains, if that is still to be done.
+priv fn clean_make_gains(mut u: LiveClean) {
+    if !u.owes_gains { return }
+    u.owes_gains = false
+    clean_use_noise(mut u)
+    clean_choose_gains(mut u)
+}
+
 /// Turns the bins down and adds the window to the sound that comes out.
 @budget(max_heap_allocs: 0)
 priv fn clean_make_sound(mut u: LiveClean) {
     u.owes_sound = false
+    clean_make_gains(mut u)
+    if u.was_one { clean_make_one(mut u); return }
     let n = u.n
-    let half = n / 2
-    let k = 1u64
-    while k + 4 < half {
-        let g = std.simd.f32x4.load_slice(u.gain, k)
-        let back = clean_reversed(g)
-        let m = n - k - 3
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.fft.re, k) * g, mut u.fft.re, k)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.fft.im, k) * g, mut u.fft.im, k)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.fft.re, m) * back, mut u.fft.re, m)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.fft.im, m) * back, mut u.fft.im, m)
-        k += 4
-    }
+    let k = clean_turn_down(u.gain, mut u.fft.re, mut u.fft.im)
     for m in k..n - k + 1 {
         let g = u.gain[std.num.min(m, n - m)]
         u.fft.re[m] *= g
@@ -511,13 +804,81 @@ priv fn clean_make_sound(mut u: LiveClean) {
     std.mem.swap(mut u.fft.re, mut u.fft.im)
     let to = u.frame % u.span
     let skip = n - u.span
+    let first = u.span - to
+    clean_add(u.fft.re[skip..skip + first], u.fft.im[skip..skip + first], u.play, mut u.out_l[to..], mut u.out_r[to..])
+    clean_add(u.fft.re[skip + first..], u.fft.im[skip + first..], u.play[first..], mut u.out_l, mut u.out_r)
+}
+
+/// Turns the bins at both ends down, and returns the first that is left.
+priv fn clean_turn_down(gain: [f32], mut re: [f32], mut im: [f32]) -> u64 {
+    let n = re.len()
+    let k = 1u64
+    while k + 4 < n / 2 {
+        let g = std.simd.f32x4.load_slice(gain, k)
+        let back = clean_reversed(g)
+        let m = n - k - 3
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(re, k) * g, mut re, k)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(im, k) * g, mut im, k)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(re, m) * back, mut re, m)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(im, m) * back, mut im, m)
+        k += 4
+    }
+    k
+}
+
+/// Adds both sides times a window to what comes out.
+priv fn clean_add(left: [f32], right: [f32], window: [f32], mut out_l: [f32], mut out_r: [f32]) {
+    let j = 0u64
+    while j + 4 <= left.len() {
+        let w = std.simd.f32x4.load_slice(window, j)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out_l, j) + std.simd.f32x4.load_slice(left, j) * w, mut out_l, j)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out_r, j) + std.simd.f32x4.load_slice(right, j) * w, mut out_r, j)
+        j += 4
+    }
+}
+
+/// The same for sides that are alike.
+priv fn clean_make_one(mut u: LiveClean) {
+    let m = u.n / 2
+    let k = 1u64
+    while k <= m / 2 {
+        let g = std.simd.f32x4.load_slice(u.gain, k)
+        let h = clean_reversed(std.simd.f32x4.load_slice(u.gain, m - k - 3))
+        // Twice what the bins are, as the way back in half the size is only half as loud.
+        let (sum, rest) = (g + h, g - h)
+        let even_re = std.simd.f32x4.load_slice(u.one.even_re, k - 1)
+        let even_im = std.simd.f32x4.load_slice(u.one.even_im, k - 1)
+        let odd_re = std.simd.f32x4.load_slice(u.one.odd_re, k - 1)
+        let odd_im = std.simd.f32x4.load_slice(u.one.odd_im, k - 1)
+        let (a, b) = (sum * even_re + rest * odd_re, sum * even_im + rest * odd_im)
+        let (x, y) = (rest * even_re + sum * odd_re, rest * even_im + sum * odd_im)
+        let turn_c = std.simd.f32x4.load_slice(u.one.c, k - 1)
+        let turn_s = std.simd.f32x4.load_slice(u.one.s, k - 1)
+        let (c, d) = (x * turn_c + y * turn_s, y * turn_c - x * turn_s)
+        std.simd.f32x4.store_slice(clean_reversed(a + d), mut u.one.fft.re, m - k - 3)
+        std.simd.f32x4.store_slice(clean_reversed(c - b), mut u.one.fft.im, m - k - 3)
+        std.simd.f32x4.store_slice(a - d, mut u.one.fft.re, k)
+        std.simd.f32x4.store_slice(b + c, mut u.one.fft.im, k)
+        k += 4
+    }
+    let (first, middle) = (u.one.first * u.gain[0], u.one.middle * u.gain[m])
+    u.one.fft.re[0] = first + middle
+    u.one.fft.im[0] = first - middle
+    std.mem.swap(mut u.one.fft.re, mut u.one.fft.im)
+    u.one.fft.transform()
+    std.mem.swap(mut u.one.fft.re, mut u.one.fft.im)
+    let to = u.frame % u.span
+    let skip = (u.n - u.span) / 2
     let j = 0u64
     while j < u.span {
-        let w = std.simd.f32x4.load_slice(u.play, j)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.out_l, to) + std.simd.f32x4.load_slice(u.fft.re, skip + j) * w, mut u.out_l, to)
-        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.out_r, to) + std.simd.f32x4.load_slice(u.fft.im, skip + j) * w, mut u.out_r, to)
-        j += 4
-        to = if to + 4 == u.span { 0 } else { to + 4 }
+        let (a, b) = clean_together(std.simd.f32x4.load_slice(u.one.fft.re, skip + j / 2), std.simd.f32x4.load_slice(u.one.fft.im, skip + j / 2))
+        for (more, x) in [(0u64, a), (4, b)] {
+            let y = x * std.simd.f32x4.load_slice(u.play, j + more)
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.out_l, to) + y, mut u.out_l, to)
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(u.out_r, to) + y, mut u.out_r, to)
+            to = if to + 4 == u.span { 0 } else { to + 4 }
+        }
+        j += 8
     }
 }
 
@@ -587,14 +948,45 @@ priv fn clean_exp(x: simd<f32, 4>) -> simd<f32, 4> {
     e
 }
 
+/// `exp` of complex numbers up to 40 in size, in the same way.
+@inline
+priv fn clean_turned_exp(re: simd<f32, 4>, im: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>) {
+    let small = splat(1.0 / 64.0)
+    let (x, y) = (re * small, im * small)
+    let (a, b) = (splat(1.0), splat(0.0))
+    for i in 0..8u64 {
+        let part = splat(CLEAN_EXP[i])
+        let (c, d) = (a * x - b * y, a * y + b * x)
+        a = splat(1.0) + c * part
+        b = d * part
+    }
+    for _ in 0..6u64 {
+        let c = (a + b) * (a - b)
+        b = splat(2.0) * a * b
+        a = c
+    }
+    (a, b)
+}
+
+/// The natural logarithm of numbers from `CLEAN_LEAST` to 1, right to about 1e-5: a series for the eighth root.
+@inline
+priv fn clean_ln(x: simd<f32, 4>) -> simd<f32, 4> {
+    let one = splat(1.0)
+    let root = std.simd.f32x4.sqrt(std.simd.f32x4.sqrt(std.simd.f32x4.sqrt(x)))
+    let z = (root - one) / (root + one)
+    let y = z * z
+    splat(16.0) * z * (one + y * (splat(1.0 / 3.0) + y * (splat(0.2) + y * (splat(1.0 / 7.0) + y * splat(1.0 / 9.0)))))
+}
+
 /// Moves the noise in use to the one it should be, and draws the curve through its levels.
 priv fn clean_use_noise(mut u: LiveClean) {
-    let moved = u.hops == 0
+    let first = u.hops == 1
+    let moved = first
     for b in 0..CLEAN_BANDS {
         let to = if u.follow { u.found[b] } else { u.taught[b] }
         if u.used[b] == to { continue }
         moved = true
-        u.used[b] = if u.hops == 0 || (to - u.used[b]).abs() < 0.01 { to } else { u.used[b] + 0.3 * (to - u.used[b]) }
+        u.used[b] = if first || (to - u.used[b]).abs() < 0.01 { to } else { u.used[b] + 0.3 * (to - u.used[b]) }
     }
     if !moved { return }
     let half = u.n / 2
@@ -625,42 +1017,53 @@ priv fn clean_use_noise(mut u: LiveClean) {
 
 priv fn clean_choose_gains(mut u: LiveClean) {
     let half = u.n / 2
-    let amount = glide_next(mut u.amount)
-    let floor = glide_next(mut u.floor)
+    let (amount, floor, care) = (u.chosen[0], u.chosen[1], u.chosen[2])
     // With less care more than the noise is taken away.
-    let much = (3.0 - 1.3 * glide_next(mut u.care)).to_f32()
+    let much = (3.0 - 1.3 * care).to_f32()
     let least = std.f64.clamp(std.f64.max(db_to_gain(-amount), db_to_gain(std.f64.min(0.0, floor - u.noise_db))), CLEAN_LEAST, 1.0).to_f32()
-    let nothing = splat(0.0)
-    let most = splat(300.0)
-    let k = 0u64
-    while k <= half {
-        let power = std.simd.f32x4.load_slice(u.power, k)
-        let noise = std.simd.f32x4.load_slice(u.noise, k)
-        let far = std.simd.f32x4.select(power > nothing, most, nothing)
-        let near = std.simd.f32x4.select(power < most * noise, power / noise, most)
-        std.simd.f32x4.store_slice(std.simd.f32x4.select(noise > nothing, near, far), mut u.ratio, k + 2)
-        k += 4
-    }
+    clean_ratios(u.power, u.noise, mut u.ratio[2..], half)
     // Beyond both ends the bins come back.
     u.ratio[0] = u.ratio[4]
     u.ratio[1] = u.ratio[3]
     u.ratio[half + 3] = u.ratio[half + 1]
     u.ratio[half + 4] = u.ratio[half]
-    let share = splat((1.0 - std.f64.exp(-u.hop.to_f64() / (0.04 * u.rate))).to_f32())
+    let share = (1.0 - std.f64.exp(-u.hop.to_f64() / (0.04 * u.rate))).to_f32()
+    clean_gains(u.ratio, u.noise, share, much, least, mut u.above, mut u.gain, half)
+}
+
+/// How far each bin up to `last` is above the noise.
+priv fn clean_ratios(powers: [f32], noises: [f32], mut out: [f32], last: u64) {
+    let nothing = splat(0.0)
+    let most = splat(300.0)
+    let k = 0u64
+    while k <= last {
+        let power = std.simd.f32x4.load_slice(powers, k)
+        let noise = std.simd.f32x4.load_slice(noises, k)
+        let far = std.simd.f32x4.select(power > nothing, most, nothing)
+        let near = std.simd.f32x4.select(power < most * noise, power / noise, most)
+        std.simd.f32x4.store_slice(std.simd.f32x4.select(noise > nothing, near, far), mut out, k)
+        k += 4
+    }
+}
+
+/// Smooths these ratios over neighbours and time, and makes the gains of them.
+priv fn clean_gains(ratio: [f32], noises: [f32], follow: f32, much: f32, least: f32, mut above: [f32], mut out: [f32], last: u64) {
+    let nothing = splat(0.0)
+    let share = splat(follow)
     let one = splat(1.0)
     let (two, three, ninth) = (splat(2.0), splat(3.0), splat(1.0 / 9.0))
     let (tiny, takes, lowest, room) = (splat(1.0e-20), splat(much), splat(least), splat(1.0 - least))
-    k = 0
-    while k <= half {
-        let far = std.simd.f32x4.load_slice(u.ratio, k) + std.simd.f32x4.load_slice(u.ratio, k + 4)
-        let near = std.simd.f32x4.load_slice(u.ratio, k + 1) + std.simd.f32x4.load_slice(u.ratio, k + 3)
-        let here = (three * std.simd.f32x4.load_slice(u.ratio, k + 2) + two * near + far) * ninth
-        let old = std.simd.f32x4.load_slice(u.above, k)
+    let k = 0u64
+    while k <= last {
+        let far = std.simd.f32x4.load_slice(ratio, k) + std.simd.f32x4.load_slice(ratio, k + 4)
+        let near = std.simd.f32x4.load_slice(ratio, k + 1) + std.simd.f32x4.load_slice(ratio, k + 3)
+        let here = (three * std.simd.f32x4.load_slice(ratio, k + 2) + two * near + far) * ninth
+        let old = std.simd.f32x4.load_slice(above, k)
         let smooth = old + share * (here - old)
-        std.simd.f32x4.store_slice(std.simd.f32x4.select(smooth > tiny, smooth, nothing), mut u.above, k)
+        std.simd.f32x4.store_slice(std.simd.f32x4.select(smooth > tiny, smooth, nothing), mut above, k)
         let gain = std.simd.f32x4.select(smooth * room <= takes, lowest, one - takes / smooth)
-        let open = std.simd.f32x4.load_slice(u.noise, k) <= nothing
-        std.simd.f32x4.store_slice(if least == 1.0 { one } else { std.simd.f32x4.select(open, one, gain) }, mut u.gain, k)
+        let open = std.simd.f32x4.load_slice(noises, k) <= nothing
+        std.simd.f32x4.store_slice(if least == 1.0 { one } else { std.simd.f32x4.select(open, one, gain) }, mut out, k)
         k += 4
     }
 }
@@ -668,6 +1071,7 @@ priv fn clean_choose_gains(mut u: LiveClean) {
 /// Makes the filter of the quick way: the shortest that has these gains, with its strength at the beginning.
 priv fn clean_make_filter(mut u: LiveClean) {
     u.owes_filter = false
+    clean_make_gains(mut u)
     let size = 2 * u.taps
     let half = size / 2
     let each = u.n / size
@@ -685,10 +1089,15 @@ priv fn clean_make_filter(mut u: LiveClean) {
             sum += u.gain[j]
             count += 1.0
         }
-        let level = std.f32.ln(sum / count)
-        u.small.re[k] = level
-        if k > 0 { u.small.re[size - k] = level }
+        u.small.re[k] = sum / count
     }
+    let k = 0u64
+    // The vector at the end also takes one bin of the other half, which gets its value after this.
+    while k <= half {
+        std.simd.f32x4.store_slice(clean_ln(std.simd.f32x4.load_slice(u.small.re, k)), mut u.small.re, k)
+        k += 4
+    }
+    for k in 1..half { u.small.re[size - k] = u.small.re[k] }
     std.slice.fill(mut u.small.im, 0.0)
     u.small.transform()
     // Fold what lies before the beginning over to the other side.
@@ -699,15 +1108,16 @@ priv fn clean_make_filter(mut u: LiveClean) {
     }
     u.small.transform()
     // The filter is real, so the other half is the mirror of this one.
-    for k in 0..=half {
-        let g = std.f32.exp(u.small.re[k])
-        let (s, c) = std.f32.sin_cos(u.small.im[k])
-        u.small.re[k] = g * c
-        u.small.im[k] = g * s
-        if k > 0 && k < half {
-            u.small.re[size - k] = g * c
-            u.small.im[size - k] = -g * s
-        }
+    k = 0
+    while k <= half {
+        let (x, y) = clean_turned_exp(std.simd.f32x4.load_slice(u.small.re, k), std.simd.f32x4.load_slice(u.small.im, k))
+        std.simd.f32x4.store_slice(x, mut u.small.re, k)
+        std.simd.f32x4.store_slice(y, mut u.small.im, k)
+        k += 4
+    }
+    for k in 1..half {
+        u.small.re[size - k] = u.small.re[k]
+        u.small.im[size - k] = -u.small.im[k]
     }
     std.mem.swap(mut u.small.re, mut u.small.im)
     u.small.transform()
@@ -716,6 +1126,7 @@ priv fn clean_make_filter(mut u: LiveClean) {
     for k in 0..u.taps {
         let w = if k < fade { 1.0f32 } else { 1.0 - (k - fade).to_f32() / fade.to_f32() }
         u.fir_next[k] = u.small.re[k] * scale * w
+        u.fir_way[k] = u.fir_next[k] - u.fir[k]
     }
 }
 
@@ -725,7 +1136,8 @@ priv fn clean_choose_hum(mut u: LiveClean) {
         u.hum = u.hum_want
         u.hum_time = 0
         u.peak = 0.0
-        u.harmonics = [CleanHarmonic {}; 16]
+        std.slice.fill(mut u.harmonics, CleanHarmonic {})
+        std.slice.fill(mut u.waves, clean_no_waves())
         for h in 0..16u64 {
             let turn = TAU_F64 * u.hum * (h + 1).to_f64() / u.rate
             u.harmonics[h].dc = std.f64.cos(turn)
@@ -749,6 +1161,17 @@ priv fn clean_choose_hum(mut u: LiveClean) {
     let last = 0u64
     for h in 0..u.humming {
         let x = u.harmonics[h]
+        let w = u.waves[h / 4]
+        let i = h % 4
+        if std.simd.f32x4.lane(w.pace, i) > 0.0 {
+            x.c = std.simd.f32x4.lane(w.c, i).to_f64()
+            x.s = std.simd.f32x4.lane(w.s, i).to_f64()
+            x.lc = std.simd.f32x4.lane(w.lc, i).to_f64()
+            x.ls = std.simd.f32x4.lane(w.ls, i).to_f64()
+            x.rc = std.simd.f32x4.lane(w.rc, i).to_f64()
+            x.rs = std.simd.f32x4.lane(w.rs, i).to_f64()
+            x.part = std.simd.f32x4.lane(w.part, i).to_f64()
+        }
         let runs = u.hum == u.hum_want && h <= u.overtones && u.hum * (h + 1).to_f64() < 0.45 * u.rate
         x.weight = std.f64.clamp(x.weight + (if runs { each } else { -each }) / GLIDE_S, 0.0, 1.0)
         x.lc = settle_f64(x.lc)
@@ -769,39 +1192,58 @@ priv fn clean_choose_hum(mut u: LiveClean) {
         if runs || x.weight > 0.0 || x.part > 0.0 { last = h + 1 }
     }
     u.humming = last
+    for w in 0..4u64 {
+        let four = [CleanHarmonic { c: 0.0, dc: 0.0 }; 4]
+        for i in 0..4u64 { if 4 * w + i < last { four[i] = u.harmonics[4 * w + i] } }
+        u.waves[w] = CleanWaves {
+            c: std.simd.f32x4.from_array([four[0].c.to_f32(), four[1].c.to_f32(), four[2].c.to_f32(), four[3].c.to_f32()])
+            s: std.simd.f32x4.from_array([four[0].s.to_f32(), four[1].s.to_f32(), four[2].s.to_f32(), four[3].s.to_f32()])
+            dc: std.simd.f32x4.from_array([four[0].dc.to_f32(), four[1].dc.to_f32(), four[2].dc.to_f32(), four[3].dc.to_f32()])
+            ds: std.simd.f32x4.from_array([four[0].ds.to_f32(), four[1].ds.to_f32(), four[2].ds.to_f32(), four[3].ds.to_f32()])
+            pace: std.simd.f32x4.from_array([four[0].pace.to_f32(), four[1].pace.to_f32(), four[2].pace.to_f32(), four[3].pace.to_f32()])
+            lc: std.simd.f32x4.from_array([four[0].lc.to_f32(), four[1].lc.to_f32(), four[2].lc.to_f32(), four[3].lc.to_f32()])
+            ls: std.simd.f32x4.from_array([four[0].ls.to_f32(), four[1].ls.to_f32(), four[2].ls.to_f32(), four[3].ls.to_f32()])
+            rc: std.simd.f32x4.from_array([four[0].rc.to_f32(), four[1].rc.to_f32(), four[2].rc.to_f32(), four[3].rc.to_f32()])
+            rs: std.simd.f32x4.from_array([four[0].rs.to_f32(), four[1].rs.to_f32(), four[2].rs.to_f32(), four[3].rs.to_f32()])
+            part: std.simd.f32x4.from_array([four[0].part.to_f32(), four[1].part.to_f32(), four[2].part.to_f32(), four[3].part.to_f32()])
+            step: std.simd.f32x4.from_array([four[0].step.to_f32(), four[1].step.to_f32(), four[2].step.to_f32(), four[3].step.to_f32()])
+        }
+    }
 }
 
-@inline
-priv fn clean_without_hum(mut u: LiveClean, x: f32, y: f32) -> (f32, f32) {
-    let l = x.to_f64()
-    let r = y.to_f64()
-    let level = std.f64.max(l.abs(), r.abs())
-    u.peak = std.f64.max(level, u.peak * u.peak_fall)
-    let rest_l = l
-    let rest_r = r
-    let hum_l: f64 = 0.0
-    let hum_r: f64 = 0.0
-    for h in 0..u.humming {
-        let w = u.harmonics[h]
-        let a = w.lc * w.c + w.ls * w.s
-        let b = w.rc * w.c + w.rs * w.s
-        u.harmonics[h].part += w.step
-        rest_l -= a
-        rest_r -= b
-        hum_l += w.part * a
-        hum_r += w.part * b
+/// Takes the hum out of frames that lie within one step of the decisions, and returns the peak after them.
+priv fn clean_without_hum(mut waves: [CleanWaves], mut left: [f32], mut right: [f32], before: f64, fall: f64) -> f64 {
+    let peak = before
+    for i in 0..std.num.min(left.len(), right.len()) {
+        let l = left[i]
+        let r = right[i]
+        peak = std.f64.max(std.f32.max(l.abs(), r.abs()).to_f64(), peak * fall)
+        let (sum_l, sum_r) = (splat(0.0), splat(0.0))
+        let (hum_l, hum_r) = (splat(0.0), splat(0.0))
+        for w in mut waves {
+            let a = w.lc * w.c + w.ls * w.s
+            let b = w.rc * w.c + w.rs * w.s
+            sum_l += a
+            sum_r += b
+            hum_l += w.part * a
+            hum_r += w.part * b
+            w.part += w.step
+        }
+        let rest_l = splat(l - std.simd.f32x4.reduce_add(sum_l))
+        let rest_r = splat(r - std.simd.f32x4.reduce_add(sum_r))
+        for w in mut waves {
+            // As wide as the mains may drift: a fiftieth of the frequency on either side.
+            let (x, y) = (w.pace * rest_l, w.pace * rest_r)
+            w.lc += x * w.c
+            w.ls += x * w.s
+            w.rc += y * w.c
+            w.rs += y * w.s
+            let c = w.c * w.dc - w.s * w.ds
+            w.s = w.s * w.dc + w.c * w.ds
+            w.c = c
+        }
+        left[i] = l - std.simd.f32x4.reduce_add(hum_l)
+        right[i] = r - std.simd.f32x4.reduce_add(hum_r)
     }
-    for h in 0..u.humming {
-        let w = u.harmonics[h]
-        // As wide as the mains may drift: a fiftieth of the frequency on either side.
-        w.lc += w.pace * rest_l * w.c
-        w.ls += w.pace * rest_l * w.s
-        w.rc += w.pace * rest_r * w.c
-        w.rs += w.pace * rest_r * w.s
-        let c = w.c * w.dc - w.s * w.ds
-        w.s = w.s * w.dc + w.c * w.ds
-        w.c = c
-        u.harmonics[h] = w
-    }
-    ((l - hum_l).to_f32(), (r - hum_r).to_f32())
+    peak
 }

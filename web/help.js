@@ -40,6 +40,62 @@ export function listNews(guide) {
   return [...guide.querySelectorAll('#guide-new li > strong:first-child')].map((title) => title.textContent.replace(/\.$/, ''))
 }
 
+const titleOf = (item) => item.querySelector(':scope > strong:first-child')?.textContent.replace(/\.$/, '')
+
+/** The list items of the news whose bold words are not in `seen`, wherever they stand and whatever follows those words. */
+export function unseenNews(items, seen) {
+  const known = new Set(seen)
+  return items.filter((item) => !known.has(titleOf(item)))
+}
+
+/**
+ * Marks what came to the page What is new since it was last read to its end, and offers to show only that. `news` keeps the bold
+ * words of the entries that were seen: `seen()` returns them and `see(entries)` replaces them. Returns a function that marks anew.
+ */
+export function markNews(article, scroll, news) {
+  const bar = article.ownerDocument.createElement('div')
+  bar.className = 'unseen-bar'
+  bar.innerHTML = '<span role="status"></span> <button type="button" aria-pressed="false">Only these</button> <button type="button">Mark all as seen</button>'
+  const [count, only, all] = bar.children
+  article.querySelector('h1').after(bar)
+  const items = [...article.querySelectorAll('li')].filter(titleOf)
+
+  function showOnly(on) {
+    article.classList.toggle('only-unseen', on)
+    only.setAttribute('aria-pressed', on)
+  }
+  function mark() {
+    const fresh = unseenNews(items, news.seen())
+    for (const item of items) item.classList.toggle('unseen', fresh.includes(item))
+    // An entry can stand in two places.
+    const n = new Set(fresh.map(titleOf)).size
+    count.textContent = `${n} new since you last read this page.`
+    bar.hidden = !n
+    showOnly(false)
+  }
+  const see = () => news.see([...new Set(items.map(titleOf))])
+  // The marks stay until the page is opened again, so that nothing moves under the reader.
+  // Of the short list one may only have wanted a look: it counts once it was scrolled to its end.
+  function atEnd() {
+    if (article.classList.contains('only-unseen') && scroll.scrollTop <= 0) return
+    if (!article.hidden && !bar.hidden && scroll.clientHeight && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) see()
+  }
+  only.addEventListener('click', () => {
+    showOnly(!article.classList.contains('only-unseen'))
+    scroll.scrollTop = 0
+  })
+  all.addEventListener('click', () => {
+    see()
+    mark()
+    const title = article.querySelector('h1')
+    title.tabIndex = -1
+    title.focus({ preventScroll: true })
+  })
+  scroll.addEventListener('scroll', atEnd, { passive: true })
+  mark()
+  return mark
+}
+
 /** The line about the entries that are not in `seen`; empty if there are none. */
 export function newsLine(entries, seen) {
   const fresh = entries.filter((entry) => !seen.includes(entry))
@@ -47,8 +103,8 @@ export function newsLine(entries, seen) {
   return `${fresh[0]}, and ${fresh.length - 1} more`
 }
 
-/** Index the articles once the guide has loaded. `run` gets the name of a command in the app. */
-export function createGuide(guide, surface, run) {
+/** Index the articles once the guide has loaded. `run` gets the name of a command in the app; for `news` see `markNews`. */
+export function createGuide(guide, surface, run, news) {
   const search = guide.querySelector('#guide-search')
   const index = guide.querySelector('details')
   const nav = guide.querySelector('nav')
@@ -62,6 +118,8 @@ export function createGuide(guide, surface, run) {
     blocks: [...article.querySelectorAll(searchable)].map(node => node.textContent),
   }))
   let current = articles[0]
+  const newsPage = articles.find((article) => article.id === 'guide-new')
+  const markAnew = markNews(newsPage, scroll, news)
 
   function list() {
     const results = searchPages(pages, search.value)
@@ -88,6 +146,7 @@ export function createGuide(guide, surface, run) {
     current.hidden = true
     current = article
     current.hidden = false
+    if (current === newsPage) markAnew()
     search.value = ''
     list()
     index.open = false
@@ -136,6 +195,7 @@ export function createGuide(guide, surface, run) {
       return read(article, blocks.indexOf(article.querySelectorAll('h2')[heading - 1]))
     }
     current.hidden = false
+    if (current === newsPage) markAnew()
     search.value = ''
     list()
     index.open = false

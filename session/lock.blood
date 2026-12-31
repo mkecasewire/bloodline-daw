@@ -1,0 +1,130 @@
+/// Locks on clips and tracks, against changes by accident. No edit knows of them: `finish` compares the song with the one before
+/// the edit, and takes back one that changed something locked. Mute and level stay free, and so do the volume, pan and sends of a track.
+namespace session
+
+/// What refused an edit: a locked clip, or a locked track if `clip` is 0.
+@derive(Copy, Eq, Show)
+pub struct Held {
+    pub clip: u32 = 0
+    pub track: u32
+    /// Whether nothing was lost: a recording that would have covered it is on a new track.
+    pub beside: bool = false
+}
+
+// What an edit may do to locked clips: nothing, or move them along with the whole song, or anything, because another song takes its place.
+@derive(Copy, Eq)
+priv enum LockedEdit { Usual, MovesTime, NewSong }
+
+/// What refused the last edit since the last call because it is locked.
+pub fn Session.take_held(mut s: Session) -> Option<Held> { std.mem.replace(mut s.stopped_by, .None) }
+
+/// Locks clips of the song, or lets them be changed again. Unknown ids are ignored. False if none is known.
+pub fn Session.set_clips_locked(mut s: Session, ids: [u32], on: bool) -> bool {
+    let wanted = id_set(ids)
+    let before = s.p.clone()
+    let found = false
+    for c in mut s.p.clips { if wanted.contains(c.id) { c.locked = if on { .Some(true) } else { .None }; found = true } }
+    found && finish(mut s, move before)
+}
+
+/// Locks a track with its clips, cells, instrument and effects, a group with all that is in it, or lets them be changed again.
+/// False for an unknown one.
+pub fn Session.set_track_locked(mut s: Session, id: u32, on: bool) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    let before = s.p.clone()
+    s.p.tracks[i].locked = if on { .Some(true) } else { .None }
+    finish(mut s, move before)
+}
+
+/// The track or group whose lock holds for a track, or 0.
+pub fn Session.lock_over(s: Session, track: u32) -> u32 { lock_over(s.p, track) }
+
+priv fn lock_over(p: Project, track: u32) -> u32 {
+    let id = track
+    // No group is deeper than there are tracks.
+    for _ in 0..p.tracks.len() {
+        let .Some(i) = track_index(p, id) else { return 0 }
+        if p.tracks[i].locked.is_some() { return id }
+        id = p.tracks[i].group
+    }
+    0
+}
+
+/// Whether a clip can not be changed, because of its own lock or that of its track.
+pub fn Session.is_clip_locked(s: Session, id: u32) -> bool {
+    s.clip(id) is .Some(c) && (c.locked.is_some() || lock_over(s.p, c.track) != 0)
+}
+
+// `finish` for an edit that moves the time of the whole song: locked clips move along, but none is cut or goes.
+priv fn finish_moved(mut s: Session, move before: Project) -> bool {
+    s.edit = .MovesTime
+    finish(mut s, move before)
+}
+
+// A copy is there to be changed, so it has no lock.
+priv fn open_copies(mut p: Project, before: Project) {
+    if p.clips.view_of().any({ c => c.locked.is_some() }) {
+        let old = id_set([c.id for c in before.clips])
+        for c in mut p.clips { if c.locked.is_some() && !old.contains(c.id) { c.locked = .None } }
+    }
+    for t in mut p.tracks { if t.locked.is_some() && track_index(before, t.id).is_none() { t.locked = .None } }
+}
+
+// The first thing that an edit changed although it was locked.
+priv fn broken_lock(p: Project, before: Project, edit: LockedEdit) -> Option<Held> {
+    if edit == .NewSong { return .None }
+    let whole = edit == .MovesTime
+    let rows = [t.id for t in before.tracks if lock_over(before, t.id) != 0]
+    if rows.is_empty() && !before.clips.view_of().any({ c => c.locked.is_some() }) { return .None }
+    let now: Map<u32, u64> = Map.new()
+    for i in 0..p.clips.len() { let _ = now.insert(p.clips[i].id, i) }
+    // Another tempo changes how long a crossfade is.
+    let loose = whole || p.bpm != before.bpm
+    for c in before.clips {
+        if c.locked.is_none() && !has(rows, c.track) { continue }
+        let same = now.get_cloned(c.id) is .Some(i) && locked_part(p.clips[i], whole, loose) == locked_part(c, whole, loose)
+        if !same { return .Some(if c.locked.is_some() { Held { clip: c.id, track: c.track } } else { Held { track: lock_over(before, c.track) } }) }
+    }
+    for id in rows {
+        if !same_locked_track(p, before, id, whole) { return .Some(Held { track: lock_over(before, id) }) }
+    }
+    .None
+}
+
+// A clip without what stays free: its level, whether it is muted, and what it is taken together with.
+priv fn locked_part(c: Clip, whole: bool, loose: bool) -> Clip {
+    let x = Clip { gain: 0.0, mute: .None, link: .None, boxed: .None, locked: .None, ..c.clone() }
+    if whole { x.start = 0.0 }
+    if loose { x.cross_in = 0.0; x.cross_out = 0.0 }
+    x
+}
+
+priv fn locked_cell(c: Cell) -> Cell {
+    if c.clip is .Some(x) { Cell { clip: .Some(CellClip { gain: 0.0, mute: .None, link: .None, ..x.clone() }), ..c.clone() } } else { c.clone() }
+}
+
+// Whether a track is still there with the same devices and cells, and without more clips.
+priv fn same_locked_track(p: Project, before: Project, id: u32, whole: bool) -> bool {
+    let (.Some(i), .Some(k)) = (track_index(p, id), track_index(before, id)) else { return false }
+    let x: view Track = p.tracks[i]
+    let y: view Track = before.tracks[k]
+    if x.instrument != y.instrument || x.effects != y.effects || x.layer != y.layer || x.bend_range != y.bend_range || x.group != y.group { return false }
+    if whole { return true }
+    if device_lanes(x) != device_lanes(y) || [c.id for c in p.clips if c.track == id].len() != [c.id for c in before.clips if c.track == id].len() { return false }
+    let (cells, old) = ([locked_cell(c) for c in p.cells if c.track == id], [locked_cell(c) for c in before.cells if c.track == id])
+    cells.len() == old.len() && cells.view_of().all({ c => old.contains(c) })
+}
+
+// A copy of a track without clips and cells, for a recording that would have covered something locked. `.None` if nothing locked was
+// in the way, or without room.
+priv fn track_beside(mut s: Session, track: u32) -> Option<u32> {
+    let .Some(held) = s.stopped_by else { return .None }
+    let made = s.duplicate_track(track) ?? return .None
+    let before = s.p.clone()
+    s.p.clips.retain { c => c.track != made }
+    s.p.cells.retain { c => c.track != made }
+    if !finish(mut s, move before) { return .None }
+    s.refused = false
+    s.stopped_by = .Some(Held { beside: true, ..held })
+    .Some(made)
+}

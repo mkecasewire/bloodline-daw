@@ -77,14 +77,16 @@ test('a greeting, sign-off and quoted brackets leave the complete note intact', 
   assert.deepEqual(readNotes(text, 3), [{ ms: 1700, name: 'Jo', note, done: false }])
 })
 
-async function playerWith(decode = () => ({ duration: 300 }), parts = []) {
-  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts, peaks: [], seconds: 300 }
+async function playerWith(decode = () => ({ duration: 300 }), parts = [], lines = []) {
+  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts, peaks: [], seconds: 300, lines }
   const html = await listeningFile(song).text()
   const nodes = { '#song': { textContent: JSON.stringify(song), remove() {} }, canvas: { getContext: () => ({ clearRect() {}, fillRect() {} }) } }
+  let shown = []
+  nodes['#words'] = { replaceChildren(...all) { shown = all } }
   const inputs = [], buttons = [], starts = [], decoded = [], connected = []
   const document = {
     querySelector: key => nodes[key] ??= { append() {} },
-    createElement: tag => { const el = { append() {} }; if (tag === 'input') inputs.push(el); if (tag === 'button') buttons.push(el); return el },
+    createElement: tag => { const el = { children: [], append(...all) { el.children.push(...all) } }; if (tag === 'input') inputs.push(el); if (tag === 'button') buttons.push(el); return el },
   }
   class AudioContext {
     currentTime = 0
@@ -101,8 +103,19 @@ async function playerWith(decode = () => ({ duration: 300 }), parts = []) {
     getComputedStyle: () => ({ getPropertyValue() {} }), matchMedia: () => ({ addEventListener() {} }),
     document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
   })
-  return { play: nodes['#play'], inputs, buttons, starts, decoded, connected }
+  const words = () => shown.map((el) => el.children.length ? el.children.map((x) => x.textContent ?? x) : el.textContent)
+  return { words, seek: nodes['#seek'], play: nodes['#play'], inputs, buttons, starts, decoded, connected }
 }
+
+test('the page shows the line that is sung with its words one after the other', async () => {
+  const lines = [{ from: 1, to: 3, text: 'Paper boats', words: [{ at: 0, from: 1 }, { at: 6, from: 2 }] }, { from: 3, to: 5, text: 'Sail' }]
+  const { words, seek } = await playerWith(undefined, [], lines)
+  const at = (seconds) => { seek.value = seconds; seek.oninput(); return words() }
+  assert.deepEqual(at(0), ['Paper boats'])
+  assert.deepEqual(at(1.5), [['Paper ', 'boats'], 'Sail'])
+  assert.deepEqual(at(2), [['Paper boats', ''], 'Sail'])
+  assert.deepEqual(at(4), [['', 'Sail'], ''])
+})
 
 test('Play opens only the mix, then only the group left audible after a mute', async () => {
   const { play, inputs, decoded } = await playerWith()

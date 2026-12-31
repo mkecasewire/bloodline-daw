@@ -616,7 +616,7 @@ priv fn drum_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
     v.row_at("pick", index.to_u64(), ui.Box { w: px(w), h: px(23.0), justify: .End }) { mut v =>
         write(mut v, name, 0.0, 5.0, w - box_w - 4.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
         let y = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + below
-        let words = choice_text(x.kind, index, value)
+        let words = choice_text(m.prefs.notes, x.kind, index, value)
         v.stack("value", ui.Box { w: px(box_w), h: px(23.0) }) { mut v =>
             let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
             v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left + w - box_w, y } })
@@ -787,25 +787,25 @@ priv fn pad_rail(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
     let number_y = h - 16.0
     let (from, long): (f64, f64) = if across { (4.0, w - 8.0) } else { (4.0, number_y - 10.0) }
     v.stack_at("slide", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
-        let bar = rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL))
+        let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
         if across {
             let y = 8.0
             block(mut v, from, y, long, 6.0, rgb(RULE))
             block(mut v, from + 1.0, y + 1.0, long - 2.0, 4.0, rgb(TROUGH))
-            block(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
+            moved_bar(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
             block(mut v, std.f64.clamp(std.f64.round(from + long * at) - 1.0, from, from + long - 3.0), y - 3.0, 3.0, 12.0, rgb(TEXT))
         } else {
             let left = std.f64.round(w / 2.0) - 3.0
             block(mut v, left, from, 6.0, long, rgb(RULE))
             block(mut v, left + 1.0, from + 1.0, 4.0, long - 2.0, rgb(TROUGH))
-            block(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
+            moved_bar(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
             block(mut v, left - 6.0, std.f64.clamp(std.f64.round(from + long * (1.0 - at)) - 2.0, from, from + long - 4.0), 18.0, 4.0, rgb(TEXT))
         }
-        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }
+        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(m.prefs.notes, p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }
         let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, at, setting_text(p, value))
+        describe_slider(mut v, at, setting_text(m.prefs.notes, p, value))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
