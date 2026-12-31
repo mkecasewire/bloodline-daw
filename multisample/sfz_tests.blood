@@ -117,7 +117,7 @@ test "file names stay in the folder" {
 
 test "zones that need something unknown are left out and counted" {
     let l = sfz("
-<region> nonsense sample=long.wav lfo01_phase=3 lfo02_phase=4 fil_type=comb cutoff=500
+<region> nonsense sample=long.wav lfo01_phase=3 lfo02_phase=4 fil_type=pink cutoff=500
 <region> sample=always.wav
 <region> sample=down.wav trigger=something
 <region> sample=before.wav sw_previous=60
@@ -126,14 +126,13 @@ test "zones that need something unknown are left out and counted" {
 <region> sample=no_pedal.wav hicc64=63
 <region> sample=*sine <region> sample=never.wav lokey=-1 hikey=-1 <region> sample=silent.wav end=-1
 ")
-    assert l.instrument.zones.len() == 3
-    assert path(l, 0) == "long.wav" && path(l, 1) == "always.wav" && path(l, 2) == "no_pedal.wav"
+    assert l.instrument.zones.len() == 5
+    assert path(l, 0) == "long.wav" && path(l, 1) == "always.wav" && path(l, 4) == "no_pedal.wav"
     assert l.instrument.zones[0].filter.is_none() && uses(l, "fil_type") == 1
     assert uses(l, "lfoN_phase") == 2
     assert uses(l, "sw_previous") == 1
     assert uses(l, "unreadable text") == 1
-    assert uses(l, "trigger other than a key") == 2
-    assert uses(l, "zone for a controller") == 1
+    assert uses(l, "trigger other than a key") == 1
     assert uses(l, "sample=*") == 1
     assert uses(l, "zone that never plays") == 1
 }
@@ -205,7 +204,7 @@ test "controllers become sliders, the named ones first" {
 <control> label_cc21=Bow\u{1}noise label_cc1=Dynamics set_cc1=64 set_cc21=127 label_cc99=Unused
 <global> sample=a.wav
 <region> xfin_locc1=0 xfin_hicc1=127 cutoff=500 cutoff_oncc30=1200
-<region> amplitude_oncc21=50 pan_oncc21=-100 locc30=64 hicc40=10 volume_curvecc21=1
+<region> amplitude_oncc21=50 pan_oncc21=-100 locc30=64 hicc40=10 volume_smoothcc21=1
 ")
     let (zones, choices) = kept(l)
     assert choices.sliders.len() == 4
@@ -215,7 +214,7 @@ test "controllers become sliders, the named ones first" {
     assert zones[0].zone.routes == [Route { source: 3, target: .Cutoff, amount: 1200.0 }]
     assert zones[1].zone.routes == [Route { source: 2, target: .Amplitude, amount: 0.5 }, Route { source: 2, target: .Pan, amount: -1.0 }]
     assert zones[1].zone.gates == [Gate { source: 3, low: 64.0 }, Gate { source: 4, high: 10.0 }]
-    assert uses(l, "volume_curveccN") == 1
+    assert uses(l, "volume_smoothccN") == 1
 }
 
 test "rows that do not fit together are refused" {
@@ -266,4 +265,139 @@ test "shortened and damaged text never traps" {
         }
     }
     assert read > 100
+}
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 1.0e-9 }
+
+/// What the crossfades leave of each zone that sounds, as "zone:level".
+priv fn faded_at(i: Instrument, key: u8, velocity: u8) -> Vec<(u64, f64)> {
+    let c = choose(i, key, velocity, 0, 0.0)
+    [(c.hits[n].zone, c.hits[n].fade) for n in 0..c.count]
+}
+
+test "loudnesses and keys fade into each other, with equal power or in a straight line" {
+    let l = sfz("
+<global> sample=a.wav
+<region> xfout_lovel=40 xfout_hivel=80
+<region> xfin_lovel=40 xfin_hivel=80
+<region> xfin_lokey=c3 xfin_hikey=60 xfout_lokey=72 xfout_hikey=84 xf_keycurve=gain xf_velcurve=power lovel=127
+<region> xfin_lovel=100 xfin_hivel=110 xf_velcurve=gain lovel=101 hikey=10
+")
+    assert l.left_out.is_empty()
+    let (zones, _) = kept(l)
+    let i = Instrument { zones: [z.zone.clone() for z in zones] }
+    // Alone below and above, and together as loud as one of them.
+    assert faded_at(i, 20, 40) == [(0u64, 1.0f64)] && faded_at(i, 20, 80) == [(1u64, 1.0f64)]
+    let both = faded_at(i, 20, 50)
+    assert both.len() == 2 && near(both[0].1 * both[0].1, 0.75) && near(both[1].1 * both[1].1, 0.25)
+    for (key, level) in [(49u8, 1.0f64 / 12.0f64), (54, 0.5), (60, 1.0), (72, 1.0), (81, 0.25)] {
+        let hits = faded_at(i, key, 127)
+        assert hits.len() == 2 && hits[1].0 == 2 && near(hits[1].1, level)
+    }
+    // Where nothing is left of it, it takes no voice.
+    assert faded_at(i, 48, 127).len() == 1 && faded_at(i, 84, 127).len() == 1
+    let line = faded_at(i, 5, 105)
+    assert line.len() == 2 && line[1].0 == 3 && near(line[1].1, 0.5)
+}
+
+test "controllers fade zones along either curve" {
+    let l = sfz("<global> sample=a.wav <region> xfin_locc20=0 xfin_hicc20=127 <region> xfout_locc20=0 xfout_hicc20=127 xf_cccurve=gain")
+    assert l.left_out.is_empty()
+    let (zones, _) = kept(l)
+    assert zones[0].zone.gates == [Gate { source: 1, kind: .FadeIn }] && zones[1].zone.gates == [Gate { source: 1, kind: .LineOut }]
+    assert near(zones[0].zone.gates[0].level(0.25), 0.5) && near(zones[1].zone.gates[0].level(0.25), 0.75)
+}
+
+test "shelves, a comb and filters with one pole are read with their gain" {
+    let l = sfz("
+<global> sample=a.wav cutoff=800 resonance=3
+<region> fil_type=lsh fil_gain=-6 <region> fil_type=hsh fil_gain=4.5 <region> fil_type=comb
+<region> fil_type=bpf_1p <region> fil_type=brf_1p <region> fil_type=apf_1p
+")
+    assert l.left_out.is_empty()
+    let (zones, _) = kept(l)
+    let want: [(FilterKind, f64); 6] = [(.LowShelf, -6.0), (.HighShelf, 4.5), (.Comb, 0.0), (.Band1, 0.0), (.Notch1, 0.0), (.All1, 0.0)]
+    for i in 0..6 { assert zones[i].zone.filter == .Some(Filter { kind: want[i].0, cutoff: 800.0, resonance: 3.0, gain: want[i].1 }) }
+}
+
+test "the pedal starts sounds without a key and lets others start with one" {
+    let l = sfz("
+<global> sample=a.wav
+<region> on_locc64=64 on_hicc64=127 key=-1 tune=100 volume=-6 loop_mode=loop_continuous
+<region> on_hicc64=63 seq_length=2 seq_position=2
+<region> locc64=64
+<region> on_locc64=1 trigger=release
+<region> on_locc64=-1 on_hicc64=-1
+")
+    assert l.left_out.is_empty()
+    let (zones, choices) = kept(l)
+    assert choices.sliders == [Slider { name: "Sustain pedal", pedal: true }]
+    let i = Instrument { zones: [z.zone.clone() for z in zones] }
+    assert i.zones[0].trigger == .Control && i.zones[0].turned == Gate { source: 1, low: 64.0 } && i.zones[0].loop_kind == .OneShot
+    let down = Moment {}
+    down.controls[1] = 1.0
+    assert arrived(i.zones[0], down.controls) && !arrived(i.zones[1], down.controls) && !arrived(i.zones[2], down.controls)
+    assert arrived(i.zones[1], [0.0; 33]) && !arrived(i.zones[0], [0.0; 33])
+    let hit = answer(i, 0, 0, 0.0, down) ?? Hit {}
+    assert near(hit.speed, std.f64.exp2(1.0 / 12.0)) && near(hit.gain, std.f64.pow(10.0, -0.3))
+    assert answer(i, 1, 0, 0.0, down).is_none() && answer(i, 1, 1, 0.0, down).is_some()
+    // A key plays neither of them; with the pedal down it adds the third.
+    assert choose_now(i, 60, 100, 0, 0.0, Moment {}).count == 1 && choose_now(i, 60, 100, 0, 0.0, down).count == 2
+    assert choose_now(i, 60, 100, 0, 0.0, Moment { release: true }).count == 1
+}
+
+test "controllers follow the curves of the format and those of the file" {
+    let l = sfz("
+<curve> curve_index=17 v000=1 v064=0.5 v127=-2
+<curve> curve_index=18 v095=0.5
+<curve> curve_index=3 v000=9
+<global> sample=a.wav
+<region> pitch_oncc20=100 pitch_curvecc20=1 volume_curvecc20=17 volume_oncc20=10 pan_oncc20=100
+<region> cutoff=100 cutoff_oncc20=1000 cutoff_curvecc20=18 tune_oncc20=1 tune_curvecc20=99 amplitude_curvecc21=4
+<region> amplitude_oncc20=100 amplitude_curvecc20=5
+")
+    assert uses(l, "curve_index") == 1 && uses(l, "unknown curve") == 1 && l.left_out.len() == 2
+    let (zones, choices) = kept(l)
+    // A curve without an amount makes no slider.
+    assert choices.sliders.len() == 1 && choices.curves.len() == 4
+    let a = zones[0].zone.routes.clone()
+    assert near(a[0].moved(0.0, choices.curves), -100.0) && near(a[0].moved(0.5, choices.curves), 0.0) && near(a[0].moved(1.0, choices.curves), 100.0)
+    assert near(a[1].moved(0.0, choices.curves), 10.0) && near(a[1].moved(32.0 / 127.0, choices.curves), 7.5) && near(a[1].moved(1.0, choices.curves), -20.0)
+    assert a[2].curve == 0 && near(a[2].moved(0.3, choices.curves), 0.3)
+    let b = zones[1].zone.routes.clone()
+    // What is not given goes from 0 to 1.
+    assert near(b[0].moved(0.0, choices.curves), 0.0) && near(b[0].moved(95.0 / 127.0, choices.curves), 500.0) && near(b[0].moved(1.0, choices.curves), 1000.0) && b[1].curve == 0
+    assert near(zones[2].zone.routes[0].moved(32.0 / 127.0, choices.curves), std.f64.sqrt(32.0 / 127.0))
+}
+
+test "thirty-two sliders, and the rest stay where the file puts them" {
+    let text = "<global> sample=a.wav"
+    for n in 20..60u32 { text.push(" <region> volume_oncc$n=6") }
+    let l = sfz(text)
+    let (zones, choices) = kept(l)
+    assert choices.sliders.len() == 32 && choices.sliders[31].name == "Controller 51" && uses(l, "controller N") == 8
+    assert zones[31].zone.routes[0].source == 32 && zones[32].zone.routes.is_empty()
+}
+
+test "rows of curves and of what came later are checked" {
+    let l = sfz("<curve> curve_index=7 v064=0.1 <region> sample=a.wav pan_oncc20=9 pan_curvecc20=7 xfin_hivel=9 fil_type=lsh cutoff=99 fil_gain=2 on_locc64=9")
+    let words = choice_words(l.instrument.choices)
+    // The four rows of the curve are the last.
+    let curve = words.len() - 4 * ZONE_WORDS
+    push_zone(mut words, l.instrument.zones[0], 1.0, .None)
+    assert valid_zones(words, 1)
+    for (at, value) in [(curve + 2, 1.0f64), (curve + 2, -1.0), (curve + 3, 4.0), (curve + 4, std.f64.NAN), (curve + 4, 101.0), (curve + ZONE_WORDS + 2, 1.0)] {
+        let bad = words.clone()
+        bad[at] = value
+        assert !valid_zones(bad, 1)
+    }
+    let more = curve + 5 * ZONE_WORDS
+    assert words[more] == -1.0
+    for k in 0..words[more + 1].to_u64() {
+        for value in [std.f64.NAN, -1.0e6, 1.0e6] {
+            let bad = words.clone()
+            bad[more + 3 + 2 * k] = value
+            assert !valid_zones(bad, 1)
+        }
+    }
 }

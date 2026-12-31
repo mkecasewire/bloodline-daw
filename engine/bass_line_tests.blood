@@ -1,0 +1,76 @@
+/// The Bass line in a song: slides between written notes, playing by hand, giving way, and its cost beside the Synth.
+namespace engine
+
+priv fn bass_words(notes: [Placed]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.ACID)])
+    tune_simply(mut words, catalog.ACID)
+    words
+}
+
+// The first 0.05 s of a note at 4000, with another from 0 to `end`. The filter shuts within a tenth of a second, so only a
+// new start is bright.
+priv fn second_note(end: u64) -> Vec<f32> {
+    let words = bass_words([note(0, end, 45), note(4000, 8000, 57)])
+    words[settings_at(1) + catalog.ACID_AMOUNT.to_u64()] = 4.0
+    words[settings_at(1) + catalog.ACID_DECAY.to_u64()] = 0.1
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 4400, 128)
+    l[4000..].to_vec()
+}
+
+test "written notes slide where they overlap and start anew where they only touch" {
+    let (apart, touching, over) = (second_note(3000), second_note(4000), second_note(4001))
+    assert largest_step(touching) > 1.8 * largest_step(over) && largest_step(apart) > 1.8 * largest_step(over)
+    // It arrives on the second key and plays on until that ends.
+    let e = open()
+    assert e.set_plan(bass_words([note(0, 4400, 45), note(4000, 12_000, 57)])) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 6000, 128)
+    let (l, _) = render(mut e, 4000, 128)
+    assert (wheel_pitch(l) - 220.0).abs() < 0.2
+    let _ = render(mut e, 2000 + 800, 128)
+    assert silent(render(mut e, 500, 128).0)
+}
+
+test "a key pressed over a written note slides there and bends with the hand, and back it follows the song" {
+    let e = open()
+    assert e.set_plan(bass_words([note(0, 30_000, 45)])) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    press(mut e, 57)
+    assert e.wheels(1, 1.0, 0.0, 0.0) && e.voices() == 1
+    let _ = render(mut e, 1024, 128)
+    assert (wheel_pitch(render(mut e, 4000, 128).0) - 246.94165).abs() < 0.2
+    lift(mut e, 57)
+    let _ = render(mut e, 1024, 128)
+    assert (wheel_pitch(render(mut e, 4000, 128).0) - 110.0).abs() < 0.2
+}
+
+test "of many bass lines the quietest give way, each with its whole voice" {
+    let ids = [i.to_f64() + 1.0 for i in 0..36u64]
+    let notes = Vec.from_fn(36) { t => Placed { track: t, start: 0, end: 8000, pitch: 40, velocity: 0.7 } }
+    let words = with_devices(with_notes(plan(ids, []), notes), [(100.0 + i.to_f64(), i.to_f64(), catalog.ACID) for i in 0..36u64])
+    // The first four are quieter than the others.
+    for i in 0..4u64 { words[20 + 2 * 36 * 6 + i * catalog.param_count(catalog.ACID).to_u64() + catalog.ACID_LEVEL.to_u64()] = 0.05 }
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 1024, 128)
+    assert e.voices() == 36 && e.shed(1) == SHED_VOICES
+    let _ = render(mut e, 256, 128)
+    assert e.voices() == 32
+    for t in 0..36u64 { assert e.players[e.current.players[t]].instrument.voices() == (if t < 4 { 0 } else { 1 }) }
+}
+
+test "a chord on the bass line takes no longer than on the synth, and render allocates nothing" {
+    let times: Vec<u64> = []
+    for kind in [catalog.SYNTH, catalog.ACID] {
+        let e = Engine.new(48_000.0) ?? return
+        let notes = Vec.from_fn(8) { k => note(0, 400_000, 48 + k.to_u32()) }
+        assert e.set_plan(with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, kind)])) == PLAN_OK && e.play(0.0)
+        assert render_without_heap(mut e, 10) == 1280
+        let start = std.perf.now_ns()
+        assert render_without_heap(mut e, 400) == 51_200
+        times.push((std.perf.now_ns() - start) / 400)
+    }
+    let _ = dbg("block of 128 frames, eight keys: synth ${times[0]} ns, bass line ${times[1]} ns")
+    assert times[1] < times[0]
+}

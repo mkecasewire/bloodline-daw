@@ -1,0 +1,404 @@
+/// "Cut out pauses…": splits or removes silent pauses from one or more audio clips, shown over the waveform first.
+/// `web/repair-worker.js` finds exact sound spans via `repair.wasm`; when absent, `m.song.peaks` provides the preview.
+namespace app
+
+@derive(Copy)
+pub enum CutPausesMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    Threshold { up: bool }
+    MinPause { up: bool }
+    PadBefore { up: bool }
+    PadAfter { up: bool }
+    ToggleClose
+    ToggleTogether
+    Apply { remove: bool }
+}
+
+/// The panel and its choices, which stay for the next time it opens.
+pub struct CutPauses {
+    /// The selected audio clips as they were when the panel opened. An edit of any closes the panel.
+    pub sources: Vec<session.Clip> = []
+    /// Cached unpadded sound spans per clip ID (in recording-relative source seconds).
+    pub raw_spans: Vec<(u32, Vec<session.SoundSpan>)> = []
+    /// Clip IDs still waiting on `repair.wasm`.
+    pub pending: Vec<u32> = []
+    /// `repair.wasm` could not hear one of them, so the preview from the waveform stays.
+    pub failed: bool = false
+    /// Threshold in decibels (-72 to -6).
+    pub threshold_db: i32 = -40
+    /// Shortest pause in milliseconds (20 to 2000).
+    pub min_pause_ms: i32 = 200
+    /// Extra sound kept before each phrase in milliseconds (0 to 500).
+    pub pad_before_ms: i32 = 50
+    /// Extra sound kept after each phrase in milliseconds (0 to 500).
+    pub pad_after_ms: i32 = 50
+    /// Pack kept pieces back-to-back starting at each clip's start.
+    pub close_gaps: bool = false
+    /// Cut multiple selected clips at the same timeline places.
+    pub together: bool = false
+    /// Threshold and shortest pause last sent to the worker.
+    pub asked_db: i32 = 0
+    pub asked_ms: i32 = 0
+}
+
+priv const FIND_PAUSES: u32 = 262
+priv const STOP_PAUSES: u32 = 263
+priv const PAUSE_W: f64 = 900.0
+priv const PAUSE_H: f64 = 340.0
+priv const PAUSE_WAVE_H: f64 = 120.0
+priv const MIN_THRESHOLD_DB: i32 = -72
+priv const MAX_THRESHOLD_DB: i32 = -6
+priv const STEP_THRESHOLD_DB: i32 = 2
+priv const MIN_PAUSE_MS: i32 = 20
+priv const MAX_PAUSE_MS: i32 = 2000
+priv const STEP_PAUSE_MS: i32 = 20
+priv const MIN_PAD_MS: i32 = 0
+priv const MAX_PAD_MS: i32 = 500
+priv const STEP_PAD_MS: i32 = 10
+
+priv fn db_to_lin(db: i32) -> f64 { std.f64.pow(10.0, db.to_f64() / 20.0) }
+
+priv fn cut_pauses_valid(m: Model) -> bool {
+    if !(m.menu is .CutPauses) || m.cut_pauses.sources.is_empty() { return false }
+    for c in m.cut_pauses.sources {
+        let .Some(now) = m.song.clip(c.id) else { return false }
+        if now != c { return false }
+    }
+    true
+}
+
+// Escape, a click outside and an edit of any source clip end the panel.
+priv fn check_cut_pauses(mut m: Model) {
+    if m.cut_pauses.sources.is_empty() || cut_pauses_valid(m) { return }
+    if m.menu is .CutPauses { m.menu = .None }
+    end_cut_pauses(mut m)
+}
+
+priv fn end_cut_pauses(mut m: Model) {
+    if !m.cut_pauses.pending.is_empty() { m.ask(STOP_PAUSES, 0.0) }
+    m.cut_pauses.sources = []
+    m.cut_pauses.raw_spans = []
+    m.cut_pauses.pending = []
+    m.stale = true
+}
+
+priv fn ask_next_pause(mut m: Model) {
+    if !m.cut_pauses.pending.is_empty() {
+        m.ask(FIND_PAUSES, m.cut_pauses.pending[0].to_f64())
+    }
+}
+
+priv fn request_all_pauses(mut m: Model) {
+    if !m.cut_pauses.pending.is_empty() { m.ask(STOP_PAUSES, 0.0) }
+    m.cut_pauses.raw_spans = []
+    m.cut_pauses.failed = false
+    m.cut_pauses.pending = [c.id for c in m.cut_pauses.sources]
+    m.cut_pauses.asked_db = m.cut_pauses.threshold_db
+    m.cut_pauses.asked_ms = m.cut_pauses.min_pause_ms
+    ask_next_pause(mut m)
+}
+
+/// Handles a message of the Cut out pauses panel.
+pub fn Model.on_cut_pauses(mut m: Model, msg: CutPausesMsg) {
+    if msg is .Open {
+        open_cut_pauses(mut m)
+        return
+    }
+    if m.cut_pauses.sources.is_empty() { return }
+    m.menu = .CutPauses
+    let reask = false
+    match msg {
+        .Open | .Ignore => ()
+        .Threshold { up } => {
+            let next = std.num.clamp(m.cut_pauses.threshold_db + if up { STEP_THRESHOLD_DB } else { -STEP_THRESHOLD_DB }, MIN_THRESHOLD_DB, MAX_THRESHOLD_DB)
+            if next != m.cut_pauses.threshold_db { m.cut_pauses.threshold_db = next; reask = true }
+        }
+        .MinPause { up } => {
+            let next = std.num.clamp(m.cut_pauses.min_pause_ms + if up { STEP_PAUSE_MS } else { -STEP_PAUSE_MS }, MIN_PAUSE_MS, MAX_PAUSE_MS)
+            if next != m.cut_pauses.min_pause_ms { m.cut_pauses.min_pause_ms = next; reask = true }
+        }
+        .PadBefore { up } => {
+            m.cut_pauses.pad_before_ms = std.num.clamp(m.cut_pauses.pad_before_ms + if up { STEP_PAD_MS } else { -STEP_PAD_MS }, MIN_PAD_MS, MAX_PAD_MS)
+        }
+        .PadAfter { up } => {
+            m.cut_pauses.pad_after_ms = std.num.clamp(m.cut_pauses.pad_after_ms + if up { STEP_PAD_MS } else { -STEP_PAD_MS }, MIN_PAD_MS, MAX_PAD_MS)
+        }
+        .ToggleClose => m.cut_pauses.close_gaps = !m.cut_pauses.close_gaps
+        .ToggleTogether => m.cut_pauses.together = !m.cut_pauses.together
+        .Apply { remove } => apply_cut_pauses(mut m, remove)
+    }
+    if reask && !m.cut_pauses.sources.is_empty() { request_all_pauses(mut m) }
+    m.stale = true
+}
+
+priv fn open_cut_pauses(mut m: Model) {
+    end_cut_pauses(mut m)
+    let picked: Vec<session.Clip> = []
+    for id in m.picked {
+        if m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some() { picked.push(c.to_owned()) }
+    }
+    if picked.is_empty() { m.notice = "Select one or more audio clips first."; return }
+    m.cut_pauses.sources = move picked
+    m.menu = .CutPauses
+    request_all_pauses(mut m)
+}
+
+priv fn raw_spans_for(m: Model, c: session.Clip) -> Vec<session.SoundSpan> {
+    for (id, spans) in m.cut_pauses.raw_spans {
+        if id == c.id { return [s for s in spans] }
+    }
+    peaks_sound_spans(m, c, db_to_lin(m.cut_pauses.threshold_db), m.cut_pauses.min_pause_ms.to_f64() / 1000.0)
+}
+
+// Fallback detector using quantized waveform peaks when `repair.wasm` has not yet replied.
+priv fn peaks_sound_spans(m: Model, c: session.Clip, threshold: f64, min_pause_s: f64) -> Vec<session.SoundSpan> {
+    if c.dur <= 0.0 { return [] }
+    let cols = std.num.clamp((c.dur * 200.0).to_u64(), 1, 8192)
+    let peaks = Vec.filled<session.Peak>(cols, session.Peak { min: 0.0, max: 0.0 })
+    // What nobody can see or hear is kept.
+    if !m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) { return [session.SoundSpan { start: c.offset, end: c.offset + c.dur }] }
+    let step = c.dur / cols.to_f64()
+    let out: Vec<session.SoundSpan> = []
+    let open = false
+    let start: f64 = 0.0
+    for i in 0..cols {
+        let amp = std.f64.max(std.f64.abs(peaks[i].max.to_f64()), std.f64.abs(peaks[i].min.to_f64()))
+        let loud = amp >= threshold
+        let t0 = c.offset + i.to_f64() * step
+        let t1 = std.f64.min(c.offset + c.dur, t0 + step)
+        if loud {
+            if !open {
+                if !out.is_empty() && t0 - out[out.len() - 1].end < min_pause_s {
+                    start = out[out.len() - 1].start
+                    let _ = out.pop() ?? session.SoundSpan { start: t0, end: t0 }
+                } else {
+                    start = t0
+                }
+                open = true
+            }
+        } else if open {
+            out.push(session.SoundSpan { start, end: t0 })
+            open = false
+        }
+        if i + 1 == cols && open { out.push(session.SoundSpan { start, end: t1 }) }
+    }
+    out
+}
+
+/// Applies minimum pause merging and before/after padding to raw spans, clamped to `[c.offset, c.offset + c.dur]`.
+pub fn apply_pause_padding(c: session.Clip, raw: [session.SoundSpan], pad_before_s: f64, pad_after_s: f64, min_pause_s: f64) -> Vec<session.SoundSpan> {
+    let low = c.offset
+    let high = c.offset + c.dur
+    if high <= low || raw.is_empty() { return [] }
+    let clipped: Vec<session.SoundSpan> = []
+    for s in raw {
+        if !s.start.is_finite() || !s.end.is_finite() { continue }
+        let a = std.f64.max(low, s.start)
+        let b = std.f64.min(high, s.end)
+        if b > a { clipped.push(session.SoundSpan { start: a, end: b }) }
+    }
+    if clipped.is_empty() { return [] }
+    clipped.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else if a.end < b.end { .Less } else if a.end > b.end { .Greater } else { .Equal } }
+    let merged: Vec<session.SoundSpan> = [clipped[0]]
+    for i in 1..clipped.len() {
+        let last = merged.len() - 1
+        if clipped[i].start - merged[last].end < min_pause_s {
+            if clipped[i].end > merged[last].end { merged[last].end = clipped[i].end }
+        } else {
+            merged.push(clipped[i])
+        }
+    }
+    let pb = std.f64.max(0.0, pad_before_s)
+    let pa = std.f64.max(0.0, pad_after_s)
+    let padded: Vec<session.SoundSpan> = []
+    for s in merged {
+        let a = std.f64.max(low, s.start - pb)
+        let b = std.f64.min(high, s.end + pa)
+        if !padded.is_empty() && a <= padded[padded.len() - 1].end {
+            if b > padded[padded.len() - 1].end { padded[padded.len() - 1].end = b }
+        } else if b > a {
+            padded.push(session.SoundSpan { start: a, end: b })
+        }
+    }
+    padded
+}
+
+priv fn cuts_for_all(m: Model) -> Vec<session.PauseCut> {
+    let pb = m.cut_pauses.pad_before_ms.to_f64() / 1000.0
+    let pa = m.cut_pauses.pad_after_ms.to_f64() / 1000.0
+    let gap = m.cut_pauses.min_pause_ms.to_f64() / 1000.0
+    let out: Vec<session.PauseCut> = []
+    for c in m.cut_pauses.sources {
+        let raw = raw_spans_for(m, c)
+        let spans = apply_pause_padding(c, raw, pb, pa, gap)
+        out.push(session.PauseCut { clip: c.id, spans })
+    }
+    out
+}
+
+priv fn apply_cut_pauses(mut m: Model, remove: bool) {
+    if !cut_pauses_valid(m) { return }
+    let cuts = cuts_for_all(m)
+    let together = m.cut_pauses.together && cuts.len() > 1
+    let close = remove && m.cut_pauses.close_gaps
+    let before = m.song.revision()
+    let made = if together { m.song.cut_pauses_together(cuts, remove, close) } else { m.song.cut_pauses(cuts, remove, close) }
+    m.menu = .None
+    end_cut_pauses(mut m)
+    if made.is_empty() && m.song.revision() == before {
+        m.notice = "These clips cannot be cut here. Unfreeze their track, or make room in the project."
+    } else if made.is_empty() && remove {
+        m.picked = []
+        m.notice = "Removed silent clip."
+    } else {
+        m.picked = move made
+        m.notice = if remove { "Cut out pauses: ${m.picked.len()} clips." } else { "Split at pauses: ${m.picked.len()} clips." }
+    }
+}
+
+priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
+    if m.cut_pauses.sources.is_empty() { return }
+    let c = m.cut_pauses.sources[0]
+    let x = m.cut_pauses
+    let w = std.f64.min(PAUSE_W, std.f64.floor(m.w) - 20.0)
+    let wave = w - 32.0
+    let pb = x.pad_before_ms.to_f64() / 1000.0
+    let pa = x.pad_after_ms.to_f64() / 1000.0
+    let gap = x.min_pause_ms.to_f64() / 1000.0
+    let kept = apply_pause_padding(c, raw_spans_for(m, c), pb, pa, gap)
+    let multi = x.sources.len() > 1
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - PAUSE_H) / 2.0), w, PAUSE_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.CutPauses { msg: .Ignore })
+            v.decorative()
+            v.col("cut_pauses", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                line(mut v, "title", "Cut out pauses", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                let label = if multi { "${c.name} (+${x.sources.len() - 1} more)" } else { c.name.clone() }
+                whole_line(mut v, "clip", label, 11.0, 0, DIM_TEXT)
+                v.stack("wave", ui.Box { w: px(wave), h: px(PAUSE_WAVE_H) }) { mut v => paint_pauses(mut v, m, c, kept, wave, PAUSE_WAVE_H) }
+                v.row("row1", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "thr_lbl", "Threshold ${x.threshold_db} dB", 11.0, 0, TEXT)
+                    button(mut v, "thr_dn", "−", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: false } })
+                    button(mut v, "thr_up", "+", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: true } })
+                    v.space()
+                    line(mut v, "gap_lbl", "Shortest pause ${x.min_pause_ms} ms", 11.0, 0, TEXT)
+                    button(mut v, "gap_dn", "−", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: false } })
+                    button(mut v, "gap_up", "+", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: true } })
+                }
+                v.row("row2", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "pb_lbl", "Before ${x.pad_before_ms} ms", 11.0, 0, TEXT)
+                    button(mut v, "pb_dn", "−", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: false } })
+                    button(mut v, "pb_up", "+", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: true } })
+                    v.space()
+                    line(mut v, "pa_lbl", "After ${x.pad_after_ms} ms", 11.0, 0, TEXT)
+                    button(mut v, "pa_dn", "−", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: false } })
+                    button(mut v, "pa_up", "+", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: true } })
+                }
+                v.row("opts", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)
+                    if multi { pause_choice(mut v, "together", "Cut at the same places", 156.0, x.together, .ToggleTogether) }
+                    v.space()
+                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "A recording could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
+                    line(mut v, "status", status, 11.0, 0, DIM_TEXT)
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "split", "Split only", .Plain, 96.0, 26.0, false, Msg.CutPauses { msg: .Apply { remove: false } })
+                    button(mut v, "cut", "Cut out pauses", .On, 120.0, 26.0, false, Msg.CutPauses { msg: .Apply { remove: true } })
+                }
+            }
+        }
+    }
+}
+
+priv fn pause_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: CutPausesMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.CutPauses { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// Draws kept sound bright and removed pauses dimmed over the clip waveform.
+priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [session.SoundSpan], w: f64, h: f64) {
+    block(mut v, 0.0, 0.0, w, h, rgb(LANE))
+    paint_part(mut v, m, c, 0.0, c.dur, 0.0, w, h, 1.0)
+    if c.dur <= 0.0 { return }
+    let at: f64 = c.offset
+    let end = c.offset + c.dur
+    for s in kept {
+        let a = std.f64.max(c.offset, s.start)
+        let b = std.f64.min(end, s.end)
+        if a > at {
+            let x0 = std.f64.floor((at - c.offset) / c.dur * w)
+            let x1 = std.f64.floor((a - c.offset) / c.dur * w)
+            if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, ui.Color.from_rgb(PANEL, 0.65)) }
+        }
+        let ex = std.f64.floor((b - c.offset) / c.dur * w)
+        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(ON)) }
+        if b < end { block(mut v, ex, 0.0, 1.0, h, rgb(ON)) }
+        at = std.f64.max(at, b)
+    }
+    if at < end {
+        let x0 = std.f64.floor((at - c.offset) / c.dur * w)
+        if w > x0 { block(mut v, x0, 0.0, w - x0, h, ui.Color.from_rgb(PANEL, 0.65)) }
+    }
+}
+
+/// Gives the host `[sample, offset, dur, threshold_linear, gap_seconds]` for the next pause-detection job.
+@export("app_pauses_job")
+pub fn app_pauses_job(handle: u64, clip: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(c) = s.model.song.clip(clip) else { return 0 }
+    if out.len() >= 5 {
+        out[0] = c.sample.to_f64()
+        out[1] = c.offset
+        out[2] = c.dur
+        out[3] = db_to_lin(s.model.cut_pauses.threshold_db)
+        out[4] = s.model.cut_pauses.min_pause_ms.to_f64() / 1000.0
+    }
+    5
+}
+
+/// Takes unpadded sound spans `[start_s, end_s, ...]` (in recording seconds) found by `repair.wasm` for `clip`,
+/// or a lone -1 if the recording could not be read.
+@export("app_pauses")
+pub fn app_pauses(handle: u64, clip: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_pauses(mut s.model, clip, rows)
+}
+
+priv fn take_pauses(mut m: Model, clip: u32, rows: [f64]) -> bool {
+    check_cut_pauses(mut m)
+    if m.cut_pauses.sources.is_empty() { return false }
+    let found = false
+    let rest: Vec<u32> = []
+    for id in m.cut_pauses.pending {
+        if id == clip { found = true } else { rest.push(id) }
+    }
+    if !found { return false }
+    if rows.len() == 1 && rows[0] == -1.0 {
+        m.cut_pauses.pending = move rest
+        m.cut_pauses.failed = true
+        m.stale = true
+        ask_next_pause(mut m)
+        return true
+    }
+    if rows.len() % 2 != 0 { return false }
+    let spans: Vec<session.SoundSpan> = []
+    for i in 0..rows.len() / 2 {
+        let a = rows[2 * i]
+        let b = rows[2 * i + 1]
+        if !a.is_finite() || !b.is_finite() || a < 0.0 || b < a { return false }
+        if b > a { spans.push(session.SoundSpan { start: a, end: b }) }
+    }
+    m.cut_pauses.pending = move rest
+    m.cut_pauses.raw_spans.push((clip, move spans))
+    m.stale = true
+    ask_next_pause(mut m)
+    true
+}
