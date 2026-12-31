@@ -10,6 +10,8 @@ priv const KEYS_TONES: u64 = 120
 priv const KEYS_CONTACTS: u64 = 2
 /// A key that was let go is over when the damper has taken 100 dB.
 priv const KEYS_SILENT: f64 = 0.00001
+// What is left of an attack that no longer changes a number, so that it does not matter in how many pieces a block comes.
+priv const KEYS_RISEN: f64 = 1.0e-17
 
 /// Brings the home key at a velocity of 0.8 near a peak of -12 dBFS.
 priv const KEYS_LEVELS: [f64; 20] = [
@@ -188,7 +190,7 @@ priv fn keys_ring(mut t: Tone, mut left: [f64], mut right: [f64]) {
         let next = x * c - y * s
         y = x * s + y * c
         x = next
-        if attack > 0.0000001 { attack *= rise }
+        if attack > KEYS_RISEN { attack *= rise }
     }
     t.x = x
     t.y = y
@@ -210,7 +212,7 @@ priv fn Keys.ring_two(mut g: Keys, at: u64, mut left: [f64], mut right: [f64]) {
     let r = keys_pair(g.tones[t].tone.right, g.tones[u].tone.right)
     let attack = keys_pair(g.tones[t].tone.attack, g.tones[u].tone.attack)
     let rise = keys_pair(g.tones[t].tone.rise, g.tones[u].tone.rise)
-    let rising = std.simd.f64x2.reduce_max(attack) > 0.0000001
+    let rising = std.simd.f64x2.reduce_max(attack) > KEYS_RISEN
     for i in 0..left.len() {
         let v = if rising { y * (one - attack) } else { y }
         left[i] += std.simd.f64x2.reduce_add(v * l)
@@ -224,6 +226,6 @@ priv fn Keys.ring_two(mut g: Keys, at: u64, mut left: [f64], mut right: [f64]) {
     for k in 0..2u64 {
         g.tones[at + k].tone.x = x[k]
         g.tones[at + k].tone.y = y[k]
-        g.tones[at + k].tone.attack = if attack[k] > 0.0000001 { attack[k] } else { 0.0 }
+        g.tones[at + k].tone.attack = if attack[k] > KEYS_RISEN { attack[k] } else { 0.0 }
     }
 }
