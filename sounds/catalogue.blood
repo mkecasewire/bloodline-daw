@@ -1,8 +1,8 @@
 /// Every entry. Ids are permanent: add new ones, but never rename or reuse one.
 namespace sounds
 
-/// The whole library: one-shots by category, loops by set, then further one-shots and the places.
-pub const SOUNDS: [Sound; 483] = [
+/// The whole library: one-shots by category, loops by set, further one-shots, sung notes and phrases, then the places.
+pub const SOUNDS: [Sound; 543] = [
     Sound { id: "kick-round", name: "Round Kick", category: .Kick, tags: "deep soft warm", stereo: false, recipe: .Shot(.KickRound) },
     Sound { id: "kick-punch", name: "Punch Kick", category: .Kick, tags: "house club solid", stereo: false, recipe: .Shot(.KickPunch) },
     Sound { id: "kick-dust", name: "Dusty Kick", category: .Kick, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.KickDust) },
@@ -628,6 +628,127 @@ pub const SOUNDS: [Sound; 483] = [
     Sound { id: "caxixi-soft", name: "Caxixi soft", category: .Percussion, tags: "hand Brazil shaker", stereo: false, recipe: .Hand(39, 0) },
     Sound { id: "caxixi", name: "Caxixi", category: .Percussion, tags: "hand Brazil shaker", stereo: false, recipe: .Hand(39, 1) },
     Sound { id: "caxixi-strong", name: "Caxixi strong", category: .Percussion, tags: "hand Brazil shaker", stereo: false, recipe: .Hand(39, 2) },
+    // Sung notes and phrases, see sung.blood.
+    Sound { id: "sung-ah-low", name: "Low Ah", category: .Sung, tags: "voice vocal vox held long man", stereo: false, root: .Some(48), recipe: .Sung(0) },
+    Sound { id: "sung-ah", name: "Ah", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(60), recipe: .Sung(1) },
+    Sound { id: "sung-ah-high", name: "High Ah", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(72), recipe: .Sung(2) },
+    Sound { id: "sung-oh-low", name: "Low Oh", category: .Sung, tags: "voice vocal vox held long man", stereo: false, root: .Some(48), recipe: .Sung(3) },
+    Sound { id: "sung-oh", name: "Oh", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(60), recipe: .Sung(4) },
+    Sound { id: "sung-oh-high", name: "High Oh", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(72), recipe: .Sung(5) },
+    Sound { id: "sung-ey-low", name: "Low Ey", category: .Sung, tags: "voice vocal vox held long man", stereo: false, root: .Some(48), recipe: .Sung(6) },
+    Sound { id: "sung-ey", name: "Ey", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(60), recipe: .Sung(7) },
+    Sound { id: "sung-ey-high", name: "High Ey", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(72), recipe: .Sung(8) },
+    Sound { id: "sung-ooh-low", name: "Low Ooh", category: .Sung, tags: "voice vocal vox held long man", stereo: false, root: .Some(48), recipe: .Sung(9) },
+    Sound { id: "sung-ooh", name: "Ooh", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(60), recipe: .Sung(10) },
+    Sound { id: "sung-ooh-high", name: "High Ooh", category: .Sung, tags: "voice vocal vox held long woman", stereo: false, root: .Some(72), recipe: .Sung(11) },
+    Sound { id: "sung-airy-ah", name: "Airy Ah", category: .Sung, tags: "voice vocal vox breathy soft air", stereo: false, root: .Some(60), recipe: .Sung(12) },
+    Sound { id: "sung-airy-oh", name: "Airy Oh", category: .Sung, tags: "voice vocal vox breathy soft air", stereo: false, root: .Some(60), recipe: .Sung(13) },
+    Sound { id: "sung-airy-ooh", name: "Airy Ooh", category: .Sung, tags: "voice vocal vox breathy soft air", stereo: false, root: .Some(67), recipe: .Sung(14) },
+    Sound { id: "sung-airy-ey", name: "Airy Ey", category: .Sung, tags: "voice vocal vox breathy soft air", stereo: false, root: .Some(60), recipe: .Sung(15) },
+    Sound { id: "sung-airy-ah-low", name: "Low Airy Ah", category: .Sung, tags: "voice vocal vox breathy soft air man", stereo: false, root: .Some(48), recipe: .Sung(16) },
+    Sound { id: "sung-sigh", name: "Sigh", category: .Sung, tags: "voice vocal vox breathy soft air falling room", stereo: true, root: .Some(67), recipe: .Sung(17) },
+    Sound { id: "sung-hey-low", name: "Low Hey", category: .Sung, tags: "voice vocal vox short stab shout man", stereo: false, root: .Some(48), recipe: .Sung(18) },
+    Sound { id: "sung-hey-high", name: "High Hey", category: .Sung, tags: "voice vocal vox short stab shout", stereo: false, root: .Some(67), recipe: .Sung(19) },
+    Sound { id: "sung-yeah", name: "Yeah", category: .Sung, tags: "voice vocal vox short stab shout", stereo: false, root: .Some(62), recipe: .Sung(20) },
+    Sound { id: "sung-uh", name: "Uh", category: .Sung, tags: "voice vocal vox short stab man grunt", stereo: false, root: .Some(45), recipe: .Sung(21) },
+    Sound { id: "sung-ha", name: "Ha", category: .Sung, tags: "voice vocal vox short stab laugh", stereo: false, root: .Some(64), recipe: .Sung(22) },
+    Sound { id: "sung-wah", name: "Wah", category: .Sung, tags: "voice vocal vox short stab", stereo: false, root: .Some(60), recipe: .Sung(23) },
+    Sound { id: "sung-bah", name: "Bah", category: .Sung, tags: "voice vocal vox short stab scat", stereo: false, root: .Some(64), recipe: .Sung(24) },
+    Sound { id: "sung-oh-short", name: "Short Oh", category: .Sung, tags: "voice vocal vox short stab", stereo: false, root: .Some(69), recipe: .Sung(25) },
+    Sound { id: "sung-ah-minor", name: "Minor Ah Stab", category: .Sung, tags: "voice vocal vox short stab chord choir room", stereo: true, root: .Some(57), recipe: .Sung(26) },
+    Sound { id: "sung-ah-major", name: "Major Ah Stab", category: .Sung, tags: "voice vocal vox short stab chord choir room", stereo: true, root: .Some(60), recipe: .Sung(27) },
+    Sound { id: "sung-ah-fall", name: "Falling Ah", category: .Sung, tags: "voice vocal vox fall down slide", stereo: false, root: .Some(67), recipe: .Sung(28) },
+    Sound { id: "sung-oh-fall", name: "Falling Oh", category: .Sung, tags: "voice vocal vox fall down slide", stereo: false, root: .Some(64), recipe: .Sung(29) },
+    Sound { id: "sung-yeah-fall", name: "Falling Yeah", category: .Sung, tags: "voice vocal vox fall down slide", stereo: false, root: .Some(69), recipe: .Sung(30) },
+    Sound { id: "sung-hey-fall", name: "Falling Hey", category: .Sung, tags: "voice vocal vox fall down slide man", stereo: false, root: .Some(55), recipe: .Sung(31) },
+    Sound { id: "sung-ooh-slide", name: "Sliding Ooh", category: .Sung, tags: "voice vocal vox slide up rise", stereo: false, root: .Some(67), recipe: .Sung(32) },
+    Sound { id: "sung-ah-slide", name: "Sliding Ah", category: .Sung, tags: "voice vocal vox slide up rise", stereo: false, root: .Some(67), recipe: .Sung(33) },
+    Sound { id: "sung-wah-slide", name: "Sliding Wah", category: .Sung, tags: "voice vocal vox slide up rise man", stereo: false, root: .Some(52), recipe: .Sung(34) },
+    Sound { id: "sung-oh-dive", name: "Diving Oh", category: .Sung, tags: "voice vocal vox slide down octave", stereo: false, root: .Some(60), recipe: .Sung(35) },
+    Sound { id: "sung-ah-small", name: "Pitched-up Ah", category: .Sung, tags: "voice vocal vox pitched fast tiny", stereo: false, root: .Some(72), recipe: .Sung(36) },
+    Sound { id: "sung-yeah-small", name: "Pitched-up Yeah", category: .Sung, tags: "voice vocal vox pitched fast tiny", stereo: false, root: .Some(71), recipe: .Sung(37) },
+    Sound { id: "sung-ooh-hall", name: "Ooh in a Hall", category: .Sung, tags: "voice vocal vox room reverb choir wide", stereo: true, root: .Some(67), recipe: .Sung(38) },
+    Sound { id: "sung-ah-stutter", name: "Stuttering Ah", category: .Sung, tags: "voice vocal vox chopped stutter pitched rhythm", stereo: false, root: .Some(69), recipe: .Sung(39) },
+    Sound {
+        id: "lantern-hook", name: "Lantern Hook", category: .SungLoop, tags: "voice vocal vox phrase melody lead house club", stereo: true, root: .Some(57)
+        timing: .Some(Loop { set: "Lantern", tempo: 124.0, beats: 8, key: "A minor" }), recipe: .SungPhrase(0)
+    },
+    Sound {
+        id: "lantern-chops", name: "Lantern Chops", category: .SungLoop, tags: "voice vocal vox phrase chopped cut pitched rhythm house club", stereo: true, root: .Some(57)
+        timing: .Some(Loop { set: "Lantern", tempo: 124.0, beats: 8, key: "A minor" }), recipe: .SungPhrase(1)
+    },
+    Sound {
+        id: "lantern-answer", name: "Lantern Answer", category: .SungLoop, tags: "voice vocal vox phrase short melody call house club", stereo: true, root: .Some(57)
+        timing: .Some(Loop { set: "Lantern", tempo: 124.0, beats: 4, key: "A minor" }), recipe: .SungPhrase(2)
+    },
+    Sound {
+        id: "lantern-behind", name: "Lantern Voices Behind", category: .SungLoop, tags: "voice vocal vox phrase chord choir backing pad house club", stereo: true, root: .Some(57)
+        timing: .Some(Loop { set: "Lantern", tempo: 124.0, beats: 8, key: "A minor" }), recipe: .SungPhrase(3)
+    },
+    Sound {
+        id: "paperback-hook", name: "Paperback Hook", category: .SungLoop, tags: "voice vocal vox phrase melody lead lofi hiphop dusty", stereo: true, root: .Some(50)
+        timing: .Some(Loop { set: "Paperback", tempo: 82.0, beats: 8, key: "D minor" }), recipe: .SungPhrase(4)
+    },
+    Sound {
+        id: "paperback-chops", name: "Paperback Chops", category: .SungLoop, tags: "voice vocal vox phrase chopped cut pitched rhythm lofi hiphop dusty", stereo: true, root: .Some(50)
+        timing: .Some(Loop { set: "Paperback", tempo: 82.0, beats: 8, key: "D minor" }), recipe: .SungPhrase(5)
+    },
+    Sound {
+        id: "paperback-answer", name: "Paperback Answer", category: .SungLoop, tags: "voice vocal vox phrase short melody call lofi hiphop dusty", stereo: true, root: .Some(50)
+        timing: .Some(Loop { set: "Paperback", tempo: 82.0, beats: 4, key: "D minor" }), recipe: .SungPhrase(6)
+    },
+    Sound {
+        id: "paperback-behind", name: "Paperback Voices Behind", category: .SungLoop, tags: "voice vocal vox phrase chord choir backing pad lofi hiphop dusty", stereo: true, root: .Some(50)
+        timing: .Some(Loop { set: "Paperback", tempo: 82.0, beats: 8, key: "D minor" }), recipe: .SungPhrase(7)
+    },
+    Sound {
+        id: "neon-hook", name: "Neon Hook", category: .SungLoop, tags: "voice vocal vox phrase melody lead garage ukgarage twostep shuffle", stereo: true, root: .Some(53)
+        timing: .Some(Loop { set: "Neon", tempo: 132.0, beats: 8, key: "F minor" }), recipe: .SungPhrase(8)
+    },
+    Sound {
+        id: "neon-chops", name: "Neon Chops", category: .SungLoop, tags: "voice vocal vox phrase chopped cut pitched rhythm garage ukgarage twostep shuffle", stereo: true, root: .Some(53)
+        timing: .Some(Loop { set: "Neon", tempo: 132.0, beats: 8, key: "F minor" }), recipe: .SungPhrase(9)
+    },
+    Sound {
+        id: "neon-answer", name: "Neon Answer", category: .SungLoop, tags: "voice vocal vox phrase short melody call garage ukgarage twostep shuffle", stereo: true, root: .Some(53)
+        timing: .Some(Loop { set: "Neon", tempo: 132.0, beats: 4, key: "F minor" }), recipe: .SungPhrase(10)
+    },
+    Sound {
+        id: "neon-behind", name: "Neon Voices Behind", category: .SungLoop, tags: "voice vocal vox phrase chord choir backing pad garage ukgarage twostep shuffle", stereo: true, root: .Some(53)
+        timing: .Some(Loop { set: "Neon", tempo: 132.0, beats: 8, key: "F minor" }), recipe: .SungPhrase(11)
+    },
+    Sound {
+        id: "coral-hook", name: "Coral Hook", category: .SungLoop, tags: "voice vocal vox phrase melody lead pop tropical happy", stereo: true, root: .Some(48)
+        timing: .Some(Loop { set: "Coral", tempo: 104.0, beats: 8, key: "C major" }), recipe: .SungPhrase(12)
+    },
+    Sound {
+        id: "coral-chops", name: "Coral Chops", category: .SungLoop, tags: "voice vocal vox phrase chopped cut pitched rhythm pop tropical happy", stereo: true, root: .Some(48)
+        timing: .Some(Loop { set: "Coral", tempo: 104.0, beats: 8, key: "C major" }), recipe: .SungPhrase(13)
+    },
+    Sound {
+        id: "coral-answer", name: "Coral Answer", category: .SungLoop, tags: "voice vocal vox phrase short melody call pop tropical happy", stereo: true, root: .Some(48)
+        timing: .Some(Loop { set: "Coral", tempo: 104.0, beats: 4, key: "C major" }), recipe: .SungPhrase(14)
+    },
+    Sound {
+        id: "coral-behind", name: "Coral Voices Behind", category: .SungLoop, tags: "voice vocal vox phrase chord choir backing pad pop tropical happy", stereo: true, root: .Some(48)
+        timing: .Some(Loop { set: "Coral", tempo: 104.0, beats: 8, key: "C major" }), recipe: .SungPhrase(15)
+    },
+    Sound {
+        id: "halo-hook", name: "Halo Hook", category: .SungLoop, tags: "voice vocal vox phrase melody lead ambient rnb slow dreamy", stereo: true, root: .Some(52)
+        timing: .Some(Loop { set: "Halo", tempo: 76.0, beats: 8, key: "E minor" }), recipe: .SungPhrase(16)
+    },
+    Sound {
+        id: "halo-chops", name: "Halo Chops", category: .SungLoop, tags: "voice vocal vox phrase chopped cut pitched rhythm ambient rnb slow dreamy", stereo: true, root: .Some(52)
+        timing: .Some(Loop { set: "Halo", tempo: 76.0, beats: 8, key: "E minor" }), recipe: .SungPhrase(17)
+    },
+    Sound {
+        id: "halo-answer", name: "Halo Answer", category: .SungLoop, tags: "voice vocal vox phrase short melody call ambient rnb slow dreamy", stereo: true, root: .Some(52)
+        timing: .Some(Loop { set: "Halo", tempo: 76.0, beats: 4, key: "E minor" }), recipe: .SungPhrase(18)
+    },
+    Sound {
+        id: "halo-behind", name: "Halo Voices Behind", category: .SungLoop, tags: "voice vocal vox phrase chord choir backing pad ambient rnb slow dreamy", stereo: true, root: .Some(52)
+        timing: .Some(Loop { set: "Halo", tempo: 76.0, beats: 8, key: "E minor" }), recipe: .SungPhrase(19)
+    },
     Sound { id: "place-rain-light", name: "Light rain", category: .Place, tags: "weather water nature drizzle", stereo: true, seconds: 32.0, recipe: .Place(.RainLight) },
     Sound { id: "place-rain-heavy", name: "Heavy rain", category: .Place, tags: "weather water nature downpour", stereo: true, seconds: 28.0, recipe: .Place(.RainHeavy) },
     Sound { id: "place-rain-roof", name: "Rain on a tin roof", category: .Place, tags: "weather water metal shelter", stereo: true, seconds: 30.0, recipe: .Place(.RainRoof) },

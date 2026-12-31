@@ -117,6 +117,12 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
+**Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
+stabs, falls and slides. Put one on a sampler to play it on the keys; the held ones are sung on C. **Sung phrases** has twenty of one or two
+bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
+voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
+"pitched", "breathy" or "room" in the search.
+
 **Places** holds forty loops of 20 to 40 seconds to put behind a song: rain, wind, waves, a stream, fire, thunder far
 away, crickets, birds, rooms, a train, streets, voices, applause, machines and space. Search for a word such as "water",
 "night" or "city". A place keeps its length at any tempo and repeats without a gap, so you can loop its clip for as long as you like.

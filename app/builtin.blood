@@ -7,10 +7,11 @@ priv const HEAR_BUILTIN: u32 = 75
 priv const HUSH_BUILTIN: u32 = 76
 priv const PLACE_BUILTIN: u32 = 77
 
-priv const GROUPS: [(sounds.Category, str); 15] = [
+priv const GROUPS: [(sounds.Category, str); 17] = [
     (.Kick, "Kicks"), (.Snare, "Snares"), (.Clap, "Claps"), (.Hat, "Hats and cymbals"), (.Tom, "Toms"), (.Percussion, "Percussion"),
     (.Bass, "Bass notes"), (.Stab, "Stabs and voices"), (.Riser, "Risers"), (.Impact, "Impacts"),
-    (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"), (.Place, "Places"),
+    (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"),
+    (.Sung, "Sung notes"), (.SungLoop, "Sung phrases"), (.Place, "Places"),
 ]
 
 /// A row of the list: a heading that opens and closes, or a sound by its place in `sounds.SOUNDS`. Numbers after the end of
@@ -52,7 +53,7 @@ pub struct Builtin {
     /// The list shows these sounds, not the files of the project.
     pub shown: bool = false
     /// Of `GROUPS`, then of `PHRASE_GROUPS`, then the playable loops.
-    pub opened: [bool; 21] = [false; 21]
+    pub opened: [bool; 23] = [false; 23]
     pub rows: Vec<BuiltinRow> = []
     pub top: u64 = 0
     /// The row chosen last.
