@@ -245,7 +245,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "", "What follows…", "Launcher: What follows the cell…")
     (.Cell, "", "Record", "Launcher: Record into the cell")
     (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
-    (.Cell, "Row and track", "Set list…", "Set list…")
     (.Cell, "Row and track", "Large view for the stage", "Large view for the stage")
     (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
     (.Cell, "Row and track", "Make a song from this…", "Launcher: Make a song from the row…")
