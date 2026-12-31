@@ -296,7 +296,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 123, and versions 1 to 122 still open. The number must rise with every new stored field, because
+- Saved files have version 125, and versions 1 to 124 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -359,6 +359,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
+- The choices for printed notes (`session/sheet.blood`, since version 125) are the staff and strings of each track, the track with the
+  lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -1515,6 +1517,7 @@ app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows wha
 app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
 app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
+app_sheet_paper(h, letter: bool) -> bool         keeps US Letter or A4 for the pages with the song, as an undo step; false during a take
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc, .srt or ChordPro file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
 app_song_sheet(h, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32    words with chords as JSON (kind 0) or ChordPro (1), `shift` semitones higher (−11 to 11) and shaped for a capo (0 to 11); bytes needed, writes only if `out` is large enough
@@ -1532,6 +1535,7 @@ app_song_name(h, out: [u8]) -> u32               the new name of a song, for eff
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
+app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between the song and a song file; false after a notice that says why not
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
@@ -2126,8 +2130,11 @@ counts the time of work in `sessionStorage` instead.
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
 a version, `53` deletes one after confirmation, `54` compares with one and `58` gives one the name from `app_version_name`, which
 pins it; an empty name lets go of it. All but the first two take the version id. For `54` the host hands the saved bytes to
-`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences. Otherwise it answers
+`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences, each with its track and place, for the panel in `app/what_changed.blood`. Otherwise it answers
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
+host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
+Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
 In a writable tab, save pending edits before naming a version. If saving fails, stop.
