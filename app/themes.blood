@@ -223,7 +223,7 @@ pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
         }
         inks.insert(light, col)
     }
-    inks.insert(WHITE, if dark { 0xFFFFFF } else { p.white })
+    inks.insert(WHITE, WHITE)
     inks.insert(DARK, p.text)
     inks.insert(ON, p.link)
     inks.insert(FILL, p.dim_text)

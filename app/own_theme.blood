@@ -200,18 +200,22 @@ pub fn derive_palette(o: OwnTheme) -> OwnPalette {
     let (nb3, mb3) = fit_surface(button, end_bg, opp, cap)
     let (nb4, mb4) = fit_surface(lane, end_bg, opp, cap)
     let (nb5, mb5) = fit_surface(main, end_bg, opp, cap)
+    let (nb6, mb6) = fit_surface(button_hover, end_bg, opp, cap)
+    let (nb7, mb7) = fit_surface(row_picked, end_bg, opp, cap)
     base_col = nb0
     panel = nb1
     field = nb2
     button = nb3
     lane = nb4
     main = nb5
-    if mb0 || mb1 || mb2 || mb3 || mb4 || mb5 {
+    button_hover = nb6
+    row_picked = nb7
+    if mb0 || mb1 || mb2 || mb3 || mb4 || mb5 || mb6 || mb7 {
         moved = true
         moved_bg = true
     }
 
-    let surfaces = [base_col, panel, field, button, lane, main]
+    let surfaces = [base_col, panel, field, button, button_hover, lane, main, row_picked]
     let seed_text = if is_dark { own_pack(232, 233, 234) } else { own_pack(28, 30, 34) }
     let seed_dim = if is_dark { own_pack(184, 187, 192) } else { own_pack(74, 78, 84) }
     let seed_off = if is_dark { own_pack(142, 146, 152) } else { own_pack(110, 114, 120) }
@@ -222,12 +226,14 @@ pub fn derive_palette(o: OwnTheme) -> OwnPalette {
     if mt || md || mo { moved = true; moved_text = true }
 
     let (link, ml) = nudge_against(accent, surfaces, min_text)
-    if ml { moved = true; moved_link = true }
+    // Selected buttons use white labels. Their fill needs its own contrast check,
+    // independent of the accent used for links on ordinary surfaces.
+    let (on, changed_fill) = nudge_contrast(accent, pure_white, min_text)
+    if ml || changed_fill { moved = true; moved_link = true }
 
     let white = if is_dark { own_pack(19, 20, 21) } else { pure_white }
     let dark = if is_dark { own_pack(105, 108, 112) } else { own_pack(74, 77, 80) }
 
-    let on = accent
     let (on_edge, _) = nudge_contrast(if is_dark { own_mix(accent, pure_white, 0.5) } else { own_mix(accent, pure_black, 0.45) }, bg, 3.0)
     let fill = own_mix(bg, text, 0.55)
 

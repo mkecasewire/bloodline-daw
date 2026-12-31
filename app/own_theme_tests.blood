@@ -11,7 +11,8 @@ priv fn next_rand(seed: u64) -> u64 {
 
 priv fn check_palette_readable(o: OwnTheme, min_text: f64, min_off: f64) {
     let p = derive_palette(o)
-    let surfaces = [p.base_col, p.panel, p.field, p.button, p.lane, p.main]
+    assert wcag_contrast(WHITE, p.on) >= min_text
+    let surfaces = [p.base_col, p.panel, p.field, p.button, p.button_hover, p.lane, p.main, p.row_picked]
     for s in surfaces {
         assert wcag_contrast(p.text, s) >= min_text - 0.05
         assert wcag_contrast(p.dim_text, s) >= min_text - 0.05
