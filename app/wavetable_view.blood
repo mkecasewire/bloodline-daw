@@ -288,7 +288,7 @@ priv fn amount_box(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32)
         let middle = 3.0 + bar_w / 2.0
         let to = middle + value * bar_w / 2.0
         block(mut v, 3.0, 7.0, bar_w, 6.0, rgb(TROUGH))
-        block(mut v, std.f64.min(middle, to), 7.0, std.f64.abs(to - middle), 6.0, rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL)))
+        moved_bar(mut v, std.f64.min(middle, to), 7.0, std.f64.abs(to - middle), 6.0, m.control_ink(.Some(m.setting_control(id, index)), FILL))
         block(mut v, std.f64.floor(middle), 5.0, 1.0, 10.0, rgb(TEXT))
         write(mut v, setting_text(m.prefs.notes, p, value), bar_w + 4.0, 3.0, w - bar_w - 7.0, 14.0, wave_ink(m, x, index), ui.Font.aligned(11.0, 0, .Right))
         let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }

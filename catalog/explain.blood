@@ -40,6 +40,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         PITCHER => pick(PITCHER_TEXTS, i)
         SHIFTER => pick(SHIFTER_TEXTS, i)
         RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
+        BADLINE => pick(LINE_TEXTS, i)
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
@@ -194,6 +195,7 @@ pub fn search_words(kind: u32) -> str {
         SHIFTER => "robot metal frequency weird alien ring"
         RESONATORS => "ring strings chord metallic tuned"
         TREMOLO => "wobble pulse left right autopan panning"
+        BADLINE => "phone call radio digital lofi codec static dropout"
         WORN => "old lo-fi lofi cassette crackle hiss wow flutter record"
         STEP_FX => "rhythm chop trance gate pattern stutter"
         WARMTH => "deeper low highs brighter exciter warm sub"
@@ -1136,6 +1138,16 @@ priv const RESONATOR_TEXTS: [str; 4] = [
     "Moves this one a little out of tune, also in a chord. A few cents make the ringing shimmer.",
     "How loud this one rings. At 0 % it is silent, which leaves its note out of the chord.",
     "Where this one sits between the left and right speaker. Spread them out for a wide sound.",
+]
+
+priv const LINE_TEXTS: [str; 7] = [
+    "Choose a tiny file, a broken phone call or a two-way radio."
+    "Turn up to lose more detail in a file, squeeze a call harder or push the radio into a rough buzz."
+    "Turn down to bring back the original sound. At zero the signal passes unchanged."
+    "How often the call breaks up, in losses per second. Set to zero for a clear connection."
+    "How many milliseconds each missing piece of a call lasts."
+    "Leave a hole in the call or play the last short piece over again."
+    "Turn up the hiss in the pauses and the click when the speaker lets go of the radio button."
 ]
 
 priv const WORN_TEXTS: [str; 15] = [
