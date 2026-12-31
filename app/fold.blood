@@ -196,7 +196,7 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
     r.first_key = catalog.DRUM_FIRST.to_i32()
     let machine = false
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) {
-        machine = x.kind == catalog.DRUMS
+        machine = catalog.is_drums(x.kind)
         if machine { r.drums = m.pad_names(x) } else if x.kind == catalog.SAMPLED {
             let (first, names) = m.kit_names(x)
             r.first_key = first
@@ -214,7 +214,7 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
 }
 
 // The first key of a sampled kit and the names from there on. An instrument with a zone over several keys is none.
-priv fn Model.kit_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
+fn Model.kit_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
     let names = Vec.filled(PITCHES.to_u64(), "")
     let zones = x.zones()
     for i in 0..zones.len() / multisample.ZONE_WORDS {

@@ -2,5 +2,5 @@
 Package {
     name: "flac_stream"
     caps: []
-    deps: [Dep { name: "flac", source: .Blood, caps: [] }]
+    deps: [Dep { name: "flac", caps: [] }]
 }

@@ -276,7 +276,7 @@ fn Model.synth_mover(m: Model, x: session.Device, k: u64) -> SynthMover {
     let hz = if sync == 0.0 { rate } else { m.bpm().start() / 60.0 / synth_synced_beats(sync) }
     let cycles = std.f64.clamp(std.f64.exp2(1.0 + 0.4 * std.f64.log2(hz)), 0.5, 5.0)
     SynthMover {
-        what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synth_synced_beats(sync), m.bars().at(m.marker).to_f64()) }
+        what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synth_synced_beats(sync), m.bars().at(m.marker)) }
         line: [std.f64.sin(2.0 * std.f64.PI * cycles * i.to_f64() / 128.0) * 0.8 for i in 0..129]
     }
 }

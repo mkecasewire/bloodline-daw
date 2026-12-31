@@ -1,5 +1,26 @@
 <REAPER_PROJECT 0.1 "7.0" 0
   TEMPO 90 6 8
+  LOOP 1
+  SELECTION 0 4
+  MASTER_VOLUME 0.9 0.1
+  MARKER 1 0 Verse 0
+  MARKER 2 2.5 "Chorus 1" 1 16777471
+  MARKER 2 5 "" 1
+  <TEMPOENVEX
+    ACT 1 -1
+    PT 0 90 0 524294 0 1
+    PT 2 120 5 0 0 0 0.5
+    PT 4 100 1 262147 0 1
+    PT 6 100 1
+  >
+  <MASTERFXLIST
+    BYPASS 0 0 0
+    <VST "VST: ReaComp (Cockos)" reacomp.dll 0 "" 1919247213 ""
+      bWNlcu5e7f4BAAAAAQAAAAAAAAACAAAAAQAAAAAAAAACAAAAAAAAAFQAAAABAAAAAAAQAA==
+      776t3g3wrd7NzMw9ED74PArXozzNzEw9AAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD4AAAAAAAAAAAAAAAAAAAAA
+      AEluaXQAEAAAAA==
+    >
+  >
   <TRACK
     NAME Vocals
     ISBUS 1 1
@@ -36,6 +57,132 @@
       PLAYRATE 1.25 1 2
       <SOURCE WAVE
         FILE room.wav
+      >
+    >
+    <ITEM
+      POSITION 0.8
+      LENGTH 3
+      LOOP 1
+      FADEIN 5 0.3 0 5 0 0.25
+      FADEOUT 2 0.5 0 2 0 -0.5
+      PLAYRATE 0.75 0 -3.5
+      SOFFS 0.1
+      CHANMODE 2
+      <SOURCE SECTION
+        LENGTH 0.7
+        MODE 2
+        STARTPOS 0.2
+        <SOURCE WAVE
+          FILE room.wav
+        >
+      >
+    >
+  >
+  <TRACK
+    NAME Keys
+    AUTOMODE 0
+    PLAYOFFS 0.01 0
+    <VOLENV2
+      ACT 1 -1
+      PT 0 1 0
+      PT 1 0.25 2
+      PT 3 0.5 5 0 0 0 -0.4
+      PT 5 1 1
+    >
+    <PANENV2
+      PT 0 0.5 3
+      PT 4 -1 4
+      PT 6 0 0
+    >
+    <MUTEENV
+      PT 0 1 1
+      PT 3 0 1
+      PT 3.5 1 1
+    >
+    <FXCHAIN
+      BYPASS 0 0 0
+      <VST "VST3i: Made Up Synth (Nobody)" "Made Up.vst3" 0 "" 123{00112233445566778899AABBCCDDEEFF} ""
+        BwAAAO5e7f4BAAAAAQAAAAAAAAACAAAAAQAAAAAAAAACAAAAAAAAACcAAAABAAAAAAAQAA==
+        EwAAAAEAAABtYWRlIHVwIHNldHRpbmdz////BAAAAAAAAAB2aWV3
+        AEluaXQAEAAAAA==
+      >
+      WET 0.75 0
+      <PARMENV 3:77 0 1 0.5 "Cutoff / Made Up Synth"
+        PT 0 0.25 0
+        PT 2 0.75 1
+      >
+      BYPASS 0 0 0
+      <VST "VST: ReaEQ (Cockos)" reaeq.dll 0 "" 1919247729 ""
+        cWVlcu5e7f4BAAAAAQAAAAAAAAACAAAAAQAAAAAAAAACAAAAAAAAAH8AAAABAAAAAAAQAA==
+        IQAAAAMAAAAAAAAAAQAAAAAAAAAAAF5AAAAAAAAAAEAAAAAAAADwPwEIAAAAAQAAAAAAAAAAQI9AAAAAAAAA4D8AAAAAAADgPwEDAAAAAQAAAAAAAAAAgFZAAAAAAAAA8D8AAAAAAAAAQAEBAAAAAQAAAJqZmZmZmek/AAAAAA==
+        AEluaXQAEAAAAA==
+      >
+      BYPASS 1 0 0
+      <JS delay/delay ""
+        250 -6 0 -12 0 0 - - -
+      >
+      <JS utility/volume ""
+        -3 0
+      >
+    >
+    <ITEM
+      POSITION 1
+      LENGTH 4
+      LOOP 1
+      SOFFS 0.25 0.5
+      NAME Riff
+      <SOURCE MIDI
+        HASDATA 1 960 QN
+        E 0 b0 01 10
+        E 0 90 3c 60
+        E 480 90 40 7f
+        E 0 b0 01 50
+        E 480 80 3c 00
+        E 0 e0 00 60
+        E 480 80 40 00
+        E 0 c0 05
+        <X 0 0
+          /wFIaQ==
+        >
+        E 480 b0 7b 00
+        POOLEDEVTS {A}
+        IGNTEMPO 0 120 4 4
+      >
+    >
+    <ITEM
+      POSITION 6
+      LENGTH 1
+      PLAYRATE 2 1 0
+      <SOURCE MIDIPOOL
+        POOLEDEVTS {A}
+      >
+    >
+  >
+  <TRACK
+    NAME Echo
+    AUXRECV 2 0 0.5 -0.25 0 0 0 0 0 -1 0 -1
+    <AUXVOLENV
+      PT 0 1 0
+      PT 4 0.1 0
+    >
+    AUXRECV 3 3 0.7 0 0 0 0 0 0 -1 0 -1
+  >
+  <TRACK
+    NAME Layers
+    FREEMODE 2
+    LANESOLO 2 0
+    <ITEM
+      LENGTH 1
+      YPOS 0 0.5
+      <SOURCE WAVE
+        FILE room.wav
+      >
+    >
+    <ITEM
+      LENGTH 1
+      YPOS 0.5 0.5
+      <SOURCE WAVE
+        FILE "Audio/lead.wav"
       >
     >
   >

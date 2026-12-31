@@ -59,6 +59,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_live(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
+        draw_first_steps(mut v, m)
         draw_held(mut v, m)
     }
 }
@@ -142,6 +143,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "songs", "Songs…", .Plain, 70.0, 28.0, false, Msg.Song { action: .Show })
         }
         draw_template_buttons(mut v)
+        draw_tour_offer(mut v, m)
         v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
             button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })
@@ -156,12 +158,14 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
         let left = if m.shows_news() { NEWS_X } else { 12.0 }
-        let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else if m.stretching > 0 { 338.0 } else { 188.0 }
+        let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
+        let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
+        let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w()
         write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font)
-        if !m.reduced() && m.stretching > 0 { write(mut v, "Stretching ${counted(m.stretching, "clip")}", m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
+        if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
-        draw_keys_for_fingers(mut v, m, if m.stretching > 0 { 338.0 } else { 188.0 })
+        draw_keys_for_fingers(mut v, m, taken)
         // Text painted after a control does not show.
         if m.shows_news() { news_buttons(mut v, m.status_h()) }
         draw_ears(mut v, m, before_ears)
@@ -220,6 +224,7 @@ pub fn status_text(m: Model) -> str {
         .StripEffect { id, .. } => m.strip_effect_hint(id)
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
+        .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }

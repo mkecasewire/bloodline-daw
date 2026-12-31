@@ -1,0 +1,199 @@
+/// Small scores in the forms that programs write them.
+namespace scoreread
+
+// A score of parts, each given by the inside of its element.
+priv fn score(heads: str, parts: [str]) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 4.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\"><score-partwise version=\"4.0\"><part-list>$heads</part-list>"
+    for i in 0..parts.len() { out.push("<part id=\"P${i + 1}\">${parts[i]}</part>") }
+    out.push("</score-partwise>")
+    out
+}
+
+priv const FLUTE: str = "<score-part id=\"P1\"><part-name>Flute</part-name></score-part>"
+
+// A note of so many eighths, such as "C4 2"; an `r` rests.
+priv fn note(text: str, more: str) -> str {
+    let words = text.split(" ")
+    let p = words[0]
+    if p == "r" { return "<note><rest/><duration>${words[1]}</duration>$more</note>" }
+    let alter = if p.len() == 3 { if p.contains("#") { "<alter>1</alter>" } else { "<alter>-1</alter>" } } else { "" }
+    "<note><pitch><step>${p[0..1]}</step>$alter<octave>${p[p.len() - 1..]}</octave></pitch><duration>${words[1]}</duration>$more</note>"
+}
+
+// One bar of notes, with what stands before and after them.
+priv fn bar(before: str, xs: str, after: str) -> str {
+    let out = "<measure>$before"
+    if !xs.is_empty() { for x in xs.split(", ") { out.push(note(x, "")) } }
+    out.push("$after</measure>")
+    out
+}
+
+priv const IN_FOUR: str = "<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+priv const BEGIN: str = "<barline location=\"left\"><repeat direction=\"forward\"/></barline>"
+priv const AGAIN: str = "<barline location=\"right\"><repeat direction=\"backward\"/></barline>"
+
+priv fn ending(kind: str, rounds: str, more: str) -> str { "<barline><ending number=\"$rounds\" type=\"$kind\"/>$more</barline>" }
+priv const BACK: str = "<repeat direction=\"backward\"/>"
+
+priv fn say(x: str) -> str { "<direction><direction-type><words>x</words></direction-type><sound $x/></direction>" }
+priv fn mark(x: str) -> str { "<direction><direction-type><dynamics><$x/></dynamics></direction-type></direction>" }
+priv fn hit(id: str) -> str { "<note><unpitched><display-step>G</display-step><display-octave>5</display-octave></unpitched><duration>2</duration><instrument id=\"$id\"/></note>" }
+priv fn sing(n: u64, kind: str, text: str) -> str { "<lyric number=\"$n\"><syllabic>$kind</syllabic><text>$text</text></lyric>" }
+
+priv fn music(text: str) -> Music fails { Refused } { read(std.bytes.of_str(text)) ? }
+
+priv fn round2(x: f64) -> str {
+    let n = std.f64.round(x * 100.0).to_i64()
+    if n % 100 == 0 { "${n / 100}" } else { "${n.to_f64() / 100.0}" }
+}
+
+// The notes of a part as "start+length:pitch".
+priv fn shown(m: Music, part: u64) -> str {
+    std.text.join(["${round2(n.start)}+${round2(n.length)}:${n.pitch}" for n in m.song.tracks[part].notes], " ")
+}
+
+// The pitches in order, as letters of the scale: the bars in the tests have one note each.
+priv fn letters(m: Music) -> str {
+    let out = ""
+    for n in m.song.tracks[0].notes { out.push("CxDxEFxGxAxB"[(n.pitch % 12).to_u64()..(n.pitch % 12).to_u64() + 1]) }
+    out
+}
+
+priv fn why(text: str) -> str { let _ = music(text) catch { Refused { reason } => return reason }; "" }
+
+test "voices, chords, ties, tuplets and staves" {
+    let tie = "<tie type=\"start\"/>"
+    let voices = "<measure>$IN_FOUR${note("C4 2", "")}${note("E4 2", "<chord/>")}${note("G4 6", tie)}<backup><duration>8</duration></backup>${note("C3 8", "<voice>2</voice>")}</measure>"
+    // The tie ends in the next bar. Three notes in the time of two eighths, with other divisions.
+    let next = "<measure>${note("G4 2", "<tie type=\"stop\"/>")}<attributes><divisions>3</divisions></attributes>${note("A4 1", "")}${note("B4 1", "")}${note("C5 1", "")}<forward><duration>6</duration></forward></measure>"
+    let m = music(score(FLUTE, ["$voices$next"]))?
+    assert shown(m, 0) == "0+4:48 0+1:60 0+1:64 1+4:67 5+0.33:69 5.33+0.33:71 5.67+0.33:72"
+    assert m.parts == [Part { name: "Flute", program: .Some(73), notes: 7 }] && m.written == 2 && m.left_out.is_empty()
+}
+
+test "repeats, endings and repeats inside repeats" {
+    let two = "${bar("$IN_FOUR$BEGIN", "C4 8", "")}${bar(ending("start", "1", ""), "D4 8", ending("stop", "1", BACK))}${bar(ending("start", "2", ""), "E4 8", ending("discontinue", "2", ""))}${bar("", "F4 8", "")}"
+    assert letters(music(score(FLUTE, [two]))?) == "CDCEF"
+    let four = "${bar(IN_FOUR, "C4 8", "")}${bar(ending("start", "1, 2,3", ""), "D4 8", ending("stop", "1,2,3", BACK))}${bar(ending("start", "4", ""), "E4 8", ending("stop", "4", ""))}"
+    assert letters(music(score(FLUTE, [four]))?) == "CDCDCDCE"
+    let nested = "${bar("$IN_FOUR$BEGIN", "C4 8", "")}${bar(BEGIN, "D4 8", AGAIN)}${bar("", "E4 8", AGAIN)}${bar("", "F4 8", AGAIN)}"
+    assert letters(music(score(FLUTE, [nested]))?) == "CDDECDDEFF"
+    // An inner repeat inside an ending, and endings inside a repeat.
+    let inside = "${bar("$IN_FOUR$BEGIN", "C4 8", "")}${bar("${ending("start", "1", "")}$BEGIN", "D4 8", AGAIN)}${bar("", "E4 8", ending("stop", "1", BACK))}${bar(ending("start", "2", ""), "F4 8", ending("stop", "2", ""))}${bar("", "G4 8", "")}"
+    assert letters(music(score(FLUTE, [inside]))?) == "CDDECFG"
+    let around = "${bar("$IN_FOUR$BEGIN", "C4 8", "")}${bar(BEGIN, "D4 8", "")}${bar(ending("start", "1", ""), "E4 8", ending("stop", "1", BACK))}${bar(ending("start", "2", ""), "F4 8", ending("stop", "2", ""))}${bar("", "G4 8", AGAIN)}"
+    assert letters(music(score(FLUTE, [around]))?) == "CDEDFGCDEDFG"
+    let thrice = bar(IN_FOUR, "C4 8", "<barline><repeat direction=\"backward\" times=\"3\"/></barline>")
+    let m = music(score(FLUTE, [thrice]))?
+    assert letters(m) == "CCC" && m.written == 1 && m.played == 3
+}
+
+test "jumps to the start, a sign and the coda" {
+    let fine = "${bar("$IN_FOUR$BEGIN", "C4 8", AGAIN)}${bar("", "D4 8", say("fine=\"yes\""))}${bar("", "E4 8", say("dacapo=\"yes\""))}"
+    assert letters(music(score(FLUTE, [fine]))?) == "CCDECD"
+    let coda = "${bar(IN_FOUR, "C4 8", "")}${bar(say("segno=\"s\""), "D4 8", say("tocoda=\"c\""))}${bar("", "E4 8", say("dalsegno=\"s\""))}${bar(say("coda=\"c\""), "F4 8", "")}"
+    assert letters(music(score(FLUTE, [coda]))?) == "CDEDF"
+    let lost = music(score(FLUTE, ["${bar(IN_FOUR, "C4 8", say("dalsegno=\"s\""))}${bar("", "D4 8", "")}"]))?
+    assert letters(lost) == "CD" && lost.left_out == ["1 jump to a sign that is missing"]
+}
+
+test "a pickup bar takes the end of a full one" {
+    let pickup = "<measure implicit=\"yes\">$IN_FOUR<sound tempo=\"90\"/>${note("G4 2", "")}</measure>"
+    let m = music(score(FLUTE, ["$pickup${bar("", "C5 8", AGAIN)}${bar("", "D5 8", "")}"]))?
+    assert shown(m, 0) == "3+1:67 4+4:72 8+1:67 9+4:72 13+4:74"
+    assert m.song.tempos == [midi.Tempo { beat: 0.0, bpm: 90.0 }] && m.song.signatures.len() == 1 && m.song.signatures[0].beat == 0.0 && m.bpm == 90.0
+}
+
+test "signatures, keys, tempos and names of parts" {
+    let six = "<attributes><divisions>2</divisions><key><fifths>-3</fifths><mode>minor</mode></key><time><beats>6</beats><beat-type>8</beat-type></time></attributes><direction><direction-type><rehearsal>A</rehearsal></direction-type></direction><direction><direction-type><metronome><beat-unit>quarter</beat-unit><beat-unit-dot/><per-minute>ca. 60</per-minute></metronome></direction-type></direction>"
+    let odd = "<attributes><time><beats>3+2</beats><beat-type>8</beat-type></time></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>x</per-minute></metronome></direction-type><offset sound=\"yes\">2</offset><sound tempo=\"120\"/></direction>"
+    let m = music(score(FLUTE, ["${bar(six, "C4 6", "")}${bar(odd, "D4 5", AGAIN)}"]))?
+    assert [(s.beat, s.numerator, s.denominator) for s in m.song.signatures] == [(0.0, 6, 8), (3.0, 5, 8), (5.5, 6, 8), (8.5, 5, 8)]
+    assert [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 90.0), (4.0, 120.0), (5.5, 90.0), (9.5, 120.0)]
+    assert m.song.keys == [midi.Key { beat: 0.0, sharps: -3, minor: true }] && m.song.markers == [midi.Text { beat: 0.0, text: "A" }]
+}
+
+test "transposing instruments sound as they are heard" {
+    let clarinet = "<attributes><divisions>2</divisions><key><fifths>2</fifths></key><transpose><diatonic>-1</diatonic><chromatic>-2</chromatic><octave-change>-1</octave-change></transpose></attributes>"
+    let m = music(score("<score-part id=\"P1\"><part-name>Bass Clarinet in B&#9837;</part-name></score-part>", [bar(clarinet, "D4 8, Bb4 2", "")]))?
+    assert shown(m, 0) == "0+4:48 4+1:56" && m.song.keys[0].sharps == 0 && m.parts[0].name == "Bass Clarinet in B♭" && m.parts[0].program == .Some(71)
+}
+
+test "loudness, pedal and grace notes" {
+    let accent = "<notations><articulations><accent/><staccato/></articulations></notations>"
+    // The second voice goes back to before the mark. The grace notes are the first two and lead into the last.
+    let first = "<measure>$IN_FOUR${mark("p")}<direction><direction-type><pedal type=\"start\"/></direction-type></direction>${note("C4 4", "")}${mark("ff")}${note("D4 4", accent)}<backup><duration>8</duration></backup>${note("C3 2", "")}</measure>"
+    let grace = "<note><grace/><pitch><step>B</step><octave>4</octave></pitch></note>"
+    let second = "<measure>$grace$grace${note("E4 8", "")}<direction><direction-type><pedal type=\"stop\"/></direction-type></direction></measure>"
+    let m = music(score(FLUTE, ["$first$second"]))?
+    assert shown(m, 0) == "0+1:48 0+2:60 2+1:62 3.75+0.13:71 3.88+0.13:71 4+4:64"
+    assert [n.velocity for n in m.song.tracks[0].notes] == [42, 42, 127, 112, 112, 112]
+    assert [(c.beat, c.number, c.value) for c in m.song.tracks[0].controls] == [(0.0, 64, 127), (8.0, 64, 0)]
+    // Before the first beat there is no time.
+    assert shown(music(score(FLUTE, ["<measure>$IN_FOUR$grace${note("E4 8", "")}</measure>"]))?, 0) == "0+4:64 0+0.13:71"
+}
+
+test "drums by their instruments, or by the line" {
+    let kit = "<score-part id=\"P1\"><part-name>Kit</part-name><score-instrument id=\"I1\"><instrument-name>Kick</instrument-name></score-instrument><midi-instrument id=\"I1\"><midi-channel>10</midi-channel><midi-unpitched>37</midi-unpitched></midi-instrument><midi-instrument id=\"I2\"><midi-channel>10</midi-channel><midi-unpitched>43</midi-unpitched></midi-instrument></score-part>"
+    let m = music(score(kit, ["<measure>$IN_FOUR${hit("I1")}${hit("I2")}</measure>"]))?
+    assert shown(m, 0) == "0+1:36 1+1:42" && m.song.tracks[0].channel == 9 && m.parts[0].drums
+    let line = music(score("<score-part id=\"P1\"><part-name>Kit</part-name></score-part>", ["<measure>$IN_FOUR${hit("none")}</measure>"]))?
+    assert shown(line, 0) == "0+1:42"
+}
+
+test "lyrics by verse, and once for parts that sing the same" {
+    let line = "<measure>$IN_FOUR${note("C4 2", "${sing(1, "begin", "Hal")}${sing(2, "single", "Sing")}")}${note("D4 2", "${sing(1, "end", "lo,")}${sing(2, "single", "on")}")}</measure>"
+    let two = "<score-part id=\"P1\"><part-name>Soprano</part-name></score-part><score-part id=\"P2\"><part-name>Alto</part-name></score-part>"
+    let m = music(score(two, [line.clone(), line.clone()]))?
+    assert m.words == "1. Hallo,\n2. Sing on" && m.parts[0].program == .Some(52)
+    let other = music(score(two, [line, "<measure>$IN_FOUR${note("C4 2", sing(1, "single", "Ah"))}</measure>"]))?
+    assert other.words == "Soprano:\n1. Hallo,\n2. Sing on\n\nAlto:\nAh"
+}
+
+test "sixty parts, the volume of each, and a score by bars" {
+    let heads = ""
+    let parts: Vec<str> = []
+    for i in 0..60u64 {
+        heads.push("<score-part id=\"P${i + 1}\"><part-name>Player ${i + 1}</part-name><midi-instrument id=\"I$i\"><midi-program>${i + 1}</midi-program><volume>78.7402</volume><pan>-90</pan></midi-instrument></score-part>")
+        parts.push("${bar(IN_FOUR, "C4 8", "")}${bar("", "D4 8", AGAIN)}")
+    }
+    let m = music(score(heads, parts))?
+    assert m.parts.len() == 60 && m.parts.view_of().all({ p => p.notes == 4 }) && m.parts[59].program == .Some(59) && !m.song.tracks.any({ t => t.channel == 9 })
+    assert [(c.number, c.value) for c in m.song.tracks[7].controls] == [(7, 100), (10, 1)]
+    let by_time = "<score-timewise><part-list>$FLUTE<score-part id=\"P2\"/></part-list><measure><part id=\"P1\">$IN_FOUR${note("C4 8", "")}</part></measure><measure><part id=\"P2\">${note("E4 4", "")}</part><part id=\"P1\">${note("D4 8", "")}</part></measure></score-timewise>"
+    let t = music(by_time)?
+    assert shown(t, 0) == "0+4:60 4+4:62" && shown(t, 1) == "4+4:64" && t.parts[1].name == "Part 2"
+}
+
+test "what is left out is named" {
+    let extra = "<harmony/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>rit.</words></direction-type></direction>"
+    let trill = "<notations><ornaments><trill-mark/></ornaments><fermata/></notations>"
+    let half = "<note><pitch><step>C</step><alter>0.5</alter><octave>4</octave></pitch><duration>1</duration></note>"
+    let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}</measure>"]))?
+    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 crescendo or diminuendo; 1 trill or other ornament; 1 fermata; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
+}
+
+test "damaged and hostile files are refused with a reason" {
+    let good = score(FLUTE, [bar(IN_FOUR, "C4 8", "")])
+    assert why(good) == ""
+    for cut in 1..good.len() { assert !why(good[0..good.len() - cut]).is_empty() }
+    assert why("") == DAMAGED && why("<a></b>") == DAMAGED && why("<html></html>") == "it is not sheet music in MusicXML"
+    assert why("<!DOCTYPE x [<!ENTITY a \"b\">]><score-partwise/>") == "it defines words of its own, which is not safe to read"
+    assert why(score("", [])) == "it lists no parts" && why(score(FLUTE, [])) == "it has no bars" && why(score(FLUTE, [bar(IN_FOUR, "r 8", "")])) == "it has no notes"
+    assert why(score(FLUTE, ["<measure/>", "<measure/>"])) == "a part of it is not in its list of parts"
+    for length in ["-1", "1e9", "x", "NaN"] { assert !why(score(FLUTE, [bar(IN_FOUR, "C4 $length", "")])).is_empty() }
+    assert why(score(FLUTE, ["<measure><note><pitch><step>H</step></pitch><duration>1</duration></note></measure>"])) == "a note in it has no pitch"
+
+    // Repeats inside repeats that would never end.
+    let deep = ""
+    for _ in 0..30u64 { deep.push(bar(BEGIN, "C4 8", "")) }
+    for _ in 0..30u64 { deep.push(bar("", "C4 8", "<barline><repeat direction=\"backward\" times=\"99\"/></barline>")) }
+    assert why(score(FLUTE, [deep])) == "with its repeats it has more than 20000 bars"
+    let nest = ""
+    for _ in 0..100u64 { nest.push("<a>") }
+    assert why(nest) == "it is nested too deeply"
+    // More notes than a repeat may unfold into.
+    let many = ""
+    for _ in 0..10_200u64 { many.push(note("C4 0.001", "")) }
+    assert why(score(FLUTE, ["<measure>$many<barline><repeat direction=\"backward\" times=\"99\"/></barline></measure>"])) == "with its repeats it has more than 1000000 notes"
+}

@@ -1,0 +1,164 @@
+/// The tempo of a REAPER project, and its seconds as quarter notes.
+namespace reaper
+
+/// A point of a curve, in quarter notes of the project. The way to the next point is a straight line for a `bend` of 0. Above 0 it
+/// starts slowly, below 0 quickly, along a piece of an exponential curve that grows by e twelve times for a bend of 1.
+/// Two points at one time are a jump.
+@derive(Copy, Eq, Show)
+pub struct Point { pub time: f64, pub value: f64, pub bend: f64 = 0.0 }
+
+// A point as the file has it. `at` is in seconds.
+@derive(Copy)
+struct RawPoint { at: f64, value: f64, shape: u32, tension: f64, meter: u32 = 0 }
+
+// The tempo from second `at` on. It moves evenly in time to that of the next mark. Two marks at one time are a jump.
+@derive(Copy)
+struct Mark { at: f64, bpm: f64, beat: f64 }
+
+struct Timing { marks: Vec<Mark> }
+
+// Pieces of a tempo curve that is not a straight line.
+priv const CURVE_PIECES: u64 = 24
+// A slide of ours moves evenly over beats and one of REAPER evenly over time. This times 12 is how many seconds a piece may be off.
+priv const SLIDE_ERROR_S: f64 = 0.001
+priv const MOST_PIECES: f64 = 64.0
+
+// How curved a Bezier line is for some tensions, as a `bend`. Measured from the tempo lines of projects saved by REAPER.
+priv const TENSIONS: [(f64, f64); 5] = [(0.0, 0.0), (0.362, 0.181), (0.5, 0.267), (0.664, 0.4), (1.0, 1.0)]
+
+priv fn bend_of(tension: f64) -> f64 {
+    let x = std.f64.clamp(tension.abs(), 0.0, 1.0)
+    let bend = 0.0
+    for i in 1..TENSIONS.len() {
+        let (a, b) = (TENSIONS[i - 1], TENSIONS[i])
+        if x >= a.0 { bend = a.1 + (b.1 - a.1) * std.f64.min(1.0, (x - a.0) / (b.0 - a.0)) }
+    }
+    if tension < 0.0 { -bend } else { bend }
+}
+
+// How much of its way a line of a shape has gone after a part of its time.
+priv fn RawPoint.course(p: RawPoint, x: f64) -> f64 {
+    match p.shape {
+        1 => 0.0
+        2 => (1.0 - std.f64.cos(x * std.f64.PI)) / 2.0
+        3 => 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x)
+        4 => x * x * x
+        5 => {
+            let rate = 12.0 * bend_of(p.tension)
+            if rate.abs() < 0.000001 { x } else { std.f64.expm1(rate * x) / std.f64.expm1(rate) }
+        }
+        _ => x
+    }
+}
+
+fn Timing.new(points: [RawPoint], bpm: f64) -> Timing {
+    let t = Timing { marks: [Mark { at: 0.0, bpm, beat: 0.0 }] }
+    for i in 0..points.len {
+        let p = points[i]
+        if i == 0 { t.marks[0].bpm = p.value }
+        t.to(p.at, if i > 0 && points[i - 1].shape == 1 { points[i - 1].value } else { p.value })
+        t.to(p.at, p.value)
+        if i + 1 == points.len || p.shape <= 1 || p.shape > 5 { continue }
+        let next = points[i + 1]
+        for k in 1..CURVE_PIECES {
+            let x = k.to_f64() / CURVE_PIECES.to_f64()
+            t.to(p.at + (next.at - p.at) * x, p.value + (next.value - p.value) * p.course(x))
+        }
+    }
+    t
+}
+
+fn Timing.to(mut t: Timing, at: f64, bpm: f64) {
+    let last = t.marks[t.marks.len() - 1]
+    if at == last.at && bpm == last.bpm { return }
+    t.marks.push(Mark { at, bpm, beat: last.beat + (at - last.at) * (last.bpm + bpm) / 120.0 })
+}
+
+// The last mark at or before a second.
+fn Timing.before(t: Timing, at: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = t.marks.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if t.marks[mid].at <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+fn Timing.beat(t: Timing, at: f64) -> f64 {
+    let i = t.before(at)
+    let a = t.marks[i]
+    a.beat + (at - a.at) * (a.bpm + t.bpm(at)) / 120.0
+}
+
+// The tempo from a second on.
+fn Timing.bpm(t: Timing, at: f64) -> f64 {
+    let i = t.before(at)
+    let a = t.marks[i]
+    if at <= a.at || i + 1 == t.marks.len() { return a.bpm }
+    let b = t.marks[i + 1]
+    a.bpm + (b.bpm - a.bpm) * ((at - a.at) / (b.at - a.at))
+}
+
+fn Timing.changes(t: Timing) -> bool { t.marks.view_of().any({ m => m.bpm != t.marks[0].bpm }) }
+
+// The tempos over beats, with straight lines between them. Empty if there is only one.
+fn Timing.tempos(t: Timing) -> Vec<Point> {
+    let out: Vec<Point> = []
+    if !t.changes() { return out }
+    for i in 0..t.marks.len() {
+        let b = t.marks[i]
+        if i > 0 {
+            let a = t.marks[i - 1]
+            let (long, by) = (b.at - a.at, (b.bpm - a.bpm) / ((a.bpm + b.bpm) / 2.0))
+            let pieces = std.f64.min(MOST_PIECES, std.f64.ceil(std.f64.sqrt(long * by * by / (12.0 * SLIDE_ERROR_S)))).to_u64()
+            for k in 1..pieces {
+                let at = a.at + long * k.to_f64() / pieces.to_f64()
+                out.push(Point { time: t.beat(at), value: t.bpm(at) })
+            }
+        }
+        out.push(Point { time: b.beat, value: b.bpm })
+    }
+    out
+}
+
+// The points of an envelope over beats, each value between `low` and `high`.
+fn Timing.curve(t: Timing, points: [RawPoint], low: f64, high: f64) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for i in 0..points.len {
+        let p = points[i]
+        let value = std.f64.clamp(p.value, low, high)
+        let time = t.beat(p.at)
+        if i + 1 == points.len { out.push(Point { time, value }); break }
+        let next = points[i + 1]
+        let to = std.f64.clamp(next.value, low, high)
+        let end = t.beat(next.at)
+        match p.shape {
+            1 => {
+                out.push(Point { time, value })
+                out.push(Point { time: end, value })
+            }
+            // The two halves of an S.
+            2 => {
+                out.push(Point { time, value, bend: 0.147 })
+                out.push(Point { time: t.beat((p.at + next.at) / 2.0), value: (value + to) / 2.0, bend: -0.147 })
+            }
+            3 => out.push(Point { time, value, bend: -0.324 })
+            4 => out.push(Point { time, value, bend: 0.324 })
+            5 => out.push(Point { time, value, bend: bend_of(p.tension) })
+            _ => {
+                out.push(Point { time, value })
+                // A line that is straight in time bends where the tempo changes.
+                if value == to { continue }
+                for k in t.before(p.at) + 1..t.marks.len() {
+                    let m = t.marks[k]
+                    if m.at >= next.at { break }
+                    if m.at > p.at && m.at > t.marks[k - 1].at {
+                        out.push(Point { time: m.beat, value: value + (to - value) * ((m.at - p.at) / (next.at - p.at)) })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
