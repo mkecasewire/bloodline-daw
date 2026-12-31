@@ -7,6 +7,8 @@ namespace app;
 /// Opens the window. The argument is the instrument.
 pub const FACE_HOST: u32 = 470
 
+// Room for this many controls and boxes. With fewer free, a menu that opens later is drawn but takes no click: the library then has
+
 /// What each surface has of its own. `in_front` puts the one that is stepped into the model.
 struct Face {
     surface: ui.web.Surface<Msg>
@@ -18,6 +20,8 @@ struct Face {
     drag: Option<Drag> = .None
     edit: Option<Edit> = .None
     openings: Openings = Openings {}
+    /// The picture of Drip Synth.
+    drip: drip.Front = drip.Front {}
     /// The song changed through the other surface, so this one has to be drawn again.
     waits: bool = true
 }
@@ -87,7 +91,8 @@ pub fn Model.open_face(mut m: Model) {
 pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
-    let base = fill(mut v, BASE)
+    // The front of Drip Synth is painted below this surface.
+    let base = if m.drip_front() { invisible(mut v) } else { fill(mut v, BASE) }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
             let x = m.heard(dev.to_owned())
@@ -202,6 +207,10 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     true
 }
 
+// A surface with room for the keys of all knobs of a face. `Surface.open` has room for 256 keys, and the shortcuts of the app alone are
+// about 135, so with more than a dozen knobs the last ones did not hear the keyboard.
+fn face_surface(width: f32, height: f32, reduced: bool) -> ui.web.Surface<Msg> { ui.web.Surface.open_with_capacity<Msg>(1024, width, height, reduced) }
+
 /// Opens the window of an instrument, or turns the open one to another instrument. False if it has no face.
 @export("app_face_open")
 pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced: bool) -> bool {
@@ -214,7 +223,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     if track == 0 { return false }
     s.in_front(false)
     let dock = Dock { track, device, instrument: true }
-    s.face = .Some(Face { surface: ui.web.Surface.open<Msg>(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
+    s.face = .Some(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
     s.model.face.playing = 0
     s.model.face.device = device
     true

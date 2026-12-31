@@ -26,6 +26,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         BLOODSYNTH => BLOODSYNTH_LEVEL
         SIX => SIX_LEVEL
         VECTOR => VECTOR_LEVEL
+        STRUMMED => STRUM_LEVEL
         KICK => KICK_LEVEL
         EKEYS => EK_LEVEL
         PIANOFORTE => PF_LEVEL
@@ -180,6 +181,10 @@ pub fn sound_trim(kind: u32, index: u32) -> f64 {
         // Piano
         129 => in_list([
             -4.6, -3.5, -2.0, -2.7, -4.8, -2.7, -0.1, -7.4, -2.7, -3.3, -1.7, -2.4, -2.5, 0.7, -4.0, -5.2, -4.1, -6.1,
+        ], index)
+        // Strummed guitar
+        130 => in_list([
+            -1.9, -0.4, -2.0, -0.8, -2.9, -0.4, -1.5, 4.4, 2.1, 0.0, 0.1, -1.7, -1.3, -2.2, 3.3, 1.2, -0.4, -1.3, -2.8, -3.0,
         ], index)
         // String section
         131 => in_list([

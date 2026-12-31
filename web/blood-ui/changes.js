@@ -137,8 +137,8 @@ export function createChanges() {
   let last = null
   let spare = new Uint32Array(0)
   return {
-    /** The next frame is painted whole. */
-    forget() { last = null },
+    /** The next frame is painted whole. The spare array goes too, or the next two frames would share it and seem equal. */
+    forget() { last = null; spare = new Uint32Array(0) },
     /**
      * For each layer the rectangles in which `frame` differs from the frame before, in device pixels, or null to paint all of it.
      * `keys` name for each layer everything else that changes its picture.
@@ -160,8 +160,9 @@ export function createChanges() {
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
+      // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
+      spare = before?.quads ?? new Uint32Array(0)
       if (!before) return [null, null]
-      spare = before.quads
       if (!sameList(before.clips, clips)) return [null, null]
       return [0, 1].map((layer) => {
         if (before.keys[layer] !== keys[layer]) return null

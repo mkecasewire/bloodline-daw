@@ -333,6 +333,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.menu is .Players && other is .Live { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
+                || m.menu is .Drum { menu: .Layers } && other is .Drum { msg: .Mix { .. } | .EvenOut | .Wide { .. } } | .PlayStop | .Undo | .Redo
                 || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
             if !stays { m.menu = .None }
             let track = m.track
@@ -478,7 +479,7 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.ask(SEEK, 0.0)
             }
         }
-        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.loops()) }
+        .ToggleLoop => toggle_song_loop(mut m)
         .LoopSelection => loop_selection(mut m)
         .NewThrow => {
             let done = m.song.new_throw()
@@ -621,6 +622,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
+        .Quick { msg: asked } => on_quick(mut m, asked)
         .FindParts { msg: asked } => m.on_find_parts(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .Drum { msg: asked } => m.on_drum(asked)
@@ -1002,13 +1004,27 @@ priv fn delete_track(mut m: Model, id: u32) {
     m.say_lost_notes(layered)
 }
 
+priv fn toggle_song_loop(mut m: Model) {
+    let beat = m.playhead()
+    if m.song.set_loop_on(!m.song.loops()) { return_to_loop(mut m, beat) }
+}
+
+priv fn return_to_loop(mut m: Model, beat: f64) {
+    if !m.clock.playing || !m.song.loops() || m.launched() { return }
+    if beat < m.song.project().loop_end { return }
+    let at = session.beats_to_seconds(m.song.project().loop_start, m.bpm())
+    m.end_capture()
+    m.place(at, true)
+    m.ask(SEEK, at)
+}
+
 priv fn loop_selection(mut m: Model) {
     if m.range is .Some(r) {
         loop_over(mut m, r.from, r.to)
         return
     }
     if m.picked.is_empty() {
-        m.song.set_loop_on(!m.song.loops())
+        toggle_song_loop(mut m)
         return
     }
     let from = std.f64.INFINITY
@@ -1024,10 +1040,12 @@ priv fn loop_selection(mut m: Model) {
 }
 
 pub fn loop_over(mut m: Model, from: f64, to: f64) {
+    let beat = m.playhead()
     m.song.begin()
     m.song.set_loop(from, std.f64.max(to, from + session.MIN_LOOP))
     m.song.set_loop_on(true)
     m.song.commit()
+    return_to_loop(mut m, beat)
 }
 
 priv fn split(mut m: Model) {

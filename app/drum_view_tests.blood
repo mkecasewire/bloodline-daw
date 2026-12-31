@@ -380,3 +380,50 @@ test "the buttons above a drum machine or a synth lie side by side, also at the 
     } } }
     assert std.text.join(bad, "; ") == ""
 }
+
+// A rig whose first pad has recordings of these heights on its layers.
+priv fn heights_rig(heights: [f32]) -> Rig {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.song.set_device_param(id, 0, catalog.PAD_SAMPLE.to_f64()) && r.m.song.set_device_param(id, DRUM_PAD_LAYERS_USED, heights.len.to_f64())
+    for k in 0..heights.len {
+        let data = Vec.filled(4000, heights[k])
+        let sample = r.m.song.begin_sample("hit", 8000.0, 1, 4000) ?? 0
+        assert r.m.song.feed_sample(sample, data, data) && r.m.song.set_device_sample(id, k.to_u32(), sample)
+    }
+    r.redraw()
+    r
+}
+
+test "Even out brings three layers to a line of rising loudness, one undo step" {
+    let r = heights_rig([0.1, 1.0, 0.5])
+    let before = r.m.song.save()
+    r.press_button("Levels…")
+    r.press_button("Even out")
+    let own = session.layer_mixes(pads_device(r), 0)
+    // From -20 dB to 0 dB, over -10 dB.
+    // The measured heights are a little rough.
+    for (k, level) in [(0u64, 0.0f64), (1, -10.0), (2, 6.0)] { assert (own[k].level - level).abs() < 0.15 }
+    // Again, there is nothing left to do.
+    r.press_button("Even out")
+    assert session.layer_mixes(pads_device(r), 0) == own
+    r.press_button("Close")
+    one_step(mut r, before)
+}
+
+test "the panel of the layers sets level, pan and tune of one of them" {
+    let r = heights_rig([0.1, 1.0])
+    r.press_button("Levels…")
+    for name in ["Less level for layer 1", "Less level for layer 1", "More pan for layer 2", "More tune for layer 2"] { r.press_button(name) }
+    let (x, y) = centre(r.control("More level for layer 1"))
+    r.click(SHIFT, x, y)
+    let own = session.layer_mixes(pads_device(r), 0)
+    assert own[..2].to_vec() == [session.LayerMix { level: -1.9 }, session.LayerMix { pan: 0.1, tune: 1.0 }]
+    r.press_button("Tune of layer 2 back to 0")
+    assert session.layer_mixes(pads_device(r), 0)[1] == session.LayerMix { pan: 0.1 }
+    assert r.controls("Blend across whole layers").is_empty()
+    assert r.m.song.set_pad_borders(pads_device(r).id, 0, [], true)
+    r.redraw()
+    r.press_button("Blend across whole layers")
+    assert session.wide_blend(pads_device(r), 0)
+}
