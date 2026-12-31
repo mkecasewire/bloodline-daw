@@ -39,6 +39,8 @@ pub struct NoteTones {
     harmonics: resynth.ToneSettings = resynth.ToneSettings { values: [] }
     /// The strength of each multiple in the recording and as Harmonics plays it, from 0 to 1 over the height of the picture.
     bars: Vec<(f64, f64)> = []
+    /// How many multiples are strong enough for the picture, also those that it has no room for.
+    strong: u64 = 0
 }
 
 // The audio clip that is meant, and the part of its recording: the one that is selected, or the only one in the selected time.
@@ -112,6 +114,7 @@ priv fn check_note_tones(mut m: Model) {
     let most = 1.0e-9f64
     for x in heard { most = std.f64.max(most, x) }
     m.tones.bars = [(tone_height(heard[k] / most), tone_height(plays[k] / most)) for k in 0..std.num.min(heard.len(), TONES_SHOWN)]
+    m.tones.strong = [x for x in heard if tone_height(x / most) > 0.0].len()
     m.tones.harmonics = harmonics
     m.tones.tones = .Some(move t)
     m.finish_edit()
@@ -203,7 +206,7 @@ priv fn draw_note_tones(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - TONES_W) / 2.0, std.f64.max(0.0, (m.h - TONES_H) / 2.0), TONES_W, TONES_H) { mut v =>
         v.col("tones", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             whole_line(mut v, "title", "The tones of “${x.name}”", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "pitch", "${own_pitch(t.hz)}. ${counted(t.count, "multiple")} over ${short_number(t.seconds, 1)} s.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "pitch", "${own_pitch(t.hz)}. ${counted(x.strong, "multiple")} over ${short_number(t.seconds, 1)} s.", 11.0, 0, DIM_TEXT)
             let (w, h) = (TONES_W - 30.0, TONES_PICTURE_H)
             v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
                 v.decorative()
