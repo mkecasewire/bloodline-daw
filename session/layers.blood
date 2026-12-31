@@ -365,7 +365,7 @@ pub fn Session.save_layers(s: Session) -> str {
         for n in xs { for x in [n.start - start, n.length, n.pitch.to_f64(), n.velocity, 0.0] { words.push(x) } }
         let (clip, name) = (new_id(mut p), p.tracks[i].name.clone())
         p.clips.push(Clip { id: clip, track: id, sample, name, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO })
-        made.push(SavedList { id: sample, notes: words })
+        made.push(SavedList { id: sample, notes: words, curves: save_curves(s.curves, xs) })
         sample += 1
     }
     let lists = save_lists(s, p)
