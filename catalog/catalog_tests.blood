@@ -101,8 +101,9 @@ test "room keeps the convolver controls followed by its response and one recordi
     assert ROOM == 19 && is_effect(ROOM) && sample_count(ROOM) == 1
     assert [p.default for p in params(ROOM)] == [0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 100.0, 25.0, 0.0]
     let .Some(p) = param(ROOM, ROOM_SOURCE) else { assert false; return }
-    for i in 0..=ROOM_RECORDING { assert room_name(i).is_some() && p.accepts(i.to_f64()) }
-    assert !p.accepts(1.5) && !p.accepts(4.0) && param(ROOM, 9).is_none()
+    assert ROOM_RECORDING == 3 && room_name(3) == .Some("Recording")
+    for i in 0..ROOM_NAMES.len().to_u32() { assert room_name(i).is_some() && p.accepts(i.to_f64()) }
+    assert !p.accepts(1.5) && !p.accepts(24.0) && param(ROOM, 9).is_none()
 }
 
 test "distortion keeps its number, twelve kinds, three bands and six sounds" {

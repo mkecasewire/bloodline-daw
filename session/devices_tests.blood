@@ -404,6 +404,21 @@ test "Equaliser 8 keeps the old settings, lane and position through save, open a
     assert s.undo() && s.save() == old
 }
 
+test "Equaliser 8 gives the settings that wait for A or B its new ones too" {
+    let s = rack()
+    assert s.set_device_param(7, 8, 3.0) && s.switch_settings(7) && s.set_device_param(7, 8, -5.0)
+    let (old, before) = (s.save(), s.project().to_owned())
+    assert s.expand_equaliser(7) && s.project().others.len() == 1
+    for gain in [3.0f64, -5.0] {
+        assert s.switch_settings(7)
+        assert s.device(7) is .Some(d) && d.kind == 38 && d.params.len() == 59 && d.params[8] == gain
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+    }
+    assert s.undo() && s.save() == old && s.project() == before
+    assert s.switch_settings(7) && s.device(7) is .Some(d) && d.kind == 1 && d.params.len() == 20 && d.params[8] == 3.0
+}
+
 test "the chip keeps its settings in a saved song and while it is frozen" {
     let s = fixture()
     let id = s.set_instrument(1, catalog.CHIP) ?? 0

@@ -6,15 +6,33 @@
 <title>Bloodline</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
-<style>#error { max-height: 55vh; overflow-y: auto }</style>
+<style>
+#error { max-height: 55vh; overflow-y: auto }
+/* The same empty space as the editor, behind the canvases until they paint. */
+#opening { position: absolute; inset: 0; pointer-events: none; color: var(--dim-text-ink) }
+#opening strong { display: inline-block; padding: 11px 12px; color: var(--text) }
+#opening::before { content: ''; position: absolute; inset: 40px 0 auto; height: 26px;
+  background: var(--button); border-block: 1px solid var(--rule) }
+#opening::after { content: ''; position: absolute; inset: 98px min(248px, 22%) 24px min(208px, 22%);
+  border: 1px solid var(--rule); background: repeating-linear-gradient(to right, var(--soft-rule) 0 1px, transparent 1px 48px) }
+</style>
 <link rel="stylesheet" href="help.css">
 <!-- The largest file. Without this the browser asks for it only after all scripts. -->
 <link rel="preload" href="app.wasm" as="fetch" crossorigin>
-<script type="module" src="main.js"></script>
+<script id="startup" type="module" src="main.js"></script>
+<script>
+  document.getElementById('startup').addEventListener('error', () => {
+    document.getElementById('opening')?.remove()
+    const notice = document.getElementById('error')
+    notice.textContent = 'Bloodline could not start. Reload the page to try again.'
+    notice.hidden = false
+  })
+</script>
 </head>
 <body>
 <!-- The song is drawn by Blood on these layers. -->
 <div id="surface" data-capture-scroll="true" role="group" aria-label="Bloodline">
+  <div id="opening" role="status"><strong>Bloodline</strong> Opening…</div>
   <canvas id="back" aria-hidden="true"></canvas>
   <canvas id="labels" aria-hidden="true"></canvas>
   <canvas id="clip-spectrum" data-own-size aria-hidden="true" hidden></canvas>

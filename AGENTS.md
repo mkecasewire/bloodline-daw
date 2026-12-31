@@ -106,7 +106,11 @@ Never put anybody's set, or a part of one, in the repository.
 
 ## Measure performance
 
-Only for work on speed. After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+Only for work on speed, after building on a quiet computer. For a [short report](docs/speed.md), run
+`node tools/speed.mjs`. Use `--only engine`, `app`, `large`, `browser` or `export` for one part,
+or `--compare ../other/dist` to see only changes above the noise. The browser part uses Chrome or Chromium.
+
+The CI benchmark is `node tools/bench.mjs`. Audio times are percentages of a 128-frame block.
 A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
 CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
 noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among

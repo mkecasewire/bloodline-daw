@@ -5,6 +5,8 @@
 Finish a mix to even out its tone and adjust its loudness. You get a separate
 24-bit stereo WAV. The tracks in your project stay as they were.
 
+![Finish for release in the Finish and share menu, below Match a song.](finish.png)
+
 ## Choose a goal
 
 Stop recording first. Click the project name at the top left and choose

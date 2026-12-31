@@ -84,3 +84,33 @@ test "bad dimensions are refused and damaged or silent input has a finite floor"
     assert spectro_levels(samples, 44100, 0.0, 1.0, 0, 2, 4, 1, mut out)
     for x in out { assert x == -120.0 }
 }
+
+test "a cached plan matches stateless analysis across five zoom levels and updates when samples change" {
+    let plan = spectro_plan_open()
+    assert plan != 0
+    let samples = Vec.filled<f32>(65536, 0.0)
+    for i in 0..samples.len() {
+        samples[i] = (0.5 * std.f64.sin(std.f64.TAU * 1000.0 * i.to_f64() / 8000.0)).to_f32()
+    }
+    let a = Vec.filled<f32>(4 * 80, 0.0)
+    let b = Vec.filled<f32>(4 * 80, 0.0)
+    for step in [1.0f64, 16.0, 256.0, 2048.0, 8192.0] {
+        assert spectro_levels(samples, 8000, 8192.0, step, 0, 4, 80, 1, mut a)
+        assert spectro_plan_levels(plan, samples, 8000, 8192.0, step, 0, 4, 80, 1, mut b)
+        assert a == b
+    }
+    let before = b.clone()
+    // Changing the recording produces a different spectrum picture from the same plan.
+    for i in 0..samples.len() {
+        samples[i] = (0.5 * std.f64.sin(std.f64.TAU * 2500.0 * i.to_f64() / 8000.0)).to_f32()
+    }
+    assert spectro_plan_levels(plan, samples, 8000, 8192.0, 8192.0, 0, 4, 80, 1, mut b)
+    assert peak_row(b, 1, 4) != peak_row(before, 1, 4)
+    assert !spectro_plan_levels(0, samples, 8000, 8192.0, 16.0, 0, 4, 80, 1, mut b)
+    assert !spectro_plan_zoom(0, samples, 8000, 8192.0, 16.0, 0, 4, 80, 200.0, 2000.0, mut b)
+    assert spectro_plan_zoom(plan, samples, 8000, 8192.0, 16.0, 0, 4, 80, 200.0, 3000.0, mut b)
+    assert spectro_zoom(samples, 8000, 8192.0, 16.0, 0, 4, 80, 200.0, 3000.0, mut a)
+    assert a == b
+    spectro_plan_close(plan)
+    spectro_plan_close(0)
+}
