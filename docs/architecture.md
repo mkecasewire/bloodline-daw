@@ -537,6 +537,8 @@ adds to the common panel the menu of its sounds by group and the credit.
   `prepare_players` makes one when a plan has it, and it is freed after the plan that no longer has it.
 - **Tempo.** Before each block the engine calls `synth.Instrument.follow` with the tempo, whether the song runs, and the beat. While it stands
   still, an arpeggio played by hand runs on its own.
+- **High rates.** From 88,200 Hz on the engine runs at a half of the rate, from 176,400 Hz on at a quarter, and `drip.Instrument` brings the
+  sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
 - **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on.
 
 ### Effects on notes
