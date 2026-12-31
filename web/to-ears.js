@@ -1,15 +1,18 @@
 // The way to the speakers of all that is heard without the engine: previews of files and sounds, the album and the set list.
-// It evens out the room as `web/room.js` does for the song. Only the page's own output has it: a file is made without one.
+// It evens out the room as `web/room.js` does for the song, and ends in the guard of `web/guard.js`. Only the page's own output has it: a file is made without one.
 const FADE_S = 0.02
 
 // The bands of left and right as in `roomBands`, or null.
 let sides = null
 // Of the output in use: its context, where the sounds go in, and the part that is heard.
 let ears = null
+// Whether a sound that is far too loud fades out, and what hears that it did.
+let guarded = true
+let onTooLoud = () => {}
 
-function way({ context, input }) {
+function way({ context, input, last }) {
   const gain = context.createGain()
-  gain.connect(context.destination)
+  gain.connect(last)
   if (!sides) {
     input.connect(gain)
     return { gain, first: gain }
@@ -34,16 +37,44 @@ function way({ context, input }) {
   return { gain, first: split }
 }
 
-/** Where to connect a sound that only the person at this computer hears, instead of to `context.destination`. */
+/** Puts the guard before the speakers once the browser has it. Until then, or if it cannot, sounds go there directly. */
+async function guard(ears) {
+  const { context, last } = ears
+  try {
+    await context.audioWorklet.addModule(new URL('./guard-worklet.js', import.meta.url))
+    const node = new AudioWorkletNode(context, 'bloodline-preview-guard', { channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] })
+    node.port.onmessage = () => guarded && onTooLoud()
+    node.port.postMessage(guarded)
+    node.connect(context.destination)
+    last.connect(node)
+    last.disconnect(context.destination)
+    ears.guard = node.port
+  } catch (error) {
+    console.warn('Previews have no guard against loud noise:', error)
+  }
+}
+
+/** Whether a preview that is far too loud fades out. `heard`, if given, is called when one did. */
+export function guardPreviews(on, heard = onTooLoud) {
+  guarded = on
+  onTooLoud = heard
+  ears?.guard?.postMessage(on)
+}
+
+/** Where to connect a sound that only the person at this computer hears, instead of to `context.destination`. To be asked for each
+ * new sound, because that ends the silence after one that was far too loud. */
 export function toEars(context) {
   if (typeof AudioContext !== 'function' || !(context instanceof AudioContext)) return context.destination
   if (ears?.context !== context) {
     const input = context.createGain()
     input.channelCount = 2
     input.channelCountMode = 'explicit'
-    ears = { context, input }
+    ears = { context, input, last: context.createGain() }
+    ears.last.connect(context.destination)
     ears.way = way(ears)
+    guard(ears)
   }
+  ears.guard?.postMessage('goOn')
   return ears.input
 }
 

@@ -83,6 +83,7 @@ names the loudest track, or Main if only the sum is too loud. Turn that track do
 **Go on** in the line. If it is still too loud, the sound goes away again.
 
 The song keeps running meanwhile, so the meters still move. Recordings and exports are never faded out this way.
+The same guards what you hear before you choose it, from the lists of sounds, files and templates. There the next one you play is heard again.
 To let everything through, open **Preferences**, choose **Audio** and click **Loud noise fades out**.
 
 ## Choose where sound goes

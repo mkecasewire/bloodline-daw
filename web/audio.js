@@ -4,7 +4,7 @@ import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
-import { evenPreviews } from './to-ears.js'
+import { evenPreviews, guardPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
@@ -894,6 +894,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
     guard(on) {
       guarded = on
+      guardPreviews(on, () => report('This preview was far too loud, so it was faded out.'))
       port?.postMessage({ type: 'guard', on })
     },
     /** Brings the sound back after `onTooLoud`. */

@@ -27,7 +27,6 @@ export function createPreview({ context, store, report, onState }) {
       volume.channelCount = 2
       volume.channelCountMode = 'explicit'
       if (level !== 1) volume.gain.value = level
-      volume.connect(toEars(home))
     }
     return volume
   }
@@ -57,6 +56,8 @@ export function createPreview({ context, store, report, onState }) {
     const envelope = ctx.createGain()
     source.connect(envelope)
     envelope.connect(output())
+    // Asked for each time, or the silence after a far too loud file would stay.
+    volume.connect(toEars(ctx))
     const { gain } = envelope
     const start = Math.max(ctx.currentTime, nextStart)
     const end = loop ? Infinity : start + buffer.duration

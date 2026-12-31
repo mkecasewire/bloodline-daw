@@ -31,6 +31,7 @@ async function computer(t, kept = {}, lists = {}) {
     useNotes: (code) => setNoteNames(settings, code),
     usePluginTags: (tags) => lend(x, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, n) => x.app_use_plugin_tags(handle, ptr, n)),
     useFingers: (mode) => settings.set('midiFingers', mode),
+    useGuard: (on) => settings.set('loudGuard', on),
   }
   const text = (name) => new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x[name](handle, ptr, n)))
   return { ...host, host, disk, text, all: () => collectSettings(host) }
@@ -44,6 +45,7 @@ const mine = {
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },
   clicks: { level: -9, sound: 1, parts: 2, time: 1 },
   midiFingers: 1,
+  loudGuard: false,
   controllers: {
     assignments: [
       { input: 'port-7f', channel: 0, type: 'note', number: 11, parameter: 'pad.cell.0.0', mode: 'button' },
@@ -97,7 +99,7 @@ test('settings are saved, emptied and brought in the same', async (t) => {
 
   const fresh = await computer(t)
   const rows = compare(found.parts, fresh.all())
-  assert.deepEqual(rows.map(({ id }) => id), ['keys', 'look', 'work', 'favourites', 'record', 'controllers', 'grooves', 'keyNames'])
+  assert.deepEqual(rows.map(({ id }) => id), ['keys', 'look', 'work', 'favourites', 'record', 'guard', 'controllers', 'grooves', 'keyNames'])
   assert.ok(rows.every(({ ticked, equal }) => ticked && !equal))
   assert.ok(rows.every(({ replaces, comes }) => !replaces && comes))
   assert.deepEqual([rows[0].now, rows[1].now, rows[1].comes], ['', 'Light, 100%, English', 'Your own colours, 120%, less motion, ' + LANGUAGES.find(({ code }) => code === 6).name])

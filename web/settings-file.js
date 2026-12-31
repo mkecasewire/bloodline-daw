@@ -108,6 +108,7 @@ export const PARTS = [
   } },
   { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', (value) => favourites(value)], pluginTags: ['favourite plugins', pluginTags] } },
   { id: 'record', name: 'Metronome and count-in', values: { clicks: ['the metronome', clicks] } },
+  { id: 'guard', name: 'Guard against loud noise', values: { loudGuard: ['whether loud noise fades out', flag] } },
   { id: 'controllers', name: 'Controllers', values: { controllers: ['assignments', controllers], midiFingers: ['fingers of a keyboard', oneOf([0, 1, 2])] } },
   { id: 'grooves', name: 'Grooves', adds: true, values: { grooves: ['a groove', grooves] } },
   { id: 'keyNames', name: 'Names of keys', adds: true, values: { keyNames: ['a list', keyNames] } },
@@ -261,6 +262,7 @@ export function tells(id, values) {
     const { level, sound, parts, time } = values.clicks
     return some([`${CLICKS[sound]} at ${`${Math.round(level)}`.replace('-', '−')} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
   }
+  if (id === 'guard') return some([onOff('fading out', values.loudGuard)])
   if (id === 'favourites') return [values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
   if (id === 'controllers') {
     const { assignments = [], surfaces = [], knobs } = values.controllers ?? {}
@@ -336,6 +338,7 @@ export function collectSettings({ settings, storage, controls }) {
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
     midiFingers: settings.get('midiFingers') || undefined,
+    loudGuard: settings.get('loudGuard') !== false,
     grooves: saved(storage, GROOVES),
     keyNames: saved(storage, KEY_NAMES),
   }
@@ -346,7 +349,7 @@ export const lostKeys = (x, handle, text) => decode(lend(x, [encode(text)], (fro
 
 /**
  * Takes parts of a file in place of what is here, and stores them. `host` has what `collectSettings` needs, the app as `x` and
- * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
+ * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)`, `useGuard(on)` and `listenForKeys()`. Returns what went wrong, as sentences.
  */
 export function bringSettings(parts, host) {
   const { settings, storage, x, handle, appearance, controls } = host
@@ -390,6 +393,7 @@ export function bringSettings(parts, host) {
     },
     controllers: (value) => void controls.bring(value),
     midiFingers: (mode) => host.useFingers(mode),
+    loudGuard: (on) => host.useGuard(on),
     grooves: (rows) => join(GROOVES, rows),
     keyNames: (rows) => join(KEY_NAMES, rows),
   }
