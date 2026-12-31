@@ -462,7 +462,10 @@ async function loadGuide() {
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 // Whatever ends in another song goes through it.
-const hold = createHold({ enqueue })
+const hold = createHold({
+  enqueue,
+  leave: () => appFailed || !ui?.exports.app_loop_at_risk(ui.handle) || confirm('The loop of the Looper is not in the song and will be lost. Go on without it?'),
+})
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
@@ -3318,7 +3321,7 @@ const gaps = createGapLog()
 const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, ringing = false, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -3339,6 +3342,7 @@ function onState(state) {
   exports.app_transport(handle, shown, playing)
   sheetView?.markSheet(shown, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  exports.app_ringing(handle, ringing)
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (playing) cellTake.heard(state)

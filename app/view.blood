@@ -211,6 +211,7 @@ pub fn status_text(m: Model) -> str {
     if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
+    if !m.ring_text().is_empty() { return m.ring_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) {
         if m.shows_steps() { return STEPS_HINT.clone() }

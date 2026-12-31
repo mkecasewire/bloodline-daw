@@ -168,8 +168,11 @@ fn Model.choose_lyric(mut m: Model, at: Option<u64>) {
     m.show_lyric(m.lyrics.chosen ?? m.song.lyrics().len)
 }
 
+/// The words of a line, with the chords in brackets as they are shown.
+fn Model.lyric_text(m: Model, i: u64) -> str { m.prefs.notes.shown_line(m.song.lyrics()[i].text) }
+
 priv fn Model.fill_lyric_field(mut m: Model) {
-    let words = if m.lyrics.chosen is .Some(i) { m.song.lyrics()[i].text.clone() } else { "" }
+    let words = if m.lyrics.chosen is .Some(i) { m.lyric_text(i) } else { "" }
     let end = words.len()
     m.lyrics.field.set(words)
     m.lyrics.field.select(end, end)
@@ -204,7 +207,7 @@ pub fn Model.keep_words(mut m: Model) {
     if !m.lyrics.typed { return }
     m.lyrics.typed = false
     if m.taking() { m.notice = stop_first("change the lyrics"); m.fill_lyric_field(); return }
-    let words = m.lyrics.field.value.clone()
+    let words = m.prefs.notes.usual_line(m.lyrics.field.value)
     if m.lyrics.chosen is .Some(i) { let _ = m.song.set_lyric_text(i, words) } else if !words.trim().is_empty() {
         if !m.song.insert_lyrics(session.MAX_LYRICS, [words.clone()]) { m.notice = "A song has at most ${session.MAX_LYRICS} lines of lyrics." }
         m.show_new_lyrics()
@@ -219,10 +222,10 @@ priv fn Model.show_new_lyrics(mut m: Model) {
 }
 
 // Pasted lines go behind the chosen one, or to the end.
-priv fn Model.paste_lyrics(mut m: Model, text: str) {
+fn Model.paste_lyrics(mut m: Model, text: str) {
     m.keep_words()
     if m.taking() { m.notice = stop_first("change the lyrics"); return }
-    let lines = if text.len() > session.MAX_LYRICS_FILE { [] } else { session.lyric_lines(text) }
+    let lines = if text.len() > session.MAX_LYRICS_FILE { [] } else { [m.prefs.notes.usual_line(x) for x in session.lyric_lines(text)] }
     if lines.is_empty() { m.notice = if text.len() > session.MAX_LYRICS_FILE { "That is too long for lyrics." } else { "There are no words in that." }; return }
     let at = if m.lyrics.chosen is .Some(i) { i + 1 } else { session.MAX_LYRICS }
     if !m.song.insert_lyrics(at, lines) { m.notice = "A song has at most ${session.MAX_LYRICS} lines of lyrics."; return }
@@ -243,7 +246,7 @@ priv fn Model.tap_lyric(mut m: Model) {
     m.lyrics.lane = true
     let next = m.song.lyric_after(.Some(i))
     m.choose_lyric(next)
-    m.notice = if next is .Some(k) { "Next: ${m.song.lyrics()[k].text}" } else { "That was the last line." }
+    m.notice = if next is .Some(k) { "Next: ${m.lyric_text(k)}" } else { "That was the last line." }
 }
 
 /// Keeps the panel in step with the song: after undo, and while it plays.
@@ -252,7 +255,7 @@ pub fn Model.check_lyrics(mut m: Model) {
     if rev != m.lyrics.seen {
         m.lyrics.seen = rev
         if m.lyrics.chosen is .Some(i) && i >= m.song.lyrics().len { m.lyrics.chosen = .None; m.fill_lyric_field() } else if !m.lyrics.typed {
-            let same = if m.lyrics.chosen is .Some(i) { m.lyrics.field.value == m.song.lyrics()[i].text } else { true }
+            let same = if m.lyrics.chosen is .Some(i) { m.lyrics.field.value == m.lyric_text(i) } else { true }
             if !same { m.fill_lyric_field() }
         }
         m.scroll_lyrics(0)
@@ -400,7 +403,7 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
         for (i, from, to) in shown {
             // The words of a line that begins to the left of the window stay in view.
             let x = std.f64.max(0.0, std.f64.floor(m.x_of(from))) + 6.0
-            write(mut v, m.song.lyrics()[i].text, x, 3.0, m.x_of(to) - x - 4.0, 14.0, if m.lyrics.chosen == .Some(i) { WHITE } else { TEXT }, ui.Font.sized(11.0, 0))
+            write(mut v, m.lyric_text(i), x, 3.0, m.x_of(to) - x - 4.0, 14.0, if m.lyrics.chosen == .Some(i) { WHITE } else { TEXT }, ui.Font.sized(11.0, 0))
         }
         if m.song.lyric_spans().is_empty() {
             write(mut v, if m.song.lyrics().is_empty() { "Double-click here to paste the words of the song." } else { "Play the song and press ${m.key_or("T", "Set time")} when each line begins." }, 10.0, 3.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -415,7 +418,7 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
             // Too narrow to hit; the list has it.
             if x1 - x0 < 4.0 { continue }
             v.col_at("at", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x0.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.button_box("words", m.song.lyrics()[i].text, px(x1 - x0), px(LYRICS_H - 1.0), clear, ask_lyrics(.Go { at: i }))
+                v.button_box("words", m.lyric_text(i), px(x1 - x0), px(LYRICS_H - 1.0), clear, ask_lyrics(.Go { at: i }))
                 v.describe(0, "Lyrics at ${spoken_beat(m.song.lyrics()[i].beat ?? from, m.bars())}. Enter goes there, the arrow keys move it.")
                 for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] { v.on_key(key, ui.Mods {}, ask_lyrics(.Step { at: i, later })) }
                 v.on_input(|move e| { pointer(m, e, .Lyrics) })
@@ -479,7 +482,7 @@ pub fn paint_lyrics(mut v: ui.View<Msg>, m: Model, c: session.Clip, zoom: f64, w
         }
         for (i, from, to) in shown {
             let x = std.f64.max(0.0, std.f64.floor((from - c.start) * zoom)) + 5.0
-            write(mut v, m.song.lyrics()[i].text, x, y + 1.0, std.f64.min(w, (to - c.start) * zoom) - x - 4.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, m.lyric_text(i), x, y + 1.0, std.f64.min(w, (to - c.start) * zoom) - x - 4.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
         }
     }
 }
@@ -540,7 +543,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
                     let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
                     v.button_box("time", time, px(66.0), .Fill, left, ask_lyrics(.Go { at: i }))
                     v.describe(0, "Goes to line ${i + 1}")
-                    v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { x.text }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
+                    v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { m.lyric_text(i) }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
                     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Line ${i + 1}. Enter changes its words.")
                 }
             }
@@ -659,12 +662,13 @@ priv fn draw_large(mut v: ui.View<Msg>, m: Model) {
         v.stack("sheet", ui.Box { w: .Fill, h: px(h), style: sheet }) { mut v =>
             let all = m.song.lyrics()
             let now = m.lyric_now()
-            let words = if now is .Some(i) { all[i].text.clone() } else { "" }
-            let next = if m.song.lyric_after(now) is .Some(k) { all[k].text.clone() } else { "" }
+            // The times of words count the letters as the song has them.
+            let sung = if now is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
+            let words = if now is .Some(i) { if sung.is_some() { all[i].text.clone() } else { m.lyric_text(i) } } else { "" }
+            let next = if m.song.lyric_after(now) is .Some(k) { m.lyric_text(k) } else { "" }
             let w = m.w - 48.0
             let (size, rows) = fit_lyric(words, w, h * 0.55, std.f64.min(150.0, h * 0.24))
             let y = std.f64.max(34.0, h * 0.36 - rows.len().to_f64() * size * 0.625)
-            let sung = if now is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
             for row in rows { write_sung(mut v, row, 24.0, y, w, size, mut sung); y += size * 1.25 }
             // Smaller, but still to be read from where a microphone stands.
             let (small, after) = fit_lyric(next, w, h * 0.3, std.f64.min(84.0, h * 0.13))
