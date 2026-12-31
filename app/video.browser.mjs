@@ -127,7 +127,7 @@ try {
   await until('the song to play again', () => page.run('song.playing && song.position > 6'))
   await together('two seconds later', 2)
   await page.press(' ')
-  await page.click(362, 20)
+  await page.click(271, 20)
   await delay(200)
   await page.press('a', 2)
   await page.type('60')

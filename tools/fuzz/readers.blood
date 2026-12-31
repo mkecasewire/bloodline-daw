@@ -559,6 +559,28 @@ pub fn read_captures(data: [u8]) -> u32 {
     0
 }
 
+/// Reads playing style lists (.expressionmap, Logic .plist, REAPER .reabank, plain text) and checks bounds.
+@export("read_stylefiles")
+pub fn read_stylefiles(data: [u8]) -> u32 {
+    let loaded = match stylefiles.read_any(data) {
+        .Ok(x) => x
+        .Err(_) => return 2
+    }
+    if loaded.styles.is_empty() || loaded.styles.len() > stylefiles.MAX_STYLES { return BAD_OUTPUT }
+    for s in loaded.styles {
+        if s.name.is_empty() || s.name.len() > stylefiles.MAX_NAME || s.sends.len() > stylefiles.MAX_SENDS { return BAD_OUTPUT + 1 }
+        for send in s.sends {
+            match send {
+                .Key { pitch, velocity, .. } => if pitch > 127 || velocity > 127 { return BAD_OUTPUT + 2 }
+                .Control { number, value } => if number > 127 || value > 127 { return BAD_OUTPUT + 3 }
+                .Program { number } => if number > 127 { return BAD_OUTPUT + 4 }
+                .Channel { channel } => if channel < 1 || channel > 16 { return BAD_OUTPUT + 5 }
+            }
+        }
+    }
+    0
+}
+
 @derive(std.Json)
 priv struct CatParam {
     min: f64

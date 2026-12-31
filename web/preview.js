@@ -1,5 +1,5 @@
 // File previews have their own route to the speakers, independent of the song.
-import { toEars } from './to-ears.js'
+import { earsReady, toEars } from './to-ears.js'
 
 const FADE = 0.005
 
@@ -27,7 +27,6 @@ export function createPreview({ context, store, report, onState }) {
       volume.channelCount = 2
       volume.channelCountMode = 'explicit'
       if (level !== 1) volume.gain.value = level
-      volume.connect(toEars(home))
     }
     return volume
   }
@@ -49,14 +48,18 @@ export function createPreview({ context, store, report, onState }) {
     onState(selected, 0, false)
   }
 
-  function start() {
+  function begin() {
     const ctx = context()
+    const waiting = earsReady(ctx)
+    if (waiting) return void waiting.then(() => { if (wanted && buffer && !active) begin() })
     const source = ctx.createBufferSource()
     source.buffer = buffer
     source.loop = loop
     const envelope = ctx.createGain()
     source.connect(envelope)
     envelope.connect(output())
+    // Asked for each time, or the silence after a far too loud file would stay.
+    volume.connect(toEars(ctx))
     const { gain } = envelope
     const start = Math.max(ctx.currentTime, nextStart)
     const end = loop ? Infinity : start + buffer.duration
@@ -99,7 +102,7 @@ export function createPreview({ context, store, report, onState }) {
           buffer = audio
           loop = !!sample.loop
           phase = sample.phase ?? (() => 0)
-          if (wanted) start()
+          if (wanted) begin()
         } catch (error) {
           if (id !== selected) continue
           wanted = false
@@ -125,7 +128,7 @@ export function createPreview({ context, store, report, onState }) {
       if (!selected) return
       stop()
       wanted = true
-      if (buffer) start()
+      if (buffer) begin()
       else return load()
     },
     stop,

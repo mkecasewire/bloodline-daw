@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The file for the download page. Nothing is published: the owner does that. In the private repository only for a joined round.
+  # The file for the download page. Nothing is published: the owner does that. In the private repository only with the label `companion`.
   package:
-    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'companion')
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -42,7 +42,7 @@ jobs:
           retention-days: 7
 
   check:
-    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'companion')
     runs-on: macos-15
     timeout-minutes: 15
     steps:

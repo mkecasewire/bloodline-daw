@@ -1,0 +1,319 @@
+/// Echo and room in one effect that hear nothing until Throw is held or a phrase ends before a pause.
+///
+/// Manual throws open the send gate smoothly. Automatic throws ("By itself") watch for sound above Threshold
+/// followed by silence longer than Pause (spaced by at least Wait) and feed only the captured word before that
+/// pause into the echo and room. Tails always ring out regardless of the switch state.
+namespace fx
+
+// Four beats at 20 beats per minute.
+priv const THROW_MAX_DELAY_S: f64 = 12.0
+// The longest pause and the word before it.
+priv const THROW_MAX_PRE_S: f64 = 2.6
+priv const THROW_MAX_WORD_S: f64 = 0.55
+priv const THROW_FADE_S: f64 = 0.005
+
+// Prime comb and allpass lengths in frames at 48 kHz (scaled for any sample rate).
+priv const THROW_COMBS_48K: [u64; 4] = [1427, 1601, 1789, 1951]
+priv const THROW_ALLPASS_48K: [u64; 2] = [241, 563]
+
+priv struct ThrowComb {
+    buf: Vec<f32>
+    pos: u64 = 0
+    lp: f32 = 0.0
+}
+
+priv struct ThrowAllpass {
+    buf: Vec<f32>
+    pos: u64 = 0
+}
+
+priv fn new_throw_comb(frames48: u64, rate: f64) -> ThrowComb {
+    let n = std.num.max(16u64, std.f64.round(frames48.to_f64() * rate / 48000.0).to_u64())
+    ThrowComb { buf: Vec.filled(n, 0.0f32) }
+}
+
+priv fn new_throw_allpass(frames48: u64, rate: f64) -> ThrowAllpass {
+    let n = std.num.max(8u64, std.f64.round(frames48.to_f64() * rate / 48000.0).to_u64())
+    ThrowAllpass { buf: Vec.filled(n, 0.0f32) }
+}
+
+@inline
+priv fn ThrowComb.next(mut c: ThrowComb, input: f32, feedback: f32, damp: f32) -> f32 {
+    let out = c.buf[c.pos]
+    c.lp = audio.denorm_guard(out * (1.0 - damp) + c.lp * damp)
+    c.buf[c.pos] = audio.denorm_guard(within(input + c.lp * feedback, LOUDEST))
+    c.pos += 1
+    if c.pos >= c.buf.len() { c.pos = 0 }
+    out
+}
+
+@inline
+priv fn ThrowAllpass.next(mut a: ThrowAllpass, input: f32) -> f32 {
+    let buf = a.buf[a.pos]
+    let out = -input + buf
+    a.buf[a.pos] = audio.denorm_guard(within(input + buf * 0.5, LOUDEST))
+    a.pos += 1
+    if a.pos >= a.buf.len() { a.pos = 0 }
+    out
+}
+
+priv struct Throw {
+    rate: f64
+    values: [f64; 14] = [0.0; 14]
+    // Rings, no longer than needed.
+    echo_l: Vec<f32>
+    echo_r: Vec<f32>
+    echo_at: u64 = 0
+    lp_l: f32 = 0.0
+    lp_r: f32 = 0.0
+    // Pre-throw rolling capture ring for automatic phrase-end throws.
+    pre_l: Vec<f32>
+    pre_r: Vec<f32>
+    pre_at: u64 = 0
+    // One-shot feeder that replays the captured word into the echo/room.
+    feed_from: u64 = 0
+    feed_len: u64 = 0
+    feed_pos: u64 = 0
+    // Automatic pause detector state.
+    in_sound: bool = false
+    silent_frames: u64 = 0
+    sound_frames: u64 = 0
+    since_throw: u64 = 0
+    last_sound_at: u64 = 0
+    // Compact stereo room reverb (4 combs + 2 allpasses per side).
+    combs_l: [ThrowComb; 4]
+    combs_r: [ThrowComb; 4]
+    ap_l: [ThrowAllpass; 2]
+    ap_r: [ThrowAllpass; 2]
+    // Smoothed controls and ducking follower.
+    gate: Glide = Glide {}
+    delay: Glide = Glide {}
+    feedback: Glide = Glide {}
+    room: Glide = Glide {}
+    mix: Glide = Glide {}
+    duck: Glide = Glide {}
+    env: f32 = 0.0
+    // Throw is switched on, or a note plays it.
+    pressed: bool = false
+    keyed: bool = false
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_throw(rate: f64) -> Throw {
+    let echo_cap = frames_in(THROW_MAX_DELAY_S, rate) + 8
+    let pre_cap = frames_in(THROW_MAX_PRE_S, rate) + 8
+    let sr = rate
+    Throw {
+        rate
+        echo_l: Vec.filled(echo_cap, 0.0f32)
+        echo_r: Vec.filled(echo_cap, 0.0f32)
+        pre_l: Vec.filled(pre_cap, 0.0f32)
+        pre_r: Vec.filled(pre_cap, 0.0f32)
+        combs_l: [new_throw_comb(THROW_COMBS_48K[0], sr), new_throw_comb(THROW_COMBS_48K[1], sr), new_throw_comb(THROW_COMBS_48K[2], sr), new_throw_comb(THROW_COMBS_48K[3], sr)]
+        combs_r: [new_throw_comb(THROW_COMBS_48K[0] + 23, sr), new_throw_comb(THROW_COMBS_48K[1] + 29, sr), new_throw_comb(THROW_COMBS_48K[2] + 31, sr), new_throw_comb(THROW_COMBS_48K[3] + 37, sr)]
+        ap_l: [new_throw_allpass(THROW_ALLPASS_48K[0], sr), new_throw_allpass(THROW_ALLPASS_48K[1], sr)]
+        ap_r: [new_throw_allpass(THROW_ALLPASS_48K[0] + 19, sr), new_throw_allpass(THROW_ALLPASS_48K[1] + 23, sr)]
+        since_throw: frames_in(10.0, sr)
+    }
+}
+
+priv fn throw_delay_frames(u: Throw, bpm: f64) -> f64 {
+    let choice = std.num.clamp(u.values[catalog.THROW_ECHO_TIME.to_u64()], 0.0, (catalog.THROW_TIMES.len() - 1).to_f64()).to_u64()
+    let beats = catalog.THROW_TIMES[choice]
+    let seconds = if beats > 0.0 {
+        let safe_bpm = if bpm > 0.0 && std.f64.is_finite(bpm) { std.num.clamp(bpm, 20.0, 400.0) } else { DEFAULT_BPM }
+        beats * 60.0 / safe_bpm
+    } else {
+        u.values[catalog.THROW_FREE_MS.to_u64()] / 1000.0
+    }
+    std.num.clamp(seconds * u.rate, 4.0, (u.echo_l.len() - 4).to_f64())
+}
+
+priv fn throw_open(mut u: Throw, snap: bool) {
+    glide_to(mut u.gate, if u.pressed || u.keyed { 1.0 } else { 0.0 }, if snap { 0 } else { frames_in(THROW_FADE_S, u.rate) })
+}
+
+/// While a key sounds the voice is thrown.
+priv fn throw_play(mut u: Throw, keys: [PlayedKey]) {
+    if u.keyed == !keys.is_empty() { return }
+    u.keyed = !keys.is_empty()
+    throw_open(mut u, false)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn throw_set(mut u: Throw, index: u64, value: f64, snap: bool) {
+    if index >= u.values.len() { return }
+    u.values[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index.to_u32() {
+        catalog.THROW_THROW => { u.pressed = value >= 0.5; throw_open(mut u, snap) }
+        // The capture ring keeps moving while detection is off. Drop only the pending word, leaving any replay and tail intact.
+        catalog.THROW_AUTO => if value < 0.5 {
+            u.in_sound = false
+            u.sound_frames = 0
+            u.silent_frames = 0
+        }
+        catalog.THROW_ECHO_TIME | catalog.THROW_FREE_MS => glide_to(mut u.delay, throw_delay_frames(u, u.bpm), n)
+        catalog.THROW_FEEDBACK => glide_to(mut u.feedback, std.num.clamp(value / 100.0, 0.0, 0.95), n)
+        catalog.THROW_ROOM => glide_to(mut u.room, std.num.clamp(value / 100.0, 0.0, 1.0), n)
+        catalog.THROW_DUCK => glide_to(mut u.duck, std.num.clamp(value / 100.0, 0.0, 1.0), n)
+        catalog.THROW_MIX => glide_to(mut u.mix, std.num.clamp(value / 100.0, 0.0, 1.0), n)
+        _ => ()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn throw_reset(mut u: Throw) {
+    std.slice.fill(mut u.echo_l, 0.0)
+    std.slice.fill(mut u.echo_r, 0.0)
+    std.slice.fill(mut u.pre_l, 0.0)
+    std.slice.fill(mut u.pre_r, 0.0)
+    u.echo_at = 0
+    u.pre_at = 0
+    u.lp_l = 0.0
+    u.lp_r = 0.0
+    u.feed_from = 0
+    u.feed_len = 0
+    u.feed_pos = 0
+    u.in_sound = false
+    u.silent_frames = 0
+    u.sound_frames = 0
+    u.since_throw = frames_in(10.0, u.rate)
+    u.last_sound_at = 0
+    u.env = 0.0
+    for c in mut u.combs_l { std.slice.fill(mut c.buf, 0.0); c.pos = 0; c.lp = 0.0 }
+    for c in mut u.combs_r { std.slice.fill(mut c.buf, 0.0); c.pos = 0; c.lp = 0.0 }
+    for a in mut u.ap_l { std.slice.fill(mut a.buf, 0.0); a.pos = 0 }
+    for a in mut u.ap_r { std.slice.fill(mut a.buf, 0.0); a.pos = 0 }
+    glide_to(mut u.gate, u.gate.target, 0)
+    glide_to(mut u.delay, u.delay.target, 0)
+    glide_to(mut u.feedback, u.feedback.target, 0)
+    glide_to(mut u.room, u.room.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.duck, u.duck.target, 0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64) {
+    if bpm > 0.0 && std.f64.is_finite(bpm) && bpm != u.bpm {
+        u.bpm = bpm
+        if catalog.THROW_TIMES[std.num.clamp(u.values[catalog.THROW_ECHO_TIME.to_u64()], 0.0, 8.0).to_u64()] > 0.0 {
+            glide_to(mut u.delay, throw_delay_frames(u, bpm), frames_in(GLIDE_S, u.rate))
+        }
+    }
+    let (echo_size, pre_size) = (u.echo_l.len(), u.pre_l.len())
+    let auto_on = u.values[catalog.THROW_AUTO.to_u64()] >= 0.5
+    let ping_pong = u.values[catalog.THROW_PING_PONG.to_u64()] >= 0.5
+    let thresh = db_to_gain(u.values[catalog.THROW_THRESHOLD.to_u64()]).to_f32()
+    let pause_frames = std.num.max(1u64, frames_in(u.values[catalog.THROW_PAUSE.to_u64()], u.rate))
+    let wait_frames = frames_in(u.values[catalog.THROW_WAIT.to_u64()], u.rate)
+    let max_word = std.num.min(frames_in(THROW_MAX_WORD_S, u.rate), pre_size / 2)
+    let fade_len = std.num.max(1u64, frames_in(THROW_FADE_S, u.rate))
+    let tone_hz = std.num.clamp(u.values[catalog.THROW_TONE.to_u64()], 500.0, 0.45 * u.rate)
+    let lp_a = (1.0 - std.f64.exp(-TAU_F64 * tone_hz / u.rate)).to_f32()
+    let decay_s = std.num.clamp(u.values[catalog.THROW_DECAY.to_u64()], 0.2, 8.0)
+    let rev_fb = std.num.clamp(std.f64.pow(0.001, (1700.0 / 48000.0) / decay_s), 0.1, 0.96).to_f32()
+    let rev_damp = std.num.clamp(1.0 - tone_hz / (0.5 * u.rate), 0.1, 0.75).to_f32()
+    let env_att = (1.0 - std.f64.exp(-1.0 / (0.005 * u.rate))).to_f32()
+    let env_rel = (1.0 - std.f64.exp(-1.0 / (0.150 * u.rate))).to_f32()
+
+    for i in 0..left.len() {
+        let dry_l = within(left[i], LOUDEST)
+        let dry_r = within(right[i], LOUDEST)
+        let peak = std.num.max(dry_l.abs(), dry_r.abs())
+
+        // Always record dry input into the rolling pre-throw capture buffer.
+        u.pre_l[u.pre_at % pre_size] = dry_l
+        u.pre_r[u.pre_at % pre_size] = dry_r
+
+        // Automatic phrase-end detector ("By itself").
+        u.since_throw += 1
+        if auto_on {
+            if peak > thresh {
+                u.in_sound = true
+                u.silent_frames = 0
+                u.sound_frames += 1
+                u.last_sound_at = u.pre_at
+            } else if u.in_sound {
+                u.silent_frames += 1
+                if u.silent_frames >= pause_frames {
+                    if u.since_throw >= wait_frames && u.sound_frames >= fade_len {
+                        let word_len = std.num.min(u.sound_frames, max_word)
+                        u.feed_from = u.last_sound_at + pre_size - word_len + 1
+                        u.feed_len = word_len
+                        u.feed_pos = 0
+                        u.since_throw = 0
+                    }
+                    u.in_sound = false
+                    u.sound_frames = 0
+                }
+            }
+        }
+        u.pre_at += 1
+
+        // Compute the thrown signal: manual gate on live input + optional one-shot word feeder.
+        let gate = glide_next(mut u.gate).to_f32()
+        let send_l = dry_l * gate
+        let send_r = dry_r * gate
+        if u.feed_pos < u.feed_len {
+            let idx = (u.feed_from + u.feed_pos) % pre_size
+            let env_in = if u.feed_pos < fade_len { u.feed_pos.to_f32() / fade_len.to_f32() } else { 1.0 }
+            let left_out = u.feed_len - u.feed_pos
+            let env_out = if left_out < fade_len { left_out.to_f32() / fade_len.to_f32() } else { 1.0 }
+            let w = env_in * env_out
+            send_l += u.pre_l[idx] * w
+            send_r += u.pre_r[idx] * w
+            u.feed_pos += 1
+        }
+
+        // Read echo line with linear interpolation for click-free delay glides.
+        let d_frames = glide_next(mut u.delay)
+        let d_i = std.f64.clamp(d_frames, 2.0, (echo_size - 3).to_f64()).to_u64()
+        let frac = (d_frames - d_i.to_f64()).to_f32()
+        let r0 = back(u.echo_at, d_i, echo_size)
+        let r1 = back(r0, 1, echo_size)
+        let echo_l = u.echo_l[r0] + frac * (u.echo_l[r1] - u.echo_l[r0])
+        let echo_r = u.echo_r[r0] + frac * (u.echo_r[r1] - u.echo_r[r0])
+
+        // Filter echo repeats in the feedback path.
+        u.lp_l = audio.denorm_guard(u.lp_l + lp_a * (echo_l - u.lp_l))
+        u.lp_r = audio.denorm_guard(u.lp_r + lp_a * (echo_r - u.lp_r))
+        let fb = glide_next(mut u.feedback).to_f32()
+        let (back_l, back_r) = if ping_pong { (u.lp_r * fb, u.lp_l * fb) } else { (u.lp_l * fb, u.lp_r * fb) }
+        let (in_l, in_r) = if ping_pong { (0.5 * (send_l + send_r), 0.0f32) } else { (send_l, send_r) }
+        u.echo_l[u.echo_at] = audio.denorm_guard(within(in_l + back_l, LOUDEST))
+        u.echo_r[u.echo_at] = audio.denorm_guard(within(in_r + back_r, LOUDEST))
+        u.echo_at = if u.echo_at + 1 == echo_size { 0 } else { u.echo_at + 1 }
+
+        // Feed the room reverb with both the thrown word and its echo.
+        let room_amt = glide_next(mut u.room).to_f32()
+        let rev_in_l = 0.25 * (send_l + echo_l)
+        let rev_in_r = 0.25 * (send_r + echo_r)
+        let wet_rev_l = 0.0f32
+        let wet_rev_r = 0.0f32
+        for k in 0..4u64 {
+            wet_rev_l += u.combs_l[k].next(rev_in_l, rev_fb, rev_damp)
+            wet_rev_r += u.combs_r[k].next(rev_in_r, rev_fb, rev_damp)
+        }
+        let ap0_l = u.ap_l[0].next(wet_rev_l * 0.25)
+        wet_rev_l = u.ap_l[1].next(ap0_l)
+        let ap0_r = u.ap_r[0].next(wet_rev_r * 0.25)
+        wet_rev_r = u.ap_r[1].next(ap0_r)
+
+        // Duck the wet tail while the dry voice sings on.
+        let ec = if peak > u.env { env_att } else { env_rel }
+        u.env = audio.denorm_guard(u.env + ec * (peak - u.env))
+        let duck_amt = glide_next(mut u.duck).to_f32()
+        let duck_gain = 1.0f32 / (1.0 + duck_amt * u.env * 8.0)
+
+        let mix = glide_next(mut u.mix).to_f32()
+        if mix == 0.0 {
+            // Leave dry samples bit-exact when Mix is 0%.
+            continue
+        }
+        let wet_l = (echo_l + wet_rev_l * room_amt) * duck_gain
+        let wet_r = (echo_r + wet_rev_r * room_amt) * duck_gain
+        left[i] = within(left[i] + wet_l * mix, LOUDEST)
+        right[i] = within(right[i] + wet_r * mix, LOUDEST)
+    }
+}

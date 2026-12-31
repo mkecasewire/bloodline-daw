@@ -1,0 +1,80 @@
+/// While the timeline zooms on a computer that cannot keep up, clips are drawn with less in them. At rest they are drawn exactly.
+namespace app;
+
+// A picture that takes longer than this makes the next ones rough.
+priv const SLOW_NS: u64 = 40000000
+// The zoom rests when it did not change for this long.
+priv const REST_NS: u64 = 250000000
+// The width of a column of a rough waveform, in pixels.
+priv const ROUGH_W: f64 = 6.0
+// Shorter fade lines and names with less room than this wait for the rest.
+priv const FADE_SEEN: f64 = 6.0
+priv const NAME_SEEN: f64 = 48.0
+
+/// How a zoom goes on.
+@derive(Copy)
+pub struct ZoomPace {
+    /// The zoom changed since the last step.
+    pub changed: bool = false
+    /// When the last picture of the zoom was made; 0 before the first.
+    pub at: u64 = 0
+    /// Nothing was stepped since that picture, so the next step tells how long it took.
+    pub timing: bool = false
+    /// Clips are drawn roughly until the zoom rests.
+    pub rough: bool = false
+}
+
+/// Notes the time of a step, before it draws. Gives when to step again, so that a slow picture is noticed and the rest is not missed.
+pub fn Model.pace_zoom(mut m: Model, now: u64) -> Option<ui.Wakeup> {
+    let p = m.zoom_pace
+    let since = now.saturating_sub(p.at)
+    if p.timing && since > SLOW_NS { p.rough = true }
+    p.timing = false
+    if p.changed {
+        p.changed = false
+        p.at = now
+        p.timing = !p.rough
+    } else if p.rough && since >= REST_NS {
+        p.rough = false
+        m.stale = true
+    }
+    m.zoom_pace = p
+    if p.timing { .Some(.Now) } else if p.rough { .Some(.At { deadline_ns: p.at + REST_NS }) } else { .None }
+}
+
+/// Whether a fade line this wide is drawn now.
+pub fn Model.shows_fade(m: Model, wide: f64) -> bool { !m.zoom_pace.rough || std.f64.abs(wide) >= FADE_SEEN }
+
+/// Whether a clip's name with this much room is drawn now.
+pub fn Model.shows_name(m: Model, room: f64) -> bool { !m.zoom_pace.rough || room >= NAME_SEEN }
+
+/// As `paint_faded` in the lanes, but with wide columns. Each is as high as the loudest sound in it.
+pub fn paint_rough(mut v: ui.View<Msg>, m: Model, c: session.Clip, fades: Fades, x: f64, w: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
+    let n = std.f64.ceil(w / ROUGH_W).to_u64()
+    if n == 0 { return }
+    if peaks.len() < n { peaks = std.Vec.filled(n, session.Peak { min: 0.0, max: 0.0 }) }
+    let bpm = m.bpm()
+    let beat = m.beat_at(x + m.timeline_x())
+    // As there: where the tempo changes, a few at a time are nearly equally long.
+    let few: u64 = if c.tempo != 0.0 || bpm.holds(beat, beat + w / m.zoom) { n } else { 4 }
+    let done: u64 = 0
+    while done < n {
+        let some = std.num.min(few, n - done)
+        let at = beat + done.to_f64() * ROUGH_W / m.zoom
+        let into = c.inside(at, bpm)
+        let column = (c.inside(at + some.to_f64() * ROUGH_W / m.zoom, bpm) - into) / some.to_f64()
+        let from = x + done.to_f64() * ROUGH_W
+        paint_wave_columns_of(mut v, m, c, fades, from, x + w, ROUGH_W, some, into, column, mid, half, ink, mut peaks)
+        done += some
+    }
+}
+
+/// The earlier of two times to wake.
+pub fn sooner(a: ui.Wakeup, b: ui.Wakeup) -> ui.Wakeup {
+    match (a, b) {
+        (.Now, _) | (_, .Now) => .Now
+        (.At { deadline_ns: x }, .At { deadline_ns: y }) => .At { deadline_ns: std.num.min(x, y) }
+        (.Idle, other) => other
+        (other, .Idle) => other
+    }
+}
