@@ -366,8 +366,8 @@ const isControlKey = (mods, code, key) =>
 export function shortcutCode(e, shortcuts) {
   const mods = modBits(e)
   const key = baseKey(e)
-  // On a button, Enter presses it.
-  if (key === 'Enter') return mods === 0 && e.target?.tagName !== 'BUTTON' ? 13 : 0
+  // On a button, Enter presses it. Shift and Enter is a command of its own.
+  if (key === 'Enter') return (mods === 0 || (mods === 2 && shortcuts.has('2:13'))) && e.target?.tagName !== 'BUTTON' ? 13 : 0
   const code = codeOf(key)
   return code && (shortcuts.has(`${mods}:${code}`) || isControlKey(mods, code, key)) ? code : 0
 }

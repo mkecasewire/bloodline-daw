@@ -63,6 +63,14 @@ test('a transposed recording keeps its one-second offset and two-second duration
   assert.match(audio, /<CurrentEnd Value="5"/)
 })
 
+test('a clip without a colour of its own has that of its track', () => {
+  const files = new Map([[1, { path: 'Mic.wav', frames: 8000, rate: 8000, size: 32044 }]])
+  const xml = liveXml({ ...saved, project: { ...saved.project, clips: [clip, { ...clip, colour: 3 }] } }, files)
+  const colours = [...xml.matchAll(/<AudioClip\b[^]*?<Color Value="(\d+)"/g)].map((m) => m[1])
+  // Colour 7, that of the track, is Live's 0, and 3 is 4.
+  assert.deepEqual(colours, ['0', '4'])
+})
+
 test('a missing recording is named', async () => {
   await assert.rejects(abletonArchive({ saved, sample: () => null }), /Mic\.wav/)
 })
