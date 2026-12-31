@@ -111,6 +111,7 @@ import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pul
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
+import { makeFolder, placeOf, putInFolder, removeFolder, renameFolder, setState, STATES } from './song-folders.js'
 import { arrive, fetchPart, late, tool, workerFault } from './late.js'
 import { createKeptExports, LONGEST_S, shrink, tempoOf } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
@@ -123,6 +124,7 @@ const { openGiveAway, onlyParts } = late(() => import('./give-away.js'))
 const { openListening } = late(() => import('./listening-page.js'))
 const { openSongSheet } = late(() => import('./song-sheet.js'))
 const { openKeyNames } = late(() => import('./key-names.js'))
+const { openFace } = late(() => import('./face-window.js'))
 const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
 const { runSongFilesJob } = late(() => import('./song-files.js'))
@@ -212,6 +214,7 @@ const EFFECT = {
   useLanguage: 231,
   useNotes: 981,
   hearTemplate: 238,
+  hearSong: 986,
   allowOutputs: 41,
   useOutput: 42,
   useSecond: 301,
@@ -302,6 +305,7 @@ const EFFECT = {
   midiIn: 332,
   groove: 279,
   keyNames: 306,
+  face: 470,
   keepLoop: 354,
   usePads: 294,
   playPad: 295,
@@ -383,6 +387,7 @@ const EFFECT = {
   takeBack: 446,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
+const FILING = { file: 983, mark: 984, folder: 985 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
@@ -413,7 +418,7 @@ const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clip
 // The limit of `Session.read_lyrics`.
 const MAX_LYRICS_BYTES = 1 << 20
 // What `saveLyrics` is asked for, with its type.
-const LYRICS_FILES = [['.lrc', 'text/plain'], ['.srt', 'application/x-subrip'], ['.txt', 'text/plain']]
+const LYRICS_FILES = [['.lrc', 'text/plain'], ['.srt', 'application/x-subrip'], ['.txt', 'text/plain'], ['.vtt', 'text/vtt']]
 const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
@@ -482,7 +487,7 @@ const comparePicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
-const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
+const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.vtt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx,.abc' })
 
@@ -924,7 +929,11 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = {
+  sampleInfo: store.sampleInfo,
+  sampleRange: store.sampleRange,
+  sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id),
+}
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)
@@ -1024,6 +1033,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  window.faceLink?.close('Bloodline stopped. Reopen the song before using this instrument.')
   secondGamepad.want(false)
   gamepad.want(false)
   players.each((hand) => hand.close())
@@ -1178,6 +1188,22 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   download,
 }))
 const keptExports = createKeptExports()
+const songListen = tool(show, async () => (await import('./song-listen.js')).createSongListen({
+  context: audio.context,
+  exports: keptExports.list,
+  decode: (file) => audio.decode(file),
+  read: (id) => store.wholeSong(id, undefined, undefined, { includeRenders: true }),
+  x: () => ui.exports,
+  hidden: withHiddenApp,
+  load: loadInto,
+  engine: async () => WebAssembly.compile(await loadEngine()),
+  heard(id, on) {
+    const goesOn = ui.exports.app_song_heard(ui.handle, id, on)
+    if (!goesOn) ui.wake()
+    return !!goesOn
+  },
+  report: show,
+}), 'stop')
 const matcher = tool(show, async () => (await import('./match.js')).createMatch({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
@@ -1438,6 +1464,7 @@ const playedTrack = createPlayedTrack(settings)
 
 /** A note that was played by hand was heard. */
 function heard(note) {
+  window.faceLink?.note(note)
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active(note.track))
   // Whoever has a track of their own plays it after a reload anyway.
@@ -1756,6 +1783,7 @@ const syncPanel = createSyncPanel({
 })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  window.faceLink?.close()
   if (event.persisted) controls.dark()
   else controls.close()
   syncPanel.dispose()
@@ -1976,6 +2004,7 @@ function onFrame() {
     announce()
     update()
     updatePictures()
+    window.faceLink?.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(`Something went wrong: ${error.message}`)
@@ -2016,7 +2045,7 @@ function aimKeys() {
   return now
 }
 
-function update() {
+function update(fromWindow = false) {
   if (restoring) return
   if (!songPlaying) controls.sync()
   selectPreview()
@@ -2031,13 +2060,17 @@ function update() {
   steps.changed()
   film.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
-  planFrame ||= requestAnimationFrame(() => {
+  const sendPlan = () => {
     planFrame = 0
     stretches.sync()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
-  })
+  }
+  if (fromWindow) {
+    cancelAnimationFrame(planFrame)
+    sendPlan()
+  } else planFrame ||= requestAnimationFrame(sendPlan)
   if (!saveTimer) saveBy = performance.now() + SAVE_WITHIN_MS
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
@@ -2080,6 +2113,11 @@ function perform(effect, argument) {
   // Both lists wait for an answer, also after Cancel.
   if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
+  if (Object.values(FILING).includes(effect)) {
+    // Read now, because the person may go on before its turn comes.
+    const text = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_song_folder(ui.handle, ptr, n)))
+    return enqueue(() => fileSongs(effect, argument, text))
+  }
   if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
@@ -2465,6 +2503,15 @@ function perform(effect, argument) {
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.keyNames: return settle(openKeyNames(ui, download))
+    case EFFECT.face: return settle(openFace(ui, argument, {
+      onAppError, update: () => update(true),
+      press(pitch) {
+        if (appFailed) return
+        if (pitch !== null) { audio.gesture(); aimKeys() }
+        livePlay.press(pitch, 0.8)
+        if (pitch === null) aimKeys()
+      },
+    }))
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.keepEars: return settings.set('ears', argument)
@@ -2545,6 +2592,7 @@ function perform(effect, argument) {
     case EFFECT.takeApart: return takeApart(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.hearSong: return argument ? songListen.hear(argument) : songListen.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
@@ -3572,11 +3620,13 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
   try {
     if (!id) {
       const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
-      const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
+      const bpm = tags.oneShot ? 0 : tags.bpm || await resolveImportTempo(file, sample, { findTempo })
+      const measured = tags.loopBpm ? await findTempo(sample) : 0
       if (signal.aborted) return
       // The song lists it from the last piece on. A save before it is stored takes it from here.
       id = await importSample(name, sample, (made) => store.hold(fresh = made, sample))
-      if (bpm) exports.app_import_tempo(handle, id, bpm)
+      if (tags.loopBpm) exports.app_import_loop(handle, id, bpm, tags.key?.tonic ?? -1, tags.key?.minor == null ? -1 : Number(tags.key.minor), measured)
+      else if (bpm) exports.app_import_tempo(handle, id, bpm)
       if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
       like = await storedTwin(id, sample)
     }
@@ -6452,6 +6502,7 @@ function enginePlan(material) {
  */
 async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
+  window.faceLink?.close()
   restoring = true
   // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
   const end = hold.start(title)
@@ -6519,6 +6570,7 @@ async function switchSong(enter, title = 'Opening the song…') {
 
 /** Shows another project in the app. */
 function replaceSong(json = withHiddenApp(projectJson)) {
+  window.faceLink?.close()
   // The recordings of its loops belong to the song that goes.
   packing?.abort()
   // Without the empty project in between, opening the same arrangement again would look like no change.
@@ -6688,6 +6740,23 @@ function buildSong(samples, build) {
   })
 }
 
+/** Puts a song in a folder, marks it, or makes, names or takes away a folder. The app shows the first two at once by itself. */
+async function fileSongs(effect, argument, text) {
+  const [name, to] = text.split('\n')
+  try {
+    const done = await store.arrange((list) => {
+      if (effect === FILING.file) return putInFolder(list, argument, name)
+      if (effect === FILING.mark) return setState(list, Math.floor(argument / STATES), argument % STATES)
+      return argument === 0 ? makeFolder(list, name) : argument === 1 ? renameFolder(list, name, to) : removeFolder(list, name)
+    })
+    if (done && effect !== FILING.folder) return
+    if (!done && argument === 0 && effect === FILING.folder) show('There is a folder of that name.')
+  } catch (error) {
+    show(error.message)
+  }
+  await listSongs()
+}
+
 async function songs(effect, id, wanted) {
   const { exports, handle } = ui
   try {
@@ -6718,9 +6787,16 @@ async function songs(effect, id, wanted) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(build ?? true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  await listSongs()
+}
+
+/** Fills the open list of songs. */
+async function listSongs() {
+  const { exports, handle } = ui
+  const rows = (await store.songs(build ?? true)).map(({ folder, state, ...x }) => ({ ...x, ...placeOf({ folder, state }), changed: new Date(x.changed).toLocaleString() }))
+  const folders = await store.folders()
   function list(rows) {
-    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
+    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows, folders }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
   }
   // A very large or damaged index must never block the song list.
@@ -7101,6 +7177,11 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           break
         }
         added++
+        await store.arrange((list) => {
+          // A backup from before folders leaves the song where it was.
+          const { folder = '', state = 0 } = 'folder' in song || 'state' in song ? song : list.songs.find((x) => x.id === replace) ?? {}
+          return setState(list, store.song(), state) && putInFolder(list, store.song(), folder)
+        }).catch((error) => problems.push(error.message))
         const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
         if (short) problems.push(short)
         // The old one may be the only place that has them.

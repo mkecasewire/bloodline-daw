@@ -6,6 +6,7 @@
 // Very long settings of plugins lie beside the samples, once each, and are linked like them. The JSON has their keys, and a
 // version that no app opens, until `join` puts them back. Only `current`, the stored songs and the stored versions are like
 // that: everybody else gets whole songs.
+import { foldersOf, placeOf } from './song-folders.js'
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
@@ -726,7 +727,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const old = list.songs.find(({ id }) => id === song)
             const changed = json === current && old ? old.changed : now()
             if (json !== current || !old) {
-              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json, projects, song, saved) }]
+              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...placeOf(old), ...describe(json, projects, song, saved) }]
             }
             list.last = song
             projects.put(list, SONGS_KEY)
@@ -1846,6 +1847,23 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
     }),
 
+    /** The names of all folders of songs, in order. */
+    folders: () => enqueue(async () => db ? foldersOf(await readList()) : []),
+
+    /** Has `change(list)`, one of `web/song-folders.js`, put songs in folders or mark them. Their songs stay untouched, so another tab may have them open. */
+    arrange: (change) => enqueue(async () => {
+      if (!db) return false
+      let changed = false
+      await squeeze(() => transaction(db, 'readwrite', (projects) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+          const list = target.result
+          changed = !!list && change(list)
+          if (changed) projects.put(list, SONGS_KEY)
+        }
+      })).catch((error) => { throw Error(`The folders stay as they were: ${explain(error)}.`) })
+      return changed
+    }),
+
     /**
      * Any song as it was last saved, `{ json, samples, links, missing }` with the keys of its recordings and the number of those
      * that are not there. With `includeRenders`, `samples` also has the stretched audio that is there; the app can make the rest
@@ -1951,7 +1969,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const sounds = projects.get(songKey(PLUGINS_KEY, id))
             sounds.onsuccess = () => { if (sounds.result) projects.put(sounds.result, songKey(PLUGINS_KEY, to)) }
             projects.put(json, songKey(PROJECT_KEY, to))
-            list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
+            list.songs.push({ id: to, changed: now(), ...placeOf(row), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
             // The number of a version is a revision, so the copy goes on counting from there.
             const { links, revision, activeVariant, versions: waiting } = target.result

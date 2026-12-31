@@ -1,0 +1,47 @@
+/// Tests for the times of single words. All words are made up.
+namespace session
+
+priv fn sung_song() -> Session {
+    let s = Session.new()
+    assert s.set_lyrics([LyricLine { text: "Paper boats", beat: .Some(2.0) }, LyricLine { text: "Copper sea", beat: .Some(6.0) }, LyricLine { text: "Home", beat: .Some(9.0) }])
+    s
+}
+
+test "the times of words of one run are one undo step" {
+    let s = sung_song()
+    let before = s.save()
+    assert s.time_words(0, 1.0, [WordTime { at: 0, after: 0.0 }], 7) && s.time_words(0, 1.0, [WordTime { at: 0, after: 0.0 }, WordTime { at: 6, after: 0.5 }], 7)
+    assert s.time_words(1, 3.0, [WordTime { at: 0, after: 0.0 }], 7) && s.lyrics()[0].words.len() == 2
+    assert !s.time_words(1, 3.0, [WordTime { at: 4, after: 1.0 }, WordTime { at: 7, after: 0.5 }], 7) && !s.time_words(9, 1.0, [], 7)
+    assert s.undo() && s.save() == before && s.redo() && s.lyrics()[1].beat == .Some(3.0)
+    assert s.time_words(1, 4.0, [], 8) && s.undo() && s.lyrics()[1].beat == .Some(3.0) && s.undo() && s.save() == before
+}
+
+test "words begin after spaces, and every letter of a script without them" {
+    assert word_starts(" It's  a boat ") == [1, 7, 9] && word_starts("雨の歌") == [0, 1, 2] && word_starts("キャット") == [0, 3]
+    assert word_starts("a ".repeat(400)).len() == MAX_LINE_WORDS && word_starts("").is_empty()
+}
+
+test "two singers who overlap are both sung, and a line that is over is not" {
+    let s = sung_song()
+    assert s.lyrics_sung(1.0).is_empty() && s.lyrics_sung(6.5) == [1]
+    assert s.time_words(0, 2.0, [WordTime { at: 0, after: 0.0 }, WordTime { at: 6, after: 5.0 }], 0)
+    assert s.lyrics_sung(5.0) == [0] && s.lyrics_sung(6.5) == [0, 1] && s.lyrics_sung(9.0) == [2]
+    assert s.time_lyric(2, .Some(6.0)) && s.lyrics_sung(6.0) == [1, 2]
+}
+
+test "WebVTT and LRC bring the times of words back" {
+    let s = Session.new()
+    let words: Vec<WordTime> = [WordTime { at: 0, after: 0.0 }, WordTime { at: 6, after: 1.0 }, WordTime { at: 10, after: 2.0 }]
+    assert s.set_lyrics([LyricLine { text: "<b> & boats", beat: .Some(2.0), words }, LyricLine { text: "Home", beat: .Some(6.0) }])
+    let file = s.write_lyrics(.Vtt, 0.0)
+    assert file == "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n&lt;b&gt; &amp; <00:00:01.500>boat<00:00:02.000>s\n\n00:00:03.000 --> 00:00:08.000\nHome\n\n"
+    for kind in [LyricsKind.Vtt, .Lrc] {
+        let copy = Session.new()
+        let _ = copy.read_lyrics(std.bytes.of_str(s.write_lyrics(kind, 0.0)), kind, 0.0)?
+        assert copy.lyrics() == s.lyrics()
+    }
+    let other = Session.new()
+    let _ = other.read_lyrics(std.bytes.of_str("WEBVTT\n\nNOTE made up\n\n1\n00:01.000 --> 00:02.000 align:start\n<v Ada>Row <00:01.500><c>home</c>\n"), .Vtt, 0.0)?
+    assert other.lyrics() == [LyricLine { text: "Row home", beat: .Some(2.0), words: [WordTime { at: 0, after: 0.0 }, WordTime { at: 4, after: 1.0 }] }, LyricLine { text: "", beat: .Some(4.0) }]
+}

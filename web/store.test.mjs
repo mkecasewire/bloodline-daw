@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { putInFolder, setState } from './song-folders.js'
 import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -1991,6 +1992,20 @@ test('a long recording is whole when the disk was full at its first, a middle or
     s = await env.open()
     assert.deepEqual(await s.sample(2), long, `full after ${room}`)
   }
+})
+
+test('a song keeps its folder and its mark when it is saved, renamed and copied', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('one'))
+  const id = s.song()
+  assert.deepEqual([await s.arrange((list) => putInFolder(list, id, 'Album')), await s.arrange((list) => setState(list, id, 2)), await s.arrange((list) => putInFolder(list, 99, 'Film'))], [true, true, false])
+  await s.saveProject(song('one more'))
+  await s.copySong(id)
+  await s.newSong()
+  await s.saveProject(song('two'))
+  await s.renameSong(id, 'first')
+  assert.deepEqual((await s.songs()).map((x) => [x.name, x.folder, x.state]).sort(), [['first', 'Album', 2], ['one more copy', 'Album', 2], ['two', undefined, undefined]])
+  assert.deepEqual(await s.folders(), ['Album'])
 })
 
 test('a recording is put together from others of the song, one at a time', async () => {
