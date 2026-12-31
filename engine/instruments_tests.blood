@@ -463,3 +463,22 @@ test "transitions export the same chord in different blocks and stop at a loop c
     let (l, _) = render(mut c, 4200, 128)
     assert l[3200] != 0.0 && silent(l[3201..3502]) && loudest(l[3502..]) > 0.01
 }
+
+test "a copy of the instruments kept ready sounds like a new one, and an engine keeps only those with tables" {
+    let kit = new_kit(8000.0)
+    assert kit.len() == synth.SLOW_KINDS.len()
+    let sound = [std.f64.sin(i.to_f64() * 0.2).to_f32() for i in 0..4000]
+    for k in 0..kit.len() {
+        let .Some(made) = synth.Instrument.new(synth.SLOW_KINDS[k], 8000.0) else { assert false; return }
+        let heard: Vec<Vec<f32>> = []
+        let pair: Vec<synth.Instrument> = [kit[k].duplicate(), move made]
+        for i in mut pair {
+            let l = Vec.filled(256, 0.0f32)
+            let r = Vec.filled(256, 0.0f32)
+            assert i.note_on(60, 0.8)
+            let _ = i.render(mut l, mut r, sound, sound)
+            heard.push(move l)
+        }
+        assert heard[0] == heard[1]
+    }
+}

@@ -27,7 +27,7 @@ test "Drip Synth plays the notes of the song and those by hand" {
 
 test "Drip Synth is made only for a song that has it" {
     let e = open()
-    assert !e.kit.any({ i => i.kind == synth.DRIP }) && e.players.is_empty()
+    assert synth.SLOW_KINDS.find_index({ k => k == synth.DRIP }).is_none() && e.players.is_empty()
     assert e.set_plan(drip_words([], [])) == PLAN_OK && e.players.len() == 1
     // Gone from the song, it is freed with the next plan.
     assert e.set_plan(plan([1.0], [])) == PLAN_OK && e.set_plan(plan([1.0], [])) == PLAN_OK && e.players.is_empty()
