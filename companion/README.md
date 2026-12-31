@@ -73,7 +73,7 @@ side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run 
 
 `test/clap.mjs` tests CLAP plugins with some of its own, which it puts into a temporary folder:
 `node companion/test/clap.mjs <path to BloodlineCompanion.exe> <path to RudeClap.clap>`. Under Wine it needs `openbox` and `xdotool` too.
-On Windows and on a Mac themselves it leaves out the window of the plugin.
+On Windows itself it leaves out the window of the plugin. On a Mac the plugin presses its own knob.
 
 On Windows, `-DTEST_PLUGIN=ON` also builds `DriverTest.exe` and a made-up driver, `MadeUpDriver.dll`, which must stay beside it. Run `DriverTest.exe` as an
 administrator: it registers that driver with Windows, tries all sample forms and faults in 15 seconds and takes it out again. Under Wine, `wine DriverTest.exe` is enough.
@@ -104,6 +104,12 @@ They need `xvfb`, `openbox`, `xdotool`, `xdg-utils`, `imagemagick`, `x11-utils` 
 does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The second drags, resizes and closes the window of the test plugin.
 The third needs nothing installed: it uses CLAP plugins of its own in a made-up home folder.
 The first and the third wait a minute for a plugin that never answers. `node --test companion/test/waiting.test.mjs` tests how they read the code for pairing.
+
+## Release
+
+Build all three from one commit, so that nobody has to update twice: give a pull request that changes `companion/` the label `companion` and push to it. The
+workflows Companion, Companion Linux and Companion Mac then build, check and keep the files. Publish them together with a website that knows what they can do,
+with `LICENSE-vst3sdk.txt`, `LICENSE-clap.txt` and `LICENSE-cwasio.txt` beside them. The three files keep their names, because Bloodline links to them.
 
 ## The search for Live sets
 
