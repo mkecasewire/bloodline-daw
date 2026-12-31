@@ -160,7 +160,7 @@ fn Reader.finish(mut r: Reader) -> Tune fails { Refused } {
         if notes.is_empty() { continue }
         let v: view Voice = r.voices[k]
         let name = if !v.name.is_empty() { v.name.clone() } else if r.voices.len() == 1 { "Melody" } else { "Voice ${if v.id.is_empty() { "1" } else { v.id }}" }
-        out.song.tracks.push(midi.Track { name: short(name, MAX_TITLE), channel: 0, notes: move notes })
+        out.song.tracks.push(midi.Track { name: short(name, MAX_TITLE), channel: if v.drums { 9 } else { 0 }, notes: move notes })
     }
     if left == 0 { r.lost.long = true }
     if out.song.tracks.is_empty() { fail refuse("The tune has no notes.") }
