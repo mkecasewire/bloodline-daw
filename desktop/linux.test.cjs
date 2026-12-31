@@ -42,3 +42,13 @@ test('a system without sound, MIDI or graphics gets one notice', () => {
   const app = { getGPUFeatureStatus: () => ({ gpu_compositing: 'disabled_software' }) }
   assert.match(missing(app, {}, () => false), /PulseAudio.*MIDI.*graphics\.$/)
 })
+
+test('the desktop knows the files of other programs by their ending, so a double click offers Bloodline', () => {
+  // Ubuntu has a name for sound and MIDI. It takes these four for a plain archive or text.
+  const { fileAssociations } = require('./builder.linux.json').linux
+  const kinds = Object.fromEntries(fileAssociations.map(({ ext, mimeType }) => [ext, mimeType]))
+  assert.equal(kinds.als, 'application/x-ableton-live-set')
+  assert.equal(kinds.rpp, 'application/x-reaper-project')
+  assert.equal(kinds.dawproject, 'application/x-dawproject')
+  assert.equal(kinds.flp, 'application/x-fl-studio-project')
+})

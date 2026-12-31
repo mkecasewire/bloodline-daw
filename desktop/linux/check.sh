@@ -47,6 +47,9 @@ if sudo apparmor_status --enabled; then test -f /etc/apparmor.d/bloodline; fi
 test "$(xdg-mime query default audio/midi)" = player.desktop
 test "$(xdg-mime query filetype "$song")" = application/x-bloodline
 test "$(xdg-mime query default application/x-bloodbackup)" = bloodline.desktop
+printf x | gzip > "$folder/set.als"
+test "$(xdg-mime query filetype "$folder/set.als")" = application/x-ableton-live-set
+test "$(xdg-mime query default application/x-ableton-live-set)" = bloodline.desktop
 launch /usr/bin/bloodline
 # Observe a read by the program, not merely a successful request to the desktop.
 inotifywait -t 30 -e access "$song" 2>"$folder/watch" &
