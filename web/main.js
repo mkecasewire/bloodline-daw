@@ -32,6 +32,7 @@ import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
+import { createSwells } from './swell-before.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
@@ -57,6 +58,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { backupSongs, openVariants, readBackupSong } from './song-variants.js'
 import { lastBackup, openBackup } from './backup-panel.js'
+import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
@@ -102,6 +104,7 @@ import { openSetList, onStage } from './setlist.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
+import { openSongMix } from './song-mix.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
@@ -154,6 +157,7 @@ const EFFECT = {
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
+  keepEars: 385,
   watch: 227,
   lendSound: 280,
   viewMix: 232,
@@ -175,6 +179,7 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  folderCopies: 299,
   controllers: 92,
   controllerLearn: 93,
   controllerPair: 94,
@@ -220,6 +225,8 @@ const EFFECT = {
   stopPauses: 263,
   makeVoices: 241,
   stopVoices: 242,
+  makeSwells: 346,
+  stopSwells: 347,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -252,6 +259,7 @@ const EFFECT = {
   saveZones: 244,
   tuner: 90,
   album: 261,
+  songMix: 360,
   micCheck: 271,
   catchIdea: 309,
   video: 80,
@@ -407,6 +415,9 @@ let switchVersion
 let songPlaying = false
 // The recording that runs. Declared here because timers ask for it while the editor still starts.
 let take = null
+// Copies in a folder of the computer, or the reminder where the browser cannot write to one.
+let folderCopies
+let copyReminder
 let previewPlaying = false
 // Recordings on their way into storage.
 let storing = 0
@@ -461,6 +472,9 @@ function pluginFault(device, name, repeated) {
 }
 
 const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
+const SAVE_COPY = 'You have worked on this song for an hour without saving a copy to a file.'
+// Sentences with a button behind them: its name, and what it does.
+const offers = new Map([[SAVE_COPY, ['Save a copy', () => saveCopy()]]])
 let warned = false
 const lines = new Set()
 // The timers of those that go away by themselves.
@@ -499,7 +513,11 @@ function drawNotice() {
   notice.replaceChildren()
   for (const text of [...lines, updateText].filter(Boolean)) {
     if (notice.childNodes.length) notice.append('\n')
-    if (!Object.values(SHED).includes(text)) notice.append(text)
+    if (offers.has(text)) {
+      const [label, act] = offers.get(text)
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label, onclick: () => { takeBack(text); act() } })
+      notice.append(text + ' ', button)
+    } else if (!Object.values(SHED).includes(text)) notice.append(text)
     else {
       const button = document.createElement('button')
       button.textContent = text + ' What is heavy?'
@@ -776,6 +794,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const swells = createSwells({ ui: () => ui, store, strays, report: show })
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -1534,6 +1553,8 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  const ears = settings.get('ears')
+  if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -1555,6 +1576,7 @@ try {
   settle(mySounds.start())
   settle(ownTemplates.start())
   settle(tellBackup(true))
+  settle(startCopies())
   settle(watchSpace())
   setInterval(() => settle(watchSpace()), 60_000)
   available()
@@ -1963,6 +1985,13 @@ function perform(effect, argument) {
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
+    case EFFECT.songMix: return openSongMix({
+      store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download, loadStretch: () => (stretchModule ??= loadStretch()),
+      open: (name, json, samples) => new Promise((resolve) => enqueue(async () => {
+        let opened = false
+        try { opened = await openChecked(name, checkProject(name, { json, samples })) } finally { status(''); resolve(opened) }
+      })),
+    })
     case EFFECT.checkMix: return mixCheck.start()
     case EFFECT.stopCheck: return mixCheck.stop()
     case EFFECT.listenLevels: return levelCheck.start()
@@ -1976,6 +2005,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
+    case EFFECT.keepEars: return settings.set('ears', argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
@@ -2042,6 +2072,8 @@ function perform(effect, argument) {
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
+    case EFFECT.makeSwells: return swells.start()
+    case EFFECT.stopSwells: return swells.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -2130,6 +2162,8 @@ function perform(effect, argument) {
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
       return settle(keepStorage())
+    case EFFECT.folderCopies:
+      return settle([() => folderCopies?.choose(), () => folderCopies?.again(), () => folderCopies?.stop(), async () => saveCopy()][argument]())
     case EFFECT.findCompanion:
       if (argument === 1) return startCompanion()
       if (argument === 2) return window.open(COMPANION_PAGE, '_blank', 'noopener')
@@ -2648,6 +2682,10 @@ async function saveNow(force = false) {
   const ok = await stored
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
+  if (saving !== storedRevision && store.writable()) {
+    folderCopies?.changed()
+    copyReminder?.changed(store.song())
+  }
   if (ok) {
     storedRevision = saving
     if (!pageClosed) session.open()
@@ -4365,6 +4403,8 @@ async function saveProjectFile(whole, saved, give = download) {
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
+    copyReminder?.saved(store.song())
+    takeBack(SAVE_COPY)
     done = handed === 'shared' ? `Shared ${name}. On the computer, choose Open file.` : unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
   } finally {
     status(done)
@@ -4951,7 +4991,12 @@ async function switchSong(enter) {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   restoring = true
   try {
-    if (store.writable()) await saveCurrent()
+    if (store.writable()) {
+      await saveCurrent()
+      folderCopies?.leave()
+    }
+    // Its recordings belong to the song that goes. In the next one their ids can be other audio.
+    swells.stop()
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()
@@ -4993,6 +5038,7 @@ async function switchSong(enter) {
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
+    folderCopies?.opened()
     ui.wake()
   }
 }
@@ -5168,6 +5214,47 @@ async function songs(effect, id) {
   // A very large or damaged index must never block the song list.
   if (!list(rows) && list(rows.map(({ search, ...song }) => song))) show('Search is limited to song names.')
   ui.wake()
+}
+
+// Copies in a folder of the computer, or a reminder where the browser cannot write to one.
+async function startCopies() {
+  const tell = (state, text) => {
+    if (appFailed) return
+    lend(ui.exports, [new TextEncoder().encode(text)], (ptr, n) => ui.exports.app_folder_copies(ui.handle, state, ptr, n))
+    ui.wake()
+  }
+  if (!canCopy()) {
+    tell(COPIES.cannot, '')
+    copyReminder = createCopyReminder({ remind: () => show(SAVE_COPY), storage: sessionStorage })
+    return
+  }
+  let question
+  folderCopies = createFolderCopies({
+    host: {
+      song: store.song,
+      ready: () => !appFailed && !restoring && store.writable(),
+      // The recorder also takes in what a hardware synth plays, without a take of its own here.
+      recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
+      take() {
+        const json = withoutStrays()
+        return { json, readers: store.later(savedSampleIds(json)) }
+      },
+      rows: () => store.songs(),
+    },
+    pick: () => showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
+      if (error.name !== 'AbortError') throw error
+    }),
+    tell,
+    warn: (text) => trouble('copies', text),
+    ask(name) {
+      takeBack(question)
+      question = name && `Your songs are not copied to “${name}” until you allow that folder again.`
+      if (!question) return
+      offers.set(question, ['Allow…', () => settle(folderCopies.again())])
+      show(question)
+    },
+  })
+  await folderCopies.start()
 }
 
 // Backups of all songs.

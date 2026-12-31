@@ -593,3 +593,52 @@ test('wheels in the notes and lines in the clips are in the files as they are in
   assert.equal(names.length, 3)
   assert.ok(difference(stems, whole) < 1e-6)
 })
+
+test('with Main bypassed the files are the mix, and the chains of a rack are in the files of its tracks', async () => {
+  const n = 8
+  // The group plays to Main only through the two chains of its rack and their sum, which sends to the hall as Pad does.
+  const onGroup = (main, onMain) => planOf(
+    [track(1, { kind: 1, gain: 0 }), track(2, { out: 0 }), track(3, { out: 0, pan: 0.3 }), track(4),
+      track(5, { kind: 2, gain: 0 }), track(6, { kind: 2, gain: 0 }), track(7, { kind: 2, gain: 0.7 }), track(8, { kind: 2 })],
+    [clip(1, 1, 0, 2), clip(2, 2, 0.3, 1), clip(3, 3, 0, 1.5)],
+    {
+      main,
+      devices: [[4, ...EFFECT.equaliser], [5, ...EFFECT.delay], [7, ...EFFECT.reverb], ...onMain],
+      sends: [[0, 4 + n, 1], [0, 5 + n, 1], [3, 7, 0.5], [4, 6 + n, 0.5], [5, 6 + n, 0.25], [6, 7, 0.4]],
+      lanes: [[2, 3, 0, 0.2, 0.5, 1.2, 0.1]],
+    },
+  )
+  // A rack on Main: the group of all tracks and the hall both feed its chains.
+  const onMain = planOf(
+    [track(1, { kind: 1, gain: 0 }), track(2, { out: 0 }), track(3, { out: 0 }), track(4, { kind: 2, gain: 0 }), track(5, { kind: 2, gain: 0 }),
+      track(6, { kind: 2, gain: 0 }), track(7, { kind: 2, gain: 0 }), track(8, { kind: 2 })],
+    [clip(1, 1, 0, 2), clip(2, 3, 0, 1.5)],
+    {
+      devices: [[3, ...EFFECT.reverb], [5, ...EFFECT.equaliser], [6, ...EFFECT.delay]],
+      sends: [[0, 4 + n, 1], [1, 3, 0.5], [3, 4 + n, 0.7], [4, 5 + n, 1], [4, 6 + n, 1], [5, 7 + n, 0.5], [6, 7 + n, 0.4]],
+      lanes: [[2, 2, 0, 0.2, 0.5, 1.2, 0.1]],
+    },
+  )
+  const songs = [
+    [onGroup(0.5, [[8, ...EFFECT.equaliser]]), onGroup(1, []), ['Band', 'Drums', 'Bass', 'Pad', 'Low', 'High', 'Sum', 'Hall'], ['02 Drums.wav', '03 Bass.wav', '04 Pad.wav', '08 Hall.wav']],
+    [onMain, onMain, ['All', 'Drums', 'Pad', 'Hall', 'In', 'Low', 'High', 'Sum'], ['02 Drums.wav', '03 Pad.wav', '04 Hall.wav']],
+  ]
+  for (const [plan, bypassed, titles, files] of songs) {
+    const song = { plan, saved: savedOf('Rack', titles), bits: 32, range: [0.2, 1.4] }
+    const { stems, names, note, uneven } = await run(song)
+    assert.deepEqual([names, uneven], [files, []])
+    for (const [i, stem] of stems.entries()) assert.ok(peakOf(stem) > 0.01, names[i])
+    assert.ok(difference(stems, mix(bypassed, 0.2, Math.round(1.2 * RATE))) < 1e-5)
+    assert.match(note, /chains of a rack, are in its files: .*"Low", "High"/)
+    const plain = await run({ ...song, effects: false })
+    for (const [i, stem] of plain.stems.entries()) assert.ok(peakOf(stem) > 0.01, plain.names[i])
+  }
+})
+
+test('a chain that squeezes several tracks together is named', async () => {
+  const plan = planOf([track(1, { gain: 0 }), track(2, { gain: 0 }), track(3, { kind: 2 })], [clip(0, 1, 0, 1), clip(1, 2, 0, 1)], {
+    devices: [[2, ...EFFECT.compressor]], sends: [[0, 5, 1], [1, 5, 1]],
+  })
+  const { names, uneven } = await run({ plan, saved: savedOf('Squeezed', ['A', 'B', 'Glue']), range: [0, 1] })
+  assert.deepEqual([names, uneven], [['01 A.wav', '02 B.wav'], ['Glue']])
+})

@@ -1,0 +1,122 @@
+/// Tests for "Train your ears…".
+namespace app;
+
+const EVERY_EAR_GAME: [EarGame; 6] = [.Band, .Level, .Squeeze, .Side, .Reverb, .Notes]
+
+priv fn ear_setting(r: Rig, device: u32, index: u64) -> f64 {
+    if r.m.song.device(device) is .Some(x) { x.params[index] } else { std.f64.NAN }
+}
+
+test "the song is as before after every ear game that is closed in the middle" {
+    for game in EVERY_EAR_GAME {
+        let r = Rig.new()
+        let before = r.m.song.save()
+        let undo = r.m.song.can_undo()
+        r.run("train your ears")
+        assert r.m.menu is .EarGames
+        r.m.on_ears(.Start { game })
+        r.m.on_ears(.Changed)
+        r.m.on_ears(.Choose { index: 0 })
+        r.m.on_ears(.Next)
+        r.redraw()
+        // What is stored meanwhile has nothing of the game either.
+        assert r.m.saved() == before
+        r.key(0, 27.0)
+        assert !r.m.ears.open && r.m.menu is .None && !r.m.song.in_gesture()
+        assert r.m.song.save() == before && r.m.song.can_undo() == undo
+    }
+}
+
+test "another edit during an ear game keeps only that edit" {
+    let r = Rig.new()
+    r.m.on_ears(.Open)
+    r.m.on_ears(.Start { game: .Reverb })
+    let id = r.m.song.project().tracks[0].id
+    let _ = on(mut r.m, .ToggleMute { id }, ui.Cmds.new())
+    assert !r.m.ears.open && r.m.song.project().main_effects.is_empty() && !r.m.song.project().loop_on
+}
+
+test "the changed sound of an ear game is what its answer says" {
+    for seed in 1..9u32 {
+        for level in 1..EAR_LEVELS + 1 {
+            for game in EVERY_EAR_GAME {
+                let q = ear_question(game, level, seed, seed, -18.0)
+                assert q.right < q.choices.len()
+                let said = q.choices[q.right]
+                match game {
+                    .Band => assert q.changed[2].1 > 0.0 && q.plain[2].1 == 0.0 && ear_band_name(q.changed[0].1) == said
+                    .Level => assert "${signed(q.gains[1] - q.gains[0])} dB" == said && q.gains[1] <= 0.0
+                    .Squeeze => assert (if q.changed[1].1 == 1.0 { "None" } else { "${short_number(q.changed[1].1, 1)}:1" }) == said
+                    .Side => assert (if q.changed[0].1 < 0.0 { "Left" } else if q.changed[0].1 > 0.0 { "Right" } else { "Middle" }) == said
+                    .Reverb => assert (if q.changed[0].1 > q.plain[0].1 { "More" } else { "Less" }) == said
+                    .Notes => assert q.fact.starts_with(said) && q.keys.len() >= 2 && q.keys[0] >= 48
+                }
+            }
+        }
+    }
+}
+
+test "Plain and Changed give the effect their settings while the song loops" {
+    let r = Rig.new()
+    r.m.on_ears(.Open)
+    r.m.on_ears(.Start { game: .Band })
+    r.redraw()
+    r.press_button("Changed")
+    let gain = catalog.BAND_PARAMS + catalog.BAND_GAIN
+    assert r.m.clock.playing && r.m.song.project().loop_on
+    assert ear_setting(r, r.m.ears.device, gain) == 12.0
+    // Louder by a band, so it is turned down as a whole.
+    assert ear_setting(r, r.m.ears.leveller, catalog.BAND_GAIN) < 0.0
+    r.press_button("Plain")
+    assert ear_setting(r, r.m.ears.device, gain) == 0.0 && ear_setting(r, r.m.ears.leveller, catalog.BAND_GAIN) == 0.0
+}
+
+test "a measured difference in loudness is taken away" {
+    let r = Rig.new()
+    r.m.on_ears(.Open)
+    r.redraw()
+    r.press_button("More or less reverb?")
+    r.redraw()
+    r.press_button("Changed")
+    let values = Vec.filled<f32>(70, -30.0)
+    values[0] = 0.0
+    values[4] = -20.0
+    values[5] = -17.5
+    for _ in 0..100 { assert r.m.measured_effect(r.m.ears.device, values) }
+    assert std.f64.abs(ear_setting(r, r.m.ears.leveller, catalog.BAND_GAIN) + 2.5) < 0.01
+}
+
+test "the level of an ear game rises with right answers and falls with wrong ones" {
+    let r = Rig.new()
+    r.m.on_ears(.Open)
+    r.m.on_ears(.Start { game: .Notes })
+    let levels: Vec<u32> = []
+    for right in [true, true, false, true, true, true, true, false, false, true] {
+        let q = r.m.ears.question.right
+        r.m.on_ears(.Choose { index: if right { q } else { (q + 1) % r.m.ears.question.choices.len() } })
+        levels.push(r.m.ears.level)
+        // A second answer to the same question does not count.
+        r.m.on_ears(.Choose { index: q })
+        r.m.on_ears(.Next)
+    }
+    assert levels == [2, 3, 2, 3, 4, 5, 5, 4, 3, 4]
+    assert r.m.ears.finished && r.m.ears.right == 7 && r.m.ears.done == EAR_QUESTIONS
+    assert next_ear_level(1, false) == 1
+    // The best result goes to the browser, and is read back.
+    let .Some((_, kept)) = r.m.effects.find({ e => e.0 == KEEP_EARS }) else { assert false; return }
+    let .Some(best) = EarBest.unpacked(kept) else { assert false; return }
+    assert best.right[5] == 7 && best.level[5] == 5 && best.right[0] == 0
+    for bad in [-1.0f64, 0.5, 1.0e12, std.f64.NAN, std.f64.INFINITY] { assert EarBest.unpacked(bad).is_none() }
+}
+
+test "without a song only the ear game with notes begins" {
+    let r = Rig.empty()
+    r.m.on_ears(.Open)
+    r.redraw()
+    r.press_button("Which band is raised?")
+    assert r.m.ears.game.is_none()
+    r.press_button("Which interval or chord?")
+    r.redraw()
+    r.press_button("All notes")
+    assert r.m.effects.view_of().any({ e => e.0 == HEAR_CHORD && e.1 > 128.0 })
+}
