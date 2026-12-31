@@ -358,7 +358,7 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
     }
     if a.beats_per_bar != b.beats_per_bar {
         let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
-        out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
+        out.push(if x.to_vec() == y.to_vec() { "Another bar is called bar 1." } else if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
     }
     if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { out.names.key(k) } else { "not set" }, if b.key is .Some(k) { out.names.key(k) } else { "not set" })) }
     if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }

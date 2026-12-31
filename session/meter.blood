@@ -24,6 +24,9 @@ priv struct SavedSignature {
     value: Option<u32> = .None
     @std.Json(omit_empty)
     accents: Option<u32> = .None
+    /// Only in the first; see `Meter.one`.
+    @std.Json(omit_empty)
+    one: Option<u32> = .None
 }
 
 /// Beats in a bar.
@@ -126,14 +129,17 @@ pub struct Meter {
     priv list: Vec<Signature>
     // The beat each of them comes on.
     priv starts: Vec<f64>
+    // The bar that is called bar 1, counted from 0. Only what is shown and typed goes by it.
+    priv one: u32 = 0
 }
 
 impl std.Json for Meter {
     fn to_json(x: Meter, mut out: [u8], mut at: u64) {
         let first = x.list[0]
-        if x.list.len() == 1 && first.value == 4 && first.accents == 0 { std.Json.to_json(first.beats, mut out, mut at); return }
+        if x.list.len() == 1 && first.value == 4 && first.accents == 0 && x.one == 0 { std.Json.to_json(first.beats, mut out, mut at); return }
         let saved = [SavedSignature {
             bar: s.bar, beats: s.beats, value: if s.value == 4 { .None } else { .Some(s.value) }, accents: if s.accents == 0 { .None } else { .Some(s.accents) }
+            one: if s.bar == 0 && x.one > 0 { .Some(x.one) } else { .None }
         } for s in x.list]
         std.Json.to_json(saved, mut out, mut at)
     }
@@ -142,7 +148,8 @@ impl std.Json for Meter {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Meter fails { std.json.Bad } {
         if is_list(bytes, at) {
             let saved = std.Json.from_json_at<Vec<SavedSignature>>(bytes, mut at, depth)?
-            Meter.of([Signature { bar: s.bar, beats: s.beats, value: s.value ?? 4, accents: s.accents ?? 0 } for s in saved])
+            let one = if saved.is_empty() { 0u32 } else { saved[0].one ?? 0 }
+            Meter.of([Signature { bar: s.bar, beats: s.beats, value: s.value ?? 4, accents: s.accents ?? 0 } for s in saved]).with_one(one)
         } else { Meter.steady(std.Json.from_json_at<u32>(bytes, mut at, depth)?) }
     }
 }
@@ -163,7 +170,7 @@ fn Meter.of(move list: Vec<Signature>) -> Meter {
 
 /// Whether a song can have these signatures.
 pub fn Meter.is_valid(m: Meter) -> bool {
-    if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 { return false }
+    if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 || m.one.to_f64() > MAX_BEATS { return false }
     for i in 0..m.list.len() {
         let x = m.list[i]
         if !x.is_valid() || x.bar.to_f64() > MAX_BEATS { return false }
@@ -171,6 +178,27 @@ pub fn Meter.is_valid(m: Meter) -> bool {
     }
     true
 }
+
+fn Meter.with_one(m: Meter, one: u32) -> Meter { Meter { one, ..m.clone() } }
+
+/// The same bars, counted from the beginning of the song: for places that do not lie in the song, and for what is heard.
+pub fn Meter.from_start(m: Meter) -> Meter { m.with_one(0) }
+
+/// The bar that is called bar 1, counted from 0.
+pub fn Meter.one(m: Meter) -> u32 { m.one }
+
+/// What a bar is called that counts from 0: 1 for `one`, and 0, -1 and so on for those before it.
+pub fn Meter.number(m: Meter, bar: u64) -> i64 { bar.to_i64() + 1 - m.one.to_i64() }
+
+/// The beat of the bar with this number. `.None` for one before the song or after the last that a song can have.
+pub fn Meter.numbered(m: Meter, number: i64) -> Option<f64> {
+    let bar = number.to_f64() - 1.0 + m.one.to_f64()
+    let beat = m.beat_of(std.f64.max(0.0, bar))
+    if bar >= 0.0 && beat <= MAX_BEATS { .Some(beat) } else { .None }
+}
+
+// With bar 1 where it was in another meter: at the bar line nearest to this beat of the song.
+fn Meter.one_at(m: Meter, beat: f64) -> Meter { m.with_one(std.f64.round(m.bars(std.f64.max(0.0, beat))).to_u32()) }
 
 /// Every signature in order, the first in bar 0.
 pub fn Meter.signatures(m: Meter) -> [Signature] { m.list.view_of() }
@@ -304,6 +332,19 @@ fn Meter.rippled(m: Meter, edit: Ripple, from: f64, to: f64) -> Meter {
 
 // These pieces of the song one after the other, each with how far it moves.
 fn Meter.pieced(m: Meter, pieces: [(f64, f64, f64)]) -> Meter {
+    let made = m.moved(pieces)
+    if m.one == 0 || !made.is_valid() { return made }
+    // Bar 1 goes along with its piece. If that is gone, it is where the piece was.
+    let one = m.beat_of(m.one.to_f64())
+    let to: f64 = 0.0
+    for (a, b, by) in pieces {
+        if one >= a - TOUCH && one < b - TOUCH { to = one + by; break }
+        if a < one { to = std.f64.max(to, b + by) }
+    }
+    made.one_at(std.f64.min(MAX_BEATS, to))
+}
+
+fn Meter.moved(m: Meter, pieces: [(f64, f64, f64)]) -> Meter {
     if m.is_steady() { return m.clone() }
     let out: Vec<Signature> = [m.list[0]]
     let start: f64 = 0.0
@@ -335,7 +376,7 @@ pub fn Session.put_signature(mut s: Session, sign: Signature) -> bool {
     let list = [x for x in s.p.beats_per_bar.list if x.bar != sign.bar]
     list.push(sign)
     list.sort_by { a, b => a.bar.cmp(b.bar) }
-    let meter = Meter.of(move list)
+    let meter = Meter.of(move list).with_one(s.p.beats_per_bar.one)
     if !meter.is_valid() { return false }
     let before = s.p.clone()
     s.p.beats_per_bar = move meter
@@ -346,6 +387,16 @@ pub fn Session.put_signature(mut s: Session, sign: Signature) -> bool {
 pub fn Session.delete_signature(mut s: Session, bar: u32) -> bool {
     if bar == 0 || !s.p.beats_per_bar.list.view_of().any({ x => x.bar == bar }) { return false }
     let before = s.p.clone()
-    s.p.beats_per_bar = Meter.of([x for x in s.p.beats_per_bar.list if x.bar != bar])
+    s.p.beats_per_bar = Meter.of([x for x in s.p.beats_per_bar.list if x.bar != bar]).with_one(before.beats_per_bar.one)
+    finish(mut s, move before)
+}
+
+/// Calls a bar bar 1, counted from 0, so that those before it are 0, -1 and so on. Nothing moves in time. False for a bar the
+/// song cannot have.
+pub fn Session.call_bar_one(mut s: Session, bar: u32) -> bool {
+    let meter = s.p.beats_per_bar.with_one(bar)
+    if meter.beat_of(bar.to_f64()) > MAX_BEATS { return false }
+    let before = s.p.clone()
+    s.p.beats_per_bar = move meter
     finish(mut s, move before)
 }

@@ -200,15 +200,11 @@ pub fn Model.parse_place(m: Model, text: str) -> Option<f64> {
         if at < first { return .None }
         seconds = (at - first).to_f64() / timecode_fps(code.rate)
     } else {
-        let rate = std.f64.round(m.strip.fps).to_u64()
-        let most: [u64; 4] = [28, 60, 60, rate]
-        let frames: u64 = 0
-        for i in 0..4 {
-            let n = std.num.parse_u64(parts[i].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
-            if n >= most[i] { return .None }
-            frames = frames * most[i] + n
-        }
-        seconds = frames.to_f64() / m.strip.fps
+        // A song has up to 28 hours, and can begin as late as 24.
+        let frames = parse_frames(text, 52, std.f64.round(m.strip.fps).to_u64()) ?? return .None
+        let first = m.film_first()
+        if frames < first { return .None }
+        seconds = (frames - first).to_f64() / m.strip.fps
     }
     let beat = session.seconds_to_beats(seconds, m.bpm())
     if beat <= session.MAX_BEATS { .Some(beat) } else { .None }
@@ -350,9 +346,12 @@ priv fn parse_seconds_unit(s: str) -> Option<f64> {
 }
 
 /// Non-drop timecode, counting pictures at the nominal rate even for 23.976, 29.97 and 59.94.
-pub fn frame_clock(seconds: f64, fps: f64) -> str {
+pub fn frame_clock(seconds: f64, fps: f64) -> str { frame_clock_from(0, seconds, fps) }
+
+/// The same, where the song begins with this picture.
+pub fn frame_clock_from(first: u64, seconds: f64, fps: f64) -> str {
     if !seconds.is_finite() || !(fps >= 23.0 && fps <= 60.0) { return "" }
-    let frames = std.f64.round(std.f64.clamp(seconds, 0.0, 100000000.0) * fps).to_u64()
+    let frames = std.f64.round(std.f64.clamp(seconds, 0.0, 100000000.0) * fps).to_u64() + first
     let rate = std.f64.round(fps).to_u64()
     let whole = frames / rate
     "${two_digits(whole / 3600)}:${two_digits(whole / 60 % 60)}:${two_digits(whole % 60)}:${two_digits(frames % rate)}"

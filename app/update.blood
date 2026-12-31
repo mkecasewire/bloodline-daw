@@ -323,6 +323,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .ToggleLevelLines | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
+                || m.menu is .Ruler { .. } && other is .Edit { what: .FilmClock }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
@@ -1028,6 +1029,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .RowTempo { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { let bpm = m.song.project().rows[i].tempo; if bpm == 0.0 { std.text.fmt_f64_fixed(m.bpm().start(), 2) } else { std.text.fmt_f64_fixed(bpm, 2) } } else { return }
         .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
         .Signature { .. } => m.bars().change(m.marker).full_text()
+        .FilmClock => m.film_clock(0.0)
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Box { id } => { let all = m.song.boxed_in(id); if all.is_empty() { return }; if m.song.box_of(all[0]) is .Some(b) { b.name.clone() } else { return } }
@@ -1105,6 +1107,7 @@ pub fn Model.finish_edit(mut m: Model) {
             let _ = m.change_bpm(bpm)
         }
         .Signature { new_bar } => m.type_signature(text, new_bar)
+        .FilmClock => m.type_film_clock(text)
         .Position => {
             if parse_jump(text, m.bpm(), m.bars()) is .Some(beat) {
                 m.jump_to(beat)

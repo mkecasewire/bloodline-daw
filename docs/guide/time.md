@@ -108,6 +108,25 @@ Clips that follow the tempo go along with every change, also a gradual one. They
 have every beat in its place, as do loops in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
 as they are and sound the same.
 
+## Begin with another bar than bar 1
+
+If a pickup, a count or the sound of a film comes first, the music may begin in bar 3 while everybody else calls it bar 1. Right-click
+the numbered ruler in that bar and choose [Call this bar 1](app). The bars before it are then 0, -1 and so on.
+
+Nothing moves. Only the numbers are different: in the ruler, the display at the top, the fields for a start or an end,
+your notes and the bars on [sheet music](sheet-music.md). They hold where you type, too: `bar 1` goes to the new bar 1, and
+`bar -1` goes to the second bar before it. If you put in or take out time further ahead, bar 1 goes along with the music.
+
+To count from the beginning again, choose the same line in the first bar of the song.
+
+- Sheet music of **selected clips** begins with bar 1.
+- A **MIDI file** has no bar numbers, so other programs count from its beginning. After saving, the bottom line says which bar your bar 1 is there.
+- In the launcher, the start of a cell is a place in its recording and still counts from 1.
+
+If the song [has a video](files.md), the menu of the ruler also has **Time begins at 00:00:00:00…**. Click it and type the time at
+the start of the song, such as `10:00:00:00`. The clock beside the pictures and the ruler with **Time** then count from there, and so do
+times with frames that you type. If the ruler shows timecode, that counts from the start chosen in **Preferences › Sync**.
+
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
