@@ -66,6 +66,8 @@ pub struct Launcher {
     pub length: u32 = 0
     /// The part of a cell that is being dragged in its details.
     pub window: Option<HeldWindow> = .None
+    /// The point of its level line that is being dragged there.
+    pub dot: Option<HeldDot> = .None
 }
 
 priv const LAUNCH: u32 = 154

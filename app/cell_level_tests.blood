@@ -1,0 +1,71 @@
+/// The level line of a cell in the launcher, with the pointer and the keys, in the whole interface.
+namespace app;
+
+// The line of the first cell as beats from the start of its recording and levels. At 120 bpm.
+priv fn cell_line_text(r: Rig) -> str {
+    if r.m.song.cell(row_id(r, 0), track_id(r, 0)) is .Some(c) && c.clip is .Some(x) { std.text.join(["${short_number(p.at * 2.0, 2)}:${short_number(p.level, 2)}" for p in x.line], " ") } else { "-" }
+}
+
+// From a beat and level to another on the strip, which shows 16 beats.
+priv fn draw_on_cell(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+    let (x, y, w, h) = r.control("Part that plays")
+    r.drag(mods, (x + from.0 / 16.0 * w, y + level_y(from.1, h)), (x + to.0 / 16.0 * w, y + level_y(to.1, h)))
+}
+
+test "the line of a cell is shaped with the pointer, one undo step for each drag, and hides without going away" {
+    let r = detailed(16.0)
+    // Without the line a drag chooses a part.
+    draw_on_cell(mut r, 0, (4.0, 1.0), (8.0, 1.0))
+    assert cell_part(r) == "break 4+4" && cell_line_text(r) == ""
+    let (x, y, w, h) = r.control("Level line")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.menu is .CellDetails && r.m.level_lines
+    draw_on_cell(mut r, 0, (5.0, 1.0), (5.0, 0.5))
+    draw_on_cell(mut r, 0, (7.0, 0.5), (7.0, 1.5))
+    assert cell_line_text(r) == "5:0.5 7:1.5" && cell_part(r) == "break 4+4"
+    // It stops at its neighbour and at 0 dB, and away from the line the part moves.
+    draw_on_cell(mut r, 0, (7.0, 1.5), (7.5, 1.03))
+    assert cell_line_text(r) == "5:0.5 7.5:1"
+    draw_on_cell(mut r, 0, (6.0, 1.9), (7.0, 1.9))
+    assert cell_part(r) == "break 5+4" && cell_line_text(r) == "5:0.5 7.5:1"
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert cell_part(r) == "break 4+4" && cell_line_text(r) == "5:0.5 7:1.5"
+}
+
+test "the keys of points shape the line of a cell too" {
+    let r = detailed(16.0)
+    r.press_button("Level line")
+    r.tab_to("Level line of break")
+    r.letter('n')
+    r.letter('n')
+    assert cell_line_text(r) == "0:1 1:1" && r.m.menu is .CellDetails
+    assert r.m.spoken() == "Level line of break, bar 1 beat 2, 0.0 dB, 2 of 2"
+    r.keyed(0, L_RIGHT, 2)
+    r.letter('t')
+    r.fill_in("3", 13.0)
+    r.letter('p')
+    r.fill_in("1.3.3", 13.0)
+    assert cell_line_text(r) == "0:1 2.5:1.41" && r.m.edit.is_none() && r.m.menu is .CellDetails
+    r.key(0, L_DEL)
+    assert cell_line_text(r) == "0:1"
+    r.key(0, 27.0)
+    assert r.m.menu is .None
+}
+
+test "more than 256 pieces of level lines on the screen are all drawn" {
+    let r = Rig.new()
+    let first = r.m.song.project().clips[0].id
+    let ids: Vec<u32> = [first]
+    for _ in 0..11u64 { ids.append_copy(r.m.song.duplicate_clips([ids[ids.len() - 1]])) }
+    for id in ids { for k in 0..30u64 { assert r.m.song.add_level_point(id, 0.05 * (k + 1).to_f64(), if k % 2 == 0 { 0.5 } else { 1.5 }).is_some() } }
+    r.m.fit()
+    r.m.picked = ids
+    r.redraw()
+    let before = r.s.shell.core.fb.strokes.len()
+    r.m.level_lines = true
+    r.redraw()
+    // Each of the 12 lines has 31 pieces.
+    assert r.s.shell.core.fb.strokes.len() - before == 372
+}

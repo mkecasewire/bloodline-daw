@@ -1,0 +1,116 @@
+/// The level line of a cell of the launcher, over the waveform in its details: dragging and drawing. Its keys are those of a clip
+/// in the song; see `line_keys.blood`.
+namespace app
+
+/// A point of the line as it is dragged. The cell changes once the pointer lets go.
+pub struct HeldDot {
+    clip: u32
+    point: u64
+    /// Where the pointer went down, as parts of the strip's width and height.
+    down: (f64, f64)
+    /// The line at the press, with a new point if the drag began on the line, and as it is now.
+    old: Vec<session.LevelPoint>
+    now: Vec<session.LevelPoint>
+}
+
+// The cell as a clip that starts at beat 0, with its line as it is being dragged.
+fn Model.lined_cell(m: Model, x: session.CellClip) -> session.Clip {
+    let c = m.song.lined(x.id) ?? m.song.whole_cell(x, 0.0)
+    if m.launch.dot is .Some(d) && d.clip == x.id { c.line = d.now.clone() }
+    c
+}
+
+/// The cell whose details are open, as a clip, if it has sound for a level line.
+pub fn Model.detailed_cell(m: Model) -> Option<session.Clip> {
+    if !(m.menu is .CellDetails) { return .None }
+    let x = m.cursor_clip() ?? return .None
+    if m.song.has_notes(x) { .None } else { m.song.lined(x.id) }
+}
+
+/// A press on the strip at parts `at` and `y` of its width and height. True if it was on the line, which then holds the pointer.
+/// `twice` takes a point away.
+pub fn Model.press_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64, twice: bool) -> bool {
+    m.launch.dot = .None
+    if !m.level_lines { return false }
+    let c = m.detailed_cell() ?? return false
+    let (left, span) = m.strip_view(x)
+    let rate = x.rate(m.bpm())
+    let found: Option<u64> = .None
+    let least = m.reach(DOT_PX, 18.0)
+    for k in shown_points(c) {
+        let far = std.f64.max(std.f64.abs((c.line[k].at * rate - left) / span - at) * WINDOW_W, std.f64.abs(y * WINDOW_H - level_y(c.line[k].level, WINDOW_H)))
+        if far <= least { least = far; found = .Some(k) }
+    }
+    if found is .Some(k) {
+        m.point_keys.point = .Some((c.id, k))
+        if twice { let _ = m.song.remove_level_point(c.id, k); m.point_keys.point = .None; return true }
+        m.launch.dot = .Some(HeldDot { clip: c.id, point: k, down: (at, y), old: c.line.clone(), now: c.line })
+        return true
+    }
+    let second = (left + at * span) / rate
+    // The edges of the part stay within reach.
+    let near = EDGE_NEAR * span / rate
+    if second < c.offset + near || second > c.offset + c.dur - near { return false }
+    let level = c.level_at(second)
+    if std.f64.abs(y * WINDOW_H - level_y(level, WINDOW_H)) > LINE_PX { return false }
+    if c.line.len() >= session.MAX_LEVEL_POINTS { m.notice = "A clip can have ${session.MAX_LEVEL_POINTS} points. Double-click one to remove it."; return true }
+    let (line, k) = c.line_with(second, level)
+    m.launch.dot = .Some(HeldDot { clip: c.id, point: k, down: (at, y), old: line.clone(), now: line })
+    true
+}
+
+/// Moves the point that the pointer holds. `free` leaves 0 dB as any other level.
+pub fn Model.drag_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64, free: bool) {
+    let (_, span) = m.strip_view(x)
+    let c = m.detailed_cell() ?? return
+    if m.launch.dot is .Some(d) {
+        let old = d.old[d.point]
+        let level = old.level - (y - d.down.1) * session.MAX_LEVEL
+        if !free && std.f64.abs(level - 1.0) / session.MAX_LEVEL * WINDOW_H < UNITY_PX { level = 1.0 }
+        let moved = session.Clip { line: d.old.clone(), ..c }.line_moved(d.point, old.at + (at - d.down.0) * span / x.rate(m.bpm()), level)
+        m.launch.dot = .Some(HeldDot { now: moved, ..d.clone() })
+    }
+}
+
+/// Gives the cell its new line, as one undo step.
+pub fn Model.drop_cell_line(mut m: Model) {
+    if std.mem.replace(mut m.launch.dot, .None) is .Some(d) {
+        if m.song.lined(d.clip) is .Some(c) && c.line == d.now { return }
+        if m.song.set_level_line(d.clip, d.now) { m.point_keys.point = .Some((d.clip, d.point)) } else { m.notice = "There is no room for a point here." }
+    }
+}
+
+// Drawing
+
+// The line over the part that plays, from `from` to `to` on the strip, whose beats begin at `left`.
+priv fn draw_cell_line(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left: f64, zoom: f64, from: f64, to: f64) {
+    let c = m.lined_cell(x)
+    // While an edge is dragged, the line goes along with it.
+    let (offset, dur) = m.cell_part(x)
+    let rate = x.rate(m.bpm())
+    c.offset = offset / rate
+    c.dur = dur / rate
+    let places = [((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H)) for k in shown_points(c)]
+    let way: Vec<(f64, f64)> = [(from, level_y(c.level_at((left + from / zoom) / rate), WINDOW_H))]
+    way.append_copy(places)
+    way.push((to, level_y(c.level_at((left + to / zoom) / rate), WINDOW_H)))
+    v.canvas_static("level", ui.Size { w: WINDOW_W.to_f32(), h: WINDOW_H.to_f32() }, |mut c| {
+        for i in 1..way.len() {
+            c.line(ui.canvas.Pt.new(way[i - 1].0.to_f32(), way[i - 1].1.to_f32()), ui.canvas.Pt.new(way[i].0.to_f32(), way[i].1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+        }
+    })
+    if m.launch.dot is .None && m.level_point(c) is .Some(k) {
+        let (px, py) = ((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H))
+        block(mut v, std.f64.round(px) - 6.0, std.f64.round(py) - 6.0, 12.0, 12.0, rgb(OUTLINE))
+    }
+    for (px, py) in places { grip(mut v, std.f64.round(px - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
+    level_keys(mut v, m, c, "line", px(WINDOW_W), px(WINDOW_H))
+}
+
+/// The field over the strip where the place or level of a point is typed.
+priv fn draw_cell_typing(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left: f64, zoom: f64) {
+    if m.edit is .Some(e) && e.what is .Point { clip, point, field } && clip == x.id {
+        let c = m.lined_cell(x)
+        if point < c.line.len() { level_field(mut v, e, field, std.f64.clamp((c.line[point].at * x.rate(m.bpm()) - left) * zoom + 10.0, 0.0, WINDOW_W - 92.0), 2.0) }
+    }
+}

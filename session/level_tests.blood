@@ -11,17 +11,18 @@ priv fn shaped() -> (Session, u32) {
 
 priv fn line_of(s: Session, id: u32) -> str { if s.clip(id) is .Some(c) { std.text.join(["${p.at}:${p.level}" for p in c.line], " ") } else { "none" } }
 
-// The lines of a plan as `clip time:level ...`.
+// The lines of a plan as `clip time:level ...`, and those over cells with an 8 in front.
 priv fn plan_lines(s: Session) -> Vec<str> {
     let w = read_words(s, 0.0)
     let n = w[17].to_u64()
-    let points = w.len() - 2 * w[18].to_u64() - 10 * w[19].to_u64()
+    let points = w.len() - 2 * w[18].to_u64() - 13 * w[19].to_u64()
     let out: Vec<str> = []
     let at = points
     for i in 0..n {
         let row = points - 4 * (n - i)
         let count = w[row + 3].to_u64()
         if w[row] == 5.0 { out.push("${w[row + 1]} ${std.text.join(["${fixed(w[at + 2 * k])}:${fixed(w[at + 2 * k + 1])}" for k in 0..count], " ")}") }
+        if w[row] == 8.0 { out.push("8 ${w[row + 1]} ${std.text.join(["${fixed(w[at + 2 * k])}:${fixed(w[at + 2 * k + 1])}" for k in 0..count], " ")}") }
         at += 2 * count
     }
     out
@@ -108,4 +109,49 @@ test "lines are saved and opened, and damaged ones are refused" {
         copy.load(std.bytes.of_str(bad)) catch { LoadError { .. } => refused = true }
         assert refused && copy.project() == s.project()
     }
+}
+
+// The line of the cell in the first row on track 1, and the lines of a plan over cells.
+priv fn cell_dots(s: Session) -> str { if s.cell(s.project().rows[0].id, 1) is .Some(c) && c.clip is .Some(x) { std.text.join(["${p.at}:${p.level}" for p in x.line], " ") } else { "none" } }
+
+test "a clip takes its line to the launcher and back, and a performance has it in every round" {
+    let (s, id) = shaped()
+    let line = "1.0:1.0 3.0:0.0 5.0:2.0"
+    let row = s.add_row("One") ?? 0
+    let cell = s.set_cell_clip(row, 1, id) ?? 0
+    assert cell_dots(s) == line && plan_lines(s)[1..] == ["8 0.0 0.000:1.000 2.000:0.000 4.000:2.000"]
+    // Trimmed, the cell keeps all points and plays those inside, with the level that the line has at its edges.
+    assert s.set_cell_window(row, 1, 2.0, 2.0) && cell_dots(s) == line
+    assert plan_lines(s)[1..] == ["8 0.0 0.000:0.500 1.000:0.000 2.000:1.000"]
+    // Beats count for a cell that follows the tempo, whatever that is.
+    assert s.set_cell_tempo(row, 1, 120.0) && plan_lines(s)[1..] == ["8 0.0 0.000:0.500 2.000:0.000 4.000:1.000"] && s.undo()
+    // Its points are changed like those of a clip.
+    assert s.move_level_point(cell, 1, 3.5, 0.5) && cell_dots(s) == "1.0:1.0 3.5:0.5 5.0:2.0" && line_of(s, id) == line
+    assert s.remove_level_point(cell, 1) && s.undo() && s.undo() && s.add_level_point(cell, 2.0, 0.1) == .Some(1) && s.undo()
+    let back = s.add_cell_clip(row, 1, 2, 0.0) ?? 0
+    assert line_of(s, back) == line && s.undo()
+    let x = if s.cell(row, 1) is .Some(c) { c.clip.clone() } else { Option<CellClip>.None }
+    let made = s.capture([Played { track: 2, from: 0.0, to: 20.0, clip: move x }]) ?? []
+    assert made.len() == 10 && line_of(s, made[0]) == line && line_of(s, made[1]) == line && line_of(s, made[9]) == line
+    assert plan_lines(s)[10] == "10.0 18.000:0.500 19.000:0.000 20.000:1.000"
+}
+
+test "the line of a cell is saved, and one for notes or out of its recording is refused" {
+    let (s, id) = shaped()
+    let row = s.add_row("One") ?? 0
+    let cell = s.set_cell_clip(row, 1, id) ?? 0
+    let text = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(text))?
+    assert cell_dots(other) == cell_dots(s) && other.project() == s.project()
+    // The song has the same line, so only that of the cell gets a wrong point.
+    assert s.move_level_point(cell, 1, 3.25, 0.5)
+    text = s.save()
+    let bad = text.replace("\"at\":3.25", "\"at\":300.0")
+    assert bad != text
+    let refused = false
+    other.load(std.bytes.of_str(bad)) catch { LoadError { .. } => refused = true }
+    assert refused
+    let notes = s.set_cell_notes(row, 2, "", 4.0, []) ?? 0
+    assert s.add_level_point(notes, 1.0, 1.0).is_none()
 }

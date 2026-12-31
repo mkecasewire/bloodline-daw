@@ -100,7 +100,8 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
-        .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
+        .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
+        .LevelLine { .. } => !(m.menu is .CellDetails)
         .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true

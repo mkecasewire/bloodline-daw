@@ -61,3 +61,69 @@ test "a plan with a wrong line is refused and rendering with one allocates nothi
     assert e.set_plan(with_lines(long, [(0.0, [(0.0, 1.0), (80000.0, 0.5)])])) == 0 && e.play(0.0)
     assert render_without_heap(mut e, 100) == 12800
 }
+
+// Cells of `launches_tests.blood` with lines over them, whose points count in seconds or beats from the beginning of the cell.
+priv fn with_cell_lines(move words: Vec<f64>, cells: [[f64; 13]], lines: [(f64, Vec<(f64, f64)>)]) -> Vec<f64> {
+    words[17] += lines.len().to_f64()
+    for (cell, xs) in lines {
+        for x in [8.0f64, cell, 0.0, xs.len().to_f64()] { words.push(x) }
+        words[18] += xs.len().to_f64()
+    }
+    for (_, xs) in lines { for x in xs { words.push(x.0); words.push(x.1) } }
+    with_cells(words, cells)
+}
+
+test "the line over a cell is heard alike in every round, for every block size, and not in the song" {
+    let first: Vec<f32> = []
+    for size in [64u64, 100, 4096] {
+        let e = open()
+        add_constant(mut e, 1, 64000, 0.5)
+        // A window from the middle of a recording, two seconds of which would be longer than the cell.
+        let c = cell(0.0, 10.0, 20.0, 1.0, 1000.0)
+        c[4] = 300.0
+        c[9] = 2.0
+        let words = with_cell_lines(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)]), [c], [(0.0, [(0.0, 0.0), (800.0 / RATE, 1.0)])])
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 500, size)
+        assert all_near(l, 0.5)
+        let _ = send(mut e, 1, GO, 20, 0)
+        let (l, _) = render(mut e, 10_500, size)
+        for round in [0u64, 1, 9] { for at in [100u64, 400, 799, 800, 999] {
+            assert near(l[1000 * round + at], 0.5 * std.f32.min(1.0, at.to_f32() / 800.0))
+        } }
+        if first.is_empty() { first = move l } else { assert l == first }
+    }
+}
+
+// A cell of four beats in a song that goes from 120 bpm to 60 after its second beat.
+priv fn slowed_line(xs: Vec<(f64, f64)>, material: f64) -> Vec<f64> {
+    let words = with_rules(with_cell_lines(plan([1.0], []), [beats(10.0, 20.0, 1.0)], [(0.0, xs.clone())]), [plain(10.0)], [], [])
+    words.append_copy([1.0, 0.0, 2.0, 60.0, 0.0])
+    words[14] += 5.0
+    words[13] = material
+    words
+}
+
+test "the line over a cell that follows the tempo keeps its beats, and an edit is heard at once without starting the cell again" {
+    // Down to nothing at the third beat and back at the end.
+    let line: Vec<(f64, f64)> = [(0.0, 1.0), (3.0, 0.0), (4.0, 1.0)]
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.5)
+    assert e.set_plan(slowed_line(line, 1.0)) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 26_000, 128)
+    // Beats 1.5, 2.5, 3.5, and the first of the next round, which takes 8,000 frames.
+    for (at, want) in [(6000u64, 0.25f32), (12_000, 0.5 / 6.0), (20_000, 0.25), (24_000, 0.5)] { assert (l[at] - want).abs() < 0.001 }
+    assert e.set_plan(slowed_line([(0.0, 0.5), (4.0, 0.5)], 2.0)) == PLAN_OK
+    let (l, _) = render(mut e, 2_000, 128)
+    assert near(l[1_500], 0.25) && state(e, 0)[1] > 0.1
+}
+
+test "a plan with a wrong line over a cell is refused" {
+    let good: Vec<(f64, f64)> = [(0.0, 1.0), (0.1, 0.5)]
+    let e = open()
+    let c = cell(0.0, 10.0, 20.0, 1.0, 1000.0)
+    assert e.set_plan(with_cell_lines(plan([1.0], []), [c], [(0.0, good.clone())])) == PLAN_OK
+    let long: Vec<(f64, f64)> = [(i.to_f64() / 100.0, 1.0f64) for i in 0..33u64]
+    for (index, xs) in [(1.0f64, good.clone()), (0.0, []), (0.0, [(0.0f64, -1.0f64)]), (0.0, move long)] { assert e.set_plan(with_cell_lines(plan([1.0], []), [c], [(index, xs.clone())])) == PLAN_AUTOMATION }
+}

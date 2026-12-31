@@ -312,6 +312,7 @@ priv fn compare_cells(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         if a.cells[k] == d { continue }
         if a.cells[k].clip is .Some(x) && d.clip is .Some(y) && x.id == y.id {
             if x.sample != y.sample { return .Some(step("${list_change(lists, x.sample, y.sample)} in a cell")) }
+            if x.line != y.line { return .Some(step("Shape the level of cell “${y.name}”")) }
             return .Some(step("Change cell “${y.name}”"))
         }
         return .Some(step("Replace a cell"))

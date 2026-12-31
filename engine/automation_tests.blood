@@ -340,12 +340,12 @@ test "shape handles far-ahead first point, flat segments, slopes and tail" {
     ]
     // Far ahead of first point (gap >= n)
     let far = [1.0f32; 16]
-    shape(pts, 0, mut far)
+    shape(pts, 0, 0.0, 1.0, mut far)
     for x in far { assert near(x, 0.25) }
 
     // Crossing before -> flat -> slope -> tail
     let cross = [1.0f32; 32]
-    shape(pts, 496, mut cross)
+    shape(pts, 496, 0.0, 1.0, mut cross)
     for i in 0..12u64 { assert near(cross[i], 0.25) }
     for i in 12..20u64 {
         let want = (0.25 + 0.5 * (i - 12).to_f64() / 8.0).to_f32()

@@ -819,6 +819,18 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             at += 1.0
         }
     }
+    // Those over cells, by the cell's place. A frozen one has it in its sound.
+    let cell_lines: Vec<(u64, Vec<(f64, f64)>)> = []
+    let cell_at: u64 = 0
+    for c in p.cells {
+        if !whole || take.covers(c.track) { continue }
+        if heard_cells[cell_at].is_none() && c.clip is .Some(x) && !x.line.is_empty() {
+            let xs = cell_line(x)
+            points += xs.len()
+            cell_lines.push((cell_at, move xs))
+        }
+        cell_at += 1
+    }
     // The curves of single notes come last, by the note's place among all of the song or of the cells.
     let bent: Vec<(u64, u64, Vec<(f64, f64)>)> = []
     let first: u64 = 0
@@ -828,7 +840,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for r in grid { curve_lanes(curves, r, first, .None, mut bent_cells); first += r.len() }
     for (_, _, xs) in bent { points += xs.len() }
     for (_, _, xs) in bent_cells { points += xs.len() }
-    let lane_total = lanes.len() + lines.len() + bent.len() + bent_cells.len()
+    let lane_total = lanes.len() + lines.len() + bent.len() + bent_cells.len() + cell_lines.len()
     let motions = motion_words(p, chains, rows_of)
     let tuned: u64 = if whole && p.tuning.is_some() { 128 } else { 0 }
     let need = tuned + changes.len() + 20 + 6 * tracks + 6 * device_count + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * lane_total + 2 * points + motions.len() + 4 * looped + 13 * cells
@@ -893,10 +905,12 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for (clip, xs) in lines { put(mut out, mut at, [5.0, clip, 0.0, xs.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
+    for (place, xs) in cell_lines { put(mut out, mut at, [8.0, place.to_f64(), 0.0, xs.len().to_f64()]) }
     for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
     for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent_cells { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
+    for (_, xs) in cell_lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     put(mut out, mut at, motions)
     for r in grid { for n in r { put(mut out, mut at, n[0..4]) } }
     let place: u64 = 0
