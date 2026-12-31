@@ -247,12 +247,12 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     }
 }
 
-priv fn instrument_columns(m: Model) -> u64 {
+priv fn instrument_columns(m: Model, kind: u32) -> u64 {
     std.f64.clamp(std.f64.floor((m.w - FILES_W - side_envelope_w(kind)) / 210.0), 1.0, 6.0).to_u64()
 }
 
 priv fn page_size(m: Model, kind: u32) -> u64 {
-    instrument_columns(m) * std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
+    instrument_columns(m, kind) * std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
 }
 
 priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
