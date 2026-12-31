@@ -3,6 +3,7 @@
 import { VOICE, join, openStretch } from './stretch-loop.js'
 import { clipTime } from './harmonies.js'
 import { breathe, instantiate, lend, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 const NONE = new Float32Array(0)
 /** Seconds of the blend between a word and the pause beside it, and where a pause is cut. */
@@ -249,7 +250,7 @@ export function createLineUpWords({ ui, store, importSample, report }) {
     clips.unshift(joinLead(clips.splice(0, lead.length)))
     const worker = new Worker(new URL(import.meta.url), { type: 'module' })
     open = { key, worker, rates: clips.slice(1).map(({ rate }) => rate) }
-    worker.onerror = (event) => current && fail(current, Error(event.message || 'The timing could not be matched.'))
+    worker.onerror = (event) => current && fail(current, Error(workerFault(event)))
     worker.onmessage = ({ data }) => {
       const now = current
       if (now?.id !== data.id) return
@@ -298,7 +299,7 @@ export function createLineUpWords({ ui, store, importSample, report }) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   const module = async (name) => {
-    const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+    const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
     if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status}).`)
     return new WebAssembly.Module(await response.arrayBuffer())
   }

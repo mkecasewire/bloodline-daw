@@ -1,6 +1,7 @@
 // One offline engine, one analyser, no rendered tracks kept. Only the main thread owns the sample store.
 import { Engine } from './engine.js'
 import { changesAt, chunks, followedRow, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const BLOCK = 4096
 // A device's role without the branch of a Split that it is in.
@@ -257,7 +258,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
   self.onmessage = async ({ data }) => {
     if ('sample' in data) return deliver(data.sample)
     try {
-      const response = await fetch(new URL('./advice.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./advice.wasm', import.meta.url))
       if (!response.ok) throw Error('Could not load the mix analyser')
       let clashes = '[]'
       const result = await checkMix({
