@@ -280,29 +280,72 @@ priv fn tune_again(mut m: Model) {
     go_on_alone(mut m, "Correct pitch again: $scale, strength ${m.tune.strength}%, ${TUNE_SPEEDS[m.tune.speed].0.lower()}")
 }
 
+// Each track is a voice of its own: they are listened to one after the other, and all get their lines at the end.
 priv fn ride_again(mut m: Model) {
-    open_ride(mut m, 0)
-    if m.riding.of.is_empty() { return }
+    m.finish_edit()
+    let ids = picked_audio_clips(m)
+    if m.taking() { m.notice = stop_first("even out a voice"); return }
+    if ids.is_empty() { m.notice = "Select audio clips first."; return }
+    for id in ids {
+        if m.song.clip(id) is .Some(c) && m.song.track(c.track) is .Some(t) && t.frozen.is_some() { m.notice = "Unfreeze the track \u{201c}${t.name}\u{201d} first."; return }
+    }
+    end_ride(mut m)
     m.menu = .None
     m.riding.at_once = true
+    m.riding.rest = move ids
+    next_ride(mut m)
     m.notice = "${ride_settings(m.riding)}…"
 }
 
-priv fn ride_settings(x: Riding) -> str {
-    "Even out again: closeness ${short_number(x.close * 100.0, 0)}%, a new level every ${short_number(x.hold, 0)} s, at most ${short_number(x.most, 0)} dB"
+// Begins with the clips of the next track.
+priv fn next_ride(mut m: Model) {
+    let clips: Vec<session.Clip> = []
+    for id in m.riding.rest { if m.song.clip(id) is .Some(c) { clips.push(c.to_owned()) } }
+    if clips.is_empty() { return }
+    let track = clips[0].track
+    m.riding.rest = [c.id for c in clips if c.track != track]
+    clips.retain { c => c.track == track }
+    m.riding.of = move clips
+    m.riding.levels = []
+    m.riding.follow = false
+    m.riding.result = .None
+    listen_ride(mut m, 0.0)
 }
 
-/// Places the lines of "Even out again" once the clips have been heard.
+priv fn ride_settings(x: Riding) -> str {
+    let to = if x.last is .Some(db) { "${if db < 0.0 { "\u{2212}" } else { "+" }}${short_number(db.abs(), 1)} dB above the other tracks" } else { "among themselves" }
+    "Even out again: closeness ${short_number(x.close * 100.0, 0)}%, a new level every ${short_number(x.hold, 0)} s, at most ${short_number(x.most, 0)} dB, $to"
+}
+
+/// Goes on with the next track of "Even out again" once one has been heard. After the last, all get their lines.
 priv fn finish_ride_again(mut m: Model) {
+    let changed: Option<ride.Ridden> = if ride_changes(m.riding) { m.riding.result.clone() } else { .None }
+    let voice = m.riding.result.is_some()
+    let of = m.riding.of.clone()
+    m.riding.done.push((move of, move changed))
+    if !m.riding.rest.is_empty() { next_ride(mut m); return }
     let used = ride_settings(m.riding)
-    if !ride_changes(m.riding) {
-        let none = m.riding.result.is_none()
-        end_ride(mut m)
-        m.notice = if none { "No voice was found in these clips." } else { "$used. There was nothing to change." }
-        return
+    let follow = m.riding.follow
+    let done = m.riding.done.clone()
+    end_ride(mut m)
+    let tracks = [1u64 for d in done if d.1.is_some()].len()
+    if tracks == 0 { m.notice = if done.len() == 1 && !voice { "No voice was found in these clips." } else { "$used. There was nothing to change." }; return }
+    if m.song.in_gesture() { return }
+    m.song.begin()
+    let made: Vec<u32> = []
+    for d in done {
+        let .Some(r) = d.1.clone() else { continue }
+        let .Some(ids) = place_ride(mut m.song, d.0, r) else {
+            m.song.cancel()
+            m.notice = "The level lines do not fit into this project. Nothing was changed."
+            return
+        }
+        made.append_copy(ids)
+        m.notice = "$used. ${ride_result(r, follow)}"
     }
-    let r = m.riding.result.clone()
-    let before = m.song.project().clips.clone()
-    apply_ride(mut m)
-    if r is .Some(x) && m.song.project().clips != before { m.notice = "$used. ${ride_result(x, false)}" }
+    m.song.commit()
+    m.picked.append_copy(made)
+    m.level_lines = true
+    if done.len() > 1 { m.notice = "$used. Changed $tracks of ${done.len()} tracks, each by itself." }
+    m.stale = true
 }

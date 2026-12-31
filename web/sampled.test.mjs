@@ -452,6 +452,14 @@ test('a damaged SF3 file is refused without a trap', async () => {
   assert.deepEqual(app.samples(), [])
 })
 
+test('WAV sampler headers name a root key without a loop', async () => {
+  const header = Uint32Array.of(0, 0, 0, 57, 0, 0, 0, 0, 0)
+  const file = named('key.wav', chunk('RIFF', join(text('WAVE'), chunk('smpl', header))))
+  const { root, loop } = await readHeader(file)
+  assert.equal(root, 57)
+  assert.equal(loop, null)
+})
+
 test('headers tell the rate, length and loop of a recording', async () => {
   assert.deepEqual(await readHeader(named('a.wav', wav(new Int16Array(100), 44100, [10, 90]))), { rate: 44100, frames: 100, channels: 1, loop: [10, 90], root: 60 })
   const flac = join(text('fLaC'), Uint8Array.of(0, 0, 0, 34, 16, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0xc4, 0x42, 0xf0, 0, 1, 0x86, 0xa0), new Uint8Array(20))

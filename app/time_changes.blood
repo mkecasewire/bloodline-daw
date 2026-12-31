@@ -15,6 +15,9 @@ pub enum TimeMsg {
     Glide
     DeleteTempo
     DeleteSignature
+    /// See `bar_one.blood`.
+    BarOne
+    FilmClock
 }
 
 // Beats closer than this are the same place.
@@ -47,6 +50,8 @@ pub fn on_time(mut m: Model, msg: TimeMsg) {
             m.menu = .None
             if !m.song.delete_tempo(here.beat) { m.notice = refused(m, here.beat, here.bpm) }
         }
+        .BarOne => m.call_bar_one()
+        .FilmClock => m.ask_film_clock()
         .DeleteSignature => {
             m.menu = .None
             if !m.song.delete_signature(bar) { m.notice = refused(m, m.marker, here.bpm) }
@@ -156,7 +161,7 @@ pub fn time_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         }
         signature_rows(mut v, m, w, true)
         if sign.bar > 0 {
-            item(mut v, "delete-signature", "Remove the time signature at bar ${sign.bar + 1}", w, false, Msg.Time { msg: .DeleteSignature })
+            item(mut v, "delete-signature", "Remove the time signature at bar ${m.bars().number(sign.bar.to_u64())}", w, false, Msg.Time { msg: .DeleteSignature })
         }
     }
 }

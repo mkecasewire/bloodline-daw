@@ -159,3 +159,31 @@ test "even out again gives the clips their lines without a panel" {
     assert r.m.notice.contains("at most 9 dB") && r.m.song.clip(id) is .Some(c) && !c.line.is_empty()
     assert_one_step(mut r, old)
 }
+
+test "even out again takes each track by itself, above the others as it was applied last" {
+    let (r, id) = singer()
+    let second = [c.id for c in r.m.song.project().clips if c.id != id][0]
+    let heard: Vec<f32> = [-120.0f32 for _ in 0..100u64]
+    heard.append_move(voice())
+    let steady: Vec<f32> = [-30.0f32 for _ in 0..heard.len()]
+    // Applied once at 3 dB above the other tracks.
+    ride_ask(mut r, .Open { track: 0 })
+    assert take_levels(mut r.m, id, voice())
+    ride_ask(mut r, .Others { on: true })
+    assert take_song(mut r.m, heard, steady)
+    set_ride(mut r.m, .Above, 3.0)
+    ride_ask(mut r, .Apply)
+    let line = ridden_points(r.m, id)
+    assert !line.is_empty() && r.m.song.undo()
+    let old = r.m.song.project().to_owned()
+    r.m.picked = [id, second]
+    let _ = asked(mut r)
+    quick(mut r, "Even out again")
+    assert asked(mut r) == "276:0" && take_levels(mut r.m, id, voice()) && asked(mut r) == "276:1"
+    // The first voice waits for the second.
+    assert take_song(mut r.m, heard, steady) && r.m.song.project() == old && asked(mut r) == "276:0"
+    assert take_levels(mut r.m, second, voice()) && take_song(mut r.m, voice(), steady)
+    assert r.m.notice.contains("+3 dB above the other tracks") && r.m.notice.contains("2 of 2 tracks")
+    assert ridden_points(r.m, id) == line && !ridden_points(r.m, second).is_empty()
+    assert_one_step(mut r, old)
+}

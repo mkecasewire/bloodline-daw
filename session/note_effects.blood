@@ -145,6 +145,22 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
     let at: u64 = 0
     while at < last {
         let size = std.num.min(notefx.MAX_BLOCK, last - at)
+        let beat = begin + at.to_f64() / FRAMES
+        let tempo = pace.at(std.f64.max(0.0, beat))
+        // Free ornaments keep time in seconds across tempo changes. End the block where the pace changes
+        // and follow a ramp in short steps with the mean tempo of each.
+        if kind == .Ornaments && !pace.is_steady() {
+            let i = pace.index(std.f64.max(0.0, beat + 0.5 / FRAMES))
+            if i + 1 < pace.points().len {
+                let boundary = frame_of(pace.points()[i + 1].beat - begin)
+                if boundary > at { size = std.num.min(size, boundary - at) }
+            }
+            if pace.moves(i) {
+                size = std.num.min(size, 128)
+                let span = size.to_f64() / FRAMES
+                tempo = 60.0 * span / pace.between(beat, beat + span)
+            } else { tempo = pace.points()[i].bpm }
+        }
         let input: Vec<notefx.Event> = []
         let from = next
         while next < keys.len() && keys[next].0 < at + size {
@@ -152,8 +168,7 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
             input.push(notefx.Event { frame: frame - at, pitch: xs[i].pitch.to_u32(), velocity: xs[i].velocity, on })
             next += 1
         }
-        let beat = begin + at.to_f64() / FRAMES
-        if !fx.process(input, notefx.Time { beat, bpm: 60.0, playing: true, pace: pace.at(std.f64.max(0.0, beat)) }, size) { return out }
+        if !fx.process(input, notefx.Time { beat, bpm: 60.0, playing: true, pace: tempo }, size) { return out }
         let near = from
         for e in fx.events() {
             let frame = at + e.frame

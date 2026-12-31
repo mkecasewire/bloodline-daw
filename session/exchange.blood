@@ -91,7 +91,8 @@ priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> 
     prune_keys(mut small.p)
     prune_layers(mut small.p)
     prune_joined(mut small.p)
-    small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
+    // What is covered, and which takes there were, is nobody else's business.
+    small.samples = [Sample { covers: .None, ..x.clone() } for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
 }
@@ -133,7 +134,7 @@ pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPrev
         own_length
         missing: [x.name.clone() for x in other.samples if !has(audio, x.id)]
         other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm.start()) }
-        other_signature: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.change(0.0)) }
+        other_signature: if other.p.beats_per_bar.list == s.p.beats_per_bar.list { .None } else { .Some(other.p.beats_per_bar.change(0.0)) }
         too_many: names(over)
         over: [if x.most == 0 { "${x.what} that are too long together" } else { "${x.count} ${x.what}, where ${x.most} fit" } for x in over]
         cannot_follow: unfit(other, s.p.bpm)
@@ -303,7 +304,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, 
     let before = s.p.clone()
     if in_time {
         s.p.bpm = other.p.bpm.clone()
-        s.p.beats_per_bar = other.p.beats_per_bar.clone()
+        s.p.beats_per_bar = other.p.beats_per_bar.with_one(s.p.beats_per_bar.one)
     }
     // The original of a covered recording does not come along, and its old id means something else here.
     for x in other.samples {

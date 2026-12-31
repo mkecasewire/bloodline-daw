@@ -7,7 +7,7 @@ priv fn ten_steps(mut s: Session, name: str) -> u32 {
     id
 }
 
-test "a copy to give away has nothing beyond its clips but half a second, and plays the same place" {
+test "a copy to give away keeps exactly what the clip plays, at the same place" {
     let s = Session.new()
     let track = s.add_track("My secret.wav") ?? 0
     let id = ten_steps(mut s, "My secret.wav")
@@ -20,9 +20,9 @@ test "a copy to give away has nothing beyond its clips but half a second, and pl
     let left = s.leave_unheard()
     assert left.unused == 1 && left.notes == 2 && left.whole == 0 && left.covered == 0
     let parts = s.given_parts(id) ?? return
-    assert parts.len() == 1 && parts[0].0.to_f64() / 8000.0 > offset - 0.54 && parts[0].0.to_f64() / 8000.0 <= offset - 0.5
-    let end = parts[0].1.to_f64() / 8000.0
-    assert end >= offset + dur + 0.5 && end < offset + dur + 0.54 && s.samples()[0].frames == parts[0].1
+    let end = ((offset + dur) * 8000.0 + 0.5).to_u64()
+    assert parts == [((offset * 8000.0 + 0.5).to_u64(), end), (end + 2, end + 2)]
+    assert s.samples()[0].frames == end + 2
     let text = s.save()
     for word in ["secret", "Never", "Call Bo", "My notes"] { assert !text.contains(word) }
     let again = Session.new()
@@ -46,14 +46,15 @@ test "a copy to give away has no original of a covered word, not even in its wav
     again.load(std.bytes.of_str(text))?
 }
 
-test "a recording that plays at another pitch stays whole in a copy to give away, and that is said" {
+test "a copy to give away keeps the stretch window but silences audio outside the clip" {
     let s = Session.new()
     let track = s.add_track("Voice") ?? 0
     let id = ten_steps(mut s, "Voice")
     let clip = s.add_clip(track, id, 0.0) ?? 0
     assert s.trim_end(clip, 4.0) && s.set_clip_pitch(clip, 2.0)
     let left = s.leave_unheard()
-    assert left.whole == 1 && left.beyond == 0.0 && s.given_parts(id).is_none() && s.samples()[0].frames == 80000
+    assert left.whole == 0 && left.beyond > 0.0 && s.samples()[0].frames == 80000
+    assert s.given_parts(id) is .Some(v) && v.len() == 2 && v[0].0 == 0 && v[0].1 < 80000 && v[1] == (80000, 80000)
     // Nothing to say where a clip plays all of it.
     let all = Session.new()
     let on = all.add_track("Voice") ?? 0
@@ -74,4 +75,90 @@ test "only the takes that play are in a copy to give away" {
     let c = again.clip(id) ?? return
     let there = again.placed_notes(c)
     assert c.takes.is_none() && there.len() == 1 && there[0].pitch == 62 && !s.save().contains("\"pitch\":60")
+}
+
+test "a copy to give away has no trace of a 300 ms word in peaks, even at the cuts" {
+    let s = Session.new()
+    s.set_bpm(60.0)
+    let track = s.add_track("Voice") ?? 0
+    let id = s.begin_sample("Voice", 8000.0, 1, 24000) ?? 0
+    assert s.feed_sample(id, [if i >= 8000 && i < 10400 { 1.0f32 } else { 0.0f32 } for i in 0..24000u64], [])
+    let first = s.add_clip(track, id, 0.0) ?? 0
+    assert s.trim_end(first, 1.0)
+    let second = s.add_clip(track, id, 4.0) ?? 0
+    assert s.trim_start(second, 5.3)
+    let _ = s.leave_unheard()
+    assert s.given_parts(id) == .Some([(0, 8000), (10400, 24000)])
+    for level in s.samples[0].levels { for v in level { assert v == 0 } }
+}
+
+test "a copy to give away uses the actual crossfade on each side" {
+    let s = pair()
+    assert s.crossfade(4, 5, 1.0) == .Done
+    let rows = heard_rows(s)
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(4000, 28000), (28002, 28002)])
+    assert heard_rows(s) == rows
+}
+
+test "a copy to give away keeps the windows of cells, pads and zones at the same positions" {
+    let s = fixture()
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_sample(row, 1, 1).is_some() && s.set_cell_window(row, 1, 1.0, 0.5)
+    let kit = s.set_instrument(2, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(kit, 0, 1) && s.set_device_param(kit, 0, 6.0)
+    assert s.set_device_param(kit, 2, 0.5) && s.set_device_param(kit, 3, 0.25)
+    let zones = multisample.zone_words(multisample.Zone { start: 18000, end: .Some(22000) }, 8000.0, .None)
+    assert s.set_sampled(3, zones, [1]).is_some()
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(8000, 12000), (18000, 22000), (32000, 48000), (64000, 64000)])
+}
+
+test "the shared copy silences unused layers and pads switched away from their samples" {
+    let s = fixture()
+    let kit = s.set_instrument(1, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(kit, 1, 1) && s.set_device_param(kit, 0, 6.0)
+    assert s.set_device_sample(kit, 8, 1) && s.set_device_param(kit, catalog.PAD_PARAMS, 0.0)
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(64000, 64000)])
+}
+
+test "the shared copy keeps places played through a macro and rounds the clip as the engine does" {
+    let s = fixture()
+    let clip = s.add_clip(1, 1, 0.0) ?? 0
+    assert clip != 0
+    s.p.clips[0].offset = 0.25 / 8000.0
+    s.p.clips[0].dur = 8000.30 / 8000.0
+    let sampler = s.set_instrument(2, catalog.SAMPLER) ?? 0
+    assert s.set_device_sample(sampler, 0, 1) && s.set_device_param(sampler, catalog.SAMPLER_START, 0.75)
+    let start = Control { track: 2, target: sampler, param: catalog.SAMPLER_START }
+    let lane = s.move_by(start, .None, .None) ?? start
+    assert lane.target == 0 && s.set_way(start, 0.0, 1.0)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.5 }, Point { beat: 1.0, value: 0.75 }])
+    let _ = s.leave_unheard()
+    assert s.given_parts(1) == .Some([(0, 8000), (32000, 64000)])
+}
+
+test "the shared copy separates automated pad jumps and cell alternatives but keeps a sweep" {
+    let s = Session.new()
+    let track = s.add_track("Kit") ?? 0
+    let kit = s.set_instrument(track, catalog.DRUMS) ?? 0
+    let id = s.begin_sample("Hits", 8000.0, 1, 8000) ?? 0
+    assert s.feed_sample(id, [if i >= 2400 && i < 4800 { 1.0f32 } else { 0.0f32 } for i in 0..8000u64], [])
+    assert s.set_device_sample(kit, 0, id) && s.set_device_param(kit, 0, 6.0)
+    assert s.set_device_param(kit, 2, 0.4) && s.set_device_param(kit, 3, 0.1)
+    let start = Control { track, target: kit, param: 2 }
+    let length = Control { track, target: kit, param: 3 }
+    assert s.set_lane_points(start, [Point { beat: 1.0, value: 0.0 }, Point { beat: 1.0, value: 0.8 }])
+    let row = s.add_row("Alternate") ?? 0
+    let clip = s.set_cell_notes(row, track, "Kit", 2.0, []) ?? 0
+    assert s.set_cell_lane(clip, start, [Point { beat: 0.0, value: 0.625 }], 0.0)
+    assert s.set_cell_lane(clip, length, [Point { beat: 0.0, value: 0.125 }], 0.0)
+    let _ = s.leave_unheard()
+    assert s.given_parts(id) == .Some([(0, 800), (5000, 6000), (6400, 7200), (8000, 8000)])
+    for level in s.samples[0].levels { for v in level { assert v == 0 } }
+    // Moving continuously from the first hit to the second can play everything in between.
+    assert s.set_lane_points(start, [Point { beat: 0.0, value: 0.0 }, Point { beat: 1.0, value: 0.8 }])
+    let _ = s.leave_unheard()
+    assert s.given_parts(id) == .Some([(0, 7200), (8000, 8000)])
 }

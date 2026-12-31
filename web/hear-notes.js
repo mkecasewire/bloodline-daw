@@ -5,16 +5,17 @@ import { lend, pull } from './wasm.js'
 const pads = [36, 38, 42, 46, 45]
 
 // Keep seconds relative to the selected window. The app owns tempo and grid snapping.
-function notes(rows, isDrums, dur) {
-  const words = new Float64Array(rows.length * 4)
+function notes(rows, mode, dur) {
+  const words = new Float64Array(rows.length * (mode === 3 ? 5 : 4))
   let at = 0
   for (const row of rows) {
-    const [start, length, pitch, velocity] = isDrums ? drumNote(row) : row
+    const [start, length, pitch, velocity] = mode === 2 ? drumNote(row) : row
     if (start >= dur) continue
     words[at++] = start
     words[at++] = Math.min(length, dur - start)
     words[at++] = pitch
     words[at++] = velocity
+    if (mode === 3) words[at++] = row[4]
   }
   return words.subarray(0, at)
 }
@@ -48,14 +49,14 @@ export function createHearNotes({ ui, store, report }) {
       const from = Math.round(offset * rate)
       const to = Math.round((offset + dur) * rate)
       const part = { rate, channels: channels.map(channel => channel.subarray(from, to)) }
-      const analyse = mode === 1 ? melody : drums
+      const analyse = mode === 2 ? drums : melody
       const rows = await analyse(part, fraction => {
         if (!active()) return job.abort()
         x.app_hear_progress(handle, fraction)
         wake()
-      }, job.signal)
+      }, job.signal, mode === 3)
       if (!active()) return false
-      const placed = lend(x, [notes(rows, mode === 2, dur)], (p, n) => x.app_hear_place(handle, p, n))
+      const placed = lend(x, [notes(rows, mode, dur)], (p, n) => x.app_hear_place(handle, p, n))
       wake()
       return !!placed
     } catch (error) {

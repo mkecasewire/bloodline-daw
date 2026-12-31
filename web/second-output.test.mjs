@@ -70,6 +70,8 @@ const DEVICES = [output('default', 'Default - Speakers', 's'), output('s', 'Spea
 function newContext(most = 2) {
   const context = Object.assign(new EventTarget(), {
     sinkId: '', state: 'running', sampleRate: RATE, audioWorklet: { addModule: async () => {} },
+    createGain() { return this.music = Object.assign(new Node(this), { gain: { value: 1 } }) },
+    createMediaStreamSource(stream) { return this.mic = new Node(this, { stream }) },
     async setSinkId(id) { this.sinkId = id },
     async close() { this.state = 'closed' },
   })
@@ -101,8 +103,9 @@ test('other channels of the same device play beside the first two, and closing t
   assert.deepEqual([destination.channelCount, r.node, r.context.destination], [2, null, destination])
   await r.second.use(2)
   assert.deepEqual([destination.channelCount, destination.channelInterpretation, r.lists.at(-1).chosen], [6, 'discrete', 2])
-  const [pair] = r.node.to[0]
-  assert.deepEqual(r.node.to, [[pair, 0, 4], [pair, 1, 5]])
+  const [[split]] = r.node.to
+  const [pair] = split.to[0]
+  assert.deepEqual(split.to, [[pair, 0, 4], [pair, 1, 5]])
   assert.equal(pair.to[0][0], destination)
   // What plays beside the engine goes to both speakers.
   assert.deepEqual([r.context.destination.options.channelCount, r.context.destination.to[0][0]], [2, destination])
@@ -163,4 +166,36 @@ test('channels chosen on one device are not used on another', async () => {
   await r.second.refresh()
   assert.equal(r.node, null)
   assert.match(r.said.at(-1), /not available/)
+})
+
+test('Talk reaches only channels 3 and 4 or the separate headphones, and restores the music bit for bit', async () => {
+  for (const most of [4, 2]) {
+    const r = rig({ most })
+    await r.second.refresh()
+    await r.second.use(1)
+    const listener = r.others[0] ?? r.context
+    const { music } = listener
+    const samples = Float32Array.of(0.23, -0.92, 0, -0, 1)
+    const hear = () => samples.map(x => x * music.gain.value)
+    const release = r.second.talk({})
+    const { mic } = listener
+    const [[voice]] = mic.to
+    assert.deepEqual(mic.to, [[voice, 0, 0]])
+    assert.equal(voice.options.channelCount, 2)
+    const [[target]] = music.to
+    assert.deepEqual(voice.to, [[target, 0, 0]])
+    assert.equal(music.gain.value, 10 ** (-12 / 20))
+    if (most === 4) {
+      assert.equal(music, r.node)
+      const [[pair]] = target.to
+      assert.deepEqual(target.to, [[pair, 0, 2], [pair, 1, 3]])
+    } else {
+      assert.equal(target, listener.destination)
+      assert.equal(listener.sinkId, 'h')
+      assert.equal(r.context.mic, undefined)
+    }
+    release()
+    assert.deepEqual([voice.to, mic.to], [[], []])
+    assert.deepEqual(hear(), samples)
+  }
 })

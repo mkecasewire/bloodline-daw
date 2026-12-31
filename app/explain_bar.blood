@@ -1,0 +1,39 @@
+/// The buttons across the top of the window.
+namespace app
+
+@derive(Copy, Eq)
+pub enum BarButton {
+    Project, Variants, Undo, Redo, Tempo, Tap, Signature, Click, Play, Stop, Loop, Record, Position
+    Follow, Marked, Companion, Grid, Snap, LaunchTime, Import, Export, Launcher, Live, Mixer, Keys, Preferences
+}
+
+fn bar_text_of(button: BarButton) -> str {
+    match button {
+        .Project => "Opens the project menu to save, open or share a song."
+        .Variants => "Lets you try another version of the song and come back to this one."
+        .Undo => "Takes back the last change to the song."
+        .Redo => "Puts back the change you just undid."
+        .Tempo => "Sets the speed in beats per minute. Drag up or down, or click to type a number."
+        .Tap => "Tap several times in time with the music to set the tempo."
+        .Signature => "Sets how many beats make a bar and which note gets a beat."
+        .Click => "Plays a steady click so you can keep time."
+        .Play => "Starts or pauses the song at the playhead."
+        .Stop => "Stops playback and returns to the starting point."
+        .Loop => "Repeats the part of the song between the loop marks."
+        .Record => "Starts or ends a recording on the tracks you armed."
+        .Position => "Type a bar or time to move the playhead there."
+        .Follow => "Chooses how the view moves to keep the playhead in sight."
+        .Marked => "Shows which tracks and cells only the second output can hear."
+        .Companion => "Connects Bloodline to plugins on this computer."
+        .Grid => "Chooses how far apart the lines are that edits can snap to."
+        .Snap => "Keeps edits on the grid. Turn it off to place a clip between lines."
+        .LaunchTime => "Chooses when a cell starts after you press it."
+        .Import => "Adds a recording from a file to the song."
+        .Export => "Saves the sound of the mix as an audio file."
+        .Launcher => "Opens or closes the cells you can start and stop while the song plays."
+        .Live => "Lets you play notes with the keys on the computer keyboard."
+        .Mixer => "Shows or hides the controls for balancing the tracks."
+        .Keys => "Lists the keyboard shortcuts."
+        .Preferences => "Opens settings for audio, recording and the rest of Bloodline."
+    }
+}
