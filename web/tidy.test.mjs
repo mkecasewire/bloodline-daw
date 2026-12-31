@@ -126,7 +126,7 @@ test('a messy song is tidied up in one step and sounds the same', async () => {
   const before = await app.listen()
 
   app.press('Project menu')
-  app.press('Import')
+  app.press('Project')
   app.press('Tidy up…')
   await app.work()
   const list = app.names()
