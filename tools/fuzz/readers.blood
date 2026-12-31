@@ -95,7 +95,20 @@ priv fn moves_well(m: reaper.Moves) -> bool { in_order(m.volume) && in_order(m.p
 /// Checks the references between the parts of a REAPER project and that its numbers can be used.
 @export("read_reaper")
 pub fn read_reaper(data: [u8]) -> u32 {
-    let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
+    set_well(reaper.read(data) catch { reaper.Refused { .. } => return 2 })
+}
+
+/// The same for the set that an Ardour session becomes, beside a MIDI file of one note. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_ardour")
+pub fn read_ardour(data: [u8]) -> u32 {
+    let bytes: Vec<u8> = []
+    for x in [77u8, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0, 12, 0, 144, 60, 100, 96, 128, 60, 0, 0, 255, 47, 0] { bytes.push(x) }
+    let s = ardour.read(data, ardour.MidiFiles { paths: ["Keys-1.mid"], sizes: [bytes.len()], bytes }) catch { ardour.Refused { .. } => return 2 }
+    if s.rights.len() != s.set.files.len() { return BAD_OUTPUT + 7 }
+    set_well(s.set)
+}
+
+priv fn set_well(set: reaper.Set) -> u32 {
     if !time(set.bpm) || set.bpm == 0.0 || set.numerator == 0 || set.denominator == 0 { return BAD_OUTPUT }
     if !in_order(set.tempos) || set.tempos.any({ p => p.value <= 0.0 }) || !moves_well(set.master.moves) { return BAD_OUTPUT + 1 }
     for (at, (above, below)) in set.meters { if !time(at) || above == 0 || below == 0 { return BAD_OUTPUT + 1 } }

@@ -16,7 +16,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 |---|---|---|
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
-| `ableton/`, `reaper/`, `lmms/` | pure Blood packages | reading an Ableton Live set, REAPER or LMMS project into plain data |
+| `ableton/`, `reaper/`, `ardour/`, `lmms/` | pure Blood packages | reading an Ableton Live set, REAPER project, Ardour session or LMMS project into plain data |
 | `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
@@ -1535,6 +1535,8 @@ app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive 
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
+app_ardour_open(h, name: [u8], data: [u8], midi_names: [u8], midi_sizes: [u32], midi: [u8]) -> bool  preview an `.ardour` file with its MIDI files (names on lines); the rest is `app_reaper_*`
+app_ardour_rights(h, mut out: [u8]) -> u32       JSON: for each file of that preview the one with its right channel, or ""
 app_audacity_open(h, packed: bool, name: [u8], data: [u8]) -> bool  preview the document of an Audacity project, packed (`.aup3`) or as text (`.aup`)
 app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings as JSON, each a list of pieces for each channel
 app_audacity_found(h, pieces: u32, missing: u32) -> bool  how many pieces of audio there are, and how many cannot be found
@@ -1636,6 +1638,10 @@ resetting the session. `app/reaper_song.blood` and `app/reaper_devices.blood` tu
 are ready, and `song_of` in `app/live_song.blood` makes the song from it, as for a Live set. So both imports share tracks, returns, plug-ins,
 automation, limits and the report. A folder with items gets a separate child for them. Like Live import, replacement clears the
 previous project's undo history. A path that is played both ways is asked for twice; the page reverses the samples of the second.
+
+Ardour import uses `330` to pick the folder of a session. `ardour/` turns the session into a `reaper.Set`, with layers cut to what is
+heard, so the preview, `152`, `153` and the song are those of REAPER. Ardour keeps a stereo recording as two files: `web/ardour.js`
+joins them after decoding.
 
 "Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
 renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.

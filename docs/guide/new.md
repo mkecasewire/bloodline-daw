@@ -99,6 +99,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own
   fader and effects. Read more in [Plugins](plugins.md).
+- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the folder of a
+  session. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 
 ## 30 December 2026: record and play
 
