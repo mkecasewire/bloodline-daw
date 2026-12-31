@@ -35,7 +35,8 @@ export async function runTidyJob(host) {
       copies.push([copy, mono])
       found.push(id, copy)
     }
-    if (goesOn() && host.done(found)) for (const [id, mono] of copies.splice(0)) await host.keep(id, mono)
+    // All at once: the engine asks for every new file right after the song takes them.
+    if (goesOn() && host.done(found)) await Promise.all(copies.splice(0).map(([id, mono]) => host.keep(id, mono)))
   } finally {
     for (const [id] of copies) host.drop(id)
     if (goesOn()) host.done([])

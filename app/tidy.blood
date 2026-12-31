@@ -213,7 +213,7 @@ priv fn Model.apply_tidy(mut m: Model, monos: [u32]) {
     }
     m.tidy.making = false
     m.menu = .None
-    m.notice = if m.song.tidy(done) { "The song is tidied up. Undo brings everything back." } else { "This does not fit into the song: it has too many tracks." }
+    m.notice = if m.song.tidy(done) { "The song is tidied up. Undo brings everything back." } else { "The song could not take all of this. Try fewer ticks at once." }
     m.prune()
     m.check_keys()
     m.clamp_view()

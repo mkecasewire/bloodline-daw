@@ -164,6 +164,24 @@ test('sides are the same within -120 dB, and a mono file has only one', () => {
   assert(!sameSides({ channels: [left] }))
 })
 
+test('all mono copies are on their way to the store before the page can ask for one', async () => {
+  const left = tone(100)
+  const asked = []
+  let next = 10
+  let open = true
+  const work = runTidyJob({
+    job: () => (open ? '{"turn":1,"make":true,"samples":[1,2,3],"names":["a","b","c"]}' : ''),
+    read: async () => ({ rate: RATE, channels: [left, left] }),
+    add: async () => next++,
+    drop: assert.fail,
+    // Storing takes long; the song asks for its new files meanwhile.
+    keep: (id) => (asked.push(id), new Promise((done) => setTimeout(done, 20))),
+    done: () => { open = false; setTimeout(() => assert.deepEqual(asked, [10, 11, 12])); return true },
+  })
+  await work
+  assert.deepEqual(asked, [10, 11, 12])
+})
+
 test('closing the window drops the copies that were made', async () => {
   const left = tone(100)
   const dropped = []

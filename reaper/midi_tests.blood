@@ -1,0 +1,54 @@
+/// Handwritten MIDI items.
+namespace reaper
+
+priv fn midi_item(fields: str, source: str) -> str { "<ITEM\nPOSITION 1\nLENGTH 2\n$fields\n<SOURCE $source\n>\n>\n" }
+
+priv fn midi_song(items: str) -> Set fails { Refused } { read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 120 4 4\n<TRACK\n$items>\n>"))? }
+
+test "notes, muted ones, two on one key and one that never ends" {
+    let events = "HASDATA 1 480 QN\nE 0 90 3c 60\nem 240 91 40 7f\nE 0 90 3c 40\nE 240 80 3c 00\nE 240 90 3c 00\nEm 0 81 40 00\nE 240 99 24 01\nE 480 b0 7b 00"
+    let s = midi_song(midi_item("NAME Riff\nSOFFS 0.25 0.5\nPLAYRATE 2 1 0\nLOOP 1\nCOLOR 5", "MIDI\n$events\nGUID {1}\nIGNTEMPO 0 90 4 4"))?
+    let p = s.tracks[0].parts[0]
+    assert p.name == "Riff" && p.start == 2.0 && p.length == 4.0 && p.offset == 0.5 && p.rate == 2.0 && p.loops && !p.mute && p.colour == 5
+    let x: view Score = s.scores[p.score]
+    assert x.length == 3.0 && x.controls.is_empty() && x.bpm.is_none()
+    let note = Note { start: 0.0, length: 1.0, key: 60, velocity: 96, channel: 0, off: false }
+    assert x.notes == [
+        note
+        Note { start: 0.5, key: 64, velocity: 127, channel: 1, off: true, ..note }
+        Note { start: 0.5, velocity: 64, ..note }
+        Note { start: 2.0, key: 36, velocity: 1, channel: 9, ..note }
+    ]
+    assert s.left_out.is_empty() && s.tracks[0].clips.is_empty()
+}
+
+test "wheels, controllers and a sound, and the time of a message that is not read" {
+    let events = "HASDATA 1 960 QN\n<X 960 0\n/w9U\n>\nE 0 b0 01 40\nE 960 e2 00 60\nE 0 d0 10\nE 0 c0 05 00\nEm 0 b0 40 7f\nE 960 b0 7b 00"
+    let s = midi_song(midi_item("", "MIDI\n$events"))?
+    let x: view Score = s.scores[0]
+    let first = Control { at: 1.0, channel: 0, number: 1, value: 64.0 }
+    assert x.controls == [first, Control { at: 2.0, channel: 2, number: BEND, value: 4096.0 }, Control { at: 2.0, number: PRESSURE, value: 16.0, ..first }
+        Control { at: 2.0, number: PROGRAM, value: 5.0, ..first }]
+    assert x.length == 3.0 && s.left_out == ["Text, notation and system messages in MIDI items."]
+}
+
+test "items of one pool share the notes that the first of them holds" {
+    let full = midi_item("", "MIDI\nHASDATA 1 960 QN\nPOOLEDEVTS {A}\nE 0 90 3c 60\nE 960 80 3c 00\nE 0 b0 7b 00")
+    let s = midi_song("${midi_item("", "MIDIPOOL\nPOOLEDEVTS {A}")}$full${midi_item("", "MIDIPOOL\nPOOLEDEVTS {B}")}")?
+    let p = s.tracks[0].parts
+    assert p[0].score == 1 && p[1].score == 1 && s.scores[1].notes.len() == 1 && s.scores[p[2].score].notes.is_empty()
+    assert s.left_out == ["MIDI items without notes in the project itself."]
+}
+
+test "a MIDI item with a tempo of its own passes more quarter notes, and an old slip is in seconds" {
+    let s = midi_song(midi_item("SOFFS 0.5", "MIDI\nHASDATA 1 960 QN\nE 1920 b0 7b 00\nIGNTEMPO 1 180 4 4"))?
+    let p = s.tracks[0].parts[0]
+    assert p.rate == 1.5 && p.offset == 1.5
+    assert midi_song(midi_item("SOFFS 0.5", "MIDI\nHASDATA 1 960 QN\nE 1920 b0 7b 00"))?.tracks[0].parts[0].offset == 1.0
+}
+
+test "damaged events give a reason" {
+    for bad in ["E -1 90 3c 60", "E 0 9 3c 60", "E 0 90 xx 60", "E 0", "E 0 190 3c 60", "HASDATA 1 0 QN", "IGNTEMPO 1 0 4 4", "E nan 90 3c 60"] {
+        assert (try midi_song(midi_item("", "MIDI\nHASDATA 1 960 QN\n$bad"))).is_err()
+    }
+}

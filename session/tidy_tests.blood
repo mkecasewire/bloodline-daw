@@ -119,3 +119,10 @@ test "names, colours, order and groups are one step" {
     assert s.track(1) is .Some(t) && t.name == "Kick" && t.colour == 4
     assert s.undo() && [t.id for t in s.project().tracks] == [1, 3, group, 2, back]
 }
+
+test "a return that only a kept mix sends to is no spare one" {
+    let (s, back, _) = desk()
+    let mix = s.keep_mix("Wet") ?? 0
+    assert s.remove_send(1, back) && !tidy_found(s).contains("Spare")
+    assert s.delete_mix(mix) && tidy_found(s).contains("Spare $back")
+}

@@ -96,6 +96,8 @@ priv fn find_empty(p: Project, mut out: Vec<Mess>) {
     for c in p.clips { used.insert(c.track) }
     for c in p.cells { used.insert(c.track) }
     for t in p.tracks { for x in t.sends { used.insert(x.to) } }
+    // A mix that is kept can send to a return that the present one does not use.
+    for y in p.mixes { for t in y.tracks { for x in t.sends { used.insert(x.to) } } }
     // From below, because a group stands above its members and is empty once they all go.
     for k in 0..p.tracks.len() {
         let t: view Track = p.tracks[p.tracks.len() - 1 - k]
