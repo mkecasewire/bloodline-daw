@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/random.h>
@@ -683,6 +684,22 @@ void stop_main () {
 	stopping = true;
 	wake_main ();
 }
+
+struct LinuxBell : Bell {
+	sem_t signal;
+	LinuxBell () { ::sem_init (&signal, 0, 0); }
+	~LinuxBell () override { ::sem_destroy (&signal); }
+	void ring () override { ::sem_post (&signal); }
+	void wait (int milliseconds) override {
+		timespec until;
+		::clock_gettime (CLOCK_REALTIME, &until);
+		until.tv_nsec += static_cast<long> (milliseconds % 1000) * 1000000;
+		until.tv_sec += milliseconds / 1000 + until.tv_nsec / 1000000000;
+		until.tv_nsec %= 1000000000;
+		::sem_timedwait (&signal, &until);
+	}
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<LinuxBell> (); }
 
 void prepare_sound_thread () {
 #if defined(__x86_64__) || defined(_M_X64)

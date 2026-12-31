@@ -26,8 +26,10 @@ function frame(quads, texts = [], strokes = []) {
 const wave = Array.from({ length: 2000 }, (_, i) => [i / 2, 100, 1, 50])
 const after = (first, second, key = 'a') => {
   const changes = createChanges()
-  assert.equal(changes.next(first, 'a', 1000, 500, 1), null, 'The first frame is painted whole')
-  return changes.next(second, key, 1000, 500, 1)
+  assert.deepEqual(changes.next(first, ['a', 'a'], 1000, 500, 1), [null, null], 'The first frame is painted whole')
+  const [rects, above] = changes.next(second, [key, 'a'], 1000, 500, 1)
+  assert.deepEqual(above, [], 'Nothing floats above the page')
+  return rects
 }
 
 test('a moved playhead is painted where it was and where it is', () => {
@@ -92,17 +94,17 @@ test('everything is painted when the rest of the page may differ', () => {
   assert.equal(after(frame([[0, 0, 9, 9, 1, 0x4000]]), frame([[1, 0, 9, 9, 1, 0x4000]])), null, 'a shadow')
   assert.equal(after(frame([[0, 0, 9, 9]]), frame([[NaN, 0, 9, 9]])), null, 'not a number')
   const changes = createChanges()
-  changes.next(frame(wave), 'a', 1000, 500, 1)
+  changes.next(frame(wave), ['a', 'a'], 1000, 500, 1)
   changes.forget()
-  assert.equal(changes.next(frame(wave), 'a', 1000, 500, 1), null, 'a canvas that was lost')
+  assert.deepEqual(changes.next(frame(wave), ['a', 'a'], 1000, 500, 1), [null, null], 'a canvas that was lost')
 })
 
 test('a part holds only what reaches into it', () => {
   const changes = createChanges()
   const whole = frame([[0, 0, 9, 9], [50, 0, 9, 9], [500, 0, 9, 9, 1, 0x4000]], [[0, 0, 9, 9, 'a'], [50, 0, 9, 9, 'b']],
     [[STROKE_KIND.line, 0, 0, 0, 0, 9, 9, 1], [STROKE_KIND.line, 45, 5, 0, 0, 60, 5, 1]])
-  changes.next(whole, 'a', 1000, 500, 2)
-  const part = changes.inside(whole, [100, 0, 110, 10], 2)
+  changes.next(whole, ['a', 'a'], 1000, 500, 2)
+  const part = changes.inside(whole, 0, [100, 0, 110, 10], 2)
   assert.equal(part.count, 2)
   assert.deepEqual([...part.quads], [...whole.quads.slice(STRIDE.quad)])
   assert.deepEqual(part.runs.map((r) => r.text), ['b'])
@@ -110,26 +112,30 @@ test('a part holds only what reaches into it', () => {
   assert.deepEqual([...part.strokes], [...whole.strokes.slice(STRIDE.stroke)])
 })
 
-test('it says whether what floats above the page changed', () => {
+test('the page and what floats above it are compared apart', () => {
   const page = (x, menu) => {
-    const whole = frame([[x, 0, 9, 9], [100, 0, menu, 9]])
+    const whole = frame([[x, 0, 9, 9], [100, 0, menu, 9]], [[x, 0, 9, 9, 'page'], [100, 0, menu, 9, 'menu']])
     new DataView(whole.quads.buffer).setUint32(STRIDE.quad + QUAD.flags, QUAD_OVERLAY, true)
+    whole.runs[1].overlay = true
     return whole
   }
   const changes = createChanges()
-  changes.next(page(0, 9), 'a', 1000, 500, 1)
-  changes.next(page(20, 9), 'a', 1000, 500, 1)
-  assert.equal(changes.overlay, false)
-  changes.next(page(20, 12), 'a', 1000, 500, 1)
-  assert.equal(changes.overlay, true)
+  const next = (x, menu, keys = ['a', 'a']) => changes.next(page(x, menu), keys, 1000, 500, 1)
+  next(0, 9)
+  assert.deepEqual(next(20, 9), [[[0, 0, 9, 9], [20, 0, 29, 9]], []])
+  assert.deepEqual(next(20, 12), [[], [[100, 0, 112, 9]]])
+  assert.deepEqual(next(20, 12, ['a', 'b']), [[], null], 'a menu that opens leaves the page alone')
+  const whole = page(20, 12)
+  assert.deepEqual(changes.inside(whole, 1, [0, 0, 500, 9], 1).runs.map((r) => r.text), ['menu'])
+  assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
 })
 
 test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {
   const changes = createChanges()
-  const at = (y) => changes.next(frame([[10, y, 5, 5]]), 'a', 1000, 500, 1)
+  const at = (y) => changes.next(frame([[10, y, 5, 5]]), ['a', 'a'], 1000, 500, 1)
   at(0)
   at(0)
   changes.forget()
-  assert.equal(at(0), null)
-  assert.deepEqual(at(100), [[10, 0, 15, 5], [10, 100, 15, 105]])
+  assert.deepEqual(at(0), [null, null])
+  assert.deepEqual(at(100), [[[10, 0, 15, 5], [10, 100, 15, 105]], []])
 })
