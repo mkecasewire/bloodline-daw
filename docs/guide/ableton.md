@@ -151,8 +151,9 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 ## What stays behind
 
 - Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
-- The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
-  worked into the notes. It can differ a little from Live.
+- A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
+  its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
+  differ a little from Live.
 - The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.

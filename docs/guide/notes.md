@@ -235,6 +235,10 @@ ended, the notes that still wait play at once, so two chords never mix. All sett
 **1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
 
+A recording that [follows the tempo](time.md) needs no cuts. Select it alone and choose **Time › Groove…**. Between the steps it is
+stretched a little, so you hear it only after **Use groove**. **Timing** and **Chance** work as for notes, and its loudness stays. A
+second groove adds to the first one, so undo that before you try another.
+
 To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
 many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
 
