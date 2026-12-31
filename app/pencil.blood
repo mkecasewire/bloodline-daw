@@ -1,0 +1,624 @@
+/// "Draw the wave…" of one audio clip: single samples as dots, a pencil that draws them anew, and Smooth, which calculates a
+/// short piece from both sides. `web/pencil-worker.js` puts the changed samples into a copy of the recording.
+namespace app
+
+/// Samples that were changed: from which frame of the clip on, and their new values. Empty for a side that stays.
+pub struct PencilStep { first: u64, left: Vec<f32>, right: Vec<f32> }
+
+/// What the panel holds. It belongs to the window: neither saved nor undone.
+pub struct Pencil {
+    /// A drag selects a place for Smooth instead of drawing.
+    select: bool = false
+    /// Only the side under the pointer changes.
+    one_side: bool = false
+    steps: Vec<PencilStep> = []
+    undone: Vec<PencilStep> = []
+    /// The samples around the part in view: the first one, how many were asked for, both sides as they were and as they are now.
+    first: u64 = 0
+    asked: u64 = 0
+    was: [Vec<f32>; 2] = [[], []]
+    now: [Vec<f32>; 2] = [[], []]
+    /// The drag in hand: where it began, the last place, the frames it went over and the side it is on.
+    drawing: bool = false
+    from: u64 = 0
+    last: u64 = 0
+    value: f64 = 0.0
+    low: u64 = 0
+    high: u64 = 0
+    side: u64 = 0
+    /// The selected frames, without the last one.
+    chosen: Option<(u64, u64)> = .None
+    /// The part in view, in seconds of the clip, and how many times larger than full scale.
+    left: f64 = 0.0
+    span: f64 = 1.0
+    tall: f64 = 1.0
+    note: str = ""
+}
+
+/// What the panel and its menu entry ask for. Places are parts of the picture, from 0 to 1, from the left and the top.
+@derive(Copy)
+pub enum PencilMsg {
+    Open
+    Ignore
+    Select { on: bool }
+    OneSide { on: bool }
+    Press { x: f64, y: f64 }
+    Drag { x: f64, y: f64 }
+    Lift
+    Drop
+    Smooth
+    Undo
+    Redo
+    Time { closer: bool }
+    Near
+    Tall { more: bool }
+    All
+    Go { right: f64 }
+}
+
+/// Asks the host for the samples that `app_pencil_want` names.
+pub const PENCIL_WAVE: u32 = 829
+
+priv const PENCIL_TOP: f64 = 72.0
+priv const PENCIL_FOOT: f64 = 98.0
+// Pixels between two dots from which on they show, and at the closest.
+priv const DOT_GAP: f64 = 4.0
+priv const DOT_WIDEST: f64 = 24.0
+// The longest view in which a place can be selected, and in which single samples are read, in seconds.
+priv const SELECT_SPAN: f64 = 0.25
+priv const READ_SPAN: f64 = 1.0
+// What is read on both sides of the view, and how much of that Smooth needs.
+priv const READ_SIDE: f64 = 0.5
+priv const NEED_SIDE: f64 = 0.1
+/// The longest piece that Smooth calculates, in seconds.
+priv const MOST_SMOOTH: f64 = 0.02
+priv const PENCIL_STEPS: u64 = 200
+priv const PENCIL_SAMPLES: u64 = 100000
+// Seconds on both sides of the last change that Before and After play.
+priv const PENCIL_HEAR: f64 = 0.5
+
+priv fn pencil_size(m: Model) -> (f64, f64) { (std.f64.floor(std.f64.min(m.w - 24.0, 1200.0)), std.f64.floor(std.f64.min(m.h - 24.0, 520.0))) }
+
+// Where the picture is on the screen: left, top, width and height.
+priv fn pencil_box(m: Model) -> (f64, f64, f64, f64) {
+    let (w, h) = pencil_size(m)
+    (std.f64.floor((m.w - w) / 2.0) + 16.0, std.f64.floor((m.h - h) / 2.0) + PENCIL_TOP, w - 32.0, std.f64.max(20.0, h - PENCIL_TOP - PENCIL_FOOT))
+}
+
+// The rate of the recording, how many frames of it the clip plays and how many sides it has.
+priv fn pencil_sound(m: Model) -> (f64, u64, u64) {
+    let .Some(s) = m.song.sample(m.tool.sample) else { return (48000.0, 0, 1) }
+    let first = std.f64.round(m.tool.offset * s.rate).to_u64()
+    let frames = std.f64.ceil(m.tool.dur * s.rate - 1.0e-6).to_u64()
+    (s.rate, std.num.min(frames, std.u64.saturating_sub(s.frames, first)), std.num.min(2, s.channels.to_u64()))
+}
+
+// The longest view in which the pencil draws.
+priv fn pencil_reach(m: Model) -> f64 { pencil_box(m).2 / DOT_GAP / pencil_sound(m).0 }
+
+priv fn pencil_close_enough(m: Model) -> bool { m.pencil.span <= if m.pencil.select { SELECT_SPAN } else { pencil_reach(m) * 1.0001 } }
+
+priv fn on_pencil(mut m: Model, msg: PencilMsg) {
+    if msg is .Open { open_pencil(mut m); return }
+    if !(m.menu is .Pencil) || !tool_valid(m) || m.tool.applying { return }
+    let drawing = m.pencil.drawing
+    match msg {
+        .Open | .Ignore => return
+        .Select { on } => { drop_pencil(mut m); m.pencil.select = on; m.pencil.note = "" }
+        .OneSide { on } => { drop_pencil(mut m); m.pencil.one_side = on }
+        .Press { x, y } => press_pencil(mut m, x, y)
+        .Drag { x, y } => if drawing { drag_pencil(mut m, x, y) }
+        .Lift => if drawing { lift_pencil(mut m) }
+        .Drop => drop_pencil(mut m)
+        .Smooth => smooth_pencil(mut m)
+        .Undo => { drop_pencil(mut m); if m.pencil.steps.try_pop() is .Some(x) { m.pencil.undone.push(move x); redo_wave(mut m); run_pencil(mut m) } }
+        .Redo => { drop_pencil(mut m); if m.pencil.undone.try_pop() is .Some(x) { m.pencil.steps.push(move x); redo_wave(mut m); run_pencil(mut m) } }
+        .Time { closer } => zoom_pencil(mut m, 0.5, m.pencil.span * if closer { 0.5 } else { 2.0 })
+        .Near => zoom_pencil(mut m, 0.5, pencil_near(m))
+        .Tall { more } => m.pencil.tall = std.f64.clamp(m.pencil.tall * if more { 2.0 } else { 0.5 }, 0.25, 256.0)
+        .All => zoom_pencil(mut m, 0.5, m.tool.dur)
+        .Go { right } => go_pencil(mut m, right)
+    }
+    m.stale = true
+}
+
+priv fn open_pencil(mut m: Model) {
+    if m.drag.is_some() { return }
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("draw the wave"); return }
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    cancel_tool(mut m)
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let (clip, sample, offset, dur) = (c.id, c.sample, c.offset, c.dur)
+    let bpm = m.bpm()
+    let mark = c.inside(m.marker, bpm)
+    let range: Option<(f64, f64)> = if m.range is .Some(r) { .Some((c.inside(r.from, bpm), c.inside(r.to, bpm))) } else { .None }
+    m.pencil = Pencil { select: m.pencil.select, one_side: m.pencil.one_side, span: dur }
+    m.menu = .Pencil
+    m.tool = ToolPanel { menu: .Pencil, clip, sample, offset, dur, progress: 0.0, idle: true }
+    // The part around the start marker, or a selected range.
+    if range is .Some((from, to)) && from >= 0.0 && to <= dur && to > from { show_pencil(mut m, (from + to) / 2.0, 1.5 * (to - from)) }
+    else if mark > 0.0 && mark < dur { show_pencil(mut m, mark, READ_SPAN) }
+    // As tall as fits.
+    let peaks = [session.Peak { min: 0.0, max: 0.0 }]
+    let from = offset + m.pencil.left
+    let _ = m.song.peaks(sample, from, from + m.pencil.span, mut peaks)
+    let peak = std.f32.max(peaks[0].max, -peaks[0].min).to_f64()
+    while m.pencil.tall < 64.0 && peak * m.pencil.tall * 2.0 <= 0.95 { m.pencil.tall *= 2.0 }
+    want_wave(mut m)
+    m.stale = true
+}
+
+// The view
+
+priv fn pencil_near(m: Model) -> f64 { if m.pencil.select { 2.5 * MOST_SMOOTH } else { pencil_reach(m) * 0.75 } }
+
+priv fn show_pencil(mut m: Model, middle: f64, span: f64) {
+    let dur = m.tool.dur
+    let least = std.f64.min(dur, pencil_box(m).2 / DOT_WIDEST / pencil_sound(m).0)
+    m.pencil.span = std.f64.clamp(span, least, dur)
+    m.pencil.left = std.f64.clamp(middle - m.pencil.span / 2.0, 0.0, dur - m.pencil.span)
+    want_wave(mut m)
+}
+
+// Zooms around a place from the left, `at` from 0 to 1.
+priv fn zoom_pencil(mut m: Model, at: f64, span: f64) {
+    drop_pencil(mut m)
+    let place = m.pencil.left + at * m.pencil.span
+    show_pencil(mut m, place, span)
+    m.pencil.left = std.f64.clamp(place - at * m.pencil.span, 0.0, m.tool.dur - m.pencil.span)
+    want_wave(mut m)
+}
+
+priv fn go_pencil(mut m: Model, right: f64) {
+    drop_pencil(mut m)
+    m.pencil.left = std.f64.clamp(m.pencil.left + right * m.pencil.span, 0.0, m.tool.dur - m.pencil.span)
+    want_wave(mut m)
+}
+
+/// The wheel moves through time. Ctrl or Cmd zooms, with Alt too the height.
+pub fn Model.wheel_pencil(mut m: Model, x: f64, dx: f64, dy: f64, mods: u32) -> bool {
+    if !tool_valid(m) || m.pencil.drawing { return true }
+    let (left, _, w, _) = pencil_box(m)
+    let turn = std.f64.clamp(dy, -400.0, 400.0)
+    if mods & 4 != 0 { m.pencil.tall = std.f64.clamp(m.pencil.tall * std.f64.pow(1.002, -turn), 0.25, 256.0) }
+    else if mods & 9 != 0 { let span = m.pencil.span * std.f64.pow(1.002, turn); zoom_pencil(mut m, std.f64.clamp((x - left) / w, 0.0, 1.0), span) }
+    else { go_pencil(mut m, std.f64.clamp(if dx == 0.0 { dy } else { dx }, -2000.0, 2000.0) / w) }
+    m.stale = true
+    true
+}
+
+// The samples
+
+// The frames within so many seconds of the view: the first one and the one after the last.
+priv fn pencil_part(m: Model, side: f64) -> (u64, u64) {
+    let (rate, frames, _) = pencil_sound(m)
+    let p = m.pencil
+    let to = std.f64.ceil((p.left + p.span + side) * rate).to_u64()
+    (std.f64.floor(std.f64.max(0.0, p.left - side) * rate).to_u64(), std.num.min(frames, to))
+}
+
+priv fn holds_wave(p: Pencil) -> bool { p.asked > 0 && p.now[0].len() == p.asked }
+
+// Asks for the samples around the view, unless they are there or on the way.
+priv fn want_wave(mut m: Model) {
+    if m.pencil.span > READ_SPAN { return }
+    let (from, to) = pencil_part(m, NEED_SIDE)
+    if to <= from || m.pencil.asked > 0 && m.pencil.first <= from && to <= m.pencil.first + m.pencil.asked { return }
+    let (from, to) = pencil_part(m, READ_SIDE)
+    m.pencil.first = from
+    m.pencil.asked = to - from
+    m.pencil.was = [[], []]
+    m.pencil.now = [[], []]
+    m.ask(PENCIL_WAVE, 0.0)
+}
+
+/// Which samples the panel "Draw the wave…" needs: the recording, its first frame and how many. Nothing if it needs none.
+/// Returns the length and writes it only if it fits.
+@export("app_pencil_want")
+pub fn app_pencil_want(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(pencil_want(s.model), mut out)
+}
+
+priv fn pencil_want(m: Model) -> Vec<f64> {
+    let p = m.pencil
+    let .Some(s) = m.song.sample(m.tool.sample) else { return [] }
+    if !(m.menu is .Pencil) || !tool_valid(m) || p.asked == 0 || holds_wave(p) { return [] }
+    [s.id.to_f64(), std.f64.round(m.tool.offset * s.rate) + p.first.to_f64(), p.asked.to_f64()]
+}
+
+/// Takes the samples that `app_pencil_want` named, with an empty right side for mono. False, changing nothing, for any others.
+@export("app_pencil_wave")
+pub fn app_pencil_wave(handle: u64, sample: u32, first: f64, left: [f32], right: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_pencil_wave(mut s.model, sample, first, left, right)
+}
+
+priv fn take_pencil_wave(mut m: Model, sample: u32, first: f64, left: [f32], right: [f32]) -> bool {
+    let want = pencil_want(m)
+    if want.is_empty() || want[0] != sample.to_f64() || want[1] != first || want[2] != left.len().to_f64() { return false }
+    if right.len() != if pencil_sound(m).2 == 2 { left.len() } else { 0 } { return false }
+    m.pencil.was = [[if v.is_finite() { v } else { 0.0 } for v in left], [if v.is_finite() { v } else { 0.0 } for v in right]]
+    redo_wave(mut m)
+    m.stale = true
+    true
+}
+
+// Puts all steps into the samples as they were.
+priv fn redo_wave(mut m: Model) {
+    let now = m.pencil.was.clone()
+    let (first, end) = (m.pencil.first, m.pencil.first + now[0].len())
+    for s in m.pencil.steps {
+        for side in 0..2u64 {
+            let new = if side == 0 { s.left.view_of() } else { s.right.view_of() }
+            for i in std.num.max(first, s.first)..std.num.min(end, s.first + new.len()) { now[side][i - first] = new[i - s.first] }
+        }
+    }
+    m.pencil.now = move now
+}
+
+// Drawing with the pointer
+
+// The frame nearest to a place in the picture, and its value on the side that is drawn on.
+priv fn pencil_place(m: Model, x: f64, y: f64, side: u64) -> (u64, f64) {
+    let (rate, frames, sides) = pencil_sound(m)
+    let p = m.pencil
+    let at = std.f64.round((p.left + std.f64.clamp(x, 0.0, 1.0) * p.span) * rate).to_u64()
+    let down = std.f64.clamp(y * sides.to_f64() - side.to_f64(), 0.0, 1.0)
+    (std.num.min(at, std.u64.saturating_sub(frames, 1)), (1.0 - 2.0 * down) / p.tall)
+}
+
+priv fn press_pencil(mut m: Model, x: f64, y: f64) {
+    drop_pencil(mut m)
+    m.pencil.note = ""
+    // Too far away, a click goes there.
+    if !pencil_close_enough(m) {
+        let place = m.pencil.left + std.f64.clamp(x, 0.0, 1.0) * m.pencil.span
+        let span = pencil_near(m)
+        show_pencil(mut m, place, span)
+        return
+    }
+    if !holds_wave(m.pencil) { return }
+    let count: u64 = 0
+    for s in m.pencil.steps { count += s.left.len() + s.right.len() }
+    if m.pencil.steps.len() >= PENCIL_STEPS || count >= PENCIL_SAMPLES {
+        m.pencil.note = "Apply these changes first. There is no room for more at once."
+        return
+    }
+    let sides = pencil_sound(m).2
+    let side = std.num.min(sides - 1, (std.f64.clamp(y, 0.0, 1.0) * sides.to_f64()).to_u64())
+    let at = pencil_place(m, x, y, side)
+    m.pencil.drawing = true
+    m.pencil.side = side
+    m.pencil.from = at.0
+    m.pencil.last = at.0
+    m.pencil.value = at.1
+    m.pencil.low = at.0
+    m.pencil.high = at.0
+    if m.pencil.select { m.pencil.chosen = .None } else { draw_pencil(mut m, at) }
+}
+
+priv fn drag_pencil(mut m: Model, x: f64, y: f64) {
+    let at = pencil_place(m, x, y, m.pencil.side)
+    if !m.pencil.select { draw_pencil(mut m, at); return }
+    let (rate, frames, _) = pencil_sound(m)
+    let (from, most) = (m.pencil.from, std.f64.floor(MOST_SMOOTH * rate).to_u64())
+    let (low, high) = (std.num.min(from, at.0), std.num.max(from, at.0))
+    m.pencil.note = if high - low >= most { "Smooth takes up to 20 ms at once." } else { "" }
+    if high - low >= most { if at.0 < from { low = high + 1 - most } else { high = low + most - 1 } }
+    m.pencil.chosen = .Some((low, std.num.min(frames, high + 1)))
+}
+
+// A straight line of samples from the last place to this one.
+priv fn draw_pencil(mut m: Model, at: (u64, f64)) {
+    let old = (m.pencil.last, m.pencil.value)
+    let first = m.pencil.first
+    let (low, high) = (std.num.min(old.0, at.0), std.num.max(old.0, at.0))
+    for i in low..=high {
+        let value = if old.0 == at.0 { at.1 } else { old.1 + (at.1 - old.1) * (i.to_f64() - old.0.to_f64()) / (at.0.to_f64() - old.0.to_f64()) }
+        for side in 0..2u64 {
+            if m.pencil.one_side && side != m.pencil.side || i < first || i - first >= m.pencil.now[side].len() { continue }
+            m.pencil.now[side][i - first] = value.to_f32()
+        }
+    }
+    m.pencil.low = std.num.min(m.pencil.low, low)
+    m.pencil.high = std.num.max(m.pencil.high, high)
+    m.pencil.last = at.0
+    m.pencil.value = at.1
+}
+
+priv fn lift_pencil(mut m: Model) {
+    m.pencil.drawing = false
+    if m.pencil.select { return }
+    keep_pencil(mut m, m.pencil.low, m.pencil.high + 1)
+}
+
+// Gives up the drag in hand.
+priv fn drop_pencil(mut m: Model) {
+    if !m.pencil.drawing { return }
+    m.pencil.drawing = false
+    if !m.pencil.select { redo_wave(mut m) }
+}
+
+priv fn smooth_pencil(mut m: Model) {
+    let .Some((from, to)) = m.pencil.chosen else { return }
+    let first = m.pencil.first
+    let end = first + m.pencil.now[0].len()
+    if !m.pencil.select || !holds_wave(m.pencil) || from < first || to > end { return }
+    let done = false
+    for side in 0..2u64 {
+        if m.pencil.one_side && side != m.pencil.side || m.pencil.now[side].is_empty() { continue }
+        done = edits.smooth(mut m.pencil.now[side], from - first, to - first) || done
+    }
+    if done { keep_pencil(mut m, from, to) } else { m.pencil.note = "There is nothing beside this place to go by." }
+}
+
+// Makes a step of what now differs in these frames.
+priv fn keep_pencil(mut m: Model, from: u64, to: u64) {
+    let at = m.pencil.first
+    let new: [Vec<f32>; 2] = [[], []]
+    for side in 0..2u64 {
+        if m.pencil.one_side && side != m.pencil.side || m.pencil.now[side].is_empty() { continue }
+        new[side] = m.pencil.now[side][from - at..to - at].to_vec()
+    }
+    m.pencil.steps.push(PencilStep { first: from, left: new[0].clone(), right: new[1].clone() })
+    m.pencil.undone = []
+    run_pencil(mut m)
+}
+
+priv fn run_pencil(mut m: Model) {
+    m.pencil.note = ""
+    let steps = m.pencil.steps.view_of()
+    if steps.is_empty() { rest_paint(mut m); return }
+    let rate = pencil_sound(m).0
+    let list: Vec<str> = []
+    for s in steps {
+        for (side, new) in [(0u32, s.left.view_of()), (1, s.right.view_of())] {
+            if !new.is_empty() { list.push("{\"side\":$side,\"first\":${s.first},\"samples\":[${std.text.join(["$x" for x in new], ",")}]}") }
+        }
+    }
+    let last = steps[steps.len() - 1]
+    let (from, to) = (last.first.to_f64() / rate, (last.first + std.num.max(last.left.len(), last.right.len())).to_f64() / rate)
+    let hear = "[${std.f64.max(0.0, from - PENCIL_HEAR)},${std.f64.min(m.tool.dur, to + PENCIL_HEAR)}]"
+    let settings = "{\"name\":\"Wave drawn\",\"hear\":$hear,\"steps\":[${std.text.join(list, ",")}]}"
+    // The panel stays open, so starting the work must not count as closing it.
+    m.tool.clip = 0
+    start_tool(mut m, .Pencil, "pencil", settings)
+}
+
+// Drawing the panel
+
+priv fn pencil_ask(msg: PencilMsg) -> Msg { .Pencil { msg } }
+
+priv fn pencil_button(mut v: ui.View<Msg>, name: str, label: str, w: f64, on: bool, msg: PencilMsg) {
+    v.stack(name, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
+        let look: Look = if on { .Plain } else { .Off }
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, pencil_ask(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+        v.text_box("text", label, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+priv fn pencil_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: PencilMsg) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        button(mut v, "choice", label, if on { .On } else { .Plain }, w, 22.0, true, pencil_ask(msg))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+priv fn pencil_hint(m: Model) -> str {
+    let p = m.pencil
+    if !p.note.is_empty() { return p.note.clone() }
+    if m.tool.applying { return "Applying…" }
+    if !pencil_close_enough(m) {
+        let most = if p.select { SELECT_SPAN } else { pencil_reach(m) }
+        let what = if p.select { "select a place for Smooth" } else { "draw single samples" }
+        return "To $what, see ${short_number(1000.0 * most, if most < 0.01 { 1 } else { 0 })} ms or less. Click on the fault to go there."
+    }
+    if !holds_wave(p) { return "Reading the samples…" }
+    if !m.tool.request.is_empty() {
+        if m.tool.progress < 0.0 { return "This did not work. Undo the last change, or try again." }
+        if m.tool.progress < 1.0 { return "Working… ${(m.tool.progress * 100.0).to_u32()}%" }
+        if m.has_link([m.tool.clip]) { return "${counted(p.steps.len(), "change")}. Apply changes only this clip and makes it independent of its linked copies." }
+        return "${counted(p.steps.len(), "change")}. Before and After play half a second around the last one. Go on, or Apply."
+    }
+    if !p.select { return "Drag to draw the samples anew. Ctrl and the wheel zoom in time, Alt and the wheel in height." }
+    if p.chosen.is_some() { "Smooth calculates this place from the wave on both sides." } else { "Drag over the click, up to 20 ms, then press Smooth." }
+}
+
+priv fn pencil_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let p = m.pencil
+    let (w, h) = pencil_size(m)
+    let (_, _, pw, ph) = pencil_box(m)
+    let working = !m.tool.request.is_empty()
+    let done = m.tool.progress
+    let free = !m.tool.applying
+    let ready = working && done == 1.0 && free
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Clicks inside the panel, even on a disabled button, must not dismiss it.
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(pencil_ask(.Ignore))
+            v.decorative()
+            let ctrl = ui.Mods { cmd: true }
+            v.key(.Char { ch: 'z' }, ctrl, pencil_ask(.Undo))
+            v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, pencil_ask(.Redo))
+            v.key(.Char { ch: 'y' }, ctrl, pencil_ask(.Redo))
+            // Painted text and marks belong to a box of their own, rectangles before texts.
+            v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
+                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
+                pencil_times(mut v, p, pw, ph)
+                write(mut v, "Draw the wave", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
+                write(mut v, pencil_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, ui.Font.sized(12.0, 0))
+            }
+            placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
+                group(mut v, "draw") { mut v =>
+                    pencil_choice(mut v, "pencil", "Pencil", 52.0, !p.select, .Select { on: false })
+                    pencil_choice(mut v, "select", "Select", 52.0, p.select, .Select { on: true })
+                }
+                if p.select { pencil_button(mut v, "Smooth", "Smooth", 58.0, p.chosen.is_some() && holds_wave(p) && free, .Smooth) }
+                if pencil_sound(m).2 == 2 { group(mut v, "sides") { mut v =>
+                    pencil_choice(mut v, "both", "Both sides", 72.0, !p.one_side, .OneSide { on: false })
+                    pencil_choice(mut v, "one", "One side", 64.0, p.one_side, .OneSide { on: true })
+                } }
+                v.space()
+                v.row("steps", ui.Box { w: .Hug, h: px(24.0), gap: 4.0 }) { mut v =>
+                    pencil_button(mut v, "Undo change", "Undo", 44.0, !p.steps.is_empty() && free, .Undo)
+                    pencil_button(mut v, "Redo change", "Redo", 44.0, !p.undone.is_empty() && free, .Redo)
+                }
+                v.row("zoom", ui.Box { w: .Hug, h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+                    let dim = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
+                    v.text_box("time", "Time", px(30.0), px(16.0), dim)
+                    pencil_button(mut v, "See more time", "\u{2212}", 24.0, p.span < m.tool.dur, .Time { closer: false })
+                    pencil_button(mut v, "See time closer", "+", 24.0, true, .Time { closer: true })
+                    pencil_button(mut v, "See single samples", "Samples", 58.0, p.span > pencil_reach(m) * 0.7501, .Near)
+                    pencil_button(mut v, "See the whole clip", "All", 34.0, p.span < m.tool.dur, .All)
+                    v.text_box("height", "Height", px(40.0), px(16.0), dim)
+                    pencil_button(mut v, "Lower wave", "\u{2212}", 24.0, p.tall > 0.25, .Tall { more: false })
+                    pencil_button(mut v, "Higher wave", "+", 24.0, p.tall < 256.0, .Tall { more: true })
+                }
+            } }
+            placed(mut v, "picture", 16.0, PENCIL_TOP) { mut v => v.stack("picture", ui.Box { w: px(pw), h: px(ph) }) { mut v =>
+                paint_pencil(mut v, m, pw, ph)
+                let clear = invisible(mut v)
+                v.button_box("press", "Wave of the clip", .Fill, .Fill, clear, pencil_ask(.Ignore))
+                v.describe(0, pencil_hint(m))
+                for (key, right) in [(ui.KeyIn.Left, -0.2f64), (.Right, 0.2)] { v.on_key(key, ui.Mods {}, pencil_ask(.Go { right })) }
+                for (key, more) in [(ui.KeyIn.Up, true), (.Down, false)] { v.on_key(key, ui.Mods {}, pencil_ask(.Tall { more })) }
+                let drawing = p.drawing
+                v.on_input(|move e| {
+                    let (x, y) = ((e.x / std.f32.max(1.0, e.rect.w)).to_f64(), (e.y / std.f32.max(1.0, e.rect.h)).to_f64())
+                    match e.kind {
+                        .Down { button: .Left, .. } => .Send(pencil_ask(.Press { x, y }))
+                        .Move if drawing => .Send(pencil_ask(.Drag { x, y }))
+                        .Up { .. } if drawing => .Send(pencil_ask(.Lift))
+                        .Cancel if drawing => .Send(pencil_ask(.Drop))
+                        _ => .Pass
+                    }
+                })
+            } }
+            placed(mut v, "controls", 16.0, h - 40.0) { mut v => v.row("controls", ui.Box { w: px(w - 32.0), h: px(26.0), gap: 6.0 }) { mut v =>
+                tool_button(mut v, "Before", ready, .Before)
+                tool_button(mut v, "After", ready, .After)
+                button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 26.0, false, Msg.Tool { action: .Removed })
+                if !ready { v.describe(ui.DISABLED, "") }
+                tool_button(mut v, "Stop", working && done >= 0.0 && free, .Stop)
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 68.0, 26.0, false, Msg.Escape)
+                if working && done < 0.0 { tool_button(mut v, "Retry", true, .Retry) }
+                else {
+                    button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 68.0, 26.0, false, Msg.Tool { action: .Apply })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            } }
+        }
+    }
+}
+
+priv fn paint_pencil(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    let p = m.pencil
+    let (rate, _, sides) = pencil_sound(m)
+    let tall = h / sides.to_f64()
+    block(mut v, 0.0, 0.0, w, h, rgb(FIELD))
+    if p.chosen is .Some((from, to)) && p.select {
+        // From between the first sample and the one before to between the last and the next.
+        let a = std.f64.clamp(((from.to_f64() - 0.5) / rate - p.left) / p.span * w, 0.0, w)
+        let b = std.f64.clamp(((to.to_f64() - 0.5) / rate - p.left) / p.span * w, 0.0, w)
+        for side in 0..sides { if !p.one_side || side == p.side { block(mut v, a, side.to_f64() * tall, std.f64.max(1.0, b - a), tall, ui.Color.mix_srgb(rgb(FIELD), rgb(ON), 0.35)) } }
+    }
+    let peaks: Vec<session.Peak> = Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+    let near = p.span <= READ_SPAN && holds_wave(p)
+    if !near { let _ = m.song.peaks(m.tool.sample, m.tool.offset + p.left, m.tool.offset + p.left + p.span, mut peaks) }
+    for side in 0..sides {
+        let mid = (side.to_f64() + 0.5) * tall
+        let half = tall / 2.0 - 1.0
+        block(mut v, 0.0, std.f64.floor(mid), w, 1.0, rgb(BUTTON_EDGE))
+        if side > 0 { block(mut v, 0.0, side.to_f64() * tall, w, 1.0, rgb(RULE)) }
+        if !near { paint_wave_columns(mut v, peaks, mid, half, p.tall, rgb(TEXT)); continue }
+        if !p.steps.is_empty() || p.drawing {
+            wave_columns(p.was[side], p, rate, mut peaks)
+            paint_wave_columns(mut v, peaks, mid, half, p.tall, rgb(BUTTON_EDGE))
+        }
+        wave_columns(p.now[side], p, rate, mut peaks)
+        paint_wave_columns(mut v, peaks, mid, half, p.tall, rgb(TEXT))
+        let gap = w / p.span / rate
+        if gap < DOT_GAP { continue }
+        let size = if gap < 7.0 { 3.0 } else { 5.0 }
+        let (from, to) = pencil_part(m, 0.0)
+        for i in std.num.max(from, p.first)..std.num.min(to, p.first + p.now[side].len()) {
+            let x = (i.to_f64() / rate - p.left) * w / p.span
+            let y = mid - std.f64.clamp(p.now[side][i - p.first].to_f64() * p.tall, -1.0, 1.0) * half
+            let fresh = p.now[side][i - p.first] != p.was[side][i - p.first]
+            if x >= 0.0 && x <= w { block(mut v, std.f64.round(x - size / 2.0), std.f64.round(y - size / 2.0), size, size, rgb(if fresh { ON } else { TEXT })) }
+        }
+    }
+}
+
+// The lowest and highest place of the line through the samples in each column of the picture.
+priv fn wave_columns(data: [f32], p: Pencil, rate: f64, mut out: [session.Peak]) {
+    let step = p.span * rate / out.len().to_f64()
+    let begin = p.left * rate - p.first.to_f64()
+    let last = data.len().to_f64() - 1.0
+    for k in 0..out.len() {
+        let a = std.f64.clamp(begin + k.to_f64() * step, 0.0, last)
+        let b = std.f64.clamp(begin + (k + 1).to_f64() * step, 0.0, last)
+        let (x, y) = (pencil_line_at(data, a), pencil_line_at(data, b))
+        let (low, high) = (std.f32.min(x, y), std.f32.max(x, y))
+        for i in std.f64.ceil(a).to_u64()..=std.f64.floor(b).to_u64() { low = std.f32.min(low, data[i]); high = std.f32.max(high, data[i]) }
+        out[k] = session.Peak { min: low, max: high }
+    }
+}
+
+priv fn pencil_line_at(data: [f32], at: f64) -> f32 {
+    let i = std.f64.floor(at).to_u64()
+    let part = (at - i.to_f64()).to_f32()
+    if i + 1 < data.len() { data[i] + (data[i + 1] - data[i]) * part } else { data[i] }
+}
+
+// Neighbouring columns of the same height become one rectangle.
+priv fn paint_wave_columns(mut v: ui.View<Msg>, peaks: [session.Peak], mid: f64, half: f64, tall: f64, ink: ui.Color) {
+    let start: u64 = 0
+    let old = (0.0f64, 0.0f64)
+    for i in 0..=peaks.len() {
+        let next = old
+        if i < peaks.len() {
+            let top = std.f64.round(mid - std.f64.clamp(peaks[i].max.to_f64() * tall, -1.0, 1.0) * half - 0.75)
+            next = (top, std.f64.max(top + 1.5, std.f64.round(mid - std.f64.clamp(peaks[i].min.to_f64() * tall, -1.0, 1.0) * half + 0.75)))
+            if i == 0 { old = next }
+            if next == old { continue }
+        }
+        block(mut v, start.to_f64(), old.0, (i - start).to_f64(), old.1 - old.0, ink)
+        start = i
+        old = next
+    }
+}
+
+// Milliseconds or seconds below the picture, first the marks, then the texts beside them.
+priv fn pencil_times(mut v: ui.View<Msg>, p: Pencil, w: f64, h: f64) {
+    let step: f64 = 0.0001
+    let turn: u64 = 0
+    // 0.1, 0.2, 0.5, 1 ms and so on, at least 90 pixels apart.
+    while step / p.span * w < 90.0 && turn < 30 { step *= if turn % 3 == 1 { 2.5 } else { 2.0 }; turn += 1 }
+    let decimals: u64 = if step < 0.00099 { 4 } else if step < 0.0099 { 3 } else if step < 0.099 { 2 } else if step < 0.99 { 1 } else { 0 }
+    for texts in [false, true] {
+        let k = std.f64.ceil(p.left / step)
+        while k * step <= p.left + p.span {
+            let x = 16.0 + (k * step - p.left) / p.span * w
+            if !texts { block(mut v, std.f64.round(x), PENCIL_TOP + h, 1.0, 4.0, rgb(BUTTON_EDGE)) }
+            else if x + 64.0 < 16.0 + w { write(mut v, "${std.text.fmt_f64_fixed(k * step, decimals)} s", x + 3.0, PENCIL_TOP + h + 3.0, 62.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
+            k += 1.0
+        }
+    }
+}

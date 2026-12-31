@@ -76,9 +76,12 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 
 - Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Alt+Shift+.** and **Alt+Shift+,** go to the next and the previous cut. **W** shows the whole film, and then every cut is looked for.
+- To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
 - **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
+  Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
@@ -439,6 +442,13 @@ The mix comes along too:
 - Groups, returns and the sends to them, and changes of tempo that slide.
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
+
+Recordings come in where they are heard, also from clips inside clips, as Bitwig Studio saves them:
+
+- A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
+- Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
+  four times as fast or as slow as it was made keeps its own speed.
+- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
