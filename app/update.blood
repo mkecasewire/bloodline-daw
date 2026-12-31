@@ -275,6 +275,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .CellRoll { msg: asked } => if m.drag.is_none() && m.open_cursor_notes() { cmds = m.on_notes(asked, move cmds) }
+        .CellSound { tool } => if m.drag.is_none() { m.cell_sound(tool) }
         .StepNotes { msg: asked } => {
             m.step_grid.on = false
             m.on_step_notes(asked, mut cmds)

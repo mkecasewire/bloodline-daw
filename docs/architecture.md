@@ -210,7 +210,8 @@ other values are 0, with `speed` 1. Track, row and cell ids share one id space. 
 `dur` is in beats if `in_beats` is 1, for notes and for audio that follows the tempo, and otherwise in seconds. `speed` is that of
 a clip. `once` is 0 to repeat, 1 to end, and 2 to repeat a sample that was made to go on from its end to its beginning, which
 then gets no fades at its cuts. `from` says where the window begins in the recording or the notes as they are stored. It only
-serves to tell a new window from the same one in another sample.
+serves to tell a new window from the same one in another sample. A recording that a tool made from the window, equally long,
+keeps the `from` of the old one, wherever it begins itself (`Sample.stands`, neither saved nor undone).
 A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
@@ -1428,9 +1429,11 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another window or length plays the old one to the end of its round,
   or of its notes, and the new one from there: `Launcher.renews`, `Launcher.go_round`. The old notes stand after those of all cells in the
-  new grid until then (`Grid.past`). Of several changes in one round the last one holds. A cell with another recording starts again at
-  the swap, unless either is a sound that plugins made and both are equally long. One that is gone
+  new grid until then (`Grid.past`). Of several changes in one round the last one holds. One that is gone
   gives way to the song, and one that waits and is gone is dropped.
+- A cell whose recording is replaced by another one of the same length goes on in it at the same place, with a fade of 3 ms, and so does
+  Undo. The plan says that it is the same window by the same `from`. A recording of another length holds from the next round.
+  The plan can come before the recording. Until all of it is there the cell plays its old one, also in the next round (`Grid.held`).
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, or several of them as `all` of one `launches`
 message, which reach the engine before the same block. It repeats code 2 by itself, and answers
@@ -1596,9 +1599,9 @@ app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was d
 app_import_cancel(h, id: u32) -> bool
 app_steps_add(h, steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> bool    add a Drum machine note clip
 app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
-app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words and 2 for each point of the level line, 0 for a missing clip
+app_clip_source(h, clip: u32, mut out: [f64]) -> u32     for a clip of the song or of a cell: 6 words and 2 for each point of the level line, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
-app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
+app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song. All three take the clip of a cell too
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_beats(h, clip: u32, progress: f64, data: [f64]) -> bool     the search for beats: 0 to 1, −1 on failure, at 1 with what `beats_finish` wrote; false when nobody waits for it
@@ -2204,6 +2207,8 @@ arrangement, by its button or the G key, and closes the mixer.
   `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
 - A change of tempo is refused if a cell would be too short at it, or would have to play more than four times as fast or slow.
+- The tools for the sound of a clip work on a cell too (`app/cell_sound.blood`). `Model.tool_clip` says which clip an open tool is for, and
+  `Session.lined` and `replace_audio` take the id of either.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
   beats start at 0 and its playhead is that of the cell.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and

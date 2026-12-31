@@ -598,6 +598,8 @@ pub enum Msg {
     Roll { msg: RollMsg }
     /// The same for the notes of the cell under the launcher's cursor, which it opens first.
     CellRoll { msg: RollMsg }
+    /// For the sound of that cell; see `cell_sound`.
+    CellSound { tool: CellSound }
     /// For step-by-step note entry; see `on_step_notes`.
     StepNotes { msg: StepNoteMsg }
     /// For a drum clip shown as steps; see `on_step_grid`.
@@ -837,6 +839,8 @@ pub struct Model {
     pub clashes: Clashes = Clashes {}
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
+    /// The clip of the cell whose tool panel is open, or 0; see `tool_clip`.
+    pub tool_cell: u32 = 0
     pub tool_parts: ToolParts = ToolParts {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub beating: Beating = Beating {}
