@@ -6,10 +6,10 @@ priv fn note_rectangles(every: f64, long: f64) -> u64 {
     let track = r.m.song.add_track("Keys") ?? 0
     r.m.zoom = 1.0
     r.redraw()
-    let clip = r.m.song.add_note_clip(track, "Fast", 0.0, 300.0 * every, []) ?? 0
+    let clip = r.m.song.add_note_clip(track, "Fast", 0.0, 300.0 * every + 2.0, []) ?? 0
     r.redraw()
     let without = r.s.shell.core.fb.quads.len()
-    // The first pixel of a clip is its border.
+    // The first and the last pixel of a clip are its border.
     let xs = [notes.Note { start: 1.0 + i.to_f64() * every, length: long, pitch: 60 } for i in 0..300u64]
     assert r.m.song.set_clip_notes(clip, xs)
     r.redraw()
