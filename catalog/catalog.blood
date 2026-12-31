@@ -188,14 +188,16 @@ pub const VECTOR: u32 = 128
 pub const PIANOFORTE: u32 = 129
 /// Junebug of Synthin by binpas; see `synthin.blood`. The numbers 137 to 141 are kept for its other synths.
 pub const JUNEBUG: u32 = 136
+/// Juniper of Synthin; see `juniper.blood`.
+pub const JUNIPER: u32 = 138
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 29] = [
+pub const INSTRUMENTS: [u32; 30] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, DRIP, SIX,
-    KICK, VECTOR, PIANOFORTE, JUNEBUG,
+    KICK, VECTOR, PIANOFORTE, JUNEBUG, JUNIPER,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -329,6 +331,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUM_SYNTH => .Some("Drum synth")
         CHIP => .Some("Chip")
         JUNEBUG => .Some("Junebug")
+        JUNIPER => .Some("Juniper")
         _ => .None
     }
 }

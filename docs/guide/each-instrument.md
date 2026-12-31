@@ -206,6 +206,20 @@ Choose **Junebug** and hold a chord. Step through its 64 sounds with **Next**: s
 Junebug comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too, also without
 the internet.
 
+## Juniper
+
+Choose **Juniper** and hold a chord. Step through its 16 sounds with **Next**: pads, brass, strings, bells, basses and arpeggios.
+
+- It holds two whole sounds, the upper and the lower one, with the same settings each. **Keyboard** plays the upper one alone, **Both** on every
+  key, or each on its own side of **Split at**.
+- **Balance** sets how loud the two are beside each other.
+- **Mix** goes from the first wave to the second. **Sync** and **Cross modulation** make sharp and metallic sounds of the two.
+- **Arpeggio** plays the keys you hold one after the other. With a split keyboard it takes only the lower side.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Juniper comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,

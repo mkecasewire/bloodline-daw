@@ -1,0 +1,199 @@
+/// One sound of all eight keys: two oscillators, a high-pass, a four-pole low-pass and two envelopes.
+/// Lane `i` of every vector belongs to key `i`.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace juniper
+
+/// What moves a sound during the next tick, lane by lane.
+@derive(Copy) struct Aim {
+    pitch: [f32; 8] = [0.0; 8]
+    /// Semitones that a finger or the wheel adds to the depth of the LFO.
+    sway: [f32; 8] = [0.0; 8]
+    /// Octaves that the filter opens beyond its slider.
+    bright: [f32; 8] = [0.0; 8]
+    gain: [f32; 8] = [0.0; 8]
+    /// How far the times of the envelopes shrink toward the high keys, when they follow the keyboard.
+    quick: [f32; 8] = [1.0; 8]
+    gate: [bool; 8] = [false; 8]
+}
+
+@derive(Copy) struct Layer {
+    priv phase1: simd<f32, 8>, priv phase2: simd<f32, 8>, priv last2: simd<f32, 8>
+    priv step1: synthkit.Ramp, priv step2: synthkit.Ramp, priv high: synthkit.Ramp, priv low: synthkit.Ramp, priv gain: synthkit.Ramp, priv width: synthkit.Ramp
+    priv mix1: synthkit.Ramp, priv mix2: synthkit.Ramp, priv cross: synthkit.Ramp, priv back: synthkit.Ramp, priv two: synthkit.Ramp
+    priv thin: simd<f32, 8>, priv pole: [simd<f32, 8>; 4]
+    env1: synthkit.Env = synthkit.Env {}, env2: synthkit.Env = synthkit.Env {}
+    priv lfo_phase: f32 = 0.0, priv lfo_random: f32 = 0.0, lfo: f32 = 0.0
+    /// Seconds since each key went down: the LFO comes in late.
+    priv since: [f32; 8] = [0.0; 8]
+}
+fn Layer.new() -> Layer {
+    let z = synthkit.all8(0.0)
+    let r = synthkit.Ramp.new(0.0)
+    // Free oscillators never start together.
+    let phase1 = std.simd.f32x8.from_array([0.03, 0.41, 0.77, 0.19, 0.58, 0.93, 0.31, 0.66])
+    let phase2 = std.simd.f32x8.from_array([0.52, 0.12, 0.35, 0.88, 0.07, 0.64, 0.81, 0.26])
+    Layer { phase1, phase2, last2: z, step1: synthkit.Ramp.new(0.001), step2: synthkit.Ramp.new(0.001), high: synthkit.Ramp.new(0.001), low: synthkit.Ramp.new(0.1), gain: r, width: synthkit.Ramp.new(0.5), mix1: r, mix2: r, cross: r, back: r, two: r, thin: z, pole: [z; 4] }
+}
+fn Layer.strike(mut y: Layer, lane: u64) { y.env1.rising[lane] = true; y.env2.rising[lane] = true; y.since[lane] = 0.0 }
+/// Ends a lane at once.
+fn Layer.quench(mut y: Layer, lane: u64) { y.env1.level[lane] = 0.0; y.env2.level[lane] = 0.0 }
+fn Layer.alive(y: Layer, lane: u64) -> bool { y.env2.level[lane] > 0.00008 }
+
+fn Layer.sway(mut y: Layer, p: [f32], mut seed: u32, dt: f32) {
+    y.lfo_phase += p[LFO_RATE] * dt
+    if y.lfo_phase >= 1.0 {
+        y.lfo_phase = y.lfo_phase.fract()
+        seed = synthkit.random(seed)
+        y.lfo_random = (seed >> 8).to_f32() / 8388608.0 - 1.0
+    }
+    y.lfo = match p[LFO_WAVE].to_u64() {
+        0 => (y.lfo_phase * std.f32.TAU).sin()
+        1 => 1.0 - 2.0 * y.lfo_phase
+        2 => if y.lfo_phase < 0.5 { 1.0 } else { -1.0 }
+        _ => y.lfo_random
+    }
+}
+
+/// Moves the envelopes and aims every ramp. `p` holds the controls of this sound in their units.
+fn Layer.aim(mut y: Layer, p: [f32], a: Aim, rate: f32) {
+    let fine = rate * 2.0
+    let dt = synthkit.TICK.to_f32() / rate
+    y.env1.step(p[A1], p[D1], p[S1], p[R1], a.quick, p[KEY_1] > 0.5, a.gate, dt)
+    y.env2.step(p[A2], p[D2], p[S2], p[R2], a.quick, p[KEY_2] > 0.5, a.gate, dt)
+    let step1: [f32; 8] = [0.0; 8]
+    let step2: [f32; 8] = [0.0; 8]
+    let high: [f32; 8] = [0.0; 8]
+    let low: [f32; 8] = [0.0; 8]
+    let gain: [f32; 8] = [0.0; 8]
+    let width: [f32; 8] = [0.0; 8]
+    let sign: f32 = if p[POLARITY] > 0.5 { -1.0 } else { 1.0 }
+    let octave = (p[RANGE_1] - 1.0) * 12.0
+    // As an LFO, the second oscillator runs seven octaves lower.
+    let second = p[RANGE_2] + p[FINE] / 100.0 - (if p[LOW_FREQ] > 0.5 { 84.0 } else { 0.0 })
+    let to = p[MOD_TO].to_u64()
+    let shake = p[A_LFO] / 3.0
+    for i in 0..8u64 {
+        y.since[i] += dt
+        let late = if p[LFO_DELAY] <= 0.0011 { 1.0 } else { std.f32.clamp((y.since[i] - p[LFO_DELAY]) / (p[LFO_DELAY] * 0.6), 0.0, 1.0) }
+        let lfo = y.lfo * late
+        let env1 = y.env1.level[i] * sign
+        let bend = lfo * (p[MOD_LFO] * p[MOD_LFO] * 12.0) + env1 * p[MOD_ENV] * p[MOD_ENV] * 36.0
+        let all = a.pitch[i] + y.lfo * a.sway[i]
+        let one = all + octave + (if to <= 1 { bend } else { 0.0 })
+        let two = all + second + (if to >= 1 { bend } else { 0.0 })
+        step1[i] = std.f32.min(440.0 * synthkit.pow2((one - 69.0) / 12.0) / fine, 0.24)
+        step2[i] = std.f32.min(440.0 * synthkit.pow2((two - 69.0) / 12.0) / fine, 0.24)
+        let by = match p[PWM_BY].to_u64() { 0 => 0.5 + 0.5 * lfo, 1 => 1.0, _ => std.f32.clamp(if sign > 0.0 { env1 } else { 1.0 + env1 }, 0.0, 1.0) }
+        width[i] = 0.5 + p[PWM] * by * 0.45
+        let env = if p[F_BY] > 0.5 { y.env2.level[i] } else { env1 }
+        low[i] = synthkit.warp(p[CUTOFF] * synthkit.pow2(a.bright[i] + p[F_KEY] * (a.pitch[i] - 60.0) / 12.0 + env * p[F_ENV] * 9.0 + lfo * p[F_LFO] * 3.0), fine)
+        high[i] = synthkit.warp(p[HPF], fine)
+        gain[i] = y.env2.level[i] * a.gain[i] * p[LEVEL] * p[LEVEL] * (1.0 - shake * (0.5 + 0.5 * lfo))
+    }
+    y.step1.aim(std.simd.f32x8.from_array(step1))
+    y.step2.aim(std.simd.f32x8.from_array(step2))
+    y.high.aim(std.simd.f32x8.from_array(high))
+    y.low.aim(std.simd.f32x8.from_array(low))
+    y.gain.aim(std.simd.f32x8.from_array(gain))
+    y.width.aim(std.simd.f32x8.from_array(width))
+    y.mix1.aim(synthkit.all8(std.f32.min(2.0 - 2.0 * p[MIX], 1.0)))
+    y.mix2.aim(synthkit.all8(std.f32.min(2.0 * p[MIX], 1.0)))
+    y.cross.aim(synthkit.all8(p[CROSS] * p[CROSS] * 3.5))
+    y.back.aim(synthkit.all8(p[RES] * 3.95))
+    y.two.aim(synthkit.all8(p[SLOPE]))
+}
+
+/// A waveform with rounded edges: 0 is a sine, 1 a saw, 2 a pulse, 3 a square and 4 a triangle.
+@inline fn shape(kind: u64, ph: simd<f32, 8>, step: simd<f32, 8>, per: simd<f32, 8>, width: simd<f32, 8>) -> simd<f32, 8> {
+    let one = synthkit.all8(1.0)
+    let two = synthkit.all8(2.0)
+    match kind {
+        0 => synthkit.round_wave(ph)
+        1 => ph * two - one - synthkit.edge(ph, step, per)
+        4 => { let t = ph * synthkit.all8(4.0); synthkit.pick(ph < synthkit.all8(0.5), t - one, synthkit.all8(3.0) - t) }
+        _ => {
+            let w = if kind == 3 { synthkit.all8(0.5) } else { width }
+            let late = synthkit.wrap(ph + one - w)
+            synthkit.pick(ph < w, one, synthkit.all8(-1.0)) + synthkit.edge(ph, step, per) - synthkit.edge(late, step, per) - (w * two - one)
+        }
+    }
+}
+/// The same waveform with sharp edges, to measure a jump.
+@inline fn sharp(kind: u64, ph: simd<f32, 8>, width: simd<f32, 8>) -> simd<f32, 8> {
+    let one = synthkit.all8(1.0)
+    let two = synthkit.all8(2.0)
+    match kind { 0 => synthkit.round_wave(ph), 1 => ph * two - one, _ => synthkit.pick(ph < width, one, synthkit.all8(-1.0)) - (width * two - one) }
+}
+
+/// Adds one tick of this sound to the two channels. `hiss` is white noise with room for every lane.
+fn Layer.play(mut state: Layer, p: [f32], hiss: [f32], from: u64, side: simd<f32, 8>, mut left: [f32; 32], mut right: [f32; 32]) {
+    // Work on a copy: it stays in registers during the loop.
+    let y = state
+    let one = synthkit.all8(1.0)
+    let half = synthkit.all8(0.5)
+    let near = one - side
+    let kind1: u64 = match p[WAVE_1].to_u64() { 0 => 4, 1 => 1, 2 => 2, _ => 3 }
+    let kind2 = p[WAVE_2].to_u64()
+    let noise = kind2 == 3
+    let sync = p[SYNC] > 0.5 && !noise
+    let crossed = p[CROSS] > 0.001
+    for n in 0..synthkit.FINE {
+        let width = y.width.next()
+        let deep = y.cross.next()
+        let base1 = y.step1.next()
+        // The second oscillator moves the pitch of the first.
+        let step1 = if crossed { std.simd.f32x8.clamp(base1 * synthkit.lift(deep * y.last2), 1.0e-6, 0.4) } else { base1 }
+        let step2 = y.step2.next()
+        let before = y.phase1 + step1
+        y.phase1 = synthkit.wrap(before)
+        let out1 = shape(kind1, y.phase1, step1, one / step1, width)
+
+        let ph2 = synthkit.wrap(y.phase2 + step2)
+        let out2 = y.last2
+        if noise { y.phase2 = ph2; y.last2 = std.simd.f32x8.load_slice(hiss, from + n * 8) }
+        else if sync {
+            // The first oscillator throws the second one back to its start. The jump lies between two
+            // samples, so a part of it goes to the one before: this needs one sample of delay.
+            let turned = before >= one
+            let t = y.phase1 / step1
+            let there = synthkit.wrap(y.phase2 + step2 * (one - t))
+            let begin = t * step2
+            let jump = synthkit.pick(turned, sharp(kind2, begin, width) - sharp(kind2, there, width), synthkit.all8(0.0))
+            y.phase2 = synthkit.pick(turned, begin, ph2)
+            let fresh = synthkit.pick(turned, sharp(kind2, begin, width), shape(kind2, y.phase2, step2, one / step2, width))
+            out2 = out2 + jump * t * t * half
+            y.last2 = fresh - jump * (one - t) * (one - t) * half
+        } else { y.phase2 = ph2; y.last2 = shape(kind2, ph2, step2, one / step2, width) }
+
+        // The tiny constant keeps the filters away from denormal numbers, which are slow.
+        let x = out1 * y.mix1.next() + out2 * y.mix2.next() + synthkit.all8(1.0e-15)
+        let h = y.high.next()
+        let v = (x - y.thin) * h / (one + h)
+        let bass = v + y.thin
+        y.thin = bass + v
+
+        // Four equal poles with one feedback. The loop is solved for this very sample, and the
+        // transistors at its entrance bend what is too loud.
+        let g = y.low.next()
+        let r = one / (one + g)
+        let k = g * r
+        let back = y.back.next()
+        let s = ((y.pole[0] * k + y.pole[1]) * k + y.pole[2]) * k + y.pole[3]
+        let k2 = k * k
+        let into = synthkit.soften(((x - bass) * (one + back * synthkit.all8(0.45)) - back * s * r) / (one + back * k2 * k2) * synthkit.all8(0.55)) * synthkit.all8(1.8181818)
+        let tap = into
+        let w = synthkit.all8(0.0)
+        for i in 0..4u64 {
+            let d = (tap - y.pole[i]) * k
+            let q = d + y.pole[i]
+            y.pole[i] = q + d
+            tap = q
+            if i == 1 { w = q }
+        }
+        let two = y.two.next()
+        let out = (tap + (w - tap) * two) * y.gain.next()
+        left[n] += std.simd.f32x8.reduce_add(out * near)
+        right[n] += std.simd.f32x8.reduce_add(out * side)
+    }
+    state = y
+}
