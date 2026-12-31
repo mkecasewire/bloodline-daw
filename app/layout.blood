@@ -248,6 +248,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         }
         return true
     }
+    if m.wheel_lyrics(x, y, dy, mods) { return true }
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
         if m.wheel_sample(x, y, dx, dy, mods) { m.stale = true; return true }

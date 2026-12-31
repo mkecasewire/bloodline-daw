@@ -345,6 +345,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_grid(p, samples, lists)?
     check_markers(p)?
     check_chords(p)?
+    check_lyrics(p)?
     check_macros(p)?
     check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
