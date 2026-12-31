@@ -50,6 +50,7 @@ priv struct MidiInDevice {
 priv enum MidiInStep { Soft, Hard, Pedal, Wheels, Done }
 
 /// What a test has found so far, 0 or −1 for nothing.
+@derive(Copy)
 priv struct MidiInTest {
     step: MidiInStep = .Soft
     device: Option<u64> = .None
