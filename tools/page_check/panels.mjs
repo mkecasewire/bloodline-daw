@@ -166,6 +166,7 @@ export const LEFT_OUT = {
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
+  'Import Guitar Pro…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Curve of the fade or crossfade at the end…': 'the panel of the one at the start',
   'Add tracks from a file…': 'the file dialog of the browser',
