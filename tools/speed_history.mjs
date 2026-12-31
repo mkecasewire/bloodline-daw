@@ -1,9 +1,9 @@
 // Run from the repository root. By default, measure ten first-parent revisions from the last two days.
 // node tools/speed_history.mjs [--ref origin/main] [--count 10] [--rounds 3] [--bisect]
 // For archived builds: --builds DIR reads DIR/<8-digit-commit>/dist for each available revision.
-// Narrow an investigation with --only bench or --only large --actions dragging,scrolling.
+// Narrow an investigation with --only footprint, --only bench or --only large --actions dragging,scrolling.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -17,21 +17,27 @@ function run(command, args, cwd, extra = {}) {
 // Each process exits before the next revision starts, so a large song never lives on through another run.
 function measure(folder, dist, only, actions) {
   const metrics = {}
-  for (const name of ['app', 'engine']) metrics[name + '.wasm (bytes)'] = readFileSync(join(dist, name + '.wasm')).length
+  for (const name of ['app', 'engine']) metrics[name + '.wasm (bytes)'] = statSync(join(dist, name + '.wasm')).size
   if (only !== 'large') {
     const program = `
       import { readFileSync } from 'node:fs'
       import { prepare } from './tools/bench.mjs'
       import { Engine } from './web/engine.js'
+      import { instantiate } from './web/wasm.js'
       const dir = process.argv[1]
-      const metrics = prepare(dir)()
+      const metrics = process.argv[2] === 'footprint' ? {} : prepare(dir)()
+      if (process.argv[2] === 'footprint') {
+        const app = instantiate(new WebAssembly.Module(readFileSync(dir + '/app.wasm')))
+        if (!app.open_surface(1440, 900, 0)) throw Error('Could not open the app')
+        metrics['App memory at startup (bytes)'] = app.memory.buffer.byteLength
+      }
       const engine = new Engine(new WebAssembly.Module(readFileSync(dir + '/engine.wasm')), 48000)
       metrics['Engine memory at 48 kHz, idle (bytes)'] = engine.x.memory.buffer.byteLength
       console.log(JSON.stringify(metrics))
     `
-    Object.assign(metrics, JSON.parse(run(process.execPath, ['--input-type=module', '-e', program, dist], folder)))
+    Object.assign(metrics, JSON.parse(run(process.execPath, ['--input-type=module', '-e', program, dist, only ?? 'all'], folder)))
   }
-  if (only !== 'bench') {
+  if (!only || only === 'large') {
     const args = ['tools/large_song.mjs', '--dist', dist]
     if (actions) args.push('--only', actions)
     const table = run(process.execPath, args, folder)
@@ -91,12 +97,12 @@ function table(samples, results) {
 function main() {
   const { values } = parseArgs({ options: {
     ref: { type: 'string', default: 'origin/main' }, count: { type: 'string', default: '10' },
-    rounds: { type: 'string', default: '3' }, builds: { type: 'string' }, only: { type: 'string' },
+    rounds: { type: 'string' }, builds: { type: 'string' }, only: { type: 'string' },
     actions: { type: 'string' }, bisect: { type: 'boolean' },
   } })
-  const count = Number(values.count), rounds = Number(values.rounds)
+  const count = Number(values.count), rounds = values.only === 'footprint' ? 1 : Number(values.rounds ?? 3)
   if (!Number.isSafeInteger(count) || count < 2 || !Number.isSafeInteger(rounds) || rounds < 1 ||
-      ![undefined, 'bench', 'large'].includes(values.only)) throw Error('Expected count >= 2, rounds >= 1 and only bench or large')
+      ![undefined, 'bench', 'large', 'footprint'].includes(values.only)) throw Error('Expected count >= 2, rounds >= 1 and only bench, large or footprint')
   const ref = run('git', ['rev-parse', '--verify', '--end-of-options', values.ref + '^{commit}']).trim()
   // Anchor the window at the tip, so a saved revision can be investigated again on another day.
   const tip = Number(run('git', ['show', '-s', '--format=%ct', ref]))
@@ -131,7 +137,7 @@ function main() {
     console.error(id.slice(0, 8), 'run', runs.length + 1, 'of', rounds)
     runs.push(measure(folder, dist, values.only, values.actions))
     results.set(id, summary(runs))
-    writeFileSync(join(out, id + '.json'), JSON.stringify({ id, machine, options: values, runs }, null, 2))
+    writeFileSync(join(out, id + '.json'), JSON.stringify({ id, machine, options: { ...values, rounds }, runs }, null, 2))
   }
 
   // Do not blame a merge when an intermediate revision is unavailable or a metric appeared partway through.
