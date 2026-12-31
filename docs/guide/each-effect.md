@@ -282,6 +282,26 @@ freely with the effect off.
 **Octave below** puts a new tone under a kick that is thin. **Air** adds overtones above **Air above**.
 A higher **Edge** makes them sharper. **Spare S sounds** holds the air back where a voice hisses.
 
+## Deep end: put a low tone under a kick or a bass
+
+A thin kick or a bass that plays high can lack weight in a club. **Deep end** adds one pure tone in the middle.
+It follows the phase of the sound to reinforce the lows. They can dip briefly as one hit gives way to the next.
+
+1. Add **Deep end** under **Split, buses and more** and choose what it is **Made for**. **Bass, octave** follows the notes an octave lower,
+   **Bass, same** follows them at their own pitch, and **Kicks** follows each hit.
+2. Turn up **Deep tone** and compare with the effect off. **Fall** is how long the tone rings on when the sound has died away.
+3. For a kick, choose the note under **Kick ends on**, or press the button with the key of the song in the title bar of the effect.
+
+- **From** and **To** are the lowest and highest tone it may add. A note outside of them gets none. In **Bass, octave** a low E on a bass (41 Hz) would
+  need 21 Hz, so nothing is added there; use **Bass, same** for such notes.
+- A kick that rings on by itself keeps its own note while it is loud. Choose an ending note inside the range or the tail will
+  stay at the pitch of the kick. Raise **Fall** and **Deep tone** if the chosen note does not come through.
+- It follows one note at a time. For chords, put it on the bass alone.
+
+**You may hear nothing at all.** Phones, laptops and small speakers cannot play these tones. Look at them instead: play the song with
+**Meters** open and compare the left end of the spectrum with the effect on and off. See [Check your mix](check-mix.md). The level beside the
+effect shows how much it adds. Use **Bass and air** if the bass must be heard on small speakers.
+
 ## Worn tape and vinyl: make it sound old
 
 1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole loop.
@@ -381,6 +401,23 @@ a **Motor**.
 plays what you missed, faster, until the sound is back in time. It keeps the last ten seconds.
 **Backwards** runs the sound back at the end of the stop, by up to 8 beats. A short stop goes back less, as it runs at most four times
 as fast.
+
+## Endless: rise or fall without an end
+
+Add **Endless**, under **Split, buses and more**, to a pad, a chord, a drum loop or **Main**. Several copies of the sound climb together. Each one
+fades in below and out above, so the sound seems to rise for as long as you like, where a riser sample ends after eight bars.
+
+**What moves** chooses between three kinds:
+
+- **Pitch** plays the sound itself higher and higher. **Apart** at 12 semitones keeps it in its key.
+- **Filter** lets bands of the sound through that keep opening. It works well on noise and full chords.
+- **Phaser** takes notches out of the sound that move one way and never turn back.
+
+**Direction** is **Up**, **Down** or **Still**. **One turn** is the time in which each copy reaches the place of the next one, in beats of
+the song or in seconds. To move it yourself, choose **Still** and draw **Move by hand** in a lane, also through zero. **Mix** says how
+strongly it is heard: raise it slowly before a drop.
+
+Each start from the same place in the song sounds the same, and so does an export.
 
 ## Room: put a track in a real room
 

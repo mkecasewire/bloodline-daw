@@ -199,6 +199,12 @@ globalThis.AudioWorkletProcessor = class {
 }
 globalThis.registerProcessor = (_, type) => (Processor = type)
 await import('./recorder-worklet.js')
+// Finish registering both processors before a filtered test can open a recorder.
+const RecorderProcessor = Processor
+await import('./worklet.js')
+const Player = Processor
+Processor = RecorderProcessor
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 
 class FakeNode {
   // Each node this one feeds, with the output it is connected to.
@@ -785,12 +791,6 @@ test('lists the inputs, with a number where the browser hides the name', async (
 
 // --- A take of the song, with the real engine on the same audio thread
 
-const RecorderProcessor = Processor
-await import('./worklet.js')
-const Player = Processor
-Processor = RecorderProcessor
-const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
-
 // 137 beats per minute with the metronome on, so that every beat clicks, and nothing else.
 const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0])
 const FROM = 60 / 137
@@ -1283,6 +1283,26 @@ test('the song goes on being there when an input is closed, and can be let go', 
   assertSame((await recorder.stop()).channels[0], signal(0, BLOCK * 4))
   await recorder.song(0)
   assert.throws(() => recorder.start(undefined, null, [SONG]), /Choose an input/)
+})
+
+test('a failed node for the song alone waits for Record with the same sources or a new request', async () => {
+  await recorder.song(2)
+  const made = nodes.length
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made)
+  assert.deepEqual(problems, [['Recording stopped because of an unexpected error.', false]])
+  recorder.start(undefined, null, [SONG, SONG + 1])
+  assert.equal(nodes.length, made + 1)
+  render(BLOCK * 4, (at, count) => Object.assign([], { song: [signal(at, count), signal(at + 1000, count)] }))
+  const { channels } = await recorder.stop()
+  assertSame(channels[0], signal(0, BLOCK * 4))
+  assertSame(channels[1], signal(1000, BLOCK * 4))
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made + 1)
+  await recorder.song(2)
+  assert.equal(nodes.length, made + 2)
 })
 
 test('the microphone check borrows just the chosen input for ten seconds, then restores monitoring', async () => {

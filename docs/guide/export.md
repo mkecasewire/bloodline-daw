@@ -13,6 +13,14 @@
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
+Before you export, the window names muted tracks and clips and the tracks left out by solo.
+When you have a second output, it also names tracks and groups marked **Listen first**.
+Tick **Include them** to put those tracks back for this export. Mute and solo still apply.
+This leaves the marks and the mix in your song alone.
+
+You can make the same choice in **Finish for release**, in a video or listening page, and
+separately for each saved song in an album.
+
 ![Use Export at the bottom of the window to download your mix.](export.png)
 
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
@@ -56,7 +64,7 @@ A song without them sounds the same.
 
 - Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
 - The file is as long and as large as without it, and has the sample rate you chose.
-- Frozen tracks and the sound of VST3 plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- Frozen tracks and the sound of plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
 - It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
 
 ## Podcasts and audiobooks
@@ -237,7 +245,7 @@ place them all at the same position.
   or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
-- A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
+- A plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
 - **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in, and so do the effects
   of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
@@ -298,7 +306,7 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
 
-A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
+A loop that is too loud for its file is turned down. A loop with a plugin stays out, and Bloodline
 names it: bounce the clip first to take it along.
 
 ## Convert files at once
@@ -321,7 +329,7 @@ Turn a pile of sound files into another format without opening them in a song.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
 - Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
   Further loops stay only from one WAV file to another.
-- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
+- The list names what a new file has lost: markers, loops, chapters, a cue sheet, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
@@ -352,7 +360,8 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - Crossfades keep their place and length. DAWproject has no curves for fades, so if you chose another curve for one, the message names it.
-- Linked clips stay linked. Those that follow the tempo or change pitch each get a recording of their own, so they no longer change together.
+- Linked clips stay linked when they use the same recording. Copies stretched or shifted in pitch the same way share
+  one recording unless they need different lengths, for example at a crossfade.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.

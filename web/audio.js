@@ -1,6 +1,7 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
+import { openDriverOutput } from './driver-output.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
@@ -186,6 +187,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  */
 export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
+  let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
   let rate
   let opening = null
@@ -241,7 +243,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let newest = null
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
+  let loop = null
   const uploads = createUploads({
+    loop: () => loop,
+    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
+    async info(id) {
+      if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
+      const meta = await store.sampleInfo?.(id)
+      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+    },
+    readRange: (id, from, count) => store.sampleRange(id, from, count),
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
@@ -263,24 +274,60 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
+  // The driver can supply a song clock while the context still plays previews.
+  const clock = () => driver?.clock ?? ensureContext()
+
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
+    if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
-      if (made.state === 'closed') return renew()
+      if (made.state === 'closed') return driver ? useDriver(null) : renew()
       resume()
       onSound()
     })
     return made
   }
 
+  /** Use the same restart as a device change, including giving the engine its samples again. */
+  async function useDriver(settings) {
+    const mine = ++switchNumber
+    const back = why => {
+      if (mine !== switchNumber) return
+      useDriver(null)
+      report(output ? 'The driver stopped, so sound is playing through the browser again.' : why)
+      settings.onGone?.(why)
+    }
+    if (driver) {
+      driver.close()
+      driver = null
+      renew(undefined, true)
+    }
+    if (!settings) return null
+    // Other sounds use a worklet in this context, even when the driver runs the engine.
+    bridge ??= await import(new URL('./beside.js', import.meta.url)).catch(() => null)
+    if (mine !== switchNumber) return null
+    let output
+    try {
+      output = await openDriverOutput({ ...settings, onGone: back,
+        onReset: () => settings.onReset ? settings.onReset() : back('The driver asked to be restarted.') })
+    } catch (error) {
+      back(error.message)
+      return null
+    }
+    if (mine !== switchNumber) { output.close(); return null }
+    driver = output
+    renew(output.clock.sampleRate, true)
+    return output
+  }
+
   /** Lets go of an output that is of no use any more and opens a new one, at `wanted` Hz if given. The song stops where it was. */
-  function renew(wanted) {
+  function renew(wanted, switching = false) {
     const old = context
-    if (!old) return
-    rate = wanted
+    if (!old && !driver) return
+    rate = driver?.clock.sampleRate ?? wanted
     preview.stop()
     letGo()
     input = null
@@ -288,8 +335,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     secondTo = null
     lead = 0
     context = null
-    if (old.state !== 'closed') old.close().catch(() => {})
-    onRenew()
+    if (old && old.state !== 'closed') old.close().catch(() => {})
+    onRenew(switching)
     silence()
     open().catch((error) => report(error.message))
     resume()
@@ -317,10 +364,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   async function start() {
     const target = ensureContext()
-    if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
+    if (!driver && !target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
       loadEngine(),
-      arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
+      !driver && arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
     const [wasm] = await parts.catch((error) => {
@@ -328,7 +375,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return []
     })
     if (target !== context) return open()
-    const node = new AudioWorkletNode(target, 'bloodline-engine', {
+    const makeNode = driver ? driver.node : (name, options) => new AudioWorkletNode(target, name, options)
+    const node = makeNode('bloodline-engine', {
       // The input of the recorder. The worklet gets its channels as they are.
       numberOfInputs: 1,
       channelCount: 32,
@@ -347,7 +395,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     node.connect(target.destination)
     port = node.port
     engineNode = node
-    input?.connect(node)
+    if (!driver) input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
     if (outlets) port.postMessage(outlets)
     if (secondTo) node.connect(secondTo, 2)
@@ -414,7 +462,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       position = message.position
       made = message.made
       playing = message.playing
-      heardAt = performance.now()
+      uploads.advance()
+      heardAt = message.time ?? clock().currentTime
       onState(message)
     }
   }
@@ -472,7 +521,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = made = at
+    if (at !== undefined) {
+      position = made = startsAt = at
+      uploads.advance(true)
+    }
     open()
       .then(() => {
         resume()
@@ -494,6 +546,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function sendPlan(plan, serial) {
     // Read before it is sent, because sending may hand its memory over.
+    loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
     const coming = new Set(uploads.arriving())
     if (places && [...places.keys()].some((id) => !uploads.has(id) || coming.has(id))) newest = plan.slice()
@@ -501,7 +554,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const waitForRooms = !!places && plan[11] > 0
     const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
-    if (!places) return
+    if (!places) return uploads.advance(true)
     if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
@@ -551,18 +604,19 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
-     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine. With `until` it stops at that second.
      */
-    async count(at, beats) {
+    async count(at, beats, until) {
       preview.stop()
       const mine = ++seq
-      position = made = at
+      position = made = startsAt = at
+      uploads.advance(true)
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
       return new Promise((resolve) => {
         counts.set(mine, resolve)
-        port.postMessage({ type: 'count', at, beats, seq: mine })
+        port.postMessage({ type: 'count', at, beats, until, seq: mine })
       })
     },
 
@@ -698,7 +752,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
     connectInput(node) {
       input = node
-      if (engineNode) input.connect(engineNode)
+      if (!driver && engineNode) input.connect(engineNode)
     },
 
     /** Sends channels of the input through the effects of tracks: `{ track, left, right }` for each, or none. */
@@ -750,6 +804,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       skipping = on
       port?.postMessage({ type: 'skipLate', on })
     },
+
+    clock,
 
     /** The AudioContext, for the recorder. */
     context: ensureContext,
@@ -866,6 +922,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      */
     loading(at, whole) {
       startsAt = at
+      uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
       const list = []
       const arriving = uploads.arriving()
@@ -878,7 +935,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
-    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
+    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, Math.max(0, clock().currentTime - heardAt)) : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
@@ -909,7 +966,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       uploads.clear()
     },
 
-    running: () => context?.state === 'running' && !failed,
+    running: () => (driver?.clock ?? context)?.state === 'running' && !failed,
+    useDriver,
+    driver: () => driver,
 
     context: ensureContext,
 
@@ -922,14 +981,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return result.sample
     },
 
-    /** Decodes an audio file to the output's sample rate and at most two channels. */
-    async decode(file) {
+    /** Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then. */
+    async decode(file, pick = -1) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker({ file }, rate).catch((error) => ({ ok: false, fault: error.message }))
+        const result = await decodeWithWorker({ file, pick }, rate).catch((error) => ({ ok: false, fault: error.message }))
         if (result?.ok) return result.sample
         if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }
@@ -941,6 +1000,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         rate = decoded.rate
       }
       if (!channels[0]?.length) throw Error('it has no audio')
+      if (pick >= 0) {
+        if (!channels[pick]) throw Error('it does not have this channel')
+        return { rate, channels: [channels[pick]], picked: true }
+      }
       return convert({ rate, channels }, rate)
     },
 

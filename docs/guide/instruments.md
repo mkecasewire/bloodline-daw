@@ -112,6 +112,11 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Reggae bubble** and **Great church organ**.
 - **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
   upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
+- **Electric keys** plays a struck tine, a reed or a plucked string. Try **Velvet tines** and
+  play softly, then hard. Drag the pickup at the right closer to the tip for more bark.
+  Move it up or down to change the octave you hear above the note. Drag the hammer
+  up for a harder strike. **Tremolo** swings the sound from side to side. Switch on
+  **Drive** and **Speaker** for a small, warm amplifier sound.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
@@ -205,10 +210,10 @@ gives its notes. Two tracks cannot play each other's notes.
 
 Layers play in the song, with what you play live, with launcher cells of the source, and in frozen and exported tracks. A few things differ:
 
-- A VST3 plugin as a layer needs the companion while you play it. A plugin takes a few milliseconds longer to answer than a built-in
+- A plugin as a layer needs the companion while you play it. A plugin takes a few milliseconds longer to answer than a built-in
   instrument. If it stands on a frozen track, you hear it live without the Bloodline effects on that track.
 - A frozen layer with a built-in instrument plays live while computer keys or chord pads are on, or a MIDI keyboard is connected.
-  If it also has a VST3 effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
+  If it also has a plugin effect, you hear what you play without the effects on that track. The song keeps its frozen sound.
 - In the launcher, a layer with a cell of its own in a row plays that one. A cell that goes on by chance does not take its layers along.
 - MIDI, DAWproject, REAPER and Ableton files have the notes of each layer on its own track. Sheet music has them only on the track they come from, and a
   line below the score says so. An AAF file has the finished sound of each layer on its own track.
@@ -217,7 +222,7 @@ If you delete the source, the line at the bottom names the tracks that lose its 
 
 ## Make a sampled copy
 
-A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a VST3 plugin or a
+A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a plugin or a
 synth on your desk.
 
 1. Click the instrument of the track and choose **Sampled copy…**, or press Ctrl+K and type "sampled copy".
@@ -242,10 +247,10 @@ Knobs that you automate, slides from note to note and drums that cut each other 
 Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. The panel shows which keys play which recordings. See [SF2 and SFZ instruments](soundfonts.md).
 
-## Use a VST3 instrument
+## Use a VST3 or CLAP instrument
 
-Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
-your computer. It needs the companion app. See [VST3 plugins](plugins.md).
+Choose **Plugin…** in the list of kinds to play notes through a plugin on
+your computer. It needs the companion app. See [Plugins](plugins.md).
 
 ## Remove the instrument
 

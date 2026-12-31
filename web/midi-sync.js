@@ -40,8 +40,9 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
   let previous, updated, slowest = 0, settled = 1
 
   function update() {
-    const time = context.currentTime
-    const stamp = outputTimestamp(context)
+    const clock = typeof context === 'function' ? context() : context
+    const time = clock.currentTime
+    const stamp = outputTimestamp(clock)
     const now = stamp.performanceTime
     const audible = now + (time - stamp.contextTime) * 1000
     const measured = player.position()

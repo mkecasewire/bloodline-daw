@@ -306,7 +306,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     if found is .Some(d) && add_synth(mut out, d) { return }
     let kind = if found is .Some(d) { d.kind.clone() } else { "" }
     let name = strip.name.lower()
-    let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.PIANO), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
+    let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.EKEYS), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
     let label = catalog.kind_name(device.kind) ?? ""
     if catalog.preset(device.kind, choice) is .Some(p) {
         device.params = p.values.clone()

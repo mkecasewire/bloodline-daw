@@ -57,7 +57,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Start or stop a take on the armed tracks. If none is armed, open the [recording panel](recording.md). |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
-| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. While the times of the words show, the next word. |
 | Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
@@ -231,6 +231,7 @@ These work in the [clip launcher](launcher.md).
 | Arrows, Home, End | Choose a cell. |
 | Ctrl+Shift+arrows, or Shift+Left and Shift+Right | Choose [several cells](launcher.md). |
 | Shift+click or Ctrl+click a cell's name | Choose all cells up to that one, or add only that one. Again removes it. |
+| Drag a cell's name, with Ctrl | Move the cell or all chosen cells, or copy them. |
 | L, Shift+L | Launch the cell, or its whole row. |
 | Shift+Up or Shift+Down | Launch the row above or below. |
 | 1 to 9, and 0 | Launch the rows with these numbers. |
