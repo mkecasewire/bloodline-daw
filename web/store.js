@@ -686,6 +686,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             next.staged = new Map(history.staged)
             next.revision++
             result = change(next, versions, projects, samples)
+            if (next.recorded) {
+              const live = usedKeys(next)
+              for (const key of next.recorded.keys()) if (!live.has(key)) next.recorded.delete(key)
+            }
             projects.put(next, songKey(HISTORY_KEY, song))
             const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
             const old = list.songs.find(({ id }) => id === song)
@@ -782,6 +786,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     const key = audioKey(next, id)
     putSample(samples, key, sample)
     next.staged.set(id, key)
+    // Beside the audio, because the saved song has no place for it: when its file says it was recorded, in seconds.
+    if (sample.recorded >= 0) (next.recorded ??= new Map()).set(key, sample.recorded)
     return key
   }
 
@@ -1237,7 +1243,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         return [{ time, name, json, links: used, bytes }]
       } catch (error) {
         console.warn('A version cannot be read', error)
-        return []
+        return [{ time, name, links: new Map(), bytes: 0 }]
       }
     })
   }
@@ -1458,6 +1464,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     /** Whether there is audio for an id in the active project, without reading it. */
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
+    /** When the audio of the active project was recorded, as `[id, seconds]`, where its files said so. */
+    recorded: () => [...history.links, ...history.staged].filter(([, key]) => history.recorded?.has(key)).map(([id, key]) => [id, history.recorded.get(key)]),
+
     /** An import is staged separately until the matching project is saved. */
     putSample(id, sample) {
       const mine = turn
@@ -1557,13 +1566,16 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     /** The number of the open song. */
     song: () => song,
 
-    /** The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. */
+    /**
+     * The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. `search` adds what the search needs. It is the
+     * build of the app, which tries songs again that another build could not read.
+     */
     songs: (search = false) => enqueue(async () => {
       if (!db) return []
       const { songs } = await readList()
       if (search && songs.length) {
         try {
-          await transaction(db, 'readwrite', (projects) => indexRows(projects, songs, (id) => songKey(PROJECT_KEY, id)))
+          await transaction(db, 'readwrite', (projects) => indexRows(projects, songs, (id) => songKey(PROJECT_KEY, id), search))
         } catch (error) {
           report(`Some songs can only be found by name: ${explain(error)}.`)
         }
@@ -1574,10 +1586,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /**
      * Any song as it was last saved, `{ json, samples, links, missing }` with the keys of its recordings and the number of those
-     * that are not there. Read at once, so that another tab cannot change it halfway. Undefined if there is no such song.
+     * that are not there. With `includeRenders`, `samples` also has the stretched audio that is there; the app can make the rest
+     * again, so `missing` leaves it out. Read at once, so that another tab cannot change it halfway. Undefined if there is no such
+     * song.
      */
     wholeSong: (id, version, name, { includeRenders = false } = {}) => enqueue(async () => {
-      let json, texts
+      let json, texts, recordings
       const links = new Map()
       const reads = new Map()
       await transaction(db, 'readonly', (projects, samples, versions) => {
@@ -1587,8 +1601,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
           if (!json) return
           const row = version ? target.result?.versions.find((v) => v.id === version) : target.result
           texts = getSettings(samples, json, row?.links)
-          const ids = includeRenders ? savedAudioIds(json) : savedSampleIds(json)
-          for (const sample of ids ?? []) {
+          recordings = savedSampleIds(json) ?? new Set()
+          for (const sample of (includeRenders && savedAudioIds(json)) || recordings) {
+            // Under its own number there could be a recording of the first song.
+            if (row && !recordings.has(sample) && !row.links.has(sample)) continue
             links.set(sample, row?.links.get(sample) ?? sample)
             reads.set(sample, getSample(samples, links.get(sample)))
           }
@@ -1598,7 +1614,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       // One that cannot be read counts as missing, so that the rest of the song still gets out.
       const samples = await readable(reads)
       const whole = join(json, texts)
-      return { json: name ? renamed(whole, name) : whole, samples, links, missing: reads.size - samples.size }
+      return { json: name ? renamed(whole, name) : whole, samples, links, missing: [...recordings].filter((x) => !samples.has(x)).length }
     }),
 
     /** Inactive variants to include as ordinary songs in a backup. */
@@ -1610,6 +1626,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     /**
      * The versions of any song, newest first: `{ time, name, json, links, bytes }`. `links` has the key of each recording, for
      * `audio`, and `bytes` is what the version adds to its song and the versions before it in the list.
+     * One that cannot be read has no `json`, so that a backup can say so.
      */
     versionsOf: (id) => enqueue(() => typeof id === 'number' ? readVersions(id) : []),
 

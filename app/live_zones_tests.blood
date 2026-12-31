@@ -136,4 +136,7 @@ test "a reversed Live zone keeps its off-centre part and loop after stretching" 
     assert pieces.len() == 1 && pieces[0].reversed
     assert pieces[0].start == 10 * second && pieces[0].end == .Some(12 * second)
     assert pieces[0].loop_start == .Some(10 * second) && pieces[0].loop_end == .Some(11 * second)
+    // What lies after the loop is heard first: the loop now spans seconds 2–3 of the stretched recording.
+    let early = zone_pieces(ableton.Zone { loop_start: 1.0, loop_end: 1.5, ..z }, 0, [], false)
+    assert early[0].start == 10 * second && early[0].loop_start == .Some(11 * second) && early[0].loop_end == .Some(12 * second)
 }

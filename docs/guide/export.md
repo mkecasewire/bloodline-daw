@@ -35,8 +35,8 @@ Press **Shift+M** at the start of each chapter and name it. Export the **Whole m
 Open **Title, artist, picture…** to enter the author as **Artist**, set the episode number and add a picture.
 **Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
 
-The chapters travel with WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
-Bloodline has no MP3 encoder. For speech loudness, see [Finish a mix](finish.md).
+The chapters travel with MP3, WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
+For speech loudness, see [Finish a mix](finish.md).
 
 ## Each part of the song
 
@@ -47,6 +47,15 @@ part, such as **01 Intro** and **02 Verse**. What plays before the first named p
 - **Let it ring** plays each part alone and lets its effects die away.
 
 If a part would be too loud, all are turned down by the same amount.
+
+## An MP3 to send
+
+Choose **MP3** as the format. Every browser can make one, and nearly everything plays it.
+
+- **192 kbps** is a good start for music and **128 kbps** for speech. **320 kbps** is the most an MP3 can have.
+- It is written at 44.1 or 48 kHz. Any other rate becomes 48 kHz.
+- The file says how long the music is, so a loop or the songs of an album follow each other without a gap in players that read this.
+- Every MP3 leaves something out. Keep a WAV or FLAC of your mix for later work.
 
 ## Several formats at once
 
@@ -121,9 +130,10 @@ You get one ZIP with a WAV file for each track you can hear. All files start tog
 place them all at the same position.
 
 - Each track has its instrument, effects, automation, level and pan, and what the effects of its groups do to it.
-- A return, such as a reverb that several tracks share, gets a file of its own.
+- A return, such as a reverb that several tracks share, gets a file of its own. A return that takes the whole sound of a
+  track or group, as the chains of an imported rack do, is in the files of its tracks instead.
 - Played together, the files are your mix before the volume and effects of **Main**. That isn't exact if a group
-  of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
+  or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
 - A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
@@ -182,9 +192,10 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, gates, limiters, audio and note clips, tempo and time signature changes, and markers.
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
+- The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
-- Anything that cannot be taken along (such as missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
+- Anything that cannot be taken along (such as controls set with **Move by itself**, missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
 
 ## Save as a REAPER project
 

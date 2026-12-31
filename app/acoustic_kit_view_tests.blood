@@ -1,0 +1,119 @@
+/// Drives the drawn kit of the acoustic drums with pointer and keys.
+namespace app;
+
+priv fn drawn_kit_rig(w: f64, h: f64) -> Rig {
+    let r = instrument_rig(catalog.ACOUSTIC_KIT)
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+// A place on a piece: a share of its radius to the right of its middle.
+priv fn on_piece(mut r: Rig, name: str, out: f64) -> (f64, f64) {
+    let (x, y, w, h) = r.control(name)
+    (x + w / 2.0 + out * w / 1.5, y + h / 2.0)
+}
+
+test "a click on the drawn kit chooses and plays the right piece, and where it lands picks the way to strike" {
+    for (w, h) in [(1280.0f64, 720.0f64), (1440.0, 900.0)] {
+        let r = drawn_kit_rig(w, h)
+        let before = r.m.song.save()
+        let _ = struck(mut r)
+        for (name, out, key, setting) in [("Kick", 0.0f64, 36.0f64, "Kick level"), ("Snare", 0.2, 38.0, "Snare level"), ("Snare", 0.7, 40.0, "Snare level"), ("Snare", 0.93, 39.0, "Snare level")
+            ("Tom 1", 0.0, 48.0, "Tom level"), ("Tom 2", 0.8, 47.0, "Tom level"), ("Tom 3", 0.0, 41.0, "Tom level"), ("Hat", 0.0, 42.0, "Hat level"), ("Hat", 0.9, 46.0, "Hat level")
+            ("Ride", 0.0, 53.0, "Ride level"), ("Ride", 0.5, 51.0, "Ride level"), ("Ride", 0.9, 59.0, "Ride level"), ("Crash", 0.6, 49.0, "Crash level"), ("Crash 2", 0.0, 57.0, "Crash level")] {
+            let (x, y) = on_piece(mut r, name, out)
+            assert r.m.zone(x, y) == ZONE_PRESS
+            r.press(0, x, y)
+            assert r.m.dock is .Some(d) && r.m.lit_keys(d.track)[key.to_u64()]
+            r.lift(0, x, y)
+            assert struck(mut r) == [key * 128.0 + 102.0, -1.0]
+            assert r.m.dock is .Some(d) && !r.m.lit_keys(d.track)[key.to_u64()]
+            r.redraw()
+            assert r.controls(setting).len() == 1
+        }
+        // Between the pieces nothing sounds.
+        let (x, y) = on_piece(mut r, "Crash 2", 0.0)
+        assert r.m.zone(x + 60.0, y - 25.0) == ZONE_HOLD
+        r.click(0, x + 60.0, y - 25.0)
+        assert struck(mut r).is_empty() && r.m.song.save() == before
+    }
+}
+
+test "keys play the drawn kit, and the buttons beside it play the other ways to strike a piece" {
+    let r = drawn_kit_rig(1280.0, 720.0)
+    let _ = struck(mut r)
+    r.tab_to("Hat")
+    r.key(0, 13.0)
+    assert struck(mut r) == [42.0 * 128.0 + 102.0, -1.0]
+    r.press_button("Foot of Hat")
+    assert struck(mut r) == [44.0 * 128.0 + 102.0, -1.0] && !r.controls("Hat opening").is_empty()
+    // The chosen piece repeats what was chosen.
+    r.tab_to("Hat")
+    r.key(0, 13.0)
+    assert struck(mut r) == [44.0 * 128.0 + 102.0, -1.0]
+}
+
+test "the pieces light up with the notes of the song, up to the highest key" {
+    let r = drawn_kit_rig(1280.0, 720.0)
+    let .Some(d) = r.m.dock else { assert false; return }
+    let hits = [notes.Note { start: x.0, length: 0.5, pitch: x.1 } for x in [(0.0f64, 36i32), (1.0, 35), (1.0, 59)]]
+    assert r.m.song.add_note_clip(d.track, "Beat", 16.0, 4.0, hits).is_some()
+    r.m.place(session.beats_to_seconds(17.02, r.m.bpm()), true)
+    let lit = r.m.lit_keys(d.track)
+    assert [k for k in 0..128u64 if lit[k]] == [35u64, 59]
+    r.redraw()
+}
+
+test "every setting of the acoustic drums can be reached and stays in the window" {
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (1024.0, 640.0), (768.0, 1024.0)] {
+        let r = drawn_kit_rig(w, h)
+        let found: Vec<u32> = []
+        for pad in [0u32, 2, 12, 6, 15, 13] {
+            let .Some(d) = r.m.dock else { assert false; return }
+            r.m.dock = .Some(Dock { pad, ..d })
+            for page in 0..r.m.kit_pages(d) {
+                instrument_command(mut r.m, .Page { page })
+                r.redraw()
+                for i in 0..catalog.param_count(catalog.ACOUSTIC_KIT) {
+                    let .Some(p) = catalog.param(catalog.ACOUSTIC_KIT, i) else { continue }
+                    for (x, y, cw, ch) in r.controls(p.name) {
+                        if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
+                        assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H && cw >= 24.0 && ch >= 20.0
+                        if !found.contains(i) { found.push(i) }
+                    }
+                }
+            }
+        }
+        assert found.len() == catalog.param_count(catalog.ACOUSTIC_KIT).to_u64()
+    }
+}
+
+priv fn kit_value(r: Rig, i: u32) -> f64 { if r.m.song.device(edited(r)) is .Some(x) { x.params[i.to_u64()] } else { 0.0 } }
+
+test "the faders and the corner of the room move their settings, one undo step each" {
+    let r = drawn_kit_rig(1280.0, 720.0)
+    let id = edited(r)
+    let before = r.m.song.save()
+    for (name, i) in [("Close", catalog.AK_CLOSE), ("Above", catalog.AK_ABOVE), ("Room", catalog.AK_ROOM)] {
+        // The panel has a button that closes it too.
+        let (x, y, w, _) = [c for c in r.controls(name) if c.1 > r.m.dock_top() + TABS_H + TITLE_H][0]
+        let old = kit_value(r, i)
+        r.drag(0, (x + w / 2.0, y + 30.0), (x + w / 2.0, y + 50.0))
+        assert kit_value(r, i) < old
+        one_step(mut r, before)
+    }
+    // The corner lies above the readout of the length, on the right.
+    let .Some(held) = r.m.song.device(id) else { assert false; return }
+    let d = held.to_owned()
+    let (x, y, _, _) = r.control("Distance")
+    let tall = r.m.section_room() - NUMBERED_H - 2.0
+    let share = 0.4 + 0.6 * r.m.travel_now(d, catalog.AK_ROOM_LENGTH)
+    let corner = (x + KIT_ROOM_W / 2.0 + std.f64.round((KIT_ROOM_W / 2.0 - 10.0) * share), y - 2.0 - 8.0 - std.f64.round((tall - 18.0) * share))
+    let old = kit_value(r, catalog.AK_ROOM_LENGTH)
+    r.drag(0, corner, (corner.0 + 8.0, corner.1))
+    assert kit_value(r, catalog.AK_ROOM_LENGTH) > old
+    one_step(mut r, before)
+}
