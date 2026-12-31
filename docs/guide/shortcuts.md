@@ -70,7 +70,7 @@ chain but not itself. Chains are kept with your keys and go along with **Save…
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Start or stop a take on the armed tracks. If none is armed, open the [recording panel](recording.md). |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
-| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. While the times of the words show, the next word. |
 | Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
