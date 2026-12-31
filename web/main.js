@@ -392,6 +392,9 @@ let switchVersion
 let songPlaying = false
 // The recording that runs. Declared here because timers ask for it while the editor still starts.
 let take = null
+// Copies in a folder of the computer, or the reminder where the browser cannot write to one.
+let folderCopies
+let copyReminder
 let previewPlaying = false
 // Recordings on their way into storage.
 let storing = 0
@@ -5001,8 +5004,6 @@ async function songs(effect, id) {
 }
 
 // Copies in a folder of the computer, or a reminder where the browser cannot write to one.
-let folderCopies
-let copyReminder
 async function startCopies() {
   const tell = (state, text) => {
     if (appFailed) return

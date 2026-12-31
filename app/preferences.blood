@@ -255,6 +255,7 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
 priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
+    folder_copies_text(mut v, p.copies)
     let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
         else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
         else { tr2(lang, "prefs.files.used_of", size_text_in(lang, p.used), size_text_in(lang, p.room)) }
@@ -278,10 +279,11 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
             button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
         }
     }
-    folder_copies(mut v, p.copies)
+    folder_copies_buttons(mut v, p.copies)
 }
 
-priv fn folder_copies(mut v: ui.View<Msg>, c: FolderCopies) {
+// Written before the controls of the page, because text after them is not painted.
+priv fn folder_copies_text(mut v: ui.View<Msg>, c: FolderCopies) {
     write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let text = match c.state {
         0 => "This browser cannot write to a folder; Chrome and Edge can.\nAfter an hour of work it reminds you to save a copy."
@@ -293,6 +295,9 @@ priv fn folder_copies(mut v: ui.View<Msg>, c: FolderCopies) {
         note(mut v, part, y)
         y += 16.0
     }
+}
+
+priv fn folder_copies_buttons(mut v: ui.View<Msg>, c: FolderCopies) {
     placed(mut v, "copies", TEXT_X, 254.0) { mut v =>
         v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
             if c.state == 0 { button(mut v, "save", "Save a copy", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .SaveCopy }) }
