@@ -119,3 +119,40 @@ test "the mark at the end of each sound lies over the shade of the pause behind 
     assert marks.len() == 4
     for k in marks { assert under(quads, k[0] + 0.5, k[1] + 2.0, true) == LINK }
 }
+
+// Where the chosen pieces on a track begin.
+priv fn pieces_on(r: Rig, track: u32) -> Vec<str> {
+    [short_number(x.start, 3) for x in r.m.song.project().clips if x.track == track && r.m.picked.contains(x.id)]
+}
+
+test "two voices open together from the menu and are cut at the same places" {
+    let r = Rig.new()
+    let b = r.m.song.project().tracks[1].id
+    let sample = r.m.song.project().clips[0].sample
+    let other = r.m.song.add_clip(b, sample, 0.0) ?? 0
+    let first = [c.id for c in r.m.song.project().clips if c.track != b && c.start == 0.0][0]
+    r.m.picked = [first, other]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Cut out pauses…")
+    assert r.m.menu is .CutPauses && r.m.cut_pauses.together
+    assert take_pauses(mut r.m, first, [0.1, 0.4]) && take_pauses(mut r.m, other, [1.0, 1.4])
+    r.m.on_cut_pauses(.ToggleClose)
+    r.redraw()
+    // The picture of the first voice also keeps the place where the other speaks.
+    assert !r.controls("Cut at the same places").is_empty()
+    let .Some(c) = r.m.song.clip(first) else { assert false; return }
+    assert pauses_kept(r.m, c).len() == 2
+    r.press_button("Cut out pauses")
+    let ours = pieces_on(r, r.m.song.project().tracks[0].id)
+    assert ours.len() == 2 && ours == pieces_on(r, b)
+}
+
+test "a long pause is a few clicks away, and the small steps stay small" {
+    let (r, _) = pause_rig()
+    for _ in 0..7 { r.m.on_cut_pauses(.PadBefore { up: true }) }
+    for _ in 0..3 { r.m.on_cut_pauses(.MinPause { up: true }) }
+    assert r.m.cut_pauses.pad_before_ms == 200 && r.m.cut_pauses.min_pause_ms == 500
+    for _ in 0..3 { r.m.on_cut_pauses(.PadBefore { up: false }) }
+    assert r.m.cut_pauses.pad_before_ms == 90
+}

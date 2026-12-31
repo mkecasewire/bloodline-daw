@@ -50,7 +50,7 @@ pub fn Model.hold_marks(mut m: Model) {
 }
 
 // From the start of the first selected clip to the end of the last one.
-priv fn Model.picked_span(m: Model) -> Option<(f64, f64)> {
+fn Model.picked_span(m: Model) -> Option<(f64, f64)> {
     let out: Option<(f64, f64)> = .None
     for id in m.picked {
         let .Some(c) = m.song.clip(id) else { continue }
