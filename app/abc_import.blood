@@ -189,7 +189,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
 priv fn place_lines(mut m: Model, lines: [session.LyricLine], replace: bool, at: f64, mut left_out: Vec<str>) {
     if lines.is_empty() { return }
     if !replace && !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
-    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+    if m.song.set_lyrics([session.LyricLine { beat: if l.beat is .Some(b) { .Some(b + at) } else { .None }, ..l.clone() } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
 // The accompaniment
